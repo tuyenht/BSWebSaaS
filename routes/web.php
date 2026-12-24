@@ -24,6 +24,7 @@ use App\Modules\Admin\Http\Middleware\RecordAdminVisit;
 use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\ResumePausedSite;
+use App\Modules\Admin\Http\Middleware\SecretLinkPage;
 use App\Modules\Admin\Http\Middleware\SetLocale;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Livewire\AcceptInvitation;
@@ -58,6 +59,7 @@ use App\Modules\Admin\Livewire\LoginSecuritySettings;
 use App\Modules\Admin\Livewire\Media\Library as MediaLibrary;
 use App\Modules\Admin\Livewire\Menus\Index as MenusIndex;
 use App\Modules\Admin\Livewire\Notifications;
+use App\Modules\Admin\Livewire\NotMe;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as AuditIndex;
 use App\Modules\Admin\Livewire\Platform\Notifications as PlatformNotifications;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
@@ -67,6 +69,8 @@ use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as SiteDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as SiteIndex;
+use App\Modules\Admin\Livewire\Platform\Staff\Accept as StaffAccept;
+use App\Modules\Admin\Livewire\Platform\Staff\Index as StaffIndex;
 use App\Modules\Admin\Livewire\Platform\Support\Index as SupportSessionsIndex;
 use App\Modules\Admin\Livewire\Platform\Tenants\Detail;
 use App\Modules\Admin\Livewire\Platform\Tenants\Index;
@@ -76,6 +80,8 @@ use App\Modules\Admin\Livewire\SearchResults;
 use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
 use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
+use App\Modules\Admin\Livewire\Settings\PlanUsage;
+use App\Modules\Admin\Livewire\Settings\PlanUsageLog;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
 use App\Modules\Admin\Livewire\SocialSettings;
 use App\Modules\Admin\Livewire\TwoFactorChallenge;
@@ -90,6 +96,7 @@ use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Http\Controllers\MediaUploadController;
+use App\Modules\Signup\Http\Controllers\GoogleSignupController;
 use App\Modules\Signup\Http\Controllers\SignupController;
 use App\Modules\Signup\Http\Controllers\SignupHandoffController;
 use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
@@ -144,12 +151,21 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/login', Login::class)->name('platform.login');
         Route::get('/forgot-password', ForgotPassword::class)->name('platform.password.request');
         Route::get('/reset-password', ResetPassword::class)->name('platform.password.reset');
+        // «Không phải tôi» in the notice of a changed sign-in email; its limit is per address, apart from sign-in
+        Route::get('/email/not-me', NotMe::class)->middleware([SecretLinkPage::class, 'throttle:30,1,not-me'])->name('platform.email.not-me');
         Route::get('/otp/challenge', EmailOtpChallenge::class)->name('platform.otp.challenge');
         Route::get('/two-factor/challenge', TwoFactorChallenge::class)->name('platform.two-factor.challenge');
         // "Phiên làm việc đã hết" — where a request refused for an ended session lands.
         Route::get('/session-expired', [SessionController::class, 'expired'])->name('platform.session.expired');
         // «Xoá và thoát» asks at the moment of the exit whether the session is still signed in (no redirect for a guest).
         Route::get('/session/state', [SessionController::class, 'state'])->middleware('throttle:60,1,session-state')->name('platform.session.state');
+
+        // The mailed invitation to the platform's staff, open to guests and to someone signed in: the page
+        // decides the road. The token is 64 random characters.
+        Route::get('/staff/invitations/{token}', StaffAccept::class)
+            ->where('token', '[A-Za-z0-9]{64}')
+            ->middleware('throttle:30,1,staff-accept')   // a count of its own: an unnamed one is shared
+            ->name('platform.staff.accept');
 
         // Email verification target (signed, no auth) — mirrors the tenant route with a
         // platform-plane redirect, so an operator's verify link lands on the operator login.
@@ -232,6 +248,9 @@ Route::domain((string) config('tenancy.platform_host'))
         // «Tải về bảng tính (CSV)»: the rows the log's search and filters select, in its order; the
         // controller asks platform.audit.view and "not a support session" itself.
         Route::get('/audit/export', AuditExportController::class)->middleware('throttle:10,1')->name('platform.audit.export');
+        // «Nhân sự vận hành»: the platform's own staff; needs platform.users.manage (checked by the
+        // component on every request, actions included).
+        Route::get('/staff', StaffIndex::class)->name('platform.staff.index');
         // "Đăng nhập hỗ trợ": every support session, read out of the audit trail; needs
         // platform.sites.impersonate (checked by the component on every request, actions included).
         Route::get('/support', SupportSessionsIndex::class)->name('platform.support.index');
@@ -305,20 +324,36 @@ if (($signupHost = SignupHost::host()) !== null) {
             Route::get('/dang-ky', [SignupController::class, 'show'])->name('signup.start');
             Route::middleware(ThrottleSignupPosts::class)->group(function (): void {
                 Route::post('/dang-ky', [SignupController::class, 'start'])->name('signup.store');
+                // «Tiếp tục với Google», and «Tạo tài khoản» and «Dùng email khác» on the card it leads to
+                Route::post('/dang-ky/google', [GoogleSignupController::class, 'start'])->name('signup.google');
+                Route::post('/dang-ky/google/hoan-tat', [GoogleSignupController::class, 'complete'])->name('signup.google.complete');
+                Route::post('/dang-ky/google/email-khac', [GoogleSignupController::class, 'other'])->name('signup.google.other');
                 Route::post('/dang-ky/xac-minh', [SignupController::class, 'verify'])->name('signup.verify');
                 Route::post('/dang-ky/gui-lai-ma', [SignupController::class, 'resend'])->name('signup.resend');
                 Route::post('/dang-ky/doi-email', [SignupController::class, 'changeEmail'])->name('signup.change-email');
+                Route::post('/dang-ky/lam-lai', [SignupController::class, 'restart'])->name('signup.restart');
                 // step 3 «Website đầu tiên», and «Thử lại» and «Mở trang quản trị» on step 4
                 Route::post('/dang-ky/website', [SignupWebsiteController::class, 'complete'])->name('signup.website');
                 Route::post('/dang-ky/thu-lai', [SignupWebsiteController::class, 'retry'])->name('signup.retry');
                 Route::post('/dang-ky/vao-quan-tri', [SignupWebsiteController::class, 'handoff'])->name('signup.handoff');
             });
+            // back from Google (oauth.callback sends the browser here, with a single-use token or nothing)
+            Route::get('/dang-ky/google/tro-ve', [GoogleSignupController::class, 'back'])->name('signup.google.return');
             // step 4, the website being made (its page, or JSON for signup.js), for the account made in this browser only
             Route::get('/dang-ky/tien-do', [SignupWebsiteController::class, 'progress'])->name('signup.progress');
             // «Địa chỉ xem thử» checked while typing, at step 3 or 4 only (counted per network)
             Route::get('/dang-ky/kiem-dia-chi', [SignupWebsiteController::class, 'address'])->name('signup.address');
         });
 }
+
+// ── Tenant admin — getting one's own account back with a mailed link: no address limit and no state of the
+//    website stops these two pages (AccountRecoveryPages says why, and lets their updates through). ─────
+Route::prefix(config('admin.prefix', 'admin'))
+    ->middleware([OwnSpeculationRules::class, 'web', SetCurrentSite::class, EnforceSupportSession::class, SetLocale::class])
+    ->group(function (): void {
+        Route::get('/reset-password', ResetPassword::class)->name('admin.password.reset');
+        Route::get('/email/not-me', NotMe::class)->middleware([SecretLinkPage::class, 'throttle:30,1,not-me'])->name('admin.email.not-me');
+    });
 
 // ── Tenant admin — login (guest, tenant context). A free trial paused as idle keeps its sign-in pages
 //    (site.active:paused): its owner or an admin signing in opens it again (ResumePausedSite, below).
@@ -328,7 +363,6 @@ Route::prefix(config('admin.prefix', 'admin'))
     ->group(function (): void {
         Route::get('/login', Login::class)->name('admin.login');
         Route::get('/forgot-password', ForgotPassword::class)->name('admin.password.request');
-        Route::get('/reset-password', ResetPassword::class)->name('admin.password.reset');
         Route::get('/two-factor/challenge', TwoFactorChallenge::class)->name('admin.two-factor.challenge');
         // "Phiên làm việc đã hết" — where a request refused for an ended session lands.
         Route::get('/session-expired', [SessionController::class, 'expired'])->name('admin.session.expired');
@@ -426,6 +460,9 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::get('/settings/seo', SeoSettings::class)->middleware('can:settings.manage')->name('admin.settings.seo');
         Route::get('/settings/email', EmailSettings::class)->middleware('can:settings.manage')->name('admin.settings.email');
         Route::get('/settings/social', SocialSettings::class)->middleware('can:settings.manage')->name('admin.settings.social');
+        // «Gói & mức dùng»: the website's plan, what it uses of it and the AI words left. Read-only.
+        Route::get('/settings/plan-usage', PlanUsage::class)->middleware('can:settings.manage')->name('admin.settings.plan-usage');
+        Route::get('/settings/plan-usage/log', PlanUsageLog::class)->middleware('can:settings.manage')->name('admin.settings.plan-usage.log');
         Route::get('/settings/appearance', WebsiteAppearanceSettings::class)->middleware('can:settings.manage')->name('admin.settings.appearance');
         Route::get('/settings/admin-ui', AdminUiSettings::class)->middleware('can:settings.manage')->name('admin.settings.admin-ui');
         Route::get('/settings/languages', LanguageSettings::class)->middleware('can:settings.manage')->name('admin.settings.languages');

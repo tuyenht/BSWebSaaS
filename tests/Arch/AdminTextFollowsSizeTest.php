@@ -15,7 +15,9 @@ declare(strict_types=1);
  */
 const ADMIN_FIXED_TEXT_SIZES = [
     // the signed-out pages have their own text size, which zooms the whole card, these sizes included
-    'livewire/accept-invitation.blade.php' => 8,
+    'livewire/accept-invitation.blade.php' => 6,
+    'livewire/platform/staff/accept.blade.php' => 2,
+    'partials/invitation-account-form.blade.php' => 2,
     'livewire/forgot-password.blade.php' => 2,
     'livewire/reset-password.blade.php' => 1,
     // the root size of a signed-out page, not of a text

@@ -47,6 +47,12 @@
     $chip = $multiLocale ? \App\Modules\Admin\Support\LangName::short($locale) : null;
     $glyph = 'size-[1.15em] shrink-0';
     $saveMark = \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-save-3" class="size-4" />');
+    // the dialog's «move» button: an archived post (or one left in the retired private state) is moved as it is, nothing goes to review
+    $goLabel = match ($move['review'] ?? null) {
+        null => __('entries.move.btn_go'),
+        'archived', 'private' => __('entries.move.btn_go_archived'),
+        default => __('entries.move.btn_go_review'),
+    };
 @endphp
 <div class="entry-editor @container" data-entry-editor data-kind="{{ $type }}">
     <x-bs-admin::editor-frame :title="$frame['title']" :crumbs="$frame['crumbs']" :description="$frame['description']" :guide="$frame['guide']"
@@ -1006,13 +1012,13 @@
                     </x-bs-admin::button>
                     @if ($changes > 0)
                         <x-bs-admin::button color="primary" size="sm" aria-disabled="true" data-move-go x-on:click="$bsToast({{ Js::from(['text' => __('entries.move.save_first'), 'icon' => $saveMark, 'stay' => true, 'close' => __('admin.close')]) }})">
-                            <x-bs-admin::icon name="ri-folder-transfer" :class="$glyph" /> {{ $move['review'] === 'archived' ? __('entries.move.btn_go_archived') : ($move['review'] !== null ? __('entries.move.btn_go_review') : __('entries.move.btn_go')) }}
+                            <x-bs-admin::icon name="ri-folder-transfer" :class="$glyph" /> {{ $goLabel }}
                         </x-bs-admin::button>
                     @else
                         <x-bs-admin::button color="primary" size="sm" wire:click="confirmMove" data-move-go>
                             <x-bs-admin::icon name="ri-folder-transfer" :class="$glyph" wire:loading.remove wire:target="confirmMove" />
                             <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" wire:loading wire:target="confirmMove" />
-                            <span wire:loading.remove wire:target="confirmMove">{{ $move['review'] === 'archived' ? __('entries.move.btn_go_archived') : ($move['review'] !== null ? __('entries.move.btn_go_review') : __('entries.move.btn_go')) }}</span>
+                            <span wire:loading.remove wire:target="confirmMove">{{ $goLabel }}</span>
                             <span wire:loading wire:target="confirmMove">{{ __('entries.move.btn_busy') }}</span>
                         </x-bs-admin::button>
                     @endif
@@ -1041,7 +1047,7 @@
                         <span>{{ $refusal['title'] }}</span>
                     </span>
                 </x-slot:heading>
-                <x-bs-admin::alert color="danger" icon="ri-close-circle" id="entry-refusal-d">{{ $refusal['text'] }}</x-bs-admin::alert>
+                <x-bs-admin::alert color="danger" icon="ri-close-circle" id="entry-refusal-d" class="whitespace-pre-line">{{ $refusal['text'] }}</x-bs-admin::alert>
                 <x-slot:footer>
                     @if ($refusal['reload'])
                         <x-bs-admin::button variant="outline" color="secondary" size="sm" autofocus x-on:click="hide()" data-refusal-close>

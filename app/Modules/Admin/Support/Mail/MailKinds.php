@@ -12,6 +12,7 @@ use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Notifications\LeadAcknowledgementNotification;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
+use App\Modules\Admin\Notifications\PlatformStaffInvitationNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
 use App\Modules\Admin\Notifications\SocialLinkedNotification;
@@ -52,6 +53,7 @@ final class MailKinds
         LeadsHeldNotification::class => 'lead',
         LeadAcknowledgementNotification::class => 'lead_ack',
         MemberInvitationNotification::class => 'invitation',
+        PlatformStaffInvitationNotification::class => 'invitation',
         DomainNoticeNotification::class => 'domain_notice',
         DomainHelpRequestNotification::class => 'domain_help',
         TrackingHelpRequestNotification::class => 'tracking_help',

@@ -20,7 +20,7 @@
     foreach ($availableTypes as $pbType) {
         $pbLib[$pbType] = ($kinds[$pbType]['label'] ?? \App\Modules\Admin\Support\BlockKinds::of($pbType)['label']).' '.\App\Modules\Admin\Support\BlockKinds::hint($pbType);
     }
-    foreach (['ins', 'ins_at', 'ins_pill', 'end', 'dup', 'undo', 'redo', 'undo_none', 'redo_none', 'undo_stale', 'redo_stale', 'undo_refused', 'undone', 'redone', 'call_lost', 'call_error', 'removed', 'pv_added', 'sl_prev', 'sl_next', 'sl_go', 'sl_of', 'sl_group', 'sl_tip'] as $pbKey) {
+    foreach (['ins', 'ins_at', 'ins_pill', 'end', 'dup', 'undo', 'redo', 'undo_none', 'redo_none', 'undo_stale', 'redo_stale', 'undo_refused', 'undone', 'redone', 'call_lost', 'call_error', 'removed', 'moved', 'pv_added', 'sl_prev', 'sl_next', 'sl_go', 'sl_of', 'sl_group', 'sl_tip'] as $pbKey) {
         $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
     }
     $pbSay['pick'] = __('entries.pb.pick');
@@ -79,5 +79,8 @@
         <x-bs-admin::toast state="toast" dismiss="toastOff" undo="toastUndo" />
         {{-- «Đã hoàn tác» / «Đã làm lại»: heard, not shown (the page itself shows the step) --}}
         <x-bs-admin::sr-live x-text="said" data-pb-said />
+        {{-- «Trước khi đăng: …», read out when it changes: outside the panels, so it is heard whichever
+             tab is open and with the drawer shut --}}
+        <x-bs-admin::sr-live data-pf-said>{{ $preflight['title'] ?? '' }}</x-bs-admin::sr-live>
     </div>
 </div>

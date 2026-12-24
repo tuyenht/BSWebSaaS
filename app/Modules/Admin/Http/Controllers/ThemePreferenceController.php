@@ -56,20 +56,31 @@ final class ThemePreferenceController
     /**
      * Reset drops this PLANE's per-user pins, letting the site/app default show through.
      * The tenant admin clears every axis; the platform console — whose launcher shows
-     * only the Scheme axis — clears just the scheme, so an operator's sidebar/topbar/
+     * the scheme and the text size — clears those two, so an operator's sidebar/topbar/
      * position pins for tenant admins survive a console reset (the sidebar size too: the
      * console's menu button shares that one preference with the tenant admin).
      */
-    public function destroy(AdminChromeResolver $resolver, SupportSession $support): JsonResponse
+    public function destroy(Request $request, AdminChromeResolver $resolver, SupportSession $support): JsonResponse
     {
         $user = $this->user();
 
-        UserPreferences::forget($user, AdminPlane::isPlatform() ? ['theme', 'scheme'] : ['theme']);
+        // `axis` gives back one choice only ("Về mặc định" under the text size); without it, the panel's reset.
+        try {
+            $axis = Cast::string(Cast::arr($request->validate(['axis' => ['sometimes', 'string', Rule::in(['text_size'])]]))['axis'] ?? null);
+        } catch (ValidationException $e) {
+            return response()->json(['message' => $e->getMessage(), 'errors' => $e->errors()], 422);
+        }
+
+        // The console's panel shows the scheme and the text size: its reset gives back those two.
+        $dropped = $axis !== '' ? [$axis] : (AdminPlane::isPlatform() ? ['scheme', 'text_size'] : null);
+        foreach ($dropped ?? [null] as $field) {
+            UserPreferences::forget($user, $field === null ? ['theme'] : ['theme', $field]);
+        }
         UserPreferences::reload($user);
 
         if ($support->active()) {
             $preferences = Cast::arr($user->preferences);
-            $kept = AdminPlane::isPlatform() ? Arr::except(Cast::arr($preferences['theme'] ?? null), 'scheme') : [];
+            $kept = $dropped === null ? [] : Arr::except(Cast::arr($preferences['theme'] ?? null), $dropped);
             $user->preferences = [...$preferences, 'theme' => $kept];
         }
 
@@ -91,7 +102,8 @@ final class ThemePreferenceController
     {
         $rules = [];
         foreach (AdminChromeResolver::FIELDS as $field => $allowed) {
-            $rules[$field] = ['sometimes', 'string', Rule::in($allowed)];
+            // the scheme also takes "follow the device", as My account does
+            $rules[$field] = ['sometimes', 'string', Rule::in($field === 'scheme' ? [...$allowed, AdminChromeResolver::SCHEME_AUTO] : $allowed)];
         }
 
         return $rules;

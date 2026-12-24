@@ -128,8 +128,8 @@
                         <div id="cs-ptab-info" role="note" x-show="info" x-cloak
                              class="rounded-lg border border-border bg-surface px-3 py-2.5 text-caption leading-relaxed text-text [overflow-wrap:break-word]">{{ __('catalog.drawer_products_help') }}</div>
                     </div>
-                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $drawerProducts ? 'true' : 'false' }}" aria-labelledby="cs-ptab-l"
-                            wire:click="$toggle('drawerProducts')"></button>
+                    <x-bs-admin::switch :checked="$drawerProducts" aria-labelledby="cs-ptab-l"
+                        wire:click="$toggle('drawerProducts')" />
                 </div>
                 @error('drawerProducts')
                     <x-bs-admin::field-error class="mt-2">{{ $message }}</x-bs-admin::field-error>

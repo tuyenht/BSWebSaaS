@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Entries\EntryListFilter;
 use App\Modules\Admin\Support\Entries\EntryListGuide;
 use App\Modules\Admin\Support\Entries\EntryListQuery;
 use App\Modules\Admin\Support\Entries\EntryRefusal;
+use App\Modules\Admin\Support\Entries\LegalDocumentFilter;
 use App\Modules\Admin\Support\Entries\ListCursor;
 use App\Modules\Admin\Support\Entries\ListGroup;
 use App\Modules\Admin\Support\Entries\PageKindNames;
@@ -16,6 +17,7 @@ use App\Modules\Admin\Support\Entries\PostRoleNote;
 use App\Modules\Admin\Support\Entries\ScheduleInput;
 use App\Modules\Admin\Support\Entries\SectionListViews;
 use App\Modules\Admin\Support\FirstHints;
+use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Admin\Support\TreeRows;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
@@ -26,6 +28,7 @@ use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
+use App\Modules\Cms\Data\LegalDocumentData;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
@@ -36,6 +39,7 @@ use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\HomePageLockedException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
@@ -44,6 +48,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Queries\LegalDocumentList;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\BlankEntrySlug;
@@ -70,6 +75,7 @@ use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Shared\Support\Slugger;
+use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -222,6 +228,21 @@ final class Index extends Component
     /** @var list<string> the categories as they were before a change from the browser (see updating()) */
     private array $catBefore = [];
 
+    /** @var list<string> «Năm ban hành», and below «Cơ quan ban hành» and «Tình trạng hiệu lực»: the «Văn bản» list only (documents()) */
+    #[Url(as: 'year')]
+    public array $yearF = [];
+
+    /** @var list<string> */
+    #[Url(as: 'issuer')]
+    public array $issuerF = [];
+
+    /** The search inside «Cơ quan ban hành», on a website with more issuers than the filter lists: it narrows the choices, never the list. */
+    public string $issuerQuery = '';
+
+    /** @var list<string> */
+    #[Url(as: 'validity')]
+    public array $validityF = [];
+
     /** The section's categories, read once per request (a post list only). */
     private ?CategoryTree $catTree = null;
 
@@ -297,6 +318,15 @@ final class Index extends Component
     /** Translation states: every site language has content, some do, only one does. */
     public const array TRANS = ['full', 'partial', 'none'];
 
+    /** The states of a document (LegalDocumentDetail::whereState()), in the filter's order. */
+    public const array VALIDITY = ['in_force', 'not_yet', 'partial', 'expired'];
+
+    /** The longest issuer the filter searches for, as one is stored. */
+    private const int ISSUER_QUERY_MAX = 255;
+
+    /** The most issuers one address may choose. */
+    private const int ISSUERS_CHOSEN = 50;
+
     /**
      * The address parameter the editor adds, with the entry's ulid, when it leaves for this list after
      * «Chuyển vào Thùng rác»: the list says the move with its own message and «Hoàn tác»
@@ -305,7 +335,7 @@ final class Index extends Component
     public const string TRASHED_IN_EDITOR = 'trashed';
 
     /** Sort keys, each with the one type it belongs to (null = both). */
-    public const array SORTS = ['order' => 'page', 'name' => null, 'updated' => null, 'pub' => 'post', 'status' => null, 'views' => null, 'creator' => null];
+    public const array SORTS = ['order' => 'page', 'issued' => 'post', 'name' => null, 'updated' => null, 'pub' => 'post', 'status' => null, 'views' => null, 'creator' => null];
 
     /**
      * Optional columns of a wide list ("Cột"), in the menu's order, and the ones on until the member says
@@ -333,6 +363,12 @@ final class Index extends Component
 
     /** The most rows one bulk action takes: every one is locked and worked through in a single request. */
     private const int BULK_LIMIT = 200;
+
+    /** Why a scheduled page stays in the Trash while a page above it is there, and what brings it back. */
+    private const string HELD_BY_PARENT = 'entries.err_scheduled_parent';
+
+    /** Why a page stays in the Trash while a scheduled page under it is there too. */
+    private const string HELD_BY_TRASHED_SUB = 'entries.err_scheduled_sub_trashed';
 
     /** The longest reason a move from the list takes (the reason dialog stops there too). */
     private const int NOTE_MAX = 2000;
@@ -365,6 +401,8 @@ final class Index extends Component
     public function hydrate(): void
     {
         $this->authorize('viewAny', Entry::class);
+        // «Văn bản» switched off while its list stayed open: the section is gone, never every post in its place
+        abort_if($this->documents() && app(LegalDocumentSection::class)->hides(LegalDocumentSection::KEY), 404);
     }
 
     /** Whether this member's role may see entries at all (the screen's one read decision). */
@@ -404,6 +442,7 @@ final class Index extends Component
         // them), unless the address already chooses filters or a search (the admin search opens a row of
         // someone else's here, by its title) or they took that filter off before
         if ($this->mineFirst && $this->ownOnly() && $this->search === '' && $this->creatorF === [] && $this->catF === [] && $this->langF === []
+            && $this->yearF === [] && $this->issuerF === [] && $this->validityF === []
             && $this->templateF === [] && $this->transF === [] && $this->when === '' && $this->from === '' && $this->to === '') {
             $this->creatorF = [(string) $this->actingUser()->ulid];
         }
@@ -449,7 +488,7 @@ final class Index extends Component
         if ($name === 'creatorF') {
             $this->rememberMine();
         }
-        if (in_array($name, ['tab', 'catF', 'transF', 'langF', 'creatorF', 'templateF', 'when', 'from', 'to', 'sortKey', 'sortDir'], true)) {
+        if (in_array($name, ['yearF', 'issuerF', 'validityF', 'tab', 'catF', 'transF', 'langF', 'creatorF', 'templateF', 'when', 'from', 'to', 'sortKey', 'sortDir'], true)) {
             $this->clean();
             $this->restart();
         }
@@ -588,7 +627,14 @@ final class Index extends Component
             $this->templateF = $this->toggleIn($this->templateF, $value);
         } elseif ($group === 'trans' && in_array($value, self::TRANS, true)) {
             $this->transF = $this->toggleIn($this->transF, $value);
+        } elseif ($group === 'year') {
+            $this->yearF = $this->toggleIn($this->yearF, $value);
+        } elseif ($group === 'issuer') {
+            $this->issuerF = $this->toggleIn($this->issuerF, $value);
+        } elseif ($group === 'validity') {
+            $this->validityF = $this->toggleIn($this->validityF, $value);
         }
+        $this->cleanDocuments();
 
         $this->restart();
     }
@@ -606,6 +652,12 @@ final class Index extends Component
             $this->templateF = [];
         } elseif ($group === 'trans') {
             $this->transF = [];
+        } elseif ($group === 'year') {
+            $this->yearF = [];
+        } elseif ($group === 'issuer') {
+            $this->issuerF = [];
+        } elseif ($group === 'validity') {
+            $this->validityF = [];
         }
 
         $this->restart();
@@ -620,6 +672,8 @@ final class Index extends Component
         $this->rememberMine();
         $this->templateF = [];
         $this->transF = [];
+        $this->yearF = $this->issuerF = $this->validityF = [];
+        $this->issuerQuery = '';
         $this->when = $this->from = $this->to = '';
         $this->search = '';
         if ($this->tab !== 'all') {
@@ -696,7 +750,7 @@ final class Index extends Component
                 }
                 $moved = app(PublishEntry::class)->attempt($entry, $locale, $user)['moved'];
                 // not moved: no longer a draft (someone sent or published it meanwhile)
-                $moved ? $this->toast(__('entries.ed.toast_sent', ['unit' => __('entries.noun_'.$entry->type)])) : $this->toastStaleRow();
+                $moved ? $this->toast(__('entries.ed.toast_sent', ['unit' => $this->words('entries.noun_'.$entry->type)])) : $this->toastStaleRow();
 
                 return;
             }
@@ -708,7 +762,7 @@ final class Index extends Component
                 return; // scheduled has its own datetime path; the retired private and unknown values are ignored
             }
         } catch (WorkflowGovernedException) {
-            $this->toast(__('entries.workflow_governed'));
+            $this->toast($this->words('entries.workflow_governed'));
 
             return;
         } catch (RouteConflictException $e) {
@@ -729,8 +783,9 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // an official document: the sentence names what is missing
 
             return;
-        } catch (ExpiredContentException $refused) {
-            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
+        } catch (ExpiredContentException|PublishBlockedException $refused) {
+            // past its end time (the end time is moved or cleared first), or its content still holds an error of «Kiểm tra trước khi đăng»
+            $this->refuse($refused->getMessage());
 
             return;
         } catch (AuthorizationException $refused) {
@@ -770,7 +825,7 @@ final class Index extends Component
         }
         $transition = $workflow->transitions()->where('key', $key)->first();
         if (! $transition instanceof WorkflowTransition) {
-            $this->toast(__('admin.wfb.err_stale'));
+            $this->toast($this->words('admin.wfb.err_stale'));
 
             return;
         }
@@ -783,15 +838,16 @@ final class Index extends Component
         try {
             $this->move($entry, $key, $note);
         } catch (InvalidTransitionException) {
-            $this->toast(__('admin.wfb.err_stale'));   // moved on elsewhere meanwhile, or the flow changed
+            $this->toast($this->words('admin.wfb.err_stale'));   // moved on elsewhere meanwhile, or the flow changed
 
             return;
         } catch (IncompleteLegalDocumentException $refused) {
             $this->refuse($refused->getMessage());   // an official document: the sentence names what is missing
 
             return;
-        } catch (ExpiredContentException $refused) {
-            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
+        } catch (ExpiredContentException|PublishBlockedException $refused) {
+            // past its end time (the end time is moved or cleared first), or its content still holds an error of «Kiểm tra trước khi đăng»
+            $this->refuse($refused->getMessage());
 
             return;
         } catch (AuthorizationException $refused) {
@@ -799,7 +855,7 @@ final class Index extends Component
 
             return;
         } catch (RouteConflictException) {
-            $this->toast(__('admin.inbox.err_slug'));
+            $this->toast($this->words('admin.inbox.err_slug'));
 
             return;
         } catch (EntryNotGovernedException) {
@@ -821,12 +877,12 @@ final class Index extends Component
         $workflow = $this->governed ? $this->sectionWorkflow() : null;
         $transition = $workflow?->transitions->firstWhere('key', $key);
         if (! $workflow instanceof Workflow || ! $transition instanceof WorkflowTransition || $transition->requires_note) {
-            $this->toast(__($workflow === null ? 'admin.wfb.err_not_governed' : 'admin.wfb.err_stale'));
+            $this->toast($this->words($workflow === null ? 'admin.wfb.err_not_governed' : 'admin.wfb.err_stale'));
 
             return;
         }
         $user = $this->actingUser();
-        $replace = ['label' => $transition->label, 'noun' => __('entries.noun_'.$this->entryType)];
+        $replace = ['label' => $transition->label, 'noun' => $this->words('entries.noun_'.$this->entryType)];
 
         $this->reportBulk($this->runBulk(
             'entries.bulk_moved',
@@ -872,7 +928,7 @@ final class Index extends Component
         } catch (SchedulePastException) {
             return Cast::string(__('entries.sched_err_past'));   // the time passed while the row was locked
         } catch (WorkflowGovernedException) {
-            $this->toast(__('entries.workflow_governed'));
+            $this->toast($this->words('entries.workflow_governed'));
 
             return null;
         } catch (EntryDraftRejectedException $refused) {
@@ -887,8 +943,9 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // the live Home page: the menu hides the item, the action refuses it
 
             return null;
-        } catch (ExpiredContentException $refused) {
-            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
+        } catch (ExpiredContentException|PublishBlockedException $refused) {
+            // past its end time (the end time is moved or cleared first), or its content still holds an error of «Kiểm tra trước khi đăng»
+            $this->refuse($refused->getMessage());
 
             return null;
         } catch (AuthorizationException $refused) {
@@ -922,8 +979,9 @@ final class Index extends Component
             $this->toastStaleRow();
 
             return;
-        } catch (ExpiredContentException $refused) {
-            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
+        } catch (ExpiredContentException|PublishBlockedException $refused) {
+            // past its end time (the end time is moved or cleared first), or its content still holds an error of «Kiểm tra trước khi đăng»
+            $this->refuse($refused->getMessage());
 
             return;
         } catch (AuthorizationException $refused) {
@@ -937,7 +995,7 @@ final class Index extends Component
             return;
         }
 
-        $this->toast(__('entries.unsched_done', ['noun' => __('entries.noun_'.$entry->type), 'step' => app(ApproveEntryForLater::class)->stepAfterCancel($entry->refresh())]));
+        $this->toast(__('entries.unsched_done', ['noun' => $this->words('entries.noun_'.$entry->type), 'step' => app(ApproveEntryForLater::class)->stepAfterCancel($entry->refresh())]));
     }
 
     /**
@@ -982,7 +1040,7 @@ final class Index extends Component
         }
         if (app(SaveEntryDraft::class)->holdsBack($entry, $this->actingUser())) {
             // visitors keep the live version: this edit belongs in the pending change, made in the editor
-            $this->refuse(Cast::string(__('entries.err_edit_in_change', ['noun' => __('entries.noun_'.$entry->type)])));
+            $this->refuse(Cast::string(__('entries.err_edit_in_change', ['noun' => $this->words('entries.noun_'.$entry->type)])));
 
             return;
         }
@@ -1005,7 +1063,7 @@ final class Index extends Component
 
         $translation->update(['title' => $value]);
         $this->recordLiveEdit($entry, $translation);
-        $this->toast(__('entries.title_saved', ['noun' => __('entries.noun_'.$entry->type)]));
+        $this->toast(__('entries.title_saved', ['noun' => $this->words('entries.noun_'.$entry->type)]));
     }
 
     /**
@@ -1051,7 +1109,7 @@ final class Index extends Component
         }
         if (app(SaveEntryDraft::class)->holdsBack($entry, $this->actingUser())) {
             // visitors keep the live version: this edit belongs in the pending change, made in the editor
-            $this->refuse(Cast::string(__('entries.err_edit_in_change', ['noun' => __('entries.noun_'.$entry->type)])));
+            $this->refuse(Cast::string(__('entries.err_edit_in_change', ['noun' => $this->words('entries.noun_'.$entry->type)])));
 
             return;
         }
@@ -1148,14 +1206,14 @@ final class Index extends Component
             $copy = app(DuplicateEntry::class)->handle($entry, $this->actingUser());
         } catch (AuthorizationException $e) {
             // DuplicateEntry words its own refusals (no right to create, outside the limits, in the Trash)
-            $this->refuse($e->getMessage() !== '' ? $e->getMessage() : __('entries.err_duplicate_refused'));
+            $this->refuse($e->getMessage() !== '' ? $e->getMessage() : $this->words('entries.err_duplicate_refused'));
 
             return;
         }
         // Materialize the copied block images into the usage index, exactly as the editor does on save.
         app(EntryBlockMediaReconciler::class)->reconcile($copy);
 
-        $this->toast(__('entries.duplicated', ['noun' => __('entries.noun_'.$entry->type)]));
+        $this->toast(__('entries.duplicated', ['noun' => $this->words('entries.noun_'.$entry->type)]));
     }
 
     /**
@@ -1246,14 +1304,15 @@ final class Index extends Component
         $this->selected = array_values(array_diff($this->selected, $ulids));
         $this->sayTrashed($ulids, count($rows) === 1
             ? Cast::string(__('entries.trashed_one', ['name' => $this->titleOf($entry)]))
-            : Cast::string(__('entries.trashed_many', ['count' => count($rows), 'noun' => __('entries.noun_'.$entry->type)])));
+            : Cast::string(__('entries.trashed_many', ['count' => count($rows), 'noun' => $this->words('entries.noun_'.$entry->type)])));
     }
 
     /**
      * «Hoàn tác» on the message of a move to the Trash: every row it moved comes back, each through
      * the same rule and policy as «Khôi phục» (a row restored or purged meanwhile is left out). A
      * branch of sub-pages or several moves joined in one message can hold more than BULK_LIMIT rows:
-     * they come back BULK_LIMIT at a time, never refused for their number.
+     * they come back BULK_LIMIT at a time, never refused for their number. A scheduled page is held as
+     * bulkRestore() holds it.
      */
     public function undoTrash(): void
     {
@@ -1277,16 +1336,19 @@ final class Index extends Component
             $ulids,
             capped: false,
             first: $this->lockPageTree(...),
+            waits: fn (array $rows): array => app(ScheduledSubPages::class)->trashedAbove($rows, $user),
         );
         if ($run === null) {
             return;
         }
 
         $back = count($run['done']);
-        $said = $back === 0 ? [] : [Cast::string(__('entries.undo_trash_done', ['count' => $back, 'noun' => __('entries.noun_'.$this->entryType)]))];
-        if ($this->capWords !== []) {
-            // a section the plan does not give takes no post back: why, after how many others came back
-            $this->refuse(implode(' · ', [...$said, ...array_keys($this->capWords)]));
+        $said = $back === 0 ? [] : [Cast::string(__('entries.undo_trash_done', ['count' => $back, 'noun' => $this->words('entries.noun_'.$this->entryType)]))];
+        $why = [...array_keys($this->capWords), ...($run['held'] === null ? [] : [$this->heldSentence($run['held']['row'], self::HELD_BY_PARENT)])];
+        if ($why !== []) {
+            // a section the plan does not give takes no post back, a scheduled page waits for the page above
+            // it: why, after how many others came back
+            $this->refuse(implode(' · ', [...$said, ...$why]));
 
             return;
         }
@@ -1723,6 +1785,11 @@ final class Index extends Component
         }
     }
 
+    /**
+     * «Khôi phục» on a row. A scheduled page goes live by itself, so under a page still in the Trash (its
+     * address would lack that page's link) it comes back only for a member who may publish it
+     * (ScheduledSubPages::trashedAbove); the parent first, or both ticked together, for everyone else.
+     */
     public function restore(string $ulid): void
     {
         $entry = $this->findTrashedEntry($ulid);
@@ -1736,26 +1803,44 @@ final class Index extends Component
         }
         // a page comes back under the site's page-tree lock, taken first as a move takes it, then read again
         try {
-            $back = DB::transaction(function () use ($entry): bool {
-                $this->lockPageTree();
+            $outcome = DB::transaction(function () use ($entry): string {
+                if ($entry->type === 'page') {
+                    PageRules::lock(app(CurrentSite::class)->id());
+                }
                 $trashed = Entry::onlyTrashed()->whereKey($entry->id)->first();
+                if ($trashed === null) {
+                    return 'gone';
+                }
+                if (app(ScheduledSubPages::class)->trashedAbove([$trashed], $this->actingUser()) !== []) {
+                    return 'held';
+                }
 
-                return $trashed !== null && $trashed->restore();
+                return $trashed->restore() ? 'back' : 'gone';
             });
         } catch (SectionReadOnlyException $refused) {
             $this->refuse($refused->getMessage());
 
             return;
         }
-        if (! $back) {
+        if ($outcome === 'held') {
+            $this->refuse(Cast::string(__(self::HELD_BY_PARENT)));
+
+            return;
+        }
+        if ($outcome === 'gone') {
             $this->toastStaleRow();
 
             return;
         }
 
-        $this->toast(__('entries.restored', ['noun' => __('entries.noun_'.$entry->type)]));
+        $this->toast(__('entries.restored', ['noun' => $this->words('entries.noun_'.$entry->type)]));
     }
 
+    /**
+     * «Xóa vĩnh viễn» on a row. Where page addresses are nested, a page that still has a scheduled page
+     * under it, in the Trash or not, is deleted only by a member who may publish that one: the link to its
+     * parent, and the address it was scheduled at, are lost for good (ScheduledSubPages::scheduledUnder).
+     */
     public function forceDelete(string $ulid): void
     {
         $entry = $this->findTrashedEntry($ulid);   // only what is in the Trash is ever purged
@@ -1767,7 +1852,34 @@ final class Index extends Component
         if (! $this->allowed('forceDelete', $entry, 'delete')) {
             return;
         }
-        $entry->forceDelete(); // EntryObserver clears the block-image usage index
+        if ($entry->type === 'page' && app(PermalinkConfig::class)->pagesNested()) {
+            $outcome = DB::transaction(function () use ($entry): string|int {
+                PageRules::lock(app(CurrentSite::class)->id());
+                $trashed = Entry::onlyTrashed()->whereKey($entry->id)->first();
+                if ($trashed === null) {
+                    return 'gone';
+                }
+                $below = app(ScheduledSubPages::class)->scheduledUnder([$trashed], $this->actingUser())[$trashed->id] ?? [];
+                if ($below !== []) {
+                    return array_key_first($below);
+                }
+                $trashed->forceDelete();
+
+                return 'done';
+            });
+            if (is_int($outcome)) {
+                $this->refuse($this->heldBelow($entry->id, $outcome));
+
+                return;
+            }
+            if ($outcome === 'gone') {
+                $this->toastStaleRow();
+
+                return;
+            }
+        } else {
+            $entry->forceDelete(); // EntryObserver clears the block-image usage index
+        }
 
         $this->toast(__('entries.destroyed'));
     }
@@ -1909,11 +2021,15 @@ final class Index extends Component
         $run['done'] === [] ? $this->toast($message) : $this->sayTrashed($run['done'], $message);
     }
 
+    /**
+     * «Khôi phục (N)». A scheduled page this member may not publish comes back once every page above it is
+     * out of the Trash, those ticked with it included: ticked alone it is skipped, and the message says why.
+     */
     public function bulkRestore(): void
     {
         $user = $this->actingUser();
 
-        $this->reportBulk($this->runBulk(
+        $run = $this->runBulk(
             'entries.bulk_restored',
             'entries.bulk_skipped_trash',
             fn (Entry $entry): bool => $this->whyNotRestore($entry, $user) === null,
@@ -1923,14 +2039,21 @@ final class Index extends Component
                 return $entry->restore();
             },
             first: $this->lockPageTree(...),
-        ), 'entries.bulk_restored', 'entries.bulk_skipped_trash');
+            waits: fn (array $rows): array => app(ScheduledSubPages::class)->trashedAbove($rows, $user),
+        );
+        $this->reportBulk($run, 'entries.bulk_restored', 'entries.bulk_skipped_trash',
+            held: isset($run['held']) ? $this->heldSentence($run['held']['row'], self::HELD_BY_PARENT) : null);
     }
 
+    /**
+     * «Xóa vĩnh viễn (N)». A page with a scheduled page under it this member may not publish goes only once
+     * that one is gone too, ticked with it included; else it is skipped, and the message names that page.
+     */
     public function bulkForceDelete(): void
     {
         $user = $this->actingUser();
 
-        $this->reportBulk($this->runBulk(
+        $run = $this->runBulk(
             'entries.bulk_destroyed',
             'entries.bulk_skipped_trash',
             fn (Entry $entry): bool => $this->whyNotForceDelete($entry, $user) === null,
@@ -1940,7 +2063,15 @@ final class Index extends Component
                 return (bool) $entry->forceDelete();
             },
             beforeChunk: EntryBytes::purging(...),   // what a locked chunk takes of the storage in one read, not one per row
-        ), 'entries.bulk_destroyed', 'entries.bulk_skipped_trash');
+            first: function (): void {
+                if (app(PermalinkConfig::class)->pagesNested()) {
+                    $this->lockPageTree();
+                }
+            },
+            waits: fn (array $rows): array => $this->waitsToGo($rows, $user),
+        );
+        $this->reportBulk($run, 'entries.bulk_destroyed', 'entries.bulk_skipped_trash',
+            held: isset($run['held']) ? $this->heldBelow($run['held']['row'], $run['held']['for']) : null);
     }
 
     /*
@@ -1997,6 +2128,7 @@ final class Index extends Component
     {
         return match (true) {
             ! $entry->trashed() => 'entries.skip_not_in_trash',
+            $this->offItsList($entry) => 'entries.skip_gone',
             ! $user->can('restore', $entry) => $this->whyRefused($entry, $user, 'delete'),
             default => null,
         };
@@ -2006,9 +2138,82 @@ final class Index extends Component
     {
         return match (true) {
             ! $entry->trashed() => 'entries.skip_not_in_trash',
+            $this->offItsList($entry) => 'entries.skip_gone',
             ! $user->can('forceDelete', $entry) => $this->whyRefused($entry, $user, 'delete'),
             default => null,
         };
+    }
+
+    /**
+     * A page named on a list of posts (a forged selection): it leaves the Trash from the Trang list only,
+     * whose runs hold the page tree still (lockPageTree()).
+     */
+    private function offItsList(Entry $entry): bool
+    {
+        return $entry->type === 'page' && $this->entryType !== 'page';
+    }
+
+    /**
+     * The scheduled pages this member may not publish under each of these pages, by id
+     * (ScheduledSubPages::scheduledUnder).
+     *
+     * @param  iterable<Entry>  $rows
+     * @return array<int, list<int>>
+     */
+    private function waitsToGo(iterable $rows, User $user): array
+    {
+        return array_map(array_keys(...), app(ScheduledSubPages::class)->scheduledUnder($rows, $user));
+    }
+
+    /**
+     * The rule $why, and then: a row that waits for others ($waits, as runBulk() takes them) is left out,
+     * for $reason, unless each of those is itself a ticked row the action is for.
+     *
+     * @param  Closure(Entry): ?string  $why
+     * @param  array<int, list<int>>  $waits
+     * @param  iterable<Entry>  $rows  the ticked rows
+     * @return Closure(Entry): ?string
+     */
+    private function orWaits(Closure $why, array $waits, iterable $rows, string $reason): Closure
+    {
+        $go = [];
+        foreach ($waits === [] ? [] : $rows as $row) {
+            if ($why($row) === null) {
+                $go[] = $row->id;
+            }
+        }
+
+        return static fn (Entry $entry): ?string => $why($entry) ?? (array_diff($waits[$entry->id] ?? [], $go) === [] ? null : $reason);
+    }
+
+    /**
+     * Why a row stays: the scheduled page it is about, by name, and the sentence $why (HELD_BY_PARENT
+     * where that page itself waits in the Trash).
+     */
+    private function heldSentence(int $scheduledId, string $why = ScheduledSubPages::LOCKED): string
+    {
+        return ScheduledSubPages::sentence(app(ScheduledSubPages::class)->nameOf($scheduledId), $why);
+    }
+
+    /**
+     * Why a page is not deleted for good: the scheduled page under it. One that is itself in the Trash has
+     * no «Hủy hẹn giờ» there, so its sentence says what helps; it is named to whoever finds it in their Trash.
+     * A page with too many below it to read waits for scheduled pages that may be elsewhere: none is named then.
+     */
+    private function heldBelow(int $pageId, int $scheduledId): string
+    {
+        if (! app(ScheduledSubPages::class)->isUnder($scheduledId, $pageId)) {
+            return Cast::string(__('entries.err_too_many_below'));
+        }
+        $sub = Entry::onlyTrashed()->whereKey($scheduledId)->first(['id', 'author_id']);
+        if ($sub === null) {
+            return $this->heldSentence($scheduledId);
+        }
+        $user = $this->actingUser();
+
+        return $user->can('entries.delete.any') || $sub->author_id === $user->id
+            ? $this->heldSentence($scheduledId, self::HELD_BY_TRASHED_SUB)
+            : ScheduledSubPages::sentence('', self::HELD_BY_TRASHED_SUB);
     }
 
     /**
@@ -2129,21 +2334,27 @@ final class Index extends Component
      *                        number BULK_LIMIT at a time, in one transaction (the rows «Hoàn tác» names)
      * @param  (callable(list<Entry>): void)|null  $beforeChunk  runs on each locked chunk before its rows
      * @param  (callable(): void)|null  $first  runs first inside the run's transaction, before any row is read
-     * @return array{tally: array<string, int>, done: list<string>}|null what the run did; null when
-     *                                                                   it did nothing (already told)
+     * @param  (callable(list<Entry>): array<int, list<int>>)|null  $waits  the rows of a locked chunk that may go only once
+     *                                                                      other rows have: row id => the ids it waits for. They
+     *                                                                      run after all others, and one whose rows did not all
+     *                                                                      go in this run is skipped (`held`: the first such row
+     *                                                                      and one it waited for)
+     * @return array{tally: array<string, int>, done: list<string>, held: array{row: int, for: int}|null}|null what the run did;
+     *                                                                                                         null when it did nothing (already told)
      */
-    private function runBulk(string $doneKey, string $skippedKey, callable $eligible, callable $action, ?array $ulids = null, bool $capped = true, ?callable $beforeChunk = null, ?callable $first = null): ?array
+    private function runBulk(string $doneKey, string $skippedKey, callable $eligible, callable $action, ?array $ulids = null, bool $capped = true, ?callable $beforeChunk = null, ?callable $first = null, ?callable $waits = null): ?array
     {
         $fromSelection = $ulids === null;
         $ulids ??= $this->selected;
         if ($capped && count($ulids) > self::BULK_LIMIT) {
-            $this->toast(__('entries.bulk_too_many', ['max' => self::BULK_LIMIT]));
+            $this->toast($this->words('entries.bulk_too_many', ['max' => self::BULK_LIMIT]));
 
             return null;
         }
 
-        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_document_incomplete' => 0, 'entries.err_cap_full' => 0, 'entries.bulk_failed' => 0];
+        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_blocked' => 0, 'entries.bulk_document_incomplete' => 0, 'entries.err_cap_full' => 0, 'entries.bulk_failed' => 0];
         $done = [];
+        $held = null;
         $counts = app(CategoryItemCounts::class);
 
         DB::beginTransaction();
@@ -2151,18 +2362,50 @@ final class Index extends Component
             if ($first !== null) {
                 $first();
             }
-            $counts->batch(function () use (&$tally, &$done, $ulids, $counts, $eligible, $action, $doneKey, $skippedKey, $beforeChunk): void {
+            $counts->batch(function () use (&$tally, &$done, &$held, $ulids, $counts, $eligible, $action, $doneKey, $skippedKey, $beforeChunk, $waits): void {
+                $doneIds = [];
+                $later = [];
+                $run = function (Entry $entry) use (&$tally, &$done, &$doneIds, $counts, $eligible, $action, $doneKey, $skippedKey): void {
+                    $key = $this->bulkRow($counts, $entry, $eligible, $action, $doneKey, $skippedKey);
+                    $tally[$key]++;
+                    if ($key === $doneKey) {
+                        $done[] = $entry->ulid;
+                        $doneIds[] = $entry->id;
+                    }
+                };
                 foreach ($this->selectedChunks($ulids) as $chunk) {
                     if ($beforeChunk !== null) {
                         $beforeChunk(array_values($chunk->all()));
                     }
+                    $waiting = $waits === null ? [] : $waits(array_values($chunk->all()));
                     foreach ($chunk as $entry) {
-                        $key = $this->bulkRow($counts, $entry, $eligible, $action, $doneKey, $skippedKey);
-                        $tally[$key]++;
-                        if ($key === $doneKey) {
-                            $done[] = $entry->ulid;
+                        if (($waiting[$entry->id] ?? []) === []) {
+                            $run($entry);
+                        } else {
+                            $later[] = [$entry, $waiting[$entry->id]];
                         }
                     }
+                }
+                // Fewest first is their order within a chunk: a row that waits for another waiting row also waits for all
+                // that one waits for. Rows of two chunks were asked about at different moments, so the rest is gone over
+                // again until a pass runs none of them.
+                usort($later, static fn (array $a, array $b): int => count($a[1]) <=> count($b[1]));
+                do {
+                    $before = count($later);
+                    $still = [];
+                    foreach ($later as [$entry, $for]) {
+                        $left = array_values(array_diff($for, $doneIds));
+                        if ($left === [] || ! $eligible($entry)) {
+                            $run($entry);
+                        } else {
+                            $still[] = [$entry, $left];
+                        }
+                    }
+                    $later = $still;
+                } while ($later !== [] && count($later) < $before);
+                foreach ($later as [$entry, $left]) {
+                    $tally[$skippedKey]++;
+                    $held ??= ['row' => $entry->id, 'for' => $left[0]];
                 }
             });
             DB::commit();
@@ -2171,7 +2414,7 @@ final class Index extends Component
             if (! ConcurrencyError::is($e)) {
                 throw $e;
             }
-            $this->toast(__('entries.bulk_conflict'));
+            $this->toast($this->words('entries.bulk_conflict'));
 
             return null;
         }
@@ -2180,23 +2423,24 @@ final class Index extends Component
             $this->selected = [];
         }
 
-        return ['tally' => $tally, 'done' => $done];
+        return ['tally' => $tally, 'done' => $done, 'held' => $held];
     }
 
     /**
      * The one toast of a bulk run: what was done, then what was skipped, governed or failed, and
-     * why the Home page, or a page with sub-pages, was left out when one was among the rows.
+     * why the Home page, a page with sub-pages, or a page held by a scheduled one ($held, the
+     * sentence) was left out when one was among the rows.
      *
-     * @param  array{tally: array<string, int>, done: list<string>}  $run
+     * @param  array{tally: array<string, int>, done: list<string>, held: array{row: int, for: int}|null}  $run
      * @param  array<string, string>  $replace
      */
-    private function bulkMessage(array $run, string $doneKey, string $skippedKey, bool $homeAmong = false, bool $parentAmong = false, array $replace = []): string
+    private function bulkMessage(array $run, string $doneKey, string $skippedKey, bool $homeAmong = false, bool $parentAmong = false, array $replace = [], ?string $held = null): string
     {
         $tally = $run['tally'];
-        $parts = [Cast::string(__($doneKey, ['count' => $tally[$doneKey]] + $replace))];
-        foreach ([$skippedKey, 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_document_incomplete', 'entries.bulk_failed'] as $key) {
+        $parts = [$this->words($doneKey, ['count' => $tally[$doneKey]] + $replace)];
+        foreach ([$skippedKey, 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_blocked', 'entries.bulk_document_incomplete', 'entries.bulk_failed'] as $key) {
             if ($tally[$key] > 0) {
-                $parts[] = Cast::string(__($key, ['count' => $tally[$key]]));
+                $parts[] = $this->words($key, ['count' => $tally[$key]]);
             }
         }
         // rows the plan's cap refused (a copy is a new entry): its own sentence, the same as the editor's
@@ -2209,18 +2453,21 @@ final class Index extends Component
         if ($parentAmong && $tally[$skippedKey] > 0) {
             $parts[] = Cast::string(__('entries.skip_kids_note'));
         }
+        if ($held !== null) {
+            $parts[] = $held;
+        }
 
         return implode(' ', $parts);
     }
 
     /**
-     * @param  array{tally: array<string, int>, done: list<string>}|null  $run
+     * @param  array{tally: array<string, int>, done: list<string>, held: array{row: int, for: int}|null}|null  $run
      * @param  array<string, string>  $replace  more words for the done line («Đã “Duyệt đăng” 3 bài viết»)
      */
-    private function reportBulk(?array $run, string $doneKey, string $skippedKey, bool $homeAmong = false, array $replace = []): void
+    private function reportBulk(?array $run, string $doneKey, string $skippedKey, bool $homeAmong = false, array $replace = [], ?string $held = null): void
     {
         if ($run !== null) {
-            $this->toast($this->bulkMessage($run, $doneKey, $skippedKey, $homeAmong, replace: $replace));
+            $this->toast($this->bulkMessage($run, $doneKey, $skippedKey, $homeAmong, replace: $replace, held: $held));
         }
     }
 
@@ -2259,7 +2506,7 @@ final class Index extends Component
         $before = $this->toastMsg !== '' ? ($this->trashUndo ?? []) : [];
         $all = array_values(array_unique([...$before, ...$ulids]));
         if ($before !== []) {
-            $message = Cast::string(__('entries.trashed_many', ['count' => count($all), 'noun' => __('entries.noun_'.$this->entryType)]));
+            $message = Cast::string(__('entries.trashed_many', ['count' => count($all), 'noun' => $this->words('entries.noun_'.$this->entryType)]));
         }
         $this->say($message, $all);
     }
@@ -2392,6 +2639,8 @@ final class Index extends Component
             $this->capWords[$full->getMessage()] = true;
 
             return 'entries.err_cap_full';    // the plan takes no more pages and posts, or none in this section: said once, in the plan's words
+        } catch (PublishBlockedException) {
+            return 'entries.bulk_blocked';    // still a template's sample text, a placeholder or a reference that leads nowhere
         } catch (AuthorizationException) {
             return $skippedKey;               // not theirs to change: an expected answer, not a fault
         } catch (RouteConflictException) {
@@ -2606,7 +2855,7 @@ final class Index extends Component
 
     private function toastStaleRow(): void
     {
-        $this->toast(__('entries.row_stale'));
+        $this->toast($this->words('entries.row_stale'));
     }
 
     private function actingUser(): User
@@ -2615,6 +2864,16 @@ final class Index extends Component
         assert($user instanceof User);
 
         return $user;
+    }
+
+    /**
+     * A text of this list in the words of its section («văn bản» for «bài» in «Văn bản»).
+     *
+     * @param  array<string, string|int>  $replace
+     */
+    private function words(string $key, array $replace = []): string
+    {
+        return SectionWords::text($this->section, $key, $replace);
     }
 
     private function toast(string $message): void
@@ -2826,6 +3085,24 @@ final class Index extends Component
         return array_values(array_intersect($known, array_filter($values, 'is_string')));
     }
 
+    /**
+     * The texts and whole numbers (as text: a year may come as either) among values the browser sent.
+     *
+     * @param  array<mixed>  $values
+     * @return list<string>
+     */
+    private static function texts(array $values): array
+    {
+        $texts = [];
+        foreach ($values as $value) {
+            if (is_int($value) || is_string($value)) {
+                $texts[] = (string) $value;
+            }
+        }
+
+        return $texts;
+    }
+
     /** Public properties come from the browser: keep only values the screen knows. */
     private function clean(): void
     {
@@ -2846,6 +3123,7 @@ final class Index extends Component
             ))));
         }
         $this->catF = $this->entryType === 'post' ? array_values(array_unique(array_filter($this->catF, 'is_string'))) : [];
+        $this->cleanDocuments();
         if ($this->entryType !== 'post') {
             $this->when = $this->from = $this->to = ''; // Thời gian is a post filter (pages have no publish date to pick by)
         }
@@ -2862,6 +3140,122 @@ final class Index extends Component
         $this->sortDir = in_array($this->sortDir, ['asc', 'desc'], true) ? $this->sortDir : '';
     }
 
+    /** Whether this is the «Văn bản» section's list: its rows carry the facts of a document. */
+    private function documents(): bool
+    {
+        return $this->entryType === 'post' && $this->section === LegalDocumentSection::KEY;
+    }
+
+    /** The document filters, kept to values that can be one: a year of four digits, an issuer tidied as a save tidies it, a known state. */
+    private function cleanDocuments(): void
+    {
+        if (! $this->documents()) {
+            $this->yearF = $this->issuerF = $this->validityF = [];
+
+            return;
+        }
+        $this->yearF = array_values(array_unique(array_filter(self::texts($this->yearF), static fn (string $year): bool => preg_match('/^[1-9]\d{3}$/', $year) === 1)));
+        $issuers = array_map(static fn (string $issuer): string => LegalDocumentData::normalized(mb_substr($issuer, 0, 500)),
+            array_filter($this->issuerF, 'is_string'));
+        $this->issuerF = array_slice(array_values(array_unique(array_filter($issuers, static fn (string $issuer): bool => $issuer !== ''))), 0, self::ISSUERS_CHOSEN);
+        $this->validityF = self::known($this->validityF, self::VALIDITY);
+    }
+
+    /**
+     * What the «Văn bản» list asks for of its own; null on every other list. A search that starts with the
+     * name of a kind («Quyết định số 15») is read as that kind and the words after it.
+     */
+    private function documentFilter(CategoryTree $tree): ?LegalDocumentFilter
+    {
+        if (! $this->documents()) {
+            return null;
+        }
+        [$kind, $rest] = $this->kindSearched($tree);
+
+        return new LegalDocumentFilter(array_map(intval(...), $this->yearF), $this->issuerF, $this->validityF, $kind === null ? [] : $tree->idsUnder([$kind]), $rest);
+    }
+
+    /**
+     * The kind the search names first (the longest name that fits; its ulid) and the words after it.
+     *
+     * @return array{0: string|null, 1: string}
+     */
+    private function kindSearched(CategoryTree $tree): array
+    {
+        $typed = trim(mb_substr(trim($this->search), 0, 100));
+        $folded = VietnameseFold::text($typed);
+        $kind = null;
+        $length = 0;
+        foreach ($tree->options() as $option) {
+            $name = VietnameseFold::text($option['label']);
+            if (mb_strlen($name) > $length && ($folded === $name || str_starts_with($folded, $name.' '))) {
+                $kind = $option['ulid'];
+                $length = mb_strlen($name);
+            }
+        }
+
+        return $kind === null ? [null, $typed] : [$kind, trim(preg_replace('/^\s*so\b/u', '', mb_substr($folded, $length)) ?? '')];
+    }
+
+    /**
+     * The document filters' choices, chips and rows for the «Văn bản» list; null on every other list.
+     *
+     * @param  list<Entry>  $rows  the page's rows, their facts loaded
+     * @return array{years: list<array{value: string, label: string}>, issuers: list<array{value: string, label: string}>, issuerSearch: bool, validity: list<array{value: string, label: string}>, chips: list<array{group: string, value: string, label: string}>, rows: array<string, array{kind: string|null, number: string|null, line: string, state: string|null}>, marks: string}|null
+     */
+    private function documentView(CategoryTree $tree, array $rows, ?int $trashOwner): ?array
+    {
+        if (! $this->documents()) {
+            return null;
+        }
+        $issuerQuery = trim(mb_substr($this->issuerQuery, 0, self::ISSUER_QUERY_MAX));
+        $choices = app(LegalDocumentList::class)->choices(app(CurrentSite::class)->id(), $this->tab === 'trash', $this->tab === 'trash' ? $trashOwner : null, $issuerQuery);
+        $plain = static fn (int|string $value): array => ['value' => (string) $value, 'label' => (string) $value];
+        $state = static fn (string $value): string => Cast::string(__('legal_documents.validity.'.$value));
+
+        $chips = [];
+        foreach ($this->yearF as $year) {
+            $chips[] = ['group' => 'year', 'value' => $year, 'label' => Cast::string(__('legal_documents.list.chip_year', ['year' => $year]))];
+        }
+        foreach ($this->issuerF as $issuer) {
+            $chips[] = ['group' => 'issuer', 'value' => $issuer, 'label' => Cast::string(__('legal_documents.list.chip_issuer', ['issuer' => $issuer]))];
+        }
+        foreach ($this->validityF as $value) {
+            $chips[] = ['group' => 'validity', 'value' => $value, 'label' => Cast::string(__('legal_documents.list.chip_validity', ['state' => $state($value)]))];
+        }
+
+        $shown = [];
+        foreach ($rows as $entry) {
+            $facts = $entry->legalDocument;
+            $primary = $entry->relationLoaded('taxonomies') ? $entry->taxonomies->first() : null;
+            $path = $tree->label($primary instanceof Taxonomy ? $primary->id : null);
+            $line = $facts === null ? [] : array_filter([
+                $facts->issued_on === null ? null : __('legal_documents.list.issued', ['date' => $facts->issued_on->format('d/m/Y')]),
+                $facts->issuer,
+                $facts->effective_on === null ? null : __('legal_documents.list.effective', ['date' => $facts->effective_on->format('d/m/Y')]),
+            ], filled(...));
+            $value = $facts === null ? 'in_force' : ($facts->notYetInForce() ? 'not_yet' : $facts->validity->value);
+            $shown[$entry->ulid] = [
+                'kind' => $path === null ? null : Str::afterLast($path, ' › '),
+                'number' => $facts?->doc_number,
+                'line' => implode(' · ', array_map(Cast::string(...), $line)),
+                'state' => $value === 'in_force' ? null : $value,
+            ];
+        }
+
+        [$kind, $rest] = $this->kindSearched($tree);
+
+        return [
+            'years' => array_map($plain, $choices['years']),
+            'issuers' => array_map($plain, $choices['issuers']),
+            'issuerSearch' => $issuerQuery !== '' || count($choices['issuers']) >= LegalDocumentList::MAX_CHOICES,
+            'validity' => array_map(static fn (string $value): array => ['value' => $value, 'label' => $state($value)], self::VALIDITY),
+            'chips' => $chips,
+            'rows' => $shown,
+            'marks' => $kind === null ? trim($this->search) : $rest,
+        ];
+    }
+
     /** "2026-10-08" as the date field sends it, a real day; anything else is dropped. */
     private static function dateOr(string $value): string
     {
@@ -2870,19 +3264,19 @@ final class Index extends Component
 
     private function sortsHere(string $key): bool
     {
-        return array_key_exists($key, self::SORTS) && (self::SORTS[$key] === null || self::SORTS[$key] === $this->entryType);
+        return array_key_exists($key, self::SORTS) && ($key !== 'issued' || $this->documents()) && (self::SORTS[$key] === null || self::SORTS[$key] === $this->entryType);
     }
 
     /** Dates and views read newest / most first; names, order, status and people A to Z. */
     private static function naturalDir(string $key): string
     {
-        return in_array($key, ['updated', 'pub', 'views'], true) ? 'desc' : 'asc';
+        return in_array($key, ['updated', 'pub', 'views', 'issued'], true) ? 'desc' : 'asc';
     }
 
-    /** The type's own default: pages in their order on the website, posts last edited first. */
+    /** The type's own default: pages in their order on the website, documents last issued first, other posts last edited first. */
     private function defaultSortKey(): string
     {
-        return $this->entryType === 'page' ? 'order' : 'updated';
+        return $this->entryType === 'page' ? 'order' : ($this->documents() ? 'issued' : 'updated');
     }
 
     /**
@@ -2953,7 +3347,7 @@ final class Index extends Component
     private function filterCount(): int
     {
         return ($this->catF === [] ? 0 : count($this->categoryTree()->topmost($this->catF)) + (in_array(self::CAT_SCOPE, $this->catF, true) ? 1 : 0)) + count($this->templateF) + count($this->transF) + count($this->creatorF) + count($this->langF)
-            + ($this->when !== '' ? 1 : 0);
+            + count($this->yearF) + count($this->issuerF) + count($this->validityF) + ($this->when !== '' ? 1 : 0);
     }
 
     /**
@@ -3049,11 +3443,12 @@ final class Index extends Component
         $scopeOn = $type === 'post' && in_array(self::CAT_SCOPE, $this->catF, true) && $scopes->isLimited($user);
         $catKeys = $tree->known($this->catF);
         $this->catF = [...($scopeOn ? [self::CAT_SCOPE] : []), ...$catKeys];
+        // the Trash: everyone's for who may remove any record, only their own for who may remove only theirs, none otherwise
+        $trashOwner = $user->can('entries.delete.any') ? null : ($user->can('entries.delete.own') ? (int) $user->id : 0);
         $filter = new EntryListFilter($type === 'post' ? 'post' : 'page', $this->tab, $this->coveringSectionId(), $this->search, $this->langF, $this->creatorF,
             $this->templateF, $this->transF, $locales, $locale, $from, $until, $tree->idsUnder($catKeys),
             $scopeOn ? ($scopes->allowedTaxonomyIds($user) ?? []) : null,
-            // the Trash: everyone's for who may remove any record, only their own for who may remove only theirs, none otherwise
-            $user->can('entries.delete.any') ? null : ($user->can('entries.delete.own') ? (int) $user->id : 0));
+            $trashOwner, $this->documentFilter($tree));
         // Whether this member has category limits here rides along on the rows' own query, so a
         // member without limits costs the list nothing more; so does a post's cover (its storage key
         // alone, never the whole meta).
@@ -3143,7 +3538,7 @@ final class Index extends Component
                 // inside their limits, a member who may move only their own records to the Trash sees it locked on a
                 // colleague's, with the reason the server would give (a member with no Trash right never sees it)
                 'trashWhy' => $covered && ! $deleteAny && $deleteOwn && ! $own && ! $entry->trashed()
-                    ? Cast::string(__('entries.refused_others_delete', ['noun' => __('entries.noun_'.$type)])) : null,
+                    ? Cast::string(__('entries.refused_others_delete', ['noun' => $this->words('entries.noun_'.$type)])) : null,
                 // the Home page (HomePages, read from the translations the row carries): its Thùng rác is locked with the reason
                 'home' => $type === 'page' && $entry->translations->contains(static fn (EntryTranslation $t): bool => in_array($t->slug, [PathBuilder::HOME_SLUG, ''], true)),
                 // a page this member may move in the tree (`update` on it; a member limited to some categories
@@ -3234,11 +3629,12 @@ final class Index extends Component
         if ($scoped && $catOptions !== []) {
             array_unshift($catOptions, ['value' => self::CAT_SCOPE, 'label' => Cast::string(__('entries.f_scope')), 'depth' => 0]);
         }
-        $catChips = array_map(fn (array $c): array => ['group' => 'cat', 'value' => $c['ulid'], 'label' => Cast::string(__('entries.chip_cat', ['name' => $c['label']]))],
+        $catChips = array_map(fn (array $c): array => ['group' => 'cat', 'value' => $c['ulid'], 'label' => $this->words('entries.chip_cat', ['name' => $c['label']])],
             $tree->topmost($catKeys));
         if ($scopeOn) {
             array_unshift($catChips, ['group' => 'cat', 'value' => self::CAT_SCOPE, 'label' => Cast::string(__('entries.f_scope'))]);
         }
+        $documents = $this->documentView($tree, array_values(array_map(static fn (array $item): Entry => $item['entry'], $rows->items())), $trashOwner);
 
         // The role card stays until this member presses "Đã hiểu"; nothing of it is read after that.
         // The guide (first draw only) words the same workflow, read once for both.
@@ -3257,7 +3653,7 @@ final class Index extends Component
         $rowStep = $workflow !== null && $stepOn ? self::rowSteps($workflow, $rows->items()) : [];
         $rowMoves = $flow !== null ? self::rowMoves($flow, $rows->items(), $user) : [];
         $rowLater = $flow !== null ? self::rowLater($flow, $rows->items(), $rowMoves) : [];
-        $roleNote = $roleShows ? PostRoleNote::with($user, $workflow, $postSection->localizedLabel(), $scoped) : null;
+        $roleNote = $roleShows ? PostRoleNote::with($user, $workflow, $postSection->localizedLabel(), $scoped, $this->section) : null;
 
         $canDelete = $deleteAny || $deleteOwn;
         $bulk = $this->bulkPlan($user, $locale, $type, $flow);
@@ -3274,7 +3670,13 @@ final class Index extends Component
             if ($type === 'page') {
                 $filters[] = ['key' => 'tpl', 'label' => Cast::string(__('entries.filter_template'))];
             } elseif ($catOptions !== [] || $this->catF !== []) {
-                $filters[] = ['key' => 'cat', 'label' => Cast::string(__('entries.col_category'))];
+                $filters[] = ['key' => 'cat', 'label' => $this->words('entries.col_category'), 'short' => $documents === null ? null : Cast::string(__('legal_documents.list.b_kinds'))];
+            }
+            $documentFilters = $documents === null ? [] : ['years' => $documents['years'], 'issuers' => $documents['issuers'], 'validity' => $documents['validity']];
+            foreach ($documentFilters as $group => $offered) {
+                if ($offered !== []) {
+                    $filters[] = ['key' => $group, 'label' => Cast::string(__('legal_documents.list.f_'.$group)), 'short' => Cast::string(__('legal_documents.list.b_'.$group))];
+                }
             }
             if ($multilingual) {
                 $filters[] = ['key' => 'trans', 'label' => Cast::string(__('entries.f_trans'))];
@@ -3286,7 +3688,7 @@ final class Index extends Component
             if ($type === 'post') {
                 $filters[] = ['key' => 'when', 'label' => Cast::string(__('entries.f_when'))];
             }
-            $cols = $type === 'post' ? [Cast::string(__('entries.col_category'))] : [];
+            $cols = $type === 'post' ? [$this->words('entries.col_category')] : [];
             $cols[] = Cast::string(__('entries.col_path'));
             if ($multilingual) {
                 $cols[] = Cast::string(__('entries.col_translations'));
@@ -3297,10 +3699,11 @@ final class Index extends Component
             }
             $title = $section instanceof ContentSection ? $section->localizedLabel() : Cast::string(__('entries.section_fallback'));
             if ($postSection !== null && $roleNote === null) {
-                $tourRoleNote = PostRoleNote::with($user, $workflow, $title, $scoped);
+                $tourRoleNote = PostRoleNote::with($user, $workflow, $title, $scoped, $this->section);
             }
             $guide = EntryListGuide::for($user, [
                 'type' => $type,
+                'section' => $this->section,
                 'title' => $title,
                 'scoped' => $scoped,
                 'roleNote' => $roleNote ?? $tourRoleNote,
@@ -3333,7 +3736,8 @@ final class Index extends Component
             'addLock' => $addLock,
             'counts' => $counts,
             'facets' => $read['facets'],
-            'activeChips' => [...$catChips, ...$this->activeChips($read['facets'])],
+            'documents' => $documents,
+            'activeChips' => [...$catChips, ...($documents['chips'] ?? []), ...$this->activeChips($read['facets'])],
             'catOptions' => $catOptions,
             'rowCategory' => $rowCategory,
             'rowCover' => $rowCover,
@@ -3384,8 +3788,9 @@ final class Index extends Component
      * Đăng · Gỡ khỏi website · Đưa về nháp · Nhân bản · Chuyển vào Thùng rác (a sender: Gửi duyệt);
      * on the Trash, Khôi phục · Xóa vĩnh viễn. Costs nothing with nothing ticked; with a selection,
      * the ticked rows, their main category and their default-language text: three queries, plus two
-     * on pages (the Home page among them, and those with live sub-pages). More than BULK_LIMIT
-     * ticked reads no row: every button says the run would refuse them.
+     * on pages (the Home page among them, and those with live sub-pages) and, on the Trash of a website
+     * that nests page addresses, what lies above and below the ticked ones (ScheduledSubPages). More than
+     * BULK_LIMIT ticked reads no row: every button says the run would refuse them.
      *
      * In a section that runs an approval workflow ($flow) the status buttons are the workflow's
      * moves that need no reason, at most two, among those this member may make on a ticked row
@@ -3407,18 +3812,20 @@ final class Index extends Component
             ->with(self::primaryCategoryOnly() + ['translations' => static function (Relation $text) use ($locale): void {
                 $text->where('locale', $locale)->select(['id', 'entry_id', 'locale', 'status', 'title']);
             }])
-            ->get(['id', 'site_id', 'ulid', 'type', 'status', 'author_id', 'deleted_at', 'workflow_state']);
+            ->get(['id', 'site_id', 'ulid', 'type', 'status', 'parent_id', 'author_id', 'scheduled_by', 'deleted_at', 'workflow_state']);
         $homes = $type === 'page' ? $this->homeIds($picked) : [];
         $parents = $type === 'page' ? $this->parentIds($picked) : [];
         $gone = count($picked) - $rows->count();   // gone meanwhile (purged by a colleague): never acted on
-        $noun = Cast::string(__('entries.noun_'.$type));
+        $noun = $this->words('entries.noun_'.$type);
 
         $deleter = $user->can('entries.delete.any') || $user->can('entries.delete.own');
         $specs = [];
         if ($this->tab === 'trash') {
             if ($deleter) {
-                $specs[] = ['restore', 'entries.action_restore', 'ri-arrow-go-back', 'primary', 'bulkRestore', fn (Entry $e): ?string => $this->whyNotRestore($e, $user)];
-                $specs[] = ['destroy', 'entries.action_destroy', 'ri-delete-bin-2', 'danger', 'bulkForceDelete', fn (Entry $e): ?string => $this->whyNotForceDelete($e, $user)];
+                $specs[] = ['restore', 'entries.action_restore', 'ri-arrow-go-back', 'primary', 'bulkRestore',
+                    $this->orWaits(fn (Entry $e): ?string => $this->whyNotRestore($e, $user), app(ScheduledSubPages::class)->trashedAbove($rows, $user), $rows, 'entries.skip_scheduled_parent')];
+                $specs[] = ['destroy', 'entries.action_destroy', 'ri-delete-bin-2', 'danger', 'bulkForceDelete',
+                    $this->orWaits(fn (Entry $e): ?string => $this->whyNotForceDelete($e, $user), $this->waitsToGo($rows, $user), $rows, 'entries.skip_scheduled_sub')];
             }
         } else {
             if ($flow !== null) {
@@ -3460,7 +3867,7 @@ final class Index extends Component
         $actions = [];
         $skip = null;
         if ($tooMany) {
-            $refusal = Cast::string(__('entries.bulk_too_many', ['max' => self::BULK_LIMIT]));
+            $refusal = $this->words('entries.bulk_too_many', ['max' => self::BULK_LIMIT]);
             foreach ($specs as $spec) {
                 [$key, $labelKey, $icon, $color, $call] = $spec;
                 $arg = $spec[6] ?? null;
@@ -3523,7 +3930,7 @@ final class Index extends Component
                 ] : ($offMove && $live > 0 ? [
                     // a move that takes live posts off the website cannot be undone from the list: ask first, as the row does
                     'title' => Cast::string(__('entries.wf_off_bulk_title', ['count' => $live, 'noun' => $noun])),
-                    'text' => Cast::string(__('entries.wf_off_text')),
+                    'text' => $this->words('entries.wf_off_text'),
                     'ok' => Cast::string(__('entries.wf_off_ok')),
                     'icon' => 'warning',
                     'cancel' => Cast::string(__('entries.wf_off_cancel')),
@@ -3689,6 +4096,9 @@ final class Index extends Component
         if ($type === 'post') {
             // the row's category column, and what the category limits read
             $all->load(self::primaryCategoryOnly());
+            if ($this->documents()) {
+                $all->load(['legalDocument' => static fn ($facts) => $facts->select(LegalDocumentList::COLUMNS)]);
+            }
         }
 
         $rows = new LengthAwarePaginator(collect($items), max($page['total'], $page['to']), $this->perPage, $page['current'],
@@ -3856,7 +4266,7 @@ final class Index extends Component
                 // read backwards from the row the next page starts with, then turn the rows round
                 $last = count($groups) - 1;
                 $back = array_reverse(array_map(fn (ListGroup $g): ListGroup => new ListGroup($g->key, $g->where, $g->order, $g->value, $g->cast,
-                    $g->nullable, $g->dir === 'desc' ? 'asc' : 'desc', $g->joinTitle, $g->tie, $g->rare), $groups));
+                    $g->nullable, $g->dir === 'desc' ? 'asc' : 'desc', $g->joinTitle, $g->tie, $g->rare, $g->tieTurned), $groups));
                 $anchor['g'] = $last - $anchor['g'];
                 $rows = $list->rows($back, 0, $size, $anchor)->reverse()->values();
                 foreach ($rows as $row) {
@@ -3970,7 +4380,7 @@ final class Index extends Component
     private function fingerprint(): string
     {
         return hash('xxh128', json_encode([$this->entryType, $this->section, $this->tab, trim($this->search), $this->catF, $this->langF, $this->creatorF,
-            $this->templateF, $this->transF, $this->when, $this->from, $this->to, $this->sorting(), $this->perPage], JSON_THROW_ON_ERROR));
+            $this->templateF, $this->transF, $this->yearF, $this->issuerF, $this->validityF, $this->when, $this->from, $this->to, $this->sorting(), $this->perPage], JSON_THROW_ON_ERROR));
     }
 
     /**

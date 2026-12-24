@@ -374,9 +374,9 @@
                             </button>
                         </x-slot:header>
                         <div x-show="!fold2.auto" class="flex flex-col gap-1 px-3 pb-3 pt-2">
-                            <button type="button" role="switch" class="switch-row" :aria-checked="!!(menu && menu.autoAdd)" x-on:click="setAutoAdd()">
+                            <x-bs-admin::switch row ::aria-checked="!!(menu && menu.autoAdd)" x-on:click="setAutoAdd()">
                                 <span class="text-small text-text-strong">{{ $u('auto_add') }}</span>
-                            </button>
+                            </x-bs-admin::switch>
                             <span class="-mt-0.5 mb-1.5 pl-12 text-caption leading-relaxed text-text-muted" x-text="menu && menu.autoAdd ? @js($u('auto_on')) : @js($u('auto_off'))"></span>
                             <span class="flex flex-col gap-2 rounded bg-surface-muted px-3 py-2.5">
                                 @foreach (['auto_fix' => null, 'auto_hide' => 'issues', 'auto_undo' => 'trash'] as $line => $count)
@@ -643,9 +643,9 @@
                                             </div>
                                             <template x-if="canMega(r.it)">
                                                 <div class="mt-3.5 flex flex-wrap items-center gap-4 rounded-md border border-border bg-surface px-3 py-2.5">
-                                                    <span class="flex"><button type="button" role="switch" class="switch-row" :aria-checked="!!r.it.options.mega" x-on:click="setMega(r.k, !r.it.options.mega)">
+                                                    <span class="flex"><x-bs-admin::switch row ::aria-checked="!!r.it.options.mega" x-on:click="setMega(r.k, !r.it.options.mega)">
                                                         <span class="text-small text-text-strong">{{ $u('mega_on') }}</span>
-                                                    </button></span>
+                                                    </x-bs-admin::switch></span>
                                                     <label x-show="r.it.options.mega"><span class="sr-only">{{ $u('mega_kind') }}</span>
                                                         <select class="field w-full rounded border border-border-input bg-surface px-3 text-text-strong disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted w-auto" title="{{ $u('mega_kind') }}" x-on:change="setMegaKind(r.k, $event.target.value)">
                                                             <option value="cols" x-bind:selected="megaKind(r.it) === 'cols'">{{ $u('mega_kind_cols') }}</option>
@@ -677,10 +677,11 @@
                                             </template>
                                             <div class="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1">
                                                 @foreach (['show' => '!r.it.options.hidden', 'new_tab' => 'r.it.options.new_tab', 'cta' => 'r.it.options.cta'] as $key => $on)
-                                                    <span class="flex"><button type="button" role="switch" class="switch-row" x-bind:aria-checked="{{ $on }}"
-                                                            x-on:click="{{ $key === 'show' ? "setOpt(r.k, 'hidden', !r.it.options.hidden)" : "setOpt(r.k, '".$key."', !r.it.options.".$key.')' }}">
+                                                    @php $flip = $key === 'show' ? "setOpt(r.k, 'hidden', !r.it.options.hidden)" : "setOpt(r.k, '".$key."', !r.it.options.".$key.')'; @endphp
+                                                    <span class="flex"><x-bs-admin::switch row x-bind:aria-checked="{{ $on }}"
+                                                        x-on:click="{{ $flip }}">
                                                         <span class="text-small text-text-strong">{{ $u('sw_'.$key) }}</span>
-                                                    </button></span>
+                                                    </x-bs-admin::switch></span>
                                                 @endforeach
                                             </div>
                                             <div class="mt-3 flex flex-wrap items-center gap-2.5">

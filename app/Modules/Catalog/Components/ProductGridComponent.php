@@ -153,6 +153,22 @@ final readonly class ProductGridComponent implements Component
     }
 
     /**
+     * The picked keys that name a product of this site, published or not and not in the trash, upper case,
+     * in the list's order: what a block copied from elsewhere keeps when it is pasted. One query.
+     *
+     * @return list<string>
+     */
+    public static function ownKeys(mixed $keys): array
+    {
+        $keys = self::keys($keys);
+        if ($keys === []) {
+            return [];
+        }
+
+        return array_values(array_intersect($keys, Cast::strings(Product::query()->whereIn('ulid', $keys)->pluck('ulid')->all())));
+    }
+
+    /**
      * The valid ulids of a saved list, upper case (as stored), no repeats, at most the pick limit, in order.
      *
      * @return list<string>
