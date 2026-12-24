@@ -159,7 +159,8 @@ it('names a passkey made without a check of the person as raised for one of two 
     $first = null;
     // the other one comes and is over between this one's challenge and its lock
     $came = justBeforeMemberLock(function () use ($user, $passkeys, $answer, &$first): void {
-        $first = $passkeys->verify($user, PSR_HOST, $answer(5));
+        // read here: a member keeps the connection it was made on, and so its lock
+        $first = $passkeys->verify(User::query()->findOrFail($user->id), PSR_HOST, $answer(5));
     });
     $second = $passkeys->verify($user, PSR_HOST, $late);
 
