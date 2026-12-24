@@ -2605,7 +2605,7 @@
     "admin.audit.act.forms.leads.retention_purged": "Deleted for good the contacts past their retention period",
     "admin.audit.act.forms.leads.spam_purged": "Deleted for good the old spam",
     "admin.audit.act.forms.lead.file_downloaded": "Downloaded 1 file sent with a contact",
-    "admin.audit.act.forms.lead_files.swept": "Deleted the attachments of deleted contacts",
+    "admin.audit.act.forms.lead_files.swept": "Deleted the attachments of deleted contacts and the CVs past their keeping period",
     "admin.audit.act.forms.lead_files.reconciled": "Deleted attachments that belong to no contact",
     "admin.audit.act.auth.login.succeeded": "Signed in",
     "admin.audit.act.auth.login.failed": "Sign-in with a wrong password",

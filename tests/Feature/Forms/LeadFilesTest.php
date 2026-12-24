@@ -340,7 +340,7 @@ it('sweeps each website\'s files of deleted leads: the object first, then the ro
     $audits = $admin->table('audit_logs')->where('action', 'forms.lead_files.swept')->orderBy('site_id')->get();
     expect($audits)->toHaveCount(2)
         ->and($audits->pluck('site_id')->all())->toBe([1, 2])
-        ->and(json_decode((string) $audits[0]->meta, true))->toBe(['count' => 2, 'scheduled' => true]);
+        ->and(json_decode((string) $audits[0]->meta, true))->toBe(['count' => 2, 'expired' => 0, 'scheduled' => true]);
 
     // again: nothing more to do, and no new audit row
     $this->artisan('forms:sweep-files')->expectsOutputToContain('Deleted 0 file(s)')->assertSuccessful();

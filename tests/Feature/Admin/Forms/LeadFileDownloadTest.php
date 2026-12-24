@@ -114,6 +114,19 @@ it('audits every download, one row each', function (): void {
     expect(lfdAudits())->toHaveCount(3)->and($this->signed)->toHaveCount(3);
 });
 
+it('hands out a CV until its keeping period ends, and never after, swept or not', function (): void {
+    $member = lfdMember(['forms.view', 'forms.files']);
+    $file = lfdFile();
+    DB::connection('pgsql_admin')->table('form_submission_files')->where('id', $file->id)->update(['keep_months' => 1, 'delete_after' => now()->addMinutes(5)]);
+
+    $this->actingAs($member)->get('http://a.test/admin/forms/files/'.$file->ulid)->assertRedirect();
+    $this->travel(6)->minutes();
+    $this->actingAs($member)->get('http://a.test/admin/forms/files/'.$file->ulid)->assertNotFound();
+
+    expect(lfdAudits())->toHaveCount(1)->and($this->signed)->toHaveCount(1)
+        ->and(DB::connection('pgsql_admin')->table('form_submission_files')->where('id', $file->id)->value('form_submission_id'))->not->toBeNull();
+});
+
 it('gives forms.files to the roles that handle leads, and not to the «Chỉ xem» role', function (): void {
     $templates = PermissionRegistry::tenantRoleTemplates('corporate');
     expect($templates['editor']['permissions'])->toContain('forms.files')

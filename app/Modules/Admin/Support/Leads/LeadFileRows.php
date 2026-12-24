@@ -30,7 +30,8 @@ final class LeadFileRows
     ];
 
     /**
-     * @param  Collection<int, FormSubmissionFile>  $files  the lead's files, in the order they came
+     * @param  Collection<int, FormSubmissionFile>  $files  the lead's files, in the order they came, as
+     *                                                      FormSubmission::files() reads them: none past its keeping period
      * @return list<array{ulid: string, name: string, meta: string, icon: string, bad: bool, reason: string}>
      */
     public static function of(Collection $files, ?Form $form, string $locale): array

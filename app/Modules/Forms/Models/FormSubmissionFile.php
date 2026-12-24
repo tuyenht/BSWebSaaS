@@ -6,6 +6,7 @@ namespace App\Modules\Forms\Models;
 
 use App\Modules\Shared\Concerns\HasUlidColumn;
 use App\Modules\Tenancy\Concerns\BelongsToSite;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -13,14 +14,17 @@ use Illuminate\Support\Carbon;
 /**
  * One file a visitor sent with a lead («Tệp đính kèm»). Tenant table (site_id + RLS). Written only
  * by StoreLeadFile; a `stored` row's object sits on the private lead-files disk under storage_key
- * (LeadFileStorage), a `rejected` row has none. When its lead goes, form_submission_id turns NULL
- * (ON DELETE SET NULL) and forms:sweep-files deletes the object, then the row. Addressed outside by
- * its ulid only (D2).
+ * (LeadFileStorage), a `rejected` row has none. A file leaves its lead (form_submission_id turns NULL)
+ * when the lead goes (ON DELETE SET NULL), when its own keeping period has ended (forms:sweep-files) or
+ * when a member deletes it alone (DeleteLeadFile); forms:sweep-files then deletes the object, then the
+ * row. From the moment `delete_after` is reached a member no longer sees or takes the file, swept or not:
+ * every read for a screen goes through FormSubmission::files() or unexpired(). Addressed outside by its
+ * ulid only (D2).
  *
  * @property int $id
  * @property int $site_id
  * @property string $ulid
- * @property int|null $form_submission_id null once its lead is gone: waiting for the sweeper
+ * @property int|null $form_submission_id null once it has left its lead: waiting for the sweeper
  * @property string $field_key
  * @property string $original_name
  * @property string|null $mime
@@ -54,6 +58,16 @@ final class FormSubmissionFile extends Model
             'keep_months' => 'integer',
             'delete_after' => 'datetime',
         ];
+    }
+
+    /**
+     * Files whose keeping period has not ended (or that have none and stay as long as their lead).
+     *
+     * @param  Builder<FormSubmissionFile>  $query
+     */
+    public function scopeUnexpired(Builder $query): void
+    {
+        $query->where(fn (Builder $q) => $q->whereNull('delete_after')->orWhere('delete_after', '>', now()));
     }
 
     /** @return BelongsTo<FormSubmission, $this> */
