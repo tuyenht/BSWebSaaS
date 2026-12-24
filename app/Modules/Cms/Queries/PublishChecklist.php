@@ -46,7 +46,8 @@ use Illuminate\Support\Facades\DB;
  *
  * At most five queries, each only when a block needs it, all inside the site's RLS: picture descriptions,
  * forms, categories, addresses, shared blocks (the errors alone: at most three). A link to a place none of the
- * page's own blocks is asks PageAnchors, which may read the shared blocks' bodies and the layout's slots.
+ * page's own blocks is asks PageAnchors, which may read the shared blocks' bodies and the layout's slots. The
+ * platform's name, which the sample texts carry, may add one read when its shared copy (PlatformBrand) has run out.
  *
  * @phpstan-type Item array{level: 'err'|'warn', locale: string, index: int|null, text: string, at?: string}
  */

@@ -344,6 +344,24 @@ it('retries a known card and refuses an unknown one', function (): void {
     });
 });
 
+it('sends nobody to the help card after a failed retry while no support channel is set', function (): void {
+    config(['support.mailbox' => '', 'mail.from.address' => '', 'support.phone' => '', 'support.zalo' => '']);
+    $member = dashMember(['entries.view', 'forms.view']);
+    DB::listen(function ($query): void {
+        if (str_contains($query->sql, 'from "form_submissions"')) {
+            throw new QueryException('pgsql', $query->sql, [], new RuntimeException('connection lost'));
+        }
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        Livewire::actingAs($member)->test(Dashboard::class)
+            ->call('retry', 'todo')
+            ->assertSet('toastMsg', __('dash.card_error'))
+            ->assertSet('toastTone', 'error')
+            ->assertDontSee(__('dash.retry_failed', ['card' => __('dash.todo_title')]));
+    });
+});
+
 it('keeps the page up when one card cannot read, and says how its retry went', function (): void {
     $member = dashMember(['entries.view', 'entries.review', 'entries.approve', 'forms.view'], 'Người duyệt');
     $author = dashMember(['entries.view', 'entries.create', 'entries.edit.own', 'entries.submit'], 'Người viết');

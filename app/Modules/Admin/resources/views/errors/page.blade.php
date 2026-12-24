@@ -6,7 +6,7 @@
 --}}
 @php
     /** @var array<string, mixed> $page */
-    $brandName = config('admin.brand.name');
+    $brandName = app(\App\Modules\Shared\Support\PlatformBrand::class)->name();
     $logo = config('admin.brand.logo');
     $support = \App\Modules\Admin\Errors\SupportChannels::links();
     // "Liên hệ hỗ trợ" scrolls to the page's support box; a page without one opens the first channel.

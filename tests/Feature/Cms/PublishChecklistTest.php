@@ -620,6 +620,7 @@ it('reads what it needs in at most five queries whatever the page holds, three f
         $bodies = PublishChecklist::bodiesOf($post->fresh());
         $checklist = app(PublishChecklist::class);
         $checklist->errors([]);   // the template pack read once per worker, as in production
+        warmPlatformBrand();      // and the platform's name, shared by every request
 
         DB::flushQueryLog();
         DB::enableQueryLog();

@@ -90,6 +90,7 @@ use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
+use App\Modules\Cms\Support\TranslationStatus;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Validation\DisplayDateNotAfterToday;
 use App\Modules\Cms\Validation\EntryContentRules;
@@ -191,9 +192,6 @@ final class Editor extends Component
 
     /** How many trail rows the block shows before "Xem thêm" (design: 3, +3 per load). */
     private const int TRAIL_PAGE = 3;
-
-    /** The states a translation row may hold (entry_translations_status_check). */
-    private const array TRANSLATION_STATES = ['draft', 'pending', 'published', 'archived'];
 
     /** A ulid as the site writes one (Crockford base 32, any case): a cover named otherwise is never looked up. */
     private const string ULID_SHAPE = '/\A[0-9A-HJKMNP-TV-Z]{26}\z/i';
@@ -5728,8 +5726,9 @@ final class Editor extends Component
             'seo_description' => $this->seoDescription !== '' ? $this->seoDescription : null,
             'cover_alt' => $hasCover && $this->coverAlt !== '' ? $this->coverAlt : null,
             'focus_keyword' => $this->focusKeyword !== '' ? $this->focusKeyword : null,
-            'status' => $this->translationStatus($entry, $translation),
-        ] + $share)->save();
+        ] + $share);
+        TranslationStatus::ofEditorSave($entry, $translation);
+        $translation->save();
         // the share picture set or removed (only the default language writes it): the other versions drop their own
         $shareDropped = array_key_exists('og_image_id', $share) && EntryShareImage::clearOthers($entry, $this->locale);
         if ($coverChanged) {
@@ -5893,21 +5892,6 @@ final class Editor extends Component
         $this->resetSave();
 
         return $entry;
-    }
-
-    /**
-     * The status to store on the saved translation. Translations take only draft · pending ·
-     * published · archived (entry_translations_status_check); a scheduled or private entry keeps
-     * the translation's current state — the same as TransitionEntryStatus, which never touches
-     * translations — and a new translation starts as draft.
-     */
-    private function translationStatus(Entry $entry, EntryTranslation $translation): string
-    {
-        if (in_array($entry->status, self::TRANSLATION_STATES, true)) {
-            return $entry->status;
-        }
-
-        return $translation->exists ? $translation->status : 'draft';
     }
 
     /**

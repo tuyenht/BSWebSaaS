@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Support;
 
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use Illuminate\Http\Request;
 use Throwable;
@@ -32,7 +33,7 @@ final class ErrorPageBrand
     {
         try {
             $name = $request->getHost() === config('tenancy.platform_host')
-                ? config('admin.brand.name')
+                ? app(PlatformBrand::class)->name()
                 : app(SiteDirectory::class)->nameForHost($request->getHost());
         } catch (Throwable $e) {
             try {
