@@ -25,10 +25,10 @@ use Throwable;
  * website's time zone) and on the platform's day (a Valkey counter per UTC day). Only the ordinary
  * kinds (MailKinds::HOLDABLE) sent by a queued job under the MailQuota middleware are checked:
  *  - reserve() takes the mail's place on the website's day in one statement that refuses to go past
- *    the abuse ceiling (limit × mail.quota.abuse_multiplier; a limit of 0 gives no place at all, but
- *    to an invitation, which has no other outbox: the default limit's ceiling), and refuses while
- *    the platform's day has reached its ceiling (platform setting `email`/`daily_cap` {"cap": n},
- *    else config mail.quota.platform_daily_cap; none = no ceiling). Refused → MailHeld.
+ *    the abuse ceiling (allowance() × mail.quota.abuse_multiplier; an allowance of 0 gives no place at
+ *    all), and refuses while the platform's day has reached its ceiling (platform setting
+ *    `email`/`daily_cap` {"cap": n}, else config mail.quota.platform_daily_cap; none = no ceiling).
+ *    Refused → MailHeld.
  *  - The place is taken inside the job's transaction: a send that throws rolls it back, so a failed
  *    attempt gives its place back by itself. The website's row stays locked from the reservation to
  *    the job's commit (the SMTP send included): the shared-outbox mails of ONE website go one after
@@ -64,9 +64,7 @@ final readonly class MailQuotaGate
             return;
         }
 
-        // A mail about a person's account (an invitation) has no outbox but this one: at a limit of 0 it
-        // would never leave, so its ceiling is then the default limit's.
-        $allowance = $limit === 0 && $context->accountMail ? Cast::int(FeatureRegistry::default(self::FEATURE)) : $limit;
+        $allowance = self::allowance($limit, $context->accountMail);
         $ceiling = $allowance * max(1, Cast::int(config('mail.quota.abuse_multiplier'), 10));
         if ($ceiling <= 0) {
             throw new MailHeld('site', $this->nextLocalMidnight());
@@ -113,6 +111,16 @@ final readonly class MailQuotaGate
 
         $context->reserved = true;
         $this->tell($siteId, $day, Cast::int($row->sent ?? null), $limit);
+    }
+
+    /**
+     * The daily limit a mail's ceiling is worked out from: the website's own. A mail about a person's
+     * account (an invitation) has no outbox but the shared one, so for it a plan's limit under the
+     * default counts as the default: a small limit, 0 included, never keeps people from being invited.
+     */
+    private static function allowance(int $limit, bool $accountMail): int
+    {
+        return $accountMail ? max($limit, Cast::int(FeatureRegistry::default(self::FEATURE))) : $limit;
     }
 
     private static function lockConflict(Throwable $e): bool

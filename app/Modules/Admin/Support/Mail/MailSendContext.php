@@ -16,12 +16,15 @@ namespace App\Modules\Admin\Support\Mail;
  *    only on a message of that mailer, so a mail on another one (the operator notices' `monitoring`
  *    mailer, a test send's own) is never counted for the website.
  *  - fallbackReason: why the log mailer was forced (`refused_host` or `config`).
+ *  - setUpFailed: an outbox is stored but could not be used just now (its access could not be renewed,
+ *    its secret not read), unlike none being stored: a queued account mail is then tried again
+ *    (QueuesTenantMail::applyPlatformMailer()).
  *  - reserved: a place on the website's day was reserved for this mail (counted already).
  *  - guarded: the mail is sent by a queued job under the MailQuota middleware, which can hold it back.
  *  - accountMail: applyPlatform() set it up, for a mail about who can sign in (which ones: see there).
  *    SetTenantReplyTo then never adds the website's Reply-To, so a reply quoting its link or code
- *    cannot reach the website's owner; and a daily limit of 0 does not hold it back (MailQuotaGate),
- *    as it has no other outbox to leave through.
+ *    cannot reach the website's owner; and its daily ceiling is never under the default limit's
+ *    (MailQuotaGate), as it has no other outbox to leave through.
  */
 final class MailSendContext
 {
@@ -30,6 +33,8 @@ final class MailSendContext
     public ?string $mailer = null;
 
     public ?string $fallbackReason = null;
+
+    public bool $setUpFailed = false;
 
     public bool $reserved = false;
 
@@ -46,6 +51,7 @@ final class MailSendContext
         $this->via = null;
         $this->mailer = null;
         $this->fallbackReason = null;
+        $this->setUpFailed = false;
         $this->reserved = false;
         $this->hostRefused = false;
         $this->accountMail = false;

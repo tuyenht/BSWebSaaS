@@ -33,6 +33,18 @@ it('mails the operator when a website reaches its abuse ceiling', function (): v
         ->and($mails[0]->getTextBody())->toContain('30');
 });
 
+it('names the limit the ceiling was worked out from, never as the one of the website\'s plan', function (string $locale, string $names, string $claim): void {
+    // For a website whose plan says 0, an invitation's ceiling comes from the default limit of 30.
+    $body = (string) __('monitoring.mail_quota.body.site_abuse', ['site' => 7, 'day' => '2026-11-26', 'count' => 300, 'limit' => 30], $locale);
+
+    expect($body)->toContain($names)->not->toContain($claim)->not->toContain(':limit');
+})->with([
+    ['en', '30 mails a day its ceiling is worked out from', 'plan'],
+    ['vi', '30 thư mỗi ngày dùng để tính trần', 'của gói'],
+    ['ja', '計算に使う1日 30 通', 'プラン'],
+    ['zh', '所用的每天 30 封', '套餐'],
+]);
+
 it('mails the operator when the platform nears its daily ceiling', function (): void {
     $before = count(monitoringMails());
 

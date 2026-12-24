@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Notifications\Concerns;
 
+use App\Modules\Admin\Support\Mail\MailExpired;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailQuota;
+use App\Modules\Admin\Support\Mail\MailSendContext;
+use App\Modules\Admin\Support\Mail\PlatformOutboxNotReady;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Jobs\WithinSite;
+use DateTimeInterface;
 use Throwable;
 
 /**
@@ -41,6 +45,20 @@ trait QueuesTenantMail
     {
         $current = app(CurrentSite::class);
         $this->tenantSiteId = $current->hasId() ? $current->id() : null;
+
+        return $this;
+    }
+
+    /**
+     * When the code or link this mail carries stops working (Unix time): from then on the mail is not
+     * sent (applyPlatformMailer()). Null for a mail that carries none, or one queued before it was noted.
+     */
+    public ?int $validUntil = null;
+
+    /** Notes when the mail's code or link stops working. Fluent, for dispatch. */
+    public function validUntil(DateTimeInterface $end): static
+    {
+        $this->validUntil = $end->getTimestamp();
 
         return $this;
     }
@@ -114,9 +132,22 @@ trait QueuesTenantMail
      * As applyTenantMailer(), but only ever the platform's shared outbox: for a mail about who can sign
      * in, to the person's account or to a website (TenantMailer::applyPlatform() names them). Such a
      * mail says so in platformOutboxOnly() too.
+     *
+     * An outbox that is stored but cannot be used just now fails this try before anything leaves: the
+     * queue tries the mail again (its $tries and backoff()), and only the last failure is recorded. With
+     * none stored a retry would change nothing: the mail goes to the log mailer, recorded as not sent.
+     *
+     * @throws MailExpired
+     * @throws PlatformOutboxNotReady
      */
     protected function applyPlatformMailer(): void
     {
-        app(TenantMailer::class)->applyPlatform();
+        if ($this->validUntil !== null && now()->getTimestamp() >= $this->validUntil) {
+            throw new MailExpired;
+        }
+
+        if (! app(TenantMailer::class)->applyPlatform() && app(MailSendContext::class)->setUpFailed) {
+            throw new PlatformOutboxNotReady;
+        }
     }
 }

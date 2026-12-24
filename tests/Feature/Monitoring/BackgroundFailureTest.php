@@ -11,8 +11,12 @@ use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Scheduling\CacheEventMutex;
 use Illuminate\Console\Scheduling\Event as ScheduledEvent;
 use Illuminate\Contracts\Bus\Dispatcher;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Notifications\Notification;
+use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\RedisQueue;
 use Illuminate\Queue\WorkerOptions;
@@ -61,6 +65,21 @@ final class MonitoringProbeRetriedJob implements ShouldQueue
         }
 
         throw new RuntimeException('attempt failed');
+    }
+}
+
+/** A notice of a site, encrypted on the queue, whose mail always fails. */
+final class MonitoringProbeEncryptedNotice extends Notification implements ShouldBeEncrypted, ShouldQueue
+{
+    use Queueable;
+
+    public int $tries = 1;
+
+    public function __construct(public ?int $tenantSiteId, private string $secret) {}
+
+    public function toMail(): never
+    {
+        throw new RuntimeException('no mail: '.strlen($this->secret));
     }
 }
 
@@ -183,6 +202,30 @@ it('counts a job that fails all its attempts once, after the last one, with the 
         ->and((string) $mails[0]->getTextBody())->toContain('#2')
         ->not->toContain(__('monitoring.mail.site_platform', [], 'vi'));
 });
+
+it('names the site of a failed mail job that is encrypted on the queue, keeping only its id readable', function (?int $site): void {
+    $to = (new AnonymousNotifiable)->route('mail', 'khach@example.com');
+    $queue = monitoringRetryQueue();
+    $queue->push(new SendQueuedNotifications($to, new MonitoringProbeEncryptedNotice($site, 'ma-bi-mat'), ['mail']));
+
+    try {
+        $payload = (string) Redis::connection('default')->lindex($queue->getQueue(null), 0);
+        monitoringWorkerAttempt($queue);
+    } finally {
+        forgetMonitoringRetryQueue($queue);
+    }
+
+    expect($payload)->toContain('MonitoringProbeEncryptedNotice')
+        ->not->toContain('khach@example.com')
+        ->not->toContain('ma-bi-mat')
+        ->not->toContain('tenantSiteId')
+        ->and(json_decode($payload, true)['siteId'] ?? null)->toBe($site);
+
+    $events = monitoringQueuedEvents();
+    expect($events)->toHaveCount(1)
+        ->and($events[0]['job'])->toBe(MonitoringProbeEncryptedNotice::class)
+        ->and($events[0]['siteId'])->toBe($site);
+})->with(['a website\'s' => 2, 'the platform\'s own' => null]);
 
 it('names the job\'s own site for a fault reported during an early attempt', function (): void {
     $queue = monitoringRetryQueue();
