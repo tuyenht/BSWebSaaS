@@ -165,6 +165,37 @@ it('adds the member access kinds, and refuses to roll back while notices of them
         ->and(fn () => $insert('member.role_changed'))->not->toThrow(QueryException::class);
 });
 
+it('adds the kind of a member asking for a larger plan, and refuses to roll back while notices of it exist', function (): void {
+    /** @var Migration $migration */
+    $migration = require database_path('migrations/2190_01_01_000000_add_upgrade_requested_notification_kind.php');
+    $user = User::factory()->create();
+    $insert = fn (string $kind) => DB::connection('pgsql_admin')->table('site_notifications')->insert([
+        'ulid' => (string) str()->ulid(), 'site_id' => 1, 'user_id' => $user->id, 'kind' => $kind, 'data' => '{}',
+    ]);
+    $insert('member.upgrade_requested');
+    $insert('workflow.scheduled');
+
+    $original = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_admin');
+    try {
+        expect(fn () => $migration->down())->toThrow(RuntimeException::class, '1 notices of the kinds');
+        $kindsAfterRefusal = DB::table('site_notifications')->orderBy('kind')->pluck('kind')->all();
+
+        DB::table('site_notifications')->where('kind', 'member.upgrade_requested')->delete();
+        $migration->down();
+        $listAfterDown = (string) DB::scalar("select pg_get_constraintdef(oid) from pg_constraint where conname = 'site_notifications_kind_check'");
+        $migration->up();
+        $migration->up();   // re-runnable after a mid-run failure
+    } finally {
+        latestNotificationKinds();
+        DB::setDefaultConnection($original);
+    }
+
+    expect($kindsAfterRefusal)->toBe(['member.upgrade_requested', 'workflow.scheduled'])
+        ->and($listAfterDown)->not->toContain('member.upgrade_requested')->toContain("'workflow.scheduled'")->toContain("'member.role_changed'")
+        ->and(fn () => $insert('member.upgrade_requested'))->not->toThrow(QueryException::class);
+});
+
 /**
  * The kind CHECK as the newest migration leaves it: a test that replays an older one must not leave
  * the shared database refusing kinds added since.
@@ -172,7 +203,7 @@ it('adds the member access kinds, and refuses to roll back while notices of them
 function latestNotificationKinds(): void
 {
     /** @var Migration $latest */
-    $latest = require database_path('migrations/2087_01_01_000100_add_workflow_scheduled_notification_kind.php');
+    $latest = require database_path('migrations/2190_01_01_000000_add_upgrade_requested_notification_kind.php');
     $latest->up();
 }
 

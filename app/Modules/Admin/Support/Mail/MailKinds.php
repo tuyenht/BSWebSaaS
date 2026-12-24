@@ -20,6 +20,7 @@ use App\Modules\Admin\Notifications\StorageNearLimitNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
+use App\Modules\Admin\Notifications\UpgradeRequestedNotification;
 use App\Modules\Forms\Notifications\LeadsHeldNotification;
 use App\Modules\Forms\Notifications\NewLeadNotification;
 use Illuminate\Auth\Notifications\VerifyEmail;
@@ -57,8 +58,9 @@ final class MailKinds
         DomainNoticeNotification::class => 'domain_notice',
         DomainHelpRequestNotification::class => 'domain_help',
         TrackingHelpRequestNotification::class => 'tracking_help',
-        // no kind of its own: `mail_logs.kind` has no code for it, so it reads «Thư khác» and is never held
+        // no kind of their own: `mail_logs.kind` has no code for them, so they read «Thư khác» and are never held
         StorageNearLimitNotification::class => self::OTHER,
+        UpgradeRequestedNotification::class => self::OTHER,
     ];
 
     /** The kinds the daily limit may hold back to the next day. */
