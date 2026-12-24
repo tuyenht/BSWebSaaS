@@ -238,7 +238,7 @@ it('never writes the same taps twice when Valkey fails right after the write com
     Redis::clearResolvedInstance('redis');
     try {
         $this->artisan('contact:flush-clicks')
-            ->expectsOutputToContain('the written taps could not be cleared; the next run drops them.')
+            ->expectsOutputToContain('the written counts could not be cleared; the next run drops them.')
             ->assertSuccessful();
     } finally {
         app()->instance('redis', $real);

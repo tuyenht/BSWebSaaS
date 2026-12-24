@@ -80,7 +80,7 @@ final class SiteTallyFlush
                     } catch (Throwable $e) {
                         if ($claimed && $e instanceof QueryException && $e->getCode() === self::FOREIGN_KEY_VIOLATION) {
                             // The website's row is gone: its counts have nowhere to go, ever. Dropped below, logged once.
-                            Log::warning("{$label}: dropped the taps of a website that no longer exists", ['site_id' => $siteId]);
+                            Log::warning("{$label}: dropped the counts of a website that no longer exists", ['site_id' => $siteId]);
                             $gone++;
                         } else {
                             // Nothing was written (the write rolled back, or never started): the counts go
@@ -133,7 +133,7 @@ final class SiteTallyFlush
 
         if ($left['applying'] !== []) {
             $buffer->dropClaims($left['applying']);
-            Log::warning("{$label}: dropped taps whose write may already have committed", ['sites' => count($left['applying'])]);
+            Log::warning("{$label}: dropped counts whose write may already have committed", ['sites' => count($left['applying'])]);
         }
     }
 
@@ -159,7 +159,7 @@ final class SiteTallyFlush
             $buffer->done($siteId);
         } catch (Throwable $e) {
             report($e);
-            $console->warn("Site {$siteId}: the written taps could not be cleared; the next run drops them.");
+            $console->warn("Site {$siteId}: the written counts could not be cleared; the next run drops them.");
         }
     }
 }

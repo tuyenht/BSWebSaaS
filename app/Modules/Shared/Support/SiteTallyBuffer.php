@@ -138,7 +138,7 @@ final class SiteTallyBuffer
     {
         // RENAME of a missing key returns false (it does not throw): another run took these taps.
         if (Redis::rename($this->workingKey($siteId), $this->applyingKey($siteId)) !== true) {
-            throw new RuntimeException("The taken taps of site {$siteId} are gone: another run has them.");
+            throw new RuntimeException("The taken counts of site {$siteId} are gone: another run has them.");
         }
     }
 
@@ -146,7 +146,7 @@ final class SiteTallyBuffer
     public function release(int $siteId): void
     {
         if (Redis::rename($this->applyingKey($siteId), $this->workingKey($siteId)) !== true) {
-            throw new RuntimeException("The claimed taps of site {$siteId} are gone: they cannot be put back.");
+            throw new RuntimeException("The claimed counts of site {$siteId} are gone: they cannot be put back.");
         }
     }
 
