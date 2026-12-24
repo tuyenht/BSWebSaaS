@@ -276,6 +276,9 @@ it('gives a file refused as a CV no false reason after its field takes drawings,
         $field->update(['options' => ['accept' => 'img']]);
         lcdOpen($member, $lead)->assertSee(__('leads.file_bad'));
 
+        $field->update(['type' => 'text', 'options' => []]);
+        lcdOpen($member, $lead)->assertSee(__('leads.file_refused'))->assertDontSee(__('leads.file_bad'));
+
         $field->delete();
         lcdOpen($member, $lead)->assertSee('thu.pdf')->assertSee(__('leads.file_refused'))->assertDontSee(__('leads.file_bad'));
     });

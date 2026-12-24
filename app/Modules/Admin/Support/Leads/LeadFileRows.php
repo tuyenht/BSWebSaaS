@@ -23,8 +23,8 @@ use Illuminate\Support\Collection;
  * than the limit, else not of the kind the field takes (a wrong or disguised file, or one the
  * browser could not send whole). A row keeps no reason of its own, so they are read against today's
  * field and limits. A CV leaves its lead before the other files do, and a field may have been changed
- * or deleted since: where a file may have been refused as a CV, or its field is gone, the row only
- * says it was not kept. A kept file with a keeping period (a CV) also gives the day it goes, on the
+ * or deleted since: where a file may have been refused as a CV of a kind the field still takes, or its
+ * field is gone or takes no files now, the row only says it was not kept. A kept file with a keeping period (a CV) also gives the day it goes, on the
  * website's calendar, and its months, both from its own row: a form changed since says nothing about it.
  */
 final class LeadFileRows
@@ -61,7 +61,7 @@ final class LeadFileRows
                 'reason' => ! $bad ? '' : Cast::string(match (true) {
                     $field !== null && $field->type === FormFieldTypes::FILE && $n > FormFieldTypes::maxFiles($field) => __('leads.file_over', ['n' => FormFieldTypes::maxFiles($field)]),
                     $file->size_bytes > LeadFileStorage::maxBytes() => __('leads.file_too_big', ['mb' => intdiv(LeadFileStorage::maxBytes(), 1024 * 1024)]),
-                    $field === null || self::mayBeCv($field, $extension) => __('leads.file_refused'),
+                    $field === null || $field->type !== FormFieldTypes::FILE || self::mayBeCv($field, $extension) => __('leads.file_refused'),
                     default => __('leads.file_bad'),
                 }),
                 'purge' => $ends?->format('d/m/Y') ?? '',
