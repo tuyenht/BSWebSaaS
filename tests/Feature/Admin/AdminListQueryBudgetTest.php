@@ -90,7 +90,7 @@ it('lists admin entries on the same budget for a member who may edit only their 
     $count = countQueries(fn () => $this->actingAs($author)->get('http://a.test/admin/content')->assertOk());
 
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
-    expect($count)->toBeLessThanOrEqual(27); // +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address); +1: why a row did not go up on schedule, read once for the page
+    expect($count)->toBeLessThanOrEqual(28); // +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address); +1: why a row did not go up on schedule, read once for the page; +1: who else has these rows open, read once for the page
 });
 
 it('lists admin catalog on a flat query budget (no N+1 across rows)', function (): void {

@@ -61,7 +61,8 @@ function elpEntry(string $title = 'Giới thiệu', string $status = 'draft', st
             'published_at' => match ($status) {
                 'published' => now()->subDay(), 'scheduled' => now()->addDay(), default => null
             }]);
-        $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => 'muc-'.$entry->id, 'status' => $status, 'body' => ['blocks' => []]]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => 'muc-'.$entry->id,
+            'status' => $status === 'scheduled' ? 'draft' : $status, 'body' => ['blocks' => []]]);
 
         return $entry->fresh() ?? $entry;
     });
@@ -321,10 +322,15 @@ it('leaves a held row out of each bulk action, and counts it', function (string 
     $stored = fn (Entry $entry): mixed => DB::connection('pgsql_admin')->table('entries')->where('id', $entry->id)->value($column);
     $before = $stored($held);
 
-    elpIn(fn () => elpList($me)->set('selected', [$held->ulid, $free->ulid])
-        ->assertSee('1 trang đang có người khác sửa')
-        ->call($action)
-        ->assertSet('selected', []));
+    elpIn(function () use ($me, $held, $free, $from, $action): void {
+        $list = elpList($me)->set('selected', [$held->ulid, $free->ulid]);
+        // the line under the bar speaks for its first button, «Đăng»: a live page is left out for being live
+        if ($from === 'draft') {
+            $list->assertSee('1 trang đang có người khác sửa');
+        }
+        $list->call($action)->assertSet('selected', [])
+            ->assertDispatched('bs-toast', fn (string $event, array $params): bool => str_contains((string) ($params['text'] ?? ''), 'Bỏ qua 1 trang đang có người khác sửa.'));
+    });
 
     expect($stored($held))->toBe($before)->and($stored($free))->not->toBe($before);
 })->with([
