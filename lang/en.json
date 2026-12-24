@@ -12091,7 +12091,7 @@
     "price_page.commitment": ":n-month commitment",
     "price_page.faq": "Frequently asked questions",
     "price_page.faq.pay_q": "How do I pay?",
-    "price_page.faq.pay_a": "By bank transfer or by scanning a VietQR code at checkout. Your plan starts once we confirm the payment has arrived.",
+    "price_page.faq.pay_a": "By bank transfer or by scanning a VietQR code at checkout. Your plan starts once we confirm the payment has arrived, usually within 30 minutes during working hours.",
     "price_page.faq.invoice_q": "Do I get a VAT invoice?",
     "price_page.faq.invoice_a": "Yes. Listed prices exclude VAT; :vat is added at checkout. An e-invoice is emailed after each payment, with the company details you entered at sign-up.",
     "price_page.faq.missing_q": "The plan is missing a feature I need?",

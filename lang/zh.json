@@ -12091,7 +12091,7 @@
     "price_page.commitment": "承诺 :n 个月",
     "price_page.faq": "常见问题",
     "price_page.faq.pay_q": "如何付款?",
-    "price_page.faq.pay_a": "银行转账,或在付款步骤扫描 VietQR 码。我们确认到账后即开通。",
+    "price_page.faq.pay_a": "银行转账,或在付款步骤扫描 VietQR 码。我们确认到账后即开通,工作时间内通常不到 30 分钟。",
     "price_page.faq.invoice_q": "我能收到增值税发票吗?",
     "price_page.faq.invoice_a": "可以。标价不含增值税;付款时另加 :vat。每次付款后,电子发票按您注册时填写的企业信息发送到邮箱。",
     "price_page.faq.missing_q": "套餐没有我需要的功能?",

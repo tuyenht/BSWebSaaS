@@ -12091,7 +12091,7 @@
     "price_page.commitment": "Cam kết :n tháng",
     "price_page.faq": "Câu hỏi thường gặp",
     "price_page.faq.pay_q": "Thanh toán bằng cách nào?",
-    "price_page.faq.pay_a": "Chuyển khoản ngân hàng hoặc quét mã VietQR ở bước thanh toán. Kích hoạt khi chúng tôi xác nhận đã nhận tiền.",
+    "price_page.faq.pay_a": "Chuyển khoản ngân hàng hoặc quét mã VietQR ở bước thanh toán. Kích hoạt khi chúng tôi xác nhận đã nhận tiền, thường dưới 30 phút trong giờ làm việc.",
     "price_page.faq.invoice_q": "Tôi có nhận được hóa đơn VAT không?",
     "price_page.faq.invoice_a": "Có. Giá niêm yết chưa gồm VAT; khi thanh toán cộng thêm :vat. Hóa đơn điện tử gửi vào email sau mỗi lần thanh toán, theo thông tin doanh nghiệp bạn khai khi đăng ký.",
     "price_page.faq.missing_q": "Gói không có đúng tính năng tôi cần?",

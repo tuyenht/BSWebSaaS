@@ -12091,7 +12091,7 @@
     "price_page.commitment": ":n か月契約",
     "price_page.faq": "よくある質問",
     "price_page.faq.pay_q": "支払い方法は?",
-    "price_page.faq.pay_a": "銀行振込、または支払い画面の VietQR コードで。入金の確認後に有効になります。",
+    "price_page.faq.pay_a": "銀行振込、または支払い画面の VietQR コードで。入金の確認後に有効になります(営業時間内は通常30分以内)。",
     "price_page.faq.invoice_q": "VAT 請求書はもらえますか?",
     "price_page.faq.invoice_a": "はい。表示価格は VAT 抜きで、支払い時に :vat が加算されます。お支払いのたびに、登録時の会社情報で電子請求書をメールでお送りします。",
     "price_page.faq.missing_q": "必要な機能がプランにない場合は?",
