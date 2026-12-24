@@ -27,3 +27,14 @@ it('starts every focus-taking trap of the admin once its box is drawn', function
 
     expect($violations)->toBe([])->and($seen)->toBeGreaterThan(10);
 });
+
+it('gives the focus to a box only once it is drawn where a screen moves it itself', function (): void {
+    $editor = File::get(app_path('Modules/Admin/resources/views/livewire/entries/editor.blade.php'));
+    $drawn = 'requestAnimationFrame(() => requestAnimationFrame(() => ';
+
+    // «Thêm danh mục»: its field on the way in, its button on the way out
+    expect($editor)->toContain($drawn.'(this.phone() ? this.$refs.casX : this.$refs.casIn)?.focus()))')
+        ->toContain($drawn.'this.$refs.casOpen?.focus()))')
+        // the page preview's «Đóng» is the trap's first pick
+        ->and(File::get(app_path('Modules/Admin/resources/views/components/preview-dialog.blade.php')))->toMatch('/data-site-preview-close autofocus\b/');
+});
