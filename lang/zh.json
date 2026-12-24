@@ -11860,7 +11860,7 @@
     "billing.refusal.reference_taken": "这笔转账已用于支付另一笔订单。请核对转账参考号。",
     "billing.refusal.underpaid": "收到的金额少于应付金额，因此订单未标记为已付款。",
     "billing.refusal.custom_plan_missing": "暂时无法订购自定义套餐：尚未设置。请选择现成的套餐，或联系客服后稍后再试。",
-    "billing.refusal.amount_invalid": "收到的金额必须是大于 0 的整数越南盾（最多 13 位）。请检查。",
+    "billing.refusal.amount_invalid": "收到的金额必须是大于 0 的整数越南盾（最多 13 位）。请只输入数字，例如 110.000。",
     "billing.refusal.reference_invalid": "交易编号不正确：只能包含不带声调的字母、数字和符号，最多 80 个字符（空格会被去掉）。请从银行流水中重新复制。",
     "billing.refusal.received_in_future": "收款时间晚于当前时间，因此未能记录。请从银行流水中按越南时间重新抄写入账日期和时间。",
     "billing.refusal.received_before_order": "收款时间早于订单的创建时间，因此未能记录。请按越南时间核对银行流水上的入账日期和时间。",

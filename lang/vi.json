@@ -11860,7 +11860,7 @@
     "billing.refusal.reference_taken": "Giao dịch chuyển khoản này đã dùng để trả một đơn khác. Vui lòng kiểm tra lại mã giao dịch.",
     "billing.refusal.underpaid": "Số tiền nhận được ít hơn số phải trả, nên đơn chưa được ghi là đã thanh toán.",
     "billing.refusal.custom_plan_missing": "Chưa đặt được gói tùy chỉnh: gói này chưa được cài. Vui lòng chọn một gói có sẵn, hoặc báo bộ phận hỗ trợ rồi thử lại sau.",
-    "billing.refusal.amount_invalid": "Số tiền nhận được phải là số đồng lớn hơn 0 (không quá 13 chữ số). Vui lòng kiểm tra lại.",
+    "billing.refusal.amount_invalid": "Số tiền nhận được phải là số đồng lớn hơn 0 (không quá 13 chữ số). Chỉ gõ chữ số, ví dụ 110.000.",
     "billing.refusal.reference_invalid": "Mã giao dịch chưa đúng: chỉ gồm chữ không dấu, chữ số và ký hiệu, tối đa 80 ký tự (khoảng trắng được bỏ đi). Vui lòng chép lại mã từ sao kê ngân hàng.",
     "billing.refusal.received_in_future": "Thời điểm nhận tiền nằm sau lúc này, nên chưa ghi nhận được. Vui lòng chép lại ngày giờ ghi có trên sao kê ngân hàng, theo giờ Việt Nam.",
     "billing.refusal.received_before_order": "Thời điểm nhận tiền sớm hơn lúc đơn được tạo, nên chưa ghi nhận được. Vui lòng kiểm tra lại ngày giờ ghi có trên sao kê ngân hàng, theo giờ Việt Nam.",

@@ -11860,7 +11860,7 @@
     "billing.refusal.reference_taken": "この振込はすでに別の注文の支払いに使われています。振込の参照番号をご確認ください。",
     "billing.refusal.underpaid": "受け取った金額が請求額より少ないため、注文は支払い済みになっていません。",
     "billing.refusal.custom_plan_missing": "カスタムプランはまだご注文いただけません。設定がされていません。既製のプランをお選びいただくか、サポートにご連絡のうえ、しばらくしてからもう一度お試しください。",
-    "billing.refusal.amount_invalid": "受領額は0より大きい整数のドン（13桁以内）で入力してください。",
+    "billing.refusal.amount_invalid": "受領額は0より大きい整数のドン（13桁以内）で入力してください。数字のみ、例: 110.000",
     "billing.refusal.reference_invalid": "取引番号が正しくありません。アクセントなしの英字、数字、記号のみ、80文字以内です（空白は除かれます）。銀行の明細からもう一度コピーしてください。",
     "billing.refusal.received_in_future": "入金日時が現在より後になっているため、記録されませんでした。銀行の明細から入金日時をベトナム時間でもう一度写してください。",
     "billing.refusal.received_before_order": "入金日時が注文の作成より前になっているため、記録されませんでした。銀行の明細の入金日時をベトナム時間で確認してください。",

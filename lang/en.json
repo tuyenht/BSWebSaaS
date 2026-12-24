@@ -11860,7 +11860,7 @@
     "billing.refusal.reference_taken": "This bank transfer has already paid another order. Please check the transfer reference.",
     "billing.refusal.underpaid": "The amount received is less than the amount due, so the order is not marked as paid.",
     "billing.refusal.custom_plan_missing": "Custom plans cannot be ordered yet: they are not set up. Please choose a ready-made plan, or tell support and try again later.",
-    "billing.refusal.amount_invalid": "The amount received must be a whole number of đồng above 0 (at most 13 digits). Please check it.",
+    "billing.refusal.amount_invalid": "The amount received must be a whole number of đồng above 0 (at most 13 digits). Type digits only, for example 110.000.",
     "billing.refusal.reference_invalid": "The transaction reference is not valid: only unaccented letters, digits and signs, at most 80 characters (spaces are dropped). Please copy it again from the bank statement.",
     "billing.refusal.received_in_future": "The time the money was received is later than now, so it was not recorded. Please copy the credit date and time again from the bank statement, in Vietnam time.",
     "billing.refusal.received_before_order": "The time the money was received is earlier than when the order was placed, so it was not recorded. Please check the credit date and time on the bank statement, in Vietnam time.",

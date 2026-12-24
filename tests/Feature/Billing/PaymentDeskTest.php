@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Billing\Actions\CancelCheckout;
 use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\ExpireBilling;
 use App\Modules\Billing\Actions\ResolveAttention;
 use App\Modules\Billing\Actions\ResolveAttentionItem;
 use App\Modules\Billing\Support\ConfirmedPayment;
@@ -12,6 +13,7 @@ use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -116,6 +118,33 @@ it('keeps an order waiting for 7 days past its time to pay, then lists it as clo
         ->and($row)->toMatchArray(['received_vnd' => 110_000, 'reference' => 'FT1', 'status' => 'paid', 'content' => 'BSW EEEE6666'])
         ->and($row)->not->toHaveKey('id');
 });
+
+it('takes late money for a first plan no longer than its plan may still wait', function (int $planDays, int $overdue, int $lateDays): void {
+    $ulid = (string) Str::ulid();
+    $made = CarbonImmutable::now()->startOfSecond()->subDays($planDays);
+    $due = CarbonImmutable::now()->startOfSecond()->subDays($overdue);
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($ulid, $made, $due): void {
+        $admin->statement('set local session_replication_role = replica');
+        $plan = $admin->table('subscriptions')->insertGetId([
+            'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => 1, 'kind' => 'plan', 'quantity' => 1,
+            'cycle' => 'monthly', 'status' => 'pending', 'created_at' => $made,
+        ]);
+        $admin->table('billing_checkouts')->insert([
+            'ulid' => $ulid, 'code' => 'FFFF7777', 'tenant_id' => 1, 'site_id' => 1, 'subscription_id' => $plan, 'purpose' => 'new', 'cycle' => 'monthly',
+            'net_vnd' => 100_000, 'vat_vnd' => 10_000, 'amount_vnd' => 110_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self',
+            'created_at' => $due->subDays(7), 'expires_at' => $due, 'opened_xact' => DB::raw("'1'::xid8"),
+        ]);
+    });
+
+    $row = app(PaymentDesk::class)->order(pdkStaff(), $ulid);
+    expect($row['pay_until'])->toEqual($due)
+        ->and($row['late_until'])->toEqual($due->addDays($lateDays))
+        ->and($row['late_until']->lessThanOrEqualTo($made->addDays(ExpireBilling::PENDING_MAX_DAYS)))->toBeTrue();
+})->with([
+    'its first order: all 7 days' => [10, 3, 7],
+    'ordered again near the end: the days that are left' => [26, 2, 4],
+    'due on the plan\'s last day: none' => [29, 1, 0],
+]);
 
 it('finds an order by its code, the transfer\'s content or the amount, however it is typed', function (string $typed, array $codes): void {
     pdkOrder('K7M2QX9P');

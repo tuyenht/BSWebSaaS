@@ -356,7 +356,10 @@ it('sends money received late for a change of a running plan to «Cần xem lạ
     $this->travelBack();
     $staff = payStaff();
     $change = payChange($staff, 3);
-    payTyped($staff, $change['ulid'], (string) $change['amount'], at: payDaysAgo(1))->call('record')->assertSet('recording', false)
+    $until = app(PaymentDesk::class)->order($staff, $change['ulid'])['pay_until']->setTimezone(Index::ZONE);
+    // the dialog gives the minute, for the transfer has to be in by then
+    payTyped($staff, $change['ulid'], (string) $change['amount'], at: payDaysAgo(1))->assertSee($until->format('H:i d/m/Y'))
+        ->call('record')->assertSet('recording', false)
         ->assertSee(__('admin.payments.result_review'))->assertDontSee(__('admin.payments.result_review_lead'))
         ->call('setTab', Index::REVIEW)->assertSee(__('admin.payments.kind_transfer_other'));
     expect(payStatus($change['ulid']))->not->toBe('paid');
