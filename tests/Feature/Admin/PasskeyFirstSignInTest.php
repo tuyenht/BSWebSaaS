@@ -40,8 +40,8 @@ use Tests\Fixtures\SoftPasskey;
 const PF_SITE = 'a.test';
 const PF_CONSOLE = 'website.baoson.net';
 
-/** What the website's sign-in page reads on a warm visit, measured before this way of signing in existed. */
-const PF_LOGIN_QUERIES = 7;
+/** What the website's sign-in page reads on a warm visit: 7 before this way of signing in existed, and its switch. */
+const PF_LOGIN_QUERIES = 8;
 
 beforeEach(function (): void {
     truncateRbac();
@@ -247,7 +247,7 @@ it('lets only a super admin of the platform turn the console’s switch, on reco
 
 // ── the page ──────────────────────────────────────────────────────────────────────────
 
-it('changes nothing on the sign-in page: the same parts and the same number of queries', function (): void {
+it('changes nothing on the sign-in page while the switch is off: the same parts, and one query to read the switch', function (): void {
     $read = function (): array {
         $queries = 0;
         $bindings = [];
@@ -267,8 +267,8 @@ it('changes nothing on the sign-in page: the same parts and the same number of q
     $login = collect($snapshots)->first(fn (array $snapshot): bool => $snapshot['memo']['name'] === 'admin.login');
 
     expect(array_keys($login['data']))->toEqualCanonicalizing(['email', 'status', 'password', 'turnstileToken', 'botCheck'])
-        ->and($html)->not->toContain('passkeyFirst')->not->toContain('passkey_first')
-        ->and($bindings)->not->toContain('passkey_first')
+        ->and($html)->not->toMatch('/pk\.|asskey|webauthn|auth-note/')
+        ->and(array_count_values(array_filter($bindings, is_string(...)))['passkey_first'])->toBe(1)
         ->and($queries)->toBe(PF_LOGIN_QUERIES);
 });
 
