@@ -193,9 +193,9 @@ it('goes on with the other websites when one fails, keeps what that one had, and
     nearMeasure();
     nearStore(1, 950);
     nearStore(2, 850);
-    $broken = true;
+    $broken = [950]; // the uses that cannot be written: a website each
     DB::listen(function (QueryExecuted $query) use (&$broken): void {
-        if ($broken && str_contains($query->sql, 'insert into "site_near_limits"') && in_array(950, $query->bindings, true)) {
+        if (str_contains($query->sql, 'insert into "site_near_limits"') && array_intersect($broken, $query->bindings) !== []) {
             throw new RuntimeException('disk full');
         }
     });
@@ -208,19 +208,19 @@ it('goes on with the other websites when one fails, keeps what that one had, and
     expect(nearRows())->toBe([1 => ['media.storage_mb' => [900, 1000]], 2 => ['media.storage_mb' => [850, 1000]]]);
 
     // no website measured at all: the time stays
-    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => now()]);
+    $broken = [950, 850];
     $at = nearMeasuredAt();
     $this->travel(1)->days();
     $this->artisan('sites:measure-limits')->assertFailed();
     expect(nearMeasuredAt())->toBe($at);
 
     // a first measuring with a failure gives no time: the one that failed was never looked at
-    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => null]);
+    $broken = [950];
     DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'site_limits')->delete();
     $this->artisan('sites:measure-limits')->assertFailed();
     expect(nearMeasuredAt())->toBeNull();
 
-    $broken = false;
+    $broken = [];
     nearMeasure();
     expect(nearRows()[1])->toBe(['media.storage_mb' => [950, 1000]])->and(nearMeasuredAt())->not->toBe($at);
 });
