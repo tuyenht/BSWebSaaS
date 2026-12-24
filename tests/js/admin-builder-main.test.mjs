@@ -1,0 +1,181 @@
+// The main button of the page builder's bar (resources/js/admin-builder-main.js) and the parts under a block
+// in «Bố cục» (admin-builder.js part). `node --test tests/js/admin-builder-main.test.mjs`.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { JSDOM } from 'jsdom';
+import { builder, markPart } from '../../resources/js/admin-builder.js';
+import { ARM, ARM_REST } from '../../resources/js/admin-builder-main.js';
+
+// read before a test puts its own clock in
+const later = globalThis.setTimeout;
+const wait = (ms) => new Promise((done) => later(done, ms));
+
+const SAY = { arm_toast: 'Còn :n mục', arm_off: 'trở lại «:button»', call_lost: 'mất kết nối', err_403: 'không có quyền' };
+
+function open(t, { ask = 0, main = 'publish', narrow = false } = {}) {
+    const dom = new JSDOM(`<body><div id="r"><button id="main" data-pb-label="Cập nhật"></button><button data-pb-pick="1" id="row"></button>
+        <ul class="pb-kids"><li><button id="kid"></button></li></ul>
+        <div id="pb-right"><div data-pb-insp="1"><div data-pb-groups="1"><div data-pb-grp="text"><label id="h">Tiêu đề<input wire:model.live="blocks.1.props.heading"></label></div>
+        <div data-pb-grp="list" data-pb-pane="content"><fieldset wire:key="list-1-items"><label>Tên<input wire:model="blocks.1.props.items.0.name"></label></fieldset></div>
+        <div wire:key="pv-open-1-html" id="pv"></div></div></div></div></div></body>`, { url: 'https://admin.example.test/', pretendToBeVisual: true });
+    const w = dom.window;
+    w.HTMLElement.prototype.getClientRects = () => [{}];
+    w.HTMLElement.prototype.scrollIntoView = () => {};
+    w.matchMedia = (q) => ({ matches: narrow && q === '(max-width: 1023px)' });
+    const names = { window: w, document: w.document, Node: w.Node, Element: w.Element, requestAnimationFrame: (fn) => setTimeout(fn, 0) };
+    Object.assign(globalThis, names);
+    const b = builder({ preview: '/p', say: SAY, lib: {} });
+    const $ = (id) => w.document.getElementById(id);
+    b.$root = $('r');
+    b.$refs = { main: $('main'), live: { dataset: { pbAsk: String(ask), pbMain: main, pbCount: '3' } } };
+    b.$nextTick = (f) => (f ? f() : Promise.resolve());
+    b.open = true;
+    b.sel = 1;
+    const calls = [];
+    const wire = (name) => async () => {
+        calls.push(name);
+    };
+    b.$wire = { publish: wire('publish'), save: wire('save'), $commit: wire('$commit'), $errors: { any: () => false, messages: () => ({}) } };
+    t.after(async () => {
+        b.disarm();
+        // the frames a mark still waits for run while the page is there
+        await wait(80);
+        Object.keys(names).forEach((k) => delete globalThis[k]);
+        w.close();
+    });
+
+    return { b, calls, $, doc: w.document };
+}
+
+test('the main button runs the action the server names, once however fast it is pressed, and stays in the builder', async (t) => {
+    const { b, calls, $, doc } = open(t);
+    let land;
+    b.$wire.publish = () => (calls.push('publish'), new Promise((done) => (land = done)));
+    b.dirty = true;
+    $('main').focus();
+    const first = b.runMain();
+    const second = b.runMain();
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(b.busy, true);
+    await b.runMain();
+    land();
+    await Promise.all([first, second]);
+    assert.deepEqual(calls, ['$commit', 'publish'], 'what was typed first, then one publication');
+    assert.equal(b.open, true);
+    assert.equal(b.sel, 1);
+    assert.equal(b.busy, false);
+    assert.equal(b.toast, null, 'the editor says it was published');
+    assert.equal(doc.activeElement, $('main'));
+
+    b.$refs.live.dataset.pbMain = 'save';
+    await b.runMain();
+    assert.equal(calls.at(-1), 'save');
+    b.$refs.live.dataset.pbMain = '';
+    await b.runMain();
+    assert.equal(calls.length, 3, 'no action: nothing sent');
+});
+
+test('with items to look at it asks once more for ten seconds; a double press is still the first', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const { b, calls } = open(t, { ask: 2 });
+    await b.runMain();
+    assert.deepEqual(calls, []);
+    assert.equal(b.armed, true);
+    assert.equal(b.tab, 'outline');
+    assert.deepEqual([b.toast.text, b.toast.tone], ['Còn 2 mục', 'info']);
+
+    t.mock.timers.tick(ARM_REST - 1);
+    await b.runMain();
+    assert.deepEqual(calls, [], 'the second half of a double press');
+
+    t.mock.timers.tick(ARM);
+    assert.equal(b.armed, false);
+    assert.equal(b.said, 'trở lại «Cập nhật»', 'heard');
+    await b.runMain();
+    assert.deepEqual(calls, [], 'after ten seconds it asks again');
+
+    t.mock.timers.tick(ARM_REST);
+    await b.runMain();
+    assert.deepEqual(calls, ['publish']);
+    assert.equal(b.armed, false);
+    b.said = '';
+    t.mock.timers.tick(ARM);
+    assert.equal(b.said, '', 'the time of a press that went through says nothing');
+});
+
+test('nothing left to look at, or the builder closed: the button is itself again', async (t) => {
+    const { b } = open(t, { ask: 1 });
+    b.forms = { sync() {}, redrawn() {} };
+    b.load = () => {};
+    b.pace = { ask() {}, stop() {} };
+    await b.runMain();
+    assert.equal(b.armed, true);
+    b.$refs.live.dataset.pbAsk = '0';
+    b.changed();
+    assert.equal(b.armed, false);
+    b.$refs.live.dataset.pbAsk = '1';
+    await b.runMain();
+    b.close(false);
+    assert.equal(b.armed, false);
+});
+
+test('a call that did not come back is said, with the page as it was; a refusal behind the builder is said too', async (t) => {
+    const { b, $ } = open(t);
+    b.$wire.publish = async () => {
+        throw { status: 403 };
+    };
+    await b.runMain();
+    assert.deepEqual([b.toast.text, b.toast.tone], ['không có quyền', 'error']);
+    assert.equal(b.open, true);
+    assert.equal(b.busy, false);
+
+    // the page's link is behind the builder: its sentence is said here
+    b.$wire.publish = async () => {};
+    b.$wire.$errors = { any: () => true, messages: () => ({ slug: ['Đường dẫn đã có trang khác dùng.'] }) };
+    await b.runMain();
+    assert.deepEqual([b.toast.text, b.toast.tone], ['Đường dẫn đã có trang khác dùng.', 'error']);
+
+    // a field of the builder gets the focus instead
+    b.toast = null;
+    const field = $('h').querySelector('input');
+    field.setAttribute('aria-invalid', 'true');
+    await b.runMain();
+    assert.equal(b.toast, null);
+    assert.equal(globalThis.document.activeElement, field);
+});
+
+test('a part under a block chooses the block, marks its field and shows a list with all its items', async (t) => {
+    const { b, $, doc } = open(t);
+    b.sel = 0;
+    b.inspTab = 'look';
+    b.item = { i: 1, list: 'items', n: 0 };
+    b.part(1, 'heading');
+    assert.deepEqual([b.sel, b.sub, b.inspTab, b.item], [1, { i: 1, prop: 'heading' }, 'content', null]);
+    await wait(60);
+    assert.ok($('h').classList.contains('pb-hit'));
+
+    const panel = $('pb-right');
+    assert.equal(await markPart(panel, 1, 'items'), panel.querySelector('fieldset'));
+    assert.equal(await markPart(panel, 1, 'html'), $('pv'));
+    assert.equal(await markPart(panel, 1, 'gone'), null);
+
+    // pressed again it stays; another block chosen, or the block's own row, lets the part go
+    b.part(1, 'heading');
+    assert.equal(b.sel, 1);
+    b.itemFollow((i) => i + 1);
+    assert.deepEqual(b.sub, { i: 2, prop: 'heading' });
+    b.itemLeft(0);
+    assert.equal(b.sub, null);
+
+    // Delete on a part does not take the whole block
+    assert.equal(b.blockAt($('kid')), null);
+    assert.equal(b.blockAt($('row')), 1);
+    assert.equal(doc.querySelectorAll('.pb-hit').length <= 1, true);
+});
+
+test('on a narrow screen a part opens the panel’s drawer', (t) => {
+    const { b } = open(t, { narrow: true });
+    b.drawer = 'left';
+    b.part(1, 'items');
+    assert.equal(b.drawer, 'right');
+});

@@ -278,6 +278,35 @@ html.pb-lock body {
     }
 }
 
+/* the main button (board 27:490 `pb3-pub`): the accent, filled; «Vẫn đăng» for ten seconds in the warning
+   colour. Never disabled: while its action is on its way it only reads as waiting */
+.pb-main-b {
+    padding: 0 15px;
+    border-color: transparent;
+    background: var(--color-admin-primary);
+    color: #fff;
+
+    &:hover {
+        background: var(--color-admin-primary);
+        filter: brightness(0.95);
+    }
+
+    &[data-armed],
+    &[data-armed]:hover {
+        background: var(--color-warning-text);
+        color: var(--color-surface);
+    }
+
+    &[aria-busy='true'] {
+        opacity: 0.6;
+        cursor: progress;
+    }
+
+    @media (max-width: 640px) {
+        padding: 0 11px;
+    }
+}
+
 .pb-dot {
     width: 8px;
     height: 8px;
@@ -787,6 +816,89 @@ body.sorting .pb-rows__end {
 
     &:disabled {
         cursor: default;
+    }
+}
+
+/* a block's parts under its row (board 27:574): inside the row's own item, so they go with it when it is
+   dragged; the row's frame and tint stay on its first line. Gone while a row is dragged */
+.pb-row:has(> .pb-kids) {
+    position: relative;
+    isolation: isolate;
+    flex-wrap: wrap;
+}
+
+.pb-row:has(> .pb-kids):not(.sortable-ghost) {
+    border-color: transparent;
+    background: none;
+
+    &::before {
+        content: '';
+        position: absolute;
+        inset: -1px -1px auto;
+        z-index: -1;
+        height: calc(var(--spacing-control-row) + 2px);
+        border: 1px solid transparent;
+        border-radius: 7px;
+    }
+
+    &:hover::before {
+        background: var(--color-surface-hover);
+    }
+
+    &[data-on]::before {
+        border-color: color-mix(in srgb, var(--color-primary-text) 45%, var(--color-surface));
+        background: color-mix(in srgb, var(--color-primary-text) 8%, var(--color-surface));
+    }
+}
+
+.pb-kids {
+    position: relative;
+    flex: 0 0 100%;
+    min-width: 0;
+    margin: 4px 0 0;
+    padding: 0;
+    list-style: none;
+
+    body.sorting & {
+        display: none;
+    }
+}
+
+.pb-kid {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 28px;
+    margin-bottom: 1px;
+    padding: 5px 8px 5px 27px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    font: inherit;
+    font-size: var(--text-caption);
+    text-align: start;
+    color: var(--color-text-muted);
+    cursor: pointer;
+
+    & span {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    &:hover {
+        background: var(--color-surface-hover);
+    }
+
+    &[aria-pressed='true'] {
+        background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+        color: var(--color-primary-text);
+    }
+
+    @media (any-pointer: coarse) {
+        min-height: var(--spacing-control-row);
+        padding-inline-start: calc(var(--spacing-hit) + 2px);
     }
 }
 
@@ -2149,6 +2261,13 @@ body.sorting .pb-rows__end {
     font-weight: 600;
     font-size: calc(0.8125rem + var(--user-text-boost));
     color: var(--color-text-strong);
+}
+/* while the bar's button reads «Vẫn đăng» */
+.pb-pf__arm {
+    margin: 6px 0 0;
+    font-size: calc(0.75rem + var(--user-text-boost));
+    line-height: 1.45;
+    color: var(--color-warning-text);
 }
 .pb-pf__ic {
     color: var(--pf-ink);

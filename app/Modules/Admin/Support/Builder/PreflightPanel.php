@@ -64,4 +64,19 @@ final class PreflightPanel
             }, array_slice($items, 0, PublishChecklist::SHOWN)),
         ];
     }
+
+    /**
+     * How many items to look at the bar's main button names before it publishes («Vẫn đăng»), the number the
+     * title says. None while an error of this language stops the publication ($enforced): the editor refuses
+     * it and names the errors.
+     *
+     * @param  list<Item>  $items  PublishChecklist::check()
+     */
+    public static function toAsk(array $items, string $locale, bool $enforced): int
+    {
+        $errors = array_filter($items, static fn (array $item): bool => $item['level'] === 'err');
+        $stopped = array_filter($errors, static fn (array $item): bool => $item['locale'] === $locale);
+
+        return $enforced && $stopped !== [] ? 0 : count($items) - count($errors);
+    }
 }

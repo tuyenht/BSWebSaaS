@@ -27,6 +27,7 @@ export function panelParts() {
     return {
         inspTab: 'content',
         item: null, // the list item opened: { i, list, n }, i = its block
+        sub: null, // the part pressed under a block in «Bố cục»: { i, prop }
 
         // a phone number or an email field: told when what it holds does not look right. While it is typed
         // the message only goes away; a value that comes from elsewhere («Hoàn tác») is judged at once
@@ -71,6 +72,9 @@ export function panelParts() {
 
         // another block chosen: its lists show all their items
         itemLeft(i) {
+            if (this.sub && this.sub.i !== i) {
+                this.sub = null;
+            }
             if (this.item && this.item.i !== i) {
                 this.item = null;
             }
@@ -79,6 +83,10 @@ export function panelParts() {
         // the blocks took other places (`to` gives a block's new one, null when it is gone): the item open
         // and the presses waiting stay with their block
         itemFollow(to) {
+            if (this.sub) {
+                const i = to(this.sub.i);
+                this.sub = i === null ? null : { ...this.sub, i };
+            }
             if (this.item) {
                 const i = to(this.item.i);
                 this.item = i === null ? null : { ...this.item, i };
@@ -92,6 +100,7 @@ export function panelParts() {
 
         // another version of the page came back: its lists show all their items, and no press waits
         itemReset() {
+            this.sub = null;
             this.item = null;
             waiting.forEach((job) => {
                 job.gone = true;

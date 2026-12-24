@@ -97,6 +97,10 @@
                     <x-bs-admin::icon :name="['ok' => 'ri-checkbox-circle-fill', 'err' => 'ri-error-warning-fill', 'warn' => 'ri-alert'][$preflight['state']]" class="pb-pf__ic size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0" />
                     <span>{{ $preflight['title'] }}</span>
                 </div>
+                @if (($builder['main']['live'] ?? false) && $preflight['ask'] > 0)
+                    {{-- while the bar's button reads «Vẫn đăng» (board 27 `pfArm`) --}}
+                    <p class="pb-pf__arm" id="pb-pf-arm" x-show="armed" style="display: none">{{ __('entries.pb.arm_note', ['button' => $builder['main']['label']]) }}</p>
+                @endif
                 @if ($preflight['items'] !== [])
                     {{-- the browser keeps the list it has (wire:ignore) while its key stays the same: an answer that
                          changes no item sends the empty list --}}
@@ -183,6 +187,21 @@
                                 <x-bs-admin::icon name="ri-delete-bin" :class="$miniGlyph" />
                             </button>
                         </span>
+                        @php $parts = \App\Modules\Admin\Support\Builder\OutlineParts::of($block, $schemas[$block['type']] ?? []); @endphp
+                        @if ($parts !== [])
+                            {{-- the block's parts (board 27:574-576): a press chooses the block and shows the part's
+                                 field in the panel; not there while a row is dragged --}}
+                            <ul class="pb-kids">
+                                @foreach ($parts as $part)
+                                    <li>
+                                        <button type="button" class="pb-kid" data-pb-part="{{ $i }}.{{ $part['prop'] }}" x-on:click="part({{ $i }}, '{{ $part['prop'] }}')" aria-label="{{ __('entries.pb.part_of', ['part' => $part['label'], 'name' => $rowName]) }}"
+                                                x-bind:aria-pressed="sub !== null && sub.i === {{ $i }} && sub.prop === '{{ $part['prop'] }}' ? 'true' : 'false'" aria-pressed="false">
+                                            <x-bs-admin::icon :name="$part['icon']" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)] shrink-0 opacity-75" /><span>{{ $part['label'] }}</span>
+                                        </button>
+                                    </li>
+                                @endforeach
+                            </ul>
+                        @endif
                     </li>
                     @if ($loop->last)
                         <li class="pb-rows__end" wire:key="pb-rows-end" aria-hidden="true"><span>{{ __('entries.pb.drop_end') }}</span></li>
