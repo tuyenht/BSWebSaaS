@@ -6,17 +6,18 @@
     here tells whether an account exists.
 --}}
 @php
+    $console = \App\Modules\Admin\Support\AdminPlane::isPlatform();
     $lines = [
         'cancel' => ['error', __('auth.step2_pk_cancelled'), true],
         'refused' => ['error', __('auth.pk_first_refused', ['host' => request()->getHost()]), true],
         'too_many_tries' => ['error', __('auth.pk_first_locked'), false],
         'not_user_verified' => ['info', __('auth.pk_first_unchecked'), true],
-        ...(\App\Modules\Admin\Support\AdminPlane::isPlatform() ? ['synced_key' => ['info', __('auth.pk_first_synced'), true]] : []),
+        ...($console ? ['synced_key' => ['info', __('auth.pk_first_synced'), true]] : []),
         'needs_password' => ['info', __('auth.pk_first_needs_password'), true],
         'email_unverified' => ['error', __('auth.pk_first_unverified'), false],
         'bot_check' => ['error', __('auth.captcha_failed'), false],
         'expired' => ['info', __('auth.pk_first_expired'), false],
-        'switched_off' => ['info', __('auth.pk_first_off'), false],
+        'switched_off' => ['info', __($console ? 'auth.pk_first_off_console' : 'auth.pk_first_off'), false],
     ];
 @endphp
 @foreach ($lines as $name => [$tone, $text, $toPassword])

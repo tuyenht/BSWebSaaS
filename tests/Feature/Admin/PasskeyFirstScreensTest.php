@@ -98,19 +98,23 @@ it('shows the button, the browser’s own offer and every line where the switch 
         ->and(substr_count($html, 'Nhập mật khẩu</button>'))->toBe($host === PFS_CONSOLE ? 5 : 4);
 })->with(['a website' => ['a.test'], 'the console' => [PFS_CONSOLE]]);
 
-it('sends nobody to a password field that is paused too, and says why when the button goes away', function (): void {
-    pfsStore(true);
-    $html = pfsOn('a.test', fn (): string => Livewire::test(Login::class)->html());
+it('sends nobody to a password field that is paused too, and says why when the button goes away', function (string $host, string $off): void {
+    pfsStore(true, $host);
+    $html = pfsOn($host, fn (): string => Livewire::test(Login::class)->html());
     $line = fn (string $name): string => (string) preg_replace('/^.*(<div [^>]*data-pk-line="'.$name.'".*?<\/div>).*$/s', '$1', $html);
     $drawn = fn (string $name, string $tone, string $text): string => '<div class="auth-alert auth-alert--'.$tone.'" role="alert" x-show="pk.msg === \''.$name.'\'" x-cloak data-pk-line="'.$name.'"><span>'.$text.'</span></div>';
     $squeeze = fn (string $markup): string => (string) preg_replace('/<!--.*?-->/s', '', $markup);
 
     expect($squeeze($line('too_many_tries')))->toBe($drawn('too_many_tries', 'error', 'Đã thử sai quá nhiều lần nên tạm khóa đăng nhập bằng khóa truy cập. Đợi một lát rồi thử lại. Nếu không phải bạn thử, hãy đổi mật khẩu ngay khi vào được.'))
         ->and($squeeze($line('expired')))->toBe($drawn('expired', 'info', 'Lượt hỏi khóa đã hết hạn. Bấm lại nút để thử lần nữa.'))
-        ->and($squeeze($line('switched_off')))->toBe($drawn('switched_off', 'info', 'Website này vừa tắt đăng nhập bằng khóa. Hãy nhập mật khẩu.'))
+        ->and($squeeze($line('switched_off')))->toBe($drawn('switched_off', 'info', $off))
+        ->and($line('needs_password'))->toContain('Khóa này chưa dùng thay mật khẩu được. Đăng nhập bằng mật khẩu và dùng khóa này ở bước 2 một lần, lần sau chỉ cần khóa.')
         // «Thử lại khóa truy cập» only after a passkey that did not work
         ->and(substr_count($html, "['cancel', 'refused'].includes(pk.msg)"))->toBe(2);
-});
+})->with([
+    'a website' => ['a.test', 'Website này vừa tắt đăng nhập bằng khóa. Hãy nhập mật khẩu.'],
+    'the console' => [PFS_CONSOLE, 'Bảng điều khiển vừa tắt đăng nhập bằng khóa. Hãy nhập mật khẩu.'],
+]);
 
 it('shows none of it where the switch is off, whatever the other switches say', function (): void {
     pfsStore(true, PFS_CONSOLE);
@@ -171,12 +175,12 @@ it('asks before the owner turns a website’s switch on, saves it with the save 
         app(SettingsRepository::class)->put(AdminAddressLimit::GROUP, AdminAddressLimit::KEY, ['on' => false, 'entries' => []]);
         Livewire::actingAs($owner)->test(AdvancedSettings::class)
             ->assertSeeHtml('data-passkey-chip="off"')->assertSee(__('admin.adv.pw.lead'))
-            ->assertSee('Khóa đã thêm từ trước, hoặc sau khi đổi mật khẩu: đăng nhập bằng mật khẩu một lần rồi mới dùng khóa một mình được. Áp dụng cho trang quản trị của website này')
+            ->assertSee('Khóa đã thêm từ trước, hoặc sau khi đổi mật khẩu: đăng nhập bằng mật khẩu và dùng khóa ở bước 2 một lần, rồi mới dùng khóa một mình được. Áp dụng cho trang quản trị của website này')
             ->call('togglePasskey')->assertSet('askPasskey', true)->assertSet('passkeyOn', false)
             ->assertSee(__('admin.adv.pw.ask_title'))->assertSeeHtmlInOrder([
                 'Thành viên có khóa truy cập sẽ vào trang quản trị chỉ bằng vân tay, khuôn mặt hoặc mã PIN trên máy của họ.',
                 'Ai mở được máy của thành viên thì vào được tài khoản đó.',
-                'Khóa đã thêm từ trước, hoặc sau khi đổi mật khẩu: thành viên đăng nhập bằng mật khẩu một lần rồi mới dùng khóa một mình được.',
+                'Khóa đã thêm từ trước, hoặc sau khi đổi mật khẩu: thành viên đăng nhập bằng mật khẩu và dùng khóa ở bước 2 một lần, rồi mới dùng khóa một mình được.',
                 'Tắt công tắc này bất cứ lúc nào: khóa trở về chỉ dùng ở bước 2.',
             ])->assertDontSee(__('admin.passkey_console.ask_synced'))
             ->set('askPasskey', false)->assertSet('passkeyOn', false) // «Hủy»
@@ -238,7 +242,7 @@ it('asks before a super admin turns the console’s switch on, and records only 
             ->call('togglePasskey')->assertSet('askPasskey', true)->assertSet('passkeyOn', false)->assertSeeHtmlInOrder([
                 'Nhân viên nền tảng có khóa lưu trên chính máy hoặc khóa bảo mật USB sẽ vào bảng điều khiển chỉ bằng vân tay, khuôn mặt hoặc mã PIN.',
                 'Ai mở được máy của nhân viên nền tảng thì vào được bảng điều khiển bằng tài khoản đó. Nhắc nhân viên khóa máy khi rời đi.',
-                'Khóa đã thêm từ trước, hoặc sau khi đổi mật khẩu: nhân viên đăng nhập bằng mật khẩu một lần rồi mới dùng khóa một mình được.',
+                'Khóa đã thêm từ trước, hoặc sau khi đổi mật khẩu: nhân viên đăng nhập bằng mật khẩu và dùng khóa ở bước 2 một lần, rồi mới dùng khóa một mình được.',
                 'Khóa đồng bộ qua tài khoản Google hay Apple vẫn chỉ dùng ở bước 2.',
                 'Tắt công tắc này bất cứ lúc nào: khóa trở về chỉ dùng ở bước 2.',
             ])
@@ -332,7 +336,7 @@ it('tells platform staff what a passkey is for by the console’s switch and the
 
     pfsOn(PFS_CONSOLE, function () use ($staff, $on, $key): void {
         $direct = 'Đăng nhập thẳng bảng điều khiển bằng vân tay, khuôn mặt hoặc mã PIN của máy, không cần mật khẩu hay mã 6 số: bấm «Đăng nhập bằng khóa truy cập» ở trang đăng nhập. '
-            .'Khóa đồng bộ qua tài khoản Google hay Apple chỉ dùng ở bước 2. Khóa đã thêm từ trước, hoặc sau khi đổi mật khẩu: đăng nhập bằng mật khẩu một lần rồi mới dùng khóa một mình được.';
+            .'Khóa đồng bộ qua tài khoản Google hay Apple chỉ dùng ở bước 2. Khóa đã thêm từ trước, hoặc sau khi đổi mật khẩu: đăng nhập bằng mật khẩu và dùng khóa ở bước 2 một lần, rồi mới dùng khóa một mình được.';
         [$shown, $not] = $on ? [$direct, __('admin.account.pk_intro')] : [__('admin.account.pk_intro'), $direct];
         Livewire::actingAs($staff)->test(Account::class)->set('tab', 'security')
             ->assertSee($shown)->assertDontSee($not)->assertDontSee(__('admin.account.pk_intro_first'))->assertSee(__('admin.account.pk_plat_rule'));
