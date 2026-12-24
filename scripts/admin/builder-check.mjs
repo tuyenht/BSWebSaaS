@@ -451,9 +451,6 @@ try {
     check('drawn smaller, a click chooses the block; its toolbar with its name over the frame\'s top right', chosen.scale < 1 && chosen.named && chosen.sel === 1 && chosen.pressed === 'true' && chosen.barInside, chosen);
     await axe('builder 1366, block chosen', '.pb-ov');
     await shot('chosen-1366');
-    // a field group's head in the panel: its name beside its icon, the summary under the name
-    const names = await evaluate(`(()=>[...document.querySelectorAll('.pb-grp__h')].filter(${shown}).map(b=>{const i=b.querySelector('.pb-grp__ic').getBoundingClientRect();const text=(e)=>{const g=document.createRange();g.selectNodeContents(e);return g.getBoundingClientRect()};const n=text(b.querySelector('.pb-grp__n'));const t=b.querySelector('.pb-grp__s');const s=t&&t.textContent.trim()!==''&&(${shown})(t)?text(t):null;return {gap:Math.round(n.x-i.right),under:s?Math.round(s.x-n.x):0}}))()`);
-    check('the field groups of the panel start at their icon', names.length > 0 && names.every((n) => n.gap >= 4 && n.gap <= 14 && Math.abs(n.under) <= 2), names);
 
     // Enter on «Chèn khối vào đây» opens «Chọn khối để chèn» for that place; Escape closes it, the builder
     // stays. The dialog is drawn once the builder is open: the copy with it drawn (RenderAdminPreviewTest)
@@ -822,6 +819,9 @@ try {
     // nothing to the browser's storage for them. The static copy answers no call: the calls are what is checked.
     stage = 'sort-copy';
     await open(1366, 900, { screen: 'editor-clip' });
+    // a field group's head in the panel: its name beside its icon, the summary under the name
+    const names = await evaluate(`(()=>[...document.querySelectorAll('.pb-grp__h')].filter(${shown}).map(b=>{const i=b.querySelector('.pb-grp__ic').getBoundingClientRect();const text=(e)=>{const g=document.createRange();g.selectNodeContents(e);return g.getBoundingClientRect()};const n=text(b.querySelector('.pb-grp__n'));const t=b.querySelector('.pb-grp__s');const s=t&&t.textContent.trim()!==''&&(${shown})(t)?text(t):null;return {gap:Math.round(n.x-i.right),under:s?Math.round(s.x-n.x):0}}))()`);
+    check('the field groups of the panel start at their icon', names.length > 0 && names.every((n) => n.gap >= 4 && n.gap <= 14 && Math.abs(n.under) <= 2), names);
     await evaluate(watchCalls);
     const storeBefore = await evaluate('JSON.stringify([Object.keys(localStorage).sort(),Object.keys(sessionStorage).sort()])');
     await evaluate(`(()=>{${HOST}.tab='outline';return true})()`);
