@@ -7,11 +7,12 @@
 <ol class="m-0 flex list-none flex-col gap-2 p-0" x-on:ai-writer-row-added.window="$nextTick(() => document.getElementById('aw-h-' + $event.detail.key)?.focus())">
     @foreach ($cards as $key => $row)
         @php($wrong = ($problem['row'] ?? null) === $key ? $problem['text'] : '')
+        @php($wrongAt = $wrong === '' ? '' : match ($problem['field']) { 'outline.question' => 'question', 'outline.points' => 'points', default => 'heading' })
         @php($name = $row->heading !== '' ? $row->heading : __('entries.write_ai.row_n', ['n' => $loop->iteration]))
         <li wire:key="aw-row-{{ $key }}" data-aw-row="{{ $key }}" @class(['rounded-lg border bg-surface', 'border-border' => $wrong === '', 'border-danger-text' => $wrong !== ''])>
             <div class="flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-2">
                 <span class="w-5 shrink-0 text-caption font-bold tabular-nums text-text-muted">{{ $loop->iteration }}</span>
-                <input id="aw-h-{{ $key }}" class="field block min-w-0 flex-[1_1_12rem] font-semibold rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text disabled:cursor-not-allowed disabled:bg-surface-muted" wire:model="rows.{{ $key }}.heading" wire:change="keepOutline" @disabled(! $editable) placeholder="{{ __('entries.write_ai.row_ph') }}" aria-label="{{ __('entries.write_ai.row_heading', ['n' => $loop->iteration]) }}" @if ($wrong !== '') aria-invalid="true" @endif>
+                <div class="min-w-0 flex-[1_1_12rem]"><x-bs-admin::input id="aw-h-{{ $key }}" class="font-semibold" wire:model="rows.{{ $key }}.heading" wire:change="keepOutline" :disabled="! $editable" :placeholder="__('entries.write_ai.row_ph')" :aria-label="__('entries.write_ai.row_heading', ['n' => $loop->iteration])" :aria-describedby="$wrongAt === 'heading' ? 'aw-e-'.$key : null" :aria-invalid="$wrongAt === 'heading' ? 'true' : null" /></div>
                 @if ($row->extra !== null)<span title="{{ __('entries.write_ai.part_tip') }}" class="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 text-caption font-semibold text-success-text"><x-bs-admin::icon name="ri-robot-2" :class="$sm" />{{ __('entries.write_ai.part_badge') }}</span>@endif
                 <span title="{{ __('entries.write_ai.row_words') }}" class="whitespace-nowrap text-caption tabular-nums text-text-muted">{{ __('entries.write_ai.about_words', ['n' => \App\Modules\Admin\Support\Ai\AiSeoRun::number($row->words)]) }}</span>
                 @if ($editable)
@@ -22,19 +23,19 @@
                     </span>
                 @endif
             </div>
-            @if ($wrong !== '')<x-bs-admin::field-error class="px-2.5 pb-2">{{ $wrong }}</x-bs-admin::field-error>@endif
+            @if ($wrong !== '')<x-bs-admin::field-error id="aw-e-{{ $key }}" class="px-2.5 pb-2">{{ $wrong }}</x-bs-admin::field-error>@endif
             @if ($row->isContent())
                 <div class="flex items-center gap-2 px-2.5 pb-2 min-[600px]:ps-9">
                     <label for="aw-q-{{ $key }}" class="shrink-0 text-caption text-text-muted">{{ __('entries.write_ai.row_question') }}</label>
-                    <input id="aw-q-{{ $key }}" class="field block min-w-0 flex-1 rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text disabled:cursor-not-allowed disabled:bg-surface-muted" wire:model="rows.{{ $key }}.question" wire:change="keepOutline" @disabled(! $editable)>
+                    <div class="min-w-0 flex-1"><x-bs-admin::input id="aw-q-{{ $key }}" wire:model="rows.{{ $key }}.question" wire:change="keepOutline" :disabled="! $editable" :aria-describedby="$wrongAt === 'question' ? 'aw-e-'.$key : null" :aria-invalid="$wrongAt === 'question' ? 'true' : null" /></div>
                 </div>
             @endif
-            @if ($row->points !== [])
+            @if ($points[$key] !== [])
                 <ul class="m-0 flex list-none flex-col gap-1.5 px-2.5 pb-2.5 min-[600px]:ps-9">
-                    @foreach ($row->points as $i => $point)
+                    @foreach ($points[$key] as $i => $point)
                         <li wire:key="aw-p-{{ $key }}-{{ $i }}" class="flex items-center gap-1.5">
-                            <input class="field block min-w-0 flex-1 rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text disabled:cursor-not-allowed disabled:bg-surface-muted" wire:model="rows.{{ $key }}.points.{{ $i }}" wire:change="keepOutline" @disabled(! $editable) aria-label="{{ __('entries.write_ai.point_n', ['n' => $i + 1]) }}">
-                            @if ($editable)<x-bs-admin::button variant="ghost" color="danger" size="sm" icon wire:click="removePoint('{{ $key }}', {{ $i }})" :title="__('entries.write_ai.point_drop')" :aria-label="__('entries.write_ai.point_drop').': '.$point"><x-bs-admin::icon name="ri-close" class="size-(--icon-sm)" /></x-bs-admin::button>@endif
+                            <div class="min-w-0 flex-1"><x-bs-admin::input wire:model="rows.{{ $key }}.points.{{ $i }}" wire:change="keepOutline" :disabled="! $editable" :aria-label="__('entries.write_ai.point_n', ['n' => $i + 1])" :aria-describedby="$wrongAt === 'points' ? 'aw-e-'.$key : null" /></div>
+                            @if ($editable)<x-bs-admin::button variant="ghost" color="danger" size="sm" icon wire:click="removePoint('{{ $key }}', {{ $i }})" :title="__('entries.write_ai.point_drop')" :aria-label="__('entries.write_ai.point_drop').': '.($point !== '' ? $point : $i + 1)"><x-bs-admin::icon name="ri-close" class="size-(--icon-sm)" /></x-bs-admin::button>@endif
                         </li>
                     @endforeach
                 </ul>

@@ -24,8 +24,8 @@
         <label for="aw-topic" class="text-small font-semibold text-text-strong">{{ __('entries.write_ai.topic') }}</label>
         @if ($fromTitle)<span class="inline-flex items-center gap-1 rounded-full bg-info-soft px-2 text-caption font-semibold text-info-text"><x-bs-admin::icon name="ri-magic" :class="$sm" />{{ __('entries.write_ai.from_title') }}</span>@endif
     </div>
-    <textarea id="aw-topic" class="min-h-20 py-2 text-body block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text" rows="2" wire:model="form.topic" autofocus placeholder="{{ __('entries.write_ai.topic_ph') }}" aria-describedby="aw-topic-help" @if ($bad('topic') !== '') aria-invalid="true" @endif></textarea>
-    @if ($bad('topic') !== '')<x-bs-admin::field-error>{{ $bad('topic') }}</x-bs-admin::field-error>@endif
+    <x-bs-admin::textarea id="aw-topic" rows="2" wire:model="form.topic" :placeholder="__('entries.write_ai.topic_ph')" :aria-describedby="$bad('topic') !== '' ? 'aw-topic-bad aw-topic-help' : 'aw-topic-help'" :aria-invalid="$bad('topic') !== '' ? 'true' : null" />
+    @if ($bad('topic') !== '')<x-bs-admin::field-error id="aw-topic-bad">{{ $bad('topic') }}</x-bs-admin::field-error>@endif
     <span id="aw-topic-help" class="text-caption text-text-muted">{{ __('entries.write_ai.topic_help') }}</span>
 </div>
 
@@ -70,14 +70,14 @@
 
 <div class="flex flex-col gap-1.5">
     <div class="flex flex-wrap items-baseline gap-x-2"><label for="aw-kw" class="text-small font-semibold text-text-strong">{{ __('entries.write_ai.keyword') }}</label><span class="text-caption text-text-muted">{{ __('entries.write_ai.keyword_help') }}</span></div>
-    <input id="aw-kw" class="field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text" wire:model="form.keyword" @if ($bad('keyword') !== '') aria-invalid="true" @endif>
+    <x-bs-admin::input id="aw-kw" wire:model="form.keyword" :aria-describedby="$bad('keyword') !== '' ? 'aw-kw-bad' : null" :aria-invalid="$bad('keyword') !== '' ? 'true' : null" />
     <div class="flex flex-wrap items-center gap-1.5">
         @foreach ($form['further'] as $i => $word)
             <span wire:key="aw-kw-{{ $i }}-{{ md5($word) }}" class="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-surface-muted ps-2.5 pe-1 text-caption text-text"><span class="truncate">{{ $word }}</span><button type="button" wire:click="drop('further', {{ $i }})" title="{{ __('entries.write_ai.keyword_drop') }}" aria-label="{{ __('entries.write_ai.keyword_drop') }}: {{ $word }}" class="hit-area flex size-6 items-center justify-center rounded-full text-text-muted hover:bg-surface-hover hover:text-text"><x-bs-admin::icon name="ri-close" :class="$sm" /></button></span>
         @endforeach
-        <input class="field block flex-[1_1_12rem] rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text" wire:model="keywordDraft" wire:keydown.enter.prevent="addKeyword" aria-label="{{ __('entries.write_ai.keyword_more') }}" placeholder="{{ __('entries.write_ai.keyword_more_ph') }}">
+        <div class="flex-[1_1_12rem]"><x-bs-admin::input wire:model="keywordDraft" wire:keydown.enter.prevent="addKeyword" :aria-label="__('entries.write_ai.keyword_more')" :placeholder="__('entries.write_ai.keyword_more_ph')" :aria-describedby="$bad('further_keywords') !== '' ? 'aw-kw-bad' : null" :aria-invalid="$bad('further_keywords') !== '' ? 'true' : null" /></div>
     </div>
-    @if ($bad('keyword', 'further_keywords') !== '')<x-bs-admin::field-error>{{ $bad('keyword', 'further_keywords') }}</x-bs-admin::field-error>@endif
+    @if ($bad('keyword', 'further_keywords') !== '')<x-bs-admin::field-error id="aw-kw-bad">{{ $bad('keyword', 'further_keywords') }}</x-bs-admin::field-error>@endif
 </div>
 
 <section class="rounded-md border border-border" x-data>
@@ -89,8 +89,8 @@
     <div id="aw-more" x-show="$wire.more" @if (! $more) x-cloak @endif class="flex flex-col gap-3 border-t border-border bg-surface-muted p-3">
         <div class="flex flex-col gap-1.5">
             <label for="aw-notes" class="text-caption font-semibold text-text">{{ __('entries.write_ai.notes') }}</label>
-            <textarea id="aw-notes" class="min-h-20 py-2 text-body block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text" rows="3" wire:model="form.notes" placeholder="{{ __('entries.write_ai.notes_ph') }}" aria-describedby="aw-notes-help" @if ($bad('notes') !== '') aria-invalid="true" @endif></textarea>
-            @if ($bad('notes') !== '')<x-bs-admin::field-error>{{ $bad('notes') }}</x-bs-admin::field-error>@endif
+            <x-bs-admin::textarea id="aw-notes" wire:model="form.notes" :placeholder="__('entries.write_ai.notes_ph')" :aria-describedby="$bad('notes') !== '' ? 'aw-notes-bad aw-notes-help' : 'aw-notes-help'" :aria-invalid="$bad('notes') !== '' ? 'true' : null" />
+            @if ($bad('notes') !== '')<x-bs-admin::field-error id="aw-notes-bad">{{ $bad('notes') }}</x-bs-admin::field-error>@endif
             <span id="aw-notes-help" class="text-caption text-text-muted">{{ __('entries.write_ai.notes_help') }}</span>
         </div>
         <div class="flex flex-col gap-1.5">
@@ -102,10 +102,10 @@
                 @endforeach
             @endforeach
             <div class="flex flex-wrap items-start gap-1.5">
-                <textarea id="aw-ref" class="min-h-20 py-2 text-body block flex-[1_1_14rem] rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text" rows="2" wire:model="materialDraft" placeholder="{{ __('entries.write_ai.ref_ph') }}" aria-describedby="aw-ref-help"></textarea>
+                <div class="flex-[1_1_14rem]"><x-bs-admin::textarea id="aw-ref" rows="2" wire:model="materialDraft" :placeholder="__('entries.write_ai.ref_ph')" :aria-describedby="$bad('links', 'references') !== '' ? 'aw-ref-bad aw-ref-help' : 'aw-ref-help'" /></div>
                 <x-bs-admin::button variant="outline" color="neutral" wire:click="addMaterial"><x-bs-admin::icon name="ri-add" :class="$sm" />{{ __('entries.write_ai.ref_add') }}</x-bs-admin::button>
             </div>
-            @if ($bad('links', 'references') !== '')<x-bs-admin::field-error>{{ $bad('links', 'references') }}</x-bs-admin::field-error>@endif
+            @if ($bad('links', 'references') !== '')<x-bs-admin::field-error id="aw-ref-bad">{{ $bad('links', 'references') }}</x-bs-admin::field-error>@endif
             <span id="aw-ref-help" class="text-caption text-text-muted">{{ __('entries.write_ai.ref_help') }}</span>
         </div>
         <div class="flex flex-col gap-1.5" role="group" aria-labelledby="aw-rules">

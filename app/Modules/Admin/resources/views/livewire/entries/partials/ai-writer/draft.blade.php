@@ -7,7 +7,7 @@
     $sm = 'size-(--icon-sm) shrink-0';
     $status = $draft['status'];
     $say = fn (string $key, array $with = []): string => (string) __('entries.write_ai.'.$key, $with);
-    $working = $active && $at !== null && $status === 'writing';
+    $working = $active && $rowAt !== null && $status === 'writing';
     $sub = match (true) {
         $draft['message'] !== '' => $draft['message'],
         $active => $say($busy ? 'card_busy' : 'card_outlining_text'),
@@ -50,25 +50,25 @@
     <div class="@container px-3 pt-3">
         <x-bs-admin::job-card :tone="['done' => 'done', 'failed' => 'warn', 'stopped' => 'info'][$status] ?? 'wait'" :spin="$active"
                               :icon="['done' => 'ri-check-double', 'failed' => 'ri-error-warning', 'stopped' => 'ri-close-circle'][$status] ?? 'ri-loader-4'" data-aw-job="{{ $status }}">
-            <div class="text-small font-semibold text-text-strong">{{ $active && $again ? $say('job_again', ['n' => ($at ?? 0) + 1]) : $say('job_'.($active ? 'running' : $status), ['done' => $done, 'all' => $all]) }}</div>
+            <div class="text-small font-semibold text-text-strong">{{ $active && $again ? $say('job_again', ['n' => ($rowAt ?? 0) + 1]) : $say('job_'.($active ? 'running' : $status), ['done' => $done, 'all' => $all]) }}</div>
             <div class="text-caption text-text-muted">{{ $sub }}</div>
             <x-slot:actions>
                 @if ($active)
                     <x-bs-admin::button variant="outline" color="neutral" wire:click="stop"><x-bs-admin::icon name="ri-close" :class="$sm" />{{ $say('stop_rest') }}</x-bs-admin::button>
                 @elseif ($status !== 'done')
-                    <x-bs-admin::button variant="outline" color="neutral" wire:click="goOn" wire:loading.attr="disabled" wire:target="goOn" title="{{ $say('go_on_tip', ['n' => $all - $done, 'price' => $n($draft['estimate'])]) }}"><x-bs-admin::icon name="ri-refresh" :class="$sm" />{{ $draft['estimate'] > 0 ? $say('go_on_price', ['price' => $n($draft['estimate'])]) : $say('go_on') }}</x-bs-admin::button>
+                    <x-bs-admin::button variant="outline" color="neutral" wire:click="goOn(drawn())" wire:loading.attr="disabled" wire:target="goOn" title="{{ $say('go_on_tip', ['n' => $all - $done, 'price' => $n($draft['estimate'])]) }}"><x-bs-admin::icon name="ri-refresh" :class="$sm" />{{ $draft['estimate'] > 0 ? $say('go_on_price', ['price' => $n($draft['estimate'])]) : $say('go_on') }}</x-bs-admin::button>
                 @endif
             </x-slot:actions>
         </x-bs-admin::job-card>
     </div>
     <ol class="m-0 flex list-none flex-col divide-y divide-border p-0">
         @foreach ($draft['rows'] as $i => $row)
-            @php($now = $i === $at)
+            @php($now = $i === $rowAt)
             <li wire:key="aw-text-{{ $i }}" data-aw-text="{{ $i }}" data-aw-state="{{ $now && $working ? 'writing' : ($now && $status === 'failed' ? 'fault' : ($row['written'] ? 'written' : 'waiting')) }}" class="flex flex-col gap-2 px-3 py-3 text-small text-text [overflow-wrap:anywhere]">
                 <div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
                     <h4 class="m-0 min-w-0 flex-[1_1_12rem] text-body font-semibold text-text-strong">{{ $row['heading'] }}</h4>
                     @if ($row['written'])
-                        <x-bs-admin::button variant="outline" color="neutral" size="sm" class="shrink-0" wire:click="rewrite({{ $i }})" wire:loading.attr="disabled" wire:target="rewrite,goOn" :aria-disabled="$active ? 'true' : null" :title="$say('rewrite_tip', ['price' => $n($prices[$i]), 'left' => $n($after[$i])])"><x-bs-admin::icon name="ri-sparkling-2" :class="$sm" /><span>{{ $say('rewrite', ['price' => $n($prices[$i])]) }}<span class="sr-only">: {{ $row['heading'] }}</span></span></x-bs-admin::button>
+                        <x-bs-admin::button variant="outline" color="neutral" size="sm" class="shrink-0" wire:click="rewrite({{ $i }}, drawn())" wire:loading.attr="disabled" wire:target="rewrite,goOn" :aria-disabled="$active ? 'true' : null" :title="$say('rewrite_tip', ['price' => $n($prices[$i]), 'left' => $n($after[$i])])"><x-bs-admin::icon name="ri-sparkling-2" :class="$sm" /><span>{{ $say('rewrite', ['price' => $n($prices[$i])]) }}<span class="sr-only">: {{ $row['heading'] }}</span></span></x-bs-admin::button>
                     @endif
                 </div>
                 @if ($now && $working)

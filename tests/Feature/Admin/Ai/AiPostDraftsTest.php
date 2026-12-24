@@ -379,8 +379,27 @@ it('starts over no draft that a paid row came back to after the stop the person 
     // the row was charged at the same run and status: only its words tell the two apart
     expect($saw)->toMatchArray(['run' => $now['run'], 'status' => $now['status'], 'words_charged' => 120])->and($now['words_charged'])->toBe(300)
         ->and(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null, $saw)))
-        ->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_changed'), 'draft' => $now])
+        ->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_landed'), 'draft' => $now])
         ->and(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null, $now))['ok'])->toBeTrue();
+});
+
+it('goes on with no draft that came back within its run after the state the person saw', function (): void {
+    $draft = apdOutlined($this->user);
+    apdOn(fn (AiPostDrafts $d): array => $d->write($this->user, $draft['ulid'], $draft['run']));
+    $saw = null;
+    $this->writer->during = function () use ($draft, &$saw): void {
+        $saw = apdOn(fn (AiPostDrafts $d): array => $d->stop($this->user, $draft['ulid'], $draft['run'] + 1))['draft'];
+    };
+    apdWork();
+    $this->writer->during = null;
+    [$now, $before] = [apdView($this->user), apdRow()];
+    expect($now['run'])->toBe($saw['run']);
+    foreach (['write', 'resume', 'rewriteRow'] as $method) {
+        expect(apdOn(fn (AiPostDrafts $d): array => $d->{$method}($this->user, $draft['ulid'], $saw['run'], ...($method === 'rewriteRow' ? [1] : []), ...[$saw])))
+            ->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_landed'), 'draft' => $now]);
+    }
+    expect(apdRow())->toEqual($before)->and(apdWork())->toBe(0)
+        ->and(apdOn(fn (AiPostDrafts $d): array => $d->resume($this->user, $draft['ulid'], $now['run'], $now))['ok'])->toBeTrue();
 });
 
 it('drops the text and charges nothing when the draft was cleared or continued during the call', function (string $then): void {
@@ -607,7 +626,7 @@ it('starts over no draft that went on behind a tab that still says it waits or f
     $before = apdRow();
     // the outline came back without a new run: only the status tells the two apart
     expect(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null, [...$now, 'status' => $shown])))
-        ->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_changed'), 'draft' => $now])
+        ->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_landed'), 'draft' => $now])
         ->and(apdRow())->toEqual($before)->and(apdWork())->toBe(0);
 })->with(['outline_queued', 'failed']);
 

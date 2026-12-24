@@ -101,17 +101,20 @@ trait EditsAiPostOutline
         $this->dispatch('ai-writer-row-added', key: $key);
     }
 
-    /** Write the post from the outline on screen: what was edited is kept first, and priced by the server. */
-    public function write(): void
+    /**
+     * Write the post from the outline on screen: what was edited is kept first, and priced by the server. $at: the
+     * state of the draft at the press.
+     */
+    public function write(mixed $at = null): void
     {
-        if ($this->step !== 'outline' || $this->seen === null || $this->isActive()) {
+        if ($this->step !== 'outline' || $this->seen === null || $this->isActive() || ! $this->mayStart($at)) {
             return;
         }
         $rows = $this->outlineRows();
         if (self::mark($rows) !== $this->kept && ! $this->sendOutline($rows)) {
             return;
         }
-        $this->take($this->drafts()->write($this->user(), $this->seen['ulid'], $this->seen['run']));
+        $this->take($this->drafts()->write($this->user(), $this->seen['ulid'], $this->seen['run'], $this->seen));
     }
 
     /** @param  list<PostOutlineRow>  $rows */
@@ -120,12 +123,13 @@ trait EditsAiPostOutline
         if ($this->seen === null) {
             return false;
         }
+        $since = $this->ownSince;
         $result = $this->drafts()->editOutline($this->user(), $this->seen['ulid'], $this->seen['run'], $rows);
-        // refused with the draft as it was: the rows on screen stay, to be put right
-        $same = $result['ok'] || ($result['draft'] !== null && self::state($result['draft']) === $this->seen);
-        $this->take($result, $same);
+        $this->take($result, $result['ok']);
         if ($result['ok']) {
             $this->kept = self::mark($rows);
+            // the run this raised is the person's own doing: a press made just before it still counts
+            $this->ownSince = $since;
         }
 
         return $result['ok'];
@@ -156,7 +160,7 @@ trait EditsAiPostOutline
     }
 
     /**
-     * The rows as the browser left them, in shape; an emptied sub-point goes. The limits and the parts are
+     * The rows as they are sent: the texts trimmed, an emptied sub-point left out. The limits and the parts are
      * asked by AiPostDrafts.
      *
      * @return list<PostOutlineRow>
@@ -164,16 +168,31 @@ trait EditsAiPostOutline
     private function outlineRows(): array
     {
         return array_map(function (string $key): PostOutlineRow {
-            $row = is_array($this->rows[$key] ?? null) ? $this->rows[$key] : [];
-            $text = static fn (mixed $value): string => is_string($value) ? trim($value) : '';
-            $points = array_map($text, is_array($row['points'] ?? null) ? array_values($row['points']) : []);
+            $row = $this->shaped($key);
 
             return new PostOutlineRow(
-                $text($row['heading'] ?? null), $text($row['question'] ?? null),
-                array_values(array_filter($points, static fn (string $point): bool => $point !== '')),
-                Cast::int($row['words'] ?? null), PostExtra::tryFrom($text($row['part'] ?? null)),
+                trim($row['heading']), trim($row['question']),
+                array_values(array_filter(array_map(trim(...), $row['points']), static fn (string $point): bool => $point !== '')),
+                $row['words'], PostExtra::tryFrom($row['part'] ?? ''),
             );
         }, $this->order);
+    }
+
+    /**
+     * Row $key as the browser left it, in shape.
+     *
+     * @return array{heading: string, question: string, points: list<string>, words: int, part: string|null}
+     */
+    private function shaped(string $key): array
+    {
+        $row = is_array($this->rows[$key] ?? null) ? $this->rows[$key] : [];
+        $text = static fn (mixed $value): string => is_string($value) ? $value : '';
+
+        return [
+            'heading' => $text($row['heading'] ?? null), 'question' => $text($row['question'] ?? null),
+            'points' => array_map($text, is_array($row['points'] ?? null) ? array_values($row['points']) : []),
+            'words' => Cast::int($row['words'] ?? null), 'part' => PostExtra::tryFrom($text($row['part'] ?? null))?->value,
+        ];
     }
 
     /** @param  list<PostOutlineRow>  $rows */
@@ -186,12 +205,13 @@ trait EditsAiPostOutline
     private function outlineData(): array
     {
         $outline = new PostOutline($this->outlineRows());
-        $cards = array_combine($this->order, $outline->rows);
-        // the fields are bound by place: a sub-point left empty goes from both
-        $this->rows = array_map(static fn (PostOutlineRow $row): array => ['heading' => $row->heading, 'question' => $row->question, 'points' => $row->points, 'words' => $row->words, 'part' => $row->extra?->value], $cards);
+        $rows = array_combine($this->order, array_map($this->shaped(...), $this->order));
+        $this->rows = $rows;
 
         return [
-            'cards' => $cards,
+            'cards' => array_combine($this->order, $outline->rows),
+            // the fields are bound by place: a sub-point left empty keeps its place, so no other field moves
+            'points' => array_map(static fn (array $row): array => $row['points'], $rows),
             'editable' => $this->canEditOutline(),
             'words' => $outline->words(),
             'price' => $outline->words() * AiPostDrafts::wordsPerWord(),

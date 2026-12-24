@@ -1,11 +1,12 @@
 @php
-    // The step's note and its one main button; what it costs is named before it is pressed.
+    // The step's note and its one main button; what it costs is named before it is pressed. What spends words names
+    // the state it is pressed at.
     use App\Modules\Admin\Support\Ai\AiSeoRun;
 
     $n = AiSeoRun::number(...);
     $main = match (true) {
-        $step === 'brief' => ['start', 'ri-list-check-2', __('entries.write_ai.make_outline'), __('entries.write_ai.foot_brief', ['outline' => $n($outlinePrice), 'total' => $n($price)])],
-        $step === 'outline' && $order !== [] && $editable => ['write', 'ri-sparkling-2', __('entries.write_ai.write_all', ['n' => count($order)]), __('entries.write_ai.foot_outline', ['words' => $n($words), 'price' => $n($price), 'per' => $n($perWord), 'rows' => count($order)])],
+        $step === 'brief' => ['start(drawn())', 'ri-list-check-2', __('entries.write_ai.make_outline'), __('entries.write_ai.foot_brief', ['outline' => $n($outlinePrice), 'total' => $n($price)])],
+        $step === 'outline' && $order !== [] && $editable => ['write(drawn())', 'ri-sparkling-2', __('entries.write_ai.write_all', ['n' => count($order)]), __('entries.write_ai.foot_outline', ['words' => $n($words), 'price' => $n($price), 'per' => $n($perWord), 'rows' => count($order)])],
         $step === 'draft' && ! $active && ($held ?? []) !== [] => ['insert', 'ri-arrow-left-down-line', __('entries.write_ai.insert'), match (true) {
             $inserted !== [] => __('entries.write_ai.inserted', ['parts' => implode(', ', array_map(fn (string $part): string => mb_strtolower(__('entries.write_ai.part_'.$part)), $inserted))]),
             $done < $all => __('entries.write_ai.foot_part', ['done' => $done, 'all' => $all]),

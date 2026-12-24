@@ -4,15 +4,31 @@
     // that opened it is kept. The quality dialog stands beside it, not in it: Escape closes the top one only.
     $icon = 'size-(--icon-sm) shrink-0';
     $steps = ['brief', 'outline', 'draft'];
-    $at = array_search($step, $steps, true);
+    $stepAt = array_search($step, $steps, true);
     $isDraft = $open && $refusal === '' && ! $asks && $step === 'draft' && $draft !== null;
     $isBrief = $open && $refusal === '' && ! $asks && $step === 'brief';
+    $isOutline = $open && $refusal === '' && ! $asks && $step === 'outline' && $order !== [];
+    // a fault stands at its field; it is said on top when that field is not on the screen
+    $atField = $problem !== null && match (true) {
+        $isBrief => in_array($problem['field'], ['topic', 'keyword', 'further_keywords', 'notes', 'links', 'references'], true),
+        $isOutline => in_array($problem['row'], $order, true),
+        default => false,
+    };
 @endphp
 {{-- leaving(): a draft that holds texts nobody put into the post is asked about before the panel closes; the
      question comes after the key press that asked for it, or that same press would answer it. refocus(): a redraw
-     that took the focused button away, or turned it off, leaves the focus in the panel. --}}
+     that took the focused button away, or turned it off, leaves the focus in the panel. land(): the focus that comes
+     into the panel as it opens goes on to the topic, where there is one. drawn(): the state of the draft shown at
+     this moment, as a copy (an answer still on its way changes $wire.seen in place); every press that spends words
+     sends it along. --}}
 <div x-data="{
-         wide: false, rules: false,
+         wide: false, rules: false, opening: false,
+         drawn() { return JSON.parse(JSON.stringify($wire.seen ?? null)); },
+         land() {
+             if (! this.opening || ! document.activeElement?.closest('[aria-modal=true]') || ! this.$root.querySelector('[aria-current=step]')) return;
+             this.opening = false;
+             this.$root.querySelector('#aw-topic')?.focus({ preventScroll: true });
+         },
          leaving() {
              if ($wire.step !== 'draft' || $wire.seen === null || $wire.asks || $wire.inserted.length > 0) return false;
              setTimeout(() => { $wire.ask = 'close'; });
@@ -25,8 +41,9 @@
              (near ?? this.$root.querySelector('[aria-current=step]'))?.focus({ preventScroll: true });
          },
      }" data-ai-writer
-     x-init="$wire.$hook('morphed', () => $nextTick(() => refocus()))"
-     x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules && $wire.ask === '') { $event.preventDefault(); $wire.runStep(); }">
+     x-init="$wire.$hook('morphed', () => $nextTick(() => { refocus(); land(); }))"
+     x-on:ai-writer-open.window="opening = true" x-on:focusin="land()"
+     x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules && $wire.ask === '') { $event.preventDefault(); $wire.runStep(drawn()); }">
     <x-bs-admin::modal work model="shown" dismiss="shut" hold="leaving()" :title="__('entries.write_ai.title')"
                        :subtitle="__('entries.write_ai.context', ['title' => trim($title) !== '' ? $title : __('entries.write_ai.new_post')])"
                        :close-label="__('entries.write_ai.close_label')">
@@ -59,7 +76,7 @@
                                 <button type="button" wire:click="goTo('{{ $name }}')" @disabled(! $can && $name !== $step) @if ($name === $step) aria-current="step" @endif
                                         title="{{ __('entries.write_ai.step_'.$name.'_tip') }}"
                                         @class(['hit-area inline-flex min-h-control-row items-center gap-1.5 whitespace-nowrap rounded px-2 text-caption', 'bg-primary-soft font-semibold text-primary-text' => $name === $step, 'font-medium text-text hover:bg-surface-hover' => $can, 'font-medium text-text-muted' => ! $can && $name !== $step])>
-                                    <span aria-hidden="true" @class(['flex size-[calc(1.125rem+var(--user-text-boost))] items-center justify-center rounded-full font-bold', 'bg-admin-primary text-white' => $name === $step, 'bg-success-soft text-success-text' => $i < $at, 'bg-surface-hover text-text-muted' => $i > $at])>{{ $i + 1 }}</span>{{ __('entries.write_ai.step_'.$name) }}
+                                    <span aria-hidden="true" @class(['flex size-[calc(1.125rem+var(--user-text-boost))] items-center justify-center rounded-full font-bold', 'bg-admin-primary text-white' => $name === $step, 'bg-success-soft text-success-text' => $i < $stepAt, 'bg-surface-hover text-text-muted' => $i > $stepAt])>{{ $i + 1 }}</span>{{ __('entries.write_ai.step_'.$name) }}
                                 </button>
                                 @if (! $loop->last)<x-bs-admin::icon name="ri-arrow-right-s" class="size-(--icon-sm) shrink-0 text-text-muted" />@endif
                             </li>
@@ -67,7 +84,7 @@
                     </ol>
                 </nav>
                 {{-- here, where no scrolling hides it: a poll out of sight does not run --}}
-                @if ($active)
+                @if ($polls)
                     <span wire:poll.2500ms.visible="poll" wire:key="aw-poll" class="block h-px shrink-0" aria-hidden="true"></span>
                 @endif
             </x-slot:bar>
@@ -75,13 +92,13 @@
                 @includeWhen($refusal === '' && ! $asks, 'admin::livewire.entries.partials.ai-writer.foot')
             </x-slot:footer>
 
-            @if ($notice !== '' && ($problem === null || in_array($problem['field'], ['language', 'extras', 'about', 'total', 'outline', 'outline.part', 'outline.words'], true)))
-                <x-bs-admin::alert color="warning" icon="ri-error-warning" data-aw-notice>{{ $problem['text'] ?? $notice }}</x-bs-admin::alert>
+            @if ($notice !== '' && ! $atField)
+                <x-bs-admin::alert color="warning" icon="ri-error-warning" data-aw-notice>{{ $problem !== null && $problem['row'] === null ? $problem['text'] : $notice }}</x-bs-admin::alert>
             @endif
             @include('admin::livewire.entries.partials.ai-writer.card')
             @if ($isBrief)
                 @include('admin::livewire.entries.partials.ai-writer.brief')
-            @elseif ($refusal === '' && ! $asks && $step === 'outline' && $order !== [])
+            @elseif ($isOutline)
                 @include('admin::livewire.entries.partials.ai-writer.outline')
             @elseif ($isDraft)
                 @include('admin::livewire.entries.partials.ai-writer.draft')

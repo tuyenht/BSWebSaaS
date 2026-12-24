@@ -176,7 +176,7 @@ final readonly class AiPostDrafts
         return $this->alone($user, function () use ($user, $brief, $entryId, $saw): array {
             $draft = $this->find($user, $entryId, $brief->language, lock: true);
             if (self::state($draft === null ? null : $this->view($draft)) !== self::state($saw)) {
-                return $this->changed($draft);
+                return $this->changed($draft, $saw);
             }
             if ($draft?->isBusy() === true || $this->writesAnother($user, $draft)) {
                 return self::refuse(self::sentence('one'), $draft === null ? null : $this->view($draft));
@@ -228,35 +228,38 @@ final readonly class AiPostDrafts
     /**
      * Write the post from its outline, or go on where it stopped: at the first row not written.
      *
+     * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $saw  the view the person has before them: a draft that is not that one any more is not written
      * @return Result
      */
-    public function write(User $user, string $ulid, int $run): array
+    public function write(User $user, string $ulid, int $run, ?array $saw = null): array
     {
-        return $this->change($user, $ulid, $run, fn (AiPostDraft $draft): array => $this->go($user, $draft, $draft->nextStep()));
+        return $this->change($user, $ulid, $run, fn (AiPostDraft $draft): array => $this->go($user, $draft, $draft->nextStep()), $saw);
     }
 
     /**
      * write() under the name of what the person does after a stop or a fault.
      *
+     * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $saw
      * @return Result
      */
-    public function resume(User $user, string $ulid, int $run): array
+    public function resume(User $user, string $ulid, int $run, ?array $saw = null): array
     {
-        return $this->write($user, $ulid, $run);
+        return $this->write($user, $ulid, $run, $saw);
     }
 
     /**
      * Write row $row (from 0) anew. Its text stays until the new one is there, and stays when that fails.
      *
+     * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $saw  as in write()
      * @return Result
      */
-    public function rewriteRow(User $user, string $ulid, int $run, int $row): array
+    public function rewriteRow(User $user, string $ulid, int $run, int $row, ?array $saw = null): array
     {
         return $this->change($user, $ulid, $run, function (AiPostDraft $draft) use ($user, $row): array {
             return isset($draft->sections[$row], $draft->postOutline()->rows[$row])
                 ? $this->go($user, $draft, 'again:'.$row)
                 : self::refuse(self::sentence('no_row'), $this->view($draft));
-        });
+        }, $saw);
     }
 
     /**
@@ -296,6 +299,22 @@ final readonly class AiPostDrafts
     public static function sentence(string $code): string
     {
         return Cast::string(__('entries.write_ai.err_'.$code));
+    }
+
+    /**
+     * How the draft $now is another one than the person $saw, as a code of sentence(): there is none any more
+     * (gone), the step under way ended in the run they know (landed), or it was changed elsewhere (changed).
+     *
+     * @param  array<array-key, mixed>|null  $saw
+     * @param  array{ulid: string, run: int, ...}|null  $now
+     */
+    public static function parted(?array $saw, ?array $now): string
+    {
+        return match (true) {
+            $now === null => 'gone',
+            ($saw['ulid'] ?? null) === $now['ulid'] && ($saw['run'] ?? null) === $now['run'] => 'landed',
+            default => 'changed',
+        };
     }
 
     /**
@@ -400,17 +419,19 @@ final readonly class AiPostDrafts
     }
 
     /**
-     * $do with the person's own draft $ulid, its row locked, when it is still at $run.
+     * $do with the person's own draft $ulid, its row locked, when it is still at $run and, where $saw is given,
+     * still in that state: a step that came back after a stop changes the draft within its run.
      *
      * @param  callable(AiPostDraft): Result  $do
+     * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $saw
      * @return Result
      */
-    private function change(User $user, string $ulid, int $run, callable $do): array
+    private function change(User $user, string $ulid, int $run, callable $do, ?array $saw = null): array
     {
-        return $this->alone($user, function () use ($user, $ulid, $run, $do): array {
+        return $this->alone($user, function () use ($user, $ulid, $run, $do, $saw): array {
             $draft = AiPostDraft::query()->where('ulid', $ulid)->where('user_id', $user->id)->lockForUpdate()->first();
-            if ($draft?->run !== $run) {
-                return $this->changed($draft);
+            if ($draft?->run !== $run || ($saw !== null && self::state($this->view($draft)) !== self::state($saw))) {
+                return $this->changed($draft, ['ulid' => $ulid, 'run' => $run]);
             }
             try {
                 return $do($draft);
@@ -511,10 +532,15 @@ final readonly class AiPostDrafts
         return $view === null ? null : [$view['ulid'], $view['run'], $view['status'], $view['words_charged']];
     }
 
-    /** @return Result */
-    private function changed(?AiPostDraft $draft): array
+    /**
+     * @param  array<array-key, mixed>|null  $saw
+     * @return Result
+     */
+    private function changed(?AiPostDraft $draft, ?array $saw): array
     {
-        return self::refuse(self::sentence($draft === null ? 'gone' : 'changed'), $draft === null ? null : $this->view($draft));
+        $now = $draft === null ? null : $this->view($draft);
+
+        return self::refuse(self::sentence(self::parted($saw, $now)), $now);
     }
 
     /**

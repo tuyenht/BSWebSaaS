@@ -48,7 +48,7 @@
                 <x-bs-admin::button :href="$plansUrl"><x-bs-admin::icon name="ri-arrow-up-circle-line" :class="$sm" />{{ __('entries.write_ai.see_plans') }}</x-bs-admin::button>
             @endif
             @if ($kind === 'fault' || $kind === 'stopped')
-                <x-bs-admin::button wire:click="goOn" wire:loading.attr="disabled" wire:target="goOn"><x-bs-admin::icon name="ri-refresh" :class="$sm" />{{ __('entries.write_ai.retry') }}</x-bs-admin::button>
+                <x-bs-admin::button wire:click="goOn(drawn())" wire:loading.attr="disabled" wire:target="goOn"><x-bs-admin::icon name="ri-refresh" :class="$sm" />{{ __('entries.write_ai.retry_price', ['price' => \App\Modules\Admin\Support\Ai\AiSeoRun::number($outlinePrice)]) }}</x-bs-admin::button>
                 <x-bs-admin::button variant="outline" wire:click="goTo('brief')"><x-bs-admin::icon name="ri-arrow-left" :class="$sm" />{{ __('entries.write_ai.back_to_brief') }}</x-bs-admin::button>
             @endif
             @if ($before && $active)

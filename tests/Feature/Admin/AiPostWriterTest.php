@@ -41,11 +41,21 @@ use Livewire\Livewire;
 
 final class AwpWriter implements PostWriter
 {
-    /** @param  string|null  $text  what every section says; null: the usual text, with markup in it */
-    public function __construct(private ?string $text = null) {}
+    /**
+     * @param  string|null  $text  what every section says; null: the usual text, with markup in it
+     * @param  Closure|null  $during  run once, while the writer is asked
+     */
+    public function __construct(private ?string $text = null, private ?Closure $during = null) {}
+
+    private function meanwhile(): void
+    {
+        [$do, $this->during] = [$this->during, null];
+        $do === null || $do();
+    }
 
     public function outline(PostBrief $brief, ?AiUsageMeter $meter = null): WrittenOutline
     {
+        $this->meanwhile();
         $meter?->add(1000, 500);
 
         return new WrittenOutline(new PostOutline([
@@ -57,6 +67,7 @@ final class AwpWriter implements PostWriter
 
     public function section(PostBrief $brief, PostOutline $outline, int $index, string $endOfPrevious = '', string $digest = '', string $replaced = '', ?AiUsageMeter $meter = null): WrittenSection
     {
+        $this->meanwhile();
         $meter?->add(1000, 500);
 
         return new WrittenSection([new PostBlock(PostBlockKind::Paragraph, $this->text ?? '<img src=x onerror=a()> javascript:alert(1) dòng '.$index)], []);
@@ -138,7 +149,7 @@ function awpHeadings(): array
 function awpOutlined(User $user, array $with = []): Testable
 {
     $panel = awpPanel($user, $with);
-    awpOn(fn () => $panel->call('start')->assertSet('step', 'outline')->assertSet('notice', ''));
+    awpOn(fn () => $panel->call('start', $panel->get('seen'))->assertSet('step', 'outline')->assertSet('notice', ''));
     awpWork();
     awpOn(fn () => $panel->call('poll')->assertCount('order', 3));
 
@@ -215,7 +226,7 @@ it('opens for no post in the documents section, saved or not, and for no post th
     awpPanel($this->user, ['category' => (string) Str::ulid()])->assertSee(__('entries.write_ai.err_category'));
     // the brief never came, and a call past the card starts nothing
     $panel = awpPanel($this->user, ['ulid' => $other]);
-    awpOn(fn () => $panel->call('start')->assertSet('notice', __('entries.write_ai.err_right')));
+    awpOn(fn () => $panel->call('start', $panel->get('seen'))->assertSet('notice', __('entries.write_ai.err_right')));
     expect(awpRow())->toBeNull();
 });
 
@@ -225,7 +236,7 @@ it('asks the section of a new post\'s category before any word is spent', functi
     $news = awpCategory('news');
     $panel = awpPanel($this->user, ['category' => $news['ulid']])->assertSet('refusal', '');
     awpFeature('sections.news', false);
-    awpOn(fn () => $panel->call('start')->assertSet('step', 'brief')->assertNotSet('notice', ''));
+    awpOn(fn () => $panel->call('start', $panel->get('seen'))->assertSet('step', 'brief')->assertNotSet('notice', ''));
 
     expect(awpRow())->toBeNull();
     Queue::assertNothingPushed();
@@ -257,11 +268,11 @@ it('keeps every choice on its list, whatever is sent', function (): void {
 it('names the field that is wrong and keeps everything typed, the entries not added yet too', function (): void {
     $panel = awpPanel($this->user);
     awpOn(fn () => $panel->set('form.topic', '  ')->set('form.notes', 'Ý riêng <b>của tôi</b>')->set('keywordDraft', 'thép hình')->set('materialDraft', 'https://')
-        ->call('start')->assertSet('step', 'brief')->assertSet('form.notes', 'Ý riêng <b>của tôi</b>')
+        ->call('start', $panel->get('seen'))->assertSet('step', 'brief')->assertSet('form.notes', 'Ý riêng <b>của tôi</b>')
         ->assertSet('form.further', ['thép hình'])->assertSet('problem.field', 'topic')->assertSee(__('entries.write_ai.bad_topic_missing')));
-    awpOn(fn () => $panel->set('form.topic', 'Chọn thép')->call('start')
+    awpOn(fn () => $panel->set('form.topic', 'Chọn thép')->call('start', $panel->get('seen'))
         ->assertSet('problem.field', 'links')->assertSet('more', true)->assertSee(__('entries.write_ai.bad_links_invalid'))->assertDontSeeHtml('<b>của tôi</b>'));
-    awpOn(fn () => $panel->call('drop', 'links', 0)->set('form.notes', str_repeat('a', 4001))->call('start')
+    awpOn(fn () => $panel->call('drop', 'links', 0)->set('form.notes', str_repeat('a', 4001))->call('start', $panel->get('seen'))
         ->assertSet('problem.field', 'notes')->assertSee(__('entries.write_ai.bad_too_long', ['given' => '4.001', 'limit' => '4.000'])));
     expect(awpRow())->toBeNull();
 });
@@ -270,13 +281,13 @@ it('refuses a start without words left, says so, and leaves the brief as typed',
     aiWordsPlan(50);
     app()->forgetScopedInstances();
     $panel = awpPanel($this->user);
-    awpOn(fn () => $panel->set('form.topic', 'Chủ đề của tôi')->call('start')->assertSet('step', 'brief')->assertSet('form.topic', 'Chủ đề của tôi')->assertNotSet('notice', ''));
+    awpOn(fn () => $panel->set('form.topic', 'Chủ đề của tôi')->call('start', $panel->get('seen'))->assertSet('step', 'brief')->assertSet('form.topic', 'Chủ đề của tôi')->assertNotSet('notice', ''));
     expect(awpRow())->toBeNull();
 });
 
 it('waits for the outline with a cheap poll that draws nothing until something changed', function (): void {
     $panel = awpPanel($this->user);
-    awpOn(fn () => $panel->call('start')->assertSeeHtml('data-aw-card="outlining"')->assertSeeHtml('wire:poll.2500ms.visible="poll"'));
+    awpOn(fn () => $panel->call('start', $panel->get('seen'))->assertSeeHtml('data-aw-card="outlining"')->assertSeeHtml('wire:poll.2500ms.visible="poll"'));
     awpOn(function () use ($panel): void {
         DB::enableQueryLog();
         $panel->call('poll');
@@ -308,10 +319,10 @@ it('edits the outline for free: texts, order, points, rows; and writes from what
     expect(awpHeadings())->toBe(['Cách chọn', 'Vì sao thép tốt']);
 
     // a new row is sent once it has a heading; without one the post is not written, and the row says why
-    awpOn(fn () => $panel->call('addRow')->assertCount('order', 3)->call('write')
+    awpOn(fn () => $panel->call('addRow')->assertCount('order', 3)->call('write', $panel->get('seen'))
         ->assertSet('step', 'outline')->assertSet('problem.row', $panel->get('order')[2])->assertSee(__('entries.write_ai.bad_outline_heading_missing')));
     $new = $panel->get('order')[2];
-    awpOn(fn () => $panel->set("rows.{$new}.heading", 'Bảo quản')->call('write')->assertSet('step', 'draft')->assertSeeHtml('data-aw-job="queued"'));
+    awpOn(fn () => $panel->set("rows.{$new}.heading", 'Bảo quản')->call('write', $panel->get('seen'))->assertSet('step', 'draft')->assertSeeHtml('data-aw-job="queued"'));
 
     expect(awpHeadings())->toBe(['Cách chọn', 'Vì sao thép tốt', 'Bảo quản'])
         ->and((int) DB::connection('pgsql_admin')->table('ai_usage_monthly')->sum('words_used'))->toBe($used);
@@ -320,20 +331,20 @@ it('edits the outline for free: texts, order, points, rows; and writes from what
 it('takes no words or part of a row past the server', function (): void {
     $panel = awpOutlined($this->user);
     $key = $panel->get('order')[1];
-    awpOn(fn () => $panel->set("rows.{$key}.words", 99999)->call('write')->assertSet('step', 'outline')->assertSet('problem.field', 'outline.words'));
-    awpOn(fn () => $panel->set("rows.{$key}", 'x')->call('write')->assertSet('step', 'outline')->assertSet('problem.row', $key));
+    awpOn(fn () => $panel->set("rows.{$key}.words", 99999)->call('write', $panel->get('seen'))->assertSet('step', 'outline')->assertSet('problem.field', 'outline.words'));
+    awpOn(fn () => $panel->set("rows.{$key}", 'x')->call('write', $panel->get('seen'))->assertSet('step', 'outline')->assertSet('problem.row', $key));
     expect(awpRow()->status)->toBe('outlined');
 });
 
 it('shows the text of a draft as text, and stops and goes on', function (): void {
     $panel = awpOutlined($this->user);
-    awpOn(fn () => $panel->call('write'));
+    awpOn(fn () => $panel->call('write', $panel->get('seen')));
     awpWork(1);
     awpOn(fn () => $panel->call('poll')->assertSee(__('entries.write_ai.job_running', ['done' => 1, 'all' => 3]))
         ->assertSee('<img src=x onerror=a()>')->assertDontSeeHtml('<img src=x')->assertDontSeeHtml('href="javascript')
-        ->call('stop')->assertSeeHtml('data-aw-job="stopped"')->assertDontSeeHtml('wire:poll')
+        ->call('stop')->assertSeeHtml('data-aw-job="stopped"')
         ->call('goTo', 'outline')->assertSet('step', 'draft')          // a row is written: the outline stands
-        ->call('goOn')->assertSeeHtml('data-aw-job="queued"'));
+        ->call('goOn', $panel->get('seen'))->assertSeeHtml('data-aw-job="queued"'));
     awpWork();
     awpOn(fn () => $panel->call('poll')->assertSeeHtml('data-aw-job="done"')->assertSee(__('entries.write_ai.job_done', ['all' => 3])));
 });
@@ -347,7 +358,7 @@ it('asks what to do with a draft from another time, and clears it only by starti
     $panel = awpPanel($this->user, ['title' => 'Bài khác']);
     awpOn(fn () => $panel->call('startOver')->assertSet('step', 'brief')->assertSet('form.topic', 'Bài khác')->assertSeeHtml('data-aw-card="waiting_brief"'));
     expect(awpRow())->status->toBe('outlined')->ulid->toBe($old);
-    awpOn(fn () => $panel->call('start')->assertSeeHtml('data-aw-card="outlining"'));
+    awpOn(fn () => $panel->call('start', $panel->get('seen'))->assertSeeHtml('data-aw-card="outlining"'));
     expect(awpRow())->status->toBe('outline_queued')->and(json_decode(awpRow()->brief, true)['topic'])->toBe('Bài khác');
 });
 
@@ -356,25 +367,194 @@ it('starts over no draft that went on in another tab: it shows that one, and say
     $here = awpPanel($this->user);
     awpOn(fn () => $here->call('startOver')->set('form.topic', 'Chủ đề ở đây'));
     $there = awpPanel($this->user);
-    awpOn(fn () => $there->call('resumeDraft')->call('write'));
+    awpOn(fn () => $there->call('resumeDraft')->call('write', $there->get('seen')));
     awpWork();
 
-    awpOn(fn () => $here->call('start')->assertSet('step', 'draft')->assertSet('notice', __('entries.write_ai.err_changed'))
+    awpOn(fn () => $here->call('start', $here->get('seen'))->assertSet('step', 'draft')->assertSet('notice', __('entries.write_ai.err_changed'))
         ->assertSee(__('entries.write_ai.job_done', ['all' => 3]))->assertSet('form.topic', 'Chủ đề ở đây'));
     expect(awpRow()->status)->toBe('done');
 });
 
-it('writes no outline over one edited in another tab', function (): void {
-    $here = awpOutlined($this->user);
-    $there = awpPanel($this->user);
+/** Two panels at one outline; its last heading was changed in the other one. */
+function awpEditedElsewhere(User $user): Testable
+{
+    $here = awpOutlined($user);
+    $there = awpPanel($user);
     awpOn(fn () => $there->call('resumeDraft'));
-    $key = $there->get('order')[2];
-    awpOn(fn () => $there->set("rows.{$key}.heading", 'Ở tab kia')->call('keepOutline'));
+    awpOn(fn () => $there->set('rows.'.$there->get('order')[2].'.heading', 'Ở tab kia')->call('keepOutline')->assertSet('notice', ''));
 
-    $mine = $here->get('order')[2];
-    awpOn(fn () => $here->set("rows.{$mine}.heading", 'Ở tab này')->call('write')->assertSet('step', 'outline')->assertSet('notice', __('entries.write_ai.err_changed'))
+    return $here;
+}
+
+it('writes no outline over one edited in another tab, and none the person has not looked at', function (string $road): void {
+    $here = awpEditedElsewhere($this->user);
+    $pressed = $here->get('seen');
+    $mine = 'rows.'.$here->get('order')[2].'.heading';
+    $edit = ['method' => 'keepOutline', 'params' => [], 'path' => ''];
+    $press = ['method' => $road === 'main key' ? 'runStep' : 'write', 'params' => [$pressed], 'path' => ''];
+    awpOn(fn () => $road === 'two requests'
+        ? $here->update([$edit], [$mine => 'Ở tab này'])->update([$press])
+        : $here->update([$edit, $press], [$mine => 'Ở tab này']));
+
+    awpOn(fn () => $here->assertSet('step', 'outline')->assertSet('notice', __('entries.write_ai.err_changed'))->assertSee(__('entries.write_ai.err_changed'))
         ->assertSeeHtml('data-aw-row')->assertSet('rows.'.$here->get('order')[2].'.heading', 'Ở tab kia'));
     expect(awpHeadings()[2])->toBe('Ở tab kia')->and(awpRow()->status)->toBe('outlined');
+
+    // looked at, it is written
+    awpOn(fn () => $here->call('write', $here->get('seen'))->assertSet('step', 'draft'));
+    expect(awpRow()->status)->toBe('queued');
+})->with(['one request', 'two requests', 'main key']);
+
+it('writes at once after the person\'s own edits, though each of them raised the run', function (string $road): void {
+    $panel = awpOutlined($this->user);
+    $pressed = $panel->get('seen');
+    [$first, $second] = $panel->get('order');
+    $edits = [['method' => 'keepOutline', 'params' => [], 'path' => ''], ['method' => 'moveRow', 'params' => [$second, -1], 'path' => '']];
+    $press = ['method' => 'write', 'params' => [$pressed], 'path' => ''];
+    awpOn(fn () => $road === 'two requests'
+        ? $panel->update($edits, ["rows.{$first}.heading" => 'Của tôi'])->update([$press])
+        : $panel->update([...$edits, $press], ["rows.{$first}.heading" => 'Của tôi']));
+
+    awpOn(fn () => $panel->assertSet('step', 'draft')->assertSet('notice', '')->assertSeeHtml('data-aw-job="queued"'));
+    expect(awpHeadings()[1])->toBe('Của tôi')->and(awpRow())->status->toBe('queued')->run->toBe($pressed['run'] + 3);
+})->with(['one request', 'two requests']);
+
+it('starts nothing for a press that names no state, or another one', function (): void {
+    $panel = awpOutlined($this->user);
+    $seen = $panel->get('seen');
+    foreach ([null, 'x', [], [...$seen, 'run' => $seen['run'] - 1], [...$seen, 'status' => 'done'], [...$seen, 'words_charged' => 0], [...$seen, 'ulid' => (string) Str::ulid()]] as $at) {
+        awpOn(fn () => $panel->call('write', $at)->assertSet('step', 'outline')->assertNotSet('notice', ''));
+        awpOn(fn () => $panel->call('runStep', $at)->call('goOn', $at)->assertSet('step', 'outline')->assertNotSet('notice', ''));
+    }
+    awpOn(fn () => $panel->call('goTo', 'brief')->call('start')->assertSet('step', 'brief')->assertSet('notice', __('entries.write_ai.err_changed')));
+    expect(awpRow())->status->toBe('outlined')->run->toBe($seen['run']);
+
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->delete();
+    $panel = awpWritten($this->user);
+    awpOn(fn () => $panel->call('rewrite', 1)->assertSet('notice', __('entries.write_ai.err_changed'))->assertSeeHtml('data-aw-job="done"'));
+    expect(awpRow()->status)->toBe('done');
+});
+
+/** The step queued is run, and «stop» is pressed on $panel while the AI answers. */
+function awpStopUnderWay(Testable $panel): void
+{
+    // in the website's context, but with the job's own instances left in place: it goes on afterwards
+    app()->instance(PostWriter::class, new AwpWriter(during: function () use ($panel): void {
+        app(Tenancy::class)->enter(1, fn () => $panel->call('poll')->call('stop')->assertSet('seen.status', 'stopped'));
+        app(TeamContext::class)->forget();
+    }));
+    awpWork(1);
+    app()->instance(PostWriter::class, new AwpWriter);
+}
+
+it('shows an outline that came in after the stop instead of writing the post from it', function (): void {
+    $panel = awpPanel($this->user);
+    awpOn(fn () => $panel->call('start', $panel->get('seen')));
+    awpStopUnderWay($panel);
+    awpOn(fn () => $panel->assertSeeHtml('data-aw-card="stopped"')->assertSee(__('entries.write_ai.retry_price', ['price' => '120'])));
+    $asked = Queue::pushed(WritePostStep::class)->count();
+    expect([awpRow()->status, awpUsed()])->toBe(['outlined', 120]);
+
+    awpOn(fn () => $panel->call('goOn', $panel->get('seen'))->assertSet('step', 'outline')->assertCount('order', 3)
+        ->assertSet('notice', __('entries.write_ai.err_landed'))->assertSeeHtml('data-aw-main'));
+    expect(awpRow()->status)->toBe('outlined')->and(Queue::pushed(WritePostStep::class)->count())->toBe($asked)->and(awpUsed())->toBe(120);
+});
+
+it('looks for a text that was under way at the stop, then rests, and never says it came from elsewhere', function (): void {
+    $panel = awpOutlined($this->user);
+    awpOn(fn () => $panel->call('write', $panel->get('seen')));
+    awpWork(1);
+    awpStopUnderWay($panel);
+    expect(awpRow()->status)->toBe('stopped');
+    // handed over before the panel looked again: nothing goes in, and the sentence is true
+    awpOn(fn () => $panel->assertSeeHtml('wire:poll')->assertNotSet('seen.words_charged', awpRow()->words_charged)
+        ->call('insert')->assertNotDispatched('ai-writer-insert')->assertSet('notice', __('entries.write_ai.err_landed'))
+        ->assertSee(__('entries.write_ai.job_stopped', ['done' => 2, 'all' => 3]))->assertDontSeeHtml('wire:poll'));
+
+    // the poll finds it by itself, without a word; one that finds nothing ends
+    awpOn(fn () => $panel->call('goOn', $panel->get('seen')));
+    awpStopUnderWay($panel);
+    awpOn(fn () => $panel->call('poll')->assertSet('notice', '')->assertSee(__('entries.write_ai.job_stopped', ['done' => 3, 'all' => 3]))->assertDontSeeHtml('wire:poll'));
+    awpOn(function () use ($panel): void {
+        $panel->call('goOn', $panel->get('seen'))->call('stop')->assertSeeHtml('wire:poll');
+        for ($i = 0; $i < 30; $i++) {
+            $panel->call('poll');
+        }
+        $panel->assertSet('settling', 0)->call('$refresh')->assertDontSeeHtml('wire:poll');
+    });
+});
+
+it('keeps the outline on screen when it is refused after a stop, and says why', function (): void {
+    $panel = awpOutlined($this->user);
+    awpOn(fn () => $panel->call('write', $panel->get('seen'))->call('stop')->call('goTo', 'outline')->assertSet('step', 'outline')->call('addRow'));
+    $new = $panel->get('order')[3];
+    awpOn(fn () => $panel->call('write', $panel->get('seen'))->assertSet('step', 'outline')->assertCount('order', 4)
+        ->assertSet('problem.row', $new)->assertSee(__('entries.write_ai.bad_outline_heading_missing')));
+
+    // back at the brief its row is not on the screen: the general sentence stands on top
+    awpOn(fn () => $panel->set("rows.{$new}.heading", str_repeat('a', 2000))->call('goTo', 'brief')
+        ->assertSet('step', 'brief')->assertSeeHtml('data-aw-notice')->assertSee(__('entries.write_ai.err_outline_refused')));
+    expect(awpRow()->status)->toBe('stopped');
+});
+
+it('asks the category of an unsaved post again before every step that spends words', function (string $step, string $why): void {
+    config(['tenancy.writes_by_plan' => true]);
+    awpFeature('sections.news', true);
+    $news = awpCategory('news');
+    $panel = $step === 'write' ? awpOutlined($this->user, ['category' => $news['ulid']]) : awpWritten($this->user, ['category' => $news['ulid']]);
+    if ($step === 'goOn') {
+        DB::connection('pgsql_admin')->table('ai_post_drafts')->update(['status' => 'stopped', 'step' => 'finish', 'finish' => null]);
+        awpOn(fn () => $panel->call('resumeDraft')->assertSet('seen.status', 'stopped'));
+    }
+    [$row, $asked] = [awpRow(), Queue::pushed(WritePostStep::class)->count()];
+    $turn = function (bool $closed) use ($why, $news): void {
+        match ($why) {
+            'legal' => DB::connection('pgsql_admin')->table('content_sections')->where('taxonomy_id', $news['id'])->update(['key' => $closed ? LegalDocumentSection::KEY : 'news']),
+            'plan' => awpFeature('sections.news', ! $closed),
+            'reach' => $closed
+                ? DB::connection('pgsql_admin')->table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $this->user->id, 'taxonomy_id' => awpCategory()['id']])
+                : DB::connection('pgsql_admin')->table('member_category_scopes')->where('user_id', $this->user->id)->delete(),
+        };
+        cache()->flush();
+        app()->forgetScopedInstances();
+    };
+    $press = fn (): Testable => $panel->call($step, ...($step === 'rewrite' ? [1] : []), ...[$panel->get('seen')]);
+
+    $turn(true);
+    awpOn(fn () => $press()->assertNotSet('notice', '')->assertNotSet('notice', __('entries.write_ai.err_changed')));
+    expect(awpRow())->toEqual($row)->and(Queue::pushed(WritePostStep::class)->count())->toBe($asked);
+
+    // filed where it may be again, the same press starts the step
+    $turn(false);
+    awpOn(fn () => $press()->assertSet('notice', ''));
+    expect(awpRow()->status)->toBe('queued');
+})->with(['write', 'goOn', 'rewrite'])->with(['legal', 'plan', 'reach']);
+
+it('does not poll behind the card of a waiting draft or behind the brief', function (): void {
+    awpOutlined($this->user);
+    $there = awpPanel($this->user);
+    awpOn(fn () => $there->call('resumeDraft')->call('write', $there->get('seen'))->assertSeeHtml('wire:poll'));
+
+    $panel = awpPanel($this->user)->assertSeeHtml('data-aw-card="waiting"')->assertSet('seen.status', 'queued')->assertDontSeeHtml('wire:poll');
+    awpOn(fn () => $panel->call('startOver')->assertSet('step', 'brief')->assertDontSeeHtml('wire:poll'));
+    // the way forward is the step the draft is at
+    expect($panel->viewData('reachable'))->toBe(['brief', 'draft']);
+    awpOn(fn () => $panel->call('resumeDraft')->assertSet('step', 'draft')->assertSeeHtml('wire:poll'));
+});
+
+it('marks the row the writer is at, whichever it is', function (string $status, string $state): void {
+    $panel = awpOutlined($this->user);
+    awpOn(fn () => $panel->call('write', $panel->get('seen')));
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->update(['status' => $status, 'step' => 'row:1', 'error_code' => $status === 'failed' ? 'answer' : null]);
+    awpOn(fn () => $panel->call('poll')->assertSeeHtmlInOrder(['data-aw-text="0" data-aw-state="waiting"', 'data-aw-text="1" data-aw-state="'.$state.'"', 'data-aw-text="2" data-aw-state="waiting"']));
+})->with([['writing', 'writing'], ['failed', 'fault']]);
+
+it('leaves every field of the outline at its place when a sub-point is emptied', function (): void {
+    $panel = awpOutlined($this->user);
+    $key = $panel->get('order')[1];
+    awpOn(fn () => $panel->set("rows.{$key}.points.0", ' ')->call('keepOutline')->assertSet('notice', '')->assertSet("rows.{$key}.points", [' ', 'Giá'])
+        ->assertSeeHtml('wire:model="rows.'.$key.'.points.1"'));
+    expect(json_decode(awpRow()->outline, true)['rows'][1]['points'])->toBe(['Giá']);
 });
 
 it('shows no draft of another person or another website', function (): void {
@@ -388,28 +568,28 @@ it('shows no draft of another person or another website', function (): void {
 it('closes with the draft and the typed text kept, and goes on where it was', function (): void {
     $panel = awpPanel($this->user);
     awpOn(fn () => $panel->set('form.topic', 'Đang gõ dở')->call('shut')->assertSet('shown', false)->assertDontSeeHtml('id="aw-topic"')
-        ->call('open')->assertSet('form.topic', 'Đang gõ dở')->assertSee('Đang gõ dở'));
-    awpOn(fn () => $panel->call('runStep')->assertSet('step', 'outline'));      // ⌘/Ctrl + Enter
+        ->call('open')->assertSet('form.topic', 'Đang gõ dở')->assertSeeHtml('id="aw-topic"'));
+    awpOn(fn () => $panel->call('runStep', $panel->get('seen'))->assertSet('step', 'outline'));      // ⌘/Ctrl + Enter
     awpWork();
     awpOn(fn () => $panel->call('poll'));
     $key = $panel->get('order')[1];
     // Escape leaves the field with no change event: what was typed goes with the closing
     awpOn(fn () => $panel->set("rows.{$key}.heading", 'Gõ rồi đóng')->call('shut'));
     expect(awpHeadings()[1])->toBe('Gõ rồi đóng');
-    awpOn(fn () => $panel->call('open')->assertSet('asks', false)->assertSet('step', 'outline')->assertSee('Gõ rồi đóng'));
+    awpOn(fn () => $panel->call('open')->assertSet('asks', false)->assertSet('step', 'outline')->assertSet("rows.{$key}.heading", 'Gõ rồi đóng'));
 });
 
 it('says that a draft cleared elsewhere is gone, and goes back to the brief as typed', function (): void {
     $panel = awpOutlined($this->user);
     DB::connection('pgsql_admin')->table('ai_post_drafts')->delete();
-    awpOn(fn () => $panel->call('write')->assertSet('step', 'brief')->assertSet('seen', null)->assertSet('notice', __('entries.write_ai.err_gone'))->assertSet('form.topic', 'Chọn thép làm nhà xưởng'));
+    awpOn(fn () => $panel->call('write', $panel->get('seen'))->assertSet('step', 'brief')->assertSet('seen', null)->assertSet('notice', __('entries.write_ai.err_gone'))->assertSet('form.topic', 'Chọn thép làm nhà xưởng'));
 });
 
 /** A panel whose post is written out. */
 function awpWritten(User $user, array $with = []): Testable
 {
     $panel = awpOutlined($user, $with);
-    awpOn(fn () => $panel->call('write'));
+    awpOn(fn () => $panel->call('write', $panel->get('seen')));
     awpWork();
     awpOn(fn () => $panel->call('poll')->assertSeeHtml('data-aw-job="done"'));
 
@@ -431,7 +611,7 @@ it('hands over only what is ticked, with the server\'s texts, and says what went
 
             return true;
         })->assertSet('inserted', ['title', 'excerpt'])->assertSet('ask', '')
-        ->assertSee('Đã chèn tiêu đề, mô tả ngắn vào trang'));
+        ->assertSee(__('entries.write_ai.inserted', ['parts' => mb_strtolower(__('entries.write_ai.part_title').', '.__('entries.write_ai.part_excerpt'))])));
 
     // one part by its own button, whatever is ticked; a title that is not there is the first
     awpOn(fn () => $panel->set('titleAt', '99')->call('insert', 'title')
@@ -446,7 +626,7 @@ it('hands over nothing when nothing is ticked, the name is no part, or the post 
     $panel = awpWritten($this->user);
     awpOn(fn () => $panel->set('pick', [])->call('insert')->assertNotDispatched('ai-writer-insert')->assertSet('notice', __('entries.write_ai.pick_none')));
     awpOn(fn () => $panel->call('insert', 'seo')->assertNotDispatched('ai-writer-insert'));
-    awpOn(fn () => $panel->set('pick', ['title'])->call('rewrite', 2)->call('insert')->assertNotDispatched('ai-writer-insert')->assertDontSeeHtml('data-aw-main'));
+    awpOn(fn () => $panel->set('pick', ['title'])->call('rewrite', 2, $panel->get('seen'))->call('insert')->assertNotDispatched('ai-writer-insert')->assertDontSeeHtml('data-aw-main'));
 });
 
 it('asks before a part of the post that holds text is touched, and does what is answered', function (string $answer, array $modes): void {
@@ -470,7 +650,7 @@ it('takes no other answer, and none about a draft that changed meanwhile', funct
 
     awpOn(fn () => $panel->call('insert')->assertSet('ask', 'conflict'));
     $there = awpPanel($this->user);
-    awpOn(fn () => $there->call('resumeDraft')->call('rewrite', 1));
+    awpOn(fn () => $there->call('resumeDraft')->call('rewrite', 1, $there->get('seen')));
     awpWork();
     awpOn(fn () => $panel->call('resolve', 'replace')->assertNotDispatched('ai-writer-insert')->assertSet('notice', __('entries.write_ai.err_changed')));
 });
@@ -480,8 +660,8 @@ it('writes one row anew: names its price, charges it once, and touches no other 
     [$before, $used] = [json_decode(awpRow()->sections, true), awpUsed()];
     app()->instance(PostWriter::class, new AwpWriter('Viết lại lần hai'));
     awpOn(fn () => $panel->assertSee(__('entries.write_ai.rewrite', ['price' => '180']))
-        ->call('rewrite', 1)->assertSeeHtml('data-aw-job="queued"')->assertSee(__('entries.write_ai.job_again', ['n' => 2]))
-        ->call('rewrite', 2)->call('rewrite', 1));
+        ->call('rewrite', 1, $panel->get('seen'))->assertSeeHtml('data-aw-job="queued"')->assertSee(__('entries.write_ai.job_again', ['n' => 2]))
+        ->call('rewrite', 2, $panel->get('seen'))->call('rewrite', 1, $panel->get('seen')));
     awpWork();
     awpOn(fn () => $panel->call('poll')->assertSee('Viết lại lần hai'));
     $after = json_decode(awpRow()->sections, true);
@@ -490,7 +670,7 @@ it('writes one row anew: names its price, charges it once, and touches no other 
         ->and([$after[0], $after[2]])->toEqual([$before[0], $before[2]])
         ->and(awpUsed() - $used)->toBe(4 * 6)
         ->and(awpRow()->status)->toBe('done');
-    awpOn(fn () => $panel->call('rewrite', 9)->assertSet('notice', __('entries.write_ai.err_no_row')));
+    awpOn(fn () => $panel->call('rewrite', 9, $panel->get('seen'))->assertSet('notice', __('entries.write_ai.err_no_row')));
 });
 
 it('writes nothing anew without the words for it, or for a person who lost the right meanwhile', function (): void {
@@ -498,34 +678,55 @@ it('writes nothing anew without the words for it, or for a person who lost the r
     $row = awpRow();
     aiWordsPlan(awpUsed() + 10);
     app()->forgetScopedInstances();
-    awpOn(fn () => $panel->call('rewrite', 1)->assertNotSet('notice', '')->assertSeeHtml('data-aw-job="done"'));
+    awpOn(fn () => $panel->call('rewrite', 1, $panel->get('seen'))->assertNotSet('notice', '')->assertSeeHtml('data-aw-job="done"'));
     aiWordsPlan(10_000);
     truncateRbac();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
-    awpOn(fn () => $panel->call('rewrite', 1)->assertNotDispatched('ai-writer-insert'));
+    awpOn(fn () => $panel->call('rewrite', 1, $panel->get('seen'))->assertNotDispatched('ai-writer-insert'));
     awpOn(fn () => $panel->call('insert')->assertNotDispatched('ai-writer-insert'));
 
     expect(awpRow())->toEqual($row);
 });
 
-it('touches no draft of another person or another website when a panel is used there', function (): void {
+it('shows a panel of another person or another website no draft to act on', function (): void {
     awpWritten($this->user);
     $row = awpRow();
     $theirs = awpPanel(awpMember(role: 'second-awp'));
-    awpOn(fn () => $theirs->call('rewrite', 0)->call('insert')->call('discard')->assertNotDispatched('ai-writer-insert'));
+    awpOn(fn () => $theirs->call('rewrite', 0, $theirs->get('seen'))->call('insert')->call('discard')->assertNotDispatched('ai-writer-insert'));
     awpFeature('ai.write_post', true, 2);
     awpOn(fn () => grantRole($this->user, 'editor-awp-two', ['entries.view', 'entries.create', 'entries.edit.any']), 2);
     $there = awpPanel($this->user, site: 2);
-    awpOn(fn () => $there->call('rewrite', 0)->call('insert')->call('discard')->assertNotDispatched('ai-writer-insert'), 2);
+    awpOn(fn () => $there->call('rewrite', 0, $there->get('seen'))->call('insert')->call('discard')->assertNotDispatched('ai-writer-insert'), 2);
 
     expect(awpRow())->toEqual($row);
+});
+
+it('acts on no draft that is not the signed-in person\'s or not the website\'s, though the panel still names it', function (): void {
+    awpWritten($this->user);
+    $row = awpRow();
+    $other = awpMember(role: 'second-awp');
+    awpFeature('ai.write_post', true, 2);
+    awpOn(fn () => grantRole($this->user, 'editor-awp-two', ['entries.view', 'entries.create', 'entries.edit.any']), 2);
+    foreach (['rewrite', 'goOn', 'insert', 'discard', 'stop'] as $method) {
+        // the panel stayed open on this draft, and somebody else signed in, or the request is another website's
+        foreach ([[$other, 1], [$this->user, 2]] as [$who, $site]) {
+            $this->actingAs($this->user);
+            $panel = awpPanel($this->user);
+            awpOn(fn () => $panel->call('resumeDraft')->assertSet('seen.ulid', $row->ulid)->assertSet('step', 'draft'));
+            $this->actingAs($who);
+            awpOn(fn () => $panel->call($method, ...match ($method) {
+                'rewrite' => [1, $panel->get('seen')], 'goOn' => [$panel->get('seen')], default => [],
+            })->assertNotDispatched('ai-writer-insert')->assertSet('seen', null)->assertSet('notice', __('entries.write_ai.err_gone'))->assertDontSee('Mô tả ngắn'), $site);
+            expect(awpRow())->toEqual($row);
+        }
+    }
 });
 
 it('clears the draft only as the person saw it, and closes', function (): void {
     $panel = awpWritten($this->user);
     $there = awpPanel($this->user);
-    awpOn(fn () => $there->call('resumeDraft')->call('rewrite', 1));
+    awpOn(fn () => $there->call('resumeDraft')->call('rewrite', 1, $there->get('seen')));
     awpWork();
     awpOn(fn () => $panel->call('discard')->assertSet('shown', true)->assertSet('notice', __('entries.write_ai.err_changed')));
     expect(awpRow())->not->toBeNull();

@@ -118,7 +118,6 @@ trait EditsAiPostBrief
                 ($count = count($form['links']) + count($form['references'])) > 0 ? Cast::string(__('entries.write_ai.more_refs', ['n' => $count])) : '',
                 Cast::string(__('entries.write_ai.more_rules', ['n' => count($form['rules'])])),
             ])),
-            'outlinePrice' => AiPostDrafts::outlineWords(),
             'price' => AiPostDrafts::estimate($brief),
         ];
     }

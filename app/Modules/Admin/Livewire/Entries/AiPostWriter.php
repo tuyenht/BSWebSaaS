@@ -38,6 +38,9 @@ use Livewire\Component;
  *    cannot change them. The category of a post not saved yet is asked again before every start.
  *  - $seen is the state of the draft this person was last shown, and is what every action names. It moves only
  *    when that state is drawn in the same answer, so a draft that went on elsewhere is shown, never overwritten.
+ *  - A press that spends AI words (start, write, goOn, rewrite, and runStep for them) names the state it was made
+ *    at, read in the browser at the press. It counts only for that state: mayStart() asks it, AiPostDrafts asks it
+ *    again of the stored draft.
  *  - What the browser sends (the form, the rows) is read into shape before it is used or drawn.
  *
  * @phpstan-import-type View from AiPostDrafts as DraftView
@@ -51,6 +54,9 @@ class AiPostWriter extends Component
 
     /** Polls that still found the draft queued before the panel says that many people are using the writer. */
     private const int BUSY_AFTER = 3;
+
+    /** Polls after a stop, about a minute of them: the text that was under way still comes in. */
+    private const int SETTLE_POLLS = 24;
 
     /** The post's ulid; null: a post not saved yet. */
     #[Locked]
@@ -84,8 +90,16 @@ class AiPostWriter extends Component
     #[Locked]
     public ?array $seen = null;
 
+    /** The first run from which every change of the draft up to $seen is an outline edit made in this panel. */
+    #[Locked]
+    public int $ownSince = 0;
+
     #[Locked]
     public int $queued = 0;
+
+    /** Polls still to come after a stop. */
+    #[Locked]
+    public int $settling = 0;
 
     /** Why there is nothing to write with: the kind of the card (plan · other) and its sentence. */
     #[Locked]
@@ -183,8 +197,8 @@ class AiPostWriter extends Component
         $this->step = 'brief';
     }
 
-    /** The outline is asked for: a draft starts. */
-    public function start(): void
+    /** The outline is asked for: a draft starts. $at: the state of the draft at the press; null: there was none. */
+    public function start(mixed $at = null): void
     {
         if ($this->step !== 'brief' || $this->asks) {
             return;
@@ -192,10 +206,7 @@ class AiPostWriter extends Component
         $user = $this->user();
         $this->addKeyword();
         $this->addMaterial();
-        $why = $this->filingRefusal($user);
-        if ($why !== null) {
-            $this->say($why);
-
+        if (! $this->mayStart($at)) {
             return;
         }
         $result = $this->drafts()->start($user, $this->brief(), $this->entryId(), $this->seen);
@@ -209,21 +220,21 @@ class AiPostWriter extends Component
     }
 
     /** ⌘/Ctrl + Enter: the main button of the step. */
-    public function runStep(): void
+    public function runStep(mixed $at = null): void
     {
         match (true) {
             ! $this->shown || $this->asks || $this->refusal !== '' || $this->ask !== '' => null,
-            $this->step === 'brief' => $this->start(),
-            $this->step === 'outline' => $this->write(),
+            $this->step === 'brief' => $this->start($at),
+            $this->step === 'outline' => $this->write($at),
             default => $this->insert(),
         };
     }
 
-    /** While a step waits or runs: read the draft, and draw only when something in it changed. */
+    /** While a step waits or runs, and a little after a stop: read the draft, and draw only when something in it changed. */
     public function poll(): void
     {
         $seen = $this->seen;
-        if ($seen === null || ! $this->shown || $this->asks || $this->step === 'brief' || ! $this->isActive()) {
+        if ($seen === null || ! $this->shown || $this->asks || $this->step === 'brief' || (! $this->isActive() && $this->settling < 1)) {
             $this->skipRender();
 
             return;
@@ -236,9 +247,19 @@ class AiPostWriter extends Component
             return;
         }
         if (self::state($view) !== $seen) {
-            $other = $view['ulid'] !== $seen['ulid'] || $view['run'] !== $seen['run'];
+            $step = $this->step;
             $this->show($view);
-            $this->say($other ? AiPostDrafts::sentence('changed') : '');
+            $parted = AiPostDrafts::parted($seen, $view);
+            // a step that ended is what the person waits for: said only when it takes them off the outline
+            $this->say($parted === 'landed' && $this->step === $step ? '' : AiPostDrafts::sentence($parted));
+
+            return;
+        }
+        if (! $this->isActive()) {
+            // the last one draws the panel without its poll
+            if (--$this->settling > 0) {
+                $this->skipRender();
+            }
 
             return;
         }
@@ -273,6 +294,8 @@ class AiPostWriter extends Component
             'left' => $state['left'],
             'reachable' => $this->reachable(),
             'active' => $this->isActive(),
+            'polls' => ($this->isActive() || $this->settling > 0) && ! $this->asks && $this->step !== 'brief',
+            'outlinePrice' => AiPostDrafts::outlineWords(),
             'busy' => $this->queued >= self::BUSY_AFTER,
             'mayBuy' => $mayBuy,
             'plansUrl' => $mayBuy && Gate::allows('settings.manage') ? route('admin.settings.plan-usage') : null,
@@ -283,7 +306,36 @@ class AiPostWriter extends Component
     }
 
     /**
-     * Keep an answer of AiPostDrafts: its draft is shown, whoever changed it, with the server's sentence.
+     * Whether a press that spends AI words counts: it was made at the state of the draft shown here, and a post not
+     * saved yet may be filed where it stands. If not, the reason is said and nothing may start.
+     */
+    private function mayStart(mixed $at): bool
+    {
+        $why = $this->isShown($at) ? $this->filingRefusal($this->user())
+            : AiPostDrafts::sentence(AiPostDrafts::parted(is_array($at) ? $at : null, $this->seen));
+        if ($why !== null) {
+            $this->say($why);
+        }
+
+        return $why === null;
+    }
+
+    /** Whether $at names the state shown here, or one that only this panel's own outline edits lie between. */
+    private function isShown(mixed $at): bool
+    {
+        $seen = $this->seen;
+        if ($seen === null || ! is_array($at)) {
+            return $at === $seen;
+        }
+        [$run, $status] = [$at['run'] ?? null, $at['status'] ?? null];
+
+        return ($at['ulid'] ?? null) === $seen['ulid'] && ($at['words_charged'] ?? null) === $seen['words_charged']
+            && ($run === $seen['run'] ? $status === $seen['status'] : is_int($run) && $run >= $this->ownSince && $run < $seen['run']);
+    }
+
+    /**
+     * Keep an answer of AiPostDrafts: its draft is shown, whoever changed it, with the server's sentence. Refused
+     * with the draft as it was, the person stays at their step.
      *
      * @param  Result  $result
      * @param  bool  $sameRows  the rows on screen are the ones just sent, and stay
@@ -292,7 +344,7 @@ class AiPostWriter extends Component
     {
         $gone = ! $result['ok'] && $result['draft'] === null && $result['message'] === AiPostDrafts::sentence('gone');
         if ($result['draft'] !== null) {
-            $this->show($result['draft'], $sameRows);
+            $this->show($result['draft'], $sameRows, $sameRows || (! $result['ok'] && self::state($result['draft']) === $this->seen));
         } elseif ($gone) {
             $this->forget();
         }
@@ -319,7 +371,7 @@ class AiPostWriter extends Component
     }
 
     /** @param  DraftView  $view */
-    private function show(array $view, bool $sameRows = false): void
+    private function show(array $view, bool $sameRows = false, bool $sameStep = false): void
     {
         $this->asks = false;
         $this->refusal = '';
@@ -330,7 +382,9 @@ class AiPostWriter extends Component
             $this->pick = self::PARTS;
             $this->titleAt = '0';
         }
-        $this->step = $view['rows'] === [] || $view['status'] === AiPostDraftStatus::Outlined->value ? 'outline' : 'draft';
+        if (! $sameStep) {
+            $this->step = $view['rows'] === [] || $view['status'] === AiPostDraftStatus::Outlined->value ? 'outline' : 'draft';
+        }
         if ($this->rows === [] || ($moved && ! $sameRows)) {
             $this->loadRows($view['rows']);
         }
@@ -343,6 +397,8 @@ class AiPostWriter extends Component
         $state = self::state($view);
         if ($state !== $this->seen) {
             $this->queued = 0;
+            $this->settling = 0;
+            $this->ownSince = $state['run'];
         }
         if ($this->seen === null || $state['ulid'] !== $this->seen['ulid'] || $state['run'] !== $this->seen['run']) {
             // another run may hold other texts: none of them was handed over yet, and no question is about them
@@ -372,6 +428,7 @@ class AiPostWriter extends Component
         $this->seen = null;
         $this->asks = false;
         $this->queued = 0;
+        $this->settling = 0;
         $this->inserted = [];
         $this->closeQuestion();
         $this->step = 'brief';
@@ -384,8 +441,9 @@ class AiPostWriter extends Component
         if ($this->draft === null && $this->seen !== null) {
             $view = $this->drafts()->open($this->user(), $this->entryId(), $this->locale);
             if ($view !== null && self::state($view) !== $this->seen) {
+                $parted = AiPostDrafts::parted($this->seen, $view);
                 $this->show($view);
-                $this->say(AiPostDrafts::sentence('changed'));
+                $this->say(AiPostDrafts::sentence($parted));
             }
             $this->draft = $view;
         }
@@ -442,9 +500,19 @@ class AiPostWriter extends Component
         $rest = ! $this->isActive();
 
         return match ($this->step) {
-            'brief' => ['brief', 'outline'],
+            'brief' => ['brief', $this->draftStep()],
             'outline' => $rest ? ['brief', 'outline'] : ['outline'],
             default => ! $rest ? ['draft'] : ($this->canEditOutline() ? ['brief', 'outline', 'draft'] : ['brief', 'draft']),
+        };
+    }
+
+    /** The step the draft stands at, told from $seen alone: an outline that is there was charged for. */
+    private function draftStep(): string
+    {
+        return match (AiPostDraftStatus::tryFrom($this->seen['status'] ?? '')) {
+            AiPostDraftStatus::OutlineQueued, AiPostDraftStatus::Outlining, AiPostDraftStatus::Outlined => 'outline',
+            AiPostDraftStatus::Stopped, AiPostDraftStatus::Failed => ($this->seen['words_charged'] ?? 0) > 0 ? 'draft' : 'outline',
+            default => 'draft',
         };
     }
 

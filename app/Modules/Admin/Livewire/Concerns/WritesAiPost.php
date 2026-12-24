@@ -11,8 +11,8 @@ use Livewire\Attributes\Locked;
 
 /**
  * The draft step of the writing panel: stopping, going on, writing one row anew, choosing what goes into the
- * post, and clearing the draft. Each names the draft and the run the person was shown; AiPostDrafts asks who
- * may and what is left of the words.
+ * post, and clearing the draft. Each names the draft and the run the person was shown, and what spends words the
+ * state it was pressed at ($at, AiPostWriter::mayStart()); AiPostDrafts asks who may and what is left of the words.
  *
  *  - The browser says which parts and which title were chosen, never a text: insert() reads the draft again and
  *    hands its texts over in one browser event, `ai-writer-insert`. They are raw strings; whoever puts them
@@ -51,22 +51,26 @@ trait WritesAiPost
     {
         if ($this->seen !== null) {
             $this->take($this->drafts()->stop($this->user(), $this->seen['ulid'], $this->seen['run']));
+            // the text under way at the stop still comes in, and is looked for a little longer
+            $this->settling = $this->seen !== null && $this->seen['status'] === AiPostDraftStatus::Stopped->value ? self::SETTLE_POLLS : 0;
         }
     }
 
     /** «Thử lại» and «Viết tiếp»: at the first step not done, the outline too. */
-    public function goOn(): void
+    public function goOn(mixed $at = null): void
     {
-        if ($this->seen !== null) {
-            $this->take($this->drafts()->resume($this->user(), $this->seen['ulid'], $this->seen['run']));
+        // an outline on screen is written by write(), which keeps its edits first
+        $offered = $this->step === 'draft' || ($this->step === 'outline' && $this->order === []);
+        if ($offered && ! $this->asks && $this->seen !== null && ! $this->isActive() && $this->mayStart($at)) {
+            $this->take($this->drafts()->resume($this->user(), $this->seen['ulid'], $this->seen['run'], $this->seen));
         }
     }
 
     /** Write row $row (from 0) anew; it is charged when the new text is there. */
-    public function rewrite(int $row): void
+    public function rewrite(int $row, mixed $at = null): void
     {
-        if ($this->step === 'draft' && $this->seen !== null && ! $this->isActive()) {
-            $this->take($this->drafts()->rewriteRow($this->user(), $this->seen['ulid'], $this->seen['run'], $row));
+        if ($this->step === 'draft' && ! $this->asks && $this->seen !== null && ! $this->isActive() && $this->mayStart($at)) {
+            $this->take($this->drafts()->rewriteRow($this->user(), $this->seen['ulid'], $this->seen['run'], $row, $this->seen));
         }
     }
 
@@ -242,7 +246,7 @@ trait WritesAiPost
             'done' => count(array_filter($written)),
             'all' => count($written),
             // the row the writer is at, or stopped at; null while the titles are written and once all is done
-            'at' => $draft['status'] !== AiPostDraftStatus::Done->value && $row !== '' ? (int) $row : null,
+            'rowAt' => $draft['status'] !== AiPostDraftStatus::Done->value && $row !== '' ? (int) $row : null,
             'again' => $what === 'again',
             'prices' => array_map(static fn (array $row): int => $row['words'] * AiPostDrafts::wordsPerWord(), $draft['rows']),
             'after' => array_map(static fn (array $row): int => max(0, $left - $row['words'] * AiPostDrafts::wordsPerWord()), $draft['rows']),
