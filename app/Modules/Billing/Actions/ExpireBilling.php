@@ -71,7 +71,8 @@ final readonly class ExpireBilling
 
     /**
      * How many days after a checkout's time to pay ended a late transfer may still reach it before the
-     * platform cancels it (a pending plan's, with its subscription; a plan change's).
+     * platform cancels it (a pending plan's, with its subscription; a plan change's). An unpaid renewal's plan
+     * is kept as long after the day its customer was told (RollPeriod::STAFF_DAYS).
      */
     public const int LATE_DAYS = 7;
 

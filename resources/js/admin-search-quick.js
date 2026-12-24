@@ -10,7 +10,8 @@
 //  - while an answer is awaited the board's «Đang tìm…» shows in place of the rows (status 'loading');
 //  - rows in the server's order (screens first, then content), each with the board's tile, its title and
 //    one line under it: «Trang · đã đăng» for a page (the section and its status), «Bài viết · Tin tức ·
-//    đã đăng» for a post, «Sản phẩm» for a product, the server's line for the rest;
+//    đã đăng» for a post, «Sản phẩm» for a product, the server's line for the rest (a website of the
+//    platform console with its status after it: «Website · anvinh.vn · đang chạy»);
 //  - the field is a combobox: ↑ ↓ choose a row (the focus stays in the field), Enter opens the chosen row,
 //    or the results page with the words when none is chosen; Esc and Tab are the bar part's;
 //  - a lost or refused answer shows the board's «Chưa tìm được — …» with «Thử lại» instead of rows (the
@@ -38,13 +39,15 @@ const TILES = {
     products: ['product', 'success'],
     members: ['member', 'info'],
     settings: ['settings', 'info'],
+    customers: ['customer', 'primary'],
+    sites: ['site', 'success'],
 };
 
 /**
  * The drop-down's rows from the server's answer ({ groups: [{ key, label, type, hits: [{ title, url, meta, status }] }] }).
  *
  * @param {{ groups?: Array<{ key: string, label: string, type?: ?string, hits: Array<{ title: string, url: string, meta: ?string, status: ?string }> }> }} answer
- * @param {{ status?: Record<string, string>, post?: string }} text
+ * @param {{ status?: Record<string, string>, post?: string, sites?: Record<string, string> }} text
  * @param {string} lang
  */
 export function quickRows(answer, text = {}, lang = 'vi') {
@@ -65,6 +68,8 @@ export function quickRows(answer, text = {}, lang = 'vi') {
                 kind = [lead, group.label, status ? status.toLocaleLowerCase(lang) : ''].filter((part) => part).join(' · ');
             } else if (group.key === 'products') {
                 kind = group.label;
+            } else if (group.key === 'sites' && text.sites?.[hit.status]) {
+                kind += ` · ${text.sites[hit.status].toLocaleLowerCase(lang)}`;
             }
             rows.push({ id: `${rows.length}`, icon, tone, title: String(hit.title || ''), kind: String(kind || ''), url: hit.url });
         }
@@ -194,8 +199,7 @@ export function attach(view, env = {}) {
         wanted = '';
         strikes += 1;
         view.wait = Math.min(120, Math.max(seconds, 2 ** strikes));
-        view.status = 'limit';
-        view.drop = true;
+        view.status = 'limit'; // a list closed meanwhile stays closed
         tick();
     };
 

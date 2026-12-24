@@ -17,6 +17,9 @@ use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Billing\Notifications\InvoiceIssued;
 use App\Modules\Billing\Notifications\PaymentReceived;
+use App\Modules\Billing\Notifications\PlanEnding;
+use App\Modules\Billing\Notifications\PlanPastDue;
+use App\Modules\Billing\Support\RenewalNotice;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Notifications\LeadsHeldNotification;
@@ -80,6 +83,8 @@ function mptCases(): array
         'lead mails held back' => [fn () => new LeadsHeldNotification('https://a.test/admin/forms'), ['https://a.test/admin/forms']],
         'invoice issued' => [fn () => new InvoiceIssued('HD1', 'C26T', 12, 'ABC123', 'https://tracuu.test/hd/abc'), ['https://tracuu.test/hd/abc']],
         'payment received' => [fn () => new PaymentReceived('BS1234', 500000, true), []],
+        'plan past due' => [fn () => new PlanPastDue(new RenewalNotice('An *Vinh*', 'anvinh.test', 'BS1234', 328900, '970436', '0123456789', 'Công ty Bảo Sơn', 'BS1234', '10:05 ngày 15/01/2027 (GMT+7)')), ['anvinh.test', '0123456789']],
+        'plan ending' => [fn () => new PlanEnding(new RenewalNotice('An *Vinh*', 'anvinh.test', 'BS1234', 328900, '970436', '0123456789', 'Công ty Bảo Sơn', 'BS1234', '10:05 ngày 15/01/2027 (GMT+7)')), ['anvinh.test', '0123456789']],
         'new lead' => [function () {
             [$form, $submission] = app(Tenancy::class)->enter(1, function () {
                 $form = Form::query()->create(['key' => 'contact', 'name' => ['vi' => 'Liên hệ'], 'notify_emails' => ['sales@anvinh.test'], 'status' => 'active']);
