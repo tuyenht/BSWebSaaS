@@ -1998,3 +1998,10 @@ test('the bar stands on top of a raised call button, not on the strip’s own ed
     p.go();
     assert.equal(p.d.documentElement.style.getPropertyValue('--sf-dock-h'), '84px');
 });
+
+test('where large text stacks the bar’s buttons, the sheet may take the whole height above the strip', () => {
+    const p = page({ run: false });
+    p.$('.sf-cookie__actions').style.flexDirection = 'column-reverse';
+    p.go();
+    assert.equal(p.bar.style.getPropertyValue('--sf-cookie-min'), 'calc(100vh - var(--sf-dock, 0px) - 2.625rem - 9px)');
+});

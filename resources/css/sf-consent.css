@@ -276,7 +276,7 @@
     }
 
     /* Above the words, on a line of its own: they and the buttons keep their places beside each other. */
-    .sf-cookie__alert {
+    .sf-cookie .sf-cookie__alert {
         flex-basis: 100%;
         order: -1;
     }

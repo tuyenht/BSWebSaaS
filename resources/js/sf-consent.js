@@ -382,7 +382,10 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         const lines = 2 * parseFloat(w.getComputedStyle(body).lineHeight);
         // the failure line, where it shows, stands between the words and the buttons (12px: the bar's gap)
         const failed = alert?.offsetHeight ? alert.offsetHeight + 12 : 0;
-        bar.style.setProperty('--sf-cookie-min', `${Math.ceil(body.offsetTop - title.offsetTop + lines + actions.offsetHeight + failed)}px`);
+        // with the buttons stacked (large text on a narrow phone) the sheet may take the whole height above
+        // the strip, less 8px
+        const need = w.getComputedStyle(actions).flexDirection === 'column-reverse' ? 'calc(100vh - var(--sf-dock, 0px) - 2.625rem - 9px)' : `${Math.ceil(body.offsetTop - title.offsetTop + lines + actions.offsetHeight + failed)}px`;
+        bar.style.setProperty('--sf-cookie-min', need);
         root.style.setProperty('--sf-consent-h', `${bar.offsetHeight}px`);
     };
     // where the focus goes when the bar it was in goes
