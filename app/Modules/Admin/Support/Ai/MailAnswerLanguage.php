@@ -64,12 +64,12 @@ final class MailAnswerLanguage
 
     /**
      * Words a Vietnamese sentence is made with and names seldom hold. Left out because names of companies
-     * and products do: và, các, quý, cần, không («thép không gỉ»), cảm («cảm biến»). The last four are
-     * those of a formal mail, which may have no other after its greeting.
+     * and products do: và, các, quý, cần, không («thép không gỉ»), cảm («cảm biến»), trong («sơn trong nhà»). The last
+     * three are those of a formal mail, which may have no other after its greeting.
      */
     private const array SENTENCE_WORDS = [
         'chúng', 'tôi', 'bạn', 'đã', 'được', 'sẽ', 'đang', 'vừa', 'của', 'cho', 'với', 'là', 'này', 'để', 'khi',
-        'nếu', 'hãy', 'xin', 'vui', 'lòng', 'ơn', 'những', 'mời', 'trong', 'theo', 'giúp',
+        'nếu', 'hãy', 'xin', 'vui', 'lòng', 'ơn', 'những', 'mời', 'theo', 'giúp',
     ];
 
     /** The least of them that is more than one quoted button, and the percent of an answer's words they pass when about half of the mail was left. */
