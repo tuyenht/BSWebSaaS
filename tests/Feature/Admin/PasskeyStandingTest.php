@@ -133,10 +133,15 @@ function pstFailed(): array
         ->map(fn (object $row): array => ['label' => $row->actor_label, 'meta' => json_decode($row->meta, true)])->all();
 }
 
-/** Gives $user another password in one of the ways there are; $user is a member of website 1. */
-function pstNewPassword(string $how, User $user): void
+/** Gives $user another password in one of the ways there are: as a member of website 1, or as platform staff on the console. */
+function pstNewPassword(string $how, User $user, string $host = PST_A): void
 {
-    pstOn(PST_A, fn () => grantRole($user, 'passkey-member', []));
+    if ($host === PST_CONSOLE) {
+        app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('super_admin'));
+        app(PlatformAccess::class)->forgetMemo();
+    } else {
+        pstOn($host, fn () => grantRole($user, 'passkey-member', []));
+    }
     if ($how === 'the email is taken back') {
         $token = DB::transaction(function () use ($user): string {
             $locked = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
@@ -150,7 +155,7 @@ function pstNewPassword(string $how, User $user): void
         return;
     }
 
-    pstOn(PST_A, function () use ($how, $user): void {
+    pstOn($host, function () use ($how, $user): void {
         if ($how === 'changed on the account page') {
             Livewire::actingAs($user)->test(Account::class)->set('tab', 'security')->set('current_password', 'password')
                 ->set('password', 'mua-ca-phe-luc-7-gio')->set('password_confirmation', 'mua-ca-phe-luc-7-gio')
@@ -270,6 +275,7 @@ it('takes it from every passkey of the member, on every host, when the account g
         ->and(pstAlone($here))->toBe(['result' => 'needs_password']);
 })->with(['reset by mail', 'set from an invitation link', 'changed on the account page', 'the email is taken back']);
 
+// On the console: a website's request is one transaction as a whole, which would undo it all by itself.
 it('keeps the password and the passkeys as they were when that step fails', function (string $how): void {
     $user = User::factory()->create();
     pstKey($user);
@@ -283,7 +289,7 @@ it('keeps the password and the passkeys as they were when that step fails', func
         }
     });
 
-    expect(fn () => pstNewPassword($how, $user))->toThrow(RuntimeException::class, 'stopped half way')
+    expect(fn () => pstNewPassword($how, $user, PST_CONSOLE))->toThrow(RuntimeException::class, 'stopped half way')
         ->and($stop)->toBeFalse()
         ->and(Hash::check('password', $user->fresh()->password))->toBeTrue()
         ->and(pstMarks($user))->toBe([true, true]);

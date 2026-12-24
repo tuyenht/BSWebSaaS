@@ -436,6 +436,8 @@ it('takes a challenge once, for five minutes, in the session it was given to', f
         $newer = pfOptions();
         pfVerify($older)->assertReturned(['result' => 'refused']);
         pfVerify($key->get($newer))->assertReturned(['result' => 'expired']);
+        // counted: the two that were checked
+        expect(RateLimiter::attempts(pfIpKey()))->toBe(2);
 
         // ran out
         $answer = $key->get(pfOptions());
@@ -458,9 +460,8 @@ it('takes a challenge once, for five minutes, in the session it was given to', f
         pfVerify($answer)->assertReturned(['result' => 'expired']);
     });
     $this->assertGuest();
-    // only the answers that were checked are on record and counted: two refused, one right
-    expect(array_count_values(pfActions()))->toBe(['auth.login.failed' => 2, 'auth.login.succeeded' => 1])
-        ->and(RateLimiter::attempts(pfIpKey()))->toBe(2);
+    // only the answers that were checked are on record: two refused, one right
+    expect(array_count_values(pfActions()))->toBe(['auth.login.failed' => 2, 'auth.login.succeeded' => 1]);
 });
 
 it('keeps the challenges of step two and of this way apart', function (): void {

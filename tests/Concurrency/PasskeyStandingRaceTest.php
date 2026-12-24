@@ -33,14 +33,15 @@ use Tests\Fixtures\SoftPasskey;
  * PHP runs one statement at a time, so a race is staged on two real connections, one of them left open.
  */
 
-const PSR_HOST = 'website.baoson.net';
+/** the console's host when its routes were bound (config/tenancy.php) */
+const PSR_HOST = 'platform.bswebsaas.test';
 
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
-    config(['tenancy.base_domains' => ['baoson.net'], 'tenancy.primary_base' => 'baoson.net', 'tenancy.platform_host' => PSR_HOST]);
+    expect(config('tenancy.platform_host'))->toBe(PSR_HOST);
     app()->instance('request', Request::create('https://'.PSR_HOST.'/login'));
     Notification::fake();
     forgetMonitoringKeys('signed_in_device');
@@ -130,7 +131,8 @@ it('makes a new password wait for a step two already past its check, then takes 
     $elsewhere->beginTransaction();
     try {
         DB::setDefaultConnection('pgsql_admin');
-        $check = $passkeys->verify($user->fresh(), PSR_HOST, $answer);
+        // read here, not with fresh(): that keeps the connection the member was made on, and so its lock
+        $check = $passkeys->verify(User::query()->findOrFail($user->id), PSR_HOST, $answer);
         DB::setDefaultConnection($default);
         $waits = psrWaitsIn(fn () => psrNewPassword($user));
         $elsewhere->commit();
@@ -222,7 +224,7 @@ it('ends a session begun with a passkey alone while the password was being repla
     $next = $this->withCookie((string) config('session.cookie'), $sid)->post('https://'.PSR_HOST.'/session/ping');
 
     if ($replaced) {
-        expect($next->getStatusCode())->not->toBe(204);
+        $next->assertRedirect('https://'.PSR_HOST.'/login');
         $this->assertGuest();
     } else {
         $next->assertNoContent();
