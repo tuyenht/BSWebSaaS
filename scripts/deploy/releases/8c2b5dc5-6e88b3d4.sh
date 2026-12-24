@@ -71,14 +71,17 @@
 # The platform's name, tagline and support channels are read in one place (platform_settings, group `brand`), and the console
 #   has the screen «Thông tin» for them. Nothing is stored there today: every page and mail shows what the server's
 #   configuration says, as before. «Hướng dẫn» in the admin ends with the support channels that are set.
-# A tab of a website's admin left open stops working once its website is paused, suspended or closed; loading any page of a
-#   paused trial's admin opens it again, as before. Every website is open today.
-# A text of a page that is off the website, once rewritten, stays off when the page comes back, until it is published itself.
+# A tab of a website's admin left open stops working once its website is paused, suspended or closed; an owner
+#   or administrator who loads a page of a paused trial's admin opens it again where the trial's rules allow it, as before.
+#   Every website is open today.
+# A text of a page that is off the website, once rewritten, stays off when the page comes back, until it is published itself
+#   or the page goes live at a time set for it.
 # Staff may put a website on the free plan back on its customer's paid plan, and an import can take in the pictures of an old
 #   WordPress website: the server parts. No screen, command or schedule calls either yet.
 # In the code, switched off: writing a post with AI (bs-ai.write_post.enabled, false without its .env name), a passkey in place of the password and its
 #   screens (step 0 stops when a stored setting turns it on), sign-up and its Google button, and refusing to publish a page with errors (cms.publish_check.enforce is false:
-#   the builder lists them, nothing is refused). A sign-in with a passkey left open during the reload is asked for again.
+#   the builder lists them, nothing is refused). From this release a website's owner can turn the passkey on for the website,
+#   and the super admin for the platform, each on their own security screen. A sign-in with a passkey left open during the reload is asked for again.
 # Rights: the staff screen uses a right that super_admin already had. The engine runs no rbac:sync.
 # Packages: no change in composer.lock or pnpm-lock.yaml.
 # Restarts in step 7, all by the engine: workers, Horizon, scheduler, PgBouncer. From step 5 until Horizon restarts an old
@@ -94,7 +97,12 @@
 #     bell shows its key instead of a sentence. An invitation's link answers «not found» until the release goes up again, and so does the
 #     button «Không phải tôi» of a mail already sent.
 #   - The guard on order lines stays: the old code writes 0 there and records no use of a promotion, so it never meets it.
-#   - is_first_factor stays as it is and is read by nothing while the switch is off. Page views waiting in Valkey are
+#   - is_first_factor stays as it is and the old code reads it nowhere; a switch turned on meanwhile does nothing there.
+#     Before the release goes up again after a rollback, every mark goes back to false (a write the owner approves): the
+#     members then pass the code step once more.
+#   - A name or support channel saved in «Thông tin» stays stored, and the old code shows the server's configuration again
+#     until the release goes up once more.
+#   - Page views waiting in Valkey are
 #     added up when the release goes up again. The five new jobs rest.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons.
 # Do not run 03:10–05:20, 06:55–07:15 or 09:35–10:55 VN (backups and the daily jobs).
@@ -138,7 +146,7 @@ declare -gA PGB_SKIP=(
     [$REL_VALIDATING]="proves a check on rows, no column: no prepared plan changes its result type"
     [$REL_MARKING]="changes values in rows, no column: no prepared plan changes its result type"
 )
-SCHEMA_REMOVED_NONE="2171 sets the type of a column of the table it has just created, 2174 drops a policy of its own table before creating it: nothing that was there before the release goes"
+SCHEMA_REMOVED_NONE="2141 proves the check it has just added, 2171 sets the type of a column of the table it has just created, 2174 drops a policy of its own table before creating it: nothing that was there before the release goes"
 SCHEDULE_ADDED=(page-views:flush page-views:prune platform-notifications:prune staff:prune-invitations storage:notify-near-limit)
 SCHEDULE_REMOVED=()
 ENV_DEFAULT_OK=(SIGNUP_TRIAL_AD_ENABLED SIGNUP_TRIAL_AD_URL AI_WRITE_POST_ENABLED AI_WRITE_POST_PROVIDER AI_WRITE_POST_MODEL AI_WRITE_POST_TIMEOUT AI_WRITE_POST_BUDGET AI_WRITE_POST_REPAIR AI_WRITE_POST_MAX_TOKENS AI_WRITE_POST_CONCURRENT AI_WRITE_POST_PLATFORM)
@@ -207,7 +215,7 @@ rel_count() { # rel_count <what> <sql>: one number; anything else stops
     echo "$got"
 }
 rel_column() { # rel_column <table> <column> <wanted>: type, never empty, default, app_user may read, add and change it
-    rel_is "cột $1.$2: kiểu, không để trống, mặc định, app_user đọc+thêm+sửa được" "select coalesce((select format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::int || ' ' || coalesce(pg_get_expr(d.adbin, d.adrelid), 'none') || ' ' || has_column_privilege('app_user', a.attrelid, a.attnum, 'SELECT')::int || has_column_privilege('app_user', a.attrelid, a.attnum, 'INSERT')::int || has_column_privilege('app_user', a.attrelid, a.attnum, 'UPDATE')::int from pg_attribute a left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum where a.attrelid = 'public.$1'::regclass and a.attname = '$2' and not a.attisdropped), 'none')" "$3"
+    rel_is "cột $1.$2: kiểu, không để trống, mặc định, quyền đọc, thêm, sửa của app_user (1 có, 0 không)" "select coalesce((select format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::int || ' ' || coalesce(pg_get_expr(d.adbin, d.adrelid), 'none') || ' ' || has_column_privilege('app_user', a.attrelid, a.attnum, 'SELECT')::int || has_column_privilege('app_user', a.attrelid, a.attnum, 'INSERT')::int || has_column_privilege('app_user', a.attrelid, a.attnum, 'UPDATE')::int from pg_attribute a left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum where a.attrelid = 'public.$1'::regclass and a.attname = '$2' and not a.attisdropped), 'none')" "$3"
 }
 rel_table() { # rel_table <table> <wanted>: row security on, forced | owned by a role that row security does not hold (the
     # migrating one), not app_user | what app_user may do on the whole table | the columns it may update | rights of PUBLIC,
@@ -503,6 +511,8 @@ release_rollback() { # after the engine has put 8c2b5dc5 back
     note "Dòng nhật ký ghi từ giờ chưa có dấu; lên lại trong vòng 6 ngày kể từ bước 3 thì bước 7 đánh dấu tiếp."
     note "Thư mời nhân sự và thông báo sắp đầy dung lượng còn trong hàng đợi thì không gửi được (Horizon ghi là lỗi). Liên kết trong thư mời, và nút «Không phải tôi» trong thư báo đổi email, chỉ mở được khi lên lại."
     note "Năm lịch chạy mới nghỉ tới khi lên lại; lượt xem trang đang chờ cộng thì giữ nguyên tới lúc đó."
+    note "Tên nền tảng và kênh hỗ trợ đã lưu ở «Thông tin» vẫn còn, nhưng bản cũ hiện lại theo cấu hình máy chủ tới khi lên lại."
+    note "TRƯỚC KHI lên lại: đưa cột is_first_factor của mọi khoá đăng nhập (user_passkeys) về false; việc này ghi dữ liệu nên chủ nền tảng duyệt. Sau đó mỗi người nhập mã bước hai thêm một lần."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút."
     note "Lên lại: chạy dòng tmux với $forward."
 }
