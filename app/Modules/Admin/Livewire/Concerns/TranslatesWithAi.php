@@ -368,18 +368,7 @@ trait TranslatesWithAi
      */
     private static function aiQuotaWords(array $state): array
     {
-        $left = number_format($state['left'], 0, ',', '.');
-
-        return [
-            'quota' => Cast::string(__($state['left'] > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => $left])),
-            'quotaTip' => Cast::string(__($state['lots_left'] > 0 ? 'entries.ai.quota_tip_lots' : 'entries.ai.quota_tip', [
-                'limit' => number_format($state['limit'], 0, ',', '.'),
-                'used' => number_format($state['used'] - $state['from_lots'], 0, ',', '.'),
-                'left' => $left,
-                'lots' => number_format($state['lots_left'], 0, ',', '.'),
-            ])),
-            'low' => AiWordQuota::low($state),
-        ];
+        return AiWordQuota::labels($state);
     }
 
     /**
