@@ -148,7 +148,7 @@ it('sends every notice of a changed sign-in factor after the commit', function (
     $code = (string) file_get_contents(app_path($file));
 
     expect(substr_count($code, 'new TwoFactorDisabledNotification('))->toBeGreaterThan(0)
-        ->toBe(substr_count($code, '->forCurrentSite()->tellAfterCommit($user)'));
+        ->toBe(substr_count($code, '->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user)'));
 })->with(['Modules/Admin/Livewire/Account.php', 'Modules/Admin/Support/AccountPasskeys.php']);
 
 it('answers as usual, and puts it on record, when the notice of a saved change cannot be queued', function (): void {

@@ -57,7 +57,8 @@ it('folds the facts in a fixed order and leaves the sentence, the addresses and 
 });
 
 it('splits what is typed into folded words, at most eight, from the first 100 characters', function (): void {
-    expect(NotificationSearchText::words('  Anh   NAM, máy phay '))->toBe(['anh', 'nam,', 'may', 'phay'])
+    expect(NotificationSearchText::words('  Anh   NAM, máy phay '))->toBe(['anh', 'nam', 'may', 'phay'])
+        ->and(NotificationSearchText::words('1,5 , tấn,'))->toBe(['1,5', 'tan'])
         ->and(NotificationSearchText::words("nam\tnam"))->toBe(['nam'])
         ->and(NotificationSearchText::words('   '))->toBe([])
         ->and(NotificationSearchText::words('a b c d e f g h i j'))->toHaveCount(8)
