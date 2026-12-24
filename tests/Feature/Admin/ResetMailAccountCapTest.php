@@ -185,7 +185,7 @@ it('keeps the sixth mail\'s link working after the seventh ask of the hour', fun
         ->set('password', 'a-fresh-secure-pass')->set('password_confirmation', 'a-fresh-secure-pass')
         ->call('resetPassword')
         ->assertHasNoErrors()
-        ->assertRedirect();
+        ->assertSet('done', true);
     expect(Hash::check('a-fresh-secure-pass', (string) $user->fresh()?->password))->toBeTrue();
 });
 

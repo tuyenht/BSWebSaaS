@@ -20,6 +20,7 @@ use App\Modules\Monitoring\Jobs\SendErrorNotice;
 use App\Modules\Monitoring\Support\DayWindow;
 use App\Modules\Monitoring\Support\ErrorCounter;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
+use App\Modules\Signup\Notifications\SignupWelcomeNotification;
 use App\Modules\Signup\Notifications\WebsiteReadyNotification;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\RequestException;
@@ -299,6 +300,7 @@ it('takes no place on the website\'s day for a try that sent nothing', function 
 dataset('mails of the platform outbox', [
     'a website\'s account mail' => [fn () => new TwoFactorDisabledNotification('10:31 17/12/2026'), 1],
     'sign-up code' => [fn () => new SignupCodeNotification('An', '739154', 10), null],
+    'sign-up welcome' => [fn () => new SignupWelcomeNotification('An'), null],
     'website ready' => [fn () => new WebsiteReadyNotification('An', 'Shop A', 'a.test'), null],
 ]);
 
