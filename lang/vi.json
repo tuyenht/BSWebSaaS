@@ -11707,7 +11707,7 @@
     "billing.refusal.nothing_added": "Gói tự chọn mới không thêm tính năng nào so với gói đang dùng. Hãy chọn thêm tính năng hoặc tăng số lượng.",
     "billing.refusal.period_ending": "Kỳ hiện tại sắp hết nên không tính được phần chênh cho số ngày còn lại. Vui lòng đổi gói khi kỳ sau đã bắt đầu.",
     "billing.refusal.not_a_downgrade": "Gói chọn cho kỳ sau không rẻ hơn gói đang dùng. Muốn dùng gói lớn hơn, hãy nâng gói ngay và trả phần chênh.",
-    "billing.refusal.committed": "Website đang trong thời gian cam kết sử dụng gói hiện tại. Có thể hạ gói hoặc bỏ bớt tính năng khi hết thời gian cam kết.",
+    "billing.refusal.committed": "Website đang trong thời gian cam kết sử dụng gói hiện tại. Có thể hạ gói, bỏ bớt tính năng hoặc dừng gia hạn từ kỳ cuối cùng của thời gian cam kết.",
     "billing.refusal.renewal_paid": "Kỳ sau của website đã được thanh toán nên không đổi được nữa. Vui lòng liên hệ bộ phận hỗ trợ nếu cần thay đổi.",
     "billing.refusal.plan_past_due": "Gói này đã hết kỳ đã trả và chưa trả tiền gia hạn, nên không đặt tiếp tục được. Gói chạy tiếp khi đơn gia hạn của kỳ còn nợ được thanh toán; nếu không, có thể cho gói dừng.",
     "billing.refusal.no_change": "Website đã dùng đúng gói này (hoặc đúng các tính năng này) rồi, nên không có gì để đổi.",
