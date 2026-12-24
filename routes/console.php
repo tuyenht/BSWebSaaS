@@ -175,8 +175,15 @@ Schedule::command('entries:flush-views')->everyFiveMinutes()->withoutOverlapping
 // Turn each tapped site's Valkey-buffered contact button taps into its daily tallies (contact_click_daily).
 Schedule::command('contact:flush-clicks')->everyFiveMinutes()->withoutOverlapping(30);
 
+// Turn each visited site's Valkey-buffered page views into its daily totals (page_view_daily).
+// In the foreground like the taps' flush. It visits every site with traffic: measure it before that is thousands of sites.
+Schedule::command('page-views:flush')->everyFiveMinutes()->withoutOverlapping(30);
+
 // Retention: contact button tallies are kept 90 days (contact_click_daily).
 Schedule::command('contact:prune-clicks')->daily()->withoutOverlapping(720);
+
+// Retention: a site's daily page views are kept 400 days (page_view_daily).
+Schedule::command('page-views:prune')->daily()->withoutOverlapping(720);
 
 // Retention: visitors' consent records are kept 36 months, then removed with the banner texts no
 // record points at any more (consent_records, consent_notices).
