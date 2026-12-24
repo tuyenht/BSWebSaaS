@@ -424,14 +424,14 @@ final class Dashboard extends Component
      * The «Lượt xem website» card: its range counted from the website's own today, and its numbers, read
      * in a savepoint like every card.
      *
-     * @return array{range: ViewsRange, today: CarbonImmutable, read: array{ok: bool, data: array{ever: bool, since: string|null, views: array<string, int>}|null}}
+     * @return array{range: ViewsRange, today: CarbonImmutable, read: array{ok: bool, data: array{oldest: string|null, since: string|null, pruned: bool, views: array<string, int>}|null}}
      */
     private function views(): array
     {
         $today = app(SiteTime::class)->now();
         $range = ViewsRange::of($this->viewsRange, $this->viewsFrom, $this->viewsTo, $today);
 
-        return ['range' => $range, 'today' => $today, 'read' => $this->read(fn (): array => app(ViewsChart::class)->read($range))];
+        return ['range' => $range, 'today' => $today, 'read' => $this->read(fn (): array => app(ViewsChart::class)->read($range, $today))];
     }
 
     /**

@@ -10,7 +10,8 @@ use Illuminate\Support\Number;
  * The vertical axis of a column chart, as design board 02 draws it: a round top over the highest
  * column, a tick at the top, at half and at zero, and one unit (vi K / Tr / Tỷ, by the language:
  * StatCards::units()) for the axis and every figure on the chart, taken from the top. Under a
- * thousand the three ticks are whole numbers. Pure: no application, no database.
+ * thousand the three ticks are whole numbers; in a larger unit they are exact, with two decimals at
+ * most, and the figures are rounded to one. Pure: no application, no database.
  */
 final readonly class ChartScale
 {
@@ -90,7 +91,9 @@ final readonly class ChartScale
     public function ticks(): array
     {
         return array_map(
-            fn (int $n): array => ['at' => $this->at($n), 'label' => $this->label($n)],
+            fn (int $n): array => ['at' => $this->at($n), 'label' => $this->unit === 0 || $n === 0
+                ? $this->label($n)
+                : Number::format($n / $this->div, maxPrecision: 2, locale: $this->locale).$this->sign],
             [$this->top, intdiv($this->top, 2), 0],
         );
     }

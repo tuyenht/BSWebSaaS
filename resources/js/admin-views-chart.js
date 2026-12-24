@@ -1,8 +1,9 @@
 // «Lượt xem website» on the overview screen (views-chart.blade.php), two Alpine parts started by the
 // shared lazy loader (admin-lazy.js). The server draws the whole chart; bsViewsChart only decides, from
 // the widths on screen, whether every column shows its figure and which days are written under them, and
-// decides again when the card or the text size changes. bsViewsDays is the «Chọn ngày» box; the server
-// checks the days and answers with the hint to show.
+// decides again when the card or the text size changes. bsViewsDays is the «Chọn ngày» box: a missing
+// day or the wrong order is said at once, and the server checks the days again and answers with the hint
+// to show.
 
 /** Every figure fits over its own column (34px at most) with a hair to spare. */
 export function figuresFit(widths, column) {
@@ -89,14 +90,30 @@ export function bsViewsDays() {
         close() {
             this.open = false;
         },
+        /** A press outside the box; its own button already opens and closes it. */
+        leave(event) {
+            if (!this.$refs.btn.contains(event.target)) {
+                this.close();
+            }
+        },
         async apply() {
             if (this.busy) {
+                return;
+            }
+            const { both, order, lost } = this.$refs.pop.dataset;
+            this.err = !this.from || !this.to ? both : this.from > this.to ? order : '';
+            if (this.err) {
                 return;
             }
             this.busy = true;
             try {
                 this.err = (await this.$wire.applyViewsDays(this.from, this.to)) || '';
-                this.open = this.err !== '';
+                if (!this.err) {
+                    this.close();
+                }
+            } catch (failed) {
+                // no answer or a server error; a refusal or an expired page (4xx) Livewire says itself
+                this.err = failed?.status >= 400 && failed.status < 500 ? '' : lost;
             } finally {
                 this.busy = false;
             }

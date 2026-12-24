@@ -36,25 +36,70 @@ test('a figure near an edge of the plot moves inside it, any other stays', () =>
     assert.equal(keepInside(50, 28, 194), 0);
 });
 
+const own = {};
 const box = (answer) => Object.assign(bsViewsDays(), {
-    $refs: { pop: { dataset: { from: '2026-12-18', to: '2026-12-24' } } },
-    $wire: { sent: [], async applyViewsDays(...days) { this.sent.push(days); return answer; } },
+    $refs: {
+        btn: { contains: (el) => el === own },
+        pop: { dataset: { from: '2026-12-18', to: '2026-12-24', both: 'Chọn đủ', order: 'Đổi lại', lost: 'Mất kết nối' } },
+    },
+    $wire: { sent: [], async applyViewsDays(...days) { this.sent.push(days); if (answer instanceof Object) { throw answer; } return answer; } },
 });
 
-test('the box opens on the days shown, stays open with the hint, and closes once the days are applied', async () => {
-    const refused = box('Chọn đủ');
+test('the box opens on the days shown, stays open with the server\'s hint, and closes once the days are applied', async () => {
+    const refused = box('Chỉ xem được 90 ngày');
     refused.err = 'cũ';
     refused.toggle();
     assert.deepEqual([refused.open, refused.from, refused.to, refused.err], [true, '2026-12-18', '2026-12-24', '']);
-    refused.from = '';
     await refused.apply();
-    assert.deepEqual([refused.open, refused.err, refused.busy], [true, 'Chọn đủ', false]);
-    assert.deepEqual(refused.$wire.sent, [['', '2026-12-24']]);
+    assert.deepEqual([refused.open, refused.err, refused.busy], [true, 'Chỉ xem được 90 ngày', false]);
+    assert.deepEqual(refused.$wire.sent, [['2026-12-18', '2026-12-24']]);
 
     const taken = box('');
     taken.toggle();
     await taken.apply();
     assert.deepEqual([taken.open, taken.err], [false, '']);
+});
+
+test('a missing day and the wrong order are said at once, without a request', async () => {
+    for (const [from, to, hint] of [['', '2026-12-24', 'Chọn đủ'], ['2026-12-18', '', 'Chọn đủ'], ['2026-12-24', '2026-12-23', 'Đổi lại']]) {
+        const one = box('');
+        one.toggle();
+        Object.assign(one, { from, to });
+        await one.apply();
+        assert.deepEqual([one.open, one.err, one.busy, one.$wire.sent.length], [true, hint, false, 0]);
+    }
+    const sameDay = box('');
+    sameDay.toggle();
+    sameDay.from = sameDay.to;
+    await sameDay.apply();
+    assert.equal(sameDay.$wire.sent.length, 1);
+});
+
+test('a lost or failed request keeps the box open and says so; a refusal is left to Livewire', async () => {
+    for (const [status, hint] of [[null, 'Mất kết nối'], [503, 'Mất kết nối'], [419, '']]) {
+        const lost = box({ status });
+        lost.toggle();
+        await lost.apply();
+        assert.deepEqual([lost.open, lost.err, lost.busy, lost.from], [true, hint, false, '2026-12-18']);
+    }
+});
+
+test('a press outside closes the box, a press on its own button is left to the button', () => {
+    const one = box('');
+    one.toggle();
+    one.leave({ target: own });
+    assert.equal(one.open, true);
+    one.leave({ target: {} });
+    assert.equal(one.open, false);
+});
+
+test('a box closed while its days are on their way stays closed', async () => {
+    const one = box('Chỉ xem được 90 ngày');
+    one.toggle();
+    const answer = one.apply();
+    one.close();
+    await answer;
+    assert.equal(one.open, false);
 });
 
 test('a second press while the days are on their way sends nothing', async () => {

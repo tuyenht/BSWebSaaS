@@ -6,21 +6,28 @@ namespace App\Modules\Admin\Support\Dashboard;
 
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Models\PageViewDaily;
+use App\Modules\Storefront\Support\PageViewStart;
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Models\Site;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 /**
  * What «Lượt xem website» reads: the website's views in one range (page_view_daily, by site_id and
- * day), a year summed by calendar month in SQL, whether the website ever had a view, and its first
- * counted day: the oldest row it has, the first entry of the (site_id, day) index. One statement; a day
- * or month without a row is not in it. Rows older than PageViewDaily::KEEP_DAYS are removed, which is
- * more than any range goes back, so the oldest row of an old website never falls inside a range.
+ * day), a year summed by calendar month in SQL, the oldest day with a view still kept (the first entry
+ * of the (site_id, day) index), and what its first counted day follows from: the moment the installation
+ * began to count and the website's creation. One statement. A day or month without a view has no row,
+ * so it is not in `views`; whether it was counted is only known from the first counted day.
  */
-final class ViewsChart
+final readonly class ViewsChart
 {
+    public function __construct(private CurrentSite $site) {}
+
     /**
-     * @return array{ever: bool, since: string|null, views: array<string, int>} since the first counted day; views by day (2026-12-24), or by month (2026-12) for a year
+     * @param  CarbonImmutable  $today  the website's own, in its timezone
+     * @return array{oldest: string|null, since: string|null, pruned: bool, views: array<string, int>} oldest the first day with a view among those kept; since the first counted day; pruned days counted since then are already removed; views by day (2026-12-24), or by month (2026-12) for a year
      */
-    public function read(ViewsRange $range): array
+    public function read(ViewsRange $range, CarbonImmutable $today): array
     {
         $rows = PageViewDaily::query()
             ->where('day', '>=', $range->from->toDateString())
@@ -28,23 +35,49 @@ final class ViewsChart
             ->selectRaw($range->monthly() ? "to_char(day, 'YYYY-MM') as slot, sum(views) as n" : "to_char(day, 'YYYY-MM-DD') as slot, sum(views) as n")
             ->groupBy('slot')
             ->toBase();
-        $ever = PageViewDaily::query()->where('views', '>', 0)->selectRaw('1')->toBase();
-        $since = PageViewDaily::query()->selectRaw('min(day)')->toBase();
+        $oldest = PageViewDaily::query()->where('views', '>', 0)->selectRaw('min(day)')->toBase();
+        $created = Site::query()->whereKey($this->site->id())->selectRaw('extract(epoch from created_at)::bigint')->toBase();
+        [$start, $startBindings] = PageViewStart::expression();
 
         $row = (array) DB::selectOne(
-            "select (select coalesce(json_object_agg(r.slot, r.n), '{}') from ({$rows->toSql()}) r) as views, exists({$ever->toSql()})::int as ever, ({$since->toSql()})::text as since",
-            [...$rows->getBindings(), ...$ever->getBindings(), ...$since->getBindings()],
+            "select (select coalesce(json_object_agg(r.slot, r.n), '{}') from ({$rows->toSql()}) r) as views, ({$oldest->toSql()})::text as oldest, ({$created->toSql()}) as created, ({$start}) as started",
+            [...$rows->getBindings(), ...$oldest->getBindings(), ...$created->getBindings(), ...$startBindings],
         );
 
         $views = [];
         foreach (Cast::arr(json_decode(Cast::string($row['views'] ?? null), true)) as $slot => $n) {
             $views[$slot] = Cast::int($n);
         }
+        $first = is_string($row['oldest'] ?? null) ? $row['oldest'] : null;
+        $since = self::since(
+            PageViewStart::from($row['started'] ?? null),
+            is_numeric($row['created'] ?? null) ? CarbonImmutable::createFromTimestampUTC((int) $row['created']) : null,
+            $first,
+            $today,
+        );
 
         return [
-            'ever' => Cast::int($row['ever'] ?? 0) === 1,
-            'since' => is_string($row['since'] ?? null) ? $row['since'] : null,
+            'oldest' => $first,
+            'since' => $since,
+            'pruned' => $since !== null && $since < $today->subDays(PageViewDaily::KEEP_DAYS - 1)->toDateString(),
             'views' => $views,
         ];
+    }
+
+    /**
+     * The first day the website was counted, on its own calendar: the day the installation began to count
+     * or the day the website was created, whichever came later. Never after its oldest day with a view, nor
+     * after today (a website moved to a timezone further west may hold a row of its tomorrow). While the
+     * start is not written down, the oldest day with a view; null when there is none either.
+     */
+    public static function since(?CarbonImmutable $started, ?CarbonImmutable $created, ?string $oldest, CarbonImmutable $today): ?string
+    {
+        $day = fn (CarbonImmutable $at): string => $at->setTimezone($today->getTimezone())->toDateString();
+        $days = array_filter([
+            $started === null ? null : max($day($started), $created === null ? '' : $day($created)),
+            $oldest,
+        ]);
+
+        return $days === [] ? null : min([...$days, $today->toDateString()]);
     }
 }

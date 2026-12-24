@@ -4,28 +4,33 @@ use App\Modules\Admin\Livewire\Dashboard;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Storefront\Models\PageViewDaily;
+use App\Modules\Storefront\Support\PageViewStart;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
 /*
  * «Lượt xem website» on "Tổng quan": who sees it, what it reads (one statement, this website only,
- * days of the website's own calendar), its four ranges, and its empty, failed and number states.
+ * days of the website's own calendar), its four ranges, since when it counts, and its empty, failed and
+ * number states.
  */
 
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    dviewsNoStart();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app()->setLocale('vi');
 });
 
 afterEach(function (): void {
+    dviewsNoStart();
     $this->travelBack();
 });
 
@@ -46,6 +51,19 @@ function dviewsRows(int $site, array $days): void
             PageViewDaily::query()->create(['day' => $day, 'views' => $views]);
         }
     });
+}
+
+/** No run of the flush has written down when counting began (the row outlives a test's tables). */
+function dviewsNoStart(): void
+{
+    DB::table('platform_settings')->where('group_name', PageViewStart::GROUP)->delete();
+}
+
+/** Counting began at $started, and site 1 was created at $created (both UTC). */
+function dviewsStart(string $started, string $created): void
+{
+    DB::table('platform_settings')->insert(['group_name' => PageViewStart::GROUP, 'key' => PageViewStart::KEY, 'value' => json_encode(['at' => $started]), 'created_at' => now(), 'updated_at' => now()]);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['created_at' => $created]);
 }
 
 /** The screen as $user sees it on site 1, handed to $check inside the website's context. */
@@ -191,7 +209,7 @@ it('falls back to 7 days for a value the screen never sends', function (string $
 
 it('says that a range has no view, and draws no column, on a website that had visitors before', function (): void {
     $this->travelTo(CarbonImmutable::parse('2026-12-24 03:00', 'UTC'));
-    dviewsRows(1, ['2026-11-01' => 12, '2026-12-23' => 0]);
+    dviewsRows(1, ['2026-11-01' => 12]);
 
     dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $page) => $page
         ->assertDontSee('Chưa có lượt xem nào')->assertDontSee('bsViewsChart', false)
@@ -229,10 +247,112 @@ it('marks the days before the first counted one, and says since when it counts',
 
 it('says from which day it counts when nothing came between that day and the end of the range', function (): void {
     $this->travelTo(CarbonImmutable::parse('2026-12-24 03:00', 'UTC'));
-    dviewsRows(1, ['2026-12-10' => 0, '2026-12-20' => 3]);
+    dviewsStart('2026-12-10T03:00:00Z', '2026-03-01 03:00:00+00');
+    dviewsRows(1, ['2026-12-20' => 3]);
 
     dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $page) => $page->call('applyViewsDays', '2026-12-08', '2026-12-12')
-        ->assertSee('Website đếm lượt xem theo ngày từ 10/12/2026; từ ngày đó tới hết khoảng này chưa có lượt nào.'));
+        ->assertSee('Website đếm lượt xem theo ngày từ 10/12/2026; từ ngày đó tới hết khoảng này chưa có lượt nào.')
+        // counted all along, and the first view came after these days
+        ->call('applyViewsDays', '2026-12-12', '2026-12-15')
+        ->assertSee('Website có lượt xem ở những ngày khác. Chọn khoảng khác ở trên để xem.')->assertDontSee('đã có khách trước đó'));
+});
+
+it('counts the quiet days before the first visitor, from the day counting began', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2027-01-12 03:00', 'UTC'));
+    dviewsStart('2026-12-24T03:00:00Z', '2026-03-01 03:00:00+00');
+    dviewsRows(1, ['2027-01-10' => 6, '2027-01-11' => 6]);
+
+    dviewsScreen(dviewsMember(['settings.manage']), function (Testable $page): void {
+        $page->assertDontSee('chưa đếm')->assertDontSee('Đếm từ ngày')->assertSee('title="09/01/2027: 0 lượt"', false);
+        expect(dviewsSaid($page))->toContain('trung bình 2 lượt mỗi ngày (không tính hôm nay)');
+
+        $page->call('applyViewsDays', '2027-01-01', '2027-01-09')->assertDontSee('trước ngày bắt đầu đếm')
+            ->call('applyViewsDays', '2026-12-01', '2026-12-23')->assertSee('Khoảng này nằm trước ngày bắt đầu đếm')->assertSee('từ 24/12/2026.')
+            ->call('setViewsRange', '30d')->assertSee('Đếm từ ngày 24/12/2026.')->assertSee('title="23/12/2026: chưa đếm"', false);
+    });
+});
+
+it('counts a website created later from its own first day', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2027-01-12 03:00', 'UTC'));
+    // half past midnight on 9 January in Hà Nội
+    dviewsStart('2026-12-24T03:00:00Z', '2027-01-08 17:30:00+00');
+    dviewsRows(1, ['2027-01-11' => 6]);
+
+    dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $page) => $page
+        ->assertSee('Đếm từ ngày 09/01/2027.')->assertSee('title="08/01/2027: chưa đếm"', false)->assertSee('title="09/01/2027: 0 lượt"', false));
+});
+
+it('leaves the partly counted first month of a year out of the average, and always says since when it counts', function (string $today, bool $dashed): void {
+    $this->travelTo(CarbonImmutable::parse($today, 'UTC'));
+    dviewsStart('2026-12-24T03:00:00Z', '2026-03-01 03:00:00+00');
+    dviewsRows(1, ['2026-12-30' => 80, '2027-01-15' => 310, '2027-02-01' => 5]);
+
+    dviewsScreen(dviewsMember(['settings.manage']), function (Testable $page) use ($dashed): void {
+        $page->call('setViewsRange', 'year')->assertSee('(không tính tháng này và tháng đầu chưa đủ ngày)')
+            ->assertSee($dashed ? 'Đếm từ ngày 24/12/2026. Trước ngày này chưa có số theo ngày (vạch gạch đứt)' : 'Đếm từ ngày 24/12/2026. Trước ngày này chưa có số theo ngày — không phải');
+        expect(dviewsSaid($page))->toContain('Đếm từ ngày 24/12/2026.')
+            ->and(str_contains($page->html(), 'data-k="pre"'))->toBe($dashed);
+        if ($dashed) {
+            expect(dviewsSaid($page))->toContain('trung bình 310 lượt mỗi tháng');
+        }
+    });
+})->with([
+    'two months later' => ['2027-02-10 03:00', true],
+    'when it is the first of the twelve' => ['2027-11-10 03:00', false],
+]);
+
+it('does not advise a longer range than a year', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-12-24 03:00', 'UTC'));
+    dviewsRows(1, [CarbonImmutable::parse('2026-12-24')->subDays(380)->toDateString() => 8]);
+
+    dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $page) => $page->call('setViewsRange', 'year')
+        ->assertSee('Website đã có khách trước đó, nhưng 12 tháng gần đây không có lượt xem nào.')->assertDontSee('Chọn khoảng dài hơn'));
+});
+
+it('says «not one view yet» only while every day since counting began is still kept', function (int $ago, string $title): void {
+    $this->travelTo(CarbonImmutable::parse('2028-06-24 03:00', 'UTC'));
+    dviewsStart(CarbonImmutable::parse('2028-06-24 03:00', 'UTC')->subDays($ago)->toIso8601ZuluString(), '2026-03-01 03:00:00+00');
+
+    dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $page) => $page->assertSee($title)->assertDontSee('data-views-zero', false));
+})->with([
+    'the first day is the oldest kept' => [PageViewDaily::KEEP_DAYS - 1, 'Chưa có lượt xem nào'],
+    'the first day is removed' => [PageViewDaily::KEEP_DAYS, 'Không có lượt xem nào trong 400 ngày gần nhất'],
+]);
+
+it('says nothing of stripes on a day without a view so far', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-12-24 03:00', 'UTC'));
+    dviewsRows(1, ['2026-12-01' => 2, '2026-12-23' => 5]);
+
+    dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $page) => $page->assertSee('bsViewsChart', false)
+        ->assertDontSee('Cột kẻ sọc')->assertSee('(không tính hôm nay)'));
+});
+
+it('writes one view in the singular in English', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-12-24 03:00', 'UTC'));
+    dviewsRows(1, ['2026-12-01' => 2, '2026-12-23' => 1]);
+    app()->setLocale('en');
+
+    dviewsScreen(dviewsMember(['settings.manage']), function (Testable $page): void {
+        $page->assertSee('title="12/23/2026: 1 view"', false)->assertSee('title="12/22/2026: 0 views"', false)
+            ->assertSee('title="12/24/2026: 0 views (day not over yet)"', false)
+            ->assertSee('Highest <b class="font-semibold text-text-strong">1</b> view (12/23/2026)', false)
+            ->assertSee('Total <b class="font-semibold text-text-strong">1</b> view<', false);
+
+        $page->call('applyViewsDays', '2026-12-23', '2026-12-23');
+        expect(dviewsSaid($page))->toBe('Website views 12/23–12/23/2026: 1 column by day, highest 1 on 12/23/2026, average 1 per day, 1 in total.');
+    });
+});
+
+it('takes a range only through its two actions', function (string $property): void {
+    dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $page) => expect(fn () => $page->set($property, 'year'))
+        ->toThrow(CannotUpdateLockedPropertyException::class));
+})->with(['viewsRange', 'viewsFrom', 'viewsTo']);
+
+it('closes the box of days on a press outside it, and tells it what to say without the server', function (): void {
+    dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $page) => $page
+        ->assertSee('x-on:click.outside="leave($event)"', false)->assertSee('x-ref="btn"', false)
+        ->assertSee('data-both="'.e(__('dash.ch_err_both')).'"', false)->assertSee('data-order="'.e(__('dash.ch_err_order')).'"', false)
+        ->assertSee('data-lost="'.e(__('admin.nav_loading.failed_text')).'"', false));
 });
 
 it('does not claim that counting began with the oldest day still kept', function (): void {

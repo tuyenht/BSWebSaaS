@@ -10,20 +10,23 @@
     use App\Modules\Admin\Support\Dashboard\StatCards;
     use App\Modules\Admin\Support\Dashboard\ViewsFigure;
     use App\Modules\Admin\Support\Dashboard\ViewsRange;
+    use App\Modules\Storefront\Models\PageViewDaily;
     use Carbon\CarbonImmutable;
     use Illuminate\Support\HtmlString;
 
     $vRange = $views['range'];
     $vData = $views['read']['data'];
     $vDates = new ChartDates($locale);
-    $vFig = $vData !== null && $vData['ever'] ? ViewsFigure::of($vRange, $vData['views'], $vData['since'], $views['today'], $locale) : null;
+    $vFig = $vData !== null && $vData['oldest'] !== null ? ViewsFigure::of($vRange, $vData['views'], $vData['since'], $views['today'], $locale) : null;
     $vBy = $vRange->monthly() ? 'month' : 'day';
     $vSince = $vData !== null && $vData['since'] !== null ? $vDates->day(CarbonImmutable::parse($vData['since'], 'UTC')) : '';
-    // The average leaves today's column (this month's) out while another counted one is there, and says so.
-    $vWithout = $vFig?->leftOut ? __('dash.ch_wo', ['now' => __('dash.ch_now_'.$vBy)]) : '';
+    // The average leaves today's column (this month's) out while another counted one is there, and a first
+    // month counted from its middle while a whole one is there, and says so.
+    $vWithout = $vFig?->leftOut ? __('dash.ch_wo', ['now' => __($vFig->firstLeftOut ? 'dash.ch_now_first' : 'dash.ch_now_'.$vBy)]) : '';
+    $vSaysSince = $vFig !== null && ($vFig->someBefore || $vFig->partlyCounted);
     $vNotes = $vFig === null ? [] : array_filter([
-        $vFig->someBefore && ! $vFig->allBefore ? __('dash.ch_note_since', ['day' => $vSince]) : null,
-        $vFig->unfinished && $vFig->total > 0 ? __('dash.ch_note_'.($vFig->leftOut ? 'part_' : 'only_').$vBy) : null,
+        $vSaysSince && ! $vFig->allBefore ? __($vFig->someBefore ? 'dash.ch_note_since' : 'dash.ch_note_since_all', ['day' => $vSince]) : null,
+        $vFig->striped ? __('dash.ch_note_'.($vFig->leftOut ? 'part_' : 'only_').$vBy) : null,
         __('dash.ch_note_fresh'),
     ]);
     $vDays = $vDates->range($vRange->from, $vRange->to);
@@ -53,12 +56,13 @@
                         class="{{ $vRange->key === $preset ? $vChipOn : $vChipOff }}">{{ __('dash.ch_'.$preset) }}</button>
             @endforeach
             <div class="contents" x-ignore wire:ignore.self data-bs-lazy="bsViewsDays" x-data="bsViewsDays">
-                <button type="button" x-on:click="toggle()" data-bs-lazy-retry aria-haspopup="dialog" aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'"
+                <button type="button" x-ref="btn" x-on:click="toggle()" data-bs-lazy-retry aria-haspopup="dialog" aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'"
                         aria-pressed="{{ $vRange->key === 'custom' ? 'true' : 'false' }}" class="{{ $vRange->key === 'custom' ? $vChipOn : $vChipOff }}">
                     <x-bs-admin::icon name="ri-calendar-2" class="size-ic" />{{ __('dash.ch_pick') }}
                 </button>
-                <div x-ref="pop" x-show="open" x-cloak x-trap="open" x-on:keydown.escape.window="open && close()" role="dialog" aria-label="{{ __('dash.ch_pop') }}"
+                <div x-ref="pop" x-show="open" x-cloak x-trap="open" x-on:keydown.escape.window="open && close()" x-on:click.outside="leave($event)" role="dialog" aria-label="{{ __('dash.ch_pop') }}"
                      data-from="{{ $viewsFrom !== '' ? $viewsFrom : max($vMin, $vRange->from->toDateString()) }}" data-to="{{ $viewsTo !== '' ? $viewsTo : $vRange->to->toDateString() }}"
+                     data-both="{{ __('dash.ch_err_both') }}" data-order="{{ __('dash.ch_err_order') }}" data-lost="{{ __('admin.nav_loading.failed_text') }}"
                      class="absolute right-4 top-[calc(100%-4px)] z-30 flex w-[min(300px,calc(100cqw-32px))] flex-col gap-3 rounded-md border border-border-strong bg-surface p-3.5 shadow-[0_10px_30px_rgb(20_22_30/.16)]">
                     <div class="{{ $tt }}">{{ __('dash.ch_pop') }}</div>
                     <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,calc(7.5rem+var(--user-text-boost)*8)),1fr))] gap-2.5">
@@ -95,14 +99,15 @@
             @elseif ($vFig === null)
                 <div class="flex flex-col items-start gap-2.5 py-2">
                     <span class="inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-surface-hover text-text-muted" aria-hidden="true"><x-bs-admin::icon name="ri-bar-chart-2" class="size-[calc(1.125rem+var(--user-text-boost))]" /></span>
-                    <div class="{{ $tt }}">{{ __('dash.ch_empty') }}</div>
-                    <div class="{{ $ts }}">{{ __('dash.ch_empty_sub') }}</div>
+                    {{-- «not one yet» only while every day since counting began is still kept --}}
+                    <div class="{{ $tt }}">{{ __($vData['pruned'] ? 'dash.ch_empty_kept' : 'dash.ch_empty', ['days' => PageViewDaily::KEEP_DAYS]) }}</div>
+                    <div class="{{ $ts }}">{{ __($vData['pruned'] ? 'dash.ch_empty_kept_sub' : 'dash.ch_empty_sub') }}</div>
                 </div>
             @elseif ($vFig->total === 0)
                 <div class="flex flex-col items-start gap-2.5 py-2" data-views-zero>
                     <span class="inline-flex size-9 shrink-0 items-center justify-center rounded-md bg-surface-hover text-text-muted" aria-hidden="true"><x-bs-admin::icon name="ri-bar-chart-2" class="size-[calc(1.125rem+var(--user-text-boost))]" /></span>
                     <div class="{{ $tt }}">{{ __($vFig->allBefore ? 'dash.ch_before' : 'dash.ch_zero') }}</div>
-                    <div class="{{ $ts }}">{{ __(match (true) { $vFig->allBefore => 'dash.ch_before_sub', $vFig->someBefore => 'dash.ch_zero_since', default => 'dash.ch_zero_sub' }, ['day' => $vSince]) }}</div>
+                    <div class="{{ $ts }}">{{ __(match (true) { $vFig->allBefore => 'dash.ch_before_sub', $vFig->someBefore => 'dash.ch_zero_since', $vData['oldest'] > $vRange->from->toDateString() => 'dash.ch_zero_other', $vRange->monthly() => 'dash.ch_zero_year', default => 'dash.ch_zero_sub' }, ['day' => $vSince]) }}</div>
                 </div>
             @else
                 @php
@@ -123,7 +128,7 @@
                 @endphp
                 {{-- A new range or new numbers are a new drawing (wire:key); a redraw of the screen leaves this one alone. --}}
                 <div wire:key="tq-chart-{{ md5($vDays.$views['today']->toDateString().json_encode($vData).$locale) }}" wire:ignore x-ignore data-bs-lazy="bsViewsChart" x-data="bsViewsChart"
-                     role="img" aria-label="{{ __('dash.ch_aria_'.$vBy, ['range' => $vDays, 'cols' => $n, 'max' => $full($vFig->max()), 'when' => $top, 'avg' => $avg, 'wo' => $vWithout, 'total' => $full($vFig->total)]) }}{{ $vFig->someBefore ? __('dash.ch_aria_since', ['day' => $vSince]) : '' }}{{ $vFig->unfinished ? __('dash.ch_aria_part_'.$vBy) : '' }}"
+                     role="img" aria-label="{{ trans_choice('dash.ch_aria_'.$vBy, $n, ['range' => $vDays, 'cols' => $n, 'max' => $full($vFig->max()), 'when' => $top, 'avg' => $avg, 'wo' => $vWithout, 'total' => $full($vFig->total)]) }}{{ $vSaysSince ? __('dash.ch_aria_since', ['day' => $vSince]) : '' }}{{ $vFig->unfinished ? __('dash.ch_aria_part_'.$vBy) : '' }}"
                      class="group/ch grid min-w-0 grid-cols-[minmax(44px,auto)_minmax(0,1fr)] gap-x-2" data-all="0" @if ($each) data-each @endif
                      style="--n:{{ $n }};--g:clamp({{ $near }}px,(100% - {{ $wide * $n }}px)*99,{{ $far }}px);--w:max({{ $len * 7 + 10 }}px,{{ round($em, 2) }}em)">
                     <div class="relative h-[180px]" aria-hidden="true">
@@ -142,14 +147,17 @@
                             <span class="{{ $vFig->highest >= $n / 2 ? 'left-0' : 'right-0' }} absolute bottom-[3px] whitespace-nowrap rounded-[3px] bg-surface px-1 text-caption font-semibold leading-[1.3] text-text-muted">{{ __('dash.ch_avg_'.$vBy, ['n' => $avg]) }}</span>
                         </div>
                         @foreach ($vFig->columns as $i => $col)
-                            <div class="relative z-1 flex h-full min-w-0 flex-[1_1_0] flex-col items-center justify-end gap-1" data-col title="{{ __('dash.ch_'.($col['pre'] ? 'unc' : ($col['part'] ? 'part_'.$vBy : 'col')), ['when' => $col['name'], 'n' => $full($col['views'])]) }}">
+                            <div class="relative z-1 flex h-full min-w-0 flex-[1_1_0] flex-col items-center justify-end gap-1" data-col title="{{ trans_choice('dash.ch_'.($col['pre'] ? 'unc' : ($col['part'] ? 'part_'.$vBy : 'col')), $col['views'], ['when' => $col['name'], 'n' => $full($col['views'])]) }}">
                                 @if (! $col['pre'] && ($each || $i === $vFig->highest))
-                                    <span data-fig class="{{ $n > 1 && $i === 0 ? 'self-start ' : ($n > 1 && $i === $n - 1 ? 'self-end ' : '') }}{{ $i === $vFig->highest ? '' : 'invisible group-data-[all=1]/ch:visible ' }}whitespace-nowrap text-caption font-semibold leading-[1.3] text-text-strong">{{ $scale->label($col['views']) }}</span>
+                                    {{-- over the middle of its column; at the two ends a figure wider than the column grows inwards, never out of the plot --}}
+                                    <div class="{{ $n > 1 && $i === 0 ? 'w-max min-w-full self-start ' : ($n > 1 && $i === $n - 1 ? 'w-max min-w-full self-end ' : '') }}flex justify-center">
+                                        <span data-fig class="{{ $i === $vFig->highest ? '' : 'invisible group-data-[all=1]/ch:visible ' }}whitespace-nowrap text-caption font-semibold leading-[1.3] text-text-strong">{{ $scale->label($col['views']) }}</span>
+                                    </div>
                                 @endif
                                 @if ($col['pre'])
                                     <div class="w-full max-w-[34px] border-t-2 border-dashed border-text-muted" data-k="pre"></div>
                                 @else
-                                    <div class="{{ $col['part'] ? 'bg-[repeating-linear-gradient(135deg,var(--color-primary)_0_3px,transparent_3px_6px)] shadow-[inset_0_0_0_1.5px_var(--color-primary)]' : 'bg-primary' }} w-full max-w-[34px] rounded-t-[3px]" @if ($col['part']) data-k="part" @endif style="height:{{ $scale->column($col['views']) }}px"></div>
+                                    <div class="{{ $col['part'] ? 'bg-[repeating-linear-gradient(135deg,var(--color-primary-text)_0_3px,transparent_3px_6px)] shadow-[inset_0_0_0_1.5px_var(--color-primary-text)]' : 'bg-primary-text' }} w-full max-w-[34px] rounded-t-[3px] forced-colors:border forced-colors:border-[CanvasText]" @if ($col['part']) data-k="part" @endif style="height:{{ $scale->column($col['views']) }}px"></div>
                                 @endif
                             </div>
                         @endforeach
@@ -162,9 +170,9 @@
                     </div>
                 </div>
                 <div class="flex flex-wrap gap-x-4 gap-y-1 text-small text-text-muted">
-                    <span>{!! __('dash.ch_sum_max', ['n' => $vBold($scale->label($vFig->max())), 'when' => e($top)]) !!}</span>
+                    <span>{!! trans_choice('dash.ch_sum_max', $vFig->max(), ['n' => $vBold($scale->label($vFig->max())), 'when' => e($top)]) !!}</span>
                     <span>{!! __('dash.ch_sum_avg_'.$vBy, ['n' => $vBold($avg), 'wo' => e($vWithout)]) !!}</span>
-                    <span>{!! __('dash.ch_sum_all', ['n' => $vBold(StatCards::compact($vFig->total, $locale))]) !!}</span>
+                    <span>{!! trans_choice('dash.ch_sum_all', $vFig->total, ['n' => $vBold(StatCards::compact($vFig->total, $locale))]) !!}</span>
                 </div>
             @endif
             @if ($vNotes !== [])

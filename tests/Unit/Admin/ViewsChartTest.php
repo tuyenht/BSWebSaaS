@@ -3,13 +3,14 @@
 declare(strict_types=1);
 
 use App\Modules\Admin\Support\Dashboard\ChartScale;
+use App\Modules\Admin\Support\Dashboard\ViewsChart;
 use App\Modules\Admin\Support\Dashboard\ViewsFigure;
 use App\Modules\Admin\Support\Dashboard\ViewsRange;
 use Carbon\CarbonImmutable;
 
 /*
  * The drawing of «Lượt xem website» without the application: the axis and its one unit, the days a
- * range covers, and the columns with their highest, average and total.
+ * range covers, the first counted day, and the columns with their highest, average and total.
  */
 
 it('puts a round top over the highest column, with the ticks and every figure in the top\'s unit', function (int $max, string $locale, array $ticks, string $figure, int $unit): void {
@@ -29,10 +30,12 @@ it('puts a round top over the highest column, with the ticks and every figure in
     'a hundred' => [100, 'vi', ['100', '50', '0'], '100', 0],
     '999 stands under a thousand' => [999, 'vi', ['1K', '0,5K', '0'], '1K', 1],
     'a thousand' => [1000, 'vi', ['1K', '0,5K', '0'], '1K', 1],
-    '4.420' => [4420, 'vi', ['4,5K', '2,3K', '0'], '4,4K', 1],
-    '1.5 million' => [1_500_000, 'vi', ['1,5Tr', '0,8Tr', '0'], '1,5Tr', 2],
+    '4.420' => [4420, 'vi', ['4,5K', '2,25K', '0'], '4,4K', 1],
+    '1.500: half the top is not rounded' => [1500, 'vi', ['1,5K', '0,75K', '0'], '1,5K', 1],
+    '45.000 in ten thousands' => [45_000, 'ja', ['4.5万', '2.25万', '0'], '4.5万', 1],
+    '1.5 million' => [1_500_000, 'vi', ['1,5Tr', '0,75Tr', '0'], '1,5Tr', 2],
     '2 billion' => [2_000_000_000, 'vi', ['2Tỷ', '1Tỷ', '0'], '2Tỷ', 3],
-    'English' => [1_500_000, 'en', ['1.5M', '0.8M', '0'], '1.5M', 2],
+    'English' => [1_500_000, 'en', ['1.5M', '0.75M', '0'], '1.5M', 2],
     'Japanese counts in ten thousands' => [4420, 'ja', ['4,500', '2,250', '0'], '4,420', 0],
     'Chinese' => [2_000_000_000, 'zh', ['20亿', '10亿', '0'], '20亿', 2],
 ]);
@@ -146,3 +149,50 @@ it('counts the days before the first counted one neither as 0 nor in the average
     $new = $of('7d', '2027-01-01', ['2027-01-01' => 4]);
     expect([$new->average, $new->unfinished, $new->leftOut])->toBe([4.0, true, false]);
 });
+
+it('counts from the later of the day counting began and the day the website was created, on the website\'s calendar', function (?string $started, ?string $created, ?string $oldest, ?string $since): void {
+    $at = fn (?string $utc): ?CarbonImmutable => $utc === null ? null : CarbonImmutable::parse($utc, 'UTC');
+
+    // the website's today is 1 January 2027, still 31 December in UTC
+    expect(ViewsChart::since($at($started), $at($created), $oldest, viewsToday()))->toBe($since);
+})->with([
+    'an older website, its first visitor days later' => ['2026-12-24 05:00', '2026-03-01 05:00', '2026-12-30', '2026-12-24'],
+    'a website created after counting began' => ['2026-12-24 05:00', '2026-12-28 05:00', '2026-12-30', '2026-12-28'],
+    'both days are the website\'s own, past its midnight' => ['2026-12-23 17:30', '2026-12-01 05:00', null, '2026-12-24'],
+    'no visitor yet' => ['2026-12-24 05:00', '2026-12-28 05:00', null, '2026-12-28'],
+    'a view from before the start was written down' => ['2026-12-24 05:00', '2026-03-01 05:00', '2026-12-23', '2026-12-23'],
+    'the start is not written down' => [null, '2026-03-01 05:00', '2026-12-30', '2026-12-30'],
+    'nothing is known' => [null, '2026-03-01 05:00', null, null],
+    'a row of the website\'s tomorrow' => [null, null, '2027-01-02', '2027-01-01'],
+    'a start after today' => ['2027-01-05 05:00', '2026-03-01 05:00', null, '2027-01-01'],
+]);
+
+it('leaves a month counted from its middle out of the average once a whole month is there', function (): void {
+    $of = fn (string $since, array $views, string $today): ViewsFigure => ViewsFigure::of(ViewsRange::of('year', '', '', CarbonImmutable::parse($today)), $views, $since, CarbonImmutable::parse($today), 'vi');
+    $facts = fn (ViewsFigure $f): array => [$f->average, $f->partlyCounted, $f->firstLeftOut, $f->leftOut, $f->someBefore];
+
+    // counting began on 24 December: January is the one whole month
+    expect($facts($of('2026-12-24', ['2026-12' => 800, '2027-01' => 3100, '2027-02' => 1000], '2027-02-10')))->toBe([3100.0, true, true, true, true])
+        // no whole month yet: December is all there is to go by, and still said to be counted from the 24th
+        ->and($facts($of('2026-12-24', ['2026-12' => 800, '2027-01' => 900], '2027-01-10')))->toBe([800.0, true, false, true, true])
+        // still December: the month is this one
+        ->and($facts($of('2026-12-24', ['2026-12' => 800], '2026-12-31')))->toBe([800.0, true, false, false, true])
+        // the first of the twelve months: no column stands before it
+        ->and($facts($of('2026-12-24', ['2026-12' => 800, '2027-01' => 3100], '2027-11-10')))->toBe([310.0, true, true, true, false])
+        // from the 1st on, and from before the range, the first month is whole
+        ->and($facts($of('2026-12-01', ['2026-12' => 800, '2027-01' => 3100], '2027-02-10')))->toBe([1950.0, false, false, true, true])
+        ->and($facts($of('2026-11-20', ['2026-12' => 800], '2027-11-10')))->toBe([800 / 11, false, false, true, false]);
+
+    // a range of days has no such column
+    $days = ViewsFigure::of(ViewsRange::of('7d', '', '', viewsToday()), ['2026-12-31' => 5], '2026-12-30', viewsToday(), 'vi');
+    expect([$days->partlyCounted, $days->firstLeftOut, $days->average])->toBe([false, false, 2.5]);
+});
+
+it('knows whether the column of today can show its stripes', function (array $views, bool $striped): void {
+    $figure = ViewsFigure::of(ViewsRange::of('7d', '', '', viewsToday()), $views, '2026-01-01', viewsToday(), 'vi');
+
+    expect([$figure->unfinished, $figure->striped])->toBe([true, $striped]);
+})->with([
+    'no view today' => [['2026-12-31' => 5], false],
+    'a view today' => [['2026-12-31' => 5, '2027-01-01' => 1], true],
+]);

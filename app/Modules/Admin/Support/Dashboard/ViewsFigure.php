@@ -10,7 +10,8 @@ use Carbon\CarbonImmutable;
  * «Lượt xem website» ready to draw: a column for every day (or month) of the range, with the axis, the
  * highest column, the average and the total. A column before the website's first counted day is not a 0
  * but «not counted» (pre); the one of today, or of this month, is not over yet (part). The average is of
- * the counted columns that are over, or of the counted ones when none is. Pure.
+ * the counted columns that are over, or of the counted ones when none is; a month counted only from
+ * some day in its middle is left out as well, while another whole month is there. Pure.
  */
 final readonly class ViewsFigure
 {
@@ -23,7 +24,10 @@ final readonly class ViewsFigure
      * @param  bool  $someBefore  a column lies before the first counted day
      * @param  bool  $allBefore  every column does
      * @param  bool  $unfinished  today's (this month's) counted column is in the range
+     * @param  bool  $striped  that column has a view, so its stripes can be seen
      * @param  bool  $leftOut  the average leaves that column out
+     * @param  bool  $partlyCounted  a year: the first counted day is in the range and not the first of its month
+     * @param  bool  $firstLeftOut  the average leaves that month out
      */
     private function __construct(
         public ChartScale $scale,
@@ -34,7 +38,10 @@ final readonly class ViewsFigure
         public bool $someBefore,
         public bool $allBefore,
         public bool $unfinished,
+        public bool $striped,
         public bool $leftOut,
+        public bool $partlyCounted,
+        public bool $firstLeftOut,
     ) {}
 
     /**
@@ -50,7 +57,9 @@ final readonly class ViewsFigure
         $columns = [];
         $highest = 0;
         $total = $over = $overTotal = $counted = 0;
-        $unfinished = false;
+        $unfinished = $striped = false;
+        $partly = $range->monthly() && $since !== null && $since >= $range->from->toDateString() && ! str_ends_with($since, '-01');
+        $partlyViews = null; // that month's views, once it is over
         foreach ($range->columns() as $i => $at) {
             $key = $range->keyOf($at);
             $pre = $key < $first;
@@ -66,13 +75,21 @@ final readonly class ViewsFigure
             $total += $n;
             $counted += $pre ? 0 : 1;
             $unfinished = $unfinished || $part;
+            $striped = $striped || ($part && $n > 0);
             if (! $pre && ! $part) {
                 $over++;
                 $overTotal += $n;
+                $partlyViews = $partly && $key === $first ? $n : $partlyViews;
             }
             if ($n > $columns[$highest]['views']) {
                 $highest = $i;
             }
+        }
+
+        $firstLeftOut = $partlyViews !== null && $over > 1;
+        if ($firstLeftOut) {
+            $over--;
+            $overTotal -= $partlyViews;
         }
 
         return new self(
@@ -84,7 +101,10 @@ final readonly class ViewsFigure
             someBefore: $counted < count($columns),
             allBefore: $counted === 0,
             unfinished: $unfinished,
+            striped: $striped,
             leftOut: $unfinished && $over > 0,
+            partlyCounted: $partly,
+            firstLeftOut: $firstLeftOut,
         );
     }
 

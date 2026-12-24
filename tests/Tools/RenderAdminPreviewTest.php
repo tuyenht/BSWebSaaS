@@ -277,6 +277,27 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         expect(preg_match($viewsCard, $html, $card))->toBe(1);
         file_put_contents($dir.'/'.$name.'.html', (string) preg_replace_callback($viewsCard, fn (): string => $card[0], $viewsPage));
     }
+    // The year of a website counted since the middle of a month, and the card when its numbers cannot be read.
+    app(Tenancy::class)->enter(1, fn () => PageViewDaily::query()->delete());
+    $viewsSince = now('Asia/Ho_Chi_Minh')->startOfMonth()->subMonths(3)->addDays(14);
+    app(Tenancy::class)->enter(1, function () use ($viewsSince): void {
+        for ($day = $viewsSince->copy(); $day <= now('Asia/Ho_Chi_Minh'); $day = $day->copy()->addDay()) {
+            PageViewDaily::query()->create(['day' => $day->toDateString(), 'views' => 100]);
+        }
+    });
+    $viewsLost = false;
+    DB::listen(function ($query) use (&$viewsLost): void {
+        if ($viewsLost && str_contains($query->sql, 'page_view_daily')) {
+            throw new QueryException('pgsql', $query->sql, [], new RuntimeException('connection lost'));
+        }
+    });
+    foreach (['dashboard-views-first-month' => 'Đếm từ ngày', 'dashboard-views-error' => __('dash.ch_error')] as $name => $says) {
+        $viewsLost = $name === 'dashboard-views-error';
+        $html = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(Dashboard::class)->call('setViewsRange', 'year')->html());
+        expect(preg_match($viewsCard, $html, $card))->toBe(1)->and($card[0])->toContain($says);
+        file_put_contents($dir.'/'.$name.'.html', (string) preg_replace_callback($viewsCard, fn (): string => $card[0], $viewsPage));
+    }
+    $viewsLost = false;
     app(Tenancy::class)->enter(1, fn () => PageViewDaily::query()->delete());
 
     // The Tùy chọn tab with the owner's own high contrast on: <html data-contrast="high"> from the
@@ -2509,5 +2530,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 248);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 250);
 });
