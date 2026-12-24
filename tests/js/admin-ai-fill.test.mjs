@@ -138,6 +138,13 @@ test('off, it says why and asks nothing: no source, nothing empty, not enough wo
     assert.equal(drawer(source, gives, { left: 1400 }).part.aiQuotaTip(), '1.400 for 100');
 });
 
+test('the bought words said to be left go down only once the month\'s own are used up', async () => {
+    const { part } = drawer({ ...source, en: { alt: 'Mill' } }, gives, { left: 1400, lots: 1200, w: { ...w, quotaTip: ':left with :lots for :count' } });
+    assert.equal(part.aiQuotaTip(), '1.400 with 1.200 for 100');
+    await part.aiRun(); // 900 left: fewer than were bought
+    assert.equal(part.aiQuotaTip(), '900 with 900 for 64');
+});
+
 test('a refusal or a lost request stops the run, keeps what is done, and stays on the screen', async () => {
     for (const [bad, said] of [[() => ({ ok: false, message: 'refused', texts: {} }), 'refused'], [() => { throw new Error('500'); }, 'failed']]) {
         const { part, calls, box } = drawer(source, (code) => (code === 'en' ? gives(code) : bad()));
