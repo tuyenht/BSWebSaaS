@@ -203,7 +203,8 @@ class Entry extends Model
 
     /**
      * Approved under an approval workflow to go live at published_at (ApproveEntryForLater): it goes live
-     * as it was approved, so nothing writes to it until «Hủy hẹn giờ» puts it back to waiting.
+     * as it was approved, so nothing writes to it until «Hủy hẹn giờ» puts it back to waiting. What a write asks
+     * is SaveEntryDraft::scheduleLock(), which covers a post scheduled without an approval too.
      */
     public function approvedForLater(): bool
     {
