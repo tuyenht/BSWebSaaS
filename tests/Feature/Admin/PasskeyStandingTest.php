@@ -248,7 +248,7 @@ it('lets a passkey replace the password that was made after a fresh check of the
     expect(pstMarks($user))->toBe([true]);
 })->with(['the password typed again' => false, 'a code of step two just before' => true]);
 
-it('ends an adding begun before the member changed the password', function (bool $afterSignIn, bool $changed): void {
+it('ends an adding begun before the account got another password, in the same session too', function (bool $afterSignIn, ?string $how): void {
     $user = User::factory()->create();
     $key = new SoftPasskey(PST_A);
     $options = pstOn(PST_A, function () use ($afterSignIn, $user): ?string {
@@ -260,8 +260,8 @@ it('ends an adding begun before the member changed the password', function (bool
 
         return (string) app(AccountPasskeys::class)->options($user, 'password');
     });
-    $changed
-        ? pstNewPassword('changed on the account page', $user)
+    $how !== null
+        ? pstNewPassword($how, $user)
         : pstOn(PST_A, fn () => Livewire::actingAs($user)->test(Account::class)->set('tab', 'security'));
 
     $made = pstOn(PST_A, function () use ($afterSignIn, $user, $key, $options): ?Passkey {
@@ -271,10 +271,10 @@ it('ends an adding begun before the member changed the password', function (bool
         return $options === null ? null : $passkeys->add($user->fresh(), $key->create($options), afterSignIn: $afterSignIn);
     });
 
-    expect($made === null)->toBe($changed)
-        ->and(pstMarks($user))->toBe($changed ? [] : [true]);
+    expect($made === null)->toBe($how !== null)
+        ->and(pstMarks($user))->toBe($how === null ? [true] : []);
 })->with(['the password typed again' => false, 'a code of step two just before' => true])
-    ->with(['the password changed' => true, 'the password as it was' => false]);
+    ->with(['changed on the account page' => 'changed on the account page', 'reset by mail' => 'reset by mail', 'the password as it was' => null]);
 
 it('is set by no form data', function (): void {
     expect((new Passkey)->isFillable('is_first_factor'))->toBeFalse();

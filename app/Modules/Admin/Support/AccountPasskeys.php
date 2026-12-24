@@ -55,15 +55,10 @@ final readonly class AccountPasskeys
     {
         session()->put(self::FRESH_GRANT, [
             'user' => $user->id,
+            'account' => $user->signInFingerprint(),
             'host' => request()->getHost(),
             'until' => now()->getTimestamp() + self::FRESH_SECONDS,
         ]);
-    }
-
-    /** Another password was set in this session: an adding begun under the one before is over, in either way. */
-    public static function dropStarted(): void
-    {
-        session()->forget([self::FRESH_GRANT, PasskeyService::REGISTER]);
     }
 
     /** The options for navigator.credentials.create() once the password is right, else why not. */
@@ -82,7 +77,8 @@ final readonly class AccountPasskeys
 
     /**
      * The options for navigator.credentials.create() right after sign-in, without the password:
-     * only with this member's grant for this host, not run out, and never in a support session.
+     * only with this member's grant for this host, not run out, while the account signs in the way it
+     * did then (User::signInFingerprint()), and never in a support session.
      * The grant is taken first, whatever the outcome, so it is used once. Null when refused.
      */
     public function optionsAfterSignIn(User $user): ?string
@@ -91,6 +87,7 @@ final readonly class AccountPasskeys
         $host = request()->getHost();
         if (! is_array($grant)
             || ($grant['user'] ?? null) !== $user->id
+            || ! $user->signsInAs(Cast::string($grant['account'] ?? null))
             || ($grant['host'] ?? null) !== $host
             || Cast::int($grant['until'] ?? null) < now()->getTimestamp()
             || app(SupportSession::class)->active()) {

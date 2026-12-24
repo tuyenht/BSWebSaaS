@@ -473,6 +473,7 @@ final readonly class PasskeyService
         ]);
         session()->put($kind, [
             'user' => $user?->id,
+            'account' => $user?->signInFingerprint(),
             'host' => $host,
             'until' => now()->getTimestamp() + self::TTL,
             'options' => $json,
@@ -484,7 +485,8 @@ final readonly class PasskeyService
 
     /**
      * The options kept by remember(), taken out of the session first: null when there are none,
-     * they ran out, or they were made for another member or host ($user null: for no member yet).
+     * they ran out, or they were made for another member or host ($user null: for no member yet), or
+     * before the member got another password or address (User::signInFingerprint()).
      *
      * @template T of PublicKeyCredentialCreationOptions|PublicKeyCredentialRequestOptions
      *
@@ -496,6 +498,7 @@ final readonly class PasskeyService
         $kept = session()->pull($kind);
         if (! is_array($kept)
             || ($kept['user'] ?? null) !== $user?->id
+            || ($user !== null && ! $user->signsInAs(Cast::string($kept['account'] ?? null)))
             || ($kept['host'] ?? null) !== $host
             || ! is_int($kept['until'] ?? null) || $kept['until'] < now()->getTimestamp()
             || ! is_string($kept['options'] ?? null)) {
