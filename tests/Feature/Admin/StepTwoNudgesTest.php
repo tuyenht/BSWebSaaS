@@ -325,7 +325,7 @@ it('reminds console staff who came in by the emailed code of nothing: the consol
     ndPassEmail($user, pk: true)
         ->assertSet('phase', 'done')
         ->assertSet('offerKind', '')
-        ->assertRedirect(route('platform.tenants.index'));
+        ->assertRedirect(route('platform.dashboard'));
     $this->assertAuthenticatedAs($user);
 });
 

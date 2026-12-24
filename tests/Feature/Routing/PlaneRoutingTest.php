@@ -162,7 +162,6 @@ it('keeps the console host\'s open (no sign-in) routes to an exact list', functi
     expect($open)->toBe([
         'platform.admin-address',
         'platform.admin-unknown',
-        'platform.dashboard',
         'platform.locale',
         'platform.login',
         'platform.otp.challenge',
@@ -252,19 +251,16 @@ it('sends an operator who passes a second-factor step on the console straight to
         $page = Livewire::test(EmailOtpChallenge::class)->set('pkSupported', false)->set('code', (string) $code);
     }
 
-    $page->call('verify')->assertHasNoErrors()->assertRedirect(route('platform.tenants.index'));
+    $page->call('verify')->assertHasNoErrors()->assertRedirect(route('platform.dashboard'));
     $this->assertAuthenticatedAs($user);
 })->with(['authenticator app' => 'app', 'emailed code' => 'email']);
 
-it('lands an authenticated platform operator on the Tenants console', function (): void {
-    $user = User::factory()->create();
+it('lands an authenticated platform operator on the console\'s «Tổng quan»', function (): void {
+    $user = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('super_admin'));
 
-    // 2FA is enforced at login (TOTP or email-OTP), not by a console middleware gate; the
-    // platform root now lands the operator on the Tenants list (S0 — the operator console's
-    // home), replacing the earlier System-Email redirect.
     $this->actingAs($user)->get('http://platform.bswebsaas.test/')
-        ->assertRedirect(route('platform.tenants.index'));
+        ->assertOk()->assertSee(__('admin.overview.desc'));
 });
 
 it('serves the System Email console to a super_admin operator', function (): void {

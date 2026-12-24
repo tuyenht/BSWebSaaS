@@ -105,6 +105,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Shared\Http\SafeHttp;
+use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Storefront\Models\ContactClickDaily;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\PermalinkConfig;
@@ -127,12 +128,14 @@ use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Fixtures\SoftPasskey;
@@ -830,6 +833,49 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($top)->get($platform.'/settings/email')->assertOk()->getContent();
     expect($html)->toContain('id="platform-sidebar"')->not->toContain('id="admin-sidebar"');
     file_put_contents($dir.'/system-email.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    // the console's «Tổng quan»: names waiting, failing and stopped beside the system email not set up; nothing
+    // to do; a platform with no customer; every part refused by the database
+    $admin = DB::connection('pgsql_admin');
+    $mailKept = $admin->table('platform_settings')->where('group_name', 'email')->get()->map(fn (object $row): array => (array) $row)->all();
+    $overviewShot = function (string $name) use ($dir, $platform, $top): string {
+        Cache::forget('admin:overview:domains:v1');
+        $this->flushSession();
+        $html = (string) $this->actingAs($top)->get($platform.'/')->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+
+        return $html;
+    };
+    $admin->table('platform_settings')->where('group_name', 'email')->delete();
+    $names = [];
+    foreach (['cho-tro.example' => [null, null, 2], 'dang-hong.example' => [40, 3, 40], 'da-ngung.example' => [null, 31, 60]] as $host => [$verified, $failing, $made]) {
+        $site = $admin->table('sites')->insertGetId(['ulid' => (string) Str::ulid(), 'tenant_id' => $admin->table('tenants')->min('id'), 'code' => 'zv'.str_pad((string) $made, 4, '0'),
+            'name' => 'Website '.$host, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+        $names[] = $site;
+        $admin->table('domains')->insert(['site_id' => $site, 'hostname' => $host, 'kind' => 'custom', 'is_primary' => true, 'created_at' => now()->subDays($made), 'updated_at' => now(),
+            'verified_at' => $verified === null ? null : now()->subDays($verified), 'failing_since' => $failing === null ? null : now()->subDays($failing)]);
+    }
+    expect($overviewShot('overview'))->toContain('data-ov-group="wait"')->toContain('data-ov-group="broken"')->toContain('data-ov-group="stopped"')->toContain('data-ov-group="mail"');
+    $admin->table('sites')->whereIn('id', $names)->delete();
+    $ownNames = $admin->table('domains')->where('kind', 'custom')->get()->map(fn (object $row): array => (array) $row)->all();
+    $admin->table('domains')->where('kind', 'custom')->delete();
+    app(PlatformSettings::class)->put('email', 'config', ['provider' => 'gmail', 'method' => 'oauth', 'oauth' => ['provider' => 'google', 'refresh_token' => 'preview']]);
+    expect($overviewShot('overview-ok'))->toContain(__('admin.overview.all_ok'));
+    $admin->table('domains')->insert($ownNames);
+    $admin->table('platform_settings')->where('group_name', 'email')->delete();
+    $admin->table('platform_settings')->insert($mailKept);
+    Cache::put('admin:customers:base-counts:v1', ['all' => 0, 'active' => 0, 'suspended' => 0], 30);
+    expect($overviewShot('overview-empty'))->toContain(__('admin.overview.empty_title'));
+    Cache::forget('admin:customers:base-counts:v1');
+    app()->instance(BoundedRead::class, new class extends BoundedRead
+    {
+        public function run(Closure $read, int $milliseconds = 3000): mixed
+        {
+            throw new QueryException('pgsql', 'select 1', [], new PDOException('stopped'));
+        }
+    });
+    expect($overviewShot('overview-error'))->toContain(__('admin.overview.error_title'));
+    app()->forgetInstance(BoundedRead::class);
+    Cache::forget('admin:overview:domains:v1');
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/social')->assertOk()->getContent();
     expect($html)->toContain(e(__('admin.sl.providers_site')));
@@ -2498,5 +2544,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 252);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 256);
 });

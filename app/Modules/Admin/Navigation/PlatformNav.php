@@ -5,6 +5,7 @@ namespace App\Modules\Admin\Navigation;
 use App\Modules\Admin\Support\Plans\PlanAccess;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Support\Cast;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
@@ -94,6 +95,10 @@ final readonly class PlatformNav
 
             // [key, visible, route, active pattern, label key, icon]
             $groups = [
+                // the untitled top: «Tổng quan», for all of the platform's staff
+                'top' => [null, [
+                    ['dashboard', $this->platform->isOperator($user), 'platform.dashboard', 'platform.dashboard', 'admin.dashboard', 'ri-dashboard-2'],
+                ]],
                 'customers' => ['admin.platform_nav_customers', [
                     ['tenants', $may('platform.tenants.view'), 'platform.tenants.index', 'platform.tenants.*', 'admin.platform_tenants', 'ri-building-2'],
                     ['sites', $may('platform.sites.view'), 'platform.sites.index', 'platform.sites.*', 'admin.platform_sites', 'ri-window'],
@@ -126,7 +131,7 @@ final readonly class PlatformNav
                 }
 
                 if ($items !== []) {
-                    $sections[] = new NavSection(key: $key, label: __($labelKey), items: $items);
+                    $sections[] = new NavSection(key: $key, label: $labelKey === null ? null : Cast::string(__($labelKey)), items: $items);
                 }
             }
 

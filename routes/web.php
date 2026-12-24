@@ -15,6 +15,7 @@ use App\Modules\Admin\Http\Controllers\SupportBackController;
 use App\Modules\Admin\Http\Controllers\SupportSignInController;
 use App\Modules\Admin\Http\Controllers\ThemePreferenceController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
+use App\Modules\Admin\Http\Middleware\ConsoleFrontPage;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
 use App\Modules\Admin\Http\Middleware\KeepFlashOnNavWarm;
 use App\Modules\Admin\Http\Middleware\OwnSpeculationRules;
@@ -58,6 +59,7 @@ use App\Modules\Admin\Livewire\Menus\Index as MenusIndex;
 use App\Modules\Admin\Livewire\Notifications;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as AuditIndex;
 use App\Modules\Admin\Livewire\Platform\Notifications as PlatformNotifications;
+use App\Modules\Admin\Livewire\Platform\Overview as PlatformOverview;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
@@ -185,21 +187,17 @@ Route::domain((string) config('tenancy.platform_host'))
             return back(fallback: route('platform.login'));
         })->name('platform.locale');
 
-        // The console host's front page: a signed-in member goes on to the console; a visitor (and the
-        // Google/Facebook app reviews, which need a public page saying what the app is) gets the intro.
-        Route::get('/', function () {
-            if (Auth::check()) {
-                return redirect()->route('platform.tenants.index');
-            }
-
-            return view('admin::platform-intro');
-        })->name('platform.dashboard');
-
         // A website's admin address typed on the console host. This host carries no website, so the
         // tenant admin routes would answer "not found": «/admin» means the console's first page (a
-        // guest signs in on the way and lands there after).
-        Route::get('/'.config('admin.prefix', 'admin'), fn () => redirect()->route('platform.tenants.index'))
-            ->name('platform.admin-address');
+        // guest signs in on the way and lands there after; the front page itself would show them the intro).
+        Route::get('/'.config('admin.prefix', 'admin'), function () {
+            if (Auth::check()) {
+                return redirect()->route('platform.dashboard');
+            }
+            redirect()->setIntendedUrl(route('platform.dashboard'));
+
+            return redirect()->route('platform.login');
+        })->name('platform.admin-address');
     });
 
 // …and any deeper «/admin/…» address there is an unknown console address (the same answer as the
@@ -219,6 +217,11 @@ Route::domain((string) config('tenancy.platform_host'))
 Route::domain((string) config('tenancy.platform_host'))
     ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class])
     ->group(function (): void {
+        // The console host's front page: «Tổng quan» for the platform's staff; a visitor (and the
+        // Google/Facebook app reviews, which need a public page saying what the app is) gets the intro
+        // from ConsoleFrontPage, which answers before `auth` does.
+        Route::get('/', PlatformOverview::class)->middleware(ConsoleFrontPage::class)->name('platform.dashboard');
+
         // Operator tenant management (read-only). `tenants` is GLOBAL (D6) — queried with no
         // tenant context; addressed by ulid (D2, never the raw id).
         Route::get('/tenants', Index::class)->name('platform.tenants.index');

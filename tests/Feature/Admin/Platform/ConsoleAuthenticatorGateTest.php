@@ -56,7 +56,7 @@ function cagWorkPages(): array
     $site = trim(Site::query()->orderBy('id')->firstOrFail()->ulid);
 
     return [
-        '/tenants', "/tenants/{$tenant}", '/sites', "/sites/{$site}", "/sites/{$site}/domains",
+        '/', '/tenants', "/tenants/{$tenant}", '/sites', "/sites/{$site}", "/sites/{$site}/domains",
         "/sites/{$site}/workflows", '/audit', '/support', '/support/back', '/notifications', '/search', '/plans',
         '/plans/new', '/settings/email', '/settings/social', '/settings/security',
     ];
@@ -108,8 +108,8 @@ it('sends an operator without the app from every console page to the account pag
     foreach (cagWorkPages() as $path) {
         $this->actingAs($operator)->get(cagUrl($path))->assertRedirect($account);
     }
-    // the console's front page and «/admin» go on to the first console page, and from there here
-    $this->actingAs($operator)->get(cagUrl('/'))->assertRedirect(cagUrl('/tenants'));
+    // «/admin» goes on to the console's first page, and from there here
+    $this->actingAs($operator)->get(cagUrl('/admin'))->assertRedirect(route('platform.dashboard'));
     // not a way round: HEAD as GET, a JSON caller refused; OPTIONS answers no page
     $this->actingAs($operator)->call('HEAD', cagUrl('/tenants'))->assertRedirect($account);
     $this->actingAs($operator)->getJson(cagUrl('/tenants'))->assertForbidden();

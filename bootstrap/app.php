@@ -4,6 +4,7 @@ use App\Http\Middleware\AddSecurityHeaders;
 use App\Http\Middleware\ValidatePostSize;
 use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Errors\ErrorReference;
+use App\Modules\Admin\Http\Middleware\ConsoleFrontPage;
 use App\Modules\Admin\Http\Middleware\HoldSessionToHost;
 use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Monitoring\ErrorReporter;
@@ -61,6 +62,10 @@ return Application::configure(basePath: dirname(__DIR__))
         // starts, before any middleware that asks who is signed in (`auth`, the limiters, `auth.session`).
         $middleware->web(append: [HoldSessionToHost::class]);
         $middleware->prependToPriorityList(before: AuthenticatesRequests::class, prepend: HoldSessionToHost::class);
+
+        // The console host's front page answers a visitor with the public intro, before `auth` would ask them
+        // to sign in; once the session is known to belong to this host (above).
+        $middleware->prependToPriorityList(before: AuthenticatesRequests::class, prepend: ConsoleFrontPage::class);
 
         // The customer sign-up host only: closed while sign-up is off, sign-up routes only, __Host-
         // session and XSRF cookies. First in the group, so it decides before any session starts.

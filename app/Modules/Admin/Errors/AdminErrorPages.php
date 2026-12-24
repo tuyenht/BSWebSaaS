@@ -508,10 +508,10 @@ final class AdminErrorPages
         return self::page('notfound', __('errors.notfound.title'), __('errors.notfound.line'), $extra);
     }
 
-    /** The plane's first page: Tổng quan on a site, the customer list on the console. */
+    /** The plane's first page: «Tổng quan», a site's or the console's. */
     public static function home(): string
     {
-        return AdminPlane::isPlatform() ? route('platform.tenants.index') : route('admin.dashboard');
+        return AdminPlane::isPlatform() ? route('platform.dashboard') : route('admin.dashboard');
     }
 
     /**
