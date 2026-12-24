@@ -16,6 +16,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\ServerRequest;
 use Illuminate\Contracts\Container\Container;
+use Illuminate\Support\Str;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\Exception\OAuthServerException;
@@ -29,8 +30,8 @@ use Psr\Http\Message\ResponseInterface;
  * consent ends whatever the application still held (S256AuthCodeGrant).
  *
  * Rows are locked in one order everywhere in this module: the person, then the application, then its code
- * and tokens. An exchange needs no lock on the person: a password change stops the application, so it waits
- * for a running exchange and ends what that gave, or the exchange waits and finds the application stopped.
+ * and tokens. So a password change waits for a running exchange and ends what that gave, or the exchange
+ * waits for the change and finds the application stopped.
  */
 final readonly class ExchangeToken
 {
@@ -61,8 +62,11 @@ final readonly class ExchangeToken
 
         $request = (new ServerRequest('POST', ResourceAddress::server().'/mcp/oauth/token'))->withParsedBody($given);
         try {
-            return $this->tenancy->enter($siteId, fn (): ResponseInterface => $this->container->make(AuthorizationServer::class)
-                ->respondToAccessTokenRequest($request, new Response));
+            return $this->tenancy->enter($siteId, function () use ($given, $request): ResponseInterface {
+                $this->holdPerson($given['client_id']);
+
+                return $this->container->make(AuthorizationServer::class)->respondToAccessTokenRequest($request, new Response);
+            });
         } catch (TokenReused $reused) {
             if (! $reused->justRenewed) {
                 $this->tenancy->enter($siteId, fn () => $this->endTokens($siteId, $reused->clientId));
@@ -90,6 +94,18 @@ final readonly class ExchangeToken
             if (trim($given[$name] ?? '') === '') {
                 throw new OAuthRefusal('invalid_request', 'The request needs '.implode(', ', $required).' and resource.');
             }
+        }
+    }
+
+    /**
+     * Holds the row of the person who allowed this application, as writing a token in their name would do after
+     * the application is locked, which is too late: a password change takes the person first. No connection
+     * here, nobody to hold; the exchange is refused further on.
+     */
+    private function holdPerson(string $clientId): void
+    {
+        if (Str::isUuid($clientId)) {
+            User::query()->whereIn('id', McpGrant::query()->select('user_id')->where('oauth_client_id', $clientId))->lock('for key share')->first(['id']);
         }
     }
 

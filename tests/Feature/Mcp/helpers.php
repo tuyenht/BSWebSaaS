@@ -245,7 +245,7 @@ function mcpAdminOnlyFrom(?array $addresses, int $site = 1): void
 function mcpNewPassword(User $user): void
 {
     DB::transaction(function () use ($user): void {
-        $fresh = User::query()->findOrFail($user->id);
+        $fresh = User::query()->lockForUpdate()->findOrFail($user->id);
         $fresh->forceFill(['password' => Hash::make('a-new-password-456')])->save();
         event(new PasswordChanged($fresh));
     });

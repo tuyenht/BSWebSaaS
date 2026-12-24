@@ -6,12 +6,12 @@ namespace App\Modules\Mcp\Actions;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Mcp\Enums\StopScreen;
 use App\Modules\Mcp\Exceptions\ApplicationTaken;
 use App\Modules\Mcp\Models\McpGrant;
 use App\Modules\Mcp\Support\ConsentRequest;
 use App\Modules\Mcp\Support\ConsentRules;
-use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Contracts\Container\Container;
@@ -38,7 +38,10 @@ final readonly class AllowConnection
     {
         try {
             return $this->tenancy->enter($siteId, function () use ($asked, $siteId, $user, $request): string|StopScreen {
-                $refusal = $this->passwordHolds($user) ? $this->rules->refusal($asked, $siteId, $user, $request, lock: true) : StopScreen::Expired;
+                // The person's row first, then the application's: a password change waits for this consent and then
+                // finds its code, or this consent waits for the change and is refused.
+                $user->lockUnderSamePassword();
+                $refusal = $this->rules->refusal($asked, $siteId, $user, $request, lock: true);
                 if ($refusal !== null) {
                     return $refusal;
                 }
@@ -49,19 +52,9 @@ final readonly class AllowConnection
             });
         } catch (ApplicationTaken) {
             return StopScreen::OtherWebsite;
+        } catch (PasswordReplaced) {
+            return StopScreen::Expired;
         }
-    }
-
-    /**
-     * Whether the person's password is still the one this request was signed in with. Their row is held until
-     * the transaction ends, before the application's: a password change waits for this consent and then finds
-     * its code, or this consent waits for the change and is refused.
-     */
-    private function passwordHolds(User $user): bool
-    {
-        $now = User::query()->whereKey($user->id)->sharedLock()->value('password');
-
-        return hash_equals(Cast::string($user->getAuthPassword()), Cast::string($now));
     }
 
     /** @throws ApplicationTaken */

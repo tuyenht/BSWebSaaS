@@ -30,7 +30,10 @@ final readonly class StopConnection
             return false;
         }
 
-        // the application first, as a consent and an exchange lock it
+        // Whoever stops it, whose row the update below refers to, then the application: as everywhere in this module.
+        if ($by !== null) {
+            User::query()->whereKey($by->id)->lock('for key share')->first(['id']);
+        }
         Passport::client()->newQuery()->whereKey($grant->oauth_client_id)->lockForUpdate()->first(['id']);
         $stopped = McpGrant::query()->whereKey($grant->id)->whereNull('revoked_at')->update(['revoked_at' => now(), 'revoked_by_id' => $by?->id]);
         if ($stopped === 0) {

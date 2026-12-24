@@ -13,7 +13,8 @@ require_once __DIR__.'/../Feature/Mcp/helpers.php';
  * Two things that must not both happen, at the same moment: one refresh token or code exchanged twice, and a
  * password change beside a consent or an exchange. The rival, a PHP process of its own, does one of them and
  * holds its transaction open just before the commit until Postgres shows ours waiting on it; ours then reads
- * what it committed. A rival nobody waited on fails, so each test also proves the lock.
+ * what it committed. A rival nobody waited on fails, so each test also proves the lock. The last test holds
+ * the person's row itself and lets a rival run into it.
  */
 
 const MCP_RACE_MARK = 7_204_911;
@@ -22,11 +23,11 @@ const MCP_RIVAL = <<<'PHP'
     require $argv[1].'/vendor/autoload.php';
     $app = require $argv[1].'/bootstrap/app.php';
     $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-    [, , $keys, $act, $with, $platformHost, $mark] = $argv;
+    [, , $keys, $act, $with, $platformHost, $mark, $stopsAtCommit] = $argv;
     $with = json_decode($with, true);
     config(['mcp.connections.enabled' => true, 'tenancy.platform_host' => $platformHost]);
     Laravel\Passport\Passport::loadKeysFrom($keys);
-    $held = false;
+    $held = $stopsAtCommit !== 'yes';
     Illuminate\Support\Facades\Event::listen(Illuminate\Database\Events\TransactionCommitting::class, function () use (&$held, $mark): void {
         if ($held) {
             return;
@@ -53,12 +54,14 @@ const MCP_RIVAL = <<<'PHP'
         'consent' => app(App\Modules\Mcp\Actions\AllowConnection::class)->handle(
             App\Modules\Mcp\Support\ConsentRequest::fromQuery($with['query']), 1, $user(), Illuminate\Http\Request::create('/')),
         'password' => Illuminate\Support\Facades\DB::transaction(function () use ($user): string {
-            $person = $user();
+            $person = $user()->lockUnderSamePassword();
             $person->forceFill(['password' => 'a-new-password-456'])->save();
             event(new App\Modules\Identity\Events\PasswordChanged($person));
 
             return 'changed';
         }),
+        'stop' => app(App\Modules\Tenancy\Context\Tenancy::class)->enter(1, fn () => app(App\Modules\Mcp\Actions\StopConnection::class)
+            ->handle($with['grant'], $user(), App\Modules\Mcp\Enums\StopReason::Command)) ? 'stopped' : 'nothing',
     };
     PHP;
 
@@ -72,6 +75,19 @@ afterEach(function (): void {
     mcpWebsites();
 });
 
+/** @param  array<string, mixed>  $with */
+function mcpRivalStarted(string $act, array $with, bool $stopsAtCommit): Process
+{
+    $rival = new Process(
+        [PHP_BINARY, '-r', MCP_RIVAL, '--', base_path(), (string) Passport::$keyPath, $act, (string) json_encode($with), (string) config('tenancy.platform_host'), (string) MCP_RACE_MARK, $stopsAtCommit ? 'yes' : 'no'],
+        env: ['APP_KEY' => (string) config('app.key')],
+    );
+    $rival->setTimeout(60);
+    $rival->start();
+
+    return $rival;
+}
+
 /**
  * Starts the rival and returns once it stands just before its commit.
  *
@@ -79,12 +95,7 @@ afterEach(function (): void {
  */
 function mcpRival(string $act, array $with): Process
 {
-    $rival = new Process(
-        [PHP_BINARY, '-r', MCP_RIVAL, '--', base_path(), (string) Passport::$keyPath, $act, (string) json_encode($with), (string) config('tenancy.platform_host'), (string) MCP_RACE_MARK],
-        env: ['APP_KEY' => (string) config('app.key')],
-    );
-    $rival->setTimeout(60);
-    $rival->start();
+    $rival = mcpRivalStarted($act, $with, true);
     try {
         DB::statement(sprintf(<<<'SQL'
             DO $$
@@ -194,3 +205,43 @@ it('ends what an exchange gave when a password change meets it on its way', func
         ->and(DB::table('oauth_access_tokens')->where('client_id', $client)->count())->toBe($kind === 'code' ? 1 : 2)
         ->and(mcpLiveTokens($client))->toBe(0);
 })->with(['code', 'refresh token']);
+
+it('waits for the person before it holds the application', function (string $act): void {
+    $user = mcpStaff(1);
+    $client = mcpRegistered();
+    $code = $act === 'consent' ? [] : mcpCodeForm($client, mcpCode($user, $client));
+    $with = match ($act) {
+        'code' => $code,
+        'refresh token' => mcpRefreshForm($client, mcpExchange($code)->assertOk()->json('refresh_token')),
+        'consent' => ['user' => $user->id, 'query' => (string) parse_url(mcpConsentUrl($client), PHP_URL_QUERY)],
+        'stop' => ['user' => $user->id, 'grant' => mcpGrant($client)?->id],
+    };
+
+    // A password change that has the person's row and comes to the application's next: if the rival had that one
+    // already and still needed the person's, neither could go on.
+    [$rival, $free] = DB::transaction(function () use ($user, $client, $act, $with): array {
+        $user->lockUnderSamePassword();
+        $rival = mcpRivalStarted(in_array($act, ['code', 'refresh token'], true) ? 'exchange' : $act, $with, false);
+        DB::statement(<<<'SQL'
+            DO $$
+            BEGIN
+                FOR i IN 1..2000 LOOP
+                    IF EXISTS (SELECT 1 FROM pg_locks l WHERE NOT l.granted AND pg_backend_pid() = ANY (pg_blocking_pids(l.pid))) THEN
+                        RETURN;
+                    END IF;
+                    PERFORM pg_sleep(0.01);
+                END LOOP;
+                RAISE EXCEPTION 'the rival never waited for the person';
+            END $$
+            SQL);
+
+        return [$rival, DB::table('oauth_clients')->where('id', $client)->lock('for update skip locked')->value('id') !== null];
+    });
+
+    expect($free)->toBeTrue()
+        ->and(mcpRivalSaid($rival))->toStartWith(match ($act) {
+            'consent' => MCP_CALLBACK.'?code=',
+            'stop' => 'stopped',
+            default => '200',
+        });
+})->with(['code', 'refresh token', 'consent', 'stop']);
