@@ -1,6 +1,7 @@
 // The confirm dialog's `closed` option (resources/js/sweet-confirm.js) with the real SweetAlert2 in a DOM
 // without a browser: the answer comes once the dialog is gone and the focus is back, and always comes.
 // Also the shared toast (sweet-toast.js). `node --test tests/js/sweet-confirm.test.mjs`.
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
@@ -201,4 +202,12 @@ test('leaving the page: no toast is left in the page kept for Back, also one alr
     assert.match(kept(), /Xuất bản\?/);
     Swal.clickCancel();
     assert.equal(await answered(answer), false);
+});
+
+test('the box takes the colours of the colour scheme, outside any layer so that they win over SweetAlert2\'s own', () => {
+    const css = readFileSync(new URL('../../resources/css/admin-unsaved.css', import.meta.url), 'utf8');
+    const box = css.match(/^\.swal2-popup\.bs-swal \{[\s\S]*?^\}/m)?.[0] ?? '';
+    for (const token of ['background: var(--color-surface)', 'color: var(--color-text)', 'color: var(--color-text-strong)']) {
+        assert.ok(box.includes(token), token);
+    }
 });

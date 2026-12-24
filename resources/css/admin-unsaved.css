@@ -216,10 +216,6 @@
     & .swal2-icon.swal2-success {
         border-color: var(--color-success-text);
         color: var(--color-success-text);
-
-        & .swal2-success-ring {
-            border-color: transparent;
-        }
     }
 }
 
