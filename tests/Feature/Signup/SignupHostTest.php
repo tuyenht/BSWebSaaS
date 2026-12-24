@@ -4,12 +4,13 @@ use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Support\SignupHost;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
 use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\Response;
 
 /*
  * The customer sign-up host (SIGNUP_HOST = signup.test in phpunit.xml): no tenant context, closed
- * while sign-up is switched off, sign-up routes only, and __Host- session and XSRF cookies that no
+ * while sign-up is switched off (but for the page that reports a website), sign-up routes only, and __Host- session and XSRF cookies that no
  * other host of the brand domain can set or overwrite. Every other host keeps its own cookies.
  */
 
@@ -34,6 +35,46 @@ it('answers not found with no cookie at all while sign-up is switched off', func
     $response->assertNotFound();
     expect(signupCookies($response->baseResponse))->toBe([]);
 })->with(['the sign-up page' => ['/dang-ky'], 'the home page' => ['/'], 'a tenant admin page' => ['/admin/login']]);
+
+it('serves only the page that reports a website while sign-up is switched off, and no other sign-up route', function (): void {
+    $served = [];
+    $names = 0;
+    foreach (Route::getRoutes()->getRoutes() as $route) {
+        $name = (string) $route->getName();
+        if (! str_starts_with($name, 'signup.')) {
+            continue;
+        }
+        $names++;
+        $response = $this->call($route->methods()[0], 'https://signup.test/'.$route->uri());
+        if ($name === 'signup.report' || $name === 'signup.report.send') {
+            // not found too, for want of a website, but answered by the page: its cookies are there
+            $served[] = $name;
+            expect(signupCookies($response->baseResponse))->toHaveKey(SignupHost::SESSION_COOKIE);
+
+            continue;
+        }
+        $response->assertNotFound();
+        expect(signupCookies($response->baseResponse))->toBe([]);
+    }
+
+    expect($served)->toEqualCanonicalizing(['signup.report', 'signup.report.send'])->and($names)->toBeGreaterThan(8);
+});
+
+it('answers not found with no cookie on the page that reports a website while its bot check has no keys', function (bool $open): void {
+    config(['signup.enabled' => $open, 'services.turnstile.site_key' => '', 'services.turnstile.secret_key' => '']);
+    app()->detectEnvironment(fn (): string => 'production');
+    try {
+        $page = $this->get('https://signup.test/bao-lam-dung?website=a.test');
+        $post = $this->post('https://signup.test/bao-lam-dung?website=a.test');
+    } finally {
+        app()->detectEnvironment(fn (): string => 'testing');
+    }
+
+    foreach ([$page, $post] as $response) {
+        $response->assertNotFound();
+        expect(signupCookies($response->baseResponse))->toBe([]);
+    }
+})->with(['sign-up open' => [true], 'sign-up closed' => [false]]);
 
 it('serves the sign-up page once sign-up is switched on', function (): void {
     config(['signup.enabled' => true]);

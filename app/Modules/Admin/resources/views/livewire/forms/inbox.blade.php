@@ -597,6 +597,8 @@
                         </div>
                     </dl>
 
+                    @include('admin::livewire.forms.partials.lead-source', ['source' => $source])
+
                     @if ($files !== [])
                         {{-- «Tệp đính kèm»: each file the visitor sent, kept or not. «Tải về» for a member
                              given the files permission; a support session never opens one. A CV says the day it goes

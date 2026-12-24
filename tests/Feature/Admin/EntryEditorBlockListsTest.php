@@ -78,10 +78,10 @@ function eblNames(mixed $block): array
     return array_map(static fn (array $logo): mixed => $logo['name'] ?? null, $block['props']['logos'] ?? []);
 }
 
-/** The calls of $methods in the page's wire:click expressions, as the browser reads them. */
-function eblCalls(string $html, array $methods): array
+/** The calls of $methods in the page's $on expressions, as the browser reads them. */
+function eblCalls(string $html, array $methods, string $on = 'wire:click'): array
 {
-    preg_match_all('/wire:click="([^"]*)"/', $html, $m);
+    preg_match_all('/'.preg_quote($on, '/').'="([^"]*)"/', $html, $m);
     $calls = array_map(static fn (string $value): string => html_entity_decode($value, ENT_QUOTES | ENT_HTML5), $m[1]);
 
     return array_values(array_unique(array_filter($calls, static fn (string $call): bool => in_array(strstr($call, '(', true), $methods, true))));
@@ -188,14 +188,30 @@ it('moves, removes and gives a picture to the items of a list from the calls the
             'storage_key' => 'a/library/logo-aaaaaaaaaaaa.png', 'disk' => 'r2', 'mime' => 'image/png', 'size' => 1024,
         ]);
 
-        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])->call('openBuilder')->assertSet('builderOpen', true);
-        expect(eblCalls($c->html(), ['moveItemUp', 'moveItemDown', 'removeItem', 'addItem', 'openBlockImagePicker']))->toEqualCanonicalizing([
+        // the form under a block's row, as the block library draws it
+        $block = ContentBlock::query()->create(['key' => 'doi-tac', 'name' => 'Đối tác', 'region' => 'inline', 'status' => 'draft']);
+        ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => [eblPartners(['A', 'B', 'C'])]]]);
+        $row = Livewire::actingAs($member)->test(BlockEditor::class, ['ulid' => $block->ulid])->assertOk();
+        expect(eblCalls($row->html(), ['moveItemUp', 'moveItemDown', 'removeItem', 'addItem', 'openBlockImagePicker']))->toEqualCanonicalizing([
             "moveItemUp(0, 'logos', 0)", "moveItemUp(0, 'logos', 1)", "moveItemUp(0, 'logos', 2)",
             "moveItemDown(0, 'logos', 0)", "moveItemDown(0, 'logos', 1)", "moveItemDown(0, 'logos', 2)",
             "removeItem(0, 'logos', 0)", "removeItem(0, 'logos', 1)", "removeItem(0, 'logos', 2)",
             "addItem(0, 'logos')",
             "openBlockImagePicker('0.props.logos.0.image_url')", "openBlockImagePicker('0.props.logos.1.image_url')", "openBlockImagePicker('0.props.logos.2.image_url')",
             "openBlockImagePicker('0.props.bg_image')", // the background picture of «Trình bày»
+        ]);
+
+        // the builder's panel asks for the same changes through its own calls, which keep the focus
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])->call('openBuilder')->assertSet('builderOpen', true);
+        $panel = $c->html();
+        expect(eblCalls($panel, ['itemMove', 'itemDrop', 'itemAdd'], 'x-on:click'))->toEqualCanonicalizing([
+            "itemMove(0, 'logos', 0, -1)", "itemMove(0, 'logos', 1, -1)", "itemMove(0, 'logos', 2, -1)",
+            "itemMove(0, 'logos', 0, 1)", "itemMove(0, 'logos', 1, 1)", "itemMove(0, 'logos', 2, 1)",
+            "itemDrop(0, 'logos', 0)", "itemDrop(0, 'logos', 1)", "itemDrop(0, 'logos', 2)",
+            "itemAdd(0, 'logos')",
+        ])->and(eblCalls($panel, ['openBlockImagePicker']))->toEqualCanonicalizing([
+            "openBlockImagePicker('0.props.logos.0.image_url')", "openBlockImagePicker('0.props.logos.1.image_url')", "openBlockImagePicker('0.props.logos.2.image_url')",
+            "openBlockImagePicker('0.props.bg_image')",
         ]);
 
         $c->call('moveItemUp', 0, 'logos', 1);
@@ -257,7 +273,7 @@ it('prints a value into an expression of a block\'s form only encoded', function
         'clearBlockImage(\'0.props.logos.it\u0027s.image_url\')',
     ]);
 
-    foreach (['prop-input', 'builder/block-form'] as $view) {
+    foreach (['prop-input', 'look-choice', 'builder/block-form'] as $view) {
         $source = (string) file_get_contents(app_path("Modules/Admin/resources/views/livewire/entries/partials/{$view}.blade.php"));
         preg_match_all('/\s(?:wire:click|x-on:[\w.-]+|x-data|x-show|x-bind:[\w-]+)="([^"]*)"/', $source, $m);
         $raw = array_filter($m[1], static fn (string $value): bool => str_contains((string) preg_replace('/\{\{ \\\\Illuminate\\\\Support\\\\Js::from\([^{}]*\) \}\}/', '', $value), '{{'));
