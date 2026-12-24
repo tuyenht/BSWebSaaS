@@ -227,7 +227,7 @@ it('answers the sign-up host with the baseline headers and the strict policy, ea
 })->with([
     'closed' => [false, '/dang-ky', 404],
     'open, the sign-up page' => [true, '/dang-ky', 200],
-    'open, an address that is not for sign-up' => [true, '/admin/login', 404],
+    'open, an address that is not for sign-up' => [true, '/tin-tuc', 404],
 ]);
 
 // ── The storefront's policy and caching ──────────────────────────────────────

@@ -24,7 +24,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  *   found", so nothing on it resolves a website or reads a tenant table (no tenant context here,
  *   as on the console host).
  * - That "not found" is answered here, before the rest of the group; AddSecurityHeaders runs around
- *   this middleware, so it carries HSTS, the storefront CSP and the rest like every other response.
+ *   this middleware, so it carries the same security headers as any other response of its address.
  * - Its session and XSRF cookies carry the __Host- prefix: Secure, path "/", no Domain attribute,
  *   so no other host of the brand domain (a customer's website on a sibling subdomain included)
  *   can set or overwrite them.
