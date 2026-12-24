@@ -8,11 +8,13 @@ use App\Modules\Admin\Support\Entries\SectionListViews;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
+use App\Modules\Catalog\Exceptions\ProductsReadOnlyException;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductGallery;
 use App\Modules\Catalog\Support\ProductSearchWords;
 use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -32,6 +34,7 @@ use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
@@ -538,6 +541,12 @@ final class Applier
         }
 
         if ($planned->recordId === null) {
+            // the plan's number of pages holds for a pack too: over it the whole load is refused and rolled back
+            // (never waiting: the load holds the page tree already)
+            $full = $isPost ? null : app(PageCap::class)->refusal(wait: false);
+            if ($full !== null) {
+                throw new EntryCapReachedException($full);
+            }
             $entry = Entry::query()->create([
                 'type' => $planned->item->kind,
                 'author_id' => $this->owner->id(),   // a pack item has no typist: the website's first owner
@@ -684,6 +693,7 @@ final class Applier
 
     private function product(PlanItem $planned): void
     {
+        ProductsReadOnlyException::guard();
         $desired = $planned->desired;
         $status = Cast::string($desired['status'] ?? null);
 

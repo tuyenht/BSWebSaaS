@@ -40,7 +40,7 @@ it('puts the text-size button and its radiogroup on every auth-layout screen', f
     expect($head)->toContain("localStorage.getItem('bs-ui')")
         ->toContain("html.style.setProperty('--auth-zoom'")
         ->toContain("var ZOOM = { md: '1', lg: '1.15', xl: '1.3', xxl: '1.45' };")
-        ->toContain('auth.css?v=18');
+        ->toContain('auth.css?v=19');
 })->with([
     'sign-in' => '/login',
     'forgot password' => '/forgot-password',
@@ -52,4 +52,16 @@ it('has the text-size labels in every admin language', function (): void {
             expect(__($key, [], $locale))->not->toBe($key);
         }
     }
+});
+
+it('gives the language buttons a full touch target on a laptop with a touch screen', function (): void {
+    $css = (string) file_get_contents(public_path('assets/css/auth.css'));
+
+    // Such a laptop matches both rules (its touchpad is the fine pointer), so the touch rule must come last.
+    $mouse = strpos($css, "@media (min-width: 768px) and (pointer: fine) {\n  .auth-lang-btn {\n    width: 32px;\n    height: 32px;");
+    $touch = strpos($css, "@media (min-width: 768px) and (any-pointer: coarse) {\n  .auth-lang-btn {\n    width: 44px;\n    height: 44px;");
+
+    expect($mouse)->toBeInt()
+        ->and($touch)->toBeInt()->toBeGreaterThan((int) $mouse)
+        ->and(strrpos($css, "\n  .auth-lang-btn {"))->toBe((int) strpos($css, "\n  .auth-lang-btn {", (int) $touch));
 });
