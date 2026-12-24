@@ -31,8 +31,8 @@ use Throwable;
  * for them, and every action asks the right again. Of an order the browser gets its code, never an id.
  *
  * Saving the invoice details is queued (BuyerSave): the page asks how it ended until it is told, or until
- * nothing can be saved any more; an answer asked for too late to be kept is read from the stored details. What
- * was typed stays in the form unless it was saved.
+ * nothing can be saved any more; a save that failed, or whose answer never came or is not kept any more, is
+ * looked up in the stored details. What was typed stays in the form unless it was saved or nothing can be told.
  */
 #[Layout('admin::layouts.app')]
 final class Billing extends Component
@@ -134,9 +134,9 @@ final class Billing extends Component
     }
 
     /**
-     * Asked while a save is under way: how it ended. With no answer past the last moment it could have come, that is
-     * read from the stored details, and nothing is said when they do not tell it. A save told as failed is looked up
-     * there too: it may have broken once the details were stored.
+     * Asked while a save is under way: how it ended. One told as failed, or not answered by the last moment it could
+     * have been, is looked up in the stored details: it may have broken once they were stored, and it failed unless
+     * they are those typed. Once an answer would not be kept any more nothing is said when they do not tell it.
      */
     public function answer(BuyerSave $saves): void
     {
@@ -145,15 +145,14 @@ final class Billing extends Component
             return;
         }
         $outcome = $saves->outcome($user, $this->saving);
-        if ($outcome === null) {
-            $waited = now()->getTimestamp() - $this->savingSince;
-            if ($waited <= BuyerSave::ANSWER_WITHIN) {
-                return;
-            }
+        $waited = now()->getTimestamp() - $this->savingSince;
+        if ($outcome === null && $waited <= BuyerSave::ANSWER_WITHIN) {
+            return;
+        }
+        if ($outcome === null && $waited >= BuyerSave::ANSWER_KEPT) {
             $outcome = $this->traced($user);
-        } elseif ($outcome === BuyerSave::FAILED && $this->traced($user) === BuyerSave::SAVED) {
-            // it broke after the details were stored
-            $outcome = BuyerSave::SAVED;
+        } elseif ($outcome === null || $outcome === BuyerSave::FAILED) {
+            $outcome = $this->traced($user) ?? BuyerSave::FAILED;
         }
         $this->saving = null;
         $this->saved = $outcome;
@@ -223,7 +222,7 @@ final class Billing extends Component
     }
 
     /**
-     * What the stored details tell of a save whose answer is not kept any more: saved when they are those typed,
+     * What the stored details tell of a save that has no answer, or a failed one: saved when they are those typed,
      * not saved when nobody changed them since the press; null when they became something else meanwhile.
      */
     private function traced(User $user): ?string

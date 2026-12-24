@@ -482,6 +482,8 @@ it('says of a save never answered, or answered too long ago, only what the store
         DB::table('billing_accounts')->insert([...$row, ...$stored, 'updated_at' => now()->addSeconds(5)]);
     }
     $this->travel($after)->seconds();
+    // while an answer would still be kept, one that never came is a failure unless the details are those typed
+    $says ??= $after < BuyerSave::ANSWER_KEPT ? BuyerSave::FAILED : null;
 
     app(Tenancy::class)->enter(1, function () use ($page, $stored, $says): void {
         $page->call('answer')->assertSet('saving', null)->assertSet('saved', $says)
