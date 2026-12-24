@@ -474,7 +474,7 @@ it('charges nothing when the AI brings nothing back, lets the words go and count
     });
 });
 
-it('sends nothing when the month\'s words are used up or too few', function (int $words, string $tip): void {
+it('sends nothing when the month\'s words are used up or too few, and offers more only to a member who handles the billing', function (int $words, array $permissions, string $tip): void {
     mtAiOn($words);
     mtAiOpen(function (Testable $c) use ($tip): void {
         mtAiPut();
@@ -483,10 +483,12 @@ it('sends nothing when the month\'s words are used up or too few', function (int
         expect($plan['ok'])->toBeFalse()->and($plan['message'])->toContain($tip)
             ->and(mtAiReturned($c->call('aiPart', 'contact', 'en')))->toMatchArray(['ok' => false, 'stop' => true, 'words' => 0])
             ->and($GLOBALS['mt_ai_asked'])->toBe([])->and(mtAiUsed())->toBe(0)->and(mtAiCopy('contact', 'en'))->toBeNull();
-    });
+    }, mtAiMember($permissions));
 })->with([
-    'none' => [0, 'Hết từ AI tháng này — mua thêm từ AI hoặc nâng gói để tiếp tục.'],
-    'too few' => [2, 'nhưng chỉ còn 2 — mở từng mẫu để dịch dần, hoặc mua thêm từ AI.'],
+    'none' => [0, ['settings.manage', 'billing.manage'], 'Hết từ AI tháng này — mua thêm từ AI hoặc nâng gói để tiếp tục.'],
+    'none, no billing' => [0, ['settings.manage'], 'Đã dùng hết từ AI tháng này — nhờ người quản lý thanh toán của website mua thêm từ AI.'],
+    'too few' => [2, ['settings.manage', 'billing.manage'], 'nhưng chỉ còn 2 — mở từng mẫu để dịch dần, hoặc mua thêm từ AI.'],
+    'too few, no billing' => [2, ['settings.manage'], 'từ AI nhưng tháng này chỉ còn 2 từ — chưa trừ từ nào.'],
 ]);
 
 it('draws the button off, with the reason and no count, while AI is off', function (): void {
@@ -624,6 +626,9 @@ it('draws the tab with at most three queries more for the AI, whatever is missin
         expect($one)->toBeLessThanOrEqual($off + 3)
             ->and($draw())->toBe($one)
             ->and($GLOBALS['mt_ai_asked'])->toBe([]);
+        // no word left: whether the member handles the billing is asked once
+        mtAiOn(0);
+        expect($draw())->toBeLessThanOrEqual($one + 2);
     });
 });
 

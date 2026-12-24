@@ -136,8 +136,8 @@ it('says «sắp đầy» from exactly 80 %, with every meter the member may see
         ->toContain(__('dash.tr_chip_near'))
         ->toContain(__('dash.tr_text_near'))
         ->toContain('aria-valuenow="80"')
-        ->toContain($meter === 'storage' ? '8 / 10 MB' : '8 / 10')
-        ->toContain($meter === 'storage' ? __('dash.tr_left_mb', ['left' => '2']) : __('dash.tr_left', ['left' => '2']))
+        ->toContain($meter === 'storage' ? '8 MB / 10 MB' : '8 / 10')
+        ->toContain($meter === 'storage' ? __('dash.tr_left_size', ['left' => '2 MB']) : __('dash.tr_left', ['left' => '2']))
         ->toContain('aria-labelledby="tq-h-tr"')
         ->and(dtrStates($card))->toBe(array_replace(['entries' => 'ok', 'products' => 'ok', 'storage' => 'ok'], [$meter => 'warn']));
 })->with(['entries', 'products', 'storage']);
@@ -155,7 +155,7 @@ it('says «đã đầy» when one meter is full, with what is held past the cap 
         ->toContain(__('dash.tr_text_full'))
         ->toContain(__('dash.tr_row_full'))
         ->toContain('12 / 10<')
-        ->toContain('12 / 10 MB')
+        ->toContain('12 MB / 10 MB')
         ->not->toContain('aria-valuenow="120"')
         ->and(dtrStates($card))->toBe(['entries' => 'full', 'products' => 'warn', 'storage' => 'full']);
 });

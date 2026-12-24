@@ -10,8 +10,7 @@ const view = readFileSync(new URL('../../app/Modules/Admin/resources/views/parti
 const start = view.indexOf('x-data="{\n         aiBusy');
 const end = view.indexOf('}" @endif>', start);
 assert.ok(start > 0 && end > start, 'the run\'s x-data literal is in the editor view');
-const literal = view.slice(start + 'x-data="'.length, end + 1).replace(/\{\{\s*Js::from\([\s\S]*?\)\s*\}\},\n/, '{{BAR}},\n')
-    .replace(/\{\{\s*\\Illuminate\\Support\\Js::from\(__\('admin\.close'\)\)\s*\}\}/, '"Close"');
+const literal = view.slice(start + 'x-data="'.length, end + 1).replace(/\{\{\s*Js::from\([\s\S]*?\)\s*\}\},\n/, '{{BAR}},\n');
 const make = (many) => {
     const bar = JSON.stringify({ targets: ['en', 'ja'], names: { en: 'Tiếng Anh', ja: 'Tiếng Nhật' }, label: 'Dịch', many, job: { startOne: 'START :lang', startMany: 'START :count', failed: 'FAILED', unitOne: 'u', unitMany: 'u', cancelNone: 'CANCEL NONE', cancelSome: 'CANCEL :done :words', doneMany: 'DONE :count :words :left' } });
     return (wire, said) => new Function('$wire', '$dispatch', `return ${literal.replace('{{BAR}}', bar)}`)(wire, (name, detail) => said.push([name, detail]));

@@ -33,6 +33,6 @@
     {{-- White-label fallback: initials chip + name (mirrors the old shell). --}}
     <span class="grid size-9 shrink-0 place-items-center rounded bg-sidebar-hover text-sm font-bold">{{ $brandInitials }}</span>
     @if ($context !== 'topbar' && $context !== 'ring')
-        <span class="sidebar-label text-base font-semibold tracking-tight text-sidebar-brand">{{ $brandName }}</span>
+        <span class="sidebar-label text-body font-semibold tracking-tight text-sidebar-brand">{{ $brandName }}</span>
     @endif
 @endif

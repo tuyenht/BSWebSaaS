@@ -1,9 +1,11 @@
 <?php
 
+use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Media\Models\Media;
+use App\Modules\Tenancy\Actions\ChangeDefaultSiteLocale;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale as SiteLocaleRow;
@@ -16,7 +18,8 @@ use Tests\Fixtures\StorefrontCards;
 /*
  * The share picture an editor picks for a post (entry_translations.og_image_id) is the og:image of that
  * page; the editor sets it on the default language for every language, so another language without its
- * own takes the default language's (its own still wins). Without one the cover stands in, then the site's
+ * own takes the default language's (its own still wins), else the one another version holds (the language
+ * that was the default most recently, then the earliest version). Without one the cover stands in, then the site's
  * brand share image. A picked file in the Trash (or another website's) is ignored. It rides the read of
  * the translations, so the page costs no extra query.
  */
@@ -262,4 +265,101 @@ it('reads the default language\'s share image for a translation read without the
             ->and(EntryShareImage::key($vietnamese))->toBe($shared->storage_key)
             ->and($count)->toBe(2);
     });
+});
+
+/** A further public language of the post, at /{locale}/tin-tuc/share-{locale} while it is not the default. */
+function shareInLanguage(int $siteId, int $postId, string $locale): void
+{
+    app(Tenancy::class)->enter($siteId, function () use ($postId, $locale): void {
+        SiteLocaleRow::query()->create(['locale' => $locale, 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+        EntryTranslation::query()->create(['entry_id' => $postId, 'locale' => $locale, 'title' => 'Share '.$locale, 'slug' => 'share-'.$locale, 'status' => 'published', 'body' => ['blocks' => []]]);
+        SiteRoute::query()->create(['locale' => $locale, 'path' => '/tin-tuc/share-'.$locale, 'entry_id' => $postId]);
+    });
+}
+
+function shareDefaultTo(int $siteId, string $locale): void
+{
+    app(Tenancy::class)->enter($siteId, fn () => app(ChangeDefaultSiteLocale::class)->handle($locale));
+}
+
+function shareOgOf(string $url): string
+{
+    $html = (string) test()->get($url)->assertOk()->getContent();
+
+    return preg_match('/property="og:image" content="([^"]*)"/', $html, $m) === 1 ? $m[1] : '';
+}
+
+it('keeps the share image in every language after the default language changes, on the page and in the sitemap', function (): void {
+    ['site' => $site, 'post' => $post] = shareSite();
+    shareInEnglish($site, $post);
+    $shared = app(Tenancy::class)->enter($site, fn (): Media => StorefrontCards::media('anh-dung-chung', 1600, 900));
+    pickShareIn($site, $post, 'vi', $shared->id);
+    shareDefaultTo($site, 'en');
+
+    foreach (['http://mau.platform.test/tin-tuc/share-post', 'http://mau.platform.test/vi/tin-tuc/bai-chia-se'] as $url) {
+        expect(shareOgOf($url))->toContain('anh-dung-chung')
+            ->and(sitemapImageFor($url))->toContain('anh-dung-chung');
+    }
+});
+
+it('takes the picture of the language that was the default most recently, else of the earliest version', function (): void {
+    ['site' => $site, 'post' => $post] = shareSite();
+    shareInLanguage($site, $post, 'en');
+    shareInLanguage($site, $post, 'fr');
+    [$first, $later] = app(Tenancy::class)->enter($site, fn (): array => [StorefrontCards::media('anh-ban-dau', 1600, 900), StorefrontCards::media('anh-ban-sau', 1600, 900)]);
+    pickShareIn($site, $post, 'vi', $first->id);
+    pickShareIn($site, $post, 'fr', $later->id);
+
+    // English holds none and is not the default; the default (vi) holds one
+    expect(shareOgOf('http://mau.platform.test/en/tin-tuc/share-en'))->toContain('anh-ban-dau');
+
+    // vi → fr → en: French stepped down last
+    shareDefaultTo($site, 'fr');
+    shareDefaultTo($site, 'en');
+    expect(shareOgOf('http://mau.platform.test/tin-tuc/share-en'))->toContain('anh-ban-sau')
+        ->and(sitemapImageFor('http://mau.platform.test/tin-tuc/share-en'))->toContain('anh-ban-sau');
+    app(Tenancy::class)->enter($site, function () use ($post, $later): void {
+        $english = Entry::query()->findOrFail($post);
+        expect(EntryShareImage::inheritedId($english, 'en'))->toBe($later->id);
+    });
+
+    // with no record of former defaults: the earliest version that holds one
+    app(Tenancy::class)->enter($site, fn () => DB::table('site_settings')->where('group_name', 'locales')->where('key', 'former_defaults')->delete());
+    expect(shareOgOf('http://mau.platform.test/tin-tuc/share-en'))->toContain('anh-ban-dau')
+        ->and(sitemapImageFor('http://mau.platform.test/tin-tuc/share-en'))->toContain('anh-ban-dau');
+});
+
+it('costs no more queries when the picture comes from a former default language', function (): void {
+    ['site' => $site, 'post' => $post] = shareSite();
+    shareInEnglish($site, $post);
+    shareDefaultTo($site, 'en');
+    $count = 0;
+    DB::listen(function () use (&$count): void {
+        $count++;
+    });
+    $queries = function () use (&$count): int {
+        $count = 0;
+        test()->get('http://mau.platform.test/tin-tuc/share-post')->assertOk();
+
+        return $count;
+    };
+    $queries();
+    $without = $queries();
+    $picked = app(Tenancy::class)->enter($site, fn (): Media => StorefrontCards::media('anh-chon-rieng', 1600, 900));
+    pickShareIn($site, $post, 'vi', $picked->id);
+    $queries();
+
+    expect($queries())->toBe($without);
+});
+
+it('takes the earliest version\'s picture when the record of former defaults holds no list', function (): void {
+    ['site' => $site, 'post' => $post] = shareSite();
+    shareInEnglish($site, $post);
+    $shared = app(Tenancy::class)->enter($site, fn (): Media => StorefrontCards::media('anh-dung-chung', 1600, 900));
+    pickShareIn($site, $post, 'vi', $shared->id);
+    shareDefaultTo($site, 'en');
+    app(Tenancy::class)->enter($site, fn () => DB::table('site_settings')->where('group_name', 'locales')->where('key', 'former_defaults')->update(['value' => json_encode(['codes' => 'vi'])]));
+
+    expect(shareOgOf('http://mau.platform.test/tin-tuc/share-post'))->toContain('anh-dung-chung')
+        ->and(sitemapImageFor('http://mau.platform.test/tin-tuc/share-post'))->toContain('anh-dung-chung');
 });

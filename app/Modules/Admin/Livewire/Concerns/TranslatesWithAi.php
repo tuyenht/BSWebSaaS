@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\Ai\AiTranslatable;
 use App\Modules\Admin\Support\Ai\AiTranslationRun;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Ai\AiWordsShort;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
@@ -62,6 +63,9 @@ use Throwable;
  */
 trait TranslatesWithAi
 {
+    /** The sentence for no word left, asked once a request: who is offered to buy costs a permission read. */
+    private ?string $aiOutWords = null;
+
     /**
      * The AI button of the language bar (readAiBar), read with the bar; empty: no button.
      *
@@ -156,7 +160,7 @@ trait TranslatesWithAi
         $why = $this->aiRefusal($code);
         if ($why !== null || ! is_string($code)) {
             $message = Cast::string(__($why ?? 'entries.ai.err_language'));
-            $this->dispatch('bs-toast', text: $message, icon: 'error', stay: true, close: Cast::string(__('admin.close')));
+            $this->dispatch('bs-toast', text: $message, icon: 'error', stay: true, close: __('admin.close'));
 
             return self::aiRefused($message);
         }
@@ -164,7 +168,7 @@ trait TranslatesWithAi
         $confirmed = $replace === true && is_string($version) && $version !== '' ? $version : null;
         $result = app(AiTranslationRun::class)->run($this->aiItem(), app(SiteLocale::class)->default(), $code, $confirmed);
         if (! $result['ok']) {
-            $this->dispatch('bs-toast', text: $result['message'], icon: 'error', stay: true, close: Cast::string(__('admin.close')));
+            $this->dispatch('bs-toast', text: $result['message'], icon: 'error', stay: true, close: __('admin.close'));
 
             return $result;
         }
@@ -287,7 +291,7 @@ trait TranslatesWithAi
         } elseif ($state !== null) {
             ['quota' => $quota, 'quotaTip' => $quotaTip, 'low' => $low] = self::aiQuotaWords($state);
             if ($state['left'] <= 0) {
-                $why = Cast::string(__('entries.ai.err_out'));
+                $why = $this->aiOutWords ??= AiWordsShort::out();
             }
         }
         if ($why === null && $targets === []) {
@@ -356,8 +360,8 @@ trait TranslatesWithAi
 
     /**
      * The month's words as the bar says them: the chip, its tooltip, and whether few are left. The
-     * tooltip's «đã dùng» is what the month's allowance paid, beside the allowance; what is left counts
-     * the paid lots too.
+     * tooltip's «đã dùng» is what the month's allowance paid, beside the allowance; the paid words left
+     * stand on their own while there are some. The chip counts both.
      *
      * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
      * @return array{quota: string, quotaTip: string, low: bool}
@@ -379,7 +383,7 @@ trait TranslatesWithAi
         }
         $this->aiBar = ['left' => $state['left'], ...self::aiQuotaWords($state)] + $this->aiBar;
         if ($state['left'] <= 0) {
-            $this->aiBar['why'] = Cast::string(__('entries.ai.err_out'));
+            $this->aiBar['why'] = $this->aiOutWords ??= AiWordsShort::out();
         }
     }
 

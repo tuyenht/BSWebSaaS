@@ -170,14 +170,26 @@ final readonly class AiWordQuota
 
         return [
             'quota' => Cast::string(__($state['left'] > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => $left])),
-            'quotaTip' => Cast::string(__('entries.ai.quota_tip', [
+            'quotaTip' => Cast::string(__($state['lots_left'] > 0 ? 'entries.ai.quota_tip_lots' : 'entries.ai.quota_tip', [
                 'limit' => number_format($state['limit'], 0, ',', '.'),
                 'used' => number_format($state['used'] - $state['from_lots'], 0, ',', '.'),
                 'left' => $left,
+                'lots' => number_format($state['lots_left'], 0, ',', '.'),
             ])),
-            // few: a fifth or less of what the month had, the paid words counted
-            'low' => $state['limit'] + $state['from_lots'] + $state['lots_left'] >= $state['left'] * 5,
+            'low' => self::low($state),
         ];
+    }
+
+    /**
+     * Whether few words are left, the one rule of the «sắp hết» colour: a fifth or less of what the month
+     * had (the paid words counted), or fewer than one «Gợi ý tiêu đề & mô tả» holds. It stops nothing.
+     *
+     * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
+     */
+    public static function low(array $state): bool
+    {
+        return $state['limit'] + $state['from_lots'] + $state['lots_left'] >= $state['left'] * 5
+            || $state['left'] < AiSeoRun::units();
     }
 
     /**

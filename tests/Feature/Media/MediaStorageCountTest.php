@@ -14,6 +14,7 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\EnsureMediaFromKey;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Support\Bytes;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
@@ -392,3 +393,50 @@ it('says how many files the library’s purge really deleted', function (): void
 
     expect($done)->toBe(['files' => 1, 'bytes' => $b->size]);
 });
+
+it('refuses every road with the size and the room left, and as used up only when nothing is left', function (): void {
+    config(['media.storage_enforce' => true]);
+    mscLimitMb(1, 1); // 1 MB
+    app(Tenancy::class)->enter(1, fn () => app(SiteCounters::class)->add(MediaStorage::BYTES, 1048576 - 2048));
+    $bytes = mscPng(str_repeat('g', 3000));
+    $said = fn (Closure $road): string => (function () use ($road): string {
+        try {
+            $road();
+        } catch (MediaRejectedException $e) {
+            expect($e->reason)->toBe('storage_full');
+
+            return $e->userMessage();
+        } finally {
+            mscLook();
+        }
+
+        return 'accepted';
+    })();
+    $expected = fn (int $size): string => __('media.err_quota_left', ['size' => Bytes::size($size), 'left' => Bytes::size(2048)]);
+
+    expect($said(fn () => app(Tenancy::class)->enter(1, fn () => app(PresignMediaUpload::class)->handle('a.png', 'image/png', 5000, 'a'))))->toBe($expected(5000))
+        ->and($said(fn () => mscRegister(1, '_incoming/x/01g.png', $bytes)))->toBe($expected(strlen($bytes)))
+        ->and($said(fn () => mscUpload(1, 'h.png', $bytes)))->toBe($expected(strlen($bytes)));
+
+    app(Tenancy::class)->enter(1, fn () => app(SiteCounters::class)->add(MediaStorage::BYTES, 2048));
+    expect($said(fn () => app(Tenancy::class)->enter(1, fn () => app(PresignMediaUpload::class)->handle('a.png', 'image/png', 5000, 'a'))))->toBe(__('media.err_storage_full'));
+});
+
+it('names a size and a room that never read the same, and no room when there is hardly any or it was freed meanwhile', function (int $left, int $size, ?array $numbers): void {
+    app()->setLocale('vi');
+    config(['media.storage_enforce' => true]);
+    mscLimitMb(1, 10);
+    app(Tenancy::class)->enter(1, function () use ($left, $size, $numbers): void {
+        app(SiteCounters::class)->add(MediaStorage::BYTES, 10 * 1048576 - $left);
+
+        expect(app(MediaStorage::class)->refusal($size)->userMessage())
+            ->toBe($numbers === null ? __('media.err_storage_full') : __('media.err_quota_left', $numbers));
+    });
+})->with([
+    'close megabytes' => [2_580_000, 2_590_000, ['size' => '2,5 MB', 'left' => '2,4 MB']],
+    'close kilobytes' => [100 * 1024 + 600, 100 * 1024 + 900, ['size' => '101 KB', 'left' => '100 KB']],
+    'far apart' => [2 * 1048576, 5 * 1048576, ['size' => '5,0 MB', 'left' => '2,0 MB']],
+    'under a kilobyte left' => [500, 5000, null],
+    'none left' => [0, 5000, null],
+    'room freed meanwhile' => [6000, 5000, null],
+]);

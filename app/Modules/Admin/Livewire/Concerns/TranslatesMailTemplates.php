@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Ai\AiWordsShort;
 use App\Modules\Admin\Support\Ai\MailTemplateAiRun;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\Mail\MailTemplateCatalog;
@@ -181,6 +182,8 @@ trait TranslatesMailTemplates
         $state = app(AiWordQuota::class)->state();
         $words = $jobs === [] ? 0 : app(MailTemplateAiRun::class)->words($jobs);
         $left = $state['left'];
+        // more words are offered to a member who handles the billing; anyone else hears what every AI button says
+        $ask = $words > $left && ! AiWordsShort::mayBuy();
         $why = match (true) {
             $jobs === [] => $one ? 'admin.mt_ai_none_one' : 'admin.mt_ai_none_tip',
             $words > 0 && $left <= 0 => $one ? 'admin.mt_ai_out_one' : 'admin.mt_ai_out',
@@ -189,7 +192,11 @@ trait TranslatesMailTemplates
         };
         $numbers = ['words' => number_format($words, 0, ',', '.'), 'left' => number_format($why === null ? $left - $words : $left, 0, ',', '.')];
         $labels = AiWordQuota::labels($state);
-        $tip = Cast::string(__($why ?? 'admin.mt_ai_tip', $numbers));
+        $tip = match (true) {
+            ! $ask => Cast::string(__($why ?? 'admin.mt_ai_tip', $numbers)),
+            $left <= 0 => Cast::string(__('entries.ai.err_out_ask')),
+            default => AiWordsShort::tooFew($words, $state),
+        };
 
         return [
             'blocked' => $why !== null,
