@@ -177,6 +177,7 @@ it('refuses content the page body check refuses, a language the website lacks, a
             ->and(blockRefusal(fn () => $save([['type' => 'cta', 'props' => ['button_url' => 'javascript:alert(1)']]])))->toBe('body_invalid')
             ->and(blockRefusal(fn () => $save(array_fill(0, 101, ['type' => 'cta', 'props' => []]))))->toBe('body_invalid')
             ->and(blockRefusal(fn () => $save(['a' => ['type' => 'cta', 'props' => []]])))->toBe('body_invalid')
+            ->and(blockRefusal(fn () => $save([['type' => 'faq', 'props' => ['items' => ['a' => ['q' => 'Một?', 'a' => 'Có']]]]])))->toBe('body_invalid')
             ->and(blockRefusal(fn () => $save([['type' => 'cta', 'props' => []]], 'en')))->toBe('locale_invalid')
             ->and(blockRefusal(fn () => $save([['type' => 'cta', 'props' => []]], 'vi', 'not-the-token')))->toBe('version_stale')
             ->and(ContentBlockTranslation::query()->count())->toBe(0);

@@ -36,6 +36,7 @@ use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\HomePageLockedException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
@@ -59,6 +60,7 @@ use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageRules;
+use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
@@ -728,8 +730,9 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // an official document: the sentence names what is missing
 
             return;
-        } catch (ExpiredContentException $refused) {
-            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
+        } catch (ExpiredContentException|PublishBlockedException $refused) {
+            // past its end time (the end time is moved or cleared first), or its content still holds an error of «Kiểm tra trước khi đăng»
+            $this->refuse($refused->getMessage());
 
             return;
         } catch (AuthorizationException $refused) {
@@ -789,8 +792,9 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // an official document: the sentence names what is missing
 
             return;
-        } catch (ExpiredContentException $refused) {
-            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
+        } catch (ExpiredContentException|PublishBlockedException $refused) {
+            // past its end time (the end time is moved or cleared first), or its content still holds an error of «Kiểm tra trước khi đăng»
+            $this->refuse($refused->getMessage());
 
             return;
         } catch (AuthorizationException $refused) {
@@ -886,8 +890,9 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // the live Home page: the menu hides the item, the action refuses it
 
             return null;
-        } catch (ExpiredContentException $refused) {
-            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
+        } catch (ExpiredContentException|PublishBlockedException $refused) {
+            // past its end time (the end time is moved or cleared first), or its content still holds an error of «Kiểm tra trước khi đăng»
+            $this->refuse($refused->getMessage());
 
             return null;
         } catch (AuthorizationException $refused) {
@@ -921,8 +926,9 @@ final class Index extends Component
             $this->toastStaleRow();
 
             return;
-        } catch (ExpiredContentException $refused) {
-            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
+        } catch (ExpiredContentException|PublishBlockedException $refused) {
+            // past its end time (the end time is moved or cleared first), or its content still holds an error of «Kiểm tra trước khi đăng»
+            $this->refuse($refused->getMessage());
 
             return;
         } catch (AuthorizationException $refused) {
@@ -967,8 +973,9 @@ final class Index extends Component
             return;
         }
         $entry->setRawAttributes($locked->getAttributes(), true);
-        if ($entry->approvedForLater()) {
-            $this->refuse(Cast::string(__('entries.err_approved_later')));
+        $lock = app(SaveEntryDraft::class)->scheduleLock($entry, $this->actingUser());
+        if ($lock !== null) {
+            $this->refuse(Cast::string(__('entries.err_'.$lock)));
 
             return;
         }
@@ -1035,8 +1042,9 @@ final class Index extends Component
             return;
         }
         $entry->setRawAttributes($locked->getAttributes(), true);
-        if ($entry->approvedForLater()) {
-            $this->refuse(Cast::string(__('entries.err_approved_later')));
+        $lock = app(SaveEntryDraft::class)->scheduleLock($entry, $this->actingUser());
+        if ($lock !== null) {
+            $this->refuse(Cast::string(__('entries.err_'.$lock)));
 
             return;
         }
@@ -1076,6 +1084,13 @@ final class Index extends Component
             return;
         }
         if ($slug === $translation->slug || ! $this->passesContentRule('slug', $slug)) {
+            return;
+        }
+        // the page's link is part of the address the scheduled pages under it go live at
+        $below = app(ScheduledSubPages::class)->heldBy($entry, $this->actingUser(), [$locale => $slug]);
+        if ($below !== null) {
+            $this->fieldError(ScheduledSubPages::sentence($below));
+
             return;
         }
 
@@ -2132,7 +2147,7 @@ final class Index extends Component
             return null;
         }
 
-        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_document_incomplete' => 0, 'entries.err_cap_full' => 0, 'entries.bulk_failed' => 0];
+        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_blocked' => 0, 'entries.bulk_document_incomplete' => 0, 'entries.err_cap_full' => 0, 'entries.bulk_failed' => 0];
         $done = [];
         $counts = app(CategoryItemCounts::class);
 
@@ -2184,7 +2199,7 @@ final class Index extends Component
     {
         $tally = $run['tally'];
         $parts = [Cast::string(__($doneKey, ['count' => $tally[$doneKey]] + $replace))];
-        foreach ([$skippedKey, 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_document_incomplete', 'entries.bulk_failed'] as $key) {
+        foreach ([$skippedKey, 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_blocked', 'entries.bulk_document_incomplete', 'entries.bulk_failed'] as $key) {
             if ($tally[$key] > 0) {
                 $parts[] = Cast::string(__($key, ['count' => $tally[$key]]));
             }
@@ -2382,6 +2397,8 @@ final class Index extends Component
             $this->capWords[$full->getMessage()] = true;
 
             return 'entries.err_cap_full';    // the plan takes no more pages and posts, or none in this section: said once, in the plan's words
+        } catch (PublishBlockedException) {
+            return 'entries.bulk_blocked';    // still a template's sample text, a placeholder or a reference that leads nowhere
         } catch (AuthorizationException) {
             return $skippedKey;               // not theirs to change: an expected answer, not a fault
         } catch (RouteConflictException) {

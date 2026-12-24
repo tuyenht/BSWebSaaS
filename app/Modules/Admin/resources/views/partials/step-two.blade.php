@@ -7,7 +7,7 @@
     on the empty element at the end, so nothing here waits for its download).
     Expects: $email, $planeName, $host, $locked, $pkReady, $pkUnsupported, $pkBusy, $maskedEmail, $way,
     $wayName, $ways, $hasOther, $methodsOpen, $pkFallback, and the component's $phase, $method, $pkMsg,
-    $code, $offerKind, $offerCodesLeft, $offerBusy, $offerError (+ $codeSent, $resent, $capText and $noCode for the email).
+    $code, $offerKind, $offerCodesLeft, $offerBusy, $offerError (+ $codeSent, $resent, $capText, $codeHeld and $noCode for the email).
 --}}
 @php
     $recovery = $way === 'recovery';
@@ -16,7 +16,10 @@
     // comes first and the passkey waits at the bottom as a retry
     $codeHere = ! $showPk || $pkFallback;
     $pkRetry = $showPk && $pkFallback && ! $locked;
-    $send = $email && $pkReady && $codeHere && ! $recovery && ! ($codeSent ?? true);
+    // an hourly cap that refused the code leaves nothing to send first: the field shows, with the reason
+    // over it and «Gửi lại mã» under it
+    $send = $email && $pkReady && $codeHere && ! $recovery && ! ($codeSent ?? true) && ! $codeHeld;
+    $capLine = $email && $codeHere ? $capText : null;
     $needSend = $send && ! $locked;
     $showForm = $codeHere && (($send === false && ! $locked) || ($locked && ! $showPk));
     $codeMsg = $errors->first('code');
@@ -147,14 +150,18 @@
                     @endif
                 </div>
             @endif
-            @if ($msg !== null)
+            {{-- one line at a time: a full cap takes the passkey's place, but not that of a locked step --}}
+            @if ($msg !== null && ($capLine === null || $locked))
                 <div class="auth-alert auth-alert--{{ $msg[0] }} auth-alert--icon" id="step2-msg" tabindex="-1" role="alert">
                     <x-bs-admin::icon :name="$msg[1]" />
                     <span>{{ $msg[2] }}</span>
                 </div>
             @endif
-            @if ($email && $capText !== null)
-                <div class="auth-alert auth-alert--error" id="step2-cap" role="alert">{{ $capText }}</div>
+            @if ($capLine !== null)
+                <div class="auth-alert auth-alert--error auth-alert--icon" id="step2-cap" role="alert">
+                    <x-bs-admin::icon name="ri-time" />
+                    <span>{{ $capLine }}</span>
+                </div>
             @elseif ($email && ($resent ?? '') === 'wait')
                 <div class="auth-alert auth-alert--error" role="alert">{{ __('auth.otp_resend_wait') }}</div>
             @endif
@@ -173,7 +180,7 @@
                     // no email to look for when none was sent: the field then reads the cap's line above, or,
                     // once the cap has lifted, that a code has to be asked for
                     $noMail = $email && ! $recovery && $noCode;
-                    $codeHelp = $codeMsg === '' && $noMail && $capText !== null ? 'step2-cap' : 'step2-code-help';
+                    $codeHelp = $codeMsg === '' && $noMail && $capLine !== null ? 'step2-cap' : 'step2-code-help';
                 @endphp
                 <form wire:submit="verify" class="auth-step-block" novalidate>
                     <label class="auth-label" for="code">{{ $recovery ? __('auth.recovery_label') : ($email ? __('auth.step2_label_email') : __('auth.step2_label_app')) }}</label>
@@ -186,7 +193,7 @@
                            @disabled($locked)>
                     @if ($codeMsg !== '')
                         <p class="auth-step-err" id="step2-code-help"><x-bs-admin::icon name="ri-error-warning" /><span>{{ $codeMsg }}</span></p>
-                    @elseif ($noMail && $capText === null)
+                    @elseif ($noMail && $capLine === null)
                         <p class="auth-step-hint" id="step2-code-help">{{ __('auth.step2_hint_email_none') }}</p>
                     @elseif (! $noMail)
                         <p class="auth-step-hint" id="step2-code-help">{{ $recovery ? __('auth.step2_hint_recovery') : ($email ? __('auth.step2_hint_email') : __('auth.step2_hint_app')) }}</p>
@@ -195,7 +202,7 @@
                             @if ($locked) aria-disabled="true" @endif>
                         <span>{{ __('auth.verify') }}</span>
                     </button>
-                    @if ($email && ! $recovery && (($codeSent ?? true) || ! $pkReady))
+                    @if ($email && ! $recovery && (($codeSent ?? true) || ! $pkReady || $codeHeld))
                         <div class="auth-step-center">
                             <button type="button" class="auth-step-link" wire:click="resend" wire:loading.attr="disabled" wire:target="resend">{{ __('auth.otp_resend') }}</button>
                         </div>

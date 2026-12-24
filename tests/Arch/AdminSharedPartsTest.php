@@ -68,6 +68,8 @@ const ADMIN_HAND_BUILT_PARTS = [
     // covers the whole screen below the two-pane width (design 17 .sp-detail), which neither the modal
     // (a dimmed, centred dialog) nor the drawer (a side panel) draws
     'entries/review-inbox.blade.php' => [1, 0, 0],
+    // the line only a screen reader hears after a field moved: the place it stands at now
+    'forms/editor.blade.php' => [0, 1, 0],
     // The floating contact screen is being redesigned; its channel error box moves to the shared alert with that work.
     'floating-contact-settings.blade.php' => [0, 1, 0],
     'login.blade.php' => [0, 1, 0],

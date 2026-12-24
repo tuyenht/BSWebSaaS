@@ -19,6 +19,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiter as CacheRateLimiter;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Notifications\ChannelManager;
 use Illuminate\Redis\RedisManager;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
@@ -32,6 +33,7 @@ use Illuminate\Support\Str;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use PragmaRX\Google2FA\Google2FA;
+use Tests\Fixtures\RecordingQueue;
 
 /*
  * Changing the sign-in email from My account. Besides the password the member passes the second
@@ -188,6 +190,25 @@ it('keeps the first address\'s right alone when the member moves the account bac
         ->and($request->old_email)->toBe($old)
         ->and($request->used_at)->toBeNull()
         ->and(emAudit('identity.email.changed', $user))->toHaveCount(2);
+});
+
+it('changes the email, and puts it on record, when the notice to the old address cannot be queued', function (): void {
+    Exceptions::fake();
+    $user = emMember();
+    $new = emNewAddress();
+
+    app(Tenancy::class)->enter(1, function () use ($user, $new): void {
+        $page = emToLastStep($user, $new);
+        $code = emCode($new);
+        Notification::swap(new ChannelManager(app())); // the real one again: the notice must reach the queue
+        RecordingQueue::install()->fault = new RuntimeException('the queue is down');
+
+        $page->set('emailCode', $code)->call('confirmEmailChange')->assertHasNoErrors()->assertSet('emailStep', 0);
+    });
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'the queue is down');
+    expect($user->fresh()->email)->toBe($new)
+        ->and(emAudit('identity.email.notice_failed', $user))->toHaveCount(1);
 });
 
 it('masks the new address in the notice to the old one and says how to reach support', function (): void {
