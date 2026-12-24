@@ -253,3 +253,37 @@ it('names the kinds in this section only, and falls back to the general word', f
         ->and(SectionWords::text(LegalDocumentSection::KEY, 'entries.col_creator'))->toBe(__('entries.col_creator'))
         ->and(SectionWords::text(null, 'admin.categories'))->toBe(__('admin.categories'));
 });
+
+it('speaks of documents, not posts, in the button, the menus and the messages, and of posts everywhere else', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = ldlEditor();
+        $entry = ldlDoc($user, 'Quyết định giao đất', 'Quyết định', '15/2026/QĐ-UBND', '2026-03-01', 'UBND tỉnh');
+
+        Livewire::actingAs($user)->test(EntriesIndex::class, ['type' => 'post', 'section' => LegalDocumentSection::KEY])
+            ->assertSee('Thêm văn bản')->assertDontSee('Thêm bài viết')
+            ->assertSee('sửa được mọi văn bản')->assertDontSee('sửa được mọi bài')
+            ->set('selected', [$entry->ulid])
+            ->call('bulkDuplicate')
+            ->assertDispatched('bs-toast', text: 'Đã nhân bản 1 văn bản.');
+        Livewire::actingAs($user)->test(EntriesIndex::class, ['type' => 'post'])
+            ->assertSee('Thêm bài viết')->assertDontSee('Thêm văn bản');
+    });
+});
+
+it('has a general text behind each of the section\'s own, with the same blanks to fill', function (string $locale): void {
+    $texts = (array) json_decode((string) file_get_contents(lang_path($locale.'.json')), true);
+    $blanks = static function (string $text): array {
+        preg_match_all('/:[a-z]+/', $text, $found);
+        $names = array_unique($found[0]);
+        sort($names);
+
+        return $names;
+    };
+    $own = array_filter($texts, static fn (string $key): bool => str_starts_with($key, 'sections.legal_documents.'), ARRAY_FILTER_USE_KEY);
+    expect($own)->not->toBe([]);
+    foreach ($own as $key => $text) {
+        $general = $texts[substr($key, strlen('sections.legal_documents.'))] ?? null;
+        expect($general)->toBeString($key)
+            ->and($blanks($text))->toBe($blanks($general), $key);
+    }
+})->with(['vi', 'en', 'ja', 'zh']);

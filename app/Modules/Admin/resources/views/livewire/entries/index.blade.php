@@ -15,7 +15,7 @@
     // The rows' ⋮ and status menus: each kind of item drawn once for the list (partials/row-menu-part), each row
     // carrying which items it has, chosen below from its own rights, and its own words (App\Modules\Admin\Support\ListMenuKit)
     $menuKit = new \App\Modules\Admin\Support\ListMenuKit('entries', ['t', 'u', 'vh', 'cu', 'ch', 'cw', 'tl', 'o', 'ow', 'oc', 'ocw', 'wt', 'wd'],
-        fn (string $kind, array $v): string => view('admin::livewire.entries.partials.row-menu-part', ['kind' => $kind, 'v' => $v, 'type' => $type, 'lockToast' => $lockToast, 'schedDefault' => $schedDefault])->render());
+        fn (string $kind, array $v): string => view('admin::livewire.entries.partials.row-menu-part', ['kind' => $kind, 'v' => $v, 'type' => $type, 'noun' => $noun, 'lockToast' => $lockToast, 'schedDefault' => $schedDefault])->render());
     // a list stops counting past 10,000 rows: such a count reads "hơn 10.000"
     $fmt = fn (int|string $n): string => is_string($n) ? $n : ($n > \App\Modules\Admin\Support\Entries\EntryListQuery::CAP ? __('entries.count_over') : \Illuminate\Support\Number::format($n, locale: app()->getLocale()));
     $num = fn (int $n): string => \Illuminate\Support\Number::format($n, locale: app()->getLocale());
@@ -120,7 +120,7 @@
         $sections[] = ['key' => 'creator', 'rank' => 2, 'label' => __('entries.col_creator'), 'icon' => 'ri-user-3', 'model' => 'creatorF', 'multiple' => true, 'value' => $creatorF, 'options' => $facets['creator']];
     }
     if ($isPost) {
-        $sections[] = ['key' => 'when', 'rank' => 3, 'label' => __('entries.f_when'), 'icon' => 'ri-calendar', 'model' => 'when', 'value' => $when, 'default' => '', 'note' => __('entries.when_note'),
+        $sections[] = ['key' => 'when', 'rank' => 3, 'label' => __('entries.f_when'), 'icon' => 'ri-calendar', 'model' => 'when', 'value' => $when, 'default' => '', 'note' => $words('entries.when_note'),
             'options' => array_map(fn (string $v): array => ['value' => $v, 'label' => $whenLabels[$v]], EntriesIndex::WHEN),
             'range' => ['from' => 'from', 'to' => 'to', 'from_label' => __('entries.when_from'), 'to_label' => __('entries.when_to')]]
             + ($when === EntriesIndex::RANGE ? ['on' => true, 'summary' => $whenText, 'suffix' => ': '.$whenText] : []);
@@ -180,18 +180,18 @@
             ['label' => __('admin.list')],
         ]"
         :desc="__('entries.desc_'.$type, ['label' => mb_strtolower(mb_substr($sectionLabel, 0, 1)).mb_substr($sectionLabel, 1)])"
-        :mdesc="__('entries.mdesc_'.$type)" :guide="$guide">
+        :mdesc="$words('entries.mdesc_'.$type)" :guide="$guide">
         {{-- Only with the right to create; a member limited to some categories gets the page list's button locked,
              with the reason (a page has no category). --}}
         @if ($addLock)
             <x-bs-admin::button color="primary" class="shrink-0" data-guide="add" aria-disabled="true" :title="$addLock"
-                :aria-label="__('entries.add_'.$type).' — '.$addLock" x-on:click="$bsToast({{ $lockToast($addLock) }})"
-                :label="__('entries.add_'.$type)" :short="__('admin.list.add_short')">
+                :aria-label="$words('entries.add_'.$type).' — '.$addLock" x-on:click="$bsToast({{ $lockToast($addLock) }})"
+                :label="$words('entries.add_'.$type)" :short="__('admin.list.add_short')">
                 <x-bs-admin::icon name="ri-lock" class="size-4" />
             </x-bs-admin::button>
         @elseif ($canCreate)
             <x-bs-admin::button color="primary" class="shrink-0" data-guide="add" :href="route('admin.entries.create', $sectionKey ? ['section' => $sectionKey] : [])"
-                :label="__('entries.add_'.$type)" :short="__('admin.list.add_short')">
+                :label="$words('entries.add_'.$type)" :short="__('admin.list.add_short')">
                 <x-bs-admin::icon name="ri-add" class="size-4" />
             </x-bs-admin::button>
         @endif
@@ -222,7 +222,7 @@
                 @if ($createOk)
                     <x-slot:action>
                         <x-bs-admin::button color="primary" :href="route('admin.entries.create', $sectionKey ? ['section' => $sectionKey] : [])">
-                            <x-bs-admin::icon name="ri-add" class="size-4" /> {{ __('entries.add_'.$type) }}
+                            <x-bs-admin::icon name="ri-add" class="size-4" /> {{ $words('entries.add_'.$type) }}
                         </x-bs-admin::button>
                     </x-slot:action>
                 @endif
@@ -609,7 +609,7 @@
                                     <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$title" show="vLangs"
                                         :has="$entry->translations->pluck('locale')->all()"
                                         :href="$quickEdit ? fn (string $lc): string => route('admin.entries.edit', ['ulid' => $entry->ulid, 'locale' => $lc]) : null"
-                                        :why="$trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => __('entries.noun_'.$entry->type)])" />
+                                        :why="$trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => $words('entries.noun_'.$entry->type)])" />
                                     {{-- a page's «Mẫu trang»: the layout its kind gives (a plain page: «Mặc định»), as board 05 names every row's --}}
                                     @if (! $isPost)
                                         <span class="list-m" data-for="tpl" x-show="vTpl">{{ __('entries.meta_tpl', ['name' => \App\Modules\Admin\Support\Entries\PageKindNames::template(\App\Modules\Admin\Support\Entries\PageKindNames::shown($entry))]) }}</span>
@@ -663,8 +663,8 @@
                                                         $run = '$wire.applyTransition('.$Js::from($entry->ulid).', '.$Js::from($move['key']).')';
                                                         $moveCall = match (true) {
                                                             $move['note'] => '$dispatch(\'entries-wf-note\', '.$Js::from(['ulid' => $entry->ulid, 'key' => $move['key'], 'title' => __('entries.wf_note_title', ['label' => $move['label']])]).')',
-                                                            $move['first'] => '$bsConfirm({ icon: \'question\', danger: false, title: '.$Js::from(__('entries.wf_ap_title', ['title' => $title])).', text: '.$Js::from(__('entries.wf_ap_text')).', confirm: '.$Js::from(__('entries.wf_ap_ok')).', cancel: '.$Js::from(__('entries.wf_ap_cancel')).' }).then(ok => ok && '.$run.')',
-                                                            $move['off'] => '$bsConfirm({ icon: \'warning\', title: '.$Js::from(__('entries.wf_off_title', ['title' => $title])).', text: '.$Js::from(__('entries.wf_off_text')).', confirm: '.$Js::from(__('entries.wf_off_ok')).', cancel: '.$Js::from(__('entries.wf_off_cancel')).' }).then(ok => ok && '.$run.')',
+                                                            $move['first'] => '$bsConfirm({ icon: \'question\', danger: false, title: '.$Js::from(__('entries.wf_ap_title', ['title' => $title])).', text: '.$Js::from($words('entries.wf_ap_text')).', confirm: '.$Js::from(__('entries.wf_ap_ok')).', cancel: '.$Js::from(__('entries.wf_ap_cancel')).' }).then(ok => ok && '.$run.')',
+                                                            $move['off'] => '$bsConfirm({ icon: \'warning\', title: '.$Js::from(__('entries.wf_off_title', ['title' => $title])).', text: '.$Js::from($words('entries.wf_off_text')).', confirm: '.$Js::from(__('entries.wf_off_ok')).', cancel: '.$Js::from(__('entries.wf_off_cancel')).' }).then(ok => ok && '.$run.')',
                                                             default => $run,
                                                         };
                                                         $moveFlag = match (true) {
@@ -680,7 +680,7 @@
                                                 @endforeach
                                                 @isset ($rowLater[$entry->ulid])
                                                     {{-- approved for later: «Hủy hẹn giờ», asked first — back to waiting at its stage, never published at that time --}}
-                                                    <button type="button" data-unsched data-row="{{ $entry->ulid }}" x-on:click="open = false; $bsConfirm({ icon: 'warning', title: {{ $Js::from(__('entries.unsched_title')) }}, text: {{ $Js::from(__('entries.unsched_text', ['noun' => __('entries.noun_'.$entry->type), 'time' => $when?->format('H:i'), 'date' => $when?->format('d/m/Y'), 'step' => $rowLater[$entry->ulid]])) }}, confirm: {{ $Js::from(__('entries.unsched')) }}, cancel: {{ $Js::from(__('entries.unsched_keep')) }} }).then(ok => ok && $wire.unschedule({{ $Js::from($entry->ulid) }}))" class="list-mi rounded">
+                                                    <button type="button" data-unsched data-row="{{ $entry->ulid }}" x-on:click="open = false; $bsConfirm({ icon: 'warning', title: {{ $Js::from(__('entries.unsched_title')) }}, text: {{ $Js::from(__('entries.unsched_text', ['noun' => $words('entries.noun_'.$entry->type), 'time' => $when?->format('H:i'), 'date' => $when?->format('d/m/Y'), 'step' => $rowLater[$entry->ulid]])) }}, confirm: {{ $Js::from(__('entries.unsched')) }}, cancel: {{ $Js::from(__('entries.unsched_keep')) }} }).then(ok => ok && $wire.unschedule({{ $Js::from($entry->ulid) }}))" class="list-mi rounded">
                                                         <x-bs-admin::status-pill dot status="scheduled" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ __('entries.unsched') }}</span>
                                                     </button>
                                                 @endisset

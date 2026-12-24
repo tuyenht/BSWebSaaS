@@ -733,7 +733,7 @@ final class Index extends Component
                 }
                 $moved = app(PublishEntry::class)->attempt($entry, $locale, $user)['moved'];
                 // not moved: no longer a draft (someone sent or published it meanwhile)
-                $moved ? $this->toast(__('entries.ed.toast_sent', ['unit' => __('entries.noun_'.$entry->type)])) : $this->toastStaleRow();
+                $moved ? $this->toast(__('entries.ed.toast_sent', ['unit' => $this->words('entries.noun_'.$entry->type)])) : $this->toastStaleRow();
 
                 return;
             }
@@ -745,7 +745,7 @@ final class Index extends Component
                 return; // scheduled has its own datetime path; the retired private and unknown values are ignored
             }
         } catch (WorkflowGovernedException) {
-            $this->toast(__('entries.workflow_governed'));
+            $this->toast($this->words('entries.workflow_governed'));
 
             return;
         } catch (RouteConflictException $e) {
@@ -807,7 +807,7 @@ final class Index extends Component
         }
         $transition = $workflow->transitions()->where('key', $key)->first();
         if (! $transition instanceof WorkflowTransition) {
-            $this->toast(__('admin.wfb.err_stale'));
+            $this->toast($this->words('admin.wfb.err_stale'));
 
             return;
         }
@@ -820,7 +820,7 @@ final class Index extends Component
         try {
             $this->move($entry, $key, $note);
         } catch (InvalidTransitionException) {
-            $this->toast(__('admin.wfb.err_stale'));   // moved on elsewhere meanwhile, or the flow changed
+            $this->toast($this->words('admin.wfb.err_stale'));   // moved on elsewhere meanwhile, or the flow changed
 
             return;
         } catch (IncompleteLegalDocumentException $refused) {
@@ -836,7 +836,7 @@ final class Index extends Component
 
             return;
         } catch (RouteConflictException) {
-            $this->toast(__('admin.inbox.err_slug'));
+            $this->toast($this->words('admin.inbox.err_slug'));
 
             return;
         } catch (EntryNotGovernedException) {
@@ -858,12 +858,12 @@ final class Index extends Component
         $workflow = $this->governed ? $this->sectionWorkflow() : null;
         $transition = $workflow?->transitions->firstWhere('key', $key);
         if (! $workflow instanceof Workflow || ! $transition instanceof WorkflowTransition || $transition->requires_note) {
-            $this->toast(__($workflow === null ? 'admin.wfb.err_not_governed' : 'admin.wfb.err_stale'));
+            $this->toast($this->words($workflow === null ? 'admin.wfb.err_not_governed' : 'admin.wfb.err_stale'));
 
             return;
         }
         $user = $this->actingUser();
-        $replace = ['label' => $transition->label, 'noun' => __('entries.noun_'.$this->entryType)];
+        $replace = ['label' => $transition->label, 'noun' => $this->words('entries.noun_'.$this->entryType)];
 
         $this->reportBulk($this->runBulk(
             'entries.bulk_moved',
@@ -909,7 +909,7 @@ final class Index extends Component
         } catch (SchedulePastException) {
             return Cast::string(__('entries.sched_err_past'));   // the time passed while the row was locked
         } catch (WorkflowGovernedException) {
-            $this->toast(__('entries.workflow_governed'));
+            $this->toast($this->words('entries.workflow_governed'));
 
             return null;
         } catch (EntryDraftRejectedException $refused) {
@@ -974,7 +974,7 @@ final class Index extends Component
             return;
         }
 
-        $this->toast(__('entries.unsched_done', ['noun' => __('entries.noun_'.$entry->type), 'step' => app(ApproveEntryForLater::class)->stepAfterCancel($entry->refresh())]));
+        $this->toast(__('entries.unsched_done', ['noun' => $this->words('entries.noun_'.$entry->type), 'step' => app(ApproveEntryForLater::class)->stepAfterCancel($entry->refresh())]));
     }
 
     /**
@@ -1012,7 +1012,7 @@ final class Index extends Component
         }
         if (app(SaveEntryDraft::class)->holdsBack($entry, $this->actingUser())) {
             // visitors keep the live version: this edit belongs in the pending change, made in the editor
-            $this->refuse(Cast::string(__('entries.err_edit_in_change', ['noun' => __('entries.noun_'.$entry->type)])));
+            $this->refuse(Cast::string(__('entries.err_edit_in_change', ['noun' => $this->words('entries.noun_'.$entry->type)])));
 
             return;
         }
@@ -1035,7 +1035,7 @@ final class Index extends Component
 
         $translation->update(['title' => $value]);
         $this->recordLiveEdit($entry, $translation);
-        $this->toast(__('entries.title_saved', ['noun' => __('entries.noun_'.$entry->type)]));
+        $this->toast(__('entries.title_saved', ['noun' => $this->words('entries.noun_'.$entry->type)]));
     }
 
     /**
@@ -1074,7 +1074,7 @@ final class Index extends Component
         }
         if (app(SaveEntryDraft::class)->holdsBack($entry, $this->actingUser())) {
             // visitors keep the live version: this edit belongs in the pending change, made in the editor
-            $this->refuse(Cast::string(__('entries.err_edit_in_change', ['noun' => __('entries.noun_'.$entry->type)])));
+            $this->refuse(Cast::string(__('entries.err_edit_in_change', ['noun' => $this->words('entries.noun_'.$entry->type)])));
 
             return;
         }
@@ -1164,14 +1164,14 @@ final class Index extends Component
             $copy = app(DuplicateEntry::class)->handle($entry, $this->actingUser());
         } catch (AuthorizationException $e) {
             // DuplicateEntry words its own refusals (no right to create, outside the limits, in the Trash)
-            $this->refuse($e->getMessage() !== '' ? $e->getMessage() : __('entries.err_duplicate_refused'));
+            $this->refuse($e->getMessage() !== '' ? $e->getMessage() : $this->words('entries.err_duplicate_refused'));
 
             return;
         }
         // Materialize the copied block images into the usage index, exactly as the editor does on save.
         app(EntryBlockMediaReconciler::class)->reconcile($copy);
 
-        $this->toast(__('entries.duplicated', ['noun' => __('entries.noun_'.$entry->type)]));
+        $this->toast(__('entries.duplicated', ['noun' => $this->words('entries.noun_'.$entry->type)]));
     }
 
     /**
@@ -1262,7 +1262,7 @@ final class Index extends Component
         $this->selected = array_values(array_diff($this->selected, $ulids));
         $this->sayTrashed($ulids, count($rows) === 1
             ? Cast::string(__('entries.trashed_one', ['name' => $this->titleOf($entry)]))
-            : Cast::string(__('entries.trashed_many', ['count' => count($rows), 'noun' => __('entries.noun_'.$entry->type)])));
+            : Cast::string(__('entries.trashed_many', ['count' => count($rows), 'noun' => $this->words('entries.noun_'.$entry->type)])));
     }
 
     /**
@@ -1301,7 +1301,7 @@ final class Index extends Component
         $back = count($run['done']);
         $back === 0
             ? $this->toastStaleRow()
-            : $this->say(Cast::string(__('entries.undo_trash_done', ['count' => $back, 'noun' => __('entries.noun_'.$this->entryType)])));
+            : $this->say(Cast::string(__('entries.undo_trash_done', ['count' => $back, 'noun' => $this->words('entries.noun_'.$this->entryType)])));
     }
 
     /**
@@ -1758,7 +1758,7 @@ final class Index extends Component
             return;
         }
 
-        $this->toast(__('entries.restored', ['noun' => __('entries.noun_'.$entry->type)]));
+        $this->toast(__('entries.restored', ['noun' => $this->words('entries.noun_'.$entry->type)]));
     }
 
     public function forceDelete(string $ulid): void
@@ -2142,7 +2142,7 @@ final class Index extends Component
         $fromSelection = $ulids === null;
         $ulids ??= $this->selected;
         if ($capped && count($ulids) > self::BULK_LIMIT) {
-            $this->toast(__('entries.bulk_too_many', ['max' => self::BULK_LIMIT]));
+            $this->toast($this->words('entries.bulk_too_many', ['max' => self::BULK_LIMIT]));
 
             return null;
         }
@@ -2176,7 +2176,7 @@ final class Index extends Component
             if (! ConcurrencyError::is($e)) {
                 throw $e;
             }
-            $this->toast(__('entries.bulk_conflict'));
+            $this->toast($this->words('entries.bulk_conflict'));
 
             return null;
         }
@@ -2198,10 +2198,10 @@ final class Index extends Component
     private function bulkMessage(array $run, string $doneKey, string $skippedKey, bool $homeAmong = false, bool $parentAmong = false, array $replace = []): string
     {
         $tally = $run['tally'];
-        $parts = [Cast::string(__($doneKey, ['count' => $tally[$doneKey]] + $replace))];
+        $parts = [$this->words($doneKey, ['count' => $tally[$doneKey]] + $replace)];
         foreach ([$skippedKey, 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_document_incomplete', 'entries.bulk_failed'] as $key) {
             if ($tally[$key] > 0) {
-                $parts[] = Cast::string(__($key, ['count' => $tally[$key]]));
+                $parts[] = $this->words($key, ['count' => $tally[$key]]);
             }
         }
         // rows the plan's cap refused (a copy is a new entry): its own sentence, the same as the editor's
@@ -2264,7 +2264,7 @@ final class Index extends Component
         $before = $this->toastMsg !== '' ? ($this->trashUndo ?? []) : [];
         $all = array_values(array_unique([...$before, ...$ulids]));
         if ($before !== []) {
-            $message = Cast::string(__('entries.trashed_many', ['count' => count($all), 'noun' => __('entries.noun_'.$this->entryType)]));
+            $message = Cast::string(__('entries.trashed_many', ['count' => count($all), 'noun' => $this->words('entries.noun_'.$this->entryType)]));
         }
         $this->say($message, $all);
     }
@@ -2611,7 +2611,7 @@ final class Index extends Component
 
     private function toastStaleRow(): void
     {
-        $this->toast(__('entries.row_stale'));
+        $this->toast($this->words('entries.row_stale'));
     }
 
     private function actingUser(): User
@@ -2620,6 +2620,16 @@ final class Index extends Component
         assert($user instanceof User);
 
         return $user;
+    }
+
+    /**
+     * A text of this list in the words of its section («văn bản» for «bài» in «Văn bản»).
+     *
+     * @param  array<string, string|int>  $replace
+     */
+    private function words(string $key, array $replace = []): string
+    {
+        return SectionWords::text($this->section, $key, $replace);
     }
 
     private function toast(string $message): void
@@ -2831,6 +2841,24 @@ final class Index extends Component
         return array_values(array_intersect($known, array_filter($values, 'is_string')));
     }
 
+    /**
+     * The texts and whole numbers (as text: a year may come as either) among values the browser sent.
+     *
+     * @param  array<mixed>  $values
+     * @return list<string>
+     */
+    private static function texts(array $values): array
+    {
+        $texts = [];
+        foreach ($values as $value) {
+            if (is_int($value) || is_string($value)) {
+                $texts[] = (string) $value;
+            }
+        }
+
+        return $texts;
+    }
+
     /** Public properties come from the browser: keep only values the screen knows. */
     private function clean(): void
     {
@@ -2882,8 +2910,7 @@ final class Index extends Component
 
             return;
         }
-        $years = array_map(static fn (mixed $year): string => is_int($year) ? (string) $year : (is_string($year) ? $year : ''), $this->yearF);
-        $this->yearF = array_values(array_unique(array_filter($years, static fn (string $year): bool => preg_match('/^[1-9]\d{3}$/', $year) === 1)));
+        $this->yearF = array_values(array_unique(array_filter(self::texts($this->yearF), static fn (string $year): bool => preg_match('/^[1-9]\d{3}$/', $year) === 1)));
         $issuers = array_map(static fn (string $issuer): string => LegalDocumentData::normalized(mb_substr($issuer, 0, 500)),
             array_filter($this->issuerF, 'is_string'));
         $this->issuerF = array_slice(array_values(array_unique(array_filter($issuers, static fn (string $issuer): bool => $issuer !== ''))), 0, self::ISSUERS_CHOSEN);
@@ -3265,7 +3292,7 @@ final class Index extends Component
                 // inside their limits, a member who may move only their own records to the Trash sees it locked on a
                 // colleague's, with the reason the server would give (a member with no Trash right never sees it)
                 'trashWhy' => $covered && ! $deleteAny && $deleteOwn && ! $own && ! $entry->trashed()
-                    ? Cast::string(__('entries.refused_others_delete', ['noun' => __('entries.noun_'.$type)])) : null,
+                    ? Cast::string(__('entries.refused_others_delete', ['noun' => $this->words('entries.noun_'.$type)])) : null,
                 // the Home page (HomePages, read from the translations the row carries): its Thùng rác is locked with the reason
                 'home' => $type === 'page' && $entry->translations->contains(static fn (EntryTranslation $t): bool => in_array($t->slug, [PathBuilder::HOME_SLUG, ''], true)),
                 // a page this member may move in the tree (`update` on it; a member limited to some categories
@@ -3356,7 +3383,7 @@ final class Index extends Component
         if ($scoped && $catOptions !== []) {
             array_unshift($catOptions, ['value' => self::CAT_SCOPE, 'label' => Cast::string(__('entries.f_scope')), 'depth' => 0]);
         }
-        $catChips = array_map(fn (array $c): array => ['group' => 'cat', 'value' => $c['ulid'], 'label' => SectionWords::text($this->section, 'entries.chip_cat', ['name' => $c['label']])],
+        $catChips = array_map(fn (array $c): array => ['group' => 'cat', 'value' => $c['ulid'], 'label' => $this->words('entries.chip_cat', ['name' => $c['label']])],
             $tree->topmost($catKeys));
         if ($scopeOn) {
             array_unshift($catChips, ['group' => 'cat', 'value' => self::CAT_SCOPE, 'label' => Cast::string(__('entries.f_scope'))]);
@@ -3380,7 +3407,7 @@ final class Index extends Component
         $rowStep = $workflow !== null && $stepOn ? self::rowSteps($workflow, $rows->items()) : [];
         $rowMoves = $flow !== null ? self::rowMoves($flow, $rows->items(), $user) : [];
         $rowLater = $flow !== null ? self::rowLater($flow, $rows->items(), $rowMoves) : [];
-        $roleNote = $roleShows ? PostRoleNote::with($user, $workflow, $postSection->localizedLabel(), $scoped) : null;
+        $roleNote = $roleShows ? PostRoleNote::with($user, $workflow, $postSection->localizedLabel(), $scoped, $this->section) : null;
 
         $canDelete = $deleteAny || $deleteOwn;
         $bulk = $this->bulkPlan($user, $locale, $type, $flow);
@@ -3397,10 +3424,11 @@ final class Index extends Component
             if ($type === 'page') {
                 $filters[] = ['key' => 'tpl', 'label' => Cast::string(__('entries.filter_template'))];
             } elseif ($catOptions !== [] || $this->catF !== []) {
-                $filters[] = ['key' => 'cat', 'label' => SectionWords::text($this->section, 'entries.col_category')];
+                $filters[] = ['key' => 'cat', 'label' => $this->words('entries.col_category')];
             }
-            foreach ($documents === null ? [] : ['years', 'issuers', 'validity'] as $group) {
-                if ($documents[$group] !== []) {
+            $documentFilters = $documents === null ? [] : ['years' => $documents['years'], 'issuers' => $documents['issuers'], 'validity' => $documents['validity']];
+            foreach ($documentFilters as $group => $offered) {
+                if ($offered !== []) {
                     $filters[] = ['key' => $group, 'label' => Cast::string(__('legal_documents.list.f_'.$group))];
                 }
             }
@@ -3414,7 +3442,7 @@ final class Index extends Component
             if ($type === 'post') {
                 $filters[] = ['key' => 'when', 'label' => Cast::string(__('entries.f_when'))];
             }
-            $cols = $type === 'post' ? [SectionWords::text($this->section, 'entries.col_category')] : [];
+            $cols = $type === 'post' ? [$this->words('entries.col_category')] : [];
             $cols[] = Cast::string(__('entries.col_path'));
             if ($multilingual) {
                 $cols[] = Cast::string(__('entries.col_translations'));
@@ -3425,7 +3453,7 @@ final class Index extends Component
             }
             $title = $section instanceof ContentSection ? $section->localizedLabel() : Cast::string(__('entries.section_fallback'));
             if ($postSection !== null && $roleNote === null) {
-                $tourRoleNote = PostRoleNote::with($user, $workflow, $title, $scoped);
+                $tourRoleNote = PostRoleNote::with($user, $workflow, $title, $scoped, $this->section);
             }
             $guide = EntryListGuide::for($user, [
                 'type' => $type,
@@ -3540,7 +3568,7 @@ final class Index extends Component
         $homes = $type === 'page' ? $this->homeIds($picked) : [];
         $parents = $type === 'page' ? $this->parentIds($picked) : [];
         $gone = count($picked) - $rows->count();   // gone meanwhile (purged by a colleague): never acted on
-        $noun = Cast::string(__('entries.noun_'.$type));
+        $noun = $this->words('entries.noun_'.$type);
 
         $deleter = $user->can('entries.delete.any') || $user->can('entries.delete.own');
         $specs = [];
@@ -3589,7 +3617,7 @@ final class Index extends Component
         $actions = [];
         $skip = null;
         if ($tooMany) {
-            $refusal = Cast::string(__('entries.bulk_too_many', ['max' => self::BULK_LIMIT]));
+            $refusal = $this->words('entries.bulk_too_many', ['max' => self::BULK_LIMIT]);
             foreach ($specs as $spec) {
                 [$key, $labelKey, $icon, $color, $call] = $spec;
                 $arg = $spec[6] ?? null;
@@ -3652,7 +3680,7 @@ final class Index extends Component
                 ] : ($offMove && $live > 0 ? [
                     // a move that takes live posts off the website cannot be undone from the list: ask first, as the row does
                     'title' => Cast::string(__('entries.wf_off_bulk_title', ['count' => $live, 'noun' => $noun])),
-                    'text' => Cast::string(__('entries.wf_off_text')),
+                    'text' => $this->words('entries.wf_off_text'),
                     'ok' => Cast::string(__('entries.wf_off_ok')),
                     'icon' => 'warning',
                     'cancel' => Cast::string(__('entries.wf_off_cancel')),
