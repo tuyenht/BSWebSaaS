@@ -999,6 +999,7 @@ it('gives the customer’s plan one name everywhere, on sale or not: the approve
     $admin = DB::connection('pgsql_admin');
     $now = pusLaterClock();
     pusEvent($now->subDays(2), 100);
+    $admin->table('sites')->where('id', 2)->update(['status' => 'suspended']); // the customer's only running website
     $own = (int) $admin->table('sites')->where('id', 1)->value('plan_id');
     pusSold('Khởi nghiệp mới', 290_000, plan: $own);
     pusSold('Doanh nghiệp', 590_000, order: 1);
