@@ -118,8 +118,9 @@ final readonly class AddEntryLanguageDraft
     }
 
     /**
-     * A draft with no publish date and no address: an entry that was on the website keeps both, a post once
-     * scheduled keeps the date, and a page from a content pack has its address while it is a draft.
+     * A draft with no publish date and no address: an entry that was on the website keeps its address, one put
+     * back to a draft from the list its date too, and a page from a content pack has its address while it is
+     * a draft.
      *
      * @throws EntryLanguageRejectedException
      */

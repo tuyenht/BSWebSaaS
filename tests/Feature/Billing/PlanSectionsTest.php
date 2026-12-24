@@ -56,6 +56,7 @@ use App\Modules\Tenancy\Registry\FeatureRegistry;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Models\WorkflowLog;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -257,6 +258,15 @@ describe('what decides', function (): void {
                 ->and(app(SectionWrites::class)->closedAt($this->news))->toBeFalse()
                 ->and($asked)->toBe(0);
         });
+    });
+
+    it('tells a member who may not edit the post nothing of its section when they add a language', function (): void {
+        $post = pscPost($this->news);
+        $before = pscStored();
+
+        expect(fn () => pscIn(fn () => pscWrites()['one more language']($post, pscMember(['entries.view']))))
+            ->toThrow(AuthorizationException::class, __('entries.err_update_forbidden'))
+            ->and(pscStored())->toBe($before);
     });
 
     it('reads the plan once for a request, in one statement with its other answers, never another website\'s', function (): void {
