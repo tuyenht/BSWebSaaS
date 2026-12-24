@@ -6,6 +6,7 @@ use App\Modules\Admin\Support\Entries\EntryAiTranslation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiHold;
+use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Shared\Contracts\AiUsageBook;
@@ -115,7 +116,7 @@ it('pools the limit across two websites of one customer: the second never passes
     // site 2 is the same customer: only $words - 1 are left of the shared month
     $second = auhRun(2, $words * 2 - 1);
     expect($second['ok'])->toBeFalse()
-        ->and($second['message'])->toBe(__('entries.ai.err_quota', ['words' => number_format($words, 0, ',', '.'), 'left' => number_format($words - 1, 0, ',', '.')]))
+        ->and($second['message'])->toBe(__('entries.ai.err_quota_month', ['words' => number_format($words, 0, ',', '.'), 'left' => number_format($words - 1, 0, ',', '.')]))
         ->and(auhLedger())->toMatchArray(['used' => $words, 'holds' => 0, 'events' => 1]);
     TextTranslationAgent::assertPromptedTimes(1);
 });
@@ -156,7 +157,7 @@ it('never lets a dead worker keep the words: its hold stops counting once it exp
     // cache locks lapse with their own expiry
     app(Tenancy::class)->enter(2, function () use ($ai, $words): void {
         $slot = $ai->acquire(AiTask::Translate, 2);
-        expect($ai->reserve($slot, $words * 2, $words * 2))->toBeTrue();
+        expect($ai->reserve($slot, $words * 2, $words * 2))->toBe(AiReserve::Held);
     });
     Cache::flush();
     expect(auhLedger()['holds'])->toBe(1);
