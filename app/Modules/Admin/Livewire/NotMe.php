@@ -15,7 +15,6 @@ use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Tenancy\Context\SiteTime;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -131,9 +130,7 @@ final class NotMe extends Component
      * This browser holds no sign-in any more and gets a new session and form token; only the language of
      * the page stays. The updates of this page skip the middleware that keeps the device index, so the
      * entry is dropped here, and a support session ends on record. The account is already back: trouble
-     * with either record never holds that up (reported). The one exception is a lock conflict inside the
-     * website's transaction, which may leave that transaction unusable: it is thrown, so the page fails
-     * and the link stays unused, rather than saying «Đã chặn» over work the database rolled back.
+     * with either record never holds that up (reported).
      */
     private function endSignInHere(): void
     {
@@ -143,14 +140,10 @@ final class NotMe extends Component
                 app(SignedInDevices::class)->forget($member->id, SignedInDevices::keyOf(session()->getId()));
                 $support = app(SupportSession::class)->current()['session_ulid'] ?? null;
                 if ($support !== null) {
-                    // in its own savepoint, so a failed statement there does not undo the account's return
+                    // in its own savepoint, so a failed statement or a lock conflict there does not undo the account's return
                     DB::transaction(fn (): bool => app(SupportSignIn::class)->endAsMember($member, $support, 'logged_out'));
                 }
             } catch (Throwable $e) {
-                // with no transaction around it (the console) the account's return is already stored
-                if (ConcurrencyError::is($e) && DB::transactionLevel() > 0) {
-                    throw $e;
-                }
                 report($e);
             }
             // not logout(): that writes the member's remember token and so signs out other browsers too

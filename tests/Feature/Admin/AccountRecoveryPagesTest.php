@@ -329,7 +329,7 @@ it('ends a support session in this browser on record, once', function (): void {
     expect($end->meta)->toBe(['why' => 'logged_out'])->and($end->site_id)->toBe(1);
 });
 
-it('keeps the account taken back when the support session cannot be closed on record', function (string $verb, string $action): void {
+it('keeps the account taken back when the support session cannot be closed on record', function (string $verb, string $action, string $fault): void {
     $sid = rpSupporting($this);
     $member = rpPerson('quan');
     $url = rpUrl('website', '/email/not-me?token='.rpMoved($member));
@@ -339,11 +339,11 @@ it('keeps the account taken back when the support session cannot be closed on re
     $code = AuditLog::query()->where('action', SupportSessions::ENTERED)->sole()->support_session_ulid;
 
     $armed = true;
-    DB::beforeExecuting(function (string $query, array $bindings) use (&$armed, $verb, $action, $code): void {
+    DB::beforeExecuting(function (string $query, array $bindings) use (&$armed, $verb, $action, $code, $fault): void {
         if ($armed && str_starts_with($query, $verb) && in_array($action, $bindings, true) && in_array($code, $bindings, true)) {
             $armed = false;
-            // a statement PostgreSQL itself refuses: it aborts the transaction it runs in, as a timeout would
-            DB::select('select 1 / 0');
+            // PostgreSQL itself raises it, so the transaction it runs in is aborted for real
+            DB::unprepared("do \$\$ begin raise exception 'staged' using errcode = '{$fault}'; end \$\$");
         }
     });
     $pressed = rpPress($this, $sid, $page, $url, 'block');
@@ -355,8 +355,9 @@ it('keeps the account taken back when the support session cannot be closed on re
         ->and(EmailChangeReversal::query()->whereNull('used_at')->count())->toBe(0)
         ->and(rpStored($sid))->toBe('');
 })->with([
-    'reading its entry fails' => ['select', SupportSessions::ENTERED],
-    'writing its end fails' => ['insert', SupportSessions::ENDED],
+    'reading its entry fails' => ['select', SupportSessions::ENTERED, '57014'],
+    'writing its end fails' => ['insert', SupportSessions::ENDED, '57014'],
+    'writing its end meets a lock conflict' => ['insert', SupportSessions::ENDED, '40P01'],
 ]);
 
 it('sets the password of a mailed reset link in a browser signed in under the old password', function (): void {
