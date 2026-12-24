@@ -28,6 +28,13 @@ const html = (name) => `<!doctype html><html><head><title>${name}</title></head>
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// waits for something that comes a moment later, however busy the machine is; the test then says what is missing
+async function until(there) {
+    for (let i = 0; i < 1000 && ! there(); i++) {
+        await sleep(5);
+    }
+}
+
 async function open(path = '/home', { livewireFirst = false } = {}) {
     const problems = [];
     const virtualConsole = new VirtualConsole();
@@ -45,11 +52,15 @@ async function open(path = '/home', { livewireFirst = false } = {}) {
     window.livewireScriptConfig = { csrf: 'x', uri: '/livewire/update', progressBar: 'data-no-progress-bar', nonce: '' };
     const calls = [];
     window.fetch = (uri) => new Promise((resolve, reject) => {
-        calls.push({
-            uri,
-            fail: () => reject(new TypeError('Failed to fetch')),
-            answer: (status = 200) => resolve({ status, url: new URL(uri, 'https://a.test').href, headers: new Headers(), text: async () => html(uri) }),
-        });
+        const call = { uri, waiting: true };
+        const end = (settle) => (value) => {
+            call.waiting = false;
+            settle(value);
+        };
+        const [answered, failed] = [end(resolve), end(reject)];
+        call.fail = () => failed(new TypeError('Failed to fetch'));
+        call.answer = (status = 200) => answered({ status, url: new URL(uri, 'https://a.test').href, headers: new Headers(), text: async () => html(uri) });
+        calls.push(call);
     });
     const ours = () => {
         window.eval(script('admin-nav-warm.js'));
@@ -85,14 +96,14 @@ async function open(path = '/home', { livewireFirst = false } = {}) {
             $(id).click();
             await sleep(5);
         },
-        // wait until this many page requests were made in all: Livewire asks again a moment after a failed one
-        async requests(count) {
-            for (let i = 0; i < 1000 && calls.length < count; i++) {
-                await sleep(5);
-            }
-            assert.equal(calls.length, count, 'page requests made');
+        // the page request numbered i (the last one by default) is made a moment after the press, the step or the
+        // failure that asks for it: until then the last one is an older one, already settled
+        async request(i = -1) {
+            await until(() => calls.at(i)?.waiting);
+            assert.ok(calls.at(i)?.waiting, `page request ${i} was made`);
         },
         async settle(i, how = 'answer', status) {
+            await page.request(i);
             calls.at(i)[how](status);
             await sleep(20);
         },
@@ -104,9 +115,7 @@ async function open(path = '/home', { livewireFirst = false } = {}) {
         },
         // wait for it (a busy machine), then say what is there instead
         async shows(expected, message) {
-            for (let i = 0; i < 1000 && page.now() !== expected; i++) {
-                await sleep(5);
-            }
+            await until(() => page.now() === expected);
             assert.equal(page.now(), expected, message);
             if (expected.startsWith('failed')) {
                 await sleep(60); // what the visitor does next is not of the same moment as our way back
@@ -167,7 +176,6 @@ test('the browser goes offline at every other point of a page request', options,
     page.connect(false);
     await page.press('#a');
     await page.settle(0, 'fail');
-    await page.requests(2);
     await page.settle(1, 'fail');
     await page.shows(FAILED_ON_HOME);
     page.connect(true);
@@ -175,7 +183,7 @@ test('the browser goes offline at every other point of a page request', options,
 
     await page.press('#a');
     await page.settle(-1, 'fail');
-    await page.requests(4);
+    await page.request();
     await page.shows('busy /home /home usable', 'asked again');
     page.connect(false);
     await sleep(10);
@@ -193,7 +201,6 @@ test('a slow page a newer link replaced cannot open under the card of the newer 
     await page.press('#a');
     await page.press('#b');
     await page.settle(1, 'fail');
-    await page.requests(3);
     await page.settle(2, 'fail');
     await page.shows(FAILED_ON_HOME);
     await page.settle(0);
@@ -341,9 +348,7 @@ test('a link pressed before the address is back waits for it', options, async ()
         }
     }).observe(documentElement, { attributes: true });
     await page.settle(-1, 'fail');
-    for (let i = 0; i < 1000 && at === null; i++) {
-        await sleep(5);
-    }
+    await until(() => at !== null);
     assert.equal(at, '/old', 'pressed while the browser is on its way back');
     await page.shows('busy /a /a usable');
     await page.settle(-1);
@@ -634,8 +639,11 @@ test('a step out of the page builder that fails: the address does not name a bui
         window.addEventListener('popstate', () => closes && ! window.location.search.includes('builder') && lock.remove('pb-lock'));
         await page.step(-1);
         await page.settle(-1, 'fail');
+        // both entries have the path /a, so shows() cannot tell them apart: wait to be back on the builder's own, with its address settled
+        const search = closes ? '' : '?builder=1';
+        await until(() => window.history.state.bsBuilder === 1 && window.location.search === search);
         await page.shows('failed /a /a covered');
-        assert.equal(window.location.search, closes ? '' : '?builder=1');
+        assert.deepEqual([window.history.state.bsBuilder, window.location.search], [1, search]);
         await page.press('[data-nvb-stay]');
         await page.step(-1);
         await page.shows(' /a /a usable');
