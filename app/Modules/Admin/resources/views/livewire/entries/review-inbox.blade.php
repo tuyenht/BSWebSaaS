@@ -166,7 +166,7 @@
             <div class="flex flex-col items-center gap-3 px-2 py-4 text-center">
                 <span class="inline-flex size-[52px] items-center justify-center rounded-full bg-success-soft text-success-text"><x-bs-admin::icon name="ri-check-double" class="size-6" /></span>
                 <p class="text-body font-semibold text-text-strong">{{ __('admin.inbox.empty_title') }}</p>
-                <p class="max-w-[520px] text-[13px] leading-relaxed text-text-muted">{{ __('admin.inbox.empty_'.$tab) }}</p>
+                <p class="max-w-[520px] text-small leading-relaxed text-text-muted">{{ __('admin.inbox.empty_'.$tab) }}</p>
                 {{-- This button goes away with the empty list: the keyboard moves to the tab it opens --}}
                 <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="setTab('{{ $tab === 'mine' ? 'queue' : 'mine' }}')" x-on:click="document.querySelector('[data-inbox-tabs] [aria-pressed=false]')?.focus()"><x-bs-admin::icon name="ri-arrow-left-right" />{{ __($tab === 'mine' ? 'admin.inbox.see_queue' : 'admin.inbox.see_mine') }}</x-bs-admin::button>
             </div>
