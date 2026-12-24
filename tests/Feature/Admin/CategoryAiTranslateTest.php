@@ -249,7 +249,7 @@ it('refuses the whole run before any word is spent when its languages need more 
     caiIn(['en', 'ja'], function () use ($one): void {
         $page = caiPage($this->editor);
         expect(caiCall($page, 'aiFill', caiItem($this->category->ulid), 'en', ['ja'])['message'])
-            ->toBe(__('entries.ai.err_quota', ['words' => $one * 2, 'left' => $one * 2 - 1]))->and(caiCharged())->toBe(0);
+            ->toBe(__('entries.ai.err_quota_month', ['words' => $one * 2, 'left' => $one * 2 - 1]))->and(caiCharged())->toBe(0);
         TextTranslationAgent::assertNeverPrompted();
         expect(caiCall($page, 'aiFill', caiItem($this->category->ulid), 'en')['ok'])->toBeTrue()->and(caiCharged())->toBe($one);
     });
