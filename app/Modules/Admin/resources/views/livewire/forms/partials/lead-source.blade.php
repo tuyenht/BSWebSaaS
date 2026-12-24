@@ -1,4 +1,5 @@
-{{-- «Khách đến từ đâu», under the time it was sent: the ad platform's name and the campaign tags of
+{{-- «Khách đến từ đâu», under the time it was sent: the ad platform's name (Facebook also puts its id
+     on the links of ordinary posts, so its line says «quảng cáo hoặc bài đăng») and the campaign tags of
      the page the contact was sent from (LeadSource; only what is stored has a line, shown as stored),
      or the one sentence saying nothing came with it, which is not a fault. --}}
 @php
@@ -15,7 +16,7 @@
                     <div class="{{ $row }}">
                         <dt class="text-text-muted">{{ __('leads.'.LeadSource::LABELS[$field]) }}</dt>
                         @if ($field === 'ad')
-                            <dd class="m-0 text-text-strong [overflow-wrap:anywhere]"><span class="inline-flex flex-wrap items-center gap-1.5"><x-bs-admin::icon name="ri-advertisement" class="size-4 shrink-0 text-primary-text" />{{ __('leads.source_ad_from', ['platform' => $source[$field]]) }}</span></dd>
+                            <dd class="m-0 text-text-strong [overflow-wrap:anywhere]"><span class="inline-flex flex-wrap items-center gap-1.5"><x-bs-admin::icon name="ri-advertisement" class="size-4 shrink-0 text-primary-text" />{{ $source[$field] === 'Facebook' ? __('leads.source_ad_from_facebook') : __('leads.source_ad_from', ['platform' => $source[$field]]) }}</span></dd>
                         @else
                             <dd class="m-0 whitespace-pre-wrap text-text-strong [overflow-wrap:anywhere]">{{ $source[$field] }}</dd>
                         @endif

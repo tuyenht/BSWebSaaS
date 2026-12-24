@@ -34,8 +34,8 @@ use Illuminate\Support\Facades\DB;
  * its first read included: past it no further lead is written and the file ends with its «unfinished»
  * line. Each statement may run for the time left when its read began, one second at least (read()).
  *
- * A cell that starts with = + - @, a tab or a carriage return gets a leading apostrophe, so a
- * spreadsheet shows what the visitor typed instead of running it as a formula.
+ * A cell that starts with = + - @ (half or full width), a tab or a carriage return gets a leading
+ * apostrophe, so a spreadsheet shows what the visitor typed instead of running it as a formula.
  */
 final readonly class LeadCsvExport
 {
@@ -60,12 +60,14 @@ final readonly class LeadCsvExport
 
     /**
      * A cell as a spreadsheet must take it: text, never a formula. A value of digits that starts
-     * with 0 (a phone number) would become a number and lose its zero, so it goes out as a
-     * constant text formula, ="0912345678", which Excel, Sheets and LibreOffice show as the text.
+     * with 0 (a phone number) would become a number and lose its zero, and one of 12 digits or more
+     * (an ad platform's campaign id) would be shown in exponent form and lose its last digits, so
+     * both go out as a constant text formula, ="0912345678", which Excel, Sheets and LibreOffice
+     * show as the text.
      */
     public static function cell(string $value): string
     {
-        if (preg_match('/^0\d+$/D', $value) === 1) {
+        if (preg_match('/^(0\d+|\d{12,})$/D', $value) === 1) {
             return '="'.$value.'"';
         }
 
@@ -73,7 +75,7 @@ final readonly class LeadCsvExport
             return $value; // a plain negative number (a «Số» answer) is a number, not a formula
         }
 
-        return $value !== '' && in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true) ? "'".$value : $value;
+        return in_array(mb_substr($value, 0, 1), ['=', '+', '-', '@', '＝', '＋', '－', '＠', "\t", "\r"], true) ? "'".$value : $value;
     }
 
     /**
@@ -131,6 +133,10 @@ final readonly class LeadCsvExport
                     return false;
                 }
                 $source = $sources[Cast::int($row->id)] ?? [];
+                // Facebook puts its id on the links of ordinary posts too: the cell does not call it an ad
+                if (($source['ad'] ?? '') === 'Facebook') {
+                    $source['ad'] = Cast::string(__('leads.source_facebook'));
+                }
                 $this->put($out, [
                     ...$this->line($row, $byId->get(Cast::int($row->form_id)), $locale, $zone, $dayFormat, $default),
                     ...array_map(fn (string $field): string => $source[$field] ?? '', LeadSource::FIELDS),

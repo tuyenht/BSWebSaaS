@@ -112,10 +112,10 @@ function sourceWords(string $html): array
 }
 
 /** @return list<list<string>> the downloaded file's lines, split into cells */
-function sourceCsv(User $user, string &$raw = ''): array
+function sourceCsv(User $user, string &$raw = '', string $search = ''): array
 {
     $out = fopen('php://memory', 'w+b');
-    app(LeadCsvExport::class)->write(1, ['tab' => 'all', 'search' => '', 'forms' => [], 'when' => '', 'from' => '', 'to' => ''], 'vi', $out);
+    app(LeadCsvExport::class)->write(1, ['tab' => 'all', 'search' => $search, 'forms' => [], 'when' => '', 'from' => '', 'to' => ''], 'vi', $out);
     rewind($out);
     $raw = mb_convert_encoding(substr((string) stream_get_contents($out), 2), 'UTF-8', 'UTF-16LE');
     $handle = fopen('php://memory', 'r+');
@@ -141,22 +141,26 @@ it('says which platform\'s ad and which campaign, right under the time it was se
         'Cách đến', 'cpc',
         'Từ khóa', 'máy phay cnc',
         'Nội dung quảng cáo', 'banner-a',
-        'Lấy từ liên kết khách bấm vào website. Tên nền tảng quảng cáo chỉ ghi khi khách đã đồng ý cookie quảng cáo.',
+        'Lấy từ liên kết khách bấm vào website. Tên nền tảng chỉ ghi khi khách đã đồng ý cookie quảng cáo; với Facebook, liên kết từ bài đăng thường cũng có dấu này.',
     ]);
     expect(strpos($html, 'aria-labelledby="kl-src-h"'))->toBeGreaterThan(strrpos($html, '>'.__('leads.sent_at').'</dt>'));
     sourceAbsent($html, ...SOURCE_SECRETS);
 });
 
-it('names the platform by the kind of click id it holds', function (string $column, string $platform): void {
+it('names the platform by the kind of click id it holds, calling Facebook an ad or a post', function (string $column, string $line): void {
     app()->setLocale('vi');
     $html = sourcePage(sourceManager(), sourceLead('Khách', [$column => sourceAd($column)[$column]]));
 
     expect(sourceWords($html))->toBe([
-        'Khách đến từ đâu', 'Quảng cáo', 'Khách bấm từ quảng cáo '.$platform,
-        'Lấy từ liên kết khách bấm vào website. Tên nền tảng quảng cáo chỉ ghi khi khách đã đồng ý cookie quảng cáo.',
+        'Khách đến từ đâu', 'Quảng cáo', $line,
+        'Lấy từ liên kết khách bấm vào website. Tên nền tảng chỉ ghi khi khách đã đồng ý cookie quảng cáo; với Facebook, liên kết từ bài đăng thường cũng có dấu này.',
     ]);
     sourceAbsent($html, ...SOURCE_SECRETS);
-})->with([['gclid', 'Google'], ['fbclid', 'Facebook'], ['ttclid', 'TikTok']]);
+})->with([
+    ['gclid', 'Khách bấm từ quảng cáo Google'],
+    ['fbclid', 'Khách bấm từ Facebook (quảng cáo hoặc bài đăng)'],
+    ['ttclid', 'Khách bấm từ quảng cáo TikTok'],
+]);
 
 it('leaves the ad line out when only a campaign is known, and leaves empty lines out', function (): void {
     app()->setLocale('vi');
@@ -177,7 +181,7 @@ it('says nothing came with the message when there is no row, or a row with neith
 
     expect(sourceWords($html))->toBe([
         'Khách đến từ đâu',
-        'Lần gửi này không kèm thông tin chiến dịch hay quảng cáo. Khách có thể đã vào thẳng website, bấm từ kết quả tìm kiếm hay một liên kết thường, hoặc đã sang trang khác trước khi gửi — đây không phải lỗi.',
+        'Không có thông tin chiến dịch hay quảng cáo cho lần gửi này. Khách có thể đã vào thẳng website, bấm từ kết quả tìm kiếm hay một liên kết thường, hoặc đã sang trang khác trước khi gửi. Liên hệ cũ và liên hệ từng nằm trong Thư rác cũng không có thông tin này — đây không phải lỗi.',
     ]);
     sourceAbsent($html, '/bang-gia-bi-mat', SOURCE_EVENT_ID);
 })->with([
@@ -250,40 +254,91 @@ it('adds the six source columns at the end of the file, empty when nothing is st
     sourceAbsent($raw, ...SOURCE_SECRETS);
 });
 
+it('calls Facebook an ad or a post in the file, in the language of the file', function (): void {
+    sourceLead('Khách Facebook', sourceAd('fbclid'));
+    $manager = sourceManager();
+
+    foreach (['vi' => 'Facebook (quảng cáo hoặc bài đăng)', 'en' => 'Facebook (ad or post)'] as $locale => $cell) {
+        app()->setLocale($locale);
+        expect(sourceCsv($manager)[1][9])->toBe($cell);
+    }
+});
+
+it('gives the columns to the leads a search gathers, too', function (): void {
+    app()->setLocale('vi');
+    sourceLead('Đinh Bảo Ngọc', sourceAd());
+    sourceLead('Lý Thanh', sourceAd('ttclid'));
+    $manager = sourceManager();
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $raw = '';
+    $rows = sourceCsv($manager, $raw, 'dinh');
+    $log = DB::getQueryLog();
+    DB::disableQueryLog();
+
+    // the search gathered its leads first, so they were read by id
+    expect(array_filter($log, fn (array $q): bool => str_contains($q['query'], 'any (array(select t.lead_id')))->toHaveCount(1)
+        ->and(array_column(array_slice($rows, 1), 1))->toBe(['Đinh Bảo Ngọc'])
+        ->and(array_slice($rows[1], 9))->toBe(['Google', 'khuyen-mai-may-cnc-thang-12', 'google', 'cpc', 'máy phay cnc', 'banner-a']);
+});
+
+it('asks the database for the platform\'s name, never for a click id, the event id or every column', function (): void {
+    $lead = sourceLead('Khách quảng cáo', sourceAd());
+    $manager = sourceManager();
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    sourcePage($manager, $lead);
+    sourceCsv($manager);
+    $log = DB::getQueryLog();
+    DB::disableQueryLog();
+
+    $reads = array_values(array_filter(array_column($log, 'query'), fn (string $sql): bool => str_contains($sql, 'lead_attributions')));
+    expect($reads)->toHaveCount(2); // the open contact, then the file
+    foreach ($reads as $sql) {
+        // a click id is only tested for being there: the database answers which platform it is of
+        $rest = (string) preg_replace('/\b(gclid|fbclid|ttclid) is not null\b/', '', $sql);
+        expect($sql)->toStartWith('select "form_submission_id", "last_touch", case when gclid is not null then ');
+        sourceAbsent($rest, 'gclid', 'fbclid', 'ttclid', 'event_id', '*');
+    }
+});
+
 it('keeps a campaign tag from running as a spreadsheet formula', function (): void {
     sourceLead('Khách lạ', ['last_touch' => [
         'utm_campaign' => '=HYPERLINK("http://evil.test","x")', 'utm_source' => '+cmd', 'utm_medium' => '@SUM(1+1)', 'utm_term' => '-2+3', 'utm_content' => '0123',
     ]]);
+    sourceLead('Khách mã số', ['last_touch' => ['utm_campaign' => '120210123456789012', 'utm_source' => '＝1+1']]);
 
-    $line = sourceCsv(sourceManager())[1];
+    $byName = array_column(array_slice(sourceCsv(sourceManager()), 1), null, 1);
 
-    expect(array_slice($line, 9))->toBe(['', '\'=HYPERLINK("http://evil.test","x")', "'+cmd", "'@SUM(1+1)", "'-2+3", '="0123"']);
+    expect(array_slice($byName['Khách lạ'], 9))->toBe(['', '\'=HYPERLINK("http://evil.test","x")', "'+cmd", "'@SUM(1+1)", "'-2+3", '="0123"'])
+        ->and(array_slice($byName['Khách mã số'], 9, 3))->toBe(['', '="120210123456789012"', "'＝1+1"]);
 });
 
 it('reads the sources of a whole chunk of the file in one statement, whatever its size', function (): void {
     $manager = sourceManager();
-    $count = function () use ($manager): int {
+    $read = function () use ($manager): array {
         DB::flushQueryLog();
         DB::enableQueryLog();
         sourceCsv($manager);
-        $log = DB::getQueryLog();
+        $log = array_column(DB::getQueryLog(), 'query');
         DB::disableQueryLog();
 
-        return count($log);
+        return [count($log), count(array_filter($log, fn (string $sql): bool => str_contains($sql, 'lead_attributions')))];
     };
     sourceLead('Khách 0', sourceAd());
-    $count(); // the first read loads what later ones reuse
-    $one = $count();
+    $read(); // the first read loads what later ones reuse
+    [$one] = $read();
     foreach (range(1, 6) as $i) {
         sourceLead('Khách '.$i, $i % 2 === 0 ? sourceAd() : null);
     }
 
-    expect($count())->toBe($one);
+    expect($read())->toBe([$one, 1]);
 });
 
 it('has the section, the columns and the dialog\'s sentence in all four languages', function (string $locale): void {
     $strings = json_decode((string) file_get_contents(lang_path($locale.'.json')), true, flags: JSON_THROW_ON_ERROR);
-    $keys = ['source_title', 'source_ad', 'source_ad_from', 'source_campaign', 'source_source', 'source_medium',
+    $keys = ['source_title', 'source_ad', 'source_ad_from', 'source_ad_from_facebook', 'source_facebook', 'source_campaign', 'source_source', 'source_medium',
         'source_term', 'source_content', 'source_hint_ad', 'source_hint_no_ad', 'source_none', 'export_source_columns'];
 
     foreach ($keys as $key) {
@@ -296,5 +351,5 @@ it('says in the download dialog which columns the file also has', function (): v
     app()->setLocale('vi');
     sourceLead('Khách');
 
-    expect(sourcePage(sourceManager()))->toContain('Tệp có thêm các cột về nơi khách đến: Quảng cáo, Chiến dịch, Nguồn, Cách đến, Từ khóa, Nội dung quảng cáo. Ô trống khi lần gửi không kèm thông tin này.');
+    expect(sourcePage(sourceManager()))->toContain('Tệp có thêm các cột về nơi khách đến: Quảng cáo, Chiến dịch, Nguồn, Cách đến, Từ khóa, Nội dung quảng cáo. Ô trống khi lần gửi không kèm thông tin này; cột Quảng cáo ghi tên nền tảng, riêng Facebook ghi «Facebook (quảng cáo hoặc bài đăng)».');
 });
