@@ -29,10 +29,11 @@ use Throwable;
  * press's transaction fails (the database, not a taken email), the claim is released, so pressing again
  * finishes it; nothing was written.
  *
- * One transaction makes the account (the password hashed there, the one place it is hashed), the
+ * One transaction makes the account (the password hashed there, the one place it is hashed, or the link to
+ * the Google account the sign-up was made with), the
  * customer it owns on the free trial plan, and that customer's history row (Provisioning's
- * CreateSignupCustomer). An email that got an account after its code was proved is refused before the
- * insert, and again by the unique key under it (another sign-up committing at the same moment). Either
+ * CreateSignupCustomer). An email, or a Google account, that got an account after it was proved is refused before the
+ * insert, and again by the unique key under each (another sign-up committing at the same moment). Either
  * way the proved sign-up is forgotten: it can make nothing.
  *
  * The result (for any later press) and the queued progress are written inside that transaction, last, and
@@ -131,6 +132,8 @@ final readonly class CompleteSignup
                     termsVersion: $signup->termsVersion,
                     marketingOptIn: $signup->marketingOptIn,
                     at: CarbonImmutable::now(),
+                    social: $signup->google === null ? null
+                        : ['provider' => 'google', 'sub' => $signup->google->sub, 'email' => $signup->google->email],
                 );
                 if ($made === null) {
                     return null;
@@ -145,7 +148,7 @@ final readonly class CompleteSignup
             });
         } catch (UniqueConstraintViolationException $e) {
             $this->rolledBack($key, $written);
-            if (! str_contains($e->getMessage(), 'users_email_unique')) {
+            if (preg_match('/users_email_unique|social_identities_provider_sub_unique/', $e->getMessage()) !== 1) {
                 $store->forget($this->claimKey($key));
 
                 throw $e;

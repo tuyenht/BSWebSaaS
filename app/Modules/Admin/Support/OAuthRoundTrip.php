@@ -1,0 +1,116 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Support;
+
+use App\Modules\Shared\Support\Cast;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
+
+/**
+ * What every provider flow shares, whoever starts it: the way out (a single-use state kept on the server,
+ * PKCE, and a nonce only the browser that begins holds) and the provider's answer waiting for the host
+ * the flow began on (encrypted, under the hash of a single-use token, for RETURN_TTL seconds).
+ */
+final readonly class OAuthRoundTrip
+{
+    /** How long a person may take on the provider's screens, in seconds. */
+    public const int STATE_TTL = 600;
+
+    /** How long the way back from the callback to the host the flow began on may take, in seconds. */
+    public const int RETURN_TTL = 120;
+
+    public function __construct(private OAuthFlow $flow) {}
+
+    /**
+     * Sends the browser to the provider. $origin is where the flow ends: the callback takes it from the
+     * state kept here, never from the request.
+     *
+     * The flow is bound to the browser that begins it: a random nonce goes into an HttpOnly cookie on this
+     * host (OAuthNonces) and only its hash is kept on the server, so a token completes only in the browser
+     * that holds its nonce.
+     */
+    public function begin(Request $request, string $origin, string $provider, string $purpose, string $clientId, int|string|null $userId): RedirectResponse
+    {
+        $state = OAuthState::mint($origin);
+        $verifier = Str::random(64);
+        $nonce = Str::random(40);
+
+        Cache::put('oauth-state:'.$state, [
+            'origin' => $origin,
+            'provider' => $provider,
+            'purpose' => $purpose,
+            'verifier' => $verifier,
+            'user_id' => $userId,
+            'nonce' => hash('sha256', $nonce),
+        ], self::STATE_TTL);
+
+        $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
+
+        return redirect()->away(
+            $this->flow->authorizeUrl($provider, $purpose, $clientId, OAuthFlow::callbackUrl(), $state, $challenge),
+        )->withCookie(OAuthNonces::add($request, $nonce, self::nonceMinutes()));
+    }
+
+    /**
+     * The nonce cookie must outlive a token minted at the very end of the state's life and living
+     * RETURN_TTL beyond it, or a slow consent screen leaves a valid token with no cookie to match.
+     * One minute of headroom.
+     */
+    public static function nonceMinutes(): int
+    {
+        return intdiv(self::STATE_TTL + self::RETURN_TTL, 60) + 1;
+    }
+
+    /**
+     * Keeps the provider's answer for the host the flow began on; returns the token that fetches it.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public static function hold(array $data): string
+    {
+        $token = Str::random(48);
+        Cache::put(self::key($token), SecretCipher::encrypt(json_encode($data, JSON_THROW_ON_ERROR)), self::RETURN_TTL);
+
+        return $token;
+    }
+
+    /**
+     * What hold() left under this token, once: of two requests with the same token only the first gets it
+     * (add() is an atomic set-if-absent). Nothing is written for a token that holds nothing.
+     *
+     * @return array<array-key, mixed>|null
+     */
+    public static function take(mixed $token): ?array
+    {
+        if (! is_string($token) || preg_match('/\A[A-Za-z0-9]{48}\z/', $token) !== 1) {
+            return null;
+        }
+        $key = self::key($token);
+        if (! Cache::has($key) || ! Cache::add($key.':used', 1, self::RETURN_TTL * 2)) {
+            return null;
+        }
+        $held = Cache::pull($key);
+        $data = is_string($held) ? json_decode(SecretCipher::decrypt($held), true) : null;
+
+        return is_array($data) ? $data : null;
+    }
+
+    /** The scheme and host of a web address, or null when it has none. */
+    public static function originOf(string $url): ?string
+    {
+        $parts = parse_url($url);
+
+        return is_array($parts) && isset($parts['scheme'], $parts['host'])
+            ? $parts['scheme'].'://'.$parts['host'].(isset($parts['port']) ? ':'.Cast::string($parts['port']) : '')
+            : null;
+    }
+
+    private static function key(string $token): string
+    {
+        return 'oauth-return:'.hash('sha256', $token);
+    }
+}

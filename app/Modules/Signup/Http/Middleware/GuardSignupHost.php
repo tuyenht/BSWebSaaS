@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Signup\Http\Middleware;
 
 use App\Http\Middleware\AddSecurityHeaders;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Support\SignupHost;
+use App\Modules\Theme\Chrome\StorefrontCsp;
 use Closure;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Session\Session;
@@ -34,6 +36,9 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  * when it is built, so the name is switched for this request and put back afterwards, whatever
  * happens; the session config (Secure, path, Domain) is read per request and restored the same way.
  *
+ * A page that offers Google names where its form may lead (FORM_TARGETS): its content policy is the strict
+ * one with those origins added to form-action.
+ *
  * Laravel names the XSRF cookie itself, so the one it sets is renamed on the way out. Its value is
  * only ever read back from the X-XSRF-TOKEN header, which does not depend on the cookie's name.
  *
@@ -45,6 +50,12 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  */
 final readonly class GuardSignupHost
 {
+    /**
+     * On the request: the origins the page's own form may lead to besides this host (list<string>), for a
+     * page with «Tiếp tục với Google». Browsers hold the redirects after a form post to form-action too.
+     */
+    public const string FORM_TARGETS = 'signup.form_targets';
+
     public function __construct(private SessionManager $sessions, private AddSecurityHeaders $headers) {}
 
     /** @param  Closure(Request): Response  $next */
@@ -77,6 +88,10 @@ final readonly class GuardSignupHost
             $this->dropSessionCookies($response);
         }
         $this->renameXsrfCookie($response);
+        $targets = Cast::strings($request->attributes->get(self::FORM_TARGETS));
+        if ($targets !== []) {
+            $response->headers->set('Content-Security-Policy', StorefrontCsp::header(['form-action' => $targets]));
+        }
 
         return $response;
     }

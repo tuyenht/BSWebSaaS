@@ -198,6 +198,13 @@
     border-color: var(--bad);
 }
 
+.su-in--lock {
+    background: #eef1f6;
+    border-color: var(--border);
+    padding: 8px 14px;
+    overflow-wrap: anywhere;
+}
+
 .su-in input {
     flex: 1;
     min-width: 0;
@@ -393,6 +400,23 @@ a.su-btn {
 .su-btn[aria-busy="true"] {
     opacity: .8;
     cursor: progress;
+}
+
+.su-or {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 14px 0;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.su-or::before,
+.su-or::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--border);
 }
 
 /* two buttons in a row; the main one takes the rest, or a row of its own when it does not fit */

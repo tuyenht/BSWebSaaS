@@ -89,6 +89,7 @@ use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Http\Controllers\MediaUploadController;
+use App\Modules\Signup\Http\Controllers\GoogleSignupController;
 use App\Modules\Signup\Http\Controllers\SignupController;
 use App\Modules\Signup\Http\Controllers\SignupHandoffController;
 use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
@@ -305,6 +306,10 @@ if (($signupHost = SignupHost::host()) !== null) {
             Route::get('/dang-ky', [SignupController::class, 'show'])->name('signup.start');
             Route::middleware(ThrottleSignupPosts::class)->group(function (): void {
                 Route::post('/dang-ky', [SignupController::class, 'start'])->name('signup.store');
+                // «Tiếp tục với Google», and «Tạo tài khoản» and «Dùng email khác» on the card it leads to
+                Route::post('/dang-ky/google', [GoogleSignupController::class, 'start'])->name('signup.google');
+                Route::post('/dang-ky/google/hoan-tat', [GoogleSignupController::class, 'complete'])->name('signup.google.complete');
+                Route::post('/dang-ky/google/email-khac', [GoogleSignupController::class, 'other'])->name('signup.google.other');
                 Route::post('/dang-ky/xac-minh', [SignupController::class, 'verify'])->name('signup.verify');
                 Route::post('/dang-ky/gui-lai-ma', [SignupController::class, 'resend'])->name('signup.resend');
                 Route::post('/dang-ky/doi-email', [SignupController::class, 'changeEmail'])->name('signup.change-email');
@@ -313,6 +318,8 @@ if (($signupHost = SignupHost::host()) !== null) {
                 Route::post('/dang-ky/thu-lai', [SignupWebsiteController::class, 'retry'])->name('signup.retry');
                 Route::post('/dang-ky/vao-quan-tri', [SignupWebsiteController::class, 'handoff'])->name('signup.handoff');
             });
+            // back from Google (oauth.callback sends the browser here, with a single-use token or nothing)
+            Route::get('/dang-ky/google/tro-ve', [GoogleSignupController::class, 'back'])->name('signup.google.return');
             // step 4, the website being made (its page, or JSON for signup.js), for the account made in this browser only
             Route::get('/dang-ky/tien-do', [SignupWebsiteController::class, 'progress'])->name('signup.progress');
             // «Địa chỉ xem thử» checked while typing, at step 3 or 4 only (counted per network)

@@ -9,6 +9,8 @@ return [
      * Two purposes share each provider:
      *   - 'login' : social sign-in (resolve a verified email → existing member).
      *   - 'email' : obtain a refresh token to SEND mail over XOAUTH2 (Gmail/MS/Yahoo).
+     * 'connect' links an account to the signed-in member and 'signup' begins a new customer on the
+     * sign-up host; both use the scopes of 'login'.
      *
      * Per-provider quirks are config flags so the flow stays generic:
      *   token_auth   : 'body' (id/secret in form) | 'basic' (HTTP Basic — Yahoo).
@@ -30,7 +32,7 @@ return [
             'token_auth' => 'body',
             'token_method' => 'post',
             'smtp' => ['host' => 'smtp.gmail.com', 'port' => 587, 'encryption' => 'tls'],
-            'supports' => ['login', 'email', 'connect'],
+            'supports' => ['login', 'email', 'connect', 'signup'],
             'email_field' => 'email',
             'subject_field' => 'sub',
         ],
