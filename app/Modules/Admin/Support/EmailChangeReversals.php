@@ -262,6 +262,7 @@ final readonly class EmailChangeReversals
                     'passkeys_removed' => $passkeys,
                     'social_links_removed' => $links,
                     'authenticator_removed' => $hadApp && ! $keepsApp,
+                    // null: not all could be ended (endSessions())
                     'devices_signed_out' => $ended,
                     // null: could not be read; 0 websites: none on those the account still has a role on
                     'staff_invitations_accepted' => $staffJoined,
@@ -428,12 +429,13 @@ final readonly class EmailChangeReversals
 
     /**
      * End every session the device index knows, the asking browser's own included. How many of the
-     * member's devices that was; null when the index could not be read (reported).
+     * member's devices that was; null when the index could not be read, or when one of them failed and the
+     * rest ended (reported).
      */
     private function endSessions(User $user): ?int
     {
         try {
-            // each session has its own savepoint there
+            // a failed statement or a lock conflict there undoes its own savepoint alone
             return $this->devices->signOutOthers($user, '')['members'];
         } catch (Throwable $e) {
             report($e);

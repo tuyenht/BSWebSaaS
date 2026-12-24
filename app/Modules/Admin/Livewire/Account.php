@@ -535,7 +535,9 @@ final class Account extends Component
         try {
             $ended = app(SignedInDevices::class)->signOutOthers($user, session()->getId());
         } catch (Throwable $e) {
-            $this->failed($e);
+            // a lock conflict too: the support sessions that did end keep their end row
+            report($e);
+            $this->notify(__('admin.account.ses_failed'), 'error');
 
             return;
         }
@@ -1559,8 +1561,8 @@ final class Account extends Component
         }
 
         // Unlike a password change nothing else signs those devices out, so a failure is said out loud.
-        // Each device has its own savepoint there: a failed statement or a lock conflict undoes that one
-        // alone, and the request's transaction still commits the change.
+        // A failed statement or a lock conflict there undoes that device's own savepoint alone, and the
+        // request's transaction still commits the change.
         try {
             $others = app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members'];
         } catch (Throwable $e) {
@@ -1917,7 +1919,7 @@ final class Account extends Component
     private function signOutOthersQuietly(User $user): int
     {
         try {
-            // each device has its own savepoint there, so a failed statement or a lock conflict does not undo the password change
+            // a failed statement or a lock conflict there undoes its own savepoint alone, never the password change
             return app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members'];
         } catch (Throwable $e) {
             report($e);

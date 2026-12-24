@@ -622,11 +622,14 @@ it('changes the password even when signing the other devices out meets a lock co
     Exceptions::assertReported(DeadlockException::class);
 });
 
-it('ends the other devices when one support session meets a lock conflict, and only then says that it failed', function (): void {
+it('ends the other devices when one support session meets a lock conflict, and only then says that it failed', function (bool $newPassword): void {
     $user = dvMember();
     $before = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $over = dvSupportCode($user, 1)], ago: 1);
     $stuck = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $code = dvSupportCode($user, 1)], ago: 2);
     $phone = dvOtherDevice($user, DV_IPHONE, ago: 3);
+    if ($newPassword) {
+        $user->forceFill(['password' => Hash::make('mua-ca-phe-luc-7-gio')])->save();
+    }
     $met = lockConflictOnce('insert into "audit_logs"', [SupportSessions::ENDED, $code]);
 
     app(Tenancy::class)->enter(1, function () use ($user): void {
@@ -638,6 +641,25 @@ it('ends the other devices when one support session meets a lock conflict, and o
         ->and(dvAlive($before))->toBeFalse()->and(dvEndRows($over))->toHaveCount(1)
         ->and(dvAlive($stuck))->toBeTrue()->and(dvEndRows($code))->toBe([])
         ->and(dvAlive($phone))->toBeFalse();
+})->with(['signed in under the password of now' => [false], 'signed in under an older password' => [true]]);
+
+it('keeps the end row of a support session whose session the store could not drop', function (): void {
+    $user = dvMember();
+    $support = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $code = dvSupportCode($user, 1)]);
+    $handler = Mockery::mock(app('session.store')->getHandler())->makePartial();
+    $handler->shouldReceive('destroy')->andThrow(new RuntimeException('Valkey went away'));
+    $real = app('session.store')->getHandler();
+    app('session.store')->setHandler($handler);
+    try {
+        app(Tenancy::class)->enter(1, function () use ($user): void {
+            expect(fn () => dvDevices()->signOutOthers($user, ''))->toThrow(RuntimeException::class);
+        });
+    } finally {
+        app('session.store')->setHandler($real);
+    }
+
+    // it is signed out by its mark at its next request, and no later try would find it to write the row
+    expect(dvEndRows($code))->toHaveCount(1)->and(dvAlive($support))->toBeTrue();
 });
 
 it('says only that the password changed when no other device was signed in', function (): void {
