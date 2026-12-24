@@ -647,7 +647,8 @@ it('says that it failed, and keeps the end rows of the sessions that did end, wh
     Exceptions::fake();
     $user = dvMember();
     dvThisSession();
-    $first = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $kept = dvSupportCode($user, 1)]);
+    $first = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $kept = dvSupportCode($user, 1)], ago: 1);
+    // the newest is ended first: the other one comes after the conflict
     $second = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $stuck = dvSupportCode($user, 1)]);
     $met = lockConflictOnce('insert into "audit_logs"', [SupportSessions::ENDED, $stuck]);
 

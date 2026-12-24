@@ -23,6 +23,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\DeadlockException;
+use Illuminate\Database\QueryException;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Hashing\HashManager;
 use Illuminate\Mail\Events\MessageSending;
@@ -574,6 +575,25 @@ it('takes the account back when ending its sessions meets a lock conflict', func
         ->and(AuditLog::query()->where('action', SupportSessions::ENDED)->exists())->toBeFalse();
     Exceptions::assertReported(DeadlockException::class);
 })->with(['on the console' => [null], 'on a website' => [1]]);
+
+it('takes nothing back when the connection is lost while a support session is ended', function (): void {
+    $user = erMember();
+    $token = erChange($user, erAddress());
+    $code = (string) Str::ulid();
+    AuditLog::query()->create([
+        'action' => SupportSessions::ENTERED, 'actor_id' => $user->id, 'actor_label' => $user->email,
+        'impersonator_id' => User::factory()->create()->id, 'impersonator_label' => 'Nhân viên Hà', 'site_id' => 1,
+        'support_session_ulid' => $code, 'meta' => ['reason' => 'Nhờ xem giúp', 'minutes' => 30], 'created_at' => now()->subMinute(),
+    ]);
+    erDevice($user, ['site_id' => 1, 'session_ulid' => $code]);
+    $before = $user->fresh()->only(['email', 'password']);
+    $met = connectionLostOnce('insert into "audit_logs"', [SupportSessions::ENDED, $code]);
+
+    expect(fn () => erReversals()->use($token))->toThrow(QueryException::class)
+        ->and($met())->toBeTrue()
+        ->and($user->fresh()->only(['email', 'password']))->toBe($before)
+        ->and(AuditLog::query()->where('action', 'identity.email.reversed')->exists())->toBeFalse();
+});
 
 it('drops the sign-in code, the reset links and the email change still waiting', function (): void {
     $user = erMember();

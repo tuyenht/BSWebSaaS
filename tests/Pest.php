@@ -891,13 +891,30 @@ function stageSecondStep(User $user, ?string $host = null): void
  */
 function lockConflictOnce(string $sql, array $bindings = []): Closure
 {
+    return onceBefore($sql, $bindings, fn () => DB::unprepared("do \$\$ begin raise exception 'deadlock detected' using errcode = '40P01'; end \$\$"));
+}
+
+/**
+ * The connection is gone, for real, when the app connection is about to send its next statement that starts
+ * with $sql and carries $bindings, once. The closure returned says whether that moment came.
+ *
+ * @param  list<mixed>  $bindings
+ */
+function connectionLostOnce(string $sql, array $bindings = []): Closure
+{
+    return onceBefore($sql, $bindings, fn () => DB::select('select pg_terminate_backend(pg_backend_pid())'));
+}
+
+/** @param  list<mixed>  $bindings */
+function onceBefore(string $sql, array $bindings, Closure $do): Closure
+{
     $done = false;
-    DB::connection('pgsql')->beforeExecuting(function (string $query, array $with) use ($sql, $bindings, &$done): void {
+    DB::connection('pgsql')->beforeExecuting(function (string $query, array $with) use ($sql, $bindings, $do, &$done): void {
         if ($done || ! str_starts_with($query, $sql) || array_diff($bindings, array_filter($with, is_scalar(...))) !== []) {
             return;
         }
         $done = true;
-        DB::unprepared("do \$\$ begin raise exception 'deadlock detected' using errcode = '40P01'; end \$\$");
+        $do();
     });
 
     return static function () use (&$done): bool {

@@ -21,6 +21,7 @@ use App\Modules\Tenancy\Context\TenantContextMismatch;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonInterface;
 use Illuminate\Database\DeadlockException;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
@@ -907,6 +908,24 @@ it('takes the account back though the accepted invitations cannot be counted, an
 })->with(['on the console' => [null], 'on a website' => [1]])->with([
     'of websites' => ['select count(*) as "aggregate" from "invitations"', 'website_invitations_accepted'],
     'of the staff' => ['select count(*) as "aggregate" from "platform_invitations"', 'staff_invitations_accepted'],
+]);
+
+it('takes nothing back when the connection is lost while the accepted invitations are counted', function (string $count): void {
+    $user = siPerson('quan', 1);
+    $token = siMoved($user);
+    $before = $user->fresh()->only(['email', 'password']);
+    $met = connectionLostOnce($count);
+
+    // going on would save the rest statement by statement, and say the account is back
+    expect(fn () => app(EmailChangeReversals::class)->use($token))->toThrow(QueryException::class)
+        ->and($met())->toBeTrue()
+        ->and($user->fresh()->only(['email', 'password']))->toBe($before)
+        ->and(AuditLog::query()->where('action', 'identity.email.reversed')->exists())->toBeFalse()
+        // the link still works
+        ->and(app(EmailChangeReversals::class)->use($token)?->outcome)->toBe(EmailReversalOutcome::Restored);
+})->with([
+    'of websites' => ['select count(*) as "aggregate" from "invitations"'],
+    'of the staff' => ['select count(*) as "aggregate" from "platform_invitations"'],
 ]);
 
 // ── what it costs ───────────────────────────────────────────────────────────────────────

@@ -430,14 +430,16 @@ final readonly class EmailChangeReversals
     /**
      * End every session the device index knows, the asking browser's own included. How many of the
      * member's devices that was; null when the index could not be read, or when one of them failed and the
-     * rest ended (reported).
+     * rest ended (reported). Thrown on when the caller's own transaction went with it (unlessTransactionGone()).
      */
     private function endSessions(User $user): ?int
     {
+        $level = DB::transactionLevel();
         try {
             // a failed statement or a lock conflict there undoes its own savepoint alone
             return $this->devices->signOutOthers($user, '')['members'];
         } catch (Throwable $e) {
+            self::unlessTransactionGone($level, $e);
             report($e);
 
             return null;
@@ -446,8 +448,10 @@ final readonly class EmailChangeReversals
 
     /**
      * $work in its own savepoint, so a failed statement or a lock conflict there does not undo the rest;
-     * null when it fails (reported). Whatever fails: a number for the record is never worth leaving the
-     * account with whoever changed its email, and the way out of the savepoint puts the website back.
+     * null when it fails (reported): a number for the record is never worth leaving the account with whoever
+     * changed its email. Whatever fails there, a query for another website too: the savepoint gives the
+     * database its setting back, and SentInvitations leaves the website it entered. Only a failure that took
+     * the caller's own transaction with it is thrown on.
      *
      * @template T
      *
@@ -456,12 +460,25 @@ final readonly class EmailChangeReversals
      */
     private function quietly(Closure $work): mixed
     {
+        $level = DB::transactionLevel();
         try {
             return DB::transaction($work);
         } catch (Throwable $e) {
+            self::unlessTransactionGone($level, $e);
             report($e);
 
             return null;
+        }
+    }
+
+    /**
+     * Throws $e on when the transaction that was open at $level went with it: the connection was lost, so
+     * all that was changed is undone, and each statement after it would be saved on its own.
+     */
+    private static function unlessTransactionGone(int $level, Throwable $e): void
+    {
+        if (DB::transactionLevel() < $level) {
+            throw $e;
         }
     }
 
