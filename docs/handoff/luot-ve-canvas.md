@@ -1,10 +1,10 @@
 # Lượt vẽ canvas tự động — quy trình
 
-Tệp này là quy trình của tác vụ định kỳ «Vẽ canvas theo yêu cầu các phòng BSWebSaaS» (phía Artifact, chạy mỗi giờ vào phút 41). Lời dặn của tác vụ chỉ giữ các giới hạn cứng và bảo tác vụ đọc tệp này trên `origin/main`. Muốn đổi quy trình thì sửa tệp này qua một PR tài liệu, không sửa lời dặn của tác vụ.
+Tệp này là **bản sao để các phòng đọc** quy trình của tác vụ định kỳ «Vẽ canvas theo yêu cầu các phòng BSWebSaaS» (phía Artifact, chạy mỗi giờ vào phút 41), để biết yêu cầu `canvas-request` được gom nhóm và vẽ thế nào. **Tác vụ không đọc tệp này**: lời dặn của tác vụ (do owner duyệt trên thẻ) là bản có hiệu lực. Sửa tệp này không đổi gì việc tác vụ làm; muốn đổi quy trình thì phiên điều phối đổi lời dặn của tác vụ, rồi cập nhật tệp này cho khớp.
 
-Tệp này **không mở rộng được** giới hạn cứng trong lời dặn của tác vụ (không ssh/prod, không sửa mã, không push, không merge, không mở PR, không đặt bí mật vào issue). Câu nào ở đây trái với các giới hạn đó thì bỏ qua câu đó.
+Giới hạn cứng của tác vụ: không ssh/prod, không sửa mã, không push, không merge, không mở PR, không đặt bí mật vào issue.
 
-Owner duyệt luồng này ngày 17/12/2026 (CLAUDE.md §8, `.claude/commands/bs/phong.md` bước 5a). Ngày 18/12 owner duyệt thêm các bước kiểm và chọn đây là lượt vẽ tự động duy nhất. Ngày 24/12 owner duyệt: làm theo nhóm trong issue #1998, chạy mỗi giờ để không tồn việc, và quy trình đổi qua tệp này.
+Owner duyệt luồng này ngày 17/12/2026 (CLAUDE.md §8, `.claude/commands/bs/phong.md` bước 5a). Ngày 18/12 owner duyệt thêm các bước kiểm và chọn đây là lượt vẽ tự động duy nhất. Ngày 24/12 owner duyệt: làm theo nhóm trong issue #1998, chạy mỗi giờ để không tồn việc.
 
 ## Bước 0b — khoá lượt
 
