@@ -82,7 +82,7 @@ function rawCodes(User $user): mixed
 function recoverySignIn(User $user, string $code): mixed
 {
     Auth::logout();
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     return Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)
         ->call('useMethod', 'recovery')->set('code', $code)->call('verify');
@@ -250,7 +250,7 @@ it('refuses an app code as a wrong one when the authenticator secret is unreadab
     expect(fn () => $user->two_factor_secret)->toThrow(DecryptException::class);
 
     Auth::logout();
-    session(['2fa.user_id' => $user->id]);
+    stageSecondStep($user);
     Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)->set('code', totpCode($secret))->call('verify')
         ->assertOk()->assertHasErrors('code')->assertSee(__('auth.step2_err_app'))->assertNoRedirect();
 

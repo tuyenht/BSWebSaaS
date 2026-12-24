@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\AccountHostMissing;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\LoginTurnstile;
+use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Audit\Facades\Audit;
@@ -45,7 +46,8 @@ final class Login extends Component
     public string $email = '';
 
     /**
-     * The one-shot confirmation flashed by the step that led here (password reset, email verified),
+     * The one-shot confirmation flashed by the step that led here (password reset, email verified), or
+     * the line that an earlier sign-in was stopped at its second step (PassedFirstStep),
      * kept for the life of this page: the flash is gone by the first re-render (a wrong password), and
      * the notice box would otherwise fall back to another notice's words.
      */
@@ -54,8 +56,9 @@ final class Login extends Component
 
     public function mount(): void
     {
+        $stopped = PassedFirstStep::stopped() ? __('auth.step2_ended') : '';
         $status = session('status');
-        $this->status = is_string($status) ? $status : '';
+        $this->status = is_string($status) ? $status : $stopped;
     }
 
     public string $password = '';
@@ -245,8 +248,7 @@ final class Login extends Component
         // Second factor is mandatory: the authenticator app when enrolled, otherwise a
         // one-time code emailed to the (verified) address. The user is NOT authenticated
         // here — Auth::login happens only after the challenge passes.
-        session()->put('2fa.user_id', $user->getAuthIdentifier());
-        session()->forget('2fa.via');
+        PassedFirstStep::begin($user);
 
         if ($user->two_factor_confirmed_at !== null) {
             return $this->redirectRoute(AdminPlane::prefix().'.two-factor.challenge', navigate: false);

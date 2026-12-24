@@ -623,6 +623,19 @@ it('keeps the address of the website a stopped run made, so finishing it never m
         ->and(AuditLog::query()->where('action', 'provisioning.site.limit_overridden')->exists())->toBeFalse();
 });
 
+it('finishes a website whose address the platform has kept for itself since', function (): void {
+    scwPlan('basic', 'Cơ bản');
+    $fail = true;
+    scwFailModules($fail);
+    $wizard = scwFilledNew(scwStaff('super_admin'))->call('createSite')->assertSet('stopped.done', 3);
+    $fail = false;
+    config(['tenancy.reserved_labels' => ['nha-khoa-tam-duc']]);
+
+    $wizard->call('createSite')->assertSet('stopped', null)->assertSet('done.host', 'nha-khoa-tam-duc.platform.test');
+
+    expect(Site::query()->sole()->status)->toBe('active');
+});
+
 it('keeps the address and the customer of a run cut off after it made them', function (): void {
     scwPlan('basic', 'Cơ bản');
     $user = scwStaff('super_admin');

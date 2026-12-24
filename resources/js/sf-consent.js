@@ -25,8 +25,9 @@
 //    no Secure) instead; never on a platform subdomain (`s` in the page's config), which keeps to the
 //    `__Host-` name even over HTTP. Two of the name read (only a planted one can be the second) count as
 //    no choice;
-//  - «Từ chối», «Đồng ý tất cả», or «Tùy chọn» → the «Cài đặt cookie» dialog (modal, focus kept inside,
-//    Esc or × closes it and changes nothing); the footer's «Cài đặt cookie» opens it with the saved choice.
+//  - «Từ chối», «Đồng ý», or «Tùy chọn» → the «Cài đặt cookie» dialog (modal, focus kept inside, Esc or ×
+//    closes it and changes nothing; a switch turned there counts only once one of its buttons is
+//    pressed); the footer's «Cài đặt cookie» opens it with the saved choice.
 //    A page for a visitor with a session has no bar, only the dialog;
 //  - a choice is sent to the website (POST /_consent, a text/plain JSON body, no cookie sent) and written
 //    into the cookie for this page's notice, passed to the Google tag as a Consent Mode v2 update of all
@@ -52,10 +53,20 @@
 //    other websites and stay;
 //  - a browser that asks not to be tracked (GPC / Do Not Track) gets the Advertising switch locked off and
 //    a line saying why; only groups the page names can be granted;
-//  - after a refusal the page says so for 4 seconds (role=status), after the reload when there is one;
+//  - after a choice took effect the page says what was saved for 4 seconds (role=status, never the
+//    focus), after the reload when there is one: nothing beyond the essential, everything, or the groups
+//    now on by name. «Đồng ý» says everything only when every group the page offers was granted (not when
+//    GPC held Advertising back). A grant the website did not record says nothing, and neither does a choice
+//    the browser did not keep (no cookie to read back: it holds for this page alone);
+//  - the focus never falls out of the page with the bar: a choice made with the focus in the bar, or in the
+//    dialog the bar opened, moves it to the page's content (where the skip link leads), scrolling nothing;
+//  - on a phone the height the bar needs for its title, two lines and its buttons goes into --sf-cookie-min
+//    (sf-consent.css lifts the bar's 60% cap to it);
+//  - where the page has the phone's bottom contact strip, the bar and that line stand on it: its height goes
+//    into --sf-dock-h (sf-consent.css has a first guess until then);
 //  - on the cookie notice's preview in the admin (`i` in the page's config) the bar is inert: it always
-//    shows, reads no saved choice, and its buttons only close it (a refusal says so), with nothing sent,
-//    no cookie or storage written or deleted, and nothing told to a Google tag.
+//    shows, reads no saved choice, and its buttons only close it and say what a visitor would read, with
+//    nothing sent, no cookie or storage written or deleted, and nothing told to a Google tag.
 // Storage keeps only the visitor's key (`k`, sent with each choice).
 const COOKIE = '__Host-bs_consent';
 // the name on a page over plain HTTP, where the browser drops a `__Host-` cookie
@@ -70,6 +81,7 @@ const ANSWER = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?:[A-Za-z0-9._-]{1,64}$/;
 const ANSWERS = 8;
 // how long a grant waits for the website to record it, in ms
 const WAIT = 10000;
+// what the page before a reload saved, for this one to say: 'all', or the choice's cookie digits
 const SAID = 'bs_consent_said';
 const RELOADED = 'bs_consent_reloaded';
 
@@ -91,7 +103,11 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     const bar = d.querySelector('[data-sf-consent-bar]');
     const root = d.documentElement;
     const room = d.querySelector('.sf-cookie-room');
+    const [title, body, actions] = ['title', 'body', 'actions'].map((part) => bar?.querySelector(`.sf-cookie__${part}`));
     const toast = d.querySelector('.sf-cookie-toast__box');
+    const words = toast?.querySelector('[data-all]');
+    const none = words?.textContent;
+    const strip = d.querySelector('.sf-fc-bar:not(.sf-fc-bar--ghost)');
     const gpcNote = dialog.querySelector('[data-sf-consent-gpc]');
     const switches = [...dialog.querySelectorAll('[data-sf-consent-group]')];
     const nav = w.navigator;
@@ -222,7 +238,13 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         return google(groups).length < had.length;
     };
 
-    const measure = () => root.style.setProperty('--sf-consent-h', `${bar.offsetHeight}px`);
+    const measure = () => {
+        const lines = 2 * parseFloat(w.getComputedStyle(body).lineHeight);
+        bar.style.setProperty('--sf-cookie-min', `${Math.ceil(body.offsetTop - title.offsetTop + lines + actions.offsetHeight)}px`);
+        root.style.setProperty('--sf-consent-h', `${bar.offsetHeight}px`);
+    };
+    // where the focus goes when the bar it was in goes
+    const toPage = () => d.querySelector('main[tabindex]')?.focus({ preventScroll: true });
     const showBar = () => {
         bar.hidden = false;
         if (room) {
@@ -231,7 +253,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         measure();
         if (typeof w.ResizeObserver === 'function') {
             watch = new w.ResizeObserver(measure);
-            watch.observe(bar);
+            // the title and the buttons too: their heights can change while the bar's stays at its cap
+            [bar, title, actions].forEach((el) => watch.observe(el));
         } else {
             w.addEventListener('resize', measure);
         }
@@ -240,7 +263,11 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         if (!bar) {
             return;
         }
+        const inside = bar.contains(d.activeElement);
         bar.hidden = true;
+        if (inside) {
+            toPage();
+        }
         if (room) {
             room.hidden = true;
         }
@@ -248,8 +275,26 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         watch?.disconnect();
         w.removeEventListener('resize', measure);
     };
-    const say = () => {
-        if (toast) {
+    // the strip's height, where it shows (phones only)
+    const dock = () => {
+        const { height } = strip.getBoundingClientRect();
+        if (height > 0) {
+            root.style.setProperty('--sf-dock-h', `${height}px`);
+        } else {
+            root.style.removeProperty('--sf-dock-h');
+        }
+    };
+    const nameOf = (group) => d.getElementById(`sf-cookie-g-${group}`)?.textContent.trim();
+    // says what was saved: $what is 'all', or a choice's digits
+    const say = (what) => {
+        if (words) {
+            const on = GROUPS.filter((_, i) => /^[01]{3}$/.test(what) && what[i] === '1');
+            words.textContent = none;
+            if (what === 'all') {
+                words.textContent = words.dataset.all;
+            } else if (on.length > 0) {
+                words.textContent = words.dataset.choice.replace(':groups', () => ['necessary', ...on].map(nameOf).join(' + '));
+            }
             toast.hidden = false;
             w.clearTimeout(timer);
             timer = w.setTimeout(() => {
@@ -258,19 +303,18 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         }
     };
 
-    const choose = async (picked) => {
+    const choose = async (picked, all = false) => {
         const choice = {};
         for (const group of GROUPS) {
             choice[group] = picked[group] === true && cfg.g.includes(group) && !(group === 'ads' && gpc());
         }
         const key = digits(choice);
+        const saved = all && cfg.g.every((group) => choice[group]) ? 'all' : key;
         if (inert) {
             // the preview: the buttons answer as they would for a visitor, and nothing leaves the page
             hideBar();
             shut();
-            if (key === '000') {
-                say();
-            }
+            say(saved);
             return;
         }
         // what this page's notice holds as granted: a choice within it needs no proof
@@ -308,27 +352,30 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
             const gone = forget(off);
             stale = stale || ((gone || off.some((group) => before?.[group])) && typeof w.gtag === 'function');
         };
-        // the whole choice, kept for this page's notice
+        // the whole choice, kept for this page's notice, and said (after the reload that unloads a tag)
         const keep = () => {
             remember({ k: visitor });
             save(choice);
             withdraw(choice);
             hideBar();
             shut();
+            // only what the browser kept is said to be saved
+            const now = stored();
+            const kept = now !== null && now.n.includes(here) && digits(now) === key;
+            if (stale) {
+                if (kept) {
+                    put(SAID, saved);
+                }
+                reload();
+            } else if (kept) {
+                say(saved);
+            }
         };
 
         if (!adds) {
             // nothing new granted: no proof needed to take effect
             send().catch(() => {});
             keep();
-            if (stale) {
-                if (!grants) {
-                    put(SAID, '1');
-                }
-                reload();
-            } else if (!grants) {
-                say();
-            }
             return;
         }
 
@@ -374,9 +421,6 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         pending = null;
         if (status >= 200 && status < 300) {
             keep();
-            if (stale) {
-                reload();
-            }
         } else if (status === 422 && peek(RELOADED) !== cfg.v) {
             // the website shows another notice now: ask again with it (once per notice, should a kept copy
             // of the page still carry this one)
@@ -425,7 +469,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         if (what === 'reject') {
             choose({});
         } else if (what === 'accept') {
-            choose({ analytics: true, ads: true, functional: true });
+            choose({ analytics: true, ads: true, functional: true }, true);
         } else if (what === 'save') {
             choose(Object.fromEntries(switches.map((sw) => [sw.dataset.sfConsentGroup, sw.getAttribute('aria-checked') === 'true'])));
         } else if (what === 'options') {
@@ -463,7 +507,10 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
         }
     });
     dialog.addEventListener('close', () => {
-        if (opener && opener.isConnected && !opener.closest('[hidden]')) {
+        if (opener?.closest('[hidden]')) {
+            // it was in the bar, which went with the choice
+            toPage();
+        } else if (opener?.isConnected) {
             opener.focus();
         }
         opener = null;
@@ -473,12 +520,20 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
     if (!inert && !plain && copies(PLAIN).length > 0) {
         d.cookie = `${PLAIN}=; Max-Age=0; Path=/`;
     }
+    if (strip) {
+        if (typeof w.ResizeObserver === 'function') {
+            new w.ResizeObserver(dock).observe(strip);
+        } else {
+            dock();
+            w.addEventListener('resize', dock);
+        }
+    }
     // this module has the bar now: the early script leaves it be when the page has loaded (a bar it showed
     // for a module that never ran is hidden again, so no button that does nothing stays)
     root.setAttribute('data-sf-consent-ready', '');
-    // «Đã lưu» left by the page before a reload, read before a kept tap is carried out: a kept refusal that
+    // what the page before a reload saved, read before a kept tap is carried out: a kept refusal that
     // reloads leaves it for the page after it, never for this one to say on its way out
-    const said = !inert && take(SAID) === '1';
+    const said = inert ? null : take(SAID);
     // the tap the early script kept for this module, taken whatever the verdict (it stops keeping taps)
     const early = bar?.getAttribute('data-sf-consent-wait');
     bar?.removeAttribute('data-sf-consent-wait');
@@ -501,8 +556,10 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT } = {
             act({ target: button });
         }
     }
-    if (said) {
-        say();
+    // said only while the cookie still holds that choice: another tab may have saved a later one
+    const now = said ? stored() : null;
+    if (now?.n.includes(here) && (said === digits(now) || (said === 'all' && cfg.g.every((group) => now[group])))) {
+        say(said);
     }
 }
 

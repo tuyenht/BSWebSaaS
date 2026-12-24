@@ -137,6 +137,13 @@ final class ScreenGuide
             'faq' => 2,
             'list' => ['search', 'support'],
         ],
+        // a website's own log
+        'activity' => [
+            'perms' => [['activity.view', 'p1']],
+            'steps' => ['search' => 'search', 'filter' => 'filter-button', 'support' => ['support', 'filter-button'], 'open' => 'row-open', 'export' => 'export'],
+            'faq' => 2,
+            'list' => ['search', 'support', 'export'],
+        ],
         'plans' => [
             'perms' => [['platform.billing.manage', 'p1']],
             'steps' => ['add' => 'add', 'sold' => 'row-switch', 'types' => 'types', 'more' => 'row-more'],
