@@ -11,7 +11,9 @@ const end = view.indexOf('\n}">', start);
 assert.ok(start > 0 && end > start, 'the run\'s x-data literal is in the view');
 const texts = { failed: 'FAILED', lost: 'LOST', done: 'DONE :count :words :left', unsaved: 'UNSAVED' };
 const raw = view.slice(start + 'x-data="'.length, end + 2);
-const literal = raw.replace(/\{\{\s*\\Illuminate\\Support\\Js::from\([\s\S]*?\)\s*\}\}/, JSON.stringify(texts));
+const literal = raw.replace(/\{\{\s*\\Illuminate\\Support\\Js::from\([\s\S]*?\)\s*\}\}/, JSON.stringify(texts))
+    .replace(/\{\{\s*\\Illuminate\\Support\\Js::from\(__\('admin\.close'\)\)\s*\}\}/, '"Close"')
+    .replace(/\{\{--[\s\S]*?--\}\}/g, '');
 assert.notEqual(literal, raw, 'the texts are filled in');
 
 test('the view gives a sentence of its own to an answer that never came', () => {
@@ -47,7 +49,10 @@ async function run({ plan = async () => ({ ok: true, message: '', jobs, words: 9
 test('a run whose parts are all written says how many templates and words', async () => {
     const { calls, toast } = await run({ part: async () => ({ ok: true, message: '', words: 600, left: 2000 }) });
     assert.deepEqual(calls, ['contact/en', 'contact/ja', 'team_invite/en']);
-    assert.deepEqual(toast, { text: 'DONE 2 1.800 2.000' });
+    assert.equal(toast.text, 'DONE 2 1.800 2.000');
+    assert.equal(toast.icon, undefined, 'a clean run is no error');
+    assert.equal(toast.stay, true, 'it says the mails use the translation at once, so it stays until closed');
+    assert.equal(toast.close, 'Close');
 });
 
 test('a part whose answer never came ends the run without saying that nothing was charged', async () => {
