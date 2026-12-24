@@ -328,8 +328,11 @@ it('leaves a held row out of each bulk action, and counts it', function (string 
         if ($from === 'draft') {
             $list->assertSee('1 trang đang có người khác sửa');
         }
-        $list->call($action)->assertSet('selected', [])
-            ->assertDispatched('bs-toast', fn (string $event, array $params): bool => str_contains((string) ($params['text'] ?? ''), 'Bỏ qua 1 trang đang có người khác sửa.'));
+        $list->call($action)->assertSet('selected', []);
+        // a move to the Trash is said in the list's own message, the one with «Hoàn tác»
+        $action === 'bulkTrash'
+            ? expect($list->get('toastMsg'))->toContain('Bỏ qua 1 trang đang có người khác sửa.')
+            : $list->assertDispatched('bs-toast', fn (string $event, array $params): bool => str_contains((string) ($params['text'] ?? ''), 'Bỏ qua 1 trang đang có người khác sửa.'));
     });
 
     expect($stored($held))->toBe($before)->and($stored($free))->not->toBe($before);
