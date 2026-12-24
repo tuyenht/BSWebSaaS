@@ -20,11 +20,4 @@ final class DialogLock
 
     public const string RELEASE = 'unlock() { '.self::FREE.' },'
         .' destroy() { if (this.open) { this.unlock(); } }';
-
-    /**
-     * `trapOn` is what `x-trap` follows: true once the box of an open dialog is drawn, false at once on
-     * close. x-show with a transition draws at the next animation frame, which may come after x-trap has
-     * already tried to take the focus, so it waits two frames. The dialog's x-effect calls `trapSet(open)`.
-     */
-    public const string TRAP = 'trapOn: false, trapSet(o) { if (! o) { this.trapOn = false; } else { requestAnimationFrame(() => requestAnimationFrame(() => { this.trapOn = this.open; })); } }';
 }

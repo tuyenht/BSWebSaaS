@@ -528,7 +528,7 @@
                                 </div>
                                 @if ($categoryCard['add']['lock'] === null)
                                     <div class="entry-cas-w" x-show="adding" x-cloak x-on:click.self="phone() && close()">
-                                        <div class="entry-cas" role="group" aria-labelledby="entry-cas-t" x-trap.inert.noscroll="adding && phone()"
+                                        <div class="entry-cas" role="group" aria-labelledby="entry-cas-t" x-trap.inert.noscroll="$drawn(adding && phone())"
                                              x-on:keydown.escape.stop.prevent="ask ? (ask = false) : (phone() ? close() : end())">
                                             <div class="entry-cas-h">
                                                 <h2 id="entry-cas-t">{{ __('entries.ed.cat_add') }}</h2>
