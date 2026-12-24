@@ -68,9 +68,9 @@ use Throwable;
  *    call may outlast stopAt by one picture and its lookups.
  *  - Whether to send the same call again: the report's `goesOn`, true when a limit ended this call with
  *    pictures left, and either this call brought one in, or it tried one for the first time and another
- *    that never failed is left, which the next call takes before those that did. Both can happen only once
- *    for a picture, so a caller who sends the call again as long as `goesOn` is true comes to an end,
- *    however many pictures fail each time.
+ *    without a failure on its row (one row for every size of a picture) is left, which the next call takes
+ *    before those that have one. Both can happen only once for a picture, so a caller who sends the call
+ *    again as long as `goesOn` is true comes to an end, however many pictures fail each time.
  *  - No room left, the member's right taken away meanwhile, the website closed or the database connection
  *    lost ends the call: nothing more is downloaded.
  *  - A refusal is kept on the picture's row (status `failed`) with its sentence. No row is written for what

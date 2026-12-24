@@ -817,7 +817,7 @@
     "import.picture_too_large": "This picture is larger than 10 MB, the most the library takes. Make it smaller, then add it by hand in the library.",
     "import.picture_not_found": "The old website no longer has this picture. Leave it out, or add another one by hand in the library.",
     "import.picture_fetch_failed": "This picture could not be downloaded from the old website. Try again in a few minutes.",
-    "import.picture_not_reached": "This picture's turn did not come because the import stopped part-way. Importing again right away will not get any further: leave out the pictures that fail every time, or try again later.",
+    "import.picture_not_reached": "This picture's turn did not come because the import stopped part-way. Importing again right away may not get any further: leave out the pictures that fail every time, or try again later.",
     "import.picture_in_trash": "This picture is in the library's Trash. Restore it from the Trash to use it again.",
     "import.picture_same_file": "The library already has this very picture, so that one is used.",
     "import.storage_full": "Storage is full, so the import stopped here. Empty the Trash or get more storage, then import again.",

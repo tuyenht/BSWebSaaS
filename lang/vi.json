@@ -817,7 +817,7 @@
     "import.picture_too_large": "Ảnh này nặng hơn 10 MB, mức tối đa thư viện nhận. Hãy giảm dung lượng ảnh rồi tự thêm trong thư viện.",
     "import.picture_not_found": "Website cũ không còn ảnh này. Hãy bỏ ra, hoặc tự thêm ảnh khác trong thư viện.",
     "import.picture_fetch_failed": "Chưa tải được ảnh này từ website cũ. Hãy thử lại sau ít phút.",
-    "import.picture_not_reached": "Chưa tới lượt ảnh này vì lần nhập đã dừng giữa chừng. Nhập lại ngay cũng không đi tiếp được: hãy bỏ ra những ảnh lần nào cũng lỗi, hoặc thử lại sau.",
+    "import.picture_not_reached": "Chưa tới lượt ảnh này vì lần nhập đã dừng giữa chừng. Nhập lại ngay có thể vẫn không đi tiếp được: hãy bỏ ra những ảnh lần nào cũng lỗi, hoặc thử lại sau.",
     "import.picture_in_trash": "Ảnh này đang nằm trong Thùng rác của thư viện. Hãy khôi phục từ Thùng rác để dùng lại.",
     "import.picture_same_file": "Thư viện đã có đúng ảnh này, nên ảnh đó được dùng.",
     "import.storage_full": "Đã hết dung lượng, nên lần nhập dừng tại đây. Hãy dọn Thùng rác hoặc nâng dung lượng rồi nhập lại.",
