@@ -71,6 +71,11 @@
 //    brought back by the browser's Back with its pixels still in it, after ads were turned off on another
 //    page or the browser began to ask not to be tracked, stops them and reloads too. A tab or window the visitor
 //    comes back to stops them as well, without a reload: a form half filled in there keeps what was typed;
+//  - a tap on a floating contact button (`bs:contact-click`, storefront.js; sent only where the website
+//    sends taps to its tools) is passed on to the tools this page runs itself, each only while the newest
+//    choice allows its group at that moment and the browser does not ask not to be tracked: `contact_click`
+//    to the website's Analytics id alone (statistics), `Contact` to the pixels running here (ads). The tap
+//    never waits for it, and a platform's code that fails changes nothing;
 //  - a browser that asks not to be tracked (GPC / Do Not Track) gets the Advertising switch locked off and
 //    a line saying why; only groups the page names can be granted;
 //  - after a choice took effect the page says what was saved for 4 seconds (role=status, never the
@@ -159,7 +164,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
     const pixels = new Map(Object.entries((!inert && cfg.x) || {}));
     // whether the platforms' cookies here are this website's to delete, on a page that runs no pixel too
     const clears = !inert && cfg.t === 1;
-    // how to stop each pixel this page runs
+    // each pixel this page runs: how to stop it and how to tell it of a tap (sf-ad-pixels.js)
     const running = [];
     // whether this page was allowed ads, for a pixel whose moment comes later (mayRun() asks again then)
     let adsOn = false;
@@ -167,6 +172,17 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
     const domains = [host, ...(Array.isArray(cfg.c) ? cfg.c : []).filter((c) => typeof c === 'string' && host.endsWith(`.${c}`))];
 
     const gpc = () => nav.globalPrivacyControl === true || nav.doNotTrack === '1' || w.doNotTrack === '1';
+    // runs what may fail for reasons not this page's (a platform's own code, no storage): null then
+    const quietly = (run) => {
+        try {
+            return run();
+        } catch {
+            return null;
+        }
+    };
+    // the Analytics id the page's own Google tag runs (GoogleTag prints it for no visitor with a session and in
+    // no preview, and never starts it in a browser that asked not to be tracked by then); null when it runs none
+    const ga4 = gpc() ? null : quietly(() => JSON.parse(d.querySelector('script[data-sf-gtag]').getAttribute('data-sf-gtag')).ga4);
     // the values of the cookies named $n this page can read
     const copies = (n) =>
         d.cookie
@@ -201,13 +217,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         }
     };
     // sessionStorage, quietly: put() a value, peek() at it, take() it away
-    const tab = (run) => {
-        try {
-            return run(w.sessionStorage);
-        } catch {
-            return null;
-        }
-    };
+    const tab = (run) => quietly(() => run(w.sessionStorage));
     const put = (name, value) => tab((s) => s.setItem(name, value));
     const peek = (name) => tab((s) => s.getItem(name));
     const take = (name) => tab((s) => {
@@ -271,9 +281,11 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         expire(had, domains);
         return google(groups).length < had.length;
     };
-    // Whether a pixel may run at this moment: the saved choice is read again, as another page or tab may
-    // have turned ads off since this one was allowed them.
-    const mayRun = () => adsOn && !gpc() && valid()?.ads === true;
+    // Whether the visitor allows $group at this moment: the saved choice is read again, as another page or
+    // tab may have turned it off since this one was allowed it.
+    const allows = (group) => !gpc() && valid()?.[group] === true;
+    // Whether a pixel may run at this moment.
+    const mayRun = () => adsOn && allows('ads');
     // Runs the pixels $due, unless ads went off or tracking was refused by the time their code is here.
     const launch = (due) => {
         if (due.length > 0 && mayRun()) {
@@ -283,9 +295,9 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
                         if (pixels.has(name) && mayRun()) {
                             const [id] = pixels.get(name);
                             pixels.delete(name);
-                            const stop = w.sfAdPixels[name](w, id);
-                            if (stop) {
-                                running.push(stop);
+                            const pixel = w.sfAdPixels[name](w, id);
+                            if (pixel) {
+                                running.push(pixel);
                             }
                         }
                     }
@@ -335,13 +347,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
     // that runs one unloads it with its next reload: at once for a choice made here or a page brought by Back.
     const stopAds = (clean = true) => {
         adsOn = false;
-        for (const stop of running) {
-            try {
-                stop();
-            } catch {
-                // the platform's own code failed: its cookies go and the page is reloaded all the same
-            }
-        }
+        // where the platform's own code fails, its cookies go and the page is reloaded all the same
+        running.forEach(({ stop }) => quietly(stop));
         if (clean) {
             forgetPixels();
         }
@@ -350,6 +357,17 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
             stale = true;
         }
     };
+
+    // A tap on a contact button, told to the tools at once: gtag.js is asked to send it so that it outlives
+    // the page (`beacon`), as an app link can leave it.
+    d.addEventListener('bs:contact-click', ({ detail }) => {
+        if (ga4 && allows('analytics')) {
+            quietly(() => w.gtag('event', 'contact_click', { ...detail, send_to: ga4, transport_type: 'beacon' }));
+        }
+        if (mayRun()) {
+            running.forEach(({ contact }) => quietly(() => contact(detail.channel)));
+        }
+    });
 
     const measure = () => {
         const lines = 2 * parseFloat(w.getComputedStyle(body).lineHeight);

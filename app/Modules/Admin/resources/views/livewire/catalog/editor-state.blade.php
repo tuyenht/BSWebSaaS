@@ -5,7 +5,7 @@
      phone the admin's top bar is gone on this screen, and the trail is the way back. --}}
 @php
     $cards = [
-        'plan' => ['icon' => 'ri-lock-2', 'role' => 'status', 'title' => __('catalog.plan_title'), 'text' => __('catalog.plan_text')],
+        'plan' => ['icon' => 'ri-lock-2', 'role' => 'status', 'title' => $offer['title'] ?? __('catalog.plan_title'), 'text' => $offer['benefit'] ?? __('catalog.plan_text')],
         'noperm' => ['icon' => 'ri-lock-2', 'role' => 'status',
             'title' => __($ulid === null ? 'catalog.ed.noperm_title_new' : 'catalog.ed.noperm_title'),
             'text' => $role !== null ? __('catalog.ed.noperm_text', ['role' => $role]) : __('catalog.ed.noperm_text_plain')],
@@ -27,6 +27,9 @@
             <x-bs-admin::icon :name="$card['icon']" class="mx-auto size-8 text-text-muted" />
             <h2 class="m-0 mt-2 text-[calc(1.125rem+var(--user-text-boost))] font-semibold text-text-strong">{{ $card['title'] }}</h2>
             <p class="m-0 mx-auto mt-1 max-w-[40rem] text-body text-text-muted">{{ $card['text'] }}</p>
+            @if (($offer['ask'] ?? null) !== null)
+                <p class="m-0 mx-auto mt-2 max-w-[40rem] text-body text-text-muted">{{ $offer['ask'] }}</p>
+            @endif
             <div class="mt-4 flex flex-wrap justify-center gap-2">
                 @if ($screen === 'error')
                     <x-bs-admin::button color="primary" wire:click="retry" wire:loading.attr="disabled" wire:target="retry">
@@ -36,6 +39,10 @@
                     <x-bs-admin::button color="primary" wire:click="restore" wire:loading.attr="disabled" wire:target="restore,undoLast">
                         <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('catalog.restore_action') }}
                     </x-bs-admin::button>
+                @elseif ($screen === 'plan' && $offer !== null)
+                    @if ($offer['href'] !== null)
+                        <x-bs-admin::plan-lock :href="$offer['href']" icon="ri-vip-crown-2" tone="primary" size="md" />
+                    @endif
                 @elseif ($screen === 'plan' && $supportMail !== '')
                     <x-bs-admin::button variant="outline" color="secondary" :href="'mailto:'.$supportMail">
                         <x-bs-admin::icon name="ri-customer-service-2" class="size-4" /> {{ __('catalog.plan_support') }}
