@@ -416,7 +416,7 @@ it('links the website’s privacy page in the bar and the footer when it has one
         ->toContain('Câu riêng. Xem <a href="/chinh-sach-bao-mat">Chính sách của chúng tôi</a>.</p>');
 });
 
-it('stands the bar and the saved line on the phone’s bottom contact strip exactly where the page prints one', function (?string $layout, bool $docked): void {
+it('stands the bar, the saved line and the failed one on the phone’s bottom contact strip exactly where the page prints one', function (?string $layout, bool $docked): void {
     cgOn(1, 'ga4', 'G-AAAA1111');
     if ($layout !== null) {
         app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'floating_contact', 'value' => [
@@ -429,7 +429,8 @@ it('stands the bar and the saved line on the phone’s bottom contact strip exac
     expect(str_contains($html, '<nav class="sf-fc-bar '))->toBe($docked)
         ->and(str_contains($html, '<div class="sf-cookie sf-cookie--dock" role="region"'))->toBe($docked)
         ->and(str_contains($html, '<div class="sf-cookie-toast sf-cookie-toast--dock" role="status">'))->toBe($docked)
-        ->and(substr_count($html, '--dock'))->toBe($docked ? 2 : 0);
+        ->and(str_contains($html, '<div class="sf-cookie-toast sf-cookie-toast--dock" role="alert">'))->toBe($docked)
+        ->and(substr_count($html, '--dock'))->toBe($docked ? 3 : 0);
 })->with(['no floating contact' => [null, false], 'round buttons' => ['vertical', false], 'round buttons and the strip' => ['combo', true], 'the strip alone' => ['horizontal', true]]);
 
 it('reads the tools, the words and the privacy page once per page, and nothing for a website without tools', function (): void {
