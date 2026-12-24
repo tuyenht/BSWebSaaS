@@ -364,6 +364,39 @@ it('saves every type the editor offers and still refuses a type it does not know
     expect(fn () => $save('color'))->toThrow(InvalidArgumentException::class);
 });
 
+it('says a moved field\'s new place in a region that was already there, and says nothing when nothing moved', function (): void {
+    $manager = builderManager();
+    $form = seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá');
+
+    app(Tenancy::class)->enter(1, function () use ($manager, $form): void {
+        $region = '<p class="sr-only" role="status" aria-live="polite" data-moved>';
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
+            ->assertSee($region, false)->assertDontSee('bm-said-', false)
+            // the first field cannot go up, the last cannot go down, a drop on its own place is no move
+            ->call('move', 'name', -1)->call('move', 'email', 1)->call('sortField', 'email', 1)
+            ->assertSet('said', '')->assertSet('saidSeq', 0)->assertNotDispatched('bm-focus');
+
+        $page->call('move', 'email', -1)
+            ->assertSet('said', __('form_builder.moved_up', ['label' => 'Email', 'n' => 1]))
+            ->assertDispatched('bm-focus', id: 'bm-up-email', back: true)
+            ->assertSee('id="bm-up-email"', false)
+            ->assertSeeHtml('wire:key="bm-said-1"');
+        $page->call('move', 'email', 1)
+            ->assertSet('said', __('form_builder.moved_down', ['label' => 'Email', 'n' => 2]))
+            ->assertDispatched('bm-focus', id: 'bm-dn-email', back: true)
+            ->assertSee('id="bm-dn-email"', false);
+        // the same words again are a new element, so they are read again
+        $page->call('move', 'email', -1)->assertSeeHtml('wire:key="bm-said-3"');
+
+        $page->call('sortField', 'email', 9)
+            ->assertSet('said', __('form_builder.moved_to', ['label' => 'Email', 'n' => 2]))
+            ->assertSet('saidSeq', 4);
+        $page->set('fields.1.label', '  ')->call('sortField', 'email', 0)
+            ->assertSet('said', __('form_builder.moved_to', ['label' => __('form_builder.field_unnamed'), 'n' => 1]));
+        expect(array_column($page->get('fields'), 'key'))->toBe(['email', 'name']);
+    });
+});
+
 it('puts a removed field back with undo', function (): void {
     $manager = builderManager();
     $form = seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá');
