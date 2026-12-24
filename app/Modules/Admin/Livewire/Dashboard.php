@@ -4,9 +4,12 @@ namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Admin\Livewire\Concerns\ManagesGoogleSteps;
+use App\Modules\Admin\Support\Dashboard\ChartDates;
 use App\Modules\Admin\Support\Dashboard\DashboardReader;
 use App\Modules\Admin\Support\Dashboard\StatCards;
 use App\Modules\Admin\Support\Dashboard\TrialRoom;
+use App\Modules\Admin\Support\Dashboard\ViewsChart;
+use App\Modules\Admin\Support\Dashboard\ViewsRange;
 use App\Modules\Admin\Support\GoogleSteps;
 use App\Modules\Admin\Support\SiteReopenedNotice;
 use App\Modules\Admin\Support\UpgradeInvitation;
@@ -17,8 +20,10 @@ use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\Site;
+use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
@@ -51,7 +56,7 @@ final class Dashboard extends Component
      */
     private const array CARDS = [
         'todo' => 'tq-h-todo', 'start' => 'tq-h-start', 'pages' => 'tq-m-pages', 'posts' => 'tq-m-posts', 'catalog' => 'tq-m-catalog',
-        'contacts' => 'tq-m-contacts', 'storage' => 'tq-m-storage', 'review' => 'tq-h-rev', 'mine' => 'tq-h-wr', 'recent' => 'tq-h-rec',
+        'contacts' => 'tq-m-contacts', 'storage' => 'tq-m-storage', 'review' => 'tq-h-rev', 'mine' => 'tq-h-wr', 'recent' => 'tq-h-rec', 'chart' => 'tq-h-chart',
     ];
 
     public string $toastMsg = '';
@@ -74,6 +79,17 @@ final class Dashboard extends Component
     /** After how many days without a visit it had been paused; null: for another reason, or not known. */
     #[Locked]
     public ?int $reopenedIdleDays = null;
+
+    /** The range «Lượt xem website» shows (ViewsRange), for this visit only; render() reads any value it does not know as 7 days. */
+    #[Locked]
+    public string $viewsRange = '7d';
+
+    /** The days last picked under «Chọn ngày» (2026-12-24), kept while another range shows: the box opens on them. */
+    #[Locked]
+    public string $viewsFrom = '';
+
+    #[Locked]
+    public string $viewsTo = '';
 
     /** The card "Thử lại" was pressed on, for this request only (render() says how it went). */
     private ?string $retried = null;
@@ -106,7 +122,48 @@ final class Dashboard extends Component
     public function retry(string $card): void
     {
         abort_unless(array_key_exists($card, self::CARDS), 404);
+        if ($card === 'chart') {
+            $this->authorizeViews();
+        }
         $this->retried = $card;
+    }
+
+    /** «7 ngày», «30 ngày», «Năm» on «Lượt xem website»; anything else is 7 days. */
+    public function setViewsRange(mixed $range): void
+    {
+        $this->authorizeViews();
+        $this->viewsRange = is_string($range) && in_array($range, ViewsRange::PRESETS, true) ? $range : '7d';
+    }
+
+    /**
+     * «Áp dụng» under «Chọn ngày»: shows the picked days, or answers with the hint that says what to
+     * change (the chart then stays as it is). What no date field sends shows 7 days.
+     */
+    public function applyViewsDays(mixed $from, mixed $to): string
+    {
+        $this->authorizeViews();
+        $from = is_string($from) ? $from : '?';
+        $to = is_string($to) ? $to : '?';
+        $today = app(SiteTime::class)->now();
+        $problem = ViewsRange::problem($from, $to, $today);
+        if ($problem === 'shape') {
+            $this->viewsRange = '7d';
+
+            return '';
+        }
+        if ($problem !== null) {
+            $this->skipRender();
+
+            return __('dash.ch_err_'.$problem, [
+                'days' => ViewsRange::DAYS_BACK,
+                'from' => (new ChartDates(app()->getLocale()))->day(ViewsRange::first($today)),
+            ]);
+        }
+        $this->viewsRange = 'custom';
+        $this->viewsFrom = $from;
+        $this->viewsTo = $to;
+
+        return '';
     }
 
     /** "Ẩn danh sách này": the member puts the first-steps list away on this website. */
@@ -188,6 +245,9 @@ final class Dashboard extends Component
         // locked while the website lacks the module, their totals read in one statement (StatCards).
         $stats = $this->stats($user, $modules);
 
+        // Lượt xem website: one statement for the range it shows, and none for a member it is not drawn for.
+        $views = $this->seesViews($user) ? $this->views() : null;
+
         // 3 · Duyệt bài / Bài của tôi / Nội dung gần đây
         $review = $isReviewer && $workflowOn ? $this->read(fn (): array => $reader->review($user)) : null;
         $mine = $isWriter ? $this->read(fn (): array => $reader->mine($user, $workflowOn)) : null;
@@ -202,7 +262,7 @@ final class Dashboard extends Component
         // keeps what it printed through redraws); null when they cannot be read, so the box says nothing of them.
         $guideWorkflows = Livewire::isLivewireRequest() ? null : $this->read(fn (): array => $reader->workflowNames())['data'];
 
-        $this->afterRetry(['todo' => $todo, 'start' => $start, 'storage' => $storage['read'] ?? null, 'review' => $review, 'mine' => $mine, 'recent' => $recent]
+        $this->afterRetry(['todo' => $todo, 'start' => $start, 'storage' => $storage['read'] ?? null, 'review' => $review, 'mine' => $mine, 'recent' => $recent, 'chart' => $views['read'] ?? null]
             + array_fill_keys(array_column(array_filter($stats['cards'], fn (array $c): bool => ! $c['locked']), 'key'), $stats['read']), $editor);
 
         $view = view('admin::livewire.dashboard', [
@@ -218,6 +278,7 @@ final class Dashboard extends Component
             'storage' => $storage,
             'google' => $google,
             'stats' => $stats,
+            'views' => $views,
             'postSections' => $stats['read'] !== null && $user->can('entries.view') ? $reader->postSectionNames() : [],
             'review' => $review,
             'mine' => $mine,
@@ -348,6 +409,31 @@ final class Dashboard extends Component
         return ['cards' => $cards, 'upsell' => $locked && $this->invites(), 'read' => $read];
     }
 
+    /** Who sees «Lượt xem website» (board 02): whoever runs the website's settings or edits everyone's content. */
+    private function seesViews(User $user): bool
+    {
+        return $user->can('settings.manage') || $user->can('entries.edit.any');
+    }
+
+    private function authorizeViews(): void
+    {
+        abort_unless($this->seesViews($this->actor()), 403);
+    }
+
+    /**
+     * The «Lượt xem website» card: its range counted from the website's own today, and its numbers, read
+     * in a savepoint like every card.
+     *
+     * @return array{range: ViewsRange, today: CarbonImmutable, read: array{ok: bool, data: array{ever: bool, since: string|null, views: array<string, int>}|null}}
+     */
+    private function views(): array
+    {
+        $today = app(SiteTime::class)->now();
+        $range = ViewsRange::of($this->viewsRange, $this->viewsFrom, $this->viewsTo, $today);
+
+        return ['range' => $range, 'today' => $today, 'read' => $this->read(fn (): array => app(ViewsChart::class)->read($range))];
+    }
+
     /**
      * "Làm nhanh": only the shortcuts the member can use on this website.
      *
@@ -402,6 +488,7 @@ final class Dashboard extends Component
             'contacts' => __('dash.m_ct'),
             'review' => __('dash.rev_title'),
             'mine' => __('dash.wr_title'),
+            'chart' => __('dash.ch_title'),
             default => __($editor ? 'dash.rec_title_edit' : 'dash.rec_title_view'),
         };
         if ($cards[$card]['ok'] !== true) {

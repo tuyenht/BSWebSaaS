@@ -59,14 +59,8 @@ final readonly class StatCards
      */
     public static function compact(int $n, string $locale): string
     {
-        $units = match (substr($locale, 0, 2)) {
-            'en' => [1_000_000_000 => 'B', 1_000_000 => 'M', 1_000 => 'K'],
-            'ja' => [100_000_000 => '億', 10_000 => '万'],
-            'zh' => [100_000_000 => '亿', 10_000 => '万'],
-            default => [1_000_000_000 => 'Tỷ', 1_000_000 => 'Tr', 1_000 => 'K'],
-        };
         $bigger = null;
-        foreach ($units as $div => $unit) {
+        foreach (self::units($locale) as $div => $unit) {
             if (abs($n) >= $div) {
                 $short = round($n / $div, 1);
                 // rounded up to the next unit (999 950 → 1.000K): said in that unit (1Tr)
@@ -81,6 +75,21 @@ final readonly class StatCards
         }
 
         return self::full($n, $locale);
+    }
+
+    /**
+     * The units a language shortens numbers in, the largest first.
+     *
+     * @return non-empty-array<int, string>
+     */
+    public static function units(string $locale): array
+    {
+        return match (substr($locale, 0, 2)) {
+            'en' => [1_000_000_000 => 'B', 1_000_000 => 'M', 1_000 => 'K'],
+            'ja' => [100_000_000 => '億', 10_000 => '万'],
+            'zh' => [100_000_000 => '亿', 10_000 => '万'],
+            default => [1_000_000_000 => 'Tỷ', 1_000_000 => 'Tr', 1_000 => 'K'],
+        };
     }
 
     public static function full(int $n, string $locale): string

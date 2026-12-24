@@ -417,8 +417,13 @@
         </div>
     @endif
 
+    {{-- Lượt xem website, with Làm nhanh and Cần giúp? beside it from 900px, below it before (board 02's tq-mid). --}}
+    @if ($views !== null)
+    <div class="grid grid-cols-1 gap-4 @min-[56.25rem]/tq:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        @include('admin::livewire.dashboard.views-chart')
+    @endif
     {{-- Làm nhanh · Cần giúp? --}}
-    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16.25rem),1fr))] items-start gap-4">
+    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16.25rem),1fr))] gap-4 {{ $views !== null ? 'content-start' : 'items-start' }}">
         @if ($quick !== [])
             <section class="{{ $card }}" aria-labelledby="tq-h-quick" data-guide="dash-quick">
                 <div class="{{ $ch }}"><h2 id="tq-h-quick" class="{{ $h2 }}">{{ __('dash.quick_title') }}</h2></div>
@@ -456,6 +461,9 @@
             </div>
         </section>
     </div>
+    @if ($views !== null)
+    </div>
+    @endif
 
     {{-- Duyệt bài · Bài của tôi · Nội dung gần đây --}}
     @if ($review !== null || $mine !== null || $recent !== null)

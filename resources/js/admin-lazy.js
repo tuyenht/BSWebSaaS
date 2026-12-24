@@ -44,6 +44,8 @@ const PARTS = {
     bsPasskey: () => import('./admin-passkey.js'),
     bsPasskeyStep: () => import('./admin-passkey.js'),
     bsConsentLeave: () => import('./admin-consent-notice.js'),
+    bsViewsChart: () => import('./admin-views-chart.js'),
+    bsViewsDays: () => import('./admin-views-chart.js'),
 };
 
 export function makeLazy({ parts, alpine, reload }) {
