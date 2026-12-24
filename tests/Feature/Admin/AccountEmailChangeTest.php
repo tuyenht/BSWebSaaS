@@ -11,6 +11,8 @@ use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SignedInDevices;
+use App\Modules\Admin\Support\SupportSessions;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -21,6 +23,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiter as CacheRateLimiter;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\ChannelManager;
@@ -889,6 +892,29 @@ it('says so when the other devices could not be signed out after the change', fu
 
     expect($user->fresh()->email)->toBe($new);
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'Valkey went away');
+});
+
+it('changes the email, and says so, when signing the other devices out meets a lock conflict', function (): void {
+    Exceptions::fake();
+    $user = emMember();
+    $new = emNewAddress();
+    $code = (string) Str::ulid();
+    AuditLog::query()->create([
+        'action' => SupportSessions::ENTERED, 'actor_id' => $user->id, 'actor_label' => $user->email,
+        'impersonator_id' => User::factory()->create()->id, 'impersonator_label' => 'Support desk', 'site_id' => 1,
+        'support_session_ulid' => $code, 'meta' => ['reason' => 'Khách nhờ xem giúp', 'minutes' => 30], 'created_at' => now()->subMinute(),
+    ]);
+    app(SignedInDevices::class)->record($user, Str::random(40), 'Chrome/131.0', 1, ['site_id' => 1, 'session_ulid' => $code]);
+    $met = lockConflictOnce('insert into "audit_logs"', [SupportSessions::ENDED, $code]);
+
+    app(Tenancy::class)->enter(1, fn () => emToLastStep($user, $new)->set('emailCode', emCode($new))
+        ->call('confirmEmailChange')->assertHasNoErrors()
+        ->assertSee('chưa đăng xuất được các thiết bị khác', false));
+
+    expect($met())->toBeTrue()
+        ->and($user->fresh()->email)->toBe($new)
+        ->and(emAudit(SupportSessions::ENDED, $user))->toBe([]);
+    Exceptions::assertReported(DeadlockException::class);
 });
 
 // ── the «Đổi email đăng nhập» dialog ─────────────────────────────────────────

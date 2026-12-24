@@ -883,6 +883,29 @@ function stageSecondStep(User $user, ?string $host = null): void
 }
 
 /**
+ * The next statement of the app connection that starts with $sql and carries $bindings meets a lock
+ * conflict, once. PostgreSQL itself raises it, so what the statement runs in is aborted for real; Laravel
+ * knows a conflict by these very words. The closure returned says whether that moment came.
+ *
+ * @param  list<mixed>  $bindings
+ */
+function lockConflictOnce(string $sql, array $bindings = []): Closure
+{
+    $done = false;
+    DB::connection('pgsql')->beforeExecuting(function (string $query, array $with) use ($sql, $bindings, &$done): void {
+        if ($done || ! str_starts_with($query, $sql) || array_diff($bindings, array_filter($with, is_scalar(...))) !== []) {
+            return;
+        }
+        $done = true;
+        DB::unprepared("do \$\$ begin raise exception 'deadlock detected' using errcode = '40P01'; end \$\$");
+    });
+
+    return static function () use (&$done): bool {
+        return $done;
+    };
+}
+
+/**
  * Has $work happen, committed, at the worst moment: once, on a second connection (the default one
  * meanwhile), right before the app connection next locks a member's row. The closure returned says
  * whether that moment came.

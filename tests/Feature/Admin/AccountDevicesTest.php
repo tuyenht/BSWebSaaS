@@ -16,6 +16,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\Events\KeyWritten;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Http\Request;
 use Illuminate\Redis\RedisManager;
 use Illuminate\Session\Middleware\AuthenticateSession;
@@ -594,6 +595,31 @@ it('signs the other devices out on a password change and says how many', functio
         ->assertSee('Đã đổi mật khẩu. 2 thiết bị khác đã tự đăng xuất.'));
 
     expect(dvAlive($phone))->toBeFalse()->and(dvAlive($tablet))->toBeFalse()->and(dvAlive($support))->toBeFalse();
+});
+
+it('changes the password even when signing the other devices out meets a lock conflict', function (): void {
+    Exceptions::fake();
+    $user = dvMember();
+    dvThisSession();
+    $code = dvSupportCode($user, 1);
+    dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $code]);
+    $met = lockConflictOnce('insert into "audit_logs"', [SupportSessions::ENDED, $code]);
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->withQueryParams(['tab' => 'security'])->test(Account::class)
+        ->set('current_password', 'old-password-123')
+        ->set('password', 'mua-ca-phe-luc-7-gio')
+        ->set('password_confirmation', 'mua-ca-phe-luc-7-gio')
+        ->call('changePassword')
+        ->assertHasNoErrors()
+        ->assertSet('passwordChanged', true)
+        ->assertSet('passwordOthers', 0));
+
+    // the conflict undid its own savepoint alone; the new password signs those devices out by itself
+    expect($met())->toBeTrue()
+        ->and(Hash::check('mua-ca-phe-luc-7-gio', $user->fresh()->password))->toBeTrue()
+        ->and(dvEndRows($code))->toBe([])
+        ->and(AuditLog::query()->where('action', 'auth.password.changed')->where('actor_id', $user->id)->count())->toBe(1);
+    Exceptions::assertReported(DeadlockException::class);
 });
 
 it('says only that the password changed when no other device was signed in', function (): void {

@@ -1559,14 +1559,11 @@ final class Account extends Component
         }
 
         // Unlike a password change nothing else signs those devices out, so a failure is said out loud.
-        // In its own savepoint: a failed statement there must not abort the request's transaction,
-        // which still has to commit the change.
+        // In its own savepoint: a failed statement or a lock conflict there undoes that alone, and the
+        // request's transaction still commits the change.
         try {
             $others = DB::transaction(fn (): int => app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members']);
         } catch (Throwable $e) {
-            if (ConcurrencyError::is($e)) {
-                throw $e;
-            }
             report($e);
             $others = null;
         }
@@ -1920,12 +1917,9 @@ final class Account extends Component
     private function signOutOthersQuietly(User $user): int
     {
         try {
-            // in its own savepoint, so a failed statement there does not abort the password change
+            // in its own savepoint, so a failed statement or a lock conflict there does not undo the password change
             return DB::transaction(static fn (): int => app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members']);
         } catch (Throwable $e) {
-            if (ConcurrencyError::is($e)) {
-                throw $e;
-            }
             report($e);
 
             return 0;

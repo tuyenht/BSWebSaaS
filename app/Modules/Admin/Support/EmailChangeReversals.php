@@ -14,7 +14,6 @@ use App\Modules\Rbac\Actions\WithdrawSentPlatformInvitations;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Shared\Support\ConcurrencyError;
 use Carbon\CarbonInterface;
 use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Database\Eloquent\Builder;
@@ -421,12 +420,9 @@ final readonly class EmailChangeReversals
     private function endSessions(User $user): ?int
     {
         try {
-            // in its own savepoint, so a failed statement there does not abort the rest
+            // in its own savepoint, so a failed statement or a lock conflict there does not undo the rest
             return DB::transaction(fn (): int => $this->devices->signOutOthers($user, '')['members']);
         } catch (Throwable $e) {
-            if (ConcurrencyError::is($e)) {
-                throw $e;
-            }
             report($e);
 
             return null;
