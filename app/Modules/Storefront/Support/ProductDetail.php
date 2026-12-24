@@ -8,6 +8,7 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Contracts\PageLinks;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Components\ButtonLink;
 use Illuminate\Database\Eloquent\Collection;
@@ -121,6 +122,9 @@ final readonly class ProductDetail
      */
     public function related(Product $product, Taxonomy $category, string $locale): array
     {
+        if (! app(PlanWrites::class)->productsShown()) {
+            return [];   // a preview on a website whose plan has no products
+        }
         // The ltree path holds the ids from the root down; a category whose path was never written is its own root.
         $first = explode('.', (string) $category->path)[0];
         $rootId = ctype_digit($first) ? (int) $first : $category->id;

@@ -468,6 +468,20 @@ describe('under an approval workflow', function (): void {
         });
     });
 
+    it('is not a section the move dialog gives a reason for, though its workflow would refuse the post', function (): void {
+        pscIn(fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]));
+        $service = pscPost($this->services, 'published');
+        pscIn(fn () => $service->translations()->create(['locale' => 'en', 'title' => 'A service', 'slug' => 'a-service', 'status' => 'published', 'body' => ['blocks' => []]]));
+        $sections = fn (): array => pscIn(fn (): array => app(MoveEntryToSection::class)->sectionsFor($service->fresh(), $this->member, 'vi'));
+
+        // a section the plan gives: refused by its workflow, for a reason the dialog names it with
+        config(['tenancy.writes_by_plan' => false]);
+        expect($sections()['refused'])->toBe(['posts'])->and($sections()['refusal'])->not->toBeNull();
+
+        config(['tenancy.writes_by_plan' => true]);
+        expect($sections())->refused->toBe([])->refusal->toBeNull()->open->not->toContain('posts');
+    });
+
     it('comes off the website from the tab of a language it is not written in, in the one it has, and no version is made', function (string $written): void {
         pscIn(function (): void {
             foreach (['en', 'ja'] as $locale) {

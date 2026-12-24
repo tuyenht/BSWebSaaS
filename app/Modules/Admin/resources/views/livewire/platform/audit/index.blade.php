@@ -226,7 +226,7 @@
             @if ($staff !== null)
                 <div role="note" class="flex items-start gap-2 rounded bg-warning-soft px-3.5 py-3 text-warning-text">
                     <x-bs-admin::icon name="ri-user-shared" class="mt-0.5 size-5 shrink-0" />
-                    <span class="min-w-0 [overflow-wrap:anywhere]">{{ __('admin.audit.support_note', ['staff' => $staff, 'brand' => (string) config('admin.brand.name'), 'member' => $entries->member($openRow)]) }}@if ($reason !== null) {{ __('admin.audit.support_reason', ['reason' => $reason]) }}@endif</span>
+                    <span class="min-w-0 [overflow-wrap:anywhere]">{{ __('admin.audit.support_note', ['staff' => $staff, 'brand' => app(\App\Modules\Shared\Support\PlatformBrand::class)->name(), 'member' => $entries->member($openRow)]) }}@if ($reason !== null) {{ __('admin.audit.support_reason', ['reason' => $reason]) }}@endif</span>
                 </div>
             @endif
             <dl class="m-0 grid grid-cols-[minmax(0,8.125rem)_minmax(0,1fr)] gap-x-4 gap-y-2 @max-[25rem]:grid-cols-1 @max-[25rem]:gap-y-0.5">
