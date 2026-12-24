@@ -32,7 +32,7 @@
     "entries.ed.here_page": ":name is editing this page (since :time)",
     "entries.ed.here_many_post": "{1} :name and :n other person are editing this post (since :time)|[2,*] :name and :n other people are editing this post (since :time)",
     "entries.ed.here_many_page": "{1} :name and :n other person are editing this page (since :time)|[2,*] :name and :n other people are editing this page (since :time)",
-    "entries.ed.here_sub": "If you both save, the later save replaces the earlier one — talk to :name before you save.",
+    "entries.ed.here_sub": "If you both save, the one who saves later is asked which version to keep — talk to :name before you save.",
     "entries.ed.saved_post": ":name just saved this post at :time",
     "entries.ed.saved_page": ":name just saved this page at :time",
     "entries.ed.saved_sub": "When you press save, you are asked first, so :name's version is not overwritten.",

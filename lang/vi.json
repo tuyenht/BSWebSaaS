@@ -32,7 +32,7 @@
     "entries.ed.here_page": ":name đang sửa trang này (từ :time)",
     "entries.ed.here_many_post": ":name và :n người khác đang sửa bài này (từ :time)",
     "entries.ed.here_many_page": ":name và :n người khác đang sửa trang này (từ :time)",
-    "entries.ed.here_sub": "Hai người cùng lưu thì bản lưu sau thay bản trước — trao đổi với :name trước khi lưu.",
+    "entries.ed.here_sub": "Hai người cùng lưu thì người lưu sau được hỏi giữ bản nào — nên trao đổi với :name trước khi lưu.",
     "entries.ed.saved_post": ":name vừa lưu bài này lúc :time",
     "entries.ed.saved_page": ":name vừa lưu trang này lúc :time",
     "entries.ed.saved_sub": "Bạn bấm lưu thì hệ thống hỏi trước để không ghi đè bản của :name.",
