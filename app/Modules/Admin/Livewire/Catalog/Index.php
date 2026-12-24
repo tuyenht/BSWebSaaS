@@ -41,6 +41,7 @@ use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
@@ -454,7 +455,10 @@ final class Index extends Component
         $this->say(__('catalog.toast_trashed', ['name' => $this->nameOf($product)]), 'success', ['kind' => 'untrash', 'ulid' => $ulid]);
     }
 
-    /** Back from the Trash as a draft (the product is not on the website until someone publishes it again). */
+    /**
+     * Back from the Trash as a draft (the product is not on the website until someone publishes it again).
+     * With no products in the plan nobody could publish it again, and only a slip comes back: as it was.
+     */
     public function restore(string $ulid): void
     {
         $this->guardWrite('restore');
@@ -467,8 +471,11 @@ final class Index extends Component
         $this->guardRow('restore', $product);
         $before = $product->status;
         $product->restore();
-        $product->forceFill(['status' => 'draft'])->save();
-        $this->say(__('catalog.toast_restored', ['name' => $this->nameOf($product)]), 'success', ['kind' => 'retrash', 'ulid' => $ulid, 'status' => $before]);
+        $asDraft = app(PlanWrites::class)->productsWritable();
+        if ($asDraft) {
+            $product->forceFill(['status' => 'draft'])->save();
+        }
+        $this->say($asDraft ? __('catalog.toast_restored', ['name' => $this->nameOf($product)]) : __('catalog.toast_undone'), 'success', ['kind' => 'retrash', 'ulid' => $ulid, 'status' => $before]);
     }
 
     /** The status menu on a row: published, draft or archived. A product in the Trash is refused. */
@@ -819,18 +826,21 @@ final class Index extends Component
         );
     }
 
-    /** "Khôi phục (N)" on the Trash: back as drafts. */
+    /** "Khôi phục (N)" on the Trash: back as drafts, or as they were (restore()); all of them or, when the plan refuses one, none. */
     public function bulkRestore(): void
     {
         $this->guardWrite('restore');
         $done = 0;
         $undo = [];
-        if (! $this->atomic(function () use (&$done, &$undo): void {
+        $asDraft = app(PlanWrites::class)->productsWritable();
+        if (! $this->atomic(function () use ($asDraft, &$done, &$undo): void {
             foreach ($this->pickRows($this->selected, true) as $product) {
                 $this->guardRow('restore', $product);
                 $undo[$product->ulid] = $product->status;
                 $product->restore();
-                $product->forceFill(['status' => 'draft'])->save();
+                if ($asDraft) {
+                    $product->forceFill(['status' => 'draft'])->save();
+                }
                 $done++;
             }
         })) {
@@ -843,7 +853,7 @@ final class Index extends Component
         }
         $this->selected = [];
         $this->say(
-            __('catalog.bulk_restored', ['count' => $done]),
+            $asDraft ? __('catalog.bulk_restored', ['count' => $done]) : __('catalog.toast_undone'),
             'success',
             ['kind' => 'bulk_retrash', 'items' => $undo],
         );

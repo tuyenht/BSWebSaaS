@@ -372,6 +372,32 @@ describe('products in a plan without them', function (): void {
             expect($live())->toBe($all);
         });
 
+        // the message is gone: «Khôi phục» in the Trash and in the editor bring a slip back as it was too,
+        // since nobody could publish a draft again
+        plwIn(1, function () use ($list, $live, $all, $member): void {
+            $undone = __('catalog.toast_undone');
+            $list()->call('trash', $all[0]);
+            $list()->call('setTab', 'trash')->call('restore', $all[0])->assertSet('toastMsg', $undone);
+            expect($live())->toBe($all);
+            $list()->call('toggleSelect', [$all[1], $all[2]])->call('bulkTrash');
+            $list()->call('setTab', 'trash')->call('toggleSelect', [$all[1], $all[2]])->call('bulkRestore')->assertSet('toastMsg', $undone);
+            expect($live())->toBe($all);
+            Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $all[0]])
+                ->call('trash')->call('restore')->assertDispatched('bs-toast', text: $undone)->assertSet('status', 'published');
+            expect($live())->toBe($all);
+        });
+
+        // one of the ticked products went there too long ago: none comes back, and the plan's words say why
+        plwIn(1, function () use ($list, $live, $all, $words): void {
+            $list()->call('trash', $all[0]);
+            $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
+            $list()->call('trash', $all[1]);
+            $list()->call('setTab', 'trash')->call('toggleSelect', [$all[0], $all[1]])->call('bulkRestore')->assertSet('toastMsg', $words);
+            expect($live())->toBe([$all[2]]);
+            Product::onlyTrashed()->update(['deleted_at' => null]);
+            $this->travelBack();
+        });
+
         plwIn(1, function () use ($list, $live, $all, $words, $member): void {
             $row = $list()->call('trash', $all[0]);
             $rows = $list()->call('toggleSelect', [$all[1]])->call('bulkTrash');
@@ -826,6 +852,26 @@ describe('a content pack', function (): void {
         expect($exit)->toBe(0, $output);
         plwIn($this->packSite, fn () => expect($post->fresh()->trashed())->toBeFalse()
             ->and($post->fresh()->taxonomies()->pluck('taxonomies.id')->all())->toBe([$category('dich-vu')]));
+    });
+
+    it('is refused whole when it files a post trashed a moment ago under a section the plan does not give', function (): void {
+        plwPlan($this->packSite, ['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX] + PLW_SECTIONS);
+        app()->forgetScopedInstances();
+        [$exit, $output] = ContentPacks::load();
+        expect($exit)->toBe(0, $output);
+        $post = plwIn($this->packSite, function (): Entry {
+            $post = Entry::query()->whereHas('translations', fn ($query) => $query->where('slug', 'giai-thuong-mau'))->firstOrFail();
+            $post->delete();
+            SiteFeature::query()->create(['feature_key' => 'sections.news', 'value' => false]);
+
+            return $post;
+        });
+        app()->forgetScopedInstances();
+
+        [$exit, $output] = ContentPacks::load('demo-co', ['post:giai-thuong-mau']);
+
+        expect($exit)->toBe(1)->and($output)->toContain('rolled back; nothing was changed')
+            ->and(plwIn($this->packSite, fn (): bool => $post->fresh()->trashed()))->toBeTrue();
     });
 
     it('loads in a plan that takes them all', function (): void {

@@ -729,6 +729,10 @@ describe('the list', function (): void {
             $list->call('trash', $post->ulid)->assertSet('trashUndo', [$post->ulid])->call('undoTrash')
                 ->assertSet('toastMsg', __('entries.undo_trash_done', ['count' => 1, 'noun' => __('entries.noun_post')]));
             expect(Entry::query()->whereKey($post->id)->value('status'))->toBe('published');
+
+            // from the Trash too, once the message is gone
+            $list->call('trash', $post->ulid)->call('restore', $post->ulid);
+            expect(Entry::query()->whereKey($post->id)->value('status'))->toBe('published');
         });
     });
 

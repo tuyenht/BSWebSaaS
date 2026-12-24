@@ -572,10 +572,13 @@ final class Editor extends Component
         }
     }
 
+    /** $asDraft: «Khôi phục»; with no products in the plan nobody could publish it again, so a slip comes back as it was. */
     private function bringBack(bool $asDraft): void
     {
         abort_if($this->ulid === null, 404);
         abort_unless($this->entitled(), 403);
+        $said = $asDraft;
+        $asDraft = $asDraft && app(PlanWrites::class)->productsWritable();
 
         $back = DB::transaction(function () use ($asDraft): ?Product {
             $product = Product::onlyTrashed()->where('ulid', $this->ulid)->lockForUpdate()->first();
@@ -607,8 +610,8 @@ final class Editor extends Component
         $this->canEdit = Gate::allows('update', $back);
         $this->mayTrash = $this->canEdit && $this->mayDelete($back);
         $this->readLangBar($back);
-        if ($asDraft) {
-            $this->dispatch('bs-toast', text: Cast::string(__('catalog.ed.toast_restored')));
+        if ($said) {
+            $this->dispatch('bs-toast', text: Cast::string(__($asDraft ? 'catalog.ed.toast_restored' : 'catalog.toast_undone')));
         }
     }
 
