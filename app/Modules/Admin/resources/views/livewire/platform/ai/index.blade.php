@@ -62,7 +62,7 @@
                 </div>
             @elseif ($empty)
                 <div class="flex flex-col items-start gap-3 {{ $card }} px-4 py-5">
-                    <x-bs-admin::icon name="ri-robot-2" class="size-[calc(1.75rem+var(--user-text-boost))] text-accent" />
+                    <x-bs-admin::icon name="ri-robot-2" class="size-[calc(1.75rem+var(--user-text-boost))] text-primary-text" />
                     <h2 class="{{ $h2 }}">{{ __('admin.aic.empty_title') }}</h2>
                     <p class="m-0 max-w-[66ch] text-body">{{ __('admin.aic.empty_text') }}</p>
                     <ol class="m-0 flex list-decimal flex-col gap-1.5 ps-5 text-body">
@@ -85,7 +85,7 @@
                         @if ($ceiling > 0)
                             <span class="text-caption text-text-muted">{{ __('admin.aic.kpi_ceiling', ['amount' => AiMoney::usd($ceiling)]) }}</span>
                             <div class="mt-1 h-2 overflow-hidden rounded bg-surface-hover" role="img" aria-label="{{ __('admin.aic.kpi_meter', ['n' => $pct]) }}">
-                                <i @class(['block h-full rounded', 'bg-admin-warning' => $pct > 80, 'bg-accent' => $pct <= 80]) style="width:{{ min(100, $pct) }}%"></i>
+                                <i @class(['block h-full rounded', 'bg-warning-base' => $pct > 80, 'bg-primary-text' => $pct <= 80]) style="width:{{ min(100, $pct) }}%"></i>
                             </div>
                         @endif
                     </div>
@@ -100,7 +100,7 @@
                             <div class="inline-flex flex-wrap rounded border border-border-input" role="group" aria-label="{{ __('admin.aic.split_label') }}">
                                 @foreach ([Data::BY_PROVIDER, Data::BY_JOB] as $key)
                                     <button type="button" wire:click="splitBy('{{ $key }}')" aria-pressed="{{ $by === $key ? 'true' : 'false' }}"
-                                        @class(['min-h-11 px-3 text-small focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent', 'bg-accent/10 font-semibold text-accent' => $by === $key, 'text-text-strong' => $by !== $key])>{{ __('admin.aic.by_'.$key) }}</button>
+                                        @class(['min-h-11 px-3 text-small focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text', 'bg-primary-soft font-semibold text-primary-text' => $by === $key, 'text-text-strong' => $by !== $key])>{{ __('admin.aic.by_'.$key) }}</button>
                                 @endforeach
                             </div>
                         </div>
@@ -108,7 +108,7 @@
                             @foreach ($split as $bar)
                                 <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 @min-[30rem]/ai:grid-cols-[minmax(7.5rem,11.25rem)_minmax(0,1fr)_minmax(5.5rem,auto)]">
                                     <span class="min-w-0 text-body [overflow-wrap:anywhere]">{{ $bar['kind'] !== Data::NAMED ? __('admin.aic.split_'.$bar['kind']) : ($by === Data::BY_JOB ? __('admin.aic.bar_'.$bar['key']) : $bar['key']) }}</span>
-                                    <div class="order-3 col-span-full h-3 overflow-hidden rounded-sm bg-surface-hover @min-[30rem]/ai:order-none @min-[30rem]/ai:col-span-1" aria-hidden="true"><i class="block h-full rounded-sm bg-accent" style="width:{{ max(2, intdiv($bar['micro'] * 100, $most)) }}%"></i></div>
+                                    <div class="order-3 col-span-full h-3 overflow-hidden rounded-sm bg-surface-hover @min-[30rem]/ai:order-none @min-[30rem]/ai:col-span-1" aria-hidden="true"><i class="block h-full rounded-sm bg-primary-text" style="width:{{ max(2, intdiv($bar['micro'] * 100, $most)) }}%"></i></div>
                                     <b class="text-end font-semibold tabular-nums text-text-strong">{{ AiMoney::usd($bar['micro']) }}</b>
                                 </div>
                             @endforeach
@@ -130,10 +130,10 @@
                             @foreach ($attention as $item)
                                 @php
                                     [$icon, $ink, $goes] = match ($item['kind']) {
-                                        'data' => ['ri-shield-keyhole', 'text-accent', null],
-                                        'no_route' => ['ri-route', 'text-admin-danger-text', Access::ROUTES],
-                                        'one_provider' => ['ri-git-branch', 'text-admin-warning-text', Access::ROUTES],
-                                        'price' => ['ri-calendar-event', 'text-admin-warning-text', Access::MODELS],
+                                        'data' => ['ri-shield-keyhole', 'text-primary-text', null],
+                                        'no_route' => ['ri-route', 'text-danger-text', Access::ROUTES],
+                                        'one_provider' => ['ri-git-branch', 'text-warning-text', Access::ROUTES],
+                                        'price' => ['ri-calendar-event', 'text-warning-text', Access::MODELS],
                                     };
                                     $next = $item['channel'] === null ? null : $catalog->next->get($item['channel']);
                                     $name = in_array($item['kind'], ['no_route', 'one_provider'], true) ? __('admin.aic.job_'.$item['subject']) : $item['subject'];
@@ -222,8 +222,8 @@
                             </div>
                             <ol class="m-0 flex list-none flex-col gap-2 p-4">
                                 @foreach ($catalog->route($job) as $i => $step)
-                                    <li @class(['flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-md border px-2.5 py-2', 'border-accent' => $i === 0, 'border-border' => $i > 0])>
-                                        <span @class(['min-w-18 text-caption font-semibold', 'text-accent' => $i === 0, 'text-text-muted' => $i > 0])>{{ $i === 0 ? __('admin.aic.main') : __('admin.aic.fallback', ['n' => $i]) }}</span>
+                                    <li @class(['flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-md border px-2.5 py-2', 'border-primary-text' => $i === 0, 'border-border' => $i > 0])>
+                                        <span @class(['min-w-18 text-caption font-semibold', 'text-primary-text' => $i === 0, 'text-text-muted' => $i > 0])>{{ $i === 0 ? __('admin.aic.main') : __('admin.aic.fallback', ['n' => $i]) }}</span>
                                         <div class="min-w-0 flex-[1_1_11.25rem]">
                                             <b class="block text-text-strong [overflow-wrap:anywhere]">{{ $step['runs'] ? $step['model'] : __('admin.aic.cannot_run', ['model' => $step['model']]) }}</b>
                                             <span class="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-text-muted">{{ $step['provider'] }}
