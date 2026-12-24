@@ -10,14 +10,19 @@ namespace App\Modules\Theme\Components;
  * value `<prop>_do`, ButtonLink). A slide whose button label is blank has no such button.
  *
  * An older block kept one pair of buttons for the whole band, at the top of its props. The page never
- * reads them: every road that writes a body (the editor, a restored version, block slots, a content
- * pack) passes it through move() first, which gives every slide the band's button fields it does not
- * hold yet (board 27 `slMig`) and drops the band's own. A link moves with its typed value as one: a
- * slide that holds either part of a link keeps its own.
+ * reads them. move() gives every slide the band's button fields it does not hold yet (board 27
+ * `slMig`) and drops the band's own; a link moves with its typed value as one, so a slide that holds
+ * either part of a link keeps its own. The page, shared-block and category-band editors (on opening,
+ * saving and previewing), a restored version, the block slots and a content pack run it. A copy of a
+ * stored body (a duplicate, an AI translation, a pending change put live) is taken as it is, and
+ * relies on cms:slider-slide-buttons having run.
  */
 final class SlideButtons
 {
     public const string TYPE = 'hero_slider';
+
+    /** The most bytes move() adds to one slider (the band's fields times its slides): as much as a whole page body may hold. */
+    public const int MAX_COPIED_BYTES = 262_144;
 
     /** The band's button fields an older block holds, in groups that move together (a link with its typed value). */
     private const array GROUPS = [
@@ -46,16 +51,31 @@ final class SlideButtons
     }
 
     /**
+     * Whether giving each slide its copy of the band's button fields would add more than
+     * MAX_COPIED_BYTES: a few long values times very many slides, which only a made-up request sends.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function tooLargeToMove(array $props): bool
+    {
+        $slides = is_array($props['slides'] ?? null) ? count($props['slides']) : 0;
+        $band = array_intersect_key($props, array_flip(array_merge(...self::GROUPS)));
+
+        return $band !== [] && $slides * strlen(serialize($band)) > self::MAX_COPIED_BYTES;
+    }
+
+    /**
      * $props with the band's buttons moved onto each slide that holds none of its own (a field at a
      * time; a link and its typed value together) and the band's own fields dropped. Props with no
-     * band button come back as they were, so a second run changes nothing.
+     * band button come back as they were, so a second run changes nothing. So do props too large to
+     * copy (tooLargeToMove): the check of what is stored (ValidPageJson) refuses them.
      *
      * @param  array<array-key, mixed>  $props
      * @return array<array-key, mixed>
      */
     public static function move(array $props): array
     {
-        if (! self::hasBand($props)) {
+        if (! self::hasBand($props) || self::tooLargeToMove($props)) {
             return $props;
         }
 
@@ -152,6 +172,9 @@ final class SlideButtons
         $moved = 0;
         foreach ($blocks as $i => $block) {
             if (is_array($block) && ($block['type'] ?? null) === self::TYPE && is_array($block['props'] ?? null) && self::hasBand($block['props'])) {
+                if (self::tooLargeToMove($block['props'])) {
+                    continue;
+                }
                 $block['props'] = self::move($block['props']);
                 $blocks[$i] = $block;
                 $moved++;

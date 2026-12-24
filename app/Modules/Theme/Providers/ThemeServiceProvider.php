@@ -170,8 +170,9 @@ final class ThemeServiceProvider extends ServiceProvider
         // The home slider: up to five photos, each with a heading, a line and its own two buttons (a
         // blank label = no such button on that slide). autoplay is seconds per slide (0 = off, else
         // 5–15); overlay is the darkening over the photos in percent (55–80, so white text stays
-        // readable on any picture). The band itself has no button: SlideButtons::move gives the slides
-        // those of a body that still holds some, on every road that writes one.
+        // readable on any picture). The band itself has no button. SlideButtons::move gives the slides
+        // those of an older body where blocks come in from outside (the block editors, a restored
+        // version, block slots, a content pack); a copy of a stored body is taken as it is.
         'hero_slider' => [
             'slides' => ['type' => 'list', 'of' => [
                 'image_url' => ['type' => 'image'],
