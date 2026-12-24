@@ -56,6 +56,8 @@ async function open(path = '/home', { livewireFirst = false } = {}) {
         window.eval(script('admin-nav-loading.js'));
         window.eval(script('admin-leave.js', ['guardLeave']));
     };
+    // heard before our own listener, which hides the steps of its way back from everyone after it
+    window.addEventListener('popstate', () => page.arrived?.(), true);
     if (! livewireFirst) {
         ours();
     }
@@ -71,6 +73,7 @@ async function open(path = '/home', { livewireFirst = false } = {}) {
         $,
         calls,
         problems,
+        arrived: null, // called when a step through the history ends
         asked: () => calls.map((c) => c.uri),
         connect(on) {
             connected = on;
@@ -468,11 +471,46 @@ test('Back pressed just as a step back fails: no entry loses its address', optio
     }
 });
 
+// From here on a timer of the page that is due waits while a step through the history is on its way.
+// `after()`, called when a step has just been asked for: jsdom does it in two setImmediate, one after the other, and
+// ours come right behind them, also when the step leads nowhere and sends no event.
+function holdTimers(window) {
+    const { setTimeout: set, clearTimeout: clear } = window;
+    const now = new Map(); // the number the page has for a timer → the one it runs under now
+    let onTheWay = 0;
+    window.setTimeout = (f, ms, ...rest) => {
+        const id = set.call(window, function due() {
+            if (onTheWay > 0) {
+                now.set(id, set.call(window, due, 0));
+                return;
+            }
+            now.delete(id);
+            f(...rest);
+        }, ms);
+        now.set(id, id);
+        return id;
+    };
+    window.clearTimeout = (id) => {
+        clear.call(window, now.get(id) ?? id);
+        now.delete(id);
+    };
+    return {
+        after() {
+            onTheWay++;
+            setImmediate(() => setImmediate(() => onTheWay--));
+        },
+    };
+}
+
 // Entries /home · /old · /a and, with `ahead`, /b, on /a. A step of `failing` entries whose page does not come,
-// and the visitor's own step of `own`, pressed just then. `oursAfter`: how many ms after the visitor's our way
-// back starts (the browser counts it from where the visitor's ended; at 0, from where both were asked for);
-// below 0, the visitor's comes that much after ours.
-async function stepsOfOneMoment(failing, own, ahead, oursAfter) {
+// and the visitor's own step of `own`, pressed just then. `order` of the two in the browser:
+// - 'visitor, ours': ours is asked for as the visitor's ends, and counted from there;
+// - 'both': the two are asked for at once, the visitor's first, both counted from the same entry;
+// - 'ours, visitor': the visitor's comes as ours ends.
+// The second step follows the first one's popstate, not a clock, and the page's own timers wait for a step that
+// has been asked for: on a busy machine jsdom can take longer over it than the pause after which the way back is
+// over, and that step would then be a new one, not of this moment.
+async function stepsOfOneMoment(failing, own, ahead, order) {
     const page = await open();
     const ids = ahead ? ['#old', '#a', '#b'] : ['#old', '#a'];
     for (const id of ids) {
@@ -497,20 +535,29 @@ async function stepsOfOneMoment(failing, own, ahead, oursAfter) {
     await page.step(failing);
     await page.shows(`busy ${page.window.location.pathname} /a usable`);
     const steps = [];
-    const go = (n) => page.window.History.prototype.go.call(history, n);
+    const timers = holdTimers(page.window);
+    const go = (n) => {
+        page.window.History.prototype.go.call(history, n);
+        timers.after();
+    };
     history.go = (n) => {
         steps.push(n);
         if (steps.length > 1) {
             go(n);
             return;
         }
-        const [first, second] = oursAfter < 0 ? [n, own] : [own, n];
-        go(first);
-        if (oursAfter === 0) {
+        const [first, second] = order === 'ours, visitor' ? [n, own] : [own, n];
+        // a step past the last page goes nowhere and ends with no event
+        if (order === 'both' || (first > 0 && page.window.location.pathname === '/b')) {
+            go(first);
             go(second);
-        } else {
-            setTimeout(() => go(second), Math.abs(oursAfter));
+            return;
         }
+        page.arrived = () => {
+            page.arrived = null;
+            go(second);
+        };
+        go(first);
     };
     page.connect(false);
     await sleep(10);
@@ -544,8 +591,8 @@ for (const [failing, own, ahead, name] of [
     [-2, 1, false, 'two back fail, Forward pressed, no page after this one'],
 ]) {
     test(`two steps of one moment (${name}): the way back ends on the entry it left`, options, async () => {
-        for (const oursAfter of [5, 0, -5, -30]) {
-            await stepsOfOneMoment(failing, own, ahead, oursAfter);
+        for (const order of ['visitor, ours', 'both', 'ours, visitor']) {
+            await stepsOfOneMoment(failing, own, ahead, order);
         }
     });
 }
