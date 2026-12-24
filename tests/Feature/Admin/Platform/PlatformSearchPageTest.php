@@ -271,7 +271,7 @@ it('shows a website\'s status in the board\'s words, and none on a customer or a
 
     expect(array_column($groups['sites']['rows'], 'statusText', 'title'))->toEqualCanonicalizing([
         'Web Lò Hơi 1' => 'Đang chạy', 'Lò Hơi tạm' => 'Tạm ngưng', 'Lò Hơi đang tạo' => 'Đang chuẩn bị', 'Lò Hơi cũ' => 'Đã đóng',
-        'Lò Hơi nghỉ' => 'Tạm dừng (lâu không dùng)',
+        'Lò Hơi nghỉ' => 'Tạm dừng',
     ])->and(array_column($groups['customers']['rows'], 'statusText'))->toBe([null]);
     $dom = HTMLDocument::createFromString((string) $page->html(), LIBXML_NOERROR);
     expect($dom->querySelectorAll('[data-ks-row] [data-s]'))->toHaveCount(5)
