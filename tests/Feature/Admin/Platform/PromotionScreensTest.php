@@ -722,7 +722,8 @@ it('lists the uses that stand, each with its customer, order, money and what bec
     $page = Livewire::actingAs($staff)->test(Show::class, ['promotion' => $ulid])
         ->assertSee('Lượt đã dùng · 3')->assertSee($code($open))->assertSee($code($part))->assertDontSee($code($gone))
         ->assertSee('10.000 ₫')->assertSee('2.500 ₫')->assertSee(DB::table('tenants')->where('id', 1)->value('name'))
-        ->assertSee('Chờ thanh toán')->assertSee('Đã thanh toán')->assertSee('Hoàn một phần')->assertDontSee('Đã hủy')->assertDontSee('nextUses', false);
+        ->assertSee('Chờ thanh toán')->assertSee('Đã thanh toán')->assertSee('Hoàn một phần')->assertDontSee('Đã hủy')->assertDontSeeHtml('wire:click="nextUses"')
+        ->assertSeeHtml('<th scope="col">'.__('admin.promo_use_order').'</th>');
     expect($page->html())->not->toContain('@anvinh.test');
 });
 

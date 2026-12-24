@@ -126,10 +126,10 @@ function espTooBig(): string
     return 'Trang chứa tối đa 256 KB nội dung nên chưa thêm được khối này. Xóa bớt khối hoặc rút gọn nội dung rồi thử lại.';
 }
 
-/** What a member is told of the things a pasted block names that are no longer on the website. */
-function espGone(int $n): string
+/** What a member is told of the things a pasted block names that cannot be used on this page. */
+function espGone(int $n, string $list): string
 {
-    return "Có {$n} ảnh, tệp, trang, sản phẩm, chuyên mục hoặc biểu mẫu không còn trên website — hãy kiểm tra và chọn lại.";
+    return "Có {$n} phần không dùng được ở đây: {$list} — hãy kiểm tra và chọn lại.";
 }
 
 /** A block on this member's clipboard of website 1, as «Sao chép khối» leaves it. */
@@ -311,7 +311,11 @@ it('leaves out a picture or a file no longer on the website, and says so', funct
 
         $c = espEditor($member, espPage($member, [espCta('A')], 'dich'));
         $c->call('pasteBlock')->assertHasNoErrors()->assertReturned(1)
-            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1));
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1, match ($case) {
+                'deleted picture', 'another website\'s picture' => '1 ảnh',
+                'a page deleted for good' => '1 trang',
+                default => '1 tệp',
+            }));
 
         $pasted = $c->get('blocks.1.props');
         match ($case) {
@@ -697,7 +701,7 @@ it('looks up what each slide\'s own button leads to, and leaves out only what is
 
         $c = espEditor($member, espPage($member, [espCta('A')], 'dich'));
         $c->call('pasteBlock')->assertHasNoErrors()->assertReturned(1)
-            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(2));
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(2, '1 trang, 1 tệp'));
 
         expect(array_column($c->get('blocks.1.props.slides'), 'cta_url_do'))->toBe([
             ['k' => 'page', 'page' => $page->ulid],
@@ -730,7 +734,7 @@ it('leaves out a background video no longer in the library', function (): void {
         $video->delete();
 
         $c = espEditor($member, espPage($member, [espCta('A')]));
-        $c->call('pasteBlock')->assertReturned(1)->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1));
+        $c->call('pasteBlock')->assertReturned(1)->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1, '1 video'), stay: true, close: __('admin.close'));
 
         expect($c->get('blocks.1.props.bg_video'))->toBeNull();
     });
@@ -755,7 +759,9 @@ it('keeps a category of this website on a pasted grid, and leaves out any other'
 
         $c = espEditor($member, espPage($member, [espCta('A')]))->call('openBuilder');
         $c->call('pasteBlock')->assertHasNoErrors()->assertReturned(1)
-            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối'.($kept === null ? '. '.espGone(1) : ''));
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối'.($kept === null
+                ? '. '.espGone(1, $case === 'one of the wrong kind' ? 'chuyên mục «Dự án»' : '1 chuyên mục')
+                : ''));
 
         expect($c->get('blocks.1.props.taxonomy_key'))->toBe($kept)
             ->and($c->get('blocks.1.props'))->not->toHaveKey('taxonomy_slug');
@@ -794,9 +800,10 @@ it('neither offers nor keeps a category of the documents section while the plan 
 });
 
 it('keeps the picked products of this website, in their order, and leaves out the others', function (): void {
+    enableCatalog();
     $foreign = app(Tenancy::class)->enter(2, fn (): string => StorefrontCards::product('Máy site hai', 'may-site-hai')->ulid);
     app(Tenancy::class)->enter(1, function () use ($foreign): void {
-        $member = espMember();
+        $member = espMember(['entries.view', 'entries.create', 'entries.edit.any', 'catalog.view']);
         $first = StorefrontCards::product('Máy A', 'may-a');
         $gone = StorefrontCards::product('Máy B', 'may-b');
         $last = StorefrontCards::product('Máy C', 'may-c');
@@ -805,7 +812,7 @@ it('keeps the picked products of this website, in their order, and leaves out th
 
         $c = espEditor($member, espPage($member, [espCta('A')]));
         $c->call('pasteBlock')->assertHasNoErrors()->assertReturned(1)
-            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(2));
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(2, 'sản phẩm «Máy B», 1 sản phẩm'));
 
         expect($c->get('blocks.1.props.product_keys'))->toBe([$last->ulid, $first->ulid]);
     });
@@ -821,12 +828,79 @@ it('says a pasted form is gone and keeps its name, so it never sends to another 
         // the same key on another website is not this website's form
         espClip($member, ['type' => 'form', 'props' => ['form_key' => 'bao-gia']]);
         $c = espEditor($member, espPage($member, [espCta('A')]))->call('openBuilder');
-        $c->call('pasteBlock')->assertReturned(1)->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1))->assertSee($asks);
+        $c->call('pasteBlock')->assertReturned(1)->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1, '1 biểu mẫu'))->assertSee($asks);
         expect($c->get('blocks.1.props.form_key'))->toBe('bao-gia');
 
         espClip($member, ['type' => 'form', 'props' => ['form_key' => 'contact']]);
         $d = espEditor($member, espPage($member, [espCta('B')], 'co-form'))->call('openBuilder');
         $d->call('pasteBlock')->assertReturned(1)->assertDispatched('bs-toast', text: 'Đã dán khối: Khối')->assertDontSee($asks);
+
+        // one switched off is still known by its name
+        Form::query()->create(['key' => 'tu-van', 'name' => ['vi' => 'Nhận tư vấn'], 'status' => 'disabled']);
+        espClip($member, ['type' => 'form', 'props' => ['form_key' => 'tu-van']]);
+        $d->call('pasteBlock')->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1, 'biểu mẫu «Nhận tư vấn»'));
+    });
+});
+
+it('names at most three of the things left out of a pasted block, those with a name first, then how many more', function (): void {
+    enableCatalog();
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = espMember(['entries.view', 'entries.create', 'entries.edit.any', 'catalog.view']);
+        $keys = [];
+        foreach (['a', 'b', 'c', 'd'] as $n) {
+            $product = StorefrontCards::product('Máy '.strtoupper($n), 'may-'.$n);
+            $keys[] = $product->ulid;
+            $product->delete();
+        }
+        // two more this website never had
+        $keys[] = (string) Str::ulid();
+        $keys[] = (string) Str::ulid();
+        espClip($member, ['type' => 'product_grid', 'props' => ['heading' => 'Máy bán chạy', 'source' => 'picked', 'product_keys' => $keys]]);
+
+        espEditor($member, espPage($member, [espCta('A')]))->call('pasteBlock')->assertHasNoErrors()->assertReturned(1)
+            ->assertDispatched('bs-toast', function (string $name, array $params): bool {
+                return preg_match('/^Đã dán khối: Khối\. Có 6 phần không dùng được ở đây: (sản phẩm «Máy [A-D]», ){2}sản phẩm «Máy [A-D]» và 3 phần khác — hãy kiểm tra và chọn lại\.$/u', $params['text']) === 1
+                    && $params['stay'] === true && $params['close'] === __('admin.close');
+            });
+    });
+});
+
+it('names no product a pasted block left out to a member who may not see it, only counts it', function (): void {
+    enableCatalog();
+    app(Tenancy::class)->enter(1, function (): void {
+        $moulds = app(CreateTaxonomy::class)->handle('product_cat', null, new TaxonomyData(names: ['vi' => 'Khuôn']));
+        $keys = [];
+        foreach (['Khuôn ép nhựa' => [$moulds->id], 'Đồ gá hàn' => []] as $name => $categories) {
+            $product = StorefrontCards::product($name, Str::slug($name));
+            if ($categories !== []) {
+                $product->assignCategories($categories);
+            }
+            $keys[] = $product->ulid;
+            $product->delete();
+        }
+        $pasted = function (User $member, string $gone) use ($keys): void {
+            espClip($member, ['type' => 'product_grid', 'props' => ['heading' => 'Máy bán chạy', 'source' => 'picked', 'product_keys' => $keys]]);
+            espEditor($member, espPage($member, [espCta('A')]))->call('pasteBlock')->assertHasNoErrors()
+                ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.$gone);
+        };
+
+        $limited = espMember(['entries.view', 'entries.create', 'entries.edit.any', 'catalog.view']);
+        DB::table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $limited->id, 'taxonomy_id' => $moulds->id]);
+        app(CategoryScopes::class)->forget();
+        $pasted($limited, espGone(2, 'sản phẩm «Khuôn ép nhựa», 1 sản phẩm'));
+
+        $pasted(espMember(), espGone(2, '2 sản phẩm'));
+    });
+});
+
+it('shortens a long name in the message of a paste', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = espMember();
+        Form::query()->create(['key' => 'dai', 'name' => ['vi' => str_repeat('a', 90)], 'status' => 'disabled']);
+        espClip($member, ['type' => 'form', 'props' => ['form_key' => 'dai']]);
+
+        espEditor($member, espPage($member, [espCta('A')]))->call('openBuilder')->call('pasteBlock')
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1, 'biểu mẫu «'.str_repeat('a', 60).'…»'));
     });
 });
 
@@ -840,7 +914,7 @@ it('pastes formatted text with its pictures shown by address, without those gone
 
         $c = espEditor($member, espPage($member, [espCta('A')]));
         $c->call('pasteBlock')->assertHasNoErrors()->assertReturned(1)
-            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1));
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: Khối. '.espGone(1, '1 ảnh'));
 
         $shown = $c->get('blocks.1.props.html');
         expect($shown)->toContain('alt="Còn"')->toContain($kept->storage_key)

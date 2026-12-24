@@ -375,7 +375,7 @@ final readonly class ApproveEntryForLater
      */
     public function holdTakenAddress(Entry $entry, RouteConflictException $conflict): bool
     {
-        return $this->leaveQueue($entry, 'failed_address', ['held' => self::HELD_ADDRESS, 'path' => $conflict->path],
+        return $this->leaveQueue($entry, 'failed_address', ['held' => self::HELD_ADDRESS, 'path' => $conflict->path, 'locale' => $conflict->locale],
             static fn (string $locale): array => ['path' => $conflict->address($locale)]);
     }
 
@@ -457,6 +457,7 @@ final readonly class ApproveEntryForLater
                 $atStart = $stage instanceof WorkflowState && $stage->is_initial;
             }
             $status = $atStart ? EntryStatus::Draft->value : EntryStatus::Pending->value;
+            $mark += ['slot' => $this->slotOf($entry)];
 
             $entry->update(['status' => $status, 'published_at' => null, 'scheduled_by' => null]
                 + ($workflow instanceof Workflow ? [] : ['workflow_state' => null]));
@@ -476,6 +477,12 @@ final readonly class ApproveEntryForLater
 
             return true;
         });
+    }
+
+    /** The time the post was due, for its audit line: read before the entry's time is cleared. */
+    private function slotOf(Entry $entry): ?string
+    {
+        return $entry->published_at?->toImmutable()->utc()->format(DATE_ATOM);
     }
 
     /**
@@ -509,12 +516,13 @@ final readonly class ApproveEntryForLater
         $stage = $workflow->states->firstWhere('key', EntryWorkflowResolver::originIn($workflow, $entry));
         $atStart = $stage instanceof WorkflowState && $stage->is_initial;
         $status = $atStart ? EntryStatus::Draft->value : EntryStatus::Pending->value;
+        $slot = $this->slotOf($entry);
 
         $entry->update(['status' => $status, 'published_at' => null, 'scheduled_by' => null]);
         if ($atStart) {
             $this->translationsToDraft($entry);
         }
-        EntryStatusAudit::record($entry, EntryStatus::Scheduled->value, $status, 'scheduler', null, ['held' => $why], actorLabel: 'system');
+        EntryStatusAudit::record($entry, EntryStatus::Scheduled->value, $status, 'scheduler', null, ['held' => $why, 'slot' => $slot], actorLabel: 'system');
         if ($locale !== null) {
             $this->notifier->scheduleFailed($entry, $locale, $approverId, $atStart ? self::HELD_TO_DRAFT : $why);
         }

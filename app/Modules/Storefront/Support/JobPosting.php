@@ -8,6 +8,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\JobDeadline;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 
 /**
@@ -104,7 +105,7 @@ final readonly class JobPosting
     private function firstParagraph(mixed $body): string
     {
         $blocks = is_array($body) ? ($body['blocks'] ?? []) : [];
-        foreach (is_array($blocks) ? $blocks : [] as $block) {
+        foreach (is_array($blocks) ? HiddenBlocks::visible($blocks) : [] as $block) {
             if (! is_array($block) || ! is_array($block['props'] ?? null)) {
                 continue;
             }

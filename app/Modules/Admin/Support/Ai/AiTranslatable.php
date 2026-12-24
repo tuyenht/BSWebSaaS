@@ -17,7 +17,7 @@ use App\Modules\Shared\Ai\TranslationContext;
  *
  * @phpstan-type Segment array{id: string, type: string, text: string}
  * @phpstan-type Saved array{fields: array<string, string>, body: array<array-key, mixed>, segments: list<Segment>}
- * @phpstan-type Written array{head: string, left: int, tail: list<string>}
+ * @phpstan-type Written array{head: string, left: int, tail: list<string>, cut?: int}
  */
 interface AiTranslatable
 {
@@ -108,7 +108,8 @@ interface AiTranslatable
      * in the source), $byId the body's translated texts by segment id. $replace: the version holds
      * text, and the member confirmed it is replaced (it is then written as their own save of it would
      * be, its link kept); else it holds nothing yet. Returns the report's first line, how many body
-     * texts stayed in the source language, and the lines that close the report. A replaced version is
+     * texts stayed in the source language, the lines that close the report, and how many body texts were
+     * shortened when words('cut') says it for them too. A replaced version is
      * written even when nothing in it changes, so its fingerprint (version()) moves on. Throws
      * AiWriteRefused when the version cannot take it for a reason the member can act on.
      *

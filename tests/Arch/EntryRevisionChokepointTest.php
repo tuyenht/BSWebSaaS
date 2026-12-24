@@ -17,6 +17,7 @@ use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Support\EntryDraftApplier;
 use App\Modules\Cms\Support\EntryDraftFolder;
 use App\Modules\Cms\Support\EntryStatusAudit;
+use App\Modules\Cms\Support\HeldSchedules;
 use Illuminate\Support\Facades\File;
 
 /*
@@ -40,9 +41,10 @@ use Illuminate\Support\Facades\File;
 $statusRoads = [PublishEntry::class, PublishScheduledEntry::class, ApplyEntryWorkflowTransition::class, TransitionEntryStatus::class, ApproveEntryForLater::class, UnpublishExpiredEntry::class];
 $publishingRoads = [PublishEntry::class, PublishScheduledEntry::class, ApplyEntryWorkflowTransition::class];
 
+// HeldSchedules changes no status: it reads the lines the roads wrote, by the name of their action.
 arch('entry status changes happen only on the known roads')
     ->expect(EntryStatusAudit::class)
-    ->toOnlyBeUsedIn($statusRoads);
+    ->toOnlyBeUsedIn([...$statusRoads, HeldSchedules::class]);
 
 // A pending change put on the website (approved, or applied by a publisher) changes what visitors
 // see without changing the status, so those two roads are not status roads, yet record a revision.
