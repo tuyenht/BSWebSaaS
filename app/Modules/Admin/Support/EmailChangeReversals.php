@@ -9,6 +9,7 @@ use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
@@ -187,7 +188,8 @@ final readonly class EmailChangeReversals
             $previousEmail = $user->email;
             $hadApp = $user->two_factor_confirmed_at !== null;
             $keepsApp = $this->sameAuthenticator($user, $request);
-            $staffWithoutApp = ! $keepsApp && $this->platform->isOperator($user);
+            // asked of the database now: a role given since an earlier answer in this process counts
+            $staffWithoutApp = ! $keepsApp && $this->platform->hasAnyPlatformRole($user, PermissionRegistry::platformRoleNames());
 
             EmailChangeReversal::query()
                 ->where('user_id', $user->id)
