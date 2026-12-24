@@ -95,22 +95,28 @@ class Passkey extends Model
     }
 
     /**
-     * Whether this is a kind of passkey that can sign in alone from the sign-in page, where the switch for that is
-     * on: it is discoverable, it asked for a fingerprint, face or PIN, and $onConsole it is not one that may be
-     * copied to another device. It may have to pass step two once first (signsInAlone() knows), which the account
-     * page's text explains. For words only: no sign-in asks this.
+     * Whether this may be a passkey that signs in alone from the sign-in page, where the switch for that is on:
+     * nothing says that it is not discoverable (Safari and passkeys made earlier say nothing, and theirs mostly
+     * are), it asked for a fingerprint, face or PIN, and $onConsole it is not one that may be copied to another
+     * device. A synced passkey is discoverable whatever the browser said: that flag is in the signed record. It may
+     * have to pass step two once first, which the account page's text explains. For words only: no sign-in asks this.
      */
     public function canSignInAlone(bool $onConsole): bool
     {
-        return $this->is_discoverable === true
+        return ($this->synced() || $this->is_discoverable !== false)
             && $this->askedThePerson()
             && ! ($onConsole && $this->synced());
     }
 
-    /** Whether it signs in alone as of now: canSignInAlone(), and it may replace the password. For words only too. */
+    /**
+     * Whether it is known to sign in alone as of now: canSignInAlone(), known to be discoverable, and it may replace
+     * the password. For words only too.
+     */
     public function signsInAlone(bool $onConsole): bool
     {
-        return $this->is_first_factor && $this->canSignInAlone($onConsole);
+        return $this->is_first_factor
+            && ($this->synced() || $this->is_discoverable === true)
+            && $this->canSignInAlone($onConsole);
     }
 
     /**

@@ -180,6 +180,8 @@ it('asks for the password first from a passkey that has not passed step two yet,
     pstStepTwoOnly($user);
 
     expect(pstAlone($key, $user->email))->toBe(['result' => 'needs_password'])
+        // the proof was good, so the passkey is known to be offered with none listed, though it let nobody in
+        ->and(DB::table('user_passkeys')->where('user_id', $user->id)->value('is_discoverable'))->toBeTrue()
         ->and(pstFailed())->toBe([['label' => $user->email, 'meta' => ['reason' => 'passkey_needs_password']]])
         ->and(pstMarks($user))->toBe([false])
         // whoever holds such a passkey gets no new tries at the password with it

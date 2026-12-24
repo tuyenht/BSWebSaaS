@@ -1809,7 +1809,7 @@ final class Account extends Component
      * password (a password sign-in always asks for an emailed code, Login), so only Google or
      * Facebook vouching for the mailbox lets it in; platform staff never skip the code. The card says a passkey
      * signs in alone (`passkeyAlone`) where the switch of this website, or of the console, is on, unless the member
-     * has passkeys here and none of them can (Passkey::canSignInAlone()); its text tells when one passes step two first.
+     * has passkeys here and none of them may (Passkey::canSignInAlone()); its text tells when one passes step two first.
      *
      * @return array{passkeys: list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}>, passkeyHost: string, passkeyLock: ?string, passkeyLeft: int, passkeyNoStep: bool, passkeyAlone: bool, passkeyTarget: ?array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}}
      */
@@ -2026,7 +2026,7 @@ final class Account extends Component
         $today = $time->now();
         $console = AdminPlane::isPlatform();
         $rows = [];
-        foreach ($this->passkeyQuery($user)->orderBy('id')->get(['id', 'ulid', 'name', 'credential', 'is_first_factor', 'is_discoverable', 'created_at', 'last_used_at']) as $passkey) {
+        foreach ($this->passkeyQuery($user)->orderBy('id')->get(['id', 'ulid', 'name', 'credential', 'is_discoverable', 'created_at', 'last_used_at']) as $passkey) {
             $provider = $passkey->providerName();
             $name = self::passkeyName($passkey);
             $added = $time->forDisplay($passkey->created_at);

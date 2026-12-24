@@ -368,12 +368,12 @@ it('tells platform staff what a passkey is for by the console’s switch and the
     });
 })->with(['on, kept on the device' => [true, false], 'on, synced' => [true, true], 'off, kept on the device' => [false, false]]);
 
-it('says a new passkey signs in alone only when the browser said it is discoverable', function (string $host, mixed $said, ?bool $kept): void {
+it('says by mail that a new passkey signs in alone only when that is known, and denies it on the account page only when the browser did', function (string $host, mixed $said, ?bool $kept): void {
     Notification::fake();
     $member = $host === PFS_CONSOLE ? pfsSuperAdmin() : blockLibraryUser(1, 'owner');
     pfsStore(true, $host);
     $first = __('admin.account.pk_intro_first'.($host === PFS_CONSOLE ? '_console' : ''));
-    [$shown, $not] = $kept === true ? [$first, __('admin.account.pk_intro')] : [__('admin.account.pk_intro'), $first];
+    [$shown, $not] = $kept !== false ? [$first, __('admin.account.pk_intro')] : [__('admin.account.pk_intro'), $first];
 
     pfsOn($host, function () use ($member, $host, $said, $first, $shown, $not): void {
         $page = Livewire::actingAs($member)->test(Account::class)->set('tab', 'security')->assertSee($first) // no passkey yet
@@ -403,7 +403,25 @@ it('says a new passkey signs in alone only when the browser said it is discovera
     'a list' => [['rk' => true], null],
 ]);
 
-it('says on the account page that a passkey signs in alone when at least one of the member’s own can', function (string $host, array $rows, bool $alone): void {
+it('goes by the signed record of a synced passkey, not by what the browser said of it', function (?bool $said): void {
+    Notification::fake();
+    $member = blockLibraryUser(1, 'owner');
+    pfsStore(true);
+
+    pfsOn('a.test', function () use ($member, $said): void {
+        $answer = (new SoftPasskey('a.test', backupEligible: true))->create((string) app(AccountPasskeys::class)->options($member, 'password'));
+        expect(app(AccountPasskeys::class)->add($member, $answer, discoverable: $said))->not->toBeNull();
+        Livewire::actingAs($member)->test(Account::class)->set('tab', 'security')
+            ->assertSee(__('admin.account.pk_intro_first'))->assertDontSee(__('admin.account.pk_intro'));
+    });
+
+    Notification::assertSentTo($member, fn (TwoFactorDisabledNotification $notice): bool => str_ends_with(
+        $notice->toMail($member)->introLines[0],
+        'Từ nay khóa này đăng nhập thẳng trên a.test, không cần mật khẩu.',
+    ));
+})->with(['no' => [false], 'no answer, as Safari' => [null]]);
+
+it('says on the account page that a passkey signs in alone when at least one of the member’s own may', function (string $host, array $rows, bool $alone): void {
     $member = $host === PFS_CONSOLE ? pfsSuperAdmin() : blockLibraryUser(1, 'owner');
     pfsStore(true, $host);
     foreach ($rows as $n => $row) {
@@ -418,7 +436,8 @@ it('says on the account page that a passkey signs in alone when at least one of 
 
     pfsOn($host, fn () => Livewire::actingAs($member)->test(Account::class)->set('tab', 'security')->assertSee('Khóa 0')->assertSee($shown)->assertDontSee($not));
 })->with([
-    'one made before the browser was asked' => ['a.test', [['said' => null]], false],
+    'one of which the browser said nothing' => ['a.test', [['said' => null]], true],
+    'one that is not discoverable' => ['a.test', [['said' => false]], false],
     'one that is not discoverable, one that is' => ['a.test', [['said' => false], ['said' => true]], true],
     'one that must pass step two first' => ['a.test', [['said' => true, 'first' => false]], true], // the text says so
     'one that asks for no fingerprint, face or PIN' => ['a.test', [['said' => true, 'asked' => false]], false],
