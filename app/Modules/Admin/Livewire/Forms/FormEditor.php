@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Forms;
 
+use App\Modules\Admin\Livewire\Forms\Concerns\AsksToDeleteForm;
 use App\Modules\Admin\Livewire\Forms\Concerns\GatesFormScreens;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\MailNotifyTo;
@@ -12,6 +13,7 @@ use App\Modules\Admin\Support\ThanksPageSearch;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\FormPagePaths;
 use App\Modules\Forms\Actions\SaveForm;
+use App\Modules\Forms\Actions\SetFormStatus;
 use App\Modules\Forms\Exceptions\NotifyEmailRefused;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Support\CvKeepingPeriod;
@@ -22,6 +24,7 @@ use App\Modules\Forms\Support\FormTemplates;
 use App\Modules\Forms\Support\LeadFileStorage;
 use App\Modules\Forms\Support\NotifyRecipients;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Contracts\PageLinks;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -43,6 +46,8 @@ use Livewire\Component;
  * changes the board's way (each of name, thanks, emails and switch is one; each field changed, added
  * or removed is one; a new order is one), fields are checked as they are left, and leaving with
  * changes asks first. The consent box is the platform's: shown locked, last, never part of the draft.
+ * A move is said to screen readers with the field's new place. The head's ⋮ of a saved form leads to
+ * the pages showing it and deletes it the way the list does (AsksToDeleteForm), then leaves for the list.
  *
  * A saved form on a site with several languages opens in one of them (`?locale=`, else the main one)
  * under the shared language bar: in the main language everything is edited (SaveForm::handle, the
@@ -63,6 +68,7 @@ use Livewire\Component;
 #[Layout('admin::layouts.app')]
 final class FormEditor extends Component
 {
+    use AsksToDeleteForm;
     use GatesFormScreens;
 
     /** The kinds of field a member can add, in the board's order, with their icons. */
@@ -131,6 +137,21 @@ final class FormEditor extends Component
 
     #[Locked]
     public bool $isNew = false;
+
+    /** The website's own contact form, which is never deleted. */
+    #[Locked]
+    public bool $system = false;
+
+    /** The last move as said to screen readers, and its number: the same words again are said again. */
+    #[Locked]
+    public string $said = '';
+
+    #[Locked]
+    public int $saidSeq = 0;
+
+    /** What «Hoàn tác» turns the form back to after «Tắt biểu mẫu». */
+    #[Locked]
+    public ?bool $switchUndo = null;
 
     #[Locked]
     public string $consentLabel = '';
@@ -207,6 +228,7 @@ final class FormEditor extends Component
         if ($ulid !== null) {
             $form = Form::query()->where('ulid', $ulid)->with('fields')->firstOrFail();
             $this->ulid = $form->ulid;
+            $this->system = $form->isSystem();
             $draft = $this->translating() ? FormDraft::translation($form, $this->locale, $this->source) : FormDraft::fromForm($form, $this->locale);
             $this->readSourceTexts($form);
             $this->readLangBar($form);
@@ -237,7 +259,7 @@ final class FormEditor extends Component
             || preg_match('/^fields\.\d+\.(type|required|accept|max_files|keep_months)$/', $property) === 1);
         $scalar = $shared ? false : match ($property) {
             'name', 'success', 'newEmail' => is_string($value),
-            'active', 'showThanks', 'afterPage' => is_bool($value),
+            'active', 'showThanks', 'afterPage', 'confirmOpen' => is_bool($value),
             'thanksPage' => is_string($value) && strlen($value) <= 64,
             'thanksSearch' => is_string($value) && mb_strlen($value) <= SearchQuery::MAX_LENGTH,
             'openKey' => $value === null || is_string($value),
@@ -294,24 +316,51 @@ final class FormEditor extends Component
         $this->openKey = $this->openKey === $key ? null : $key;
     }
 
-    /** «Lên» / «Xuống». */
+    /** «Lên» / «Xuống»; the focus stays on the button pressed. */
     public function move(string $key, int $step): void
     {
         $i = $this->indexOf($key);
-        if ($i !== null) {
-            $this->sortField($key, $i + ($step < 0 ? -1 : 1));
+        if ($i === null) {
+            return;
+        }
+        $place = $this->reorder($key, $i + ($step < 0 ? -1 : 1));
+        if ($place !== null) {
+            $this->say($step < 0 ? 'form_builder.moved_up' : 'form_builder.moved_down', $place);
+            $this->dispatch('bm-focus', id: ($step < 0 ? 'bm-up-' : 'bm-dn-').$key);
         }
     }
 
     /** A field dropped at $position (wire:sort). */
     public function sortField(string $key, int $position): void
     {
+        $place = $this->reorder($key, $position);
+        if ($place !== null) {
+            $this->say('form_builder.moved_to', $place);
+        }
+    }
+
+    /** The index the field $key now has, or null when nothing moved. */
+    private function reorder(string $key, int $position): ?int
+    {
         $i = $this->indexOf($key);
         if ($i === null || $this->sharedRefused()) {
-            return;
+            return null;
+        }
+        $position = max(0, min($position, count($this->fields) - 1));
+        if ($position === $i) {
+            return null;
         }
         $row = array_splice($this->fields, $i, 1);
-        array_splice($this->fields, max(0, min($position, count($this->fields))), 0, $row);
+        array_splice($this->fields, $position, 0, $row);
+
+        return $position;
+    }
+
+    private function say(string $sentence, int $index): void
+    {
+        $label = trim($this->fields[$index]['label']);
+        $this->said = (string) __($sentence, ['label' => $label !== '' ? $label : __('form_builder.field_unnamed'), 'n' => $index + 1]);
+        $this->saidSeq++;
     }
 
     /** «Thêm ô»: a new empty field of $type, opened, its name field focused. */
@@ -354,6 +403,14 @@ final class FormEditor extends Component
 
     public function undoLast(): void
     {
+        if ($this->switchUndo !== null) {
+            $before = $this->switchUndo;
+            $this->switchUndo = null;
+            $this->toastMsg = '';
+            $this->setStatus((string) $this->ulid, $before);
+
+            return;
+        }
         $op = $this->removed;
         $this->removed = null;
         $this->toastMsg = '';
@@ -367,6 +424,7 @@ final class FormEditor extends Component
         if ($seq === 0 || $seq === $this->toastSeq) {
             $this->toastMsg = '';
             $this->removed = null;
+            $this->switchUndo = null;
         }
     }
 
@@ -560,6 +618,10 @@ final class FormEditor extends Component
             // the CV fields asking for a keeping period: key => whether the saved one is being changed
             'cvPeriods' => $this->cvPeriods(),
             'consentText' => $this->consentText(),
+            // the head's ⋮ and its «Xóa» question
+            'canDelete' => ! $this->system && Gate::allows('delete', Form::class),
+            'support' => app(SupportSession::class)->active(),
+            'cap' => FormList::LEAD_CAP,
             'sendLabel' => __('forms.submit_button', [], $this->locale),
             'privacyLabel' => __('forms.privacy_link', [], $this->locale),
             'thanksDefault' => __('form_builder.thanks_default', [], $this->locale),
@@ -1035,9 +1097,67 @@ final class FormEditor extends Component
         if ($tone === 'error') {
             $this->removed = null;
         }
+        $this->switchUndo = null; // «Hoàn tác» belongs to the message on the screen
         $this->toastMsg = $message;
         $this->toastTone = $tone;
         $this->toastSeq++;
+    }
+
+    private function mayAskToDelete(string $ulid): bool
+    {
+        return $ulid === $this->ulid; // this editor deletes only the form it has open
+    }
+
+    private function deleted(string $message): void
+    {
+        $this->leaveForList(['text' => $message]);
+    }
+
+    private function formGone(): void
+    {
+        $this->leaveForList(['text' => (string) __('form_builder.toast_gone'), 'icon' => 'error', 'stay' => true]);
+    }
+
+    /**
+     * To the list, where the message is shown. The draft goes with the form, so the unsaved-changes
+     * guard lets go (bsLeaveTo).
+     *
+     * @param  array{text: string, icon?: string, stay?: bool}  $toast
+     */
+    private function leaveForList(array $toast): void
+    {
+        $this->skipRender();
+        $this->js('window.bsLeaveTo('.Js::encode(route('admin.form-builder.index')).', '.Js::encode($toast).')');
+    }
+
+    private function switchOff(string $ulid): void
+    {
+        if ($this->setStatus($ulid, false) === true) {
+            $this->removed = null;
+            $this->switchUndo = true;
+        }
+    }
+
+    /**
+     * The form's switch written at once, as on the list; the draft's switch follows, so nothing counts as
+     * changed. Returns what the switch was, or null when nothing was written.
+     */
+    private function setStatus(string $ulid, bool $active): ?bool
+    {
+        $form = $this->writable($ulid);
+        if ($form === null) {
+            return null;
+        }
+        $before = $form->status === 'active';
+        if (! app(SetFormStatus::class)->handle($form, $active)) {
+            $this->formGone();
+
+            return null;
+        }
+        $this->active = $this->saved['active'] = $active;
+        $this->toast((string) __($active ? 'form_builder.toast_on' : 'form_builder.toast_off', ['name' => $this->nameOf($form)]));
+
+        return $before;
     }
 
     private function titled(View $view, ?string $title = null): View

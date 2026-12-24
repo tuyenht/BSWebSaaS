@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Forms;
 
+use App\Modules\Admin\Livewire\Forms\Concerns\AsksToDeleteForm;
 use App\Modules\Admin\Livewire\Forms\Concerns\GatesFormScreens;
 use App\Modules\Cms\Routing\FormPagePaths;
-use App\Modules\Forms\Actions\DeleteForm;
 use App\Modules\Forms\Actions\SetFormStatus;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Support\FormDraft;
@@ -14,17 +14,13 @@ use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\FormTemplates;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Number;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
-use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -41,6 +37,7 @@ use Livewire\Component;
 #[Layout('admin::layouts.app')]
 final class FormList extends Component
 {
+    use AsksToDeleteForm;
     use GatesFormScreens;
 
     /** @var list<string> the status groups */
@@ -78,13 +75,6 @@ final class FormList extends Component
     #[Locked]
     public ?array $undoOp = null;
 
-    /** The «Xóa» question is open (entangled with the dialog). */
-    public bool $confirmOpen = false;
-
-    /** @var array{ulid: string, name: string, leads: int, active: bool}|null the form «Xóa» asks about, read when it opened */
-    #[Locked]
-    public ?array $deleting = null;
-
     /** The row's switch: on takes leads at once, off refuses new ones; «Hoàn tác» puts it back. */
     public function setActive(string $ulid, bool $active): void
     {
@@ -100,85 +90,6 @@ final class FormList extends Component
         }
         $name = $this->nameOf($form);
         $this->toast(__($active ? 'form_builder.toast_on' : 'form_builder.toast_off', ['name' => $name]), undo: $before !== $active ? ['ulid' => $form->ulid, 'active' => $before] : null);
-    }
-
-    /**
-     * «Xóa» in the row's ⋮: the question names the form and how many leads go with it, and offers
-     * «Tắt biểu mẫu» instead while the form is on and has leads. The system form has no «Xóa».
-     * Support staff signed in for a member never delete one on their behalf (the member does it).
-     */
-    public function askDelete(string $ulid): void
-    {
-        $form = $this->writable($ulid, 'delete');
-        if ($form === null) {
-            return;
-        }
-        app(SupportSession::class)->forbid();
-        $this->deleting = [
-            'ulid' => $form->ulid,
-            'name' => $this->nameOf($form),
-            // the Trash goes with the form too, so the question counts it (DeleteForm does)
-            'leads' => $this->leadCounts([$form->id], forDelete: true)[$form->id] ?? 0,
-            'active' => $form->status === 'active',
-        ];
-        $this->confirmOpen = true;
-    }
-
-    /** The dialog's red button: the form, its fields and its leads go for good (no Trash, no undo). */
-    public function confirmDelete(): void
-    {
-        app(SupportSession::class)->forbid();
-        $asked = $this->deleting;
-        $this->cancelDelete();
-        $form = $asked === null ? null : $this->writable($asked['ulid'], 'delete');
-        if ($asked === null || $form === null) {
-            return;
-        }
-        // "hơn 10.000" was shown: any number above it is what the member agreed to
-        $shown = $asked['leads'] > self::LEAD_CAP ? null : $asked['leads'];
-        $done = app(DeleteForm::class)->handle($form, $shown);
-        if ($done === null) {
-            $this->toast(__('form_builder.toast_gone'), 'error');
-
-            return;
-        }
-        if (! $done['deleted']) {
-            // leads came in after the question: ask again with the count as it is now
-            $this->deleting = [...$asked, 'leads' => min($done['leads'], self::LEAD_CAP + 1)];
-            $this->confirmOpen = true;
-            $this->toast(__('form_builder.toast_more_leads'), 'info');
-
-            return;
-        }
-        if ($done['later']) {
-            // a form with this many leads is emptied in batches off the request: it is off and hidden at once
-            $this->toast(__('form_builder.toast_deleting', ['leads' => $asked['leads'] > self::LEAD_CAP
-                ? __('form_builder.leads_over', ['n' => $this->num(self::LEAD_CAP)])
-                : trans_choice('form_builder.leads_n', $asked['leads'], ['n' => $this->num($asked['leads'])])]));
-
-            return;
-        }
-        $leads = $done['leads'];
-        $this->toast($leads > 0
-            ? __('form_builder.toast_deleted_leads', ['leads' => trans_choice('form_builder.leads_n', $leads, ['n' => $this->num($leads)])])
-            : __('form_builder.toast_deleted'));
-    }
-
-    #[Renderless]
-    public function cancelDelete(): void
-    {
-        $this->confirmOpen = false;
-        $this->deleting = null;
-    }
-
-    /** The dialog's «Tắt biểu mẫu»: the form stops taking leads and keeps those it has, with «Hoàn tác». */
-    public function switchOffInstead(): void
-    {
-        $ulid = $this->deleting['ulid'] ?? null;
-        $this->cancelDelete();
-        if ($ulid !== null) {
-            $this->setActive($ulid, false);
-        }
     }
 
     public function undoLast(): void
@@ -318,36 +229,6 @@ final class FormList extends Component
         }, FormTemplates::PURPOSES);
     }
 
-    /**
-     * The leads each form took, spam left out, up to LEAD_CAP + 1 in one statement (the
-     * (site_id, form_id, created_at) index answers each). The list counts what its link opens, so held
-     * leads are left out with the spam they are filed in; a delete also takes the held ones (real
-     * contacts) and the Trash, so its question counts both.
-     *
-     * @param  list<int>  $ids
-     * @return array<int, int>
-     */
-    private function leadCounts(array $ids, bool $forDelete = false): array
-    {
-        if ($ids === []) {
-            return [];
-        }
-        $site = app(CurrentSite::class)->id();
-        $marks = implode(',', array_fill(0, count($ids), '?'));
-        $rows = DB::select(
-            'select f.id, (select count(*) from (select 1 from form_submissions s where s.site_id = ? and s.form_id = f.id and '.($forDelete ? '(s.status <> \'spam\' or s.is_held)' : 's.status <> \'spam\' and s.deleted_at is null').' limit '.(self::LEAD_CAP + 1).') x) as n
-             from forms f where f.site_id = ? and f.id in ('.$marks.')',
-            [$site, $site, ...$ids],
-        );
-        $out = [];
-        foreach ($rows as $row) {
-            $row = (array) $row;
-            $out[Cast::int($row['id'])] = Cast::int($row['n']);
-        }
-
-        return $out;
-    }
-
     /** @param  array{name: string}  $row */
     private function found(array $row): bool
     {
@@ -408,34 +289,24 @@ final class FormList extends Component
         $this->has = array_values(array_intersect(self::HAS, array_map('strval', $this->has)));
     }
 
-    /** The form behind $ulid when the member may do $ability to it; else a toast says why, and null. */
-    private function writable(string $ulid, string $ability = 'update'): ?Form
+    private function mayAskToDelete(string $ulid): bool
     {
-        $form = Form::query()->where('ulid', $ulid)->first();
-        if ($form === null) {
-            // gone meanwhile (or never this site's: another site's form reads as gone, never as "not allowed")
-            $this->toast(__('form_builder.toast_gone'), 'error');
-
-            return null;
-        }
-        // the system contact form is never deleted, also by a platform operator, who passes every policy
-        if (! $this->entitled() || Gate::denies($ability, $form) || ($ability === 'delete' && $form->key === Form::SYSTEM_KEY)) {
-            $this->toast(__('form_builder.toast_cannot'), 'error');
-
-            return null;
-        }
-
-        return $form;
+        return true; // every row of the list
     }
 
-    private function num(int $n): string
+    private function deleted(string $message): void
     {
-        return (string) Number::format($n, locale: app()->getLocale());
+        $this->toast($message);
     }
 
-    private function nameOf(Form $form): string
+    private function formGone(): void
     {
-        return FormDraft::text($form->name, app(SiteLocale::class)->default());
+        $this->toast(__('form_builder.toast_gone'), 'error');
+    }
+
+    private function switchOff(string $ulid): void
+    {
+        $this->setActive($ulid, false);
     }
 
     /** @param  array{ulid: string, active: bool}|null  $undo */
