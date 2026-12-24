@@ -11,6 +11,7 @@ use App\Modules\Admin\Http\Controllers\LeadFileDownloadController;
 use App\Modules\Admin\Http\Controllers\LocaleSwitchController;
 use App\Modules\Admin\Http\Controllers\MediaFileDownloadController;
 use App\Modules\Admin\Http\Controllers\OAuthController;
+use App\Modules\Admin\Http\Controllers\PricePageController;
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
 use App\Modules\Admin\Http\Controllers\SessionController;
 use App\Modules\Admin\Http\Controllers\SupportBackController;
@@ -97,6 +98,9 @@ use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Mcp\Http\Controllers\AuthorizeController;
+use App\Modules\Mcp\Http\Middleware\ConsentHeaders;
+use App\Modules\Mcp\Http\Middleware\RequireConnectionsOn;
 use App\Modules\Media\Http\Controllers\MediaUploadController;
 use App\Modules\Signup\Http\Controllers\GoogleSignupController;
 use App\Modules\Signup\Http\Controllers\SignupController;
@@ -113,6 +117,7 @@ use App\Modules\Storefront\Http\Controllers\RecordConsent;
 use App\Modules\Storefront\Http\Controllers\RecordContactClick;
 use App\Modules\Storefront\Http\Controllers\RecordCspReport;
 use App\Modules\Storefront\Http\Controllers\RecordEntryView;
+use App\Modules\Storefront\Http\Controllers\RecordPageView;
 use App\Modules\Storefront\Http\Controllers\SearchController;
 use App\Modules\Storefront\Http\Controllers\SearchSuggestController;
 use App\Modules\Storefront\Http\Controllers\SitemapController;
@@ -211,6 +216,17 @@ Route::domain((string) config('tenancy.platform_host'))
             ->name('platform.admin-address');
     });
 
+// The platform's public price page, one address per language: read by anyone, so no session and no cookie;
+// the language is the address's, never a visitor's choice kept elsewhere. Closed until it is switched on
+// (config billing.price_page.enabled).
+Route::domain((string) config('tenancy.platform_host'))
+    ->middleware([OwnSpeculationRules::class, 'web'])
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->group(function (): void {
+        Route::get('/bang-gia', [PricePageController::class, 'show'])->name('platform.price-page');
+        Route::get('/en/pricing', [PricePageController::class, 'show'])->name('platform.price-page.en');
+    });
+
 // …and any deeper «/admin/…» address there is an unknown console address (the same answer as the
 // fallback below: back to the console with a notice for a signed-in member who opened it, "not
 // found" otherwise). Registered here, ahead of the tenant admin routes, which would otherwise take it.
@@ -225,8 +241,20 @@ Route::domain((string) config('tenancy.platform_host'))
 // authenticator app, or an e-mailed code for staff without one); working here also needs the app
 // turned on (owner decision 03/12/2026): without it an operator reaches only the account page and
 // what it uses (RequireConsoleAuthenticator, also on /livewire/update).
+$consoleSignedIn = [AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class];
+
+// A signed-in operator allows an outside application (Claude Code) to work in one website; the other MCP
+// addresses, which the application itself calls, are in App\Modules\Mcp\routes.php. "Not found" while
+// connections are off, before anybody is sent to sign in.
 Route::domain((string) config('tenancy.platform_host'))
-    ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class])
+    ->middleware([ConsentHeaders::class, RequireConnectionsOn::class, ...$consoleSignedIn])
+    ->group(function (): void {
+        Route::get('/mcp/oauth/authorize', [AuthorizeController::class, 'show'])->name('mcp.oauth.authorize');
+        Route::post('/mcp/oauth/authorize', [AuthorizeController::class, 'decide'])->name('mcp.oauth.decide');
+    });
+
+Route::domain((string) config('tenancy.platform_host'))
+    ->middleware($consoleSignedIn)
     ->group(function (): void {
         // Operator tenant management (read-only). `tenants` is GLOBAL (D6) — queried with no
         // tenant context; addressed by ulid (D2, never the raw id).
@@ -720,14 +748,20 @@ Route::get(IssueBotCheck::PATH.'/{scope}', IssueBotCheck::class)
     ->middleware([SetCurrentSite::class, 'site.active:paused'])
     ->name('storefront.bot-check');
 
-// ── Storefront page views — POST /_view/{entry ulid}, sent by the visitor's browser (sf-view.js)
-//    so a page served from the edge is counted too. Public like the lead form: no session, no
-//    cookie, no CSRF token (it records a tally, acts as nobody); per-IP rate limit, bots ignored.
+// ── Storefront page views — POST /_view/{entry ulid} for a page or post, POST /_view for the website's
+//    other pages (lists, tags, products), sent by the visitor's browser (sf-view.js) so a page served
+//    from the edge is counted too. Public like the lead form: no session, no
+//    cookie, no CSRF token (it records a tally, acts as nobody); one per-IP rate limit for both, bots and
+//    posts another website sends ignored.
 Route::post('/_view/{entry}', RecordEntryView::class)
     ->where('entry', '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}')
     ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
     ->middleware([SetCurrentSite::class, 'site.active'])
     ->name('storefront.views.record');
+Route::post(RecordPageView::PATH, RecordPageView::class)
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->middleware([SetCurrentSite::class, 'site.active'])
+    ->name('storefront.views.record-page');
 
 // ── Storefront contact button taps — POST /_click, sent by the visitor's browser (sendBeacon) when a
 //    contact button is tapped. Public like the page views: no session, no cookie, no CSRF token; the
