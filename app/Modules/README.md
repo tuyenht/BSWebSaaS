@@ -81,7 +81,7 @@ Cạnh được arch test ép (ngoài "Tenancy không dùng module tính năng n
   không mở) — và đường ghi `Tenancy\Actions`,
   vd `ConfigureSiteLocale` bật/tắt ngôn ngữ theo hạn mức gói, `RememberModuleState` giữ trạng thái riêng
   của một module). Việc chạy nền quét mọi website đi qua
-  `Tenancy::eachSite()` (vào ngữ cảnh từng site), `Tenancy::siteIds()` (chỉ lấy id theo keyset,
+  `Tenancy::eachSite()` (vào ngữ cảnh từng site; lỗi ở một site chỉ hoàn tác site đó, báo một lần rồi đi tiếp, cuối lượt ném `SitesFailed` để lệnh kết thúc với mã lỗi), `Tenancy::siteIds()` (chỉ lấy id theo keyset,
   không vào site), hoặc `DueSites` (lịch mỗi phút: chỉ id của website đang có việc tới hạn) — không module nào tự nạp bảng `sites`. Ngoại lệ: shell `Admin` + orchestrator
   `Provisioning` được đọc model registry của Tenancy (vd `ContentSection`). Luật được ép
   **từng module một** (`tests/Arch/ModuleBoundariesTest.php`), không còn ngoại lệ: 5 chỗ đọc thẳng
