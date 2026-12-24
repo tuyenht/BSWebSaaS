@@ -934,7 +934,7 @@
     "admin.search_page.site_active": "Running",
     "admin.search_page.site_provisioning": "Being set up",
     "admin.search_page.site_suspended": "Suspended",
-    "admin.search_page.site_archived": "Closed",
+    "admin.search_page.sites_short": "Websites are only found by at least three letters or digits in a row, for example a domain name or a website's name. Type more to find a website.",
     "admin.search_screens": "Screens",
     "admin.search_quick": "Quick results",
     "admin.search_quick_none": "Nothing matches. Press Enter to search all content.",

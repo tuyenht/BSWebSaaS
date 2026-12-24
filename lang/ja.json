@@ -934,7 +934,7 @@
     "admin.search_page.site_active": "稼働中",
     "admin.search_page.site_provisioning": "準備中",
     "admin.search_page.site_suspended": "一時停止",
-    "admin.search_page.site_archived": "終了",
+    "admin.search_page.sites_short": "ウェブサイトは、ドメイン名やサイト名など、3文字以上続く文字または数字で検索できます。ウェブサイトを探すには、もう少し入力してください。",
     "admin.search_screens": "画面",
     "admin.search_quick": "クイック結果",
     "admin.search_quick_none": "一致する項目がありません。Enter を押すとすべてのコンテンツから検索します。",
