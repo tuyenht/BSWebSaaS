@@ -33,6 +33,7 @@ use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\IssuedInvitation;
 use App\Modules\Rbac\Support\MembershipLock;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Rbac\Support\RoleHierarchyGuard;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
@@ -494,13 +495,7 @@ final class Index extends Component
 
         try {
             // a role above the actor (which cannot be stripped) rolls the whole removal back
-            DB::transaction(function () use ($actor, $target): void {
-                foreach ($target->roles()->get() as $role) {
-                    if ($role instanceof Role) {
-                        app(RevokeRole::class)->handle($actor, $target, $role);
-                    }
-                }
-            });
+            DB::transaction(fn () => $this->takeEveryRole($actor, $target));
         } catch (AuthorizationException) {
             $this->say($this->lockReason() ?? __('admin.member_remove_denied'), 'error');
 
@@ -1123,6 +1118,7 @@ final class Index extends Component
 
     /**
      * Grant $target the roles of $roles they lack, then revoke the others (the caller holds the transaction).
+     * The roles held are read once the person is locked: a change someone else is saving is waited for, then seen.
      *
      * @param  Collection<int, Role>  $roles
      *
@@ -1131,6 +1127,7 @@ final class Index extends Component
     private function giveRoles(User $target, Collection $roles): void
     {
         $actor = $this->actor();
+        app(PlatformStaffRoster::class)->lockPerson($target);
         $held = $target->roles()->get();
         $wanted = $roles->pluck('id')->all();
         $changed = false;

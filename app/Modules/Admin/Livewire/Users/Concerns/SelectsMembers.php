@@ -9,6 +9,7 @@ use App\Modules\Cms\Exceptions\CategoryScopeRejectedException;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Actions\RevokeRole;
 use App\Modules\Rbac\Models\Role;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Rbac\Support\RoleHierarchyGuard;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -165,10 +166,10 @@ trait SelectsMembers
         $open = [];
         try {
             DB::transaction(function () use ($actor, $targets, $roles, $limits, $axes, &$open): void {
-                foreach ($targets as $target) {
+                foreach ($targets->sortBy('id') as $target) {
                     $this->giveRoles($target, $roles);
                     if ($axes !== [] && $limits->axesLeftOpen($actor, $target, array_values($roles->all()), $axes) !== []) {
-                        $open[] = $target->name;
+                        $open[] = $target->id;
                     }
                 }
                 if ($open !== []) {
@@ -180,13 +181,30 @@ trait SelectsMembers
 
             return;
         } catch (CategoryScopeRejectedException) {
-            $this->panelError = __('admin.members.bulk_sc_err_needs_limits', ['names' => implode(', ', $open)]);
+            $this->panelError = __('admin.members.bulk_sc_err_needs_limits', ['names' => $targets->whereIn('id', $open)->implode('name', ', ')]);
 
             return;
         }
         $this->closePanel();
         $this->picked = [];
         $this->say(__('admin.members.saved_roles_many', ['n' => $targets->count()]));
+    }
+
+    /**
+     * Take every role $target holds on this site (the caller holds the transaction). They are read once the
+     * person is locked: a role someone else is giving them is waited for, then taken too, so a member said to
+     * be removed keeps none.
+     *
+     * @throws AuthorizationException a role $actor may not take
+     */
+    private function takeEveryRole(User $actor, User $target): void
+    {
+        app(PlatformStaffRoster::class)->lockPerson($target);
+        foreach ($target->roles()->get() as $role) {
+            if ($role instanceof Role) {
+                app(RevokeRole::class)->handle($actor, $target, $role);
+            }
+        }
     }
 
     /** Remove every member you may change among the ticked ones: all their roles on this site, in one transaction. */
@@ -201,12 +219,8 @@ trait SelectsMembers
         $actor = $this->actor();
         try {
             DB::transaction(function () use ($actor, $targets): void {
-                foreach ($targets as $target) {
-                    foreach ($target->roles()->get() as $role) {
-                        if ($role instanceof Role) {
-                            app(RevokeRole::class)->handle($actor, $target, $role);
-                        }
-                    }
+                foreach ($targets->sortBy('id') as $target) {
+                    $this->takeEveryRole($actor, $target);
                 }
             });
         } catch (AuthorizationException) {

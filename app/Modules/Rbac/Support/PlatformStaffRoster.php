@@ -144,7 +144,7 @@ final readonly class PlatformStaffRoster
      * So that two roads never wait on each other in a circle, each takes the person after its wider
      * locks (the staff lock; or a website's: its first owner, its category tree, its invitations) and
      * before that person's role rows, then their category limits, which the change of roles may clear.
-     * A change to several members takes them by name then id, the same order on every website.
+     * A change to several members takes them by id, as the locks on several members' category limits are.
      */
     public function lockPerson(User $person): void
     {

@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Livewire\Users\Index;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Actions\AssignRole;
 use App\Modules\Rbac\Actions\RecoverSiteOwner;
@@ -12,6 +13,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Livewire\Livewire;
 use Symfony\Component\Process\Process;
 
 /*
@@ -36,7 +38,7 @@ beforeEach(function (): void {
     [$this->first, $this->second, $this->member] = User::factory()->count(3)->create()->all();
     $this->roles = app(Tenancy::class)->enter(1, function (): array {
         $roles = [];
-        foreach (['owner', 'editor', 'viewer'] as $name) {
+        foreach (['owner', 'editor', 'author', 'viewer'] as $name) {
             $template = PermissionRegistry::tenantRoleTemplates('corporate')[$name];
             $role = Role::findOrCreate($name, PermissionRegistry::GUARD);
             $role->forceFill(['level' => $template['level'], 'is_system' => true])->save();
@@ -65,7 +67,8 @@ function mrlReset(): void
 
 /**
  * The other process: as user $argv[2] it takes role $argv[4] from user $argv[3] on website 1. Right after
- * the role row is deleted it takes the mark $argv[5] and waits until another session waits on it. Prints
+ * the role row is deleted it takes the mark $argv[5] and waits until another session waits on it. With a
+ * role $argv[6] it gives that one first, in the same transaction, as a change of role is saved. Prints
  * the SQLSTATE it was stopped with (null: saved) and whether it held.
  */
 const MRL_REMOVAL = <<<'PHP'
@@ -73,6 +76,7 @@ const MRL_REMOVAL = <<<'PHP'
     $app = require $argv[1].'/bootstrap/app.php';
     $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
     [, , $actor, $member, $role, $mark] = $argv;
+    $give = (int) ($argv[6] ?? 0);
     $held = false;
     Illuminate\Support\Facades\DB::listen(function (Illuminate\Database\Events\QueryExecuted $query) use (&$held, $mark): void {
         if ($held || ! str_starts_with($query->sql, 'delete from "model_has_roles"')) {
@@ -95,13 +99,16 @@ const MRL_REMOVAL = <<<'PHP'
     });
     $stopped = null;
     try {
-        app(App\Modules\Tenancy\Context\Tenancy::class)->enter(1, fn () => app(App\Modules\Rbac\Actions\RevokeRole::class)->handle(
-            App\Modules\Identity\Models\User::query()->findOrFail((int) $actor),
-            App\Modules\Identity\Models\User::query()->findOrFail((int) $member),
-            App\Modules\Rbac\Models\Role::query()->findOrFail((int) $role),
-        ));
-    } catch (Illuminate\Database\QueryException $e) {
-        $stopped = (string) $e->getCode();
+        app(App\Modules\Tenancy\Context\Tenancy::class)->enter(1, function () use ($actor, $member, $role, $give): void {
+            $actor = App\Modules\Identity\Models\User::query()->findOrFail((int) $actor);
+            $member = App\Modules\Identity\Models\User::query()->findOrFail((int) $member);
+            if ($give !== 0) {
+                app(App\Modules\Rbac\Actions\AssignRole::class)->handle($actor, $member, App\Modules\Rbac\Models\Role::query()->findOrFail($give));
+            }
+            app(App\Modules\Rbac\Actions\RevokeRole::class)->handle($actor, $member, App\Modules\Rbac\Models\Role::query()->findOrFail((int) $role));
+        });
+    } catch (PDOException $e) { // a refused statement, or the deadlock Laravel makes its own exception of
+        $stopped = (string) (($e->getPrevious() ?? $e)->getCode());
     }
     echo json_encode(['stopped' => $stopped, 'held' => $held]);
     PHP;
@@ -110,12 +117,12 @@ const MRL_REMOVAL = <<<'PHP'
  * Starts the removal and, once its role row is deleted and not yet committed, runs $ours here. What each
  * side was stopped with: a SQLSTATE, or null when it was saved.
  *
- * @param  list<string>  $args  the removal's arguments after the base path
+ * @param  list<string>  $args  the removal's arguments after the base path, the mark left out
  * @return array{ours: string|null, removal: mixed}
  */
 function mrlRace(array $args, Closure $ours): array
 {
-    $removal = new Process([PHP_BINARY, '-r', MRL_REMOVAL, '--', base_path(), ...$args, (string) MRL_MARK]);
+    $removal = new Process([PHP_BINARY, '-r', MRL_REMOVAL, '--', base_path(), ...array_slice($args, 0, 3), (string) MRL_MARK, ...array_slice($args, 3)]);
     $removal->setTimeout(60);
     $removal->start();
     try {
@@ -140,8 +147,8 @@ function mrlRace(array $args, Closure $ours): array
         $stopped = null;
         try {
             $ours();
-        } catch (QueryException $e) {
-            $stopped = (string) $e->getCode();
+        } catch (PDOException $e) {
+            $stopped = (string) (($e->getPrevious() ?? $e)->getCode());
         }
         $removal->wait();
     } finally {
@@ -172,6 +179,31 @@ it('saves both when one owner takes a member\'s role away while another gives a 
 
     expect($race)->toBe(['ours' => null, 'removal' => ['stopped' => null, 'held' => true]])
         ->and(mrlRoles($this->member))->toBe(['viewer']);
+});
+
+it('removes a member whose role someone else is changing at that moment, the new role too', function (string $road): void {
+    enableMembers();
+    $race = mrlRace([(string) $this->first->id, (string) $this->member->id, (string) $this->roles['editor']->id, (string) $this->roles['viewer']->id],
+        fn () => app(Tenancy::class)->enter(1, function () use ($road): void {
+            $page = Livewire::actingAs($this->second->fresh())->test(Index::class);
+            match ($road) {
+                'one member' => $page->call('askRemove', $this->member->ulid)->call('confirmRemove'),
+                'ticked members' => $page->call('togglePick', [$this->member->ulid])->call('askRemovePicked')->call('confirmRemove'),
+            };
+        }));
+
+    expect($race)->toBe(['ours' => null, 'removal' => ['stopped' => null, 'held' => true]])
+        ->and(mrlRoles($this->member))->toBe([]);
+})->with(['one member', 'ticked members']);
+
+it('leaves the member exactly the roles saved last when two people replace their role at once', function (): void {
+    enableMembers();
+    $race = mrlRace([(string) $this->first->id, (string) $this->member->id, (string) $this->roles['editor']->id, (string) $this->roles['viewer']->id],
+        fn () => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($this->second->fresh())->test(Index::class)
+            ->call('openPanel', $this->member->ulid)->set('panelRoles', ['author'])->call('saveRoles')->assertSet('panelError', '')));
+
+    expect($race)->toBe(['ours' => null, 'removal' => ['stopped' => null, 'held' => true]])
+        ->and(mrlRoles($this->member))->toBe(['author']);
 });
 
 it('takes the person, then the role row, then the category limits, on every road that changes a member\'s role', function (string $road): void {
