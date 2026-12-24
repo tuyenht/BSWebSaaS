@@ -432,7 +432,7 @@ it('names each click’s channel, place and kind of link, never the number or th
 
     // the kind of link is what the script announces a tap by; the channel and the place are what it counts
     expect($off)->not->toContain('data-fc-lt')
-        ->and(str_replace(' data-fc-at', '', (string) preg_replace('~ data-fc-lt="[^"]*"~', '', $part)))->toBe(str_replace(' data-fc-at', '', $off));
+        ->and(preg_replace('~ data-fc-lt="[^"]*"~', '', $part))->toBe($off);
 });
 
 it('points every popover button at one element of that id', function (array $extra): void {
