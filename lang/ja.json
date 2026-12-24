@@ -2021,6 +2021,7 @@
     "admin.roles.plan_off_title": "このウェブサイトでは独自のグループが有効になっていません",
     "admin.roles.plan_off_text": "— サポートにお問い合わせください。",
     "admin.roles.plan_kept": "既存のグループは引き続き編集・削除できます。",
+    "admin.roles.screen_plan_up_title": "現在のプランには「権限グループ」が含まれていません",
     "admin.state.back": "概要に戻る",
     "admin.state.entries_h1": "コンテンツ",
     "admin.state.entries_title": "コンテンツを表示する権限がまだありません",

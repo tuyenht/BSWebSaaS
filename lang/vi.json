@@ -2021,6 +2021,7 @@
     "admin.roles.plan_off_title": "Nhóm tự tạo chưa bật cho website này",
     "admin.roles.plan_off_text": "— liên hệ hỗ trợ.",
     "admin.roles.plan_kept": "Nhóm đã có vẫn sửa, xóa được.",
+    "admin.roles.screen_plan_up_title": "Gói hiện tại chưa có Nhóm quyền",
     "admin.state.back": "Về Tổng quan",
     "admin.state.entries_h1": "Nội dung",
     "admin.state.entries_title": "Bạn chưa có quyền xem nội dung",
