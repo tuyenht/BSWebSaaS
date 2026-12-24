@@ -215,7 +215,7 @@ trait ShowsEntryRevisions
         }
 
         $at = $this->revisionTime($revision->created_at);
-        $shared = (bool) ($this->revAsk['shared'] ?? false);
+        $shared = (bool) ($this->revAsk['sharedFields'] ?? false);
         $live = $entry->status === 'published';
         // on live content whose edits are held back, the version went into the pending change (visitors keep theirs)
         $held = $live && EntryDraft::query()->where('entry_id', $entry->id)->exists();
@@ -461,7 +461,12 @@ trait ShowsEntryRevisions
         $content = $writer->read($version['snapshot'], $entry->type, null, true);
         $missing = 0;
         $shared = false;
+        $share = false;
         if ($content !== null) {
+            // only the default language's version brings a share picture back
+            if ($this->locale !== app(SiteLocale::class)->default()) {
+                $content['og_image_id'] = null;
+            }
             [$content, $missing] = $writer->withoutMissingMedia($content, lock: false);
             // the job card as the restore writes it: this language's words onto the card as it is (in the
             // pending change, when there is one: a restore held back goes there)
@@ -469,6 +474,7 @@ trait ShowsEntryRevisions
             $current = is_array($held) && is_array($held['meta'] ?? null) ? $held['meta'] : $entry->meta;
             $content['meta'] = JobFacts::restored($current, $content['meta'], $this->locale, app(SiteLocale::class)->default());
             $shared = $writer->changesShared($entry, $content);
+            $share = $writer->changesShare($entry, $this->locale, $content);
         }
         $status = $entry->status;
 
@@ -478,8 +484,10 @@ trait ShowsEntryRevisions
             'live' => $status === 'published',
             'liveLine' => Cast::string(__('entries.rev.ask_pub', ['unit' => $this->unit()])),
             'statusLine' => Cast::string(__('entries.rev.ask_status', ['status' => Cast::string(__('entries.ed.pill_'.$status))])),
-            'oneLocale' => $this->multiLocale && ! $shared ? Cast::string(__('entries.rev.ask_one_loc', ['lang' => Locales::label($this->locale)])) : null,
-            'shared' => $shared,
+            'oneLocale' => $this->multiLocale && ! $shared && ! $share ? Cast::string(__('entries.rev.ask_one_loc', ['lang' => Locales::label($this->locale)])) : null,
+            'shared' => $shared || $share,
+            // the cover or the layout themselves: what the line after the restore names
+            'sharedFields' => $shared,
             'dirty' => $this->changeCount() > 0,
             'missing' => $missing > 0 ? Cast::string(__('entries.rev.ask_missing', ['count' => $missing])) : null,
         ];

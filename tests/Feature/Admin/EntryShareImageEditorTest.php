@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\SeoSettings;
+use App\Modules\Admin\Support\Entries\PendingChangeDiff;
 use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Actions\RestoreEntryRevision;
@@ -449,7 +450,9 @@ it('changes the picture for every language from the new default, leaving a save 
 
         expect(sieShareOf($page, 'en'))->toBe($new->id)
             ->and(sieShareOf($page, 'vi'))->toBeNull()
-            ->and(sieShareOf($other))->toBe($old->id);
+            ->and(sieShareOf($other))->toBe($old->id)
+            // the other language's history shows that its picture went
+            ->and(EntryRevision::query()->where('entry_id', $page->id)->where('locale', 'vi')->orderByDesc('id')->firstOrFail()->snapshot['og_image_id'])->toBeNull();
         Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'vi'])->assertSet('shareUlid', $new->ulid);
     });
 });
@@ -514,7 +517,7 @@ it('holds the removal of the old default\'s picture of a live page in its pendin
     });
 });
 
-it('leaves the website alone when a pending change keeps the share picture, and brings no old picture back on a restore', function (): void {
+it('brings no old share picture back when a version of a language that no longer sets it is restored', function (): void {
     $publisher = sieMember();
     sieEnglishDefault();
 
@@ -536,5 +539,275 @@ it('leaves the website alone when a pending change keeps the share picture, and 
         app(RestoreEntryRevision::class)->handle($withOld, $publisher);
 
         expect(sieShareOf($page, 'vi'))->toBeNull()->and(sieShareOf($page, 'en'))->toBe($new->id);
+    });
+});
+
+/** English beside Vietnamese, the default unchanged. */
+function sieEnglish(): void
+{
+    DB::connection('pgsql_admin')->table('site_locales')->insert([
+        'site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+}
+
+/** A live page in vi and en, each language holding the given picture (the caller is inside Tenancy::enter). */
+function sieLive(User $publisher, ?Media $vi = null, ?Media $en = null): Entry
+{
+    $page = siePage();
+    $page->translations()->create(['locale' => 'en', 'title' => 'Page A', 'slug' => 'page-a', 'status' => 'draft', 'body' => ['blocks' => []]]);
+    app(PublishEntry::class)->handle($page->fresh(), 'en', $publisher);
+    app(PublishEntry::class)->handle($page->fresh(), 'vi', $publisher);
+    $page->translations()->where('locale', 'vi')->update(['og_image_id' => $vi?->id]);
+    $page->translations()->where('locale', 'en')->update(['og_image_id' => $en?->id]);
+
+    return $page->fresh();
+}
+
+/** A recorded version of one language that holds $picture, the page left as it was. */
+function sieVersion(Entry $page, string $locale, ?Media $picture, User $by): EntryRevision
+{
+    $own = sieShareOf($page, $locale);
+    $page->translations()->where('locale', $locale)->update(['og_image_id' => $picture?->id]);
+    $entry = $page->fresh();
+    app(RecordEntryRevision::class)->forLocale($entry, $entry->translationFor($locale), RevisionKind::Edit, $by);
+    $page->translations()->where('locale', $locale)->update(['og_image_id' => $own]);
+
+    return EntryRevision::query()->where('entry_id', $page->id)->where('locale', $locale)->orderByDesc('id')->firstOrFail();
+}
+
+function sieChange(Entry $page): EntryDraft
+{
+    return EntryDraft::query()->where('entry_id', $page->id)->firstOrFail();
+}
+
+/** A change as it was held before it named the language of its picture. */
+function sieUnnamed(Entry $page): void
+{
+    $change = sieChange($page);
+    $content = $change->content;
+    unset($content['shared']['share_from']);
+    $change->update(['content' => $content]);
+}
+
+/** @return list<string> the languages «So sánh» lists a share picture row for */
+function sieShareRows(Entry $page): array
+{
+    $change = sieChange($page);
+    $rows = app(PendingChangeDiff::class)->between($page->fresh(), $change, $page->translations()->get()->keyBy('locale'), null, fn (array $ids): array => [], ['en', 'vi'], PendingChangeDiff::coverRefs([$change]))['rows'];
+    $codes = array_column(array_filter($rows, fn (array $row): bool => $row['label'] === __('entries.ed.share.label')), 'code');
+    sort($codes);
+
+    return $codes;
+}
+
+function sieApply(User $publisher, Entry $page): void
+{
+    Livewire::actingAs($publisher)->test(Editor::class, ['ulid' => $page->ulid])
+        ->call('askApplyChange')->call('applyChange')->assertHasNoErrors();
+    expect(EntryDraft::query()->where('entry_id', $page->id)->exists())->toBeFalse();
+}
+
+/** @return array{0: User, 1: User} who publishes, and who only writes (their edits of live content are held) */
+function siePeople(): array
+{
+    return [sieMember(), sieMember(['entries.view', 'entries.edit.any', 'media.view'])];
+}
+
+it('writes a restored version\'s picture held in a change even when the default language changed meanwhile', function (): void {
+    [$publisher, $writer] = siePeople();
+    sieEnglish();
+    $page = app(Tenancy::class)->enter(1, function () use ($publisher, $writer): Entry {
+        $page = sieLive($publisher, sieMedia('anh-a'));
+        app(RestoreEntryRevision::class)->handle(sieVersion($page, 'vi', sieMedia('anh-c'), $publisher), $writer);
+
+        return $page;
+    });
+    app(Tenancy::class)->enter(1, fn () => app(ChangeDefaultSiteLocale::class)->handle('en'));
+
+    app(Tenancy::class)->enter(1, function () use ($publisher, $page): void {
+        expect(sieShareRows($page))->toBe(['vi']);
+        sieApply($publisher, $page);
+        expect(sieShareOf($page, 'vi'))->toBe(Media::query()->where('slug', 'anh-c')->value('id'));
+    });
+});
+
+it('lets a version of the new default restored into a change take over the picture named before', function (): void {
+    [$publisher, $writer] = siePeople();
+    sieEnglish();
+    $page = app(Tenancy::class)->enter(1, function () use ($publisher, $writer): Entry {
+        $page = sieLive($publisher, sieMedia('anh-a'));
+        $picked = sieMedia('anh-b');
+        Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'vi'])
+            ->call('openSharePicker')->call('pickImage', $picked->id)->call('save')->assertHasNoErrors();
+
+        return $page;
+    });
+    app(Tenancy::class)->enter(1, fn () => app(ChangeDefaultSiteLocale::class)->handle('en'));
+
+    app(Tenancy::class)->enter(1, function () use ($publisher, $writer, $page): void {
+        $new = sieMedia('anh-c');
+        app(RestoreEntryRevision::class)->handle(sieVersion($page, 'en', $new, $publisher), $writer);
+
+        // the new default shows the restored picture and the old one's own goes, both listed
+        expect(sieChange($page)->content['shared']['share_from'])->toBe('en')
+            ->and(sieShareRows($page))->toBe(['en', 'vi']);
+        sieApply($publisher, $page);
+        expect(sieShareOf($page, 'en'))->toBe($new->id)->and(sieShareOf($page, 'vi'))->toBeNull();
+    });
+});
+
+it('leaves the live picture when a change that names no language is older than the change of default', function (): void {
+    [$publisher, $writer] = siePeople();
+    sieEnglish();
+    $page = app(Tenancy::class)->enter(1, function () use ($publisher, $writer): Entry {
+        $page = sieLive($publisher, sieMedia('anh-a'));
+        $picked = sieMedia('anh-b');
+        Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'vi'])
+            ->call('openSharePicker')->call('pickImage', $picked->id)->call('save')->assertHasNoErrors();
+        sieUnnamed($page);
+
+        return $page;
+    });
+    test()->travel(1)->minutes();
+    app(Tenancy::class)->enter(1, fn () => app(ChangeDefaultSiteLocale::class)->handle('en'));
+
+    app(Tenancy::class)->enter(1, function () use ($publisher, $page): void {
+        $live = Media::query()->where('slug', 'anh-a')->firstOrFail();
+        expect(sieShareRows($page))->toBe([]);
+        Livewire::actingAs($publisher)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'vi'])->assertSet('shareUlid', $live->ulid);
+        sieApply($publisher, $page);
+        expect(sieShareOf($page, 'vi'))->toBe($live->id)->and(sieShareOf($page, 'en'))->toBeNull();
+    });
+});
+
+it('writes a change that names no language as before while the default is the one it was made under', function (): void {
+    [$publisher, $writer] = siePeople();
+    sieEnglishDefault();
+    test()->travel(1)->minutes();
+
+    app(Tenancy::class)->enter(1, function () use ($publisher, $writer): void {
+        $page = sieLive($publisher, sieMedia('anh-a'));
+        $new = sieMedia('anh-b');
+        Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->call('openSharePicker')->call('pickImage', $new->id)->call('save')->assertHasNoErrors();
+        sieUnnamed($page);
+
+        expect(sieShareRows($page))->toBe(['en', 'vi']);
+        sieApply($publisher, $page);
+        expect(sieShareOf($page, 'en'))->toBe($new->id)->and(sieShareOf($page, 'vi'))->toBeNull();
+    });
+});
+
+it('takes no share picture into a change from a version of another language than the default', function (): void {
+    [$publisher, $writer] = siePeople();
+    sieEnglishDefault();
+
+    app(Tenancy::class)->enter(1, function () use ($publisher, $writer): void {
+        $old = sieMedia('anh-a');
+        $page = sieLive($publisher, $old);
+        app(RestoreEntryRevision::class)->handle(sieVersion($page, 'vi', sieMedia('anh-c'), $publisher), $writer);
+
+        expect(sieChange($page)->content['shared'])->not->toHaveKey('share_from')
+            ->and(sieShareRows($page))->toBe([]);
+        sieApply($publisher, $page);
+        expect(sieShareOf($page, 'vi'))->toBe($old->id)->and(sieShareOf($page, 'en'))->toBeNull();
+    });
+});
+
+it('asks as a change of every language when the default language\'s version brings another picture, and drops the others\' own', function (): void {
+    [$publisher] = siePeople();
+    sieEnglishDefault();
+
+    app(Tenancy::class)->enter(1, function () use ($publisher): void {
+        $old = sieMedia('anh-a');
+        $new = sieMedia('anh-c');
+        $page = sieLive($publisher, $old);
+        $same = sieVersion($page, 'en', null, $publisher);
+        $version = sieVersion($page, 'en', $new, $publisher);
+        $form = Livewire::actingAs($publisher)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en']);
+
+        $form->call('askRestore', $same->ulid);
+        expect($form->get('revAsk')['shared'])->toBeFalse()->and($form->get('revAsk')['oneLocale'])->not->toBeNull();
+
+        $form->call('askRestore', $version->ulid)->assertSee(__('entries.rev.ask_shared'));
+        expect($form->get('revAsk')['shared'])->toBeTrue()->and($form->get('revAsk')['oneLocale'])->toBeNull();
+
+        // the line after it names the cover and the layout, which did not change
+        $form->call('restoreRevision');
+        expect($form->get('revNote')['text'])->not->toContain(__('entries.rev.note_shared'))
+            ->and(sieShareOf($page, 'en'))->toBe($new->id)
+            ->and(sieShareOf($page, 'vi'))->toBeNull()
+            ->and(EntryRevision::query()->where('entry_id', $page->id)->where('locale', 'vi')->orderByDesc('id')->firstOrFail()->snapshot['og_image_id'])->toBeNull();
+    });
+});
+
+it('counts no missing share picture for a version of a language that does not set it', function (): void {
+    [$publisher] = siePeople();
+    sieEnglishDefault();
+
+    app(Tenancy::class)->enter(1, function () use ($publisher): void {
+        $page = sieLive($publisher);
+        $gone = sieMedia('anh-da-bo');
+        $version = sieVersion($page, 'vi', $gone, $publisher);
+        $gone->delete();
+
+        $form = Livewire::actingAs($publisher)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'vi'])
+            ->call('askRestore', $version->ulid);
+
+        expect($form->get('revAsk')['missing'])->toBeNull()
+            ->and(app(RestoreEntryRevision::class)->handle($version, $publisher))->toBe(0);
+    });
+});
+
+it('does not take a share picture that left the library as a removal from the other languages', function (string $road): void {
+    [$publisher, $writer] = siePeople();
+    sieEnglishDefault();
+    test()->travel(1)->minutes();
+
+    app(Tenancy::class)->enter(1, function () use ($publisher, $writer, $road): void {
+        $gone = sieMedia('anh-da-bo');
+        $kept = sieMedia('anh-giu');
+        // the other language holds a picture of its own, from before one picture was every language's
+        $page = sieLive($publisher, $kept, in_array($road, ['held', 'unnamed'], true) ? $gone : null);
+
+        if (in_array($road, ['restored', 'restored into a change'], true)) {
+            $version = sieVersion($page, 'en', $gone, $publisher);
+            $page->translations()->where('locale', 'en')->update(['og_image_id' => sieMedia('anh-hien-tai')->id]);
+            $gone->delete();
+            app(RestoreEntryRevision::class)->handle($version, $road === 'restored' ? $publisher : $writer);
+            if ($road === 'restored into a change') {
+                expect(sieChange($page)->content['shared'])->not->toHaveKey('share_from');
+                sieApply($publisher, $page);
+            }
+        } else {
+            $form = Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])->set('title', 'Page A, again');
+            if ($road === 'held') {
+                $form->call('openSharePicker')->call('pickImage', $gone->id);
+            }
+            $form->call('save')->assertHasNoErrors();
+            if ($road === 'unnamed') {
+                expect(sieChange($page)->content['shared'])->not->toHaveKey('share_from');
+            }
+            $gone->delete();
+            expect(sieShareRows($page))->not->toContain('vi');
+            sieApply($publisher, $page);
+        }
+
+        expect(sieShareOf($page, 'vi'))->toBe($kept->id);
+    });
+})->with(['held', 'unnamed', 'restored', 'restored into a change']);
+
+it('holds the pick of the picture already shown when another version holds its own, which would be lost', function (): void {
+    [$publisher, $writer] = siePeople();
+    sieEnglishDefault();
+
+    app(Tenancy::class)->enter(1, function () use ($publisher, $writer): void {
+        $shared = sieMedia('anh-a');
+        $page = sieLive($publisher, $shared);
+
+        Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->call('openSharePicker')->call('pickImage', $shared->id)->call('save')->assertHasNoErrors();
+
+        expect(sieChange($page)->content['shared']['share_from'])->toBe('en');
     });
 });

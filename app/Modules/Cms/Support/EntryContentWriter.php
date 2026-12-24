@@ -13,6 +13,7 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Media\Models\Media;
+use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\BlockReference;
@@ -331,6 +332,18 @@ final readonly class EntryContentWriter
     }
 
     /**
+     * Whether writing this content as $locale would change the share picture every language shows: only the
+     * default language sets it.
+     *
+     * @param  EntryContent  $content
+     */
+    public function changesShare(Entry $entry, string $locale, array $content): bool
+    {
+        return $locale === $this->locales->default()
+            && MediaRefs::id($entry->translationFor($locale)?->og_image_id) !== $content['og_image_id'];
+    }
+
+    /**
      * The entry's fields the content writes. A page's layout always follows the kind it ends up with
      * (the content's, else the one it has): a version saved before pages had a kind cannot put back a
      * layout its kind does not give.
@@ -366,13 +379,15 @@ final readonly class EntryContentWriter
      * the website's default unless the caller says), and a change of it drops the other versions' own.
      * Returns the saved translation and whether the shared fields changed (they belong to every
      * language's page, so the caller then records every language).
+     * With $shareGone the content's picture is none only because its file left the library: that is not a
+     * removal, and the other versions keep their own.
      *
      * @param  EntryContent  $content
      * @return array{translation: EntryTranslation, shared_changed: bool}
      *
      * @throws RouteConflictException the new address of live content belongs to other content
      */
-    public function write(Entry $entry, string $locale, array $content, ?bool $setsShare = null): array
+    public function write(Entry $entry, string $locale, array $content, ?bool $setsShare = null, bool $shareGone = false): array
     {
         $setsShare ??= $locale === $this->locales->default();
         $coverBefore = [$entry->getAttribute('cover_media_id'), $entry->getAttribute('meta')];
@@ -405,7 +420,7 @@ final readonly class EntryContentWriter
         }
         $shareChanged = $setsShare && ($translation->exists ? $translation->isDirty('og_image_id') : $content['og_image_id'] !== null);
         $translation->save();
-        if ($shareChanged && EntryShareImage::clearOthers($entry, $locale)) {
+        if ($shareChanged && ! $shareGone && EntryShareImage::clearOthers($entry, $locale)) {
             $sharedChanged = true;
         }
         if ($coverChanged) {

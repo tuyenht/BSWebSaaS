@@ -6,6 +6,7 @@ namespace App\Modules\Tenancy\Context;
 
 use App\Modules\Tenancy\Models\SiteLocale as SiteLocaleModel;
 use App\Modules\Tenancy\Models\SiteSetting;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -40,6 +41,9 @@ final class SiteLocale
 
     /** @var array<int, list<string>> per site id (request-scoped) */
     private array $former = [];
+
+    /** @var array<int, CarbonImmutable|null> per site id (request-scoped) */
+    private array $moved = [];
 
     public function __construct(private readonly CurrentSite $current) {}
 
@@ -165,11 +169,30 @@ final class SiteLocale
         return $this->former[$this->current->id()] ??= $this->loadFormer();
     }
 
+    /**
+     * When the default language last changed (the former defaults are recorded then), null when no change is
+     * on record. Read once a request.
+     */
+    public function defaultChangedAt(): ?CarbonImmutable
+    {
+        if (! $this->current->hasId()) {
+            return null;
+        }
+        $siteId = $this->current->id();
+        if (! array_key_exists($siteId, $this->moved)) {
+            $at = SiteSetting::query()->where('site_id', $siteId)->where('group_name', self::FORMER_GROUP)
+                ->where('key', self::FORMER_KEY)->first(['updated_at'])?->getAttribute('updated_at');
+            $this->moved[$siteId] = $at instanceof \DateTimeInterface ? CarbonImmutable::instance($at) : null;
+        }
+
+        return $this->moved[$siteId];
+    }
+
     /** Drop the current site's memo — for a writer that changed its locales within this request. */
     public function forget(): void
     {
         if ($this->current->hasId()) {
-            unset($this->memo[$this->current->id()], $this->former[$this->current->id()]);
+            unset($this->memo[$this->current->id()], $this->former[$this->current->id()], $this->moved[$this->current->id()]);
         }
     }
 

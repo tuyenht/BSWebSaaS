@@ -159,13 +159,12 @@ trait EditsPendingChange
                 $this->focusKeyword = Cast::string($text['focus_keyword']);
             }
         }
-        // «Ảnh chia sẻ» is every language's, held in the text of the language that set it (share_from, else the
-        // default's); a change that leaves it alone keeps what the website shows
-        $from = $change->content['shared']['share_from'] ?? null;
-        $setBy = is_string($from) ? $from : app(SiteLocale::class)->default();
-        $shareText = $change->content['locales'][$setBy] ?? null;
+        // «Ảnh chia sẻ» is every language's, held in the text of the language applying writes it from
+        // (EntryShareImage::setBy); a change that leaves it alone keeps what the website shows
+        $setBy = EntryShareImage::setBy($change);
+        $shareText = $setBy !== null ? ($change->content['locales'][$setBy] ?? null) : null;
         if (is_array($shareText) && array_key_exists('og_image_id', $shareText)
-            && (is_string($from) || MediaRefs::id($shareText['og_image_id']) !== MediaRefs::id($entry->translationFor($setBy)?->og_image_id))) {
+            && (is_string($change->content['shared']['share_from'] ?? null) || MediaRefs::id($shareText['og_image_id']) !== MediaRefs::id($entry->translationFor((string) $setBy)?->og_image_id))) {
             $this->loadShare($shareText['og_image_id']);
         }
         $shared = $change->content['shared'] ?? [];
@@ -994,7 +993,8 @@ trait EditsPendingChange
             ->where('locale', app(SiteLocale::class)->default())->pluck('name', 'taxonomy_id')->all());
 
         // the covers named by id (a read only when one is)
-        $covers = MediaRefs::rows([$change->content['shared']['cover_media_id'] ?? null, $entry->cover_media_id]);
+        $covers = MediaRefs::rows([$change->content['shared']['cover_media_id'] ?? null, $entry->cover_media_id,
+            ...array_values(array_map(static fn (array $text): mixed => $text['og_image_id'] ?? null, $change->content['locales']))]);
 
         return app(PendingChangeDiff::class)->between($entry, $change, $live, $livePrimary, $names, app(SiteLocale::class)->enabled(), $covers);
     }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Support;
 
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Media\Models\Media;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -60,6 +61,24 @@ final class EntryShareImage
         return is_int($id) ? $id : null;
     }
 
+    /**
+     * The language whose picture a pending change writes when applied; null when it writes none. The change
+     * names it (share_from). One that names none writes the default language's, as long as the default has
+     * not changed since the change was made; after that whose picture it holds cannot be told, and the
+     * website's stays. The one answer for applying, comparing and the form.
+     */
+    public static function setBy(EntryDraft $change): ?string
+    {
+        $named = $change->content['shared']['share_from'] ?? null;
+        if (is_string($named)) {
+            return $named;
+        }
+        $locales = app(SiteLocale::class);
+        $moved = $locales->defaultChangedAt();
+
+        return $moved === null || ($change->created_at !== null && $moved->lessThan($change->created_at)) ? $locales->default() : null;
+    }
+
     /** Whether a language other than $locale holds a picture of its own. */
     public static function othersHold(Entry $entry, string $locale): bool
     {
@@ -85,6 +104,9 @@ final class EntryShareImage
      * The ORDER BY over the versions (entry_translations as `versions`), for the language $own names (a column
      * or `?`); one binding after it, the website's default language. The former defaults are the ones a change
      * of default records (site_settings, the most recent first).
+     *
+     * @param  literal-string  $own
+     * @return literal-string
      */
     public static function order(string $own): string
     {

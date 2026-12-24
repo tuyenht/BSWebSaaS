@@ -351,3 +351,15 @@ it('costs no more queries when the picture comes from a former default language'
 
     expect($queries())->toBe($without);
 });
+
+it('takes the earliest version\'s picture when the record of former defaults holds no list', function (): void {
+    ['site' => $site, 'post' => $post] = shareSite();
+    shareInEnglish($site, $post);
+    $shared = app(Tenancy::class)->enter($site, fn (): Media => StorefrontCards::media('anh-dung-chung', 1600, 900));
+    pickShareIn($site, $post, 'vi', $shared->id);
+    shareDefaultTo($site, 'en');
+    app(Tenancy::class)->enter($site, fn () => DB::table('site_settings')->where('group_name', 'locales')->where('key', 'former_defaults')->update(['value' => json_encode(['codes' => 'vi'])]));
+
+    expect(shareOgOf('http://mau.platform.test/tin-tuc/share-post'))->toContain('anh-dung-chung')
+        ->and(sitemapImageFor('http://mau.platform.test/tin-tuc/share-post'))->toContain('anh-dung-chung');
+});
