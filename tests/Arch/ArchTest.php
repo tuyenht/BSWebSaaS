@@ -92,7 +92,7 @@ arch('page-tree moves go through MovePage and its rules')
     ->expect(['App\\Modules\\Cms\\Actions\\MovePage', 'App\\Modules\\Cms\\Support\\PageRules'])
     ->toOnlyBeUsedIn(['App\\Modules\\Cms', 'App\\Modules\\Admin', 'App\\Modules\\Provisioning']);
 
-// an import moves no page: CreateEntryDraft refuses a parent with this exception, and it only reports it
+// an import moves no page: CreateEntryDraft refuses a parent with this exception, and it only reports it (DraftRefusal names the reason)
 arch('a refused page move is answered only where pages are moved or a draft is asked for')
     ->expect('App\\Modules\\Cms\\Exceptions\\PageMoveRejectedException')
-    ->toOnlyBeUsedIn(['App\\Modules\\Cms', 'App\\Modules\\Admin', 'App\\Modules\\Provisioning', 'App\\Modules\\Import\\Actions\\ImportEntryDrafts']);
+    ->toOnlyBeUsedIn(['App\\Modules\\Cms', 'App\\Modules\\Admin', 'App\\Modules\\Provisioning', 'App\\Modules\\Import\\Actions\\ImportEntryDrafts', 'App\\Modules\\Import\\Support\\DraftRefusal']);
