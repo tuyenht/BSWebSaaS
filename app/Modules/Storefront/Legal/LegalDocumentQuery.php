@@ -19,7 +19,8 @@ use Illuminate\Support\Facades\DB;
  * expects of one website (a few rows) made it read and sort every document of a large one. First the
  * newest NEAR, which fill a page as good as always. When they do not, whatever is rare enough of what is
  * asked (a word, a kind, a state: at most GATHER documents) is gathered whole; when nothing is, the newest
- * EXAMINE are looked at, and `beyond` names the document the next page goes on after.
+ * EXAMINE are looked at, and `beyond` names the document the next page goes on after. Steps without any
+ * public document (a language few are translated into, a large import of drafts) are passed over, STEPS at most.
  *
  * Only a read by words or by state ever stops at EXAMINE: a kind's plain page is always complete.
  */
@@ -33,6 +34,9 @@ final readonly class LegalDocumentQuery
 
     /** Most documents looked at, in order, for words or a state that are not rare. */
     private const int EXAMINE = 5000;
+
+    /** Most steps of EXAMINE documents one read takes while none of them is public. */
+    private const int STEPS = 10;
 
     /**
      * @param  list<int>  $within  the categories the documents are filed under
@@ -90,9 +94,27 @@ final readonly class LegalDocumentQuery
             }
         }
 
-        [$rows, $seen] = $this->read($this->keys($cut ? self::EXAMINE : null), $limit);
+        if (! $cut) {
+            [$rows] = $this->read($this->keys(null), $limit);
 
-        return ['rows' => $rows, 'beyond' => $cut && $rows->count() < $limit && $seen >= self::EXAMINE ? $this->farthest() : null];
+            return ['rows' => $rows, 'beyond' => null];
+        }
+
+        $rows = new Collection;
+        $step = $this;
+        for ($steps = 1; $steps <= self::STEPS; $steps++) {
+            [$found, $seen] = $step->read($step->keys(self::EXAMINE), $limit - $rows->count());
+            $rows = $rows->concat($found)->values();
+            if ($rows->count() >= $limit || $seen < self::EXAMINE) {
+                break;
+            }
+            if (($beyond = $step->farthest()) !== null) {
+                return ['rows' => $rows, 'beyond' => $beyond];
+            }
+            $step = $step->onward();
+        }
+
+        return ['rows' => $rows, 'beyond' => null];
     }
 
     /**
@@ -280,14 +302,30 @@ final readonly class LegalDocumentQuery
         return [array_map(static fn (int $i): int => Cast::int($row['n'.($i + 1)] ?? 0), array_keys($sets)), Cast::int($row['n0'] ?? 0)];
     }
 
-    /** The public id of the farthest public document among those looked at, or null when none of them is public. */
+    /**
+     * The public id of the farthest public document among those looked at, or null when none of them is
+     * public. Going back, the one the read starts at does not count: it would lead to the page being read.
+     */
     private function farthest(): ?string
     {
         $keys = $this->keys(self::EXAMINE);
         [$public, $more] = $this->public($this->section);
+        if ($this->back && $this->after !== null) {
+            $public .= ' and k.entry_id <> ?';
+            $more[] = $this->after[1];
+        }
         $ulid = DB::scalar("select e.ulid from (select a.* from ({$keys['rows']}) a order by {$this->order('a', true)} offset 0) k {$public} order by {$this->order('k', true)} limit 1", [...$keys['rowsBindings'], ...$more]);
 
         return $ulid === null ? null : Cast::string($ulid);
+    }
+
+    /** The same read, going on after the last document this one looked at. */
+    private function onward(): self
+    {
+        $keys = $this->keys(self::EXAMINE);
+        $last = (array) DB::selectOne("select a.issued_on::text as day, a.entry_id from ({$keys['rows']}) a order by {$this->order('a', true)} limit 1", $keys['rowsBindings']);
+
+        return new self($this->site, $this->locale, $this->within, $this->section, $this->words, $this->state, $this->issuer, $this->year, [Cast::string($last['day'] ?? ''), Cast::int($last['entry_id'] ?? 0)], $this->back, $this->except);
     }
 
     /** @param  list<int>  $ids */

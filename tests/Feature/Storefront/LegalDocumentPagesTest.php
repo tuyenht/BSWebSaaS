@@ -434,8 +434,17 @@ it('finds the rare documents of a website with thousands, wherever they are, and
     $none = lpGet('/van-ban?q=alpha+beta')->assertOk()->getContent();
     $next = lpLink($none, 'next');
     expect(lpNumbers($none))->toBe([])
-        ->and($next)->not->toBeNull()
-        ->and(lpNumbers(lpGet((string) $next)->assertOk()->getContent()))->toBe($numbers(...range(5001, 5005)));
+        ->and($next)->not->toBeNull();
+    $rare = lpGet((string) $next)->assertOk()->getContent();
+    expect(lpNumbers($rare))->toBe($numbers(...range(5001, 5005)))
+        // back leads to an earlier page, never to this one again
+        ->and($back = lpLink($rare, 'prev'))->not->toBeNull()->not->toBe($next);
+    lpGet((string) $back)->assertOk();
+
+    // none of the newest 5000 is public: they are passed over, not taken for the end
+    DB::connection('pgsql_admin')->update("update entry_translations set status = 'draft' where site_id = ? and entry_id in
+        (select entry_id from legal_document_details where site_id = ? order by issued_on desc, entry_id limit 5000)", [$siteId, $siteId]);
+    expect(lpNumbers(lpGet('/van-ban?q=beta+alpha')->assertOk()->getContent()))->toBe($numbers(...range(5001, 5005)));
 });
 
 it('counts every address with a filter, not only a search, against the limit of a visitor', function (): void {

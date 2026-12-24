@@ -177,7 +177,7 @@ final readonly class LegalDocumentReader
                 from i where i.key is not null
             ), s as (select i.key from i where i.key is not null limit ?)
             select found.name from s cross join lateral (
-                select (select o.issuer::text from legal_document_details o where o.entry_id = d.entry_id) as name from (
+                select (select o.issuer::text from legal_document_details o where o.entry_id = d.entry_id and o.site_id = d.site_id) as name from (
                     select n.site_id, n.entry_id, n.issued_on from legal_document_details n
                     where n.site_id = ? and n.issuer_key = s.key and n.issued_on is not null
                     order by n.issued_on desc, n.entry_id limit ?
