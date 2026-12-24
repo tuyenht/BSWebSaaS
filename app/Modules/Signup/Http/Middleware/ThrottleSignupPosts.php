@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Http\Middleware;
 
+use App\Modules\Signup\Http\Controllers\SignupController;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupMade;
 use Closure;
@@ -14,7 +15,8 @@ use Symfony\Component\HttpFoundation\Response;
  * The sign-up form posts of one network address, counted per minute (PendingSignups::mayPost(),
  * config signup.posts_per_ip_per_minute) in the sign-up store, like every other sign-up limit, before
  * the bot check and the code checks run. Over it, the page is drawn again with a plain message: step 4
- * once this browser made its account («Thử lại», «Mở trang quản trị»), else the step the person is on.
+ * once this browser made its account («Thử lại», «Mở trang quản trị»), else the step the person is on,
+ * with the «Đổi email» card still open and the email typed there kept.
  */
 final readonly class ThrottleSignupPosts
 {
@@ -29,7 +31,11 @@ final readonly class ThrottleSignupPosts
             $made = SignupMade::read($request->session());
             $page = $made !== null && SignupMade::customerOf($made) !== null ? 'signup.progress' : 'signup.start';
 
-            return redirect()->route($page, status: 303)->withErrors(['form' => __('signup.page.error.too_fast')]);
+            $back = $page === 'signup.start' && $request->routeIs('signup.change-email')
+                ? redirect()->route($page, [SignupController::CHANGING => 1], 303)->withInput(SignupController::kept($request, ['email']))
+                : redirect()->route($page, status: 303);
+
+            return $back->withErrors(['form' => __('signup.page.error.too_fast')]);
         }
 
         return $next($request);
