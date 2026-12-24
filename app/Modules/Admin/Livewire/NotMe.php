@@ -7,9 +7,11 @@ namespace App\Modules\Admin\Livewire;
 use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
+use App\Modules\Admin\Livewire\Concerns\WithdrawsSentInvitations;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\EmailReversalOutcome;
+use App\Modules\Admin\Support\SentInvitations;
 use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Identity\Models\User;
@@ -40,12 +42,17 @@ use Throwable;
  * Whatever sign-in the browser still holds, stale or good, stops neither the page nor its updates
  * (AccountRecoveryPages). It ends with the press that takes the account back, whoever is signed in, so the
  * password is set in a clean browser; opening the page, «Đúng là tôi đổi» and a dead link leave it alone.
+ *
+ * That press also lets this browser withdraw the invitations the account sent around the change, for a
+ * short while (SentInvitations): below the new password on the reset page, or here when the address could
+ * not go back.
  */
 #[Layout('admin::layouts.auth')]
 final class NotMe extends Component
 {
     use FocusesAuthField;
     use SwitchesLocale;
+    use WithdrawsSentInvitations;
 
     /** Session key: the SHA-256 of the reset token made as the account was taken back, whose page says so. */
     public const string TAKEN_BACK = 'account-taken-back';
@@ -109,6 +116,7 @@ final class NotMe extends Component
         $restored = $result !== null && $result->outcome === EmailReversalOutcome::Restored;
         if ($restored && ResetPassword::serves($result->user)) {
             session()->put(self::TAKEN_BACK, hash('sha256', (string) $result->resetToken));
+            app(SentInvitations::class)->open($result);
 
             return $this->redirect(AdminPlane::accountRoute('password.reset', [
                 'token' => $result->resetToken,
@@ -121,6 +129,10 @@ final class NotMe extends Component
             $restored => 'set_elsewhere',
             default => $result->outcome->value,
         };
+        if ($result !== null && ! $restored) {
+            app(SentInvitations::class)->open($result);
+            $this->invitations = app(SentInvitations::class)->list();
+        }
         $this->focusField('rp-h');
 
         return null;

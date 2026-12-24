@@ -52,8 +52,13 @@
                 <li><x-bs-admin::icon name="ri-information" /><span>{{ $dead ? __('auth.not_me_dead_tip') : __('auth.not_me_blocked_tip') }}</span></li>
             </ul>
         </div>
-        <div class="rp-acts">
-            <a href="{{ \App\Modules\Admin\Support\AdminPlane::route('login') }}" class="rp-back"><x-bs-admin::icon name="ri-arrow-left" />{{ __('auth.not_me_to_login') }}</a>
-        </div>
+        @php($toLogin = \App\Modules\Admin\Support\AdminPlane::route('login'))
+        @if ($invitations !== [])
+            @include('admin::livewire.partials.sent-invitations', ['back' => $toLogin])
+        @else
+            <div class="rp-acts">
+                <a href="{{ $toLogin }}" class="rp-back"><x-bs-admin::icon name="ri-arrow-left" />{{ __('auth.not_me_to_login') }}</a>
+            </div>
+        @endif
     @endif
 </div>

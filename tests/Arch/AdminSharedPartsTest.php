@@ -70,6 +70,8 @@ const ADMIN_HAND_BUILT_PARTS = [
     'login.blade.php' => [0, 1, 0],
     // the polite line under the button saying the account is being taken back (a hint, not a box)
     'not-me.blade.php' => [0, 1, 0],
+    // the line under one invitation of the «Không phải tôi» result: withdrawn, or not (each inside its row)
+    'partials/sent-invitations.blade.php' => [0, 2, 0],
     // the library's error state and its loading line, as board 12 draws them
     'media/library.blade.php' => [0, 2, 0],
     // the error line under the new folder's name field

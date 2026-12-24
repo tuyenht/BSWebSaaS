@@ -1,0 +1,298 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Support;
+
+use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Actions\WithdrawSentInvitation;
+use App\Modules\Rbac\Models\Invitation;
+use App\Modules\Rbac\Models\Role;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Context\Tenancy;
+use Carbon\CarbonImmutable;
+use Closure;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Throwable;
+
+/**
+ * The invitations an account sent around the time its email was changed, for the person who has just
+ * taken the account back: they are not signed in yet, and may withdraw the ones they did not send.
+ *
+ * The right to do so belongs to the browser that took the account back and to nothing else. open()
+ * writes it into the session made new at that press: which account, when its email had changed, and an
+ * end MINUTES later. It is read from there alone, never from the address or the state of the page. It
+ * is over
+ *  - when the time is up;
+ *  - when the account's password changes, in this browser or anywhere else (the session keeps a keyed
+ *    hash of the one the account was left with);
+ *  - when anyone signs in in this browser (close(), called on the sign-in event).
+ *
+ * Which invitations: WithdrawSentInvitation::open(), sent from the same line on as the ways to sign in
+ * that go with the undo (EmailChangeReversals::doubtfulSince()). Invitations are under row security, so
+ * each website is read in its own context, whatever its status and whichever website the page is on.
+ *
+ * Cost of list(): one statement for the account, one for its websites, one to return to the page's own
+ * website; then per website two (the context and its invitations), and two more (their groups and the
+ * website's time zone) only where there are any. At most SITES websites are read, those where the
+ * account's role is highest first, and at most ROWS invitations are listed, the last sent first.
+ * withdraw() enters the one website the invitation is on.
+ *
+ * Holds no request state (Octane).
+ */
+final readonly class SentInvitations
+{
+    /** Session key of the right. */
+    public const string GRANT = 'account-taken-back-invitations';
+
+    /** How long after the press the right lasts. */
+    public const int MINUTES = 30;
+
+    /** Websites read at most: a person belongs to a handful. */
+    public const int SITES = 20;
+
+    /** Invitations listed at most; once some are withdrawn, opening the page again lists the next. */
+    public const int ROWS = 100;
+
+    public function __construct(
+        private Tenancy $tenancy,
+        private CurrentSite $current,
+        private WithdrawSentInvitation $withdrawal,
+    ) {}
+
+    /** Give this browser the right over the account $result took back. Called in its new session. */
+    public function open(EmailReversalResult $result): void
+    {
+        session()->put(self::GRANT, [
+            'user' => $result->user->id,
+            // an account that did not get its address back is found by the one it had until now
+            'label' => $result->outcome === EmailReversalOutcome::Restored ? $result->user->email : $result->previousEmail,
+            'password' => SignedInDevices::fingerprint($result->user),
+            'changed_at' => $result->changedAt->getTimestamp(),
+            'until' => now()->addMinutes(self::MINUTES)->getTimestamp(),
+            // the website of each invitation listed, by its ulid; no other one can be withdrawn
+            'listed' => [],
+        ]);
+    }
+
+    /** End the right in this browser. */
+    public static function close(): void
+    {
+        session()->forget(self::GRANT);
+    }
+
+    /**
+     * What the account sent that still waits for an answer, last sent first; [] without the right, or
+     * when it is over another account than the one signing in with $email (null: whichever it is). A
+     * failed read is reported and lists nothing: it must not stop the person from setting a password.
+     *
+     * @return list<array{ulid: string, email: string, site: string, groups: list<array{name: string, system: bool}>, at: string, state: string}>
+     */
+    public function list(?string $email = null): array
+    {
+        $account = $this->account();
+        if ($account === null || ($email !== null && Str::lower($account['user']->email) !== Str::lower($email))) {
+            return [];
+        }
+
+        $found = $this->reported([], fn (): array => $this->visiting(fn (): array => $this->sentBy($account['user'], $account['since'])));
+        usort($found, static fn (array $a, array $b): int => [$b['sent'], $b['row']['ulid']] <=> [$a['sent'], $a['row']['ulid']]);
+        $found = array_slice($found, 0, self::ROWS);
+
+        $listed = [];
+        foreach ($found as $one) {
+            $listed[$one['row']['ulid']] = $one['site'];
+        }
+        session()->put(self::GRANT.'.listed', $listed);
+
+        return array_column($found, 'row');
+    }
+
+    /**
+     * Withdraw the invitation $ulid. True when it no longer waits for an answer, which is also the
+     * answer for one list() never gave this browser; false when it could not be withdrawn, or without
+     * the right.
+     */
+    public function withdraw(string $ulid): bool
+    {
+        $account = $this->account();
+        if ($account === null) {
+            return false;
+        }
+        $siteId = $account['listed'][$ulid] ?? null;
+        if (! is_int($siteId)) {
+            return true;
+        }
+
+        return $this->reported(false, fn (): bool => $this->visiting(fn (): bool => $this->tenancy->enter(
+            $siteId,
+            fn (): bool => $this->withdrawal->handle($account['user'], $account['label'], $ulid, $account['since']),
+        )));
+    }
+
+    /**
+     * The account this browser holds the right over, while it lasts.
+     *
+     * @return array{user: User, label: string, since: CarbonImmutable, listed: array<array-key, mixed>}|null
+     */
+    private function account(): ?array
+    {
+        $grant = session()->get(self::GRANT);
+        if (! is_array($grant) || Cast::int($grant['until'] ?? null) <= now()->getTimestamp()) {
+            return null;
+        }
+        $user = User::query()->find(Cast::int($grant['user'] ?? null));
+        if (! $user instanceof User || ! hash_equals(SignedInDevices::fingerprint($user), Cast::string($grant['password'] ?? null))) {
+            return null;
+        }
+
+        return [
+            'user' => $user,
+            'label' => Cast::string($grant['label'] ?? null),
+            'since' => CarbonImmutable::instance(EmailChangeReversals::doubtfulSince(
+                CarbonImmutable::createFromTimestamp(Cast::int($grant['changed_at'] ?? null)),
+            )),
+            'listed' => is_array($grant['listed'] ?? null) ? $grant['listed'] : [],
+        ];
+    }
+
+    /**
+     * @return list<array{sent: int, site: int, row: array{ulid: string, email: string, site: string, groups: list<array{name: string, system: bool}>, at: string, state: string}}>
+     */
+    private function sentBy(User $user, CarbonImmutable $since): array
+    {
+        $found = [];
+        foreach ($this->sitesOf($user) as $siteId => $name) {
+            foreach ($this->tenancy->enter($siteId, fn (): array => $this->sentOn($siteId, $name, $user, $since)) as $one) {
+                $found[] = $one;
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * The websites $user holds a role on, highest role first: id => name.
+     *
+     * @return array<int, string>
+     */
+    private function sitesOf(User $user): array
+    {
+        $rows = DB::table('model_has_roles as m')
+            ->join('sites as s', 's.id', '=', 'm.site_id')
+            ->join('roles as r', 'r.id', '=', 'm.role_id')
+            ->whereNull('r.deleted_at')
+            ->whereNull('s.deleted_at')
+            ->where('m.model_type', $user->getMorphClass())
+            ->where('m.model_id', $user->id)
+            ->groupBy('s.id', 's.name')
+            ->orderByRaw('max(r.level) desc, s.id')
+            ->limit(self::SITES + 1)
+            ->get(['s.id', 's.name']);
+        if ($rows->count() > self::SITES) {
+            Log::notice('An account taken back is on more websites than are searched for the invitations it sent.', ['user_id' => $user->id, 'searched' => self::SITES]);
+        }
+
+        $sites = [];
+        foreach ($rows->take(self::SITES) as $row) {
+            $sites[Cast::int($row->id)] = Cast::string($row->name);
+        }
+
+        return $sites;
+    }
+
+    /**
+     * Inside the website $siteId.
+     *
+     * @return list<array{sent: int, site: int, row: array{ulid: string, email: string, site: string, groups: list<array{name: string, system: bool}>, at: string, state: string}}>
+     */
+    private function sentOn(int $siteId, string $siteName, User $user, CarbonImmutable $since): array
+    {
+        $time = app(SiteTime::class);
+
+        return array_values($this->withdrawal->open($user, $since)
+            ->with('roles:id,name,level,is_system')
+            ->orderByDesc('sent_at')->orderByDesc('id')->limit(self::ROWS)
+            ->get(['id', 'ulid', 'site_id', 'email', 'sent_at'])
+            ->map(static fn (Invitation $sent): array => [
+                'sent' => $sent->sent_at->getTimestamp(),
+                'site' => $siteId,
+                'row' => [
+                    'ulid' => $sent->ulid,
+                    'email' => ResetPassword::masked($sent->email),
+                    'site' => $siteName,
+                    'groups' => array_values($sent->roles->sortByDesc('level')
+                        ->map(static fn (Role $role): array => ['name' => $role->name, 'system' => $role->is_system])->all()),
+                    'at' => $time->forDisplay($sent->sent_at)?->format('H:i d/m/Y') ?? '',
+                    'state' => 'waiting',
+                ],
+            ])->all());
+    }
+
+    /**
+     * Run $work, which enters other websites, and come back to the page's own: on a website the request
+     * is one transaction, in which the context entered last would stay. In a transaction of its own (a
+     * savepoint there), so that a statement that fails leaves the request's usable.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $work
+     * @return T
+     */
+    private function visiting(Closure $work): mixed
+    {
+        $siteId = $this->current->hasId() ? $this->current->id() : null;
+        try {
+            $result = DB::transaction($work);
+        } catch (Throwable $e) {
+            try {
+                $this->leave($siteId);
+            } catch (Throwable) {
+                // the connection is lost or the request's transaction aborted: the first error is the one to report
+            }
+
+            throw $e;
+        }
+        $this->leave($siteId);
+
+        return $result;
+    }
+
+    private function leave(?int $siteId): void
+    {
+        if ($siteId !== null) {
+            $this->current->setId($siteId);
+        }
+        DB::select('select set_config(?, ?, true)', ['app.current_site_id', (string) $siteId]);
+    }
+
+    /**
+     * $work, or $otherwise when it fails (reported). A lock conflict inside the request's transaction has
+     * aborted that transaction, so it is thrown on.
+     *
+     * @template T
+     *
+     * @param  T  $otherwise
+     * @param  Closure(): T  $work
+     * @return T
+     */
+    private function reported(mixed $otherwise, Closure $work): mixed
+    {
+        try {
+            return $work();
+        } catch (Throwable $e) {
+            if (ConcurrencyError::is($e) && DB::transactionLevel() > 0) {
+                throw $e;
+            }
+            report($e);
+
+            return $otherwise;
+        }
+    }
+}

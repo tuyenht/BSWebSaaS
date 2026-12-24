@@ -4,8 +4,10 @@ namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
+use App\Modules\Admin\Livewire\Concerns\WithdrawsSentInvitations;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\ClientAddress;
+use App\Modules\Admin\Support\SentInvitations;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passwords\OwnerInvites;
@@ -65,12 +67,16 @@ use LogicException;
  * caps, after the same floor, with the same reply whether or not the address has an account. One
  * ask per address and source address per RESEND_EVERY_S; asking again sooner shows the wait. An
  * invitation is not resent here (staff make those): it points to «Quên mật khẩu» instead.
+ *
+ * In the browser that has just taken this very account back (NotMe) the page also lists the invitations
+ * the account sent around the change of its email, to withdraw (SentInvitations). Never beside a dead link.
  */
 #[Layout('admin::layouts.auth')]
 final class ResetPassword extends Component
 {
     use FocusesAuthField;
     use SwitchesLocale;
+    use WithdrawsSentInvitations;
 
     /** Seconds before the same address may ask this page for another new link. */
     public const int RESEND_EVERY_S = 600;
@@ -123,6 +129,10 @@ final class ResetPassword extends Component
         $this->linkValid = $this->linkHoldsOnOpen();
         $takenBack = session()->pull(NotMe::TAKEN_BACK);
         $this->takenBack = $this->linkValid && is_string($takenBack) && hash_equals($takenBack, hash('sha256', $this->token));
+
+        if ($this->linkValid) {
+            $this->invitations = app(SentInvitations::class)->list($this->email);
+        }
 
         if ($this->takenBack) {
             $this->focusField('rp-h');
@@ -267,6 +277,7 @@ final class ResetPassword extends Component
         }
 
         if ($status === Password::PASSWORD_RESET) {
+            SentInvitations::close();
             session()->flash('status', __('auth.reset_done'));
 
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
@@ -321,6 +332,7 @@ final class ResetPassword extends Component
     {
         $this->linkValid = false;
         $this->takenBack = false;
+        $this->invitations = [];
         $this->deadReason = $reason;
         $this->addError('email', __('auth.reset_failed'));
         $this->resendWait = $this->mayOfferResend() ? self::waitMinutes(self::resendKey($this->email), 1) : 0;

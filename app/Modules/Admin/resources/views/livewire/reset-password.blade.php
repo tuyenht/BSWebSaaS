@@ -65,6 +65,9 @@
             </button>
             <a href="{{ $plane::route('login') }}" class="rp-back"><x-bs-admin::icon name="ri-arrow-left" />{{ __('auth.reset_back') }}</a>
         </form>
+        @if ($invitations !== [])
+            @include('admin::livewire.partials.sent-invitations', ['back' => null])
+        @endif
     @elseif ($state === 'dead')
         @php
             [$head, $text] = match (true) {

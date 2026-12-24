@@ -247,6 +247,7 @@ final readonly class EmailChangeReversals
                 $outcome,
                 $user,
                 $previousEmail,
+                $request->changed_at,
                 $outcome === EmailReversalOutcome::Restored ? $this->resetToken($user) : null,
             );
         });
@@ -325,7 +326,7 @@ final readonly class EmailChangeReversals
     }
 
     /** The line for a change made at $changedAt: what was added at it or later goes with the undo. */
-    private static function doubtfulSince(CarbonInterface $changedAt): CarbonInterface
+    public static function doubtfulSince(CarbonInterface $changedAt): CarbonInterface
     {
         return $changedAt->copy()->subHours(self::LOOKBACK_HOURS);
     }

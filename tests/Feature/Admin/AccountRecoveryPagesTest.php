@@ -14,6 +14,7 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -49,7 +50,7 @@ const RP_UA = 'Mozilla/5.0 (support desk)';
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
-    DB::connection('pgsql_admin')->statement('truncate email_change_reversals, audit_logs, password_reset_tokens, site_settings restart identity cascade');
+    DB::connection('pgsql_admin')->statement('truncate email_change_reversals, audit_logs, password_reset_tokens, site_settings, invitations, invitation_roles restart identity cascade');
     DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->update(['kind' => 'subdomain']);
     DB::table('users')->where('email', 'like', '%@recovery.example.com')->delete();
     $this->artisan('rbac:sync')->assertSuccessful();
@@ -144,8 +145,9 @@ function rpGet(object $test, string $sid, string $url, string $ip = '203.0.113.5
  * A Livewire update of the page drawn in $page, as its script sends it.
  *
  * @param  array<string, mixed>  $updates
+ * @param  list<mixed>  $params
  */
-function rpPress(object $test, string $sid, TestResponse|array $page, string $url, string $method, array $updates = [], string $ip = '203.0.113.5'): TestResponse
+function rpPress(object $test, string $sid, TestResponse|array $page, string $url, string $method, array $updates = [], string $ip = '203.0.113.5', array $params = []): TestResponse
 {
     $snapshots = is_array($page) ? $page : [rpSnapshot($page)];
     rpForget();
@@ -154,7 +156,7 @@ function rpPress(object $test, string $sid, TestResponse|array $page, string $ur
     return $test->flushHeaders()->withHeader('X-Livewire', '1')->withServerVariables(['REMOTE_ADDR' => $ip])
         ->withCredentials()->withCookie((string) config('session.cookie'), $sid)
         ->postJson($parts['scheme'].'://'.$parts['host'].'/livewire/update', ['components' => array_map(fn (string $snapshot): array => [
-            'snapshot' => $snapshot, 'updates' => $updates, 'calls' => [['method' => $method, 'params' => [], 'metadata' => []]],
+            'snapshot' => $snapshot, 'updates' => $updates, 'calls' => [['method' => $method, 'params' => $params, 'metadata' => []]],
         ], $snapshots)]);
 }
 
@@ -429,6 +431,40 @@ it('answers on a website that is not open, and opens nothing else there', functi
         rpGet($this, rpNextSid($done), 'http://a.test/admin/login')->assertForbidden();
     }
 })->with(['paused', 'suspended']);
+
+it('withdraws an invitation the account sent, on a closed website and from a refused address, in this browser alone', function (): void {
+    $member = rpPerson('quan');
+    $invite = fn (string $to): string => app(Tenancy::class)->enter(1, fn (): string => Invitation::query()->create([
+        'email' => $to, 'token_hash' => hash('sha256', $to), 'invited_by' => $member->id, 'sent_at' => now(), 'expires_at' => now()->addDay(),
+    ])->ulid);
+    [$first, $second] = [$invite('ngoc@khach.example.com'), $invite('kevin@khach.example.com')];
+    $pending = fn (): int => DB::connection('pgsql_admin')->table('invitations')->whereNull('revoked_at')->count();
+    rpLimit(['203.0.113.0/24']);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
+
+    $url = rpUrl('website', '/email/not-me?token='.rpMoved($member));
+    $pressed = rpPress($this, Str::random(40), rpGet($this, Str::random(40), $url, RP_OUTSIDE), $url, 'block', ip: RP_OUTSIDE);
+    $to = rpRedirect($pressed);
+    $mine = rpNextSid($pressed);
+    $page = rpGet($this, $mine, $to, RP_OUTSIDE)->assertSee('Tài khoản này có 2 lời mời thành viên đang chờ');
+    $withdraw = fn (string $sid, string $ulid): string => (string) rpPress($this, $sid, $page, $to, 'withdrawInvitation', ip: RP_OUTSIDE, params: [$ulid])
+        ->assertOk()->json('components.0.effects.html');
+
+    // the same link and the very same page in another browser: no list, and no withdrawal
+    $theirs = Str::random(40);
+    rpGet($this, $theirs, $to, RP_OUTSIDE)->assertSee('Đặt mật khẩu mới')->assertDontSee('lời mời thành viên');
+    expect($withdraw($theirs, $first))->toContain('Chưa hủy được lời mời này')->and($pending())->toBe(2);
+
+    expect($withdraw($mine, $first))->toContain('Đã hủy lời mời gửi tới ng***@khach.example.com')->and($pending())->toBe(1);
+
+    // the right left the browser with the sign-in that followed there
+    $store = app('session.store');
+    $store->setId($mine);
+    $store->start();
+    Auth::login($member->fresh());
+    $store->save();
+    expect($withdraw($store->getId(), $second))->toContain('Chưa hủy được lời mời này')->and($pending())->toBe(1);
+});
 
 it('mails a new reset link from a refused address and on a closed website: to a member only, within the hourly caps, with one answer', function (Closure $close): void {
     $member = rpPerson('quan');

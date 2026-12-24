@@ -12,8 +12,10 @@ use Illuminate\Http\Request;
  * The pages on which a person gets their own account back with a link from a mail: «Không phải tôi» and
  * «Đặt mật khẩu mới». This is the one place that says which they are.
  *
- * They change the person's account, which every website shares, and no data of the website whose address
- * they open on; the token of the link is the only right they use to change it. So, unlike every other
+ * They change the person's account, which every website shares; the token of the link is the only right
+ * they use to change it. The one thing of a website they change is an invitation the account itself sent,
+ * which the browser that has just taken the account back may withdraw for a short while (SentInvitations):
+ * a right in its session, given by that press, and not the sign-in either. So, unlike every other
  * page of a website's admin, they and their Livewire updates answer
  *  - from every address, whatever «Giới hạn nơi được vào» lists (RestrictAdminAddress): the limit may
  *    have been set by whoever took the account over;
