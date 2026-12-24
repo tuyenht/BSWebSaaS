@@ -377,5 +377,8 @@ it('says what it did not find, and never names another website\'s connection', f
 it('says so when a website has no open connection', function (): void {
     event(new PasswordChanged($this->user));
 
-    $this->artisan('mcp:revoke', ['site' => 'a.test'])->expectsOutputToContain('không có kết nối nào đang mở')->assertSuccessful();
+    // the list and the question about one person mean the same by «open»
+    foreach ([[], ['--user' => $this->user->email]] as $of) {
+        $this->artisan('mcp:revoke', ['site' => 'a.test', ...$of])->expectsOutputToContain('không có kết nối nào đang mở')->assertSuccessful();
+    }
 });

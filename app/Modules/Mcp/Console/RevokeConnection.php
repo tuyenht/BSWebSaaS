@@ -14,6 +14,7 @@ use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Laravel\Passport\Passport;
@@ -66,9 +67,7 @@ final class RevokeConnection extends Command
     private function list(array $site, Tenancy $tenancy): int
     {
         [$rows, $more] = $tenancy->enter($site['id'], function (): array {
-            // a password change ends the application and leaves the website's own row as it was
-            $open = McpGrant::query()->whereNull('revoked_at')
-                ->whereIn('oauth_client_id', Passport::client()->newQuery()->select('id')->where('revoked', false));
+            $open = $this->open();
             $grants = $open->clone()->orderByDesc('created_at')->orderByDesc('id')->limit(self::LISTED)->get();
             $people = User::query()->select(['id', 'name', 'email'])->findMany($grants->pluck('user_id')->unique())->keyBy('id');
             $rows = [];
@@ -124,7 +123,7 @@ final class RevokeConnection extends Command
             return $this->refused("Không có tài khoản nào dùng e-mail {$email}.");
         }
 
-        $live = static fn () => McpGrant::query()->where('user_id', $person->id)->whereNull('revoked_at');
+        $live = fn (): Builder => $this->open()->where('user_id', $person->id);
         $count = $tenancy->enter($site['id'], static fn (): int => $live()->count());
         if ($count === 0) {
             $this->info("{$email} không có kết nối nào đang mở ở website {$site['name']}.");
@@ -140,6 +139,18 @@ final class RevokeConnection extends Command
         $this->info("Đã thu hồi {$stopped} kết nối của {$email}. Mã truy cập mất hiệu lực ngay.");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The website's open connections. A password change ends the application and leaves the website's own row
+     * as it was, so both are asked.
+     *
+     * @return Builder<McpGrant>
+     */
+    private function open(): Builder
+    {
+        return McpGrant::query()->whereNull('revoked_at')
+            ->whereIn('oauth_client_id', Passport::client()->newQuery()->select('id')->where('revoked', false));
     }
 
     private function agreed(string $question): bool

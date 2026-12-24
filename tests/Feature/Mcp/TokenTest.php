@@ -227,9 +227,22 @@ it('only refuses a refresh token used twice within a minute, with one line in th
         ->and(mcpReuseLines())->toBe($ends ? 1 : 0)
         ->and(mcpGrant($this->mcp)->revoked_at)->toBeNull()
         // the whole line: neither a token nor an address
-        ->and($logged->getArrayCopy())->toBe($ends ? [] : [['warning', 'An MCP refresh token was sent again less than a minute after it was used: refused, and nothing was ended.',
+        ->and($logged->getArrayCopy())->toBe($ends ? [] : [['warning', 'An MCP refresh token that was used or ended less than a minute ago was sent: refused, and this request ended nothing.',
             ['connection' => mcpGrant($this->mcp)->ulid, 'application' => $this->mcp]]]);
 })->with(['30 seconds' => [30, false], '61 seconds' => [61, true]]);
+
+it('says of a refresh token never used no more than that it was used or ended', function (): void {
+    $first = mcpExchange(mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp)))->json('refresh_token');
+    $current = mcpExchange(mcpRefreshForm($this->mcp, $first))->assertOk()->json('refresh_token');
+    mcpUsedAgo(61);
+    mcpRefused(mcpExchange(mcpRefreshForm($this->mcp, $first)), 'invalid_grant');
+    $logged = mcpLogged();
+
+    // ended a moment ago by the other one's late second use
+    mcpRefused(mcpExchange(mcpRefreshForm($this->mcp, $current)), 'invalid_grant');
+    expect(array_column($logged->getArrayCopy(), 1))->toBe(['An MCP refresh token that was used or ended less than a minute ago was sent: refused, and this request ended nothing.'])
+        ->and(mcpReuseLines())->toBe(1);
+});
 
 it('logs nothing about a connection when its used refresh token is shown for another website', function (): void {
     $first = mcpExchange(mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp)))->json('refresh_token');

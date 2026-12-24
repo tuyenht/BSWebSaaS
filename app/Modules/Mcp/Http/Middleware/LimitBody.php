@@ -11,8 +11,9 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * 413 for a body longer than the address takes: by its Content-Length, and by reading no further than one byte
- * past the limit, so a body sent without a usable length is measured too. It spares the module's own work on the
- * body only: PHP has read a form, and the framework a JSON body, by the time any middleware runs.
+ * past the limit, so a body sent without a usable length is measured too, except a multipart one, which PHP has
+ * taken apart. It spares the module's own work on the body only: PHP has read a form, and the framework a JSON
+ * body, by the time any middleware runs.
  */
 final readonly class LimitBody
 {

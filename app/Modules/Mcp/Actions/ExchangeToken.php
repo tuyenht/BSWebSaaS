@@ -133,12 +133,12 @@ final readonly class ExchangeToken
         };
     }
 
-    /** Two windows that renewed together, most likely: nothing ends, and one line says it happened. */
+    /** Two windows that renewed together, most likely: this ends nothing, and one line says it happened. */
     private function noteSecondUse(TokenReused $reused): void
     {
         $grant = McpGrant::query()->where('oauth_client_id', $reused->clientId)->first(['ulid']);
         if ($grant !== null) {
-            Log::warning('An MCP refresh token was sent again less than a minute after it was used: refused, and nothing was ended.', ['connection' => $grant->ulid, 'application' => $reused->clientId]);
+            Log::warning('An MCP refresh token that was used or ended less than a minute ago was sent: refused, and this request ended nothing.', ['connection' => $grant->ulid, 'application' => $reused->clientId]);
         }
     }
 
