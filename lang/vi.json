@@ -11839,7 +11839,6 @@
     "signup.page.progress.making_plain": "Đang tạo website",
     "signup.page.progress.lead": "Thường xong trong 20 giây. Trang tự chuyển khi xong.",
     "signup.page.progress.preparing": "Đang chuẩn bị :host",
-    "signup.page.progress.close_ok": "Lỡ đóng trang cũng không sao: đăng nhập lại là thấy tiếp, website vẫn được tạo.",
     "signup.page.progress.offline": "Mất kết nối tới máy chủ. Trang vẫn tự hỏi lại, bạn không cần làm gì.",
     "signup.page.progress.reload": "Tải lại trang để xem website đã xong chưa.",
     "signup.page.progress.ready": "Website đã sẵn sàng",

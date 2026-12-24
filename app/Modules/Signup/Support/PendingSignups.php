@@ -202,9 +202,15 @@ final class PendingSignups
         try {
             $this->mailCode($next, $record);
         } catch (Throwable $e) {
-            // no code went out: the sign-up and the code it has go on
-            $this->forget($next);
-            $this->store()->forget($this->usedKey($token));
+            // No code went out: the sign-up and the code it has go on. A request of the same browser may
+            // have the new token by now, so that one leads back (latest()). It cannot when that request
+            // changed the email once more: then the sign-up goes on from there, and this one is over.
+            if ($this->store()->add($this->usedKey($next), self::MOVED.Crypt::encryptString($token), now()->addMinutes(self::PENDING_MINUTES))) {
+                $this->forget($next);
+                $this->store()->forget($this->usedKey($token));
+            } else {
+                $this->forget($token);
+            }
 
             throw $e;
         }
@@ -216,14 +222,17 @@ final class PendingSignups
     /**
      * The sign-up $token goes on as, after its email was changed (once or more) from this browser session;
      * $token itself when it was not, or when another session asks. An answer that raced the change may
-     * leave the old token in the session: this leads it on.
+     * leave the old token in the session: this leads it on. It also leads back from a change that came to
+     * nothing (its code could not be mailed) to the sign-up it was made from.
      */
     public function latest(string $token, string $session): string
     {
         $last = $token;
-        for ($i = 0; $i < self::EMAIL_CHANGES; $i++) {
+        // one step more than the changes: the step back from a change that came to nothing
+        for ($i = 0; $i <= self::EMAIL_CHANGES; $i++) {
             $next = $this->movedTo($last);
-            if ($next === null) {
+            // back at the start: a change is being undone at this moment
+            if ($next === null || $next === $token) {
                 break;
             }
             $last = $next;
@@ -592,7 +601,7 @@ final class PendingSignups
         return $this->store()->has($this->usedKey($token));
     }
 
-    /** The token a change of email left this sign-up for, or null. */
+    /** The token a change of email (or its undoing) left this sign-up for, or null. */
     private function movedTo(string $token): ?string
     {
         $claim = $this->store()->get($this->usedKey($token));

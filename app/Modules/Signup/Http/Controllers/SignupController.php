@@ -45,9 +45,9 @@ use Throwable;
  * way), so the form tells nobody whether an address has an account. Only whoever proves the code —
  * the owner of the mailbox — learns it, at step 2.
  *
- * Every step that mails a code (step 1 and «Gửi lại mã») passes the bot check first, failing closed
- * (SignupTurnstile), and is counted per network address (PendingSignups); every form post is also
- * throttled per network address (ThrottleSignupPosts) before any of that runs.
+ * Every step that mails a code (step 1, «Gửi lại mã» and «Gửi mã tới email mới») passes the bot check
+ * first, failing closed (SignupTurnstile), and is counted per network address (PendingSignups); every
+ * form post is also throttled per network address (ThrottleSignupPosts) before any of that runs.
  *
  * Pressing «Tiếp tục» twice, or going Back and sending the form again, within the resend wait goes on
  * with the sign-up whose code was mailed (the first form's details are kept, and step 2 says so),
@@ -75,7 +75,7 @@ final readonly class SignupController
     /** Step 1 sent again within the resend wait: the sign-up whose code was mailed goes on. */
     private const string KEPT = 'signup.kept';
 
-    /** The sign-up (its token) that was started without a code: the person had one less than a minute ago. */
+    /** The sign-up (its token) that was started without a code: a limit refused one. */
     private const string UNSENT = 'signup.unsent';
 
     /** The field on step 2's forms naming the sign-up they were drawn for (formKey()). */
@@ -231,8 +231,8 @@ final readonly class SignupController
         }
 
         $session->put(self::TOKEN, $token);
-        if ($refusal === SignupRefusal::ResendTooSoon) {
-            // started elsewhere: step 2 says no code was sent yet and when «Gửi lại mã» opens
+        if ($refusal !== null) {
+            // step 2 then says no code was sent, until «Gửi lại mã» mails one
             $session->put(self::UNSENT, $token);
         }
 
@@ -533,7 +533,8 @@ final readonly class SignupController
 
     /**
      * The token of the session's sign-up waiting for its code. When its email was changed by a request
-     * this session's copy did not see (two presses at once), the sign-up it goes on as.
+     * this session's copy did not see (two presses at once), the sign-up it goes on as; when that change
+     * came to nothing (its code could not be mailed), the sign-up it came from.
      */
     private function held(Session $session): ?string
     {

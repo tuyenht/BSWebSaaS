@@ -11839,7 +11839,6 @@
     "signup.page.progress.making_plain": "Creating your website",
     "signup.page.progress.lead": "This usually takes about 20 seconds. The page moves on by itself when it is done.",
     "signup.page.progress.preparing": "Preparing :host",
-    "signup.page.progress.close_ok": "It is fine if you close this page: sign in again to pick up where you left off. The website is still being created.",
     "signup.page.progress.offline": "The connection to the server was lost. The page keeps checking by itself; you don't need to do anything.",
     "signup.page.progress.reload": "Reload the page to see whether the website is ready.",
     "signup.page.progress.ready": "Your website is ready",

@@ -10,7 +10,9 @@
 
     Each form carries the sign-up it was drawn for ($formKey), so a page left open in another tab is
     drawn again instead of acting on a newer sign-up. $kept: step 1 was sent again within the resend
-    wait and the sign-up whose code was mailed goes on; $unsent: no code went out yet for this one.
+    wait and the sign-up whose code was mailed goes on; $unsent: no code went out yet for this one. Under
+    the title the page says a code was sent only when one was: with none out and none to be had now (the
+    five of the day sent, or this one started while its email was locked), the message below says why.
 --}}
 @extends('signup::layout', ['title' => __('signup.page.verify.title')])
 
@@ -21,12 +23,17 @@
     $kept ??= false;
     $proved ??= false;
     $mailsUsedUp ??= false;
+    $codeOut ??= false;
+    $locked = ($lockedMinutes ?? 0) > 0;
+    $noneSent = ! $codeOut && ($mailsUsedUp || ($unsent && $locked));
     $key = \App\Modules\Signup\Http\Controllers\SignupController::FORM_KEY;
     $link = static fn (?string $url, string $text): string => $url === null ? e($text) : '<a class="su-lk" href="'.e($url).'">'.e($text).'</a>';
 @endphp
 @include('signup::partials.steps', ['current' => 2])
 <h1 class="su-h">{{ __('signup.page.verify.title') }}</h1>
-<p class="su-ld">{{ $unsent && ! $mailsUsedUp ? __('signup.page.verify.lead_unsent', ['email' => $masked]) : __('signup.page.verify.lead', ['email' => $masked]) }}</p>
+@unless ($noneSent)
+    <p class="su-ld">{{ __($unsent ? 'signup.page.verify.lead_unsent' : 'signup.page.verify.lead', ['email' => $masked]) }}</p>
+@endunless
 
 @if ($trialUsed)
     <div class="su-al su-al--inf" role="alert">
@@ -35,7 +42,6 @@
     </div>
 @else
     @php
-        $locked = $lockedMinutes > 0;
         $noMoreMail = $mailsUsedUp && ! $locked;
         $cardUrl = route('signup.start', [\App\Modules\Signup\Http\Controllers\SignupController::CHANGING => 1]);
         $change = $proved

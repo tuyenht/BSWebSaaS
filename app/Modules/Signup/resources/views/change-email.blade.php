@@ -4,20 +4,27 @@
     sign-up and its code stay as they were, and the cursor goes back to the «Đổi email» it was opened from
     (the address names it). The old code stops working only once a code is mailed to the new email.
 
-    Why the new email is refused shows under the field; an email that has an account is not told apart
-    here, as at step 1 (whoever proves its code learns it).
+    Why the new email is refused shows under the field, and every refusal (the network's and the bot
+    check's too) is read out with the field, where the cursor is; an email that has an account is not told
+    apart here, as at step 1 (whoever proves its code learns it).
 --}}
 @extends('signup::layout', ['title' => __('signup.page.change.title')])
 
 @section('card')
 @php
     $bad = $errors->has('email');
+    $described = implode(' ', array_keys(array_filter([
+        'su-change-err' => $errors->has('form'),
+        'su-new-email-err' => $bad,
+        'su-bot-err' => $errors->has('bot'),
+        'su-new-email-hint' => true,
+    ])));
 @endphp
 @include('signup::partials.steps', ['current' => 2])
 <h1 class="su-h">{{ __('signup.page.change.title') }}</h1>
 <p class="su-ld">{{ __('signup.page.change.lead', ['email' => $current]) }}</p>
 @if ($errors->has('form'))
-    <div class="su-al su-al--bad" role="alert">@include('signup::partials.icon', ['name' => 'alert'])<span>{{ \App\Modules\Signup\Http\Controllers\SignupController::withSupport($errors->first('form')) }}</span></div>
+    <div class="su-al su-al--bad" id="su-change-err" role="alert">@include('signup::partials.icon', ['name' => 'alert'])<span>{{ \App\Modules\Signup\Http\Controllers\SignupController::withSupport($errors->first('form')) }}</span></div>
 @endif
 <form method="post" action="{{ route('signup.change-email') }}" novalidate data-su-once>
     @csrf
@@ -25,7 +32,7 @@
     <label class="su-fl" for="su-new-email">{{ __('signup.page.change.new') }}</label>
     <div @class(['su-in', 'bad' => $bad])>
         <input id="su-new-email" name="email" type="email" inputmode="email" autocomplete="email" maxlength="254" required autofocus
-            value="{{ old('email') }}" aria-describedby="{{ $bad ? 'su-new-email-err ' : '' }}su-new-email-hint"
+            value="{{ old('email') }}" aria-describedby="{{ $described }}"
             @if ($bad) aria-invalid="true" @endif>
     </div>
     @if ($bad)

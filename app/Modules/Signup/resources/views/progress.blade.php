@@ -40,7 +40,6 @@
         @if ($hostname !== null)
             <p class="su-dnl" role="status">@include('signup::partials.icon', ['name' => 'loader'])<span>{{ __('signup.page.progress.preparing', ['host' => $hostname]) }}</span></p>
         @endif
-        <p class="su-hint">{{ __('signup.page.progress.close_ok') }}</p>
         <p class="su-hint" role="status" data-su-offline data-text="{{ __('signup.page.progress.offline') }}"></p>
         <noscript><p class="su-hint"><a class="su-lk" href="{{ route('signup.progress') }}">{{ __('signup.page.progress.reload') }}</a></p></noscript>
     </div>

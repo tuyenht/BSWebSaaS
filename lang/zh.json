@@ -11839,7 +11839,6 @@
     "signup.page.progress.making_plain": "正在创建网站",
     "signup.page.progress.lead": "通常约 20 秒完成。完成后页面会自动跳转。",
     "signup.page.progress.preparing": "正在准备 :host",
-    "signup.page.progress.close_ok": "关闭页面也没关系：重新登录即可继续查看，网站仍会继续创建。",
     "signup.page.progress.offline": "与服务器的连接已断开。页面会自动继续查询，您无需操作。",
     "signup.page.progress.reload": "刷新页面，查看网站是否已完成。",
     "signup.page.progress.ready": "网站已就绪",

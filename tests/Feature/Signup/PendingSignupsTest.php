@@ -60,7 +60,7 @@ function signupLastCode(): string
 
 /**
  * The cache store, with a hook that runs once when a key with a given prefix is incremented, before
- * or after the increment: what another worker does at that very moment.
+ * or after the increment, or dropped ('drop', just before): what another worker does at that very moment.
  */
 final class SignupRaceStore extends ArrayStore
 {
@@ -79,6 +79,13 @@ final class SignupRaceStore extends ArrayStore
         $this->fire('after', $key);
 
         return $result;
+    }
+
+    public function forget($key)
+    {
+        $this->fire('drop', $key);
+
+        return parent::forget($key);
     }
 
     private function fire(string $when, string $key): void
@@ -720,4 +727,60 @@ it('leaves the sign-up and its code as they were when the code for the new email
 
     expect($signups->latest($token, 'browser'))->toBe($token)
         ->and($signups->verify($token, $code))->toBeInstanceOf(PendingSignup::class);
+});
+
+it('leads the browser that read the new token of a change whose code could not be mailed back to the sign-up as it was', function (): void {
+    $store = signupRaceStore();
+    $signups = app(PendingSignups::class);
+    $token = (string) $signups->start('Nguyễn Văn An', 'an@example.vn', null, 'mot cau de nho 2026', null, null, '2026-12', false, '203.0.113.7', 'browser');
+
+    $during = $undoing = null;
+    Notification::shouldReceive('send')->andReturnUsing(function () use ($store, $signups, $token, &$during, &$undoing): void {
+        if ($during === null) {
+            $during = $signups->latest($token, 'browser');
+            // and once more while the change is being undone
+            $store->on('drop', 'signup:pending:', function () use ($signups, $during, &$undoing): void {
+                $undoing = $signups->latest($during, 'browser');
+            });
+            throw new RuntimeException('no outbox');
+        }
+    });
+    expect(fn () => $signups->changeEmail($token, 'binh@example.vn', '203.0.113.7', 'browser'))->toThrow(RuntimeException::class, 'no outbox');
+
+    expect($during)->toBeString()->not->toBe($token)
+        ->and($undoing)->toBe($token)
+        ->and($signups->find((string) $during))->toBeNull()
+        ->and($signups->latest((string) $during, 'browser'))->toBe($token)
+        ->and($signups->latest((string) $during, 'another'))->toBe($during)
+        ->and($signups->latest($token, 'browser'))->toBe($token)
+        ->and($signups->find($token)?->email)->toBe('an@example.vn');
+
+    // the change that came to nothing used up none of the five, and still leads to where they end
+    $last = $token;
+    foreach (range(1, PendingSignups::EMAIL_CHANGES) as $n) {
+        $last = $signups->changeEmail((string) $last, "nguoi{$n}@example.vn", '203.0.113.7', 'browser');
+    }
+    expect($signups->latest((string) $during, 'browser'))->toBe($last)
+        ->and($signups->find((string) $last)?->email)->toBe('nguoi5@example.vn');
+});
+
+it('leaves one sign-up when a change whose code could not be mailed was itself changed meanwhile', function (): void {
+    $signups = app(PendingSignups::class);
+    $token = (string) $signups->start('Nguyễn Văn An', 'an@example.vn', null, 'mot cau de nho 2026', null, null, '2026-12', false, '203.0.113.7', 'browser');
+
+    // the first code is being queued when the browser asks for a third email, whose code goes out
+    $third = null;
+    $sends = 0;
+    Notification::shouldReceive('send')->twice()->andReturnUsing(function () use ($signups, $token, &$third, &$sends): void {
+        if (++$sends === 1) {
+            $third = $signups->changeEmail($signups->latest($token, 'browser'), 'chi@example.vn', '203.0.113.7', 'browser');
+            throw new RuntimeException('no outbox');
+        }
+    });
+    expect(fn () => $signups->changeEmail($token, 'binh@example.vn', '203.0.113.7', 'browser'))->toThrow(RuntimeException::class, 'no outbox');
+
+    expect($third)->toBeString()
+        ->and($signups->find((string) $third)?->email)->toBe('chi@example.vn')
+        ->and($signups->latest($token, 'browser'))->toBe($third)
+        ->and($signups->find($token))->toBeNull();
 });

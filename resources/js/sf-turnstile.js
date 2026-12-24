@@ -71,6 +71,8 @@ document.addEventListener('submit', (e) => {
             waiting.delete(form);
             submitter?.removeAttribute('aria-busy');
             ready.add(form);
+            // The held press went nowhere: signup.js's «sent once» mark on the form must not stop this one.
+            delete form.dataset.suSent;
             if (form.requestSubmit) {
                 form.requestSubmit(submitter?.form === form ? submitter : undefined);
             } else {

@@ -176,7 +176,6 @@ it('runs steps 3 and 4: the account and website made, 4a while it runs, 4b once 
         ->toContain(__('signup.page.progress.lead'))
         ->toContain('role="progressbar"')
         ->toContain(e(__('signup.page.progress.preparing', ['host' => 'tanphat.platform.test'])))
-        ->toContain(e(__('signup.page.progress.close_ok')))
         ->toContain('data-su-poll="'.route('signup.progress').'" data-state="queued"')
         ->not->toContain('su-stp')->not->toContain(__('signup.page.have_account'))
         ->not->toContain(route('signup.handoff'))->not->toContain(route('signup.retry'));

@@ -11839,7 +11839,6 @@
     "signup.page.progress.making_plain": "ウェブサイトを作成中",
     "signup.page.progress.lead": "通常 20 秒ほどで完了します。完了するとページが自動で切り替わります。",
     "signup.page.progress.preparing": ":host を準備しています",
-    "signup.page.progress.close_ok": "ページを閉じても問題ありません。もう一度ログインすると続きが表示され、ウェブサイトの作成はそのまま進みます。",
     "signup.page.progress.offline": "サーバーとの接続が切れました。ページが自動で確認を続けるので、操作は不要です。",
     "signup.page.progress.reload": "ページを再読み込みして、ウェブサイトの完成を確認してください。",
     "signup.page.progress.ready": "ウェブサイトの準備ができました",
