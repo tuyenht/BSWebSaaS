@@ -20,7 +20,8 @@ use Throwable;
  * the list) · here_already (a move into the parent the page already has) · change_held (a live page
  * whose edits this member makes into its pending change keeps its parent) · subpage_held (so does a
  * page with such a live page under it) · page_scheduled (a scheduled page this member may not publish
- * keeps its parent) · subpage_scheduled (so does a page with such a page under it, named by $title).
+ * keeps its parent) · subpage_scheduled (so does a page with such a page under it); $sentence says why for
+ * these two (ScheduledSubPages).
  */
 final class PageMoveRejectedException extends DomainException
 {
@@ -29,7 +30,7 @@ final class PageMoveRejectedException extends DomainException
         public readonly int $height = 1,
         public readonly string $path = '',
         ?Throwable $previous = null,
-        public readonly string $title = '',
+        public readonly string $sentence = '',
     ) {
         parent::__construct($reason, 0, $previous);
     }

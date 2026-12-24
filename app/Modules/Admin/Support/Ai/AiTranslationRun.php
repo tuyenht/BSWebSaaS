@@ -40,6 +40,11 @@ use Throwable;
  *    (a save landing while the AI works). A write the member's own save would see refused
  *    (AiWriteRefused) is answered in plain words, its charge going back with the savepoint. Its
  *    words are held and charged exactly as a fill's.
+ *    An item filled text by text (AiFillsMissing: a form, board 15) is never translated again: a part
+ *    sends only the texts its version misses, read again once the job's lock is held (what another tab's
+ *    part has just filled is not sent again), and again under the row lock, so a text filled, changed or
+ *    removed while the AI worked is neither written nor charged. A version holding a text its box cannot
+ *    store (AiFillsMissing::unstorable) is refused before the call: nothing could be written there.
  *  - What is sent, in ONE call per part: the item's short fields, then its body's texts, each
  *    distinct text once.
  *  - The words of a part: the source words sent (AiWordQuota::words). Refused before the call, nothing
@@ -82,8 +87,8 @@ use Throwable;
  *  - The mark: «AI vừa dịch — chưa kiểm» on the language bar and the report under it, kept in the
  *    cache (marks()) until that version is next saved from the editor (forget()). Written after commit.
  *
- * An editor that keeps every language in one form until «Lưu» (AiFormTexts, board 12's file drawer) uses
- * fill() instead of plan() and run(): the same guards, hold, charge and record, but the source is the
+ * An editor that keeps every language in one form until «Lưu» (AiFormTexts: board 12's file drawer,
+ * board 10's category panel) uses fill() instead of plan() and run(): the same guards, hold, charge and record, but the source is the
  * form's, only boxes still empty are filled, and the texts are handed back to the form: nothing is
  * written and nothing is marked.
  *
@@ -91,7 +96,7 @@ use Throwable;
  *
  * @phpstan-type Filled array{ok: bool, tone: string, message: string, lines: list<string>, words: int, left: int|null, texts: array<string, string>}
  * @phpstan-type Result array{ok: bool, tone: string, message: string, lines: list<string>, words: int, left: int|null}
- * @phpstan-type Plan array{ok: bool, tone: string, message: string, codes: list<string>, words: int, parts: int, version: string}
+ * @phpstan-type Plan array{ok: bool, tone: string, message: string, codes: list<string>, words: int, parts: int, version: string, total?: int}
  * @phpstan-type Source array{refused: Result|null, texts: list<string>, words: int, saved: array{fields: array<string, string>, body: array<array-key, mixed>, segments: list<array{id: string, type: string, text: string}>}}
  *
  * @phpstan-import-type Saved from AiTranslatable
@@ -136,7 +141,10 @@ final readonly class AiTranslationRun
      */
     public function plan(AiTranslatable $item, string $from, array $codes, bool $replace = false): array
     {
-        $source = $this->source($item, $from);
+        if ($item instanceof AiFillsMissing) {
+            return $this->planMissing($item, $from, $codes, $replace);
+        }
+        $source = self::sendable($item, $from, $item->saved($from));
         if ($source['refused'] !== null) {
             return self::refusePlan($source['refused']['message']);
         }
@@ -166,14 +174,67 @@ final readonly class AiTranslationRun
     }
 
     /**
-     * What one part sends from the saved $from version, or why it cannot be sent (`refused`, with
-     * nothing else filled).
+     * The run of an item filled text by text: the languages of $codes that miss a text, the words of the
+     * largest part, and `total`, those of all the parts together (each sends only what its version
+     * misses). Refused as plan() is, and always with $replace: no text of such a version is replaced.
+     *
+     * @param  list<string>  $codes
+     * @return Plan
+     */
+    private function planMissing(AiFillsMissing $item, string $from, array $codes, bool $replace): array
+    {
+        $why = $replace ? ($item->replaceRefusal($codes[0] ?? $from) ?? 'entries.ai.err_language') : null;
+        if ($why !== null) {
+            return self::refusePlan(__($why));
+        }
+        $missing = $item->missing($from, $codes);
+        $words = [];
+        foreach ($codes as $code) {
+            $source = self::sendable($item, $from, $missing[$code] ?? null, $code);
+            if ($source['refused'] !== null) {
+                return self::refusePlan($source['refused']['message']);
+            }
+            if ($source['words'] > 0) {
+                $words[$code] = $source['words'];
+            }
+        }
+        if ($words === []) {
+            return self::refusePlan(__($item->words('filled')));
+        }
+        $held = $item->unstorable($from, array_map(strval(...), array_keys($words)));
+        if ($held !== []) {
+            return self::refusePlan(reset($held));
+        }
+        $total = array_sum($words);
+        $state = $this->quota->state();
+        if ($total > $state['left']) {
+            return self::refusePlan(AiWordsShort::tooFew($total, $state));
+        }
+
+        return ['ok' => true, 'tone' => 'ok', 'message' => '', 'codes' => array_map(strval(...), array_keys($words)), 'words' => max($words),
+            'parts' => AiGateway::parts(AiTask::Translate), 'version' => '', 'total' => $total];
+    }
+
+    /**
+     * What one part into $to sends from the saved $from version: all of it, or only what $to misses for
+     * an item filled text by text; or why it cannot be sent.
      *
      * @return Source
      */
-    private function source(AiTranslatable $item, string $from): array
+    private function source(AiTranslatable $item, string $from, string $to): array
     {
-        $saved = $item->saved($from);
+        return self::sendable($item, $from, $item instanceof AiFillsMissing ? ($item->missing($from, [$to])[$to] ?? null) : $item->saved($from), $to);
+    }
+
+    /**
+     * $saved as one part sends it, or why it cannot be sent (`refused`, with nothing else filled). $to is the
+     * language it is for, where versions send different texts: named in what the refusal says.
+     *
+     * @param  Saved|null  $saved
+     * @return Source
+     */
+    private static function sendable(AiTranslatable $item, string $from, ?array $saved, ?string $to = null): array
+    {
         if ($saved === null) {
             return self::unsendable(__($item->words('source'), ['lang' => LangBar::name($from)]));
         }
@@ -181,13 +242,14 @@ final readonly class AiTranslationRun
         // what is sent: the fields, then the body's segments, each distinct text once
         $texts = array_values(array_unique([...array_values($saved['fields']), ...array_column($saved['segments'], 'text')]));
         $words = AiWordQuota::words($texts);
+        $lang = $to === null ? '' : LangBar::name($to);
         $max = self::maxWords();
         $over = self::over($texts, $words);
         if ($over === 'long') {
-            return self::unsendable(__($item->words('long'), ['words' => self::number($words), 'max' => self::number($max)]));
+            return self::unsendable(__($item->words('long'), ['lang' => $lang, 'words' => self::number($words), 'max' => self::number($max)]));
         }
         if ($over === 'size') {
-            return self::unsendable(__($item->words('size'), ['max' => self::number($max * self::CHARS_PER_WORD)]));
+            return self::unsendable(__($item->words('size'), ['lang' => $lang, 'max' => self::number($max * self::CHARS_PER_WORD)]));
         }
 
         return ['refused' => null, 'texts' => $texts, 'words' => $words, 'saved' => $saved];
@@ -223,7 +285,7 @@ final readonly class AiTranslationRun
      */
     public function run(AiTranslatable $item, string $from, string $to, ?string $version = null): array
     {
-        $source = $this->source($item, $from);
+        $source = $this->source($item, $from, $to);
         if ($source['refused'] !== null) {
             return $source['refused'];
         }
@@ -235,7 +297,7 @@ final readonly class AiTranslationRun
             return self::refuse($why);
         }
 
-        return $this->guarded($item->partKey($to), function () use ($item, $to, $version): ?array {
+        return $this->guarded($item->partKey($to), function () use ($item, $from, $to, &$source, $version): ?array {
             // read again under the job's lock: a part that wrote this language lets the lock go only after
             // its commit, so one that finished since the check above is seen here, before anything is paid;
             // for «Dịch lại» the version must still be the one confirmed, so a confirmation sent again is
@@ -244,9 +306,26 @@ final readonly class AiTranslationRun
                 return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
             }
             $why = $version !== null ? self::said(self::replaceRefusal($item, $to, $version)) : $item->writeRefusal([$to]);
+            if ($why !== null) {
+                return self::refuse($why);
+            }
+            if (! $item instanceof AiFillsMissing) {
+                return null;
+            }
 
-            return $why !== null ? self::refuse($why) : null;
-        }, function (AiSlot $slot, bool &$reached, bool &$partial) use ($item, $from, $to, $source, $version): array {
+            // a part that finished since the read above may have filled some of the texts and left others:
+            // only what is still missing is held, sent and charged
+            $source = $this->source($item, $from, $to);
+            if ($source['refused'] !== null) {
+                return $source['refused'];
+            }
+            if ($source['texts'] === []) {
+                return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
+            }
+            $held = $item->unstorable($from, [$to])[$to] ?? null;
+
+            return $held !== null ? self::refuse($held) : null;
+        }, function (AiSlot $slot, bool &$reached, bool &$partial) use ($item, $from, $to, &$source, $version): array {
             return $this->translate($item, $from, $to, $source, $slot, $version, $reached, $partial);
         });
     }
@@ -547,9 +626,24 @@ final readonly class AiTranslationRun
 
             return self::refuse($why);
         }
+        // what the AI left out counts toward the pause (below), not a text somebody filled while it worked
+        $back = AiWordQuota::words($answered);
+        if ($item instanceof AiFillsMissing) {
+            // only what the version still misses, of the texts sent, is written and paid for: a text filled,
+            // changed or removed while the AI worked has gone from the list read under the lock
+            $saved = $item->missing($from, [$to])[$to] ?? ['fields' => [], 'body' => [], 'segments' => []];
+            $wanted = array_column($saved['segments'], 'text');
+            $answered = array_values(array_filter($answered, static fn (string $text): bool => in_array($text, $wanted, true)));
+            if ($answered === []) {
+                $this->ai->failed(AiTask::Translate, $slot->siteId);
+                $this->record($slot, 'skipped', 'filled');
+
+                return self::refuse(__('entries.ai.err_changed'));
+            }
+        }
         // only what came back translated is paid for (the count is not additive: its length floor is
         // over the whole list, so the translated texts are counted, never the missed ones subtracted)
-        $paid = $this->pay($slot, $words, $answered, $partial);
+        $paid = $this->pay($slot, $words, $answered, $partial, $back);
         if ($paid['refused'] !== null) {
             return $paid['refused'];
         }
@@ -588,17 +682,24 @@ final readonly class AiTranslationRun
 
         $written = $item->write($from, $to, $saved, $values, $byId, $fieldsDone, $filled);
 
-        $lines = [$written['head']];
+        $cut += $written['cut'] ?? 0;
         $left = $written['left'] + (count($fields) - $fieldsDone);
-        if ($left > 0) {
-            $lines[] = Cast::string(__('entries.ai.r_left', ['count' => $left, 'lang' => $fromName]));
-        }
-        if ($cut > 0) {
-            $lines[] = Cast::string(__($item->words('cut'), ['count' => $cut, 'max' => $max]));
-        }
-        array_push($lines, ...$written['tail']);
+        $locale = app()->getLocale(); // the member's own, also for the mark written after the commit
+        $report = static function (int $cut) use ($item, $written, $left, $fromName, $max, $locale): array {
+            $lines = [$written['head']];
+            if ($left > 0) {
+                $lines[] = Cast::string(__($item instanceof AiFillsMissing ? $item->words('left') : 'entries.ai.r_left', ['count' => $left, 'lang' => $fromName], $locale));
+            }
+            if ($cut > 0) {
+                $lines[] = Cast::string(__($item->words('cut'), ['count' => $cut, 'max' => $max], $locale));
+            }
+
+            return [...$lines, ...$written['tail']];
+        };
+        $lines = $report($cut);
         $key = $item->markKey(app(CurrentSite::class)->id(), $to);
-        DB::afterCommit(static fn () => self::putMark($key, $from, $lines));
+        $adds = $item instanceof AiFillsMissing;
+        DB::afterCommit(static fn () => self::putMark($key, $from, $report, $cut, $adds));
 
         $remaining = AiWordQuota::charged($state, $charged)['left'];
 
@@ -666,12 +767,13 @@ final readonly class AiTranslationRun
      *
      * @param  list<string>  $answered
      * @param  bool  $partial  set when fewer than PARTIAL_MIN_PERCENT of the words held came back
+     * @param  int|null  $returned  the words that came back, when some of them are not charged (a text filled meanwhile)
      * @return array{refused: Result|null, words: int, used: int} `words` charged, `used` the month's words after
      */
-    private function pay(AiSlot $slot, int $held, array $answered, bool &$partial): array
+    private function pay(AiSlot $slot, int $held, array $answered, bool &$partial, ?int $returned = null): array
     {
-        $returned = AiWordQuota::words($answered);
-        $words = min($held, $returned);
+        $kept = AiWordQuota::words($answered);
+        $words = min($held, $kept);
         $charged = $this->ai->settle($slot, 'ok', $words);
         if ($charged === null) {
             // the part's hold ran out while the AI worked (its words may have gone elsewhere): nothing
@@ -687,7 +789,7 @@ final readonly class AiTranslationRun
 
         // under half the words held came back: written and charged for what came back, and counted
         // toward the pause by guarded() once the request commits
-        $partial = $returned * 100 < $held * self::PARTIAL_MIN_PERCENT;
+        $partial = ($returned ?? $kept) * 100 < $held * self::PARTIAL_MIN_PERCENT;
 
         return ['refused' => null, 'words' => $words, 'used' => $charged];
     }
@@ -768,11 +870,20 @@ final readonly class AiTranslationRun
         return ($item->filled()[$locale] ?? 0) > 0;
     }
 
-    /** @param  list<string>  $lines */
-    private static function putMark(string $key, string $from, array $lines): void
+    /**
+     * Marks a version with its report. With $adds (AiFillsMissing) the texts shortened by earlier runs
+     * count too while their mark is still there: nobody has read them yet. What those runs left empty
+     * was sent again, so the last run's own line says it.
+     *
+     * @param  Closure(int): list<string>  $report  the lines of the report, from how many texts were shortened
+     */
+    private static function putMark(string $key, string $from, Closure $report, int $cut, bool $adds): void
     {
         try {
-            Cache::put($key, ['from' => $from, 'lines' => $lines], self::MARK_TTL);
+            if ($adds) {
+                $cut += Cast::int(Cast::arr(Cache::get($key))['cut'] ?? null);
+            }
+            Cache::put($key, ['from' => $from, 'lines' => $report($cut)] + ($adds ? ['cut' => $cut] : []), self::MARK_TTL);
         } catch (Throwable $e) {
             report($e);
         }
@@ -847,7 +958,7 @@ final readonly class AiTranslationRun
      * column, when it is shorter), else at the column's size (text without spaces, one long word), never
      * inside a character cluster (a letter and its marks, an emoji sequence, a flag).
      */
-    private static function fit(string $text, int $chars): string
+    public static function fit(string $text, int $chars): string
     {
         if (mb_strlen($text) <= $chars) {
             return $text;

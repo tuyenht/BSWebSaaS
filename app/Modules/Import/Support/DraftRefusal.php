@@ -41,6 +41,7 @@ final readonly class DraftRefusal
                 'gone' => new self(ImportProblem::DraftDeleted, $refused->userMessage()),
                 'trashed' => new self(ImportProblem::DraftInTrash, $refused->userMessage()),
                 'language_exists' => new self(ImportProblem::LanguageMismatch, $refused->userMessage()),
+                'subpage_scheduled' => new self(ImportProblem::Forbidden, $refused->userMessage()),
                 default => new self(ImportProblem::EntryLive, $refused->userMessage()),
             },
             $refused instanceof EntryCapReachedException, $refused instanceof SectionReadOnlyException => new self(ImportProblem::PlanFull, $refused->getMessage()),

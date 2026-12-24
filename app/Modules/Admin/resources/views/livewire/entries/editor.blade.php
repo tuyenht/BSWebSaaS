@@ -132,6 +132,9 @@
             </x-bs-admin::alert>
         @endif
         @error('workflow') <p class="{{ $error }} m-0">{{ $message }}</p> @enderror
+        @if ($presence !== null)
+            @include('admin::partials.edit-presence-strip')
+        @endif
         @if ($ulid !== null)
             {{-- Text kept on this device by «Lấy bản mới» (the stale question below): «Khôi phục» puts it
                  back in the form, unsaved; «Bỏ» forgets it. Browser state only, never sent until asked. --}}

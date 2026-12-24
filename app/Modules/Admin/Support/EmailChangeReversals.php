@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
@@ -140,6 +141,8 @@ final readonly class EmailChangeReversals
      *
      *  - the password stops working: it becomes the hash of random characters nobody sees, made by
      *    the configured hasher like any other;
+     *  - with the password ends what was given out in the member's name, such as the connections of
+     *    outside applications (PasswordChanged);
      *  - every session of the account ends, a support session included (on record), and the remember
      *    token changes. The new password hash alone signs every one of them out at its next request,
      *    so trouble in the device index never holds the rest back;
@@ -217,6 +220,7 @@ final readonly class EmailChangeReversals
             ]);
             $user->setRememberToken(Str::random(60));
             $user->save();
+            event(new PasswordChanged($user));
             $since = self::doubtfulSince($request->changed_at);
             $passkeys = $this->passkeys->removeAddedSince($user, $since);
             $this->passkeys->requirePasswordFirst($user);
@@ -268,8 +272,9 @@ final readonly class EmailChangeReversals
     /**
      * Support gives an account use() left without an address one again, in one transaction and under
      * the same lock. Whoever asks proved who they are to support, and the address counts as verified.
-     * The account is then as after use(): the password is one nobody knows, every session of it and
-     * every support session it started ends, and every sign-in code, reset link, email change and
+     * The account is then as after use(): the password is one nobody knows, what was given out in the
+     * member's name ends with it (PasswordChanged) and no passkey replaces it, every session of the account
+     * and every support session it started ends, and every sign-in code, reset link, email change and
      * reversal request waiting on it goes. The member sets a password with «Quên mật khẩu». What use()
      * decided by its line (passkeys, links, the app, invitations to the staff) went then and is not
      * asked again.
@@ -301,6 +306,8 @@ final readonly class EmailChangeReversals
                 $user->forceFill(['password' => $password]);
                 $user->setRememberToken(Str::random(60));
                 $user->save();
+                event(new PasswordChanged($user));
+                $this->passkeys->requirePasswordFirst($user);
 
                 EmailChangeReversal::query()->where('user_id', $user->id)->whereNull('used_at')->update(['used_at' => now()]);
                 DB::table(Cast::string(config('auth.passwords.users.table'), 'password_reset_tokens'))

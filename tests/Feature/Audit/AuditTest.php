@@ -18,7 +18,7 @@ use Illuminate\Support\Str;
 /*
  * P0.7 — audit trail (design.md §29). Records sensitive actions with a ulid + action
  * taxonomy + context, and is BEST-EFFORT: a failure must never bubble to the caller — except a
- * concurrency error, which has aborted the caller's transaction and is the caller's to handle.
+ * concurrency error inside a transaction, which is the caller's to handle.
  */
 
 beforeEach(fn () => DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade'));
@@ -91,10 +91,9 @@ it('reports a failed entry and lets the request carry on', function (): void {
     Exceptions::assertReportedCount(1);
 });
 
-it('hands a concurrency error back to the caller instead of hiding an aborted transaction', function (): void {
-    // Laravel rethrows a lock conflict out of the audit savepoint without rolling back to it:
-    // the request transaction is aborted, so swallowing it would let the caller go on as if it
-    // succeeded while its COMMIT rolls everything back. A trigger raises the real SQLSTATE.
+it('hands a concurrency error back to the caller instead of keeping the change without its row', function (): void {
+    // A lock conflict is momentary: the owner of the transaction can run the change again and write
+    // its row with it, which a swallowed failure would not allow. A trigger raises the real SQLSTATE.
     seedTenancy();
     $admin = DB::connection('pgsql_admin');
     $admin->unprepared(<<<'SQL'

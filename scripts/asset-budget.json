@@ -2,7 +2,7 @@
   "entries": {
     "resources/css/app.css": {
       "js": 0,
-      "css": 65184
+      "css": 67254
     },
     "resources/css/admin-account.css": {
       "js": 0,
@@ -38,7 +38,7 @@
     },
     "resources/css/sf-cards.css": {
       "js": 0,
-      "css": 2863
+      "css": 2992
     },
     "resources/css/sf-lists.css": {
       "js": 0,
@@ -66,7 +66,7 @@
     },
     "resources/css/sf-form.css": {
       "js": 0,
-      "css": 3417
+      "css": 3896
     },
     "resources/css/sf-media.css": {
       "js": 0,
@@ -154,14 +154,22 @@
     },
     "resources/css/signup.css": {
       "js": 0,
-      "css": 2445
+      "css": 2531
+    },
+    "resources/css/price-page.css": {
+      "js": 0,
+      "css": 3536
+    },
+    "resources/js/price-page.js": {
+      "js": 553,
+      "css": 0
     },
     "resources/js/signup.js": {
       "js": 1658,
       "css": 0
     },
     "resources/js/sf-lead-form.js": {
-      "js": 1841,
+      "js": 1882,
       "css": 0
     },
     "resources/js/sf-map.js": {
@@ -207,11 +215,11 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 53869,
+      "js": 55514,
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 42712,
+      "js": 46406,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -221,6 +229,10 @@
     "resources/js/admin-rich-editor.js": {
       "js": 226908,
       "css": 36159
+    },
+    "resources/js/admin-edit-presence-strip.js": {
+      "js": 1548,
+      "css": 0
     },
     "resources/js/admin-unsaved.js": {
       "js": 2992,
@@ -267,7 +279,7 @@
       "css": 0
     },
     "resources/js/admin-media-drawer.js": {
-      "js": 4257,
+      "js": 4719,
       "css": 0
     },
     "resources/js/admin-media-folders.js": {
@@ -296,6 +308,10 @@
     },
     "resources/js/page-check.js": {
       "js": 1005,
+      "css": 0
+    },
+    "resources/js/sf-lead-files.js": {
+      "js": 1799,
       "css": 0
     },
     "resources/js/admin-passkey.js": {

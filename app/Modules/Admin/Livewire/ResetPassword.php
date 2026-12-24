@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Admin\Support\SentInvitations;
 use App\Modules\Admin\Support\SignInPages;
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Passwords\OwnerInvites;
@@ -369,6 +370,9 @@ final class ResetPassword extends Component
      * on the account locks: the member's row, then the link's. Nothing is written when $link, the
      * hash its row had when it was checked, is not there any more. No passkey of the member replaces
      * the new password until it has passed step two under it.
+     *
+     * The link came by mail, so an email that was proved before is proved anew: a sign-up left open since an
+     * earlier proof cannot replace this password (Signup's ReopenSignup goes by the newest proof).
      */
     private function setPassword(User $user, #[\SensitiveParameter] string $password, ?string $link): void
     {
@@ -381,8 +385,13 @@ final class ResetPassword extends Component
                 || $this->links()->where('email', $user->getEmailForPasswordReset())->where('token', $link)->delete() !== 1) {
                 throw new ResetLinkGone('The set-password link is gone.');
             }
-            $member->forceFill(['password' => $hash])->save();
+            $member->forceFill(['password' => $hash]);
+            if ($member->getAttribute('email_verified_at') !== null) {
+                $member->forceFill(['email_verified_at' => now()]);
+            }
+            $member->save();
             app(PasskeyService::class)->requirePasswordFirst($member);
+            event(new PasswordChanged($member));
         });
     }
 
