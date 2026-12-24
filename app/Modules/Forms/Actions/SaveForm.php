@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Forms\Actions;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Forms\Exceptions\CvPeriodMissing;
 use App\Modules\Forms\Exceptions\NotifyEmailRefused;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormField;
+use App\Modules\Forms\Support\CvKeepingPeriod;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\LeadFileKinds;
@@ -33,7 +35,9 @@ use InvalidArgumentException;
  * A file field keeps its kind in options.accept and its most files in validation.max_files; a kind
  * the website may not newly give a field (FormFieldTypes::addableFileKinds: the platform's
  * config('forms.file_kinds'), the plan's forms.attachments whatever config('forms.attachments_by_plan')
- * says) is refused unless the field already had it.
+ * says) is refused unless the field already had it. A CV field keeps its period in validation.keep_months;
+ * while the platform takes CVs, one without a period throws CvPeriodMissing and nothing is written (while
+ * CVs are off such a field stays as it is: neither drawn nor collected). A field of another kind has none.
  *
  * On the free trial every address the form's lead notices go to must be a verified email of a member of
  * the website (NotifyRecipients), checked in the transaction that writes them; a refused one throws
@@ -256,8 +260,14 @@ final readonly class SaveForm
                 }
                 $options['accept'] = $draft['accept'];
                 $validation['max_files'] = $draft['max_files'];
+                $months = $draft['accept'] === CvKeepingPeriod::KIND ? CvKeepingPeriod::months($draft['keep_months'] ?? null) : null;
+                if ($months !== null) {
+                    $validation['keep_months'] = $months;
+                } else {
+                    unset($validation['keep_months']);
+                }
             } else {
-                unset($options['accept'], $validation['max_files']);
+                unset($options['accept'], $validation['max_files'], $validation['keep_months']);
             }
             $field->fill([
                 'type' => $draft['type'],
@@ -317,6 +327,10 @@ final readonly class SaveForm
                 || ($field['type'] === FormFieldTypes::FILE && (! array_key_exists($field['accept'], LeadFileKinds::KINDS)
                     || $field['max_files'] < 1 || $field['max_files'] > FormFieldTypes::MAX_FILES))) {
                 throw new InvalidArgumentException('A field cannot be stored.');
+            }
+            if ($field['type'] === FormFieldTypes::FILE && $field['accept'] === CvKeepingPeriod::KIND
+                && CvKeepingPeriod::required() && CvKeepingPeriod::months($field['keep_months'] ?? null) === null) {
+                throw new CvPeriodMissing($field['key']);
             }
             $keys[$field['key']] = true;
         }

@@ -23,7 +23,7 @@
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @include('admin::partials.brand-tokens')
 </head>
-<body class="te-out min-h-full bg-bg font-sans text-base text-text antialiased">
+<body class="te-out min-h-full bg-bg font-sans text-body text-text antialiased">
 <div class="te-frame">
     <header class="te-top">
         <div class="te-logo">
