@@ -39,7 +39,7 @@ function lrcStored(int $site): FormSubmissionFile
         $form = Form::query()->firstOrCreate(['key' => 'contact'], ['name' => ['vi' => 'Liên hệ'], 'status' => 'active']);
         $lead = FormSubmission::query()->create(['form_id' => $form->id, 'name' => 'Trần Văn Bình', 'status' => 'new', 'data' => []]);
 
-        $file = app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent('Hồ sơ Bình.pdf', "%PDF-1.4\nCV"));
+        $file = app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent('Hồ sơ Bình.pdf', "%PDF-1.4\nCV"), 3);
         expect($file?->status)->toBe(FormSubmissionFile::STORED);
 
         return $file;

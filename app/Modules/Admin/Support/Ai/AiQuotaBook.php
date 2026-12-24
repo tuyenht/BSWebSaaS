@@ -62,6 +62,11 @@ final readonly class AiQuotaBook implements AiUsageBook
         return $this->ledger->hold($hold->ulid, $hold->period, $hold->book(), $hold->units, $hold->limit, $hold->seconds);
     }
 
+    public function refusedByExpiry(AiHold $hold): bool
+    {
+        return $this->ledger->refusedByExpiry($hold->period, $hold->book(), $hold->units, $hold->limit, $hold->seconds);
+    }
+
     public function settle(
         AiHold $hold,
         string $attemptUlid,

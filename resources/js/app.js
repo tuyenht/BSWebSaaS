@@ -51,6 +51,9 @@ import './admin-nav-loading.js';
 // The «Chọn ảnh» picker: its frame shows the moment an opener is clicked, and no picker click is sent twice.
 import './admin-picker-wait.js';
 
+// The picker's grid and list as one listbox: arrow keys, one Tab stop (Alpine.data 'bsPickList').
+import './admin-pick-list.js';
+
 // Where a toast stands while a dialog is open, so it never covers the dialog's buttons (window.bsToastSpot).
 import './admin-toast-spot.js';
 

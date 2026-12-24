@@ -15,7 +15,7 @@
     $pickHintId = ($idp ?? '').'cat-'.$i;
     $pickLang = \App\Modules\Admin\Support\Builder\CategoryPicker::languageName($pickLocale);
 @endphp
-<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium text-text">{{ \App\Modules\Admin\Support\Builder\PropLabel::for($pickType === \App\Modules\Cms\Support\GridCategoryKey::TYPE ? 'taxonomy_slug' : 'taxonomy_key') }}
+<label class="flex min-w-0 flex-col gap-1.5 text-body font-medium text-text">{{ \App\Modules\Admin\Support\Builder\PropLabel::for($pickType === \App\Modules\Cms\Support\GridCategoryKey::TYPE ? 'taxonomy_slug' : 'taxonomy_key') }}
     <select wire:model.live="blocks.{{ $i }}.props.taxonomy_key" class="field block w-full rounded border border-border-input bg-surface px-3 font-normal text-text transition-colors focus:border-primary-text"@if ($pickWarn || $pickGone || $pickOptions === []) aria-describedby="{{ $pickHintId }}"@endif>
         <option value="">{{ __('entries.cat_pick_none') }}</option>
         @if ($pickGone)
