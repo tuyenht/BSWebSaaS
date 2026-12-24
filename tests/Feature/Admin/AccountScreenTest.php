@@ -535,6 +535,22 @@ it('returns to the page the language was picked on, with its filter', function (
         ->assertRedirect('http://a.test/admin/posts?status=draft');
 });
 
+it('returns to the path of the page before on this website\'s own address, whatever else that page\'s address held', function (string $before): void {
+    $this->actingAs(accountMember())
+        ->get('http://a.test/admin/locale?set=ja', ['Referer' => $before])
+        ->assertRedirect('http://a.test/admin/posts?status=draft');
+})->with([
+    'another port' => ['http://a.test:8443/admin/posts?status=draft'],
+    'a name before the host' => ['http://somebody@a.test/admin/posts?status=draft'],
+    'a place on the page' => ['http://a.test/admin/posts?status=draft#list'],
+]);
+
+it('returns to the page the language was picked on at the platform address', function (): void {
+    $this->actingAs(accountMember())
+        ->get('http://platform.bswebsaas.test/locale?set=ja', ['Referer' => 'http://platform.bswebsaas.test/tenants?status=active'])
+        ->assertRedirect('http://platform.bswebsaas.test/tenants?status=active');
+});
+
 it('keeps a guest on the sign-in page the language was picked on', function (): void {
     $this->get('http://a.test/admin/locale?set=ja', ['Referer' => 'http://a.test/admin/login'])
         ->assertRedirect('http://a.test/admin/login')->assertSessionHas('locale', 'ja');
