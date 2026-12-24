@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Entries\EntryListFilter;
 use App\Modules\Admin\Support\Entries\EntryListGuide;
 use App\Modules\Admin\Support\Entries\EntryListQuery;
 use App\Modules\Admin\Support\Entries\EntryRefusal;
+use App\Modules\Admin\Support\Entries\HeldLine;
 use App\Modules\Admin\Support\Entries\LegalDocumentFilter;
 use App\Modules\Admin\Support\Entries\ListCursor;
 use App\Modules\Admin\Support\Entries\ListGroup;
@@ -3745,6 +3746,8 @@ final class Index extends Component
             'rowStep' => $rowStep,
             'rowMoves' => $rowMoves,
             'rowLater' => $rowLater,
+            // why a scheduled publication did not happen, on the rows it left as a draft or waiting
+            'rowHeld' => HeldLine::forRows(array_values(array_map(static fn (array $item): Entry => $item['entry'], $rows->items())), $this->section, $this->governed),
             'roleNote' => $roleNote,
             'filterCount' => $this->filterCount(),
             'filterCountNarrow' => $this->filterCount() + ($this->tab !== 'all' ? 1 : 0),

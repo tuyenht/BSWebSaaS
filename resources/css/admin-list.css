@@ -900,6 +900,12 @@
         color: var(--color-text-muted);
     }
 
+    /* Why a scheduled post did not go up: the whole sentence, wrapped, its icon on the first line. */
+    .list-held {
+        align-items: flex-start;
+        overflow-wrap: anywhere;
+    }
+
     /* A row outside the member's limits: the lock and the reason under the status, in the warning ink
        (the design's lock note); it wraps rather than clip, and shows at every width. */
     .list-lk {

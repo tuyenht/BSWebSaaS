@@ -124,6 +124,7 @@ it('takes a due page whose address is taken off the schedule, tells its author a
     $tenancy = app(Tenancy::class);
     $ids = ['clashing' => takenAddressPage($author, $scheduler)];
     app(TeamContext::class)->forget();
+    $due = $tenancy->enter(1, fn (): string => Entry::query()->whereKey($ids['clashing'])->firstOrFail()->published_at->toImmutable()->utc()->format(DATE_ATOM));
 
     $tenancy->enter(1, function () use (&$ids): void {
         // a healthy one due in the same site, sorted after it
@@ -143,7 +144,7 @@ it('takes a due page whose address is taken off the schedule, tells its author a
     // a known case, not an error: nothing reported
     Exceptions::assertNothingReported();
 
-    $tenancy->enter(1, function () use ($ids): void {
+    $tenancy->enter(1, function () use ($ids, $due): void {
         $clashing = Entry::query()->whereKey($ids['clashing'])->firstOrFail();
         // out of the due queue: a draft again, its time cleared, never put live
         expect($clashing->status)->toBe('draft')
@@ -154,7 +155,7 @@ it('takes a due page whose address is taken off the schedule, tells its author a
             ->and(Entry::query()->whereKey($ids['healthy'])->value('status'))->toBe('published');
         // the audit trail says why the scheduler moved it
         $line = AuditLog::query()->where('action', EntryStatusAudit::ACTION)->where('auditable_id', $clashing->id)->orderByDesc('id')->firstOrFail();
-        expect($line->meta)->toMatchArray(['from' => 'scheduled', 'to' => 'draft', 'via' => 'scheduler', 'held' => 'address', 'path' => '/lien-he']);
+        expect($line->meta)->toMatchArray(['from' => 'scheduled', 'to' => 'draft', 'via' => 'scheduler', 'held' => 'address', 'path' => '/lien-he', 'slot' => $due]);
     });
     $tenancy->enter(2, function () use ($ids): void {
         expect(Entry::query()->whereKey($ids['other_site'])->value('status'))->toBe('published');

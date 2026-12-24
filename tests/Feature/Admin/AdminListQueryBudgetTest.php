@@ -66,7 +66,7 @@ it('lists admin entries on a flat query budget (no N+1 across rows)', function (
     // creator columns) and ONE grouped status-count (tabs + trash). All flat: an N+1 would
     // scale with the 10 seeded rows and blow past this; the no-growth guarantee is additionally
     // pinned in PagesIndexTest ("renders at a flat query budget regardless of row count").
-    expect($count)->toBeLessThanOrEqual(25); // +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address)
+    expect($count)->toBeLessThanOrEqual(26); // +1: the rows are drafts, so why one did not go up on schedule is read once for the page (one query, any number of rows); +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('lists admin entries on the same budget for a member who may edit only their own records', function (): void {
@@ -89,7 +89,7 @@ it('lists admin entries on the same budget for a member who may edit only their 
     $count = countQueries(fn () => $this->actingAs($author)->get('http://a.test/admin/content')->assertOk());
 
     // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
-    expect($count)->toBeLessThanOrEqual(26); // +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address)
+    expect($count)->toBeLessThanOrEqual(27); // +1: the same one read of why a draft did not go up on schedule; +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('lists admin catalog on a flat query budget (no N+1 across rows)', function (): void {
