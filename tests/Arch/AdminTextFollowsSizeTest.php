@@ -18,7 +18,9 @@ const ADMIN_FIXED_TEXT_SIZES = [
     'livewire/accept-invitation.blade.php' => 8,
     'livewire/forgot-password.blade.php' => 2,
     'livewire/reset-password.blade.php' => 1,
-    // one or two initials in a round of fixed size; the full name or brand is written beside it
+    'layouts/auth.blade.php' => 1,
+    'platform-intro.blade.php' => 1,
+    // one or two initials in a round of fixed size: a mark, not a text to read; the button or link around it carries the full name
     'components/avatar.blade.php' => 3,
     'components/brand-logo.blade.php' => 1,
     'partials/topbar-user.blade.php' => 1,
@@ -31,14 +33,13 @@ const ADMIN_FIXED_TEXT_SIZES = [
     'livewire/social-settings.blade.php' => 1,
 ];
 
-/** How many fixed text sizes a source writes: in a class (any variant), or in px in a style. */
+/** How many fixed text sizes a source writes: in a class (any variant), or in px, rem or pt in a style. */
 function adminFixedTextSizes(string $blade): int
 {
-    $classes = (int) preg_match_all('/(?<![\w-])text-(?:\[(?:length:)?(?:\d*\.)?\d+(?:px|rem|em)\]|(?:xs|sm|base|lg|\d?xl)(?![\w-]))/', $blade);
+    $classes = (int) preg_match_all('/(?<![\w-])text-(?:\[(?:length:)?(?:\d*\.)?\d+(?:px|rem|em|pt)\]|(?:xs|sm|base|lg|\d?xl)(?![\w-]))/', $blade);
 
-    preg_match_all('/\sstyle="([^"]*)"/', $blade, $styles);
-
-    return $classes + (int) preg_match_all('/font-size:\s*(?:\d*\.)?\d+px/', implode(';', $styles[1]));
+    // a size that is its own words, not one inside calc(… + var(--user-text-boost))
+    return $classes + (int) preg_match_all('/font-size:\s*(?:\d*\.)?\d+(?:px|rem|pt)/', $blade);
 }
 
 it('counts a fixed text size however it is written', function (): void {
@@ -46,6 +47,7 @@ it('counts a fixed text size however it is written', function (): void {
         ->and(adminFixedTextSizes('<p class="sm:text-[1rem] !text-[10.5px] [&_b]:text-[.92em]">'))->toBe(3)
         ->and(adminFixedTextSizes('<p class="text-xs md:text-sm text-2xl">'))->toBe(3)
         ->and(adminFixedTextSizes('<p style="margin:0;font-size: 12px">'))->toBe(1)
+        ->and(adminFixedTextSizes("<p style='font-size:.8rem'>"))->toBe(1)
         ->and(adminFixedTextSizes('<p class="text-caption text-[calc(1rem+var(--user-text-boost))] max-w-[13px] max-w-sm" style="font-size: {{ $size }}">'))->toBe(0);
 });
 
@@ -75,9 +77,39 @@ it('writes no fixed text size in an admin view beyond the listed ones', function
         ->and($found)->toBe($listed);
 });
 
-it('draws the waiting frame of the picture dialog in sizes that follow the member too', function (): void {
-    $frame = (string) file_get_contents(resource_path('js/admin-picker-wait-frame.js'));
+it('never writes text-heading for a size: it is a colour', function (): void {
+    $root = app_path('Modules/Admin/resources/views');
+    $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS));
+    $wrong = [];
 
-    expect($frame)->toContain('text-small')
-        ->and(adminFixedTextSizes($frame))->toBe(0);
+    foreach ($files as $file) {
+        preg_match_all('/class="([^"]*)"/', (string) file_get_contents((string) $file), $classes);
+        foreach ($classes[1] as $class) {
+            // twice, or beside another ink: one of the two was meant as the 18px size
+            if (preg_match('/(?<![\w:-])text-heading(?![\w-]).*(?<![\w:-])text-(?:heading|body-muted|body-text|primary-text|text-muted|text-strong|accent|white)(?![\w-])/', $class) === 1) {
+                $wrong[] = str_replace($root.'/', '', (string) $file).': '.$class;
+            }
+        }
+    }
+
+    expect($wrong)->toBe([]);
+});
+
+it('keeps the admin scripts and styles on sizes that follow the member', function (): void {
+    $found = [];
+    $scripts = [...(array) glob(resource_path('js/admin-*.js')), resource_path('js/sweet-toast.js')];
+    $styles = [...(array) glob(resource_path('css/admin-*.css')), resource_path('css/app.css')];
+
+    foreach ([...$scripts, ...$styles] as $file) {
+        // a comment may name a size
+        $count = adminFixedTextSizes((string) preg_replace('~/\*.*?\*/~s', '', (string) file_get_contents((string) $file)));
+        if ($count > 0) {
+            $found[basename((string) $file)] = $count;
+        }
+    }
+
+    expect(count($scripts))->toBeGreaterThan(10)
+        ->and(count($styles))->toBeGreaterThan(10)
+        // the sign on a square tool button of the editor, not a text
+        ->and($found)->toBe(['admin-rich-editor.css' => 1]);
 });

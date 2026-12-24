@@ -21,7 +21,7 @@
 <div class="flex min-h-0 flex-1" x-data="{ sheet: false }">
 
     {{-- Folder sidebar — a rail ≥640px, collapsed into the toolbar dropdown below on narrow screens. --}}
-    <div class="hidden w-[184px] shrink-0 flex-col gap-0.5 overflow-auto border-r border-border p-[14px_10px] min-[640px]:flex">
+    <div class="hidden w-[calc(184px+var(--user-text-boost)*6)] shrink-0 flex-col gap-0.5 overflow-auto border-r border-border p-[14px_10px] min-[640px]:flex">
         <div class="px-2 pb-1.5 pt-0.5 text-caption font-semibold uppercase tracking-[.05em] text-body-muted">{{ __('media.picker_folders') }}</div>
         <button type="button" wire:click="setPickerFolder(null)"
                 class="flex w-full items-center gap-2 rounded-[7px] px-[9px] py-[7px] text-left text-small {{ $pickerFolderId === null ? 'bg-admin-primary/8 font-semibold text-accent' : 'font-medium text-body-text hover:bg-surface-hover' }}">
@@ -174,9 +174,9 @@
 
         {{-- Bulk-selection bar. Trash mode swaps Move/Delete for Restore/Delete-permanently. --}}
         @if ($pickerSelected !== [])
-            <div class="flex shrink-0 items-center gap-2.5 border-b border-border {{ $pickerTrash ? 'bg-admin-danger/4' : 'bg-admin-primary/4' }} px-4 py-[9px]">
+            <div class="flex shrink-0 flex-wrap items-center gap-2.5 border-b border-border {{ $pickerTrash ? 'bg-admin-danger/4' : 'bg-admin-primary/4' }} px-4 py-[9px]">
                 <span class="text-small font-semibold {{ $pickerTrash ? 'text-admin-danger-text' : 'text-accent' }}">{{ __('media.picker_selected_count', ['count' => count($pickerSelected)]) }}</span>
-                <div class="ml-auto flex gap-1.5">
+                <div class="ml-auto flex flex-wrap justify-end gap-1.5">
                     @if ($pickerTrash)
                         @canany(['media.delete.own', 'media.delete.any'])
                             <button type="button" wire:click="restorePickerSelection"

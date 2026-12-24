@@ -30,7 +30,7 @@ async function bsToast(opts = {}) {
     await Swal.fire({
         toast: true,
         position: 'bottom',
-        html: `<span style="display:inline-flex;align-items:center;gap:8px;font-size:13px;line-height:1.4;">${opts.icon ? `<span aria-hidden="true" style="display:inline-flex;flex:none;color:#f7b84b;">${opts.icon}</span>` : CHECK_SVG}<span>${escapeHtml(opts.text)}</span></span>`,
+        html: `<span style="display:inline-flex;align-items:center;gap:8px;font-size:calc(0.8125rem + var(--user-text-boost, 0px));line-height:1.4;">${opts.icon ? `<span aria-hidden="true" style="display:inline-flex;flex:none;color:#f7b84b;">${opts.icon}</span>` : CHECK_SVG}<span>${escapeHtml(opts.text)}</span></span>`,
         showConfirmButton: false,
         timer: opts.stay ? undefined : opts.icon ? 6000 : 2400,
         showCloseButton: !!opts.stay,
