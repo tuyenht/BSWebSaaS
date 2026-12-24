@@ -291,7 +291,7 @@ final readonly class SearchSuggestions
      * page lists every product). A branch with a part the website's plan hides, or with the documents of a
      * section that is off, has no count of its own (the stored total holds the hidden items too): it reads
      * as none, and the row shows its kind alone. So does every category that lists products while the website
-     * hides the ones out of stock: a product category, and any at or below the one of the products section.
+     * hides the ones out of stock: the one of the products section and any below it.
      *
      * @param  list<int>  $ids
      * @return array<int, array{name: string, slug: string, vocabulary: string, template: string|null, path: string|null, count: int}>
@@ -321,8 +321,8 @@ final readonly class SearchSuggestions
                 [$site, '{'.implode(',', $hidden).'}'],
             ))
             ->when($soldOutHidden, fn (Builder $query) => $query->selectRaw(
-                "(t.vocabulary = 'product_cat' or exists (select 1 from content_sections cs join taxonomies top on top.site_id = cs.site_id and top.id = cs.taxonomy_id"
-                ." where cs.site_id = ? and cs.key = 'products' and t.path <@ top.path)) as sold_out_hidden",
+                'exists (select 1 from content_sections cs join taxonomies top on top.site_id = cs.site_id and top.id = cs.taxonomy_id'
+                ." where cs.site_id = ? and cs.key = 'products' and (t.id = top.id or t.parent_id = top.id or t.path <@ top.path)) as sold_out_hidden",
                 [$site],
             ))
             ->get();
