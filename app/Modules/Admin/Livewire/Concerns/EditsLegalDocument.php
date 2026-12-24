@@ -321,7 +321,8 @@ trait EditsLegalDocument
 
     /**
      * «Lấy bản mới»: the boxes and files take what is stored now. What was typed stays written in the card, and
-     * «Hoàn tác» puts it back (keepMyLegal). Nothing is stored, and the post's text is left as typed.
+     * «Hoàn tác» puts it back (keepMyLegal), until a save the member presses or a still newer version, which asks
+     * anew about what is in the boxes then. Nothing is stored, and the post's text is left as typed.
      */
     public function takeNewerLegal(): void
     {
@@ -760,7 +761,9 @@ trait EditsLegalDocument
         if ($stored !== null && $stored === $this->typedLegal()) {
             // somebody else stored just what is typed here: nothing to write, nothing to ask
             $this->takeLegal($stored);
-            $this->legalNewer = null;
+            if (! $quiet || $this->legalAsked()) {
+                $this->legalNewer = null;
+            }
 
             return $write();
         }

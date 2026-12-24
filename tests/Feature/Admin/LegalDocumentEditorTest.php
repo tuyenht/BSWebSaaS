@@ -953,6 +953,20 @@ describe('two people', function (): void {
         });
     });
 
+    it('keeps what was set aside in sight when a save by itself finds the boxes stored already', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $user = ldeMember();
+            $entry = ldeDoc($user);
+            $mine = ldeOpen($user, $entry);
+            ldeFacts($entry, $user, '20/QĐ');
+            $mine->set('legalIssuer', 'Ban Giám đốc')->call('autosave')->call('takeNewerLegal')->set('legalNumber', '21/QĐ');
+            ldeFacts($entry, $user, '21/QĐ');
+
+            $mine->call('autosave')->assertHasNoErrors()->assertSeeHtml('id="entry-legal-newer"')
+                ->assertSee(__('entries.ed.stale_mine', ['value' => 'Ban Giám đốc']));
+        });
+    });
+
     it('keeps what was typed over the version it showed, and asks again about a newer one', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
             $user = ldeMember();
@@ -1045,10 +1059,11 @@ describe('any post', function (): void {
         app()->forgetInstance(Entitlement::class);
 
         app(Tenancy::class)->enter(1, function () use ($user, $entry): void {
-            ldeOpen($user, $entry)->assertDontSeeHtml('data-legal-facts')
+            $editor = ldeOpen($user, $entry)->assertDontSeeHtml('data-legal-facts')
                 ->call('toggleCategory', ldeKind()->ulid)->set('title', 'Tên mới')->call('save')
-                ->assertHasErrors()->assertSet('title', 'Tên mới');
-            expect($entry->fresh()->translationFor('vi')->title)->toBe('Quy chế 15/QĐ')
+                ->assertSet('title', 'Tên mới');
+            expect($editor->errors()->get('workflow'))->toBe([__('legal_documents.incomplete', ['missing' => __('legal_documents.part_type')])])
+                ->and($entry->fresh()->translationFor('vi')->title)->toBe('Quy chế 15/QĐ')
                 ->and($entry->taxonomies()->pluck('taxonomies.id')->map(intval(...))->all())->toBe([ldeKind()->id]);
         });
     });
