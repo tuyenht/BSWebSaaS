@@ -8,7 +8,7 @@ use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passwords\OwnerInvites;
 use App\Modules\Rbac\Context\TeamContext;
-use App\Modules\Rbac\Support\PermissionRegistry;
+use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Http\Request;

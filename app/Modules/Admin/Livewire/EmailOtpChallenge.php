@@ -128,7 +128,7 @@ final class EmailOtpChallenge extends Component
         }
         if (! $otp->send($user)) {
             $this->notSent($user);
-            $this->focusField('code');
+            $this->focusField($this->codeFocusId());
 
             return null;
         }

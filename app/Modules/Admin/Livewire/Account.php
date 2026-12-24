@@ -2384,7 +2384,7 @@ final class Account extends Component
      * The sign-in providers a member can link: those that support linking and are switched on
      * for this site, plus any the member already linked (so a link can always be removed).
      *
-     * @return list<array{key: string, label: string, linked: bool, email: ?string, since: ?string, lastWay: bool}>
+     * @return list<array{key: string, label: string, linked: bool, email: ?string, since: ?string, lastWay: bool, noPassword: bool}>
      */
     private function providerRows(User $user): array
     {
