@@ -1,0 +1,494 @@
+// Adding on the page itself in the page builder: which buttons a block gets and what a press writes
+// (resources/js/admin-builder-add.js), and where the page puts them (resources/js/sf-builder-add.js).
+// `node --test tests/js/builder-add.test.mjs`.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { JSDOM } from 'jsdom';
+import { builder, trusted } from '../../resources/js/admin-builder.js';
+import { addParts, addShape, addsOf, writesOf } from '../../resources/js/admin-builder-add.js';
+import { adding } from '../../resources/js/sf-builder-add.js';
+
+const wait = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+const say = (k, w = {}) => (w.n ? `${k}:${w.n}` : k);
+const opt = { say, max: 3, pics: true };
+const TEXTS = {
+    hero: ['heading', 'cta_label', 'cta2_label'],
+    hero_slider: ['slides.*.heading', 'slides.*.cta_label', 'slides.*.cta2_label'],
+    pricing: ['plans.*.name', 'plans.*.features'],
+};
+const of = (type, props, more = {}) => addsOf(type, props, TEXTS[type] ?? [], { ...opt, ...more }).map((a) => [a.kind, a.path, a.text]);
+
+test('a banner offers its picture, and the second button while that has no words', () => {
+    assert.deepEqual(of('hero', { image_url: null, cta2_label: ' ' }), [['bg', 'image_url', 'add_bg'], ['btn', 'cta2_label', 'add_btn2']]);
+    assert.deepEqual(of('hero', { image_url: 7, cta_label: '', cta2_label: 'Gọi' }), [['bg', 'image_url', 'add_bg_on']], 'an empty first button is not offered there');
+    assert.deepEqual(of('page_header', {}), [['bg', 'image_url', 'add_bg']]);
+});
+
+test('each slide offers its own buttons and picture, by its number', () => {
+    assert.deepEqual(of('hero_slider', { slides: [{ cta_label: 'A', cta2_label: 'B' }, { cta_label: '' }] }), [
+        ['bg', 'slides.0.image_url', 'add_slide:1'], ['bg', 'slides.1.image_url', 'add_slide:2'],
+        ['btn', 'slides.1.cta_label', 'add_btn'], ['btn', 'slides.1.cta2_label', 'add_btn2'],
+    ]);
+});
+
+test('a plan offers one more line until it is full; an empty picture’s place offers the library', () => {
+    assert.deepEqual(of('pricing', { plans: [{ features: 'a\n\nb' }, { features: 'a\nb\nc' }, {}] }), [['line', 'plans.0.features', 'add_line'], ['line', 'plans.2.features', 'add_line']]);
+    assert.deepEqual(of('about', { image_url: null }), [['pic', 'image_url', 'add_pic']]);
+    assert.deepEqual(of('about', { image_url: 5 }), []);
+    assert.deepEqual(of('team', { members: [{ photo: 3 }, {}] }), [['pic', 'members.1.photo', 'add_photo']]);
+    assert.deepEqual(of('testimonial', { items: [{}] }), [['pic', 'items.0.avatar', 'add_avatar']]);
+    assert.deepEqual(of('team', { members: [{}] }, { pics: false }), [], 'a member who may not open the library');
+    assert.deepEqual(of('cta', { button2_label: '' }), [], 'a block the board draws no such button for');
+});
+
+test('a press writes the board’s words, a link where there is none, one line after the last', () => {
+    const w = (kind, path, props) => writesOf({ kind, path }, props, { say, max: 3 });
+    assert.deepEqual(w('btn', 'cta2_label', {}), [['cta2_label', 'new_btn2'], ['cta2_url', '/lien-he']]);
+    assert.deepEqual(w('btn', 'cta2_label', { cta2_url: '/a' }), [['cta2_label', 'new_btn2']], 'the link already there is kept');
+    assert.deepEqual(w('btn', 'slides.1.cta_label', { slides: [{}, {}] }), [['slides.1.cta_label', 'new_btn'], ['slides.1.cta_url', '/lien-he']]);
+    assert.deepEqual(w('line', 'plans.0.features', { plans: [{ features: 'a\r\n b \n' }] }), [['plans.0.features', 'a\nb\nnew_line']]);
+    assert.deepEqual(w('line', 'plans.0.features', { plans: [{ features: 'a\nb\nc' }] }), []);
+});
+
+test('a link chosen in the panel counts before the plain address: kept when it names something, else replaced with it', () => {
+    // each of the three labels, as ButtonLink::of reads the two and EditsButtonActions::putButton keeps one of them
+    for (const [at, word, wrap] of [['cta2', 'new_btn2', (p) => p], ['slides.0.cta', 'new_btn', (p) => ({ slides: [p] })], ['slides.0.cta2', 'new_btn2', (p) => ({ slides: [p] })]]) {
+        const own = at.split('.').pop();
+        const w = (link, url = null) => writesOf({ kind: 'btn', path: `${at}_label` }, wrap({ [`${own}_url`]: url, [`${own}_url_do`]: link }), { say, max: 3 });
+        const label = [`${at}_label`, word];
+        for (const link of [{ k: 'tel', phone: '0901 234 567' }, { k: 'page', page: '01J' }, { k: 'url', url: 'https://a.vn', blank: false }, { k: 'anchor', anchor: 'gia' }, { k: 'mail', email: 'a@b.vn' }, { k: 'file', media: '01J' }]) {
+            assert.deepEqual(w(link), [label], `${at} ${link.k}: no second address beside the link`);
+        }
+        for (const link of [{ k: 'tel' }, { k: 'tel', phone: ' ' }, { k: 'page', page: '' }, { k: 'url', url: '', blank: true }, { k: 'mail', subject: 'Hỏi giá' }, []]) {
+            assert.deepEqual(w(link), [label, [`${at}_url`, '/lien-he'], [`${at}_url_do`, null]], `${at} ${JSON.stringify(link)}: names nothing yet`);
+        }
+        assert.deepEqual(w({ k: 'tel' }, '/cu'), [label, [`${at}_url`, '/lien-he'], [`${at}_url_do`, null]], 'an address no page shows');
+        assert.deepEqual(w(null, '/a'), [label]);
+    }
+});
+
+test('where several say the same, each one’s name says whose it is, after the words on it', () => {
+    const named = (type, props) => addsOf(type, props, TEXTS[type] ?? [], opt).map((a) => a.name);
+    assert.deepEqual(named('pricing', { plans: [{ name: ' Gói A ' }, { name: '' }] }), ['add_line: Gói A', undefined]);
+    assert.deepEqual(named('team', { members: [{ name: 'Lan' }, { name: 'Minh' }] }), ['add_photo: Lan', 'add_photo: Minh']);
+    assert.deepEqual(named('testimonial', { items: [{ name: 'Anh Hải' }] }), ['add_avatar: Anh Hải']);
+    assert.deepEqual(named('about', {}), [undefined], 'the only one of its block');
+});
+
+test('a press names a block of the page and a field, nothing else', () => {
+    const ok = (d) => addShape({ i: 0, path: 'cta2_label', ...d }, 2);
+    assert.equal(ok({}), true);
+    assert.equal(ok({ path: 'slides.4.image_url' }), true);
+    for (const bad of [{ i: 2 }, { i: '0' }, { path: '' }, { path: 7 }, { path: 'a.b' }, { path: "x')" }, { path: '__proto__.0.constructor.x' }, { path: '<b>' }]) {
+        assert.equal(ok(bad), false, JSON.stringify(bad));
+    }
+    const win = {};
+    const frames = { shown: { win, nonce: 'n' }, loading: null };
+    const event = (data) => ({ origin: 'o', source: win, data: { type: 'add', nonce: 'n', i: 0, path: 'cta2_label', ...data } });
+    assert.ok(trusted(event({}), { origin: 'o', frames, count: 1 }));
+    assert.equal(trusted(event({ path: '../x' }), { origin: 'o', frames, count: 1 }), null);
+    assert.equal(trusted(event({ nonce: 'm' }), { origin: 'o', frames, count: 1 }), null);
+});
+
+// The editor, its values and its calls
+function editor(t, block, { adds = { on: true, pics: true, max: 12 } } = {}) {
+    const dom = new JSDOM('<div id="pb-right"></div>', { url: 'https://site.test/admin' });
+    const names = ['window', 'document', 'Element', 'Event', 'requestAnimationFrame'];
+    const kept = names.map((n) => globalThis[n]);
+    names.forEach((n) => {
+        globalThis[n] = n === 'window' ? dom.window : n === 'requestAnimationFrame' ? (f) => setTimeout(f) : dom.window[n];
+    });
+    t.after(() => {
+        names.forEach((n, k) => {
+            globalThis[n] = kept[k];
+        });
+        dom.window.close();
+    });
+    const b = builder({ preview: '/p', say: { new_btn2: 'Nút phụ', new_line: 'Hạng mục mới', call_lost: 'LOST', call_error: 'ERROR' }, lib: {}, texts: TEXTS, adds });
+    const told = [];
+    const sets = [];
+    let commits = 0;
+    b.$refs = { frame_a: { focus() {} } };
+    b.$nextTick = (f) => f();
+    b.$wire = {
+        $id: 'ed', prose: false, layoutVersion: 0, layoutEpoch: 1, blocks: [block],
+        set(path, value, live) {
+            sets.push([path, value, live]);
+            const keys = path.split('.').slice(1);
+            const last = keys.pop();
+            keys.reduce((o, k) => o[k], b.$wire.blocks)[last] = value;
+        },
+        $commit: async () => {
+            commits++;
+            await wait(1);
+            b.$wire.layoutVersion++;
+            b.rev++;
+        },
+    };
+    Object.assign(b, { names: ['Khối'], ids: ['abc123'], count: 1, sel: 0, open: true, view: 'frame', shown: 'a', hiddenAt: [], sharedAt: [] });
+    b.frames = { a: { win: { postMessage: (m) => told.push(m) }, nonce: 'n', rev: 0 }, b: null };
+    b.rev = 0;
+    b.pace = { ask() {}, stop() {} };
+    b.track();
+
+    return { b, told, sets, commits: () => commits, doc: dom.window.document };
+}
+
+test('a press writes the field once, whatever the number of presses, as one step, and typing starts there', async (t) => {
+    const e = editor(t, { type: 'hero', props: { heading: 'H', cta2_label: '' } });
+    const press = () => e.b.addPress({ i: 0, path: 'cta2_label' });
+    await Promise.all([press(), press()]);
+    await press(); // the page on screen is from before
+    assert.deepEqual(e.sets, [['blocks.0.props.cta2_label', 'Nút phụ', false], ['blocks.0.props.cta2_url', '/lien-he', false]]);
+    assert.equal(e.commits(), 1);
+    assert.equal(e.b.hist.past.length, 1);
+    e.b.addStart();
+    assert.equal(e.told.some((m) => m.type === 'start'), false, 'not to the page from before');
+    e.b.frames.a.nonce = 'new';
+    e.b.addStart();
+    assert.deepEqual(e.told.at(-1), { i: 0, path: 'cta2_label', type: 'start', nonce: 'new' });
+    assert.equal(e.b.addAsked({ i: 0, path: 'heading', own: true }), false, 'another field is not the one it asked for');
+    assert.equal(e.b.addAsked({ i: 0, path: 'cta2_label', own: true }), false, 'said once');
+});
+
+test('two quick presses add one line', async (t) => {
+    const e = editor(t, { type: 'pricing', props: { plans: [{ name: 'A', features: 'x' }] } });
+    await Promise.all([1, 2].map(() => e.b.addPress({ i: 0, path: 'plans.0.features' })));
+    assert.equal(e.b.$wire.blocks[0].props.plans[0].features, 'x\nHạng mục mới');
+});
+
+test('a field that is not offered is never written', async (t) => {
+    const e = editor(t, { type: 'hero', props: { heading: '', cta2_label: 'Có rồi' } });
+    for (const path of ['heading', 'cta2_label', 'cta2_url', 'plans.0.features']) {
+        await e.b.addPress({ i: 0, path });
+    }
+    assert.deepEqual(e.sets, []);
+});
+
+test('nothing is offered on a hidden block, a shared one, or to a member who may not save', (t) => {
+    const block = { type: 'hero', props: {} };
+    const e = editor(t, block);
+    assert.equal(e.b.addsNow().length, 2);
+    e.b.hiddenAt = [0];
+    assert.deepEqual(e.b.addsNow(), []);
+    Object.assign(e.b, { hiddenAt: [], sharedAt: [0] });
+    assert.deepEqual(e.b.addsNow(), []);
+    assert.deepEqual(editor(t, block, { adds: { on: false, pics: true, max: 12 } }).b.addsNow(), []);
+});
+
+test('a picture’s press is the panel’s own button for that field', async (t) => {
+    const e = editor(t, { type: 'hero_slider', props: { slides: [{}, {}] } });
+    const hit = [];
+    for (const n of [0, 1]) {
+        const btn = e.doc.createElement('button');
+        btn.setAttribute('wire:click', `openBlockImagePicker('0.props.slides.${n}.image_url')`);
+        btn.addEventListener('click', () => hit.push(n));
+        e.doc.getElementById('pb-right').append(btn);
+    }
+    await e.b.addPress({ i: 0, path: 'slides.1.image_url' });
+    assert.deepEqual(hit, [1]);
+    assert.deepEqual(e.sets, []);
+});
+
+test('a change that did not arrive is said and kept to be sent again', async (t) => {
+    const e = editor(t, { type: 'hero', props: {} });
+    e.b.$wire.$commit = () => Promise.reject(new Error('offline'));
+    await e.b.addPress({ i: 0, path: 'cta2_label' });
+    assert.equal(e.b.toast.tone, 'error');
+    assert.deepEqual([e.b.dirty, e.b.added, e.b.adding], [true, null, false]);
+});
+
+// The editor's own way from a press to typing: the update's hook, the page asked for, its «ready» and what it
+// asks; the server and the two frames are stood in for
+function live(t, props = { heading: 'H', cta2_label: '' }) {
+    const dom = new JSDOM(`<div id="pb-right"><input id="other"><input id="c2" type="text" wire:model.blur="blocks.0.props.cta2_label"></div>
+        <iframe id="fa"></iframe><iframe id="fb"></iframe><form><input name="locale"><input name="title"><input name="blocks"><input name="nonce"></form>`, { url: 'https://site.test/admin', pretendToBeVisual: true });
+    const names = ['window', 'document', 'Element', 'Event', 'requestAnimationFrame'];
+    const kept = names.map((n) => globalThis[n]);
+    const doc = dom.window.document;
+    const swap = { window: dom.window, document: doc, Element: dom.window.Element, Event: dom.window.Event, requestAnimationFrame: (f) => setTimeout(f, 1) };
+    Object.assign(globalThis, swap);
+    const el = (id) => doc.getElementById(id);
+    const form = doc.querySelector('form');
+    form.submit = () => {};
+    const b = builder({ preview: '/p', say: { new_btn2: 'Nút phụ', call_lost: 'LOST', call_error: 'ERROR' }, lib: {}, texts: TEXTS, adds: { on: true, pics: true, max: 12 } });
+    t.after(() => {
+        clearTimeout(b._timer);
+        clearTimeout(b._slow);
+        names.forEach((n, k) => {
+            globalThis[n] = kept[k];
+        });
+        dom.window.close();
+    });
+    b.$refs = { frame_a: el('fa'), frame_b: el('fb'), form };
+    b.$nextTick = (f) => Promise.resolve().then(() => f?.());
+    // typing in the panel asks for a page later (DEBOUNCE), everything else at once
+    b.pace = { ask: (ms, go) => ms === 0 && setTimeout(go), stop() {} };
+    Object.assign(b, { readNames() {}, liveCount: () => 1, fitFrame() {}, itemReset() {}, focusBack() {}, forms: { redrawn() {} } });
+    // `gate`: the answers wait for it
+    const net = { gate: null, fail: false };
+    const send = async (change = () => {}) => {
+        const [good, end] = [[], []];
+        b.committing({ component: { id: 'ed' }, succeed: (f) => good.push(f), respond: (f) => end.push(f) });
+        await wait(1);
+        await net.gate;
+        if (net.fail) {
+            end.forEach((f) => f());
+            throw new Error('offline');
+        }
+        change();
+        b.$wire.layoutVersion++;
+        good.forEach((f) => f());
+        end.forEach((f) => f());
+
+        return b.$wire.layoutVersion;
+    };
+    b.$wire = {
+        $id: 'ed', prose: false, locale: 'vi', title: 'T', layoutVersion: 0, layoutEpoch: 1, blocks: [{ type: 'hero', props }],
+        set(path, value) {
+            const keys = path.split('.').slice(1);
+            const last = keys.pop();
+            keys.reduce((o, k) => o[k], b.$wire.blocks)[last] = value;
+            if (last === 'cta2_label') {
+                el('c2').value = value;
+            }
+        },
+        $commit: () => send(),
+        restoreLayout: (json) => send(() => {
+            b.$wire.blocks = JSON.parse(json);
+        }),
+    };
+    Object.assign(b, { names: ['Khối'], ids: ['abc123'], count: 1, sel: 0, open: true, view: 'frame', shown: 'a', rev: 0 });
+    b.frames = { a: { win: dom.window, nonce: 'n', rev: 0, print: b.printNow() }, b: { win: null, nonce: null, rev: -1, print: null } };
+    b.lastPrint = b.printNow();
+    b.track();
+    const told = [];
+    const tell = b.tell;
+    b.tell = function (type, d) {
+        told.push(type);
+
+        return tell.call(this, type, d);
+    };
+    const from = (slot, d) => b.message({ origin: 'https://site.test', source: b.frames[slot].win, data: { nonce: b.frames[slot].nonce, ...d } });
+
+    return {
+        b, told, net, el,
+        press: () => from('a', { type: 'add', i: 0, path: 'cta2_label' }),
+        say: (d) => from(b.shown, d),
+        // the page on its way is drawn
+        ready: async () => {
+            await until(() => b.loading !== null, 'a page is on its way');
+            const slot = b.loading;
+            b.frames[slot].win ??= dom.window;
+            from(slot, { type: 'ready', n: 1, height: 500 });
+            await wait(3);
+        },
+        focus: () => doc.activeElement.id,
+        started: () => told.filter((x) => x === 'start').length,
+    };
+}
+const until = async (ok, what) => {
+    for (let k = 0; k < 400 && !ok(); k++) {
+        await wait(5);
+    }
+    assert.ok(ok(), what);
+};
+/** The write of a press has ended and the page that shows it is asked for. */
+const landed = (e) => until(() => !e.b.adding && e.b.loading !== null, 'the page with the words is on its way');
+const ASKED = { type: 'text', i: 0, ask: 1, text: 'Nút phụ', path: 'cta2_label', of: 1, card: false, y: 10 };
+
+test('from a press to typing: the page drawn with the words is told once, and they open', async (t) => {
+    const e = live(t);
+    e.press();
+    await landed(e);
+    await e.ready();
+    assert.deepEqual([e.started(), e.focus()], [1, 'fb']);
+    e.say({ ...ASKED, own: true });
+    await until(() => e.b.typing?.path === 'cta2_label', 'the words are open');
+    assert.equal(e.told.at(-1), 'edit');
+});
+
+test('a page drawn before the editor has the words: typing starts once it has them', async (t) => {
+    const e = live(t);
+    let answer;
+    e.net.gate = new Promise((go) => {
+        answer = go;
+    });
+    e.press();
+    await until(() => e.b.$wire.blocks[0].props.cta2_label !== '', 'the write is on its way');
+    e.b.load();
+    await e.ready();
+    assert.equal(e.started(), 0, 'what the page asks now would not be acted on');
+    answer();
+    await until(() => e.started() === 1, 'typing starts');
+    e.say({ ...ASKED, own: true });
+    await until(() => e.b.typing?.path === 'cta2_label', 'the words are open');
+});
+
+test('a page that never asks about the words is told of them once: later pages leave the focus alone', async (t) => {
+    const e = live(t);
+    e.press();
+    await landed(e);
+    await e.ready();
+    for (const v of ['a', 'ab']) {
+        e.el('other').focus();
+        e.b.$wire.blocks[0].props.heading = v;
+        e.b.load();
+        await e.ready();
+        assert.equal(e.focus(), 'other');
+    }
+    assert.equal(e.started(), 1);
+});
+
+test('typing does not start for a member who has gone on: undone, a panel’s field, a page that failed', async (t) => {
+    const goes = {
+        undo: async (e) => {
+            assert.equal(await e.b.step(-1), true);
+            await until(() => e.b.pending === 0 && !JSON.stringify(e.b.lastPrint).includes('Nút phụ'), 'the page without the button is on its way');
+        },
+        'the focus in the panel': (e) => e.el('other').focus(),
+        'a field left again': (e) => e.b.focusIn({ target: e.el('other') }),
+        'typing in the panel': (e) => e.b.typed({ target: e.el('other') }),
+        'a page that failed': async (e) => {
+            e.b.failed(500, 0);
+            e.b.retry();
+        },
+    };
+    for (const [what, go] of Object.entries(goes)) {
+        await t.test(what, async (s) => {
+            const e = live(s);
+            e.press();
+            await landed(e);
+            await go(e);
+            const focus = e.focus();
+            await e.ready();
+            assert.equal(e.started(), 0);
+            assert.equal(e.focus(), focus);
+            assert.equal(e.b.added, null);
+        });
+    }
+});
+
+test('the page’s question about the words added is refused once the member is in the panel', async (t) => {
+    const e = live(t);
+    e.press();
+    await landed(e);
+    await e.ready();
+    e.el('other').focus();
+    e.b.focusIn({ target: e.el('other') });
+    e.say({ ...ASKED, own: true });
+    await wait(10);
+    assert.deepEqual([e.b.typing, e.focus()], [null, 'other']);
+    e.say(ASKED);
+    await until(() => e.b.typing?.path === 'cta2_label', 'a click on them opens them');
+});
+
+test('the builder opens again after a page was shown: no part of it takes the place of another', async (t) => {
+    const e = live(t);
+    const open = e.b.start;
+    e.b.load();
+    e.b.$wire.blocks[0].props.heading = 'Khác';
+    await e.ready();
+    assert.equal(typeof open, 'function');
+    assert.equal(e.b.start, open);
+    const parts = addParts({ on: true, pics: true, max: 1 });
+    const whole = builder({ say: {}, adds: { on: true, pics: true, max: 1 } });
+    for (const k of Object.keys(parts)) {
+        assert.equal(String(whole[k]), String(parts[k]), k);
+    }
+});
+
+test('closing the builder drops the words waited for', async (t) => {
+    const e = live(t);
+    e.b.forms.sync = () => {};
+    e.press();
+    await landed(e);
+    assert.equal(e.b.added?.path, 'cta2_label');
+    e.b.close(false);
+    assert.equal(e.b.added, null);
+});
+
+test('after a write that was refused or lost, the page is drawn again and takes clicks', async (t) => {
+    const e = live(t);
+    e.net.fail = true;
+    e.press();
+    await landed(e);
+    assert.equal(e.b.toast.tone, 'error');
+    await e.ready();
+    assert.equal(e.started(), 0);
+    assert.equal(e.b.typeCurrent(e.b.frames[e.b.shown], e.b.rev), true);
+    e.b.sel = null;
+    e.say({ type: 'select', i: 0, kb: true });
+    assert.equal(e.b.sel, 0, 'a block is chosen on the page');
+});
+
+test('words typed in the panel while the write is on its way are not taken for a write that failed', async (t) => {
+    const e = live(t);
+    let answer;
+    e.net.gate = new Promise((go) => {
+        answer = go;
+    });
+    e.press();
+    await until(() => e.b.$wire.blocks[0].props.cta2_label !== '', 'the write is on its way');
+    e.b.typed({ target: e.el('other') });
+    answer();
+    await until(() => !e.b.adding && e.b.$wire.layoutVersion === 1, 'the write has landed');
+    assert.deepEqual([e.b.$wire.layoutVersion, e.b.toast, e.b.dirty], [1, null, true]);
+});
+
+// The page: where each button stands
+function page(t, html, names = new Map()) {
+    const dom = new JSDOM(`<!doctype html><body>${html}<div class="pbx"><button class="pbx-pick" data-i="0"></button></div></body>`, { pretendToBeVisual: true });
+    const kept = [globalThis.window, globalThis.document];
+    [globalThis.window, globalThis.document] = [dom.window, dom.window.document];
+    t.after(() => {
+        [globalThis.window, globalThis.document] = kept;
+        dom.window.close();
+    });
+    const doc = dom.window.document;
+    const sent = [];
+    const layer = doc.querySelector('.pbx');
+    const add = adding({ layer, send: (m) => sent.push(m), field: (n) => names.get(n.data) ?? '', inv: () => 1 });
+
+    return { doc, layer, sent, add, set: (...list) => add.set({ i: 0, list: list.map(([kind, path, text = path, name]) => ({ kind, path, text, name })) }), own: () => Array.from(layer.querySelectorAll('.pbx-add')) };
+}
+
+test('the buttons follow the block’s own in the tab order, say their field, and leave no trace when gone', (t) => {
+    const html = '<section data-pb-i="0"><section class="hero"><div class="hero__content"><h2>A</h2></div></section></section>';
+    const p = page(t, html);
+    const before = p.doc.querySelector('[data-pb-i]').outerHTML;
+    p.set(['bg', 'image_url', 'Thêm ảnh nền'], ['btn', 'cta2_label', '<b>Thêm</b>']);
+    assert.deepEqual(Array.from(p.layer.children, (b) => b.className), ['pbx-pick', 'pbx-add pbx-add--bg', 'pbx-add pbx-add--btn']);
+    assert.equal(p.own()[1].textContent, '<b>Thêm</b>', 'words, never markup');
+    assert.equal(p.doc.querySelector('.hero__content').lastElementChild.className, 'pbx-room pbx-room--btn');
+    p.own()[1].click();
+    assert.deepEqual(p.sent, [{ type: 'add', i: 0, path: 'cta2_label' }]);
+    p.own()[1].focus();
+    p.own()[1].dispatchEvent(new p.doc.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(p.doc.activeElement.className, 'pbx-pick');
+    p.set();
+    assert.equal(p.doc.querySelector('[data-pb-i]').outerHTML, before);
+});
+
+test('only the slide shown has buttons', (t) => {
+    const slide = (n, on) => `<div class="sf-slide${on ? ' is-active' : ''}" data-pb-slide="${n}"><div class="sf-slide__content"></div></div>`;
+    const p = page(t, `<div data-pb-i="0"><section class="sf-slider" data-sf-slider>${slide(0, false)}${slide(1, true)}</section></div>`);
+    p.set(['bg', 'slides.0.image_url'], ['bg', 'slides.1.image_url'], ['btn', 'slides.1.cta_label']);
+    assert.deepEqual(p.own().map((b) => b.dataset.path), ['slides.1.image_url', 'slides.1.cta_label']);
+    p.doc.querySelectorAll('.sf-slide').forEach((s) => s.classList.toggle('is-active'));
+    p.add.paint();
+    assert.deepEqual(p.own().map((b) => b.dataset.path), ['slides.0.image_url']);
+});
+
+test('a plan’s and a person’s place is found by the field its name was drawn from, not by its order', (t) => {
+    const names = new Map([['Gói B', 'plans.2.name'], ['Lan', 'members.1.name']]);
+    const p = page(t, '<div data-pb-i="0"><ul><li class="sf-plan"><h3>Gói B</h3><ul class="sf-plan__features"><li>x</li></ul><a class="sf-plan__cta">Chọn</a></li><li><span class="sf-member__photo--initial">L</span><h3>Lan</h3></li></ul></div>', names);
+    p.set(['line', 'plans.0.features'], ['line', 'plans.2.features', 'Thêm hạng mục', 'Thêm hạng mục: Gói B'], ['pic', 'members.1.photo', 'Bấm để thêm ảnh', 'Bấm để thêm ảnh: Lan']);
+    assert.deepEqual(p.own().map((b) => b.dataset.path), ['plans.2.features', 'members.1.photo'], 'a plan the page leaves out gets none');
+    assert.equal(p.doc.querySelector('.sf-plan__features').nextElementSibling.className, 'pbx-room');
+    assert.deepEqual(p.own().map((b) => [b.textContent, b.title, b.getAttribute('aria-label')]), [
+        ['Thêm hạng mục', '', 'Thêm hạng mục: Gói B'], ['', 'Bấm để thêm ảnh', 'Bấm để thêm ảnh: Lan'],
+    ]);
+    p.set(['pic', 'members.1.photo', 'Bấm để thêm ảnh']);
+    assert.equal(p.own()[0].getAttribute('aria-label'), 'Bấm để thêm ảnh');
+});
