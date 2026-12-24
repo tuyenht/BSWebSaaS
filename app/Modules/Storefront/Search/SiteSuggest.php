@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Search;
 
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Catalog\Support\ProductSearchWords;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Shared\Support\Cast;
@@ -235,7 +236,8 @@ final readonly class SiteSuggest
             ." from {$source}"
             .' join products p on p.site_id = ? and p.id = c.id'
             .' join product_translations t on t.product_id = p.id and t.site_id = ? and t.locale = ?'
-            ." where p.deleted_at is null and p.status = 'published' and (p.published_at is null or p.published_at <= now())";
+            ." where p.deleted_at is null and p.status = 'published' and (p.published_at is null or p.published_at <= now())"
+            .app(CatalogMode::class)->listedSql();
         $b = [$site, $locale, $site, $site, ...$b, $site, $site, $locale];
         foreach (array_keys($q->words) as $i) {
             [$cond, $values] = self::match('x.word', $q, $i);

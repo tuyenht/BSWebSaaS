@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Search;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Shared\Support\Cast;
@@ -108,7 +109,7 @@ final readonly class SearchPage
             foreach ($found->hits as $hit) {
                 if ($found->key === SiteSearch::PRODUCTS) {
                     $product = $products->get($hit->id);
-                    $card = $product instanceof Product ? ($this->lists->productCards([$product], $locale)[0] ?? null) : null;
+                    $card = $product instanceof Product ? ($this->lists->productCards([$product], $locale, offers: false)[0] ?? null) : null;
                     if ($card === null) {
                         continue;
                     }
@@ -179,12 +180,12 @@ final readonly class SearchPage
 
     /**
      * The newest product code a visitor of the page may see, the no-results page's example (null: none):
-     * the same rule as the search (published, not in the Trash, publish time reached, a translation in
+     * the same rule as the search (published, listed by the site's stock rule, not in the Trash, publish time reached, a translation in
      * the page's language), never a scheduled product's code.
      */
     public function exampleSku(string $locale): ?string
     {
-        $visible = fn (): Builder => Product::query()->where('status', 'published')->whereNotNull('sku')->where('sku', '<>', '')
+        $visible = fn (): Builder => app(CatalogMode::class)->listed(Product::query())->where('status', 'published')->whereNotNull('sku')->where('sku', '<>', '')
             ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale));
         // in the order of the products index (site, status, newest first), so each read stops at its first
         // row: the dated ones; only when none is dated, the undated ones (the same order keeps that index)

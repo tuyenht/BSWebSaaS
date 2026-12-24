@@ -17,6 +17,7 @@ use App\Modules\Catalog\Observers\ProductCountsObserver;
 use App\Modules\Catalog\Observers\ProductTranslationCountsObserver;
 use App\Modules\Catalog\Policies\CatalogPolicy;
 use App\Modules\Catalog\Support\AppRoutePaths;
+use App\Modules\Catalog\Support\NextPriceChange;
 use App\Modules\Catalog\Support\ProductBytesReconciler;
 use App\Modules\Catalog\Support\ProductCountsReconciler;
 use App\Modules\Catalog\Support\ProductGallery;
@@ -46,6 +47,8 @@ final class CatalogServiceProvider extends ServiceProvider
         $this->app->scoped(ProductIndexLink::class);
         // The first path segments the application answers on itself, read from the router once per request.
         $this->app->scoped(AppRoutePaths::class);
+        // When a price printed in this response next changes by itself, for the edge's lifetime.
+        $this->app->scoped(NextPriceChange::class);
         // The product totals of "Tổng quan", recounted nightly by counters:reconcile.
         $this->app->tag([ProductCountsReconciler::class], CounterReconciler::TAG);
         // What the products take of the plan's storage, recounted nightly too.

@@ -1277,6 +1277,25 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($html)->toContain('Tên pháp lý đầy đủ (theo giấy phép)', 'wire:model.live.blur="form.legalName"');   // the values ride in the Livewire snapshot
     file_put_contents($dir.'/general.html', $html);
 
+    // "Sản phẩm" as a site that presents its products and as one that sells them (the fields differ); the
+    // mode goes back afterwards, the screens below read it.
+    foreach (['brochure' => 'settings-catalog', 'commerce' => 'settings-catalog-selling'] as $mode => $screen) {
+        $before = app(Tenancy::class)->enter(1, function () use ($mode): ?array {
+            $row = SiteSetting::query()->where('group_name', 'catalog')->where('key', 'mode')->first();
+            SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'mode'], ['value' => ['value' => $mode]]);
+
+            return $row?->value;
+        });
+        $this->flushSession();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/catalog')->assertOk()->getContent();
+        expect($html)->toContain(__('catalog.contact_label_label'), __($mode === 'commerce' ? 'catalog.out_of_stock_label' : 'catalog.reference_price_label'));
+        file_put_contents($dir.'/'.$screen.'.html', $html);
+        app(Tenancy::class)->enter(1, function () use ($before): void {
+            $row = SiteSetting::query()->where('group_name', 'catalog')->where('key', 'mode')->firstOrFail();
+            $before === null ? $row->delete() : $row->update(['value' => $before]);
+        });
+    }
+
     // "Google & mạng xã hội" with long default texts and a custom robots.txt (the Google
     // preview shows where it cuts), and again with the "hide from Google" question open.
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'seo', 'key' => 'config'], ['value' => [

@@ -6,6 +6,7 @@ namespace App\Modules\Storefront\Support;
 
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Redirect;
@@ -230,7 +231,7 @@ final readonly class SitemapRoutes
     /** @return list<array{path: string, title: string, ends: string|null}> read along the index of the product lists */
     private function newestProducts(string $locale, int $limit): array
     {
-        $open = Product::query()
+        $open = app(CatalogMode::class)->listed(Product::query())
             ->where('products.status', 'published')
             ->where(fn (Builder $query) => $query->whereNull('products.expires_at')->orWhere('products.expires_at', '>', now()))
             ->select(['products.id', 'products.published_at', 'products.expires_at']);
@@ -572,7 +573,7 @@ final readonly class SitemapRoutes
                                     and exists (select 1 from entry_translations t where t.site_id = e.site_id and t.entry_id = e.id
                                         and t.locale = routes.locale and t.status = \'published\')
                                 limit 2)) = 2', [Entry::FACET_POSITION_BASE])))
-                    ->orWhereIn('product_id', Product::query()
+                    ->orWhereIn('product_id', app(CatalogMode::class)->listed(Product::query())
                         ->select('products.id')
                         ->where('status', 'published')
                         ->whereHas('translations', fn (Builder $translation) => $translation

@@ -1,20 +1,28 @@
 @php
     // Design board «Khung quản trị», section «Sản phẩm»: the frame's own title, then folding groups. «Cách khách xem
     // sản phẩm» picks the mode on two cards, each drawing the product card a visitor sees in that mode; «Trên website»
-    // holds the phone menu's products tab. The board's other fields (reference price, stock count, out-of-stock rule,
-    // contact button words) wait for their settings to exist.
+    // holds the phone menu's products tab. A field that only one mode uses (the reference price; the stock count and the
+    // out-of-stock rule) is drawn in that mode. The contact button has its own words per language (the language bar).
     $modes = ['brochure', 'commerce'];
+    $selling = $mode === 'commerce';
+    $labelBag = 'contactLabel.'.$lang;
+    $labelBad = $errors->has($labelBag);
+    // the group the save bar opens when it takes the member to the first error
+    $firstErrorGroup = $errors->hasAny(['mode', 'referencePrice']) ? 'view' : ($errors->has('drawerProducts') ? 'site' : 'show');
+    $labelErrors = count(array_filter($errors->keys(), fn (string $k): bool => str_starts_with($k, 'contactLabel')));
 @endphp
-<x-bs-admin::settings-shell active="catalog" :unsaved="$changes" :invalid="count($errors->keys())">
+<x-bs-admin::settings-shell active="catalog" :unsaved="$changes" :invalid="count($errors->keys())" first-error="cs-first-error" :first-error-detail="['group' => $firstErrorGroup]">
     <x-slot:more><x-bs-admin::settings-restore-more :name="__('admin.catalog_settings')" /></x-slot:more>
     @if (session('status'))
         <x-bs-admin::alert color="success" icon="ri-checkbox-circle">{{ session('status') }}</x-bs-admin::alert>
     @endif
     {{-- Enter in a field is the save bar's "Lưu"; the form itself never submits, so the page never reloads --}}
-    <div x-data="{ open: 'view' }" class="flex flex-col gap-4">
+    <div x-data="{ open: 'view' }" class="flex flex-col gap-4"
+         x-on:cs-first-error.window="open = $event.detail.group; $nextTick(() => $el.querySelector('[aria-invalid=true]:not([disabled])')?.focus())">
     <x-bs-admin::settings-stamp :stamp="$stamp" />
+    <x-bs-admin::lang-bar :langs="$langBar" :manage="route('admin.settings.languages')" pick="setLang" />
     <form x-data x-on:submit.prevent class="flex flex-col gap-3">
-        <x-bs-admin::settings-group key="view" id="cs-g-view" :title="__('catalog.g_view')" :count="1" :bad="$errors->has('mode') ? 1 : 0" :first="true"
+        <x-bs-admin::settings-group key="view" id="cs-g-view" :title="__('catalog.g_view')" :count="$selling ? 1 : 2" :bad="count(array_intersect($errors->keys(), ['mode', 'referencePrice']))" :first="true"
                                     class="flex flex-col gap-3">
             <div role="radiogroup" aria-labelledby="cs-mode-l" aria-describedby="cs-mode-d" class="flex flex-col gap-2">
                 <span id="cs-mode-l" class="text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong">{{ __('catalog.mode_label') }}</span>
@@ -51,9 +59,60 @@
             @error('mode')
                 <x-bs-admin::field-error>{{ $message }}</x-bs-admin::field-error>
             @enderror
-            @if ($mode === 'commerce')
+            @if ($selling)
                 <x-bs-admin::alert color="info" icon="ri-information" role="note">{{ __('catalog.commerce_note') }}</x-bs-admin::alert>
+            @else
+                <div class="flex items-start justify-between gap-4" wire:key="cs-ref">
+                    <div class="flex min-w-0 flex-col gap-1">
+                        <span id="cs-ref-l" class="text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong">{{ __('catalog.reference_price_label') }}</span>
+                        <span id="cs-ref-h" class="text-caption text-text-muted">{{ __('catalog.reference_price_help') }}</span>
+                    </div>
+                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $referencePrice ? 'true' : 'false' }}" aria-labelledby="cs-ref-l" aria-describedby="cs-ref-h"
+                            wire:click="$toggle('referencePrice')"></button>
+                </div>
+                @error('referencePrice')
+                    <x-bs-admin::field-error>{{ $message }}</x-bs-admin::field-error>
+                @enderror
             @endif
+        </x-bs-admin::settings-group>
+
+        <x-bs-admin::settings-group key="show" id="cs-g-show" :title="__('catalog.g_show')" :count="$selling ? 3 : 1"
+                                    :bad="count(array_intersect($errors->keys(), ['stockCount', 'outOfStock'])) + $labelErrors" class="flex flex-col gap-4">
+            @if ($selling)
+                <div class="flex items-start justify-between gap-4" wire:key="cs-count">
+                    <div class="flex min-w-0 flex-col gap-1">
+                        <span id="cs-count-l" class="text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong">{{ __('catalog.stock_count_label') }}</span>
+                        <span id="cs-count-h" class="text-caption text-text-muted">{{ __('catalog.stock_count_help') }}</span>
+                    </div>
+                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $stockCount ? 'true' : 'false' }}" aria-labelledby="cs-count-l" aria-describedby="cs-count-h"
+                            wire:click="$toggle('stockCount')"></button>
+                </div>
+                @error('stockCount')
+                    <x-bs-admin::field-error>{{ $message }}</x-bs-admin::field-error>
+                @enderror
+                <div class="flex flex-col gap-1.5" wire:key="cs-out">
+                    <label for="cs-out" class="text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong">{{ __('catalog.out_of_stock_label') }}</label>
+                    <select id="cs-out" wire:model.live="outOfStock" @error('outOfStock') aria-invalid="true" aria-describedby="cs-out-err" @enderror
+                            class="field w-full rounded-md border bg-surface px-3 {{ $errors->has('outOfStock') ? 'border-danger-text' : 'border-border-input' }}">
+                        <option value="show">{{ __('catalog.out_of_stock_show') }}</option>
+                        <option value="hide">{{ __('catalog.out_of_stock_hide') }}</option>
+                    </select>
+                    @error('outOfStock')
+                        <x-bs-admin::field-error id="cs-out-err">{{ $message }}</x-bs-admin::field-error>
+                    @enderror
+                </div>
+            @endif
+            <div class="flex flex-col gap-1.5" wire:key="cs-contact-{{ $lang }}">
+                <label for="cs-contact" class="text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong">{{ __('catalog.contact_label_label') }}{{ $labelRequired ? ' *' : '' }}</label>
+                <input id="cs-contact" type="text" wire:model.live.blur="{{ $labelBag }}" lang="{{ $lang }}" placeholder="{{ $labelStandard }}"
+                       maxlength="{{ \App\Modules\Catalog\Support\CatalogMode::LABEL_MAX }}" @if ($labelRequired) aria-required="true" @endif
+                       aria-invalid="{{ $labelBad ? 'true' : 'false' }}" aria-describedby="{{ $labelBad ? 'cs-contact-err ' : '' }}cs-contact-h"
+                       class="field w-full min-w-0 rounded-md border bg-surface px-2.5 text-text placeholder:text-placeholder {{ $labelBad ? 'border-danger-text' : 'border-border-input' }}">
+                @error($labelBag)
+                    <x-bs-admin::field-error id="cs-contact-err">{{ $message }}</x-bs-admin::field-error>
+                @enderror
+                <span id="cs-contact-h" class="text-caption text-text-muted">{{ __('catalog.contact_label_help') }}</span>
+            </div>
         </x-bs-admin::settings-group>
 
         @if ($productsTabAvailable)

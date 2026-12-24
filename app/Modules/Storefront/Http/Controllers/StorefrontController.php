@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Http\Controllers;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
@@ -567,7 +568,7 @@ final readonly class StorefrontController
         $position = $this->lists->position(request());
         $cards = $this->templates->listShape($listTemplate) === 'cards';
 
-        $query = Product::query()
+        $query = app(CatalogMode::class)->listed(Product::query())
             ->where('status', 'published')
             ->with($cards ? ['translations', 'taxonomies.translations', 'images.media'] : ['translations', 'taxonomies']);
         if ($filtered) {

@@ -465,6 +465,31 @@
     transition: color 0.3s;
 }
 
+/* A product's price and stock, on every product card (partials/sf-offer). */
+.entry-grid__price,
+.entry-grid__stock {
+    padding: 0 1rem 0.25rem;
+}
+
+.sf-card__price,
+.entry-grid__price {
+    color: var(--color-primary-text);
+    font-weight: 700;
+}
+
+.sf-card__was,
+.sf-card__stock,
+.entry-grid__was,
+.entry-grid__stock {
+    color: var(--color-text);
+    font-size: 0.875rem;
+    font-weight: 400;
+}
+
+.sf-card--product-overlay :is(.sf-card__price, .sf-card__was, .sf-card__stock) {
+    color: #fff;
+}
+
 /* Project card. */
 .sf-card--project .sf-card__title {
     margin-bottom: 0.5rem;
