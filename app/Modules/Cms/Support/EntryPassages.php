@@ -265,9 +265,9 @@ final readonly class EntryPassages
     private function replacement(string $html, HtmlPart $part, PassageChange $change): string|PassageRefusal
     {
         $inside = $change->isMarkup ? self::unwrapped($change->text, $part->tag) : self::inside($part, $change->text);
-        $isList = in_array($part->tag, ['ul', 'ol'], true);
-        // two lists sent for one would stand inside its first entry
-        if ($inside === null || ($isList && $change->isMarkup && array_any(HtmlParts::of($inside), static fn (HtmlPart $one): bool => in_array($one->tag, ['ul', 'ol'], true)))) {
+        // two lists or quotes sent for one would stand inside its first entry
+        $sent = $change->isMarkup && in_array($part->tag, ['ul', 'ol', 'blockquote'], true) && strlen($change->text) <= ValidPageJson::MAX_BYTES ? HtmlParts::of(trim($change->text)) : [];
+        if ($inside === null || (count($sent) > 1 && ($sent[0]->tag === $part->tag || ($part->tag !== 'blockquote' && in_array($sent[0]->tag, ['ul', 'ol'], true))))) {
             return PassageRefusal::NotText;
         }
         $new = $this->fragment("<{$part->tag}>{$inside}</{$part->tag}>", substr($html, $part->start, $part->end - $part->start));

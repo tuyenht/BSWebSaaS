@@ -345,4 +345,4 @@ it('stays quick on many short passages with a material to hold them against', fu
 
     // looking for every kind of figure in each, or putting the units together anew each time, takes three times as long
     expect((hrtime(true) - $start) / 1e9)->toBeLessThan(6.0);
-})->with(['no figure in any' => ['a', 32_768], 'a figure in each' => ['1', 16_384], 'a number word in each' => ['Một xưởng nhỏ', 8_192]]);
+})->with(['no figure in any' => ['a', 32_768], 'a figure in each' => ['1', 16_384], 'a number word in each' => ['Một xưởng nhỏ', 16_384]]);

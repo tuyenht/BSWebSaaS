@@ -180,6 +180,18 @@ it('cleans what goes in', function (string $markup, string $stored): void {
     'control characters' => ["b\x07c", 'bc'],
 ]);
 
+it('takes one element for one: a second list or quote beside it is refused, one inside an entry is kept', function (string $html, string $sent, ?string $stored): void {
+    $result = entryPassages()->changeWritten($html, [PassageChange::replace('0', writtenMark($html, 0), $sent, true)]);
+
+    expect($result->content)->toBe($stored ?? $html)
+        ->and(array_column($result->refused, 'why'))->toBe($stored === null ? [PassageRefusal::NotText] : []);
+})->with([
+    'two quotes' => ['<blockquote><p>a</p></blockquote>', '<blockquote><p>y</p></blockquote><blockquote><p>z</p></blockquote>', null],
+    'one quote' => ['<blockquote><p>a</p></blockquote>', '<blockquote><p>y</p></blockquote>', '<blockquote><p>y</p></blockquote>'],
+    'a list and one of the other kind' => ['<ol><li>a</li></ol>', '<ol><li>y</li></ol><ul><li>z</li></ul>', null],
+    'a list inside an entry' => ['<ul><li>a</li></ul>', '<li>y<ul><li>z</li></ul></li>', '<ul><li>y<ul><li>z</li></ul></li></ul>'],
+]);
+
 it('names every refused change and makes the others', function (): void {
     $html = '<p>a</p><p>b</p><p>c</p>';
     $result = entryPassages()->changeWritten($html, [
