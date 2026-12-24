@@ -215,6 +215,8 @@ it('sends one new link to the link\'s own address, then shows the wait', functio
         ->assertDontSee('Gửi liên kết mới')
         ->assertDispatched('auth-focus', field: 'rp-h');
     Notification::assertSentToTimes($member, ResetPasswordLinkNotification::class, 1);
+    // never sent once the link is past its hour
+    Notification::assertSentTo($member, ResetPasswordLinkNotification::class, fn (ResetPasswordLinkNotification $mail): bool => abs((int) $mail->validUntil - now()->addMinutes(60)->getTimestamp()) < 30);
     // the open and the send, each after the floor, then the queue push after the commit
     expect($box->floors)->toBe([ForgotPassword::REPLY_FLOOR_US, ForgotPassword::REPLY_FLOOR_US, ForgotPassword::QUEUE_FLOOR_US]);
 
