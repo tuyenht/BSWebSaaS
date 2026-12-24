@@ -3079,7 +3079,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         return (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$entry->ulid.'/edit'.$query)->assertOk()->getContent();
     };
     $html = $documentPage($document);
-    expect($html)->toContain('data-legal-facts', '08/2026/QĐ-CT', 'phu-luc-2-ban-do-diem-tap-ket', e(__('legal_documents.ed.add_annex')))->not->toContain('id="entry-cover-h"');
+    expect($html)->toContain('data-legal-facts', trim((string) json_encode('08/2026/QĐ-CT'), '"'), 'phu-luc-2-ban-do-diem-tap-ket', e(__('legal_documents.ed.add_annex')))->not->toContain('id="entry-cover-h"');
     file_put_contents($dir.'/legal-document-editor.html', $html);
     $readOnly = $documentPage($document, '?locale=en');
     expect($readOnly)->toContain('data-legal-facts', 'id="entry-legal-ro"')->not->toContain('id="entry-legal-add"');
