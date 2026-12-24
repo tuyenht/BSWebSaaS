@@ -25,7 +25,7 @@ final readonly class ViewsChart
 
     /**
      * @param  CarbonImmutable  $today  the website's own, in its timezone
-     * @return array{oldest: string|null, since: string|null, new: bool, pruned: bool, views: array<string, int>} oldest the first day with a view among those kept; since the first counted day; new the website was created on the day counting began or later; pruned days counted since then are already removed; views by day (2026-12-24), or by month (2026-12) for a year
+     * @return array{oldest: string|null, since: string|null, new: bool, pruned: bool, views: array<string, int>} oldest the first day with a view among those kept; since the first counted day; new the first counted day is the website's creation, on the day counting began or later; pruned days counted since then are already removed; views by day (2026-12-24), or by month (2026-12) for a year
      */
     public function read(ViewsRange $range, CarbonImmutable $today): array
     {
@@ -56,18 +56,18 @@ final readonly class ViewsChart
         return [
             'oldest' => $first,
             'since' => $since,
-            'new' => self::bornCounted($started, $made, $today),
+            'new' => self::bornCounted($started, $made, $since, $today),
             'pruned' => $since !== null && $since < $today->subDays(PageViewDaily::KEEP_DAYS - 1)->toDateString(),
             'views' => $views,
         ];
     }
 
-    /** Whether the website was created on the day counting began or later, both on its own calendar. */
-    public static function bornCounted(?CarbonImmutable $started, ?CarbonImmutable $created, CarbonImmutable $today): bool
+    /** Whether the first counted day is the day the website was created, on the day counting began or later, all on its own calendar. A view older than that day (the website changed its timezone) makes it no. */
+    public static function bornCounted(?CarbonImmutable $started, ?CarbonImmutable $created, ?string $since, CarbonImmutable $today): bool
     {
         $day = fn (CarbonImmutable $at): string => $at->setTimezone($today->getTimezone())->toDateString();
 
-        return $started !== null && $created !== null && $day($created) >= $day($started);
+        return $started !== null && $created !== null && $day($created) >= $day($started) && $since === $day($created);
     }
 
     /**
