@@ -509,10 +509,13 @@ it('keeps the form as it was when the plan stops taking products in the middle o
         expect(trim($mine->get('name')))->toBe('Tên đang gõ')
             ->and($product->fresh()->status)->toBe('draft')
             ->and($product->fresh()->price)->toBe(1000000);
+        // a draft saving itself does not say it again
+        $mine->call('autosave')->assertNotDispatched('bs-toast')->assertSet('saveFailed', true);
 
         // a product not made yet stays one: the next plain save does not create it on the website
         Event::listen('eloquent.creating: '.Product::class, $stops);
         Livewire::actingAs($b)->test(Editor::class)->set('name', 'Sản phẩm mới')->call('publish')
+            ->assertHasNoErrors()->assertDispatched('bs-toast', text: 'Gói không có sản phẩm')
             ->assertSet('ulid', null)->assertSet('status', 'draft')->assertSet('saveFailed', true);
         expect(Product::query()->count())->toBe(1);
     });
