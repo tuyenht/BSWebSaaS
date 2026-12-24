@@ -143,7 +143,7 @@ trait SuggestsSeoPair
 
     private function seoSay(string $text, bool $error = false): void
     {
-        $error ? $this->dispatch('bs-toast', text: $text, icon: 'error', stay: true, close: Cast::string(__('admin.close'))) : $this->dispatch('bs-toast', text: $text);
+        $error ? $this->dispatch('bs-toast', text: $text, icon: 'error', stay: true, close: __('admin.close')) : $this->dispatch('bs-toast', text: $text);
     }
 
     /**

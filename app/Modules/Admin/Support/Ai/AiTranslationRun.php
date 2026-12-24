@@ -348,6 +348,9 @@ final readonly class AiTranslationRun
         if ($paid['refused'] !== null) {
             return $paid['refused'];
         }
+        // what the AI left out counts toward the pause, not a box somebody filled while it worked
+        $back = AiWordQuota::words(array_values(array_unique(array_intersect_key($open, $values))));
+        $partial = $back * 100 < $words * self::PARTIAL_MIN_PERCENT;
         $kept = $still;
 
         $lines = [];
