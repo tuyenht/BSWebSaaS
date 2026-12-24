@@ -1055,9 +1055,10 @@ final class Index extends Component
     private function applyRoles(User $target, Collection $roles): bool
     {
         $actor = $this->actor();
+        $ceiling = app(RoleHierarchyGuard::class)->levelCeiling($actor);
         try {
-            DB::transaction(function () use ($actor, $target, $roles): void {
-                $this->giveRoles($target, $roles);
+            DB::transaction(function () use ($actor, $target, $roles, $ceiling): void {
+                $this->giveRoles($target, $roles, $ceiling);
                 app(SetMemberCategoryScopes::class)->assertNoneLeftOpen($actor, $target, array_values($roles->all()));
             });
         } catch (AuthorizationException) {
