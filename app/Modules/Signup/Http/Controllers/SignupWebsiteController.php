@@ -7,6 +7,7 @@ namespace App\Modules\Signup\Http\Controllers;
 use App\Modules\Admin\Support\Sites\SiteWizard;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Signup\Actions\CompleteSignup;
 use App\Modules\Signup\Actions\ReopenSignup;
@@ -302,7 +303,7 @@ final readonly class SignupWebsiteController
     {
         $page = response()->view('signup::'.$view, $values + [
             'base' => SiteWizard::base(),
-            'brand' => Cast::string(config('admin.brand.name')),
+            'brand' => app(PlatformBrand::class)->name(),
             'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
             // the header of step 4 has no «Đã có tài khoản? Đăng nhập»
             'signInUrl' => null,

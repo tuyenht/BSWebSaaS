@@ -1218,6 +1218,7 @@ it('starts nothing over without the session\'s CSRF token, nor by an address', f
 });
 
 it('reads no table on the pages and keeps each form post within its query budget', function (): void {
+    warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
     // whether Google may be offered is asked once a minute, for every visitor
     expect(countQueries(fn () => suPage()))->toBeLessThanOrEqual(1)
         ->and(countQueries(fn () => suPage()))->toBe(0);
