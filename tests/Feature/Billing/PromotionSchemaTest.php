@@ -561,14 +561,22 @@ it('is taken back and built again without touching any other table', function ()
         where c.relnamespace = 'public'::regnamespace and c.relname like 'billing\_%' and c.relname not like 'billing\_promotion%' order by 1
         SQL), 'c');
     $before = $others();
+    $order = prsCheckout(); // an order written before the files run: its lines are the older ones they meet
+    $lines = fn (): int => DB::table('billing_checkout_lines')->where('checkout_id', $order)->count();
+    $written = $lines();
     try {
         billingPromotionsDown();
         $down = [$count(), $others()];
     } finally {
         billingPromotionsUp();
     }
-    expect($down)->toBe([[0, 0], $before])->and($count())->toBe([6, 6]);
+    expect($written)->toBeGreaterThan(0)
+        ->and($down)->toBe([[0, 0], $before])->and($count())->toBe([6, 6])->and($lines())->toBe($written)
+        ->and(DB::table('billing_checkout_lines')->where('checkout_id', $order)->sum('promotion_discount_vnd'))->toEqual(0)
+        // checked against the older lines too, by the file of its own
+        ->and($admin->table('pg_constraint')->where('conname', 'billing_checkout_lines_promotion_discount_check')->value('convalidated'))->toBeTrue();
 
+    prsReset();
     // the rollback of the earlier billing files, which these tables hold on to, takes them back first
     try {
         customPlanSetsDown();

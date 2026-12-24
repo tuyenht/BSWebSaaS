@@ -75,8 +75,8 @@ return [
     | - code_attempts, code_window_seconds: how many codes that do not work may be typed within how long.
     |
     | A number missing here reads as 0, the strict side: every promotion then waits, and a discount held to
-    | the number gives nothing. Fixed here, changed by a
-    | reviewed change only: these are rules of the platform, not settings.
+    | the number gives nothing. Fixed here, changed by a reviewed change only: these are rules of the platform,
+    | not settings.
     |
     */
 

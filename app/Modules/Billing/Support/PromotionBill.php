@@ -14,8 +14,8 @@ use stdClass;
 
 /**
  * The bill of a first plan or an order of services with a promotion taken off, for opening the checkout and
- * for showing its price alike: which plan it is, what the AI in it costs, today's numbers of the config that hold a discount,
- * then PromotionPricing. Reads at most one row; writes nothing.
+ * for showing its price alike: which plan it is, what the AI in it costs, today's numbers of the config that
+ * hold a discount, then PromotionPricing. Reads at most one row; writes nothing.
  */
 final class PromotionBill
 {
