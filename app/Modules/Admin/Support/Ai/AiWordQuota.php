@@ -81,6 +81,16 @@ final readonly class AiWordQuota
     }
 
     /**
+     * The plan gives no AI words and no paid lot stands in for it: what AI does is out of the plan.
+     *
+     * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
+     */
+    public static function none(array $state): bool
+    {
+        return $state['limit'] <= 0 && $state['left'] <= 0;
+    }
+
+    /**
      * $state once the ledger answered that the month's use is now $used: the allowance pays first, then
      * the lots, as the ledger does. Computed, never read again: a paid call's answer must not depend on
      * one more query. For display only: a lot or an allowance changed during the call shows at the next

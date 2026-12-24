@@ -1,11 +1,10 @@
 {{--
-    "Thông báo" — design c-thong-bao, ported onto the admin tokens (Notifications.php; the platform
-    console's empty copy: Platform/Notifications.php). The header with "Tùy chọn thông báo" (the
-    member's own notification choices on «Tài khoản của tôi» › «Tùy chọn»; the console has no account
-    page, so its copy leaves it out) and "Đánh dấu đã đọc tất cả" (their own row under the title, at the
+    "Thông báo" — design c-thong-bao, ported onto the admin tokens (a website's: Notifications.php; the platform
+    console's: Platform/Notifications.php). The header with "Tùy chọn thông báo" (the
+    member's own notification choices on «Tài khoản của tôi» › «Tùy chọn») and "Đánh dấu đã đọc tất cả" (their own row under the title, at the
     right; stacked full width, this one first, on a narrow card), a
-    card with the tabs (one per group, each with its count), the search box (the site's page only:
-    the platform console has no notices to search; Escape or "Bỏ tìm" empties it), the 90-day line, and the tab's list
+    card with the tabs (one per group, each with its count), the search box
+    (Escape or "Bỏ tìm" empties it), the 90-day line, and the tab's list
     grouped by the site's day, eight more on "Tải thêm". A row opens where it leads (marked read);
     "Đã đọc" marks it read; the shared toast offers "Hoàn tác". The tabs are the shared count-tabs (the
     arrow keys move between them). The Alpine part bsNotifications (resources/js/admin-notifications.js,
@@ -21,19 +20,18 @@
         'brand' => 'bg-primary-soft text-primary-text',
     ];
     $allOff = $supporting || $unread === 0;
-    $q ??= '';
     $totalLabel = $total >= $cap ? ($cap - 1).'+' : (string) $total;
 @endphp
 <div class="@container/tb flex flex-col gap-4">
     <header class="min-w-0">
         <h1 class="text-title font-semibold leading-[1.4] text-text-strong">{{ __('admin.notifications') }}</h1>
-        <p class="mt-1 text-body text-text-muted [text-wrap:pretty]">{{ __('admin.ntf.desc') }}</p>
+        <p class="mt-1 text-body text-text-muted [text-wrap:pretty]">{{ $desc }}</p>
     </header>
     <div class="flex max-w-full flex-wrap justify-end gap-2">
         <x-bs-admin::button variant="outline" color="neutral" :href="\App\Modules\Admin\Support\AdminPlane::route('account', ['tab' => 'prefs']).'#ac-h-ntf'" class="max-w-full @max-[32.4375rem]/tb:w-full">
             <x-bs-admin::icon name="ri-settings-3" class="size-ic" /><span>{{ __('admin.ntf.prefs') }}</span>
         </x-bs-admin::button>
-        <x-bs-admin::button :wire:click="$platform ? null : 'readAll'" class="max-w-full @max-[32.4375rem]/tb:order-first @max-[32.4375rem]/tb:w-full"
+        <x-bs-admin::button wire:click="readAll" class="max-w-full @max-[32.4375rem]/tb:order-first @max-[32.4375rem]/tb:w-full"
                             :aria-disabled="$allOff ? 'true' : null" :aria-describedby="$allOff ? 'tb-allwhy' : null">
             <x-bs-admin::icon name="ri-check-double" class="size-ic" /><span>{{ __('admin.bell.read_all') }}</span>
         </x-bs-admin::button>
@@ -48,15 +46,13 @@
         <div class="flex flex-wrap items-end gap-x-4 gap-y-2 border-b border-border px-4 pt-2">
             <x-bs-admin::count-tabs :tabs="array_map(fn (array $t): array => ['key' => $t['key'], 'label' => $t['label'], 'count' => $t['n']], $tabs)"
                                     :active="$tab" action="show" panel="tb-panel" ids="tb-tab" :label="__('admin.ntf.tabs')" class="-mb-px flex-[1_1_100%]" />
-            @unless ($platform)
-                <div class="mb-2 min-w-0 flex-[1_1_100%]">
-                    <x-bs-admin::search :label="__('admin.ntf.search_label')" :placeholder="__('admin.ntf.search_ph')"
-                                        :clear-label="__('admin.ntf.search_clear')" clear-action="clearSearch" :clear-on="$q !== ''"
-                                        maxlength="{{ \App\Modules\Notifications\Support\NotificationSearchText::QUERY_MAX }}"
-                                        wire:model.live.debounce.300ms="q"
-                                        x-on:keydown.escape="if ($el.value !== '') { $event.stopPropagation(); $wire.clearSearch() }" />
-                </div>
-            @endunless
+            <div class="mb-2 min-w-0 flex-[1_1_100%]">
+                <x-bs-admin::search :label="__('admin.ntf.search_label')" :placeholder="__('admin.ntf.search_ph')"
+                                    :clear-label="__('admin.ntf.search_clear')" clear-action="clearSearch" :clear-on="$q !== ''"
+                                    maxlength="{{ \App\Modules\Notifications\Support\NotificationSearchText::QUERY_MAX }}"
+                                    wire:model.live.debounce.300ms="q"
+                                    x-on:keydown.escape="if ($el.value !== '') { $event.stopPropagation(); $wire.clearSearch() }" />
+            </div>
         </div>
         <p class="flex items-center gap-1.5 px-4 py-2 text-small text-text-muted">
             <x-bs-admin::icon name="ri-time" class="size-ic shrink-0" /><span>{{ __('admin.ntf.keep') }}</span>
@@ -168,7 +164,5 @@
 
     <span id="tb-allwhy" class="sr-only">{{ $supporting ? __('admin.bell.read_all_support') : ($unread === 0 ? __('admin.ntf.none_unread') : '') }}</span>
 
-    @unless ($platform)
-        <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :undo="$toastUndo ? 'undo' : null" :seq="$toastSeq" />
-    @endunless
+    <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :undo="$toastUndo ? 'undo' : null" :seq="$toastSeq" />
 </div>
