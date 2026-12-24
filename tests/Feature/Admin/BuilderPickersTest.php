@@ -293,6 +293,15 @@ it('names the icon the website draws for a missing or unknown value, and keeps t
     });
 });
 
+it('carries the icon dialog only while the builder is open', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = pickerBuilder()->assertSeeHtml('data-icon-picker');
+
+        $c->call('closeBuilder')->assertDontSeeHtml('data-icon-picker')
+            ->call('openBuilder')->assertSeeHtml('data-icon-picker');
+    });
+});
+
 it('writes an icon only from the list\'s own set and never prints an unknown one', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $c = pickerBuilder()->set('blocks', [

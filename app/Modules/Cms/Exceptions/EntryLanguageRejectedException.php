@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Exceptions;
 
+use App\Modules\Cms\Support\ScheduledSubPages;
 use DomainException;
 
 /**
@@ -17,12 +18,14 @@ use DomainException;
  *  - has_address: a draft with a publish date or an address already (it was on the website, or was made ready for it).
  *  - not_draft: waiting for review, scheduled or taken off the website.
  *  - language_exists: the entry already has a text in this language; it is never written over.
+ *  - subpage_scheduled: the page's first link in this language would give a scheduled page under it, which
+ *    the person may not publish, another address ($sentence: ScheduledSubPages::heldBy()).
  */
 final class EntryLanguageRejectedException extends DomainException
 {
-    public const array REASONS = ['gone', 'trashed', 'live', 'has_address', 'not_draft', 'language_exists'];
+    public const array REASONS = ['gone', 'trashed', 'live', 'has_address', 'not_draft', 'language_exists', 'subpage_scheduled'];
 
-    public function __construct(public readonly string $reason)
+    public function __construct(public readonly string $reason, public readonly string $sentence = '')
     {
         parent::__construct($reason);
     }
@@ -30,6 +33,10 @@ final class EntryLanguageRejectedException extends DomainException
     /** The sentence to show, in the current locale. */
     public function userMessage(): string
     {
-        return __('entries.lang_err_'.$this->reason);
+        return match (true) {
+            $this->sentence !== '' => $this->sentence,
+            $this->reason === 'subpage_scheduled' => ScheduledSubPages::sentence(''),
+            default => __('entries.lang_err_'.$this->reason),
+        };
     }
 }

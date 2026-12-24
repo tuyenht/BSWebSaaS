@@ -89,7 +89,7 @@ final readonly class ApplyEntryDraft
                 foreach ($change->content['locales'] as $locale => $text) {
                     $below = $this->scheduledSubPages->heldBy($entry, $actor, [$locale => Cast::string($text['slug'] ?? null)]);
                     if ($below !== null) {
-                        throw new EntryDraftRejectedException('subpage_scheduled', locale: (string) $locale, title: $below);
+                        throw new EntryDraftRejectedException('subpage_scheduled', locale: (string) $locale, sentence: $below);
                     }
                 }
                 // what the change would put live: its bodies in place of the website's

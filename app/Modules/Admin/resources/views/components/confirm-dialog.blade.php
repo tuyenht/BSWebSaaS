@@ -59,10 +59,12 @@
     // resets is drawn outside the dialog). The next time the server opens it, `shut` is dropped; a cancel
     // that fails (lost connection, a refused guard) shows the dialog again, as the server still has it open.
     $cancelCall = $alpine ? $cancel : 'dismiss()';
+    // taken out of the page while it is open: the page behind scrolls again
+    $leave = 'destroy() { if (this.up) { document.body.style.overflow = ``; } }';
     $data = $alpine
-        ? '{ get open() { return !!('.$state.'); }, get up() { return this.open; } }'
+        ? '{ get open() { return !!('.$state.'); }, get up() { return this.open; }, '.$leave.' }'
         : "{ open: \$wire.entangle('".$model."').live, shut: false, get up() { return !! this.open && ! this.shut; },"
-            ." init() { this.\$watch('open', (v) => { if (v) { this.shut = false; } }); }, dismiss() { this.shut = true; this.\$wire.".$cancel.'().catch(() => { this.shut = false; }); } }';
+            ." init() { this.\$watch('open', (v) => { if (v) { this.shut = false; } }); }, dismiss() { this.shut = true; this.\$wire.".$cancel.'().catch(() => { this.shut = false; }); }, '.$leave.' }';
 @endphp
 <div x-data="{{ $data }}"
      x-effect="document.body.style.overflow = up ? 'hidden' : ''"
