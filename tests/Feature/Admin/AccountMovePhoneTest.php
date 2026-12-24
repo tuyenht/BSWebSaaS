@@ -152,6 +152,7 @@ it('moves the app to a new phone with a code of the old one, keeping two-step si
         $row = $notice->toSiteDatabase($user);
 
         return $row['kind'] === 'security.two_factor_disabled' && ($row['data']['sentence'] ?? null) === 'moved'
+            && $notice->locale === app()->getLocale()
             && $notice->toMail($user)->subject === 'Xác thực 2 lớp đã chuyển sang điện thoại mới';
     });
 });
