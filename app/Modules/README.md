@@ -43,8 +43,10 @@ Shared            (interface + tiện ích thuần — không phụ thuộc modu
        ├─ Identity    (user + hashing)
        │    ├─ Audit
        │    ├─ Rbac   (role/permission trên nền user; dùng Audit)
-       │    ├─ Notifications (thông báo trong ứng dụng: site_notifications + kênh + tuỳ chọn
-       │    │                theo người; Cms/Forms/Admin gửi QUA nó, không chiều ngược lại)
+       │    ├─ Notifications (thông báo trong ứng dụng: site_notifications của website và
+       │    │                platform_notifications của khung nền tảng + kênh + tuỳ chọn theo người;
+       │    │                dùng Rbac để biết ai giữ quyền nền tảng; Cms/Forms/Admin gửi QUA nó,
+       │    │                không chiều ngược lại)
        │    ├─ Workflow  (máy trạng thái duyệt, subject-agnostic ở code)
        │    └─ Media     (thư viện ảnh & tệp)
        ├─ Theme       (trình bày; KHÔNG biết content; dùng Media)
