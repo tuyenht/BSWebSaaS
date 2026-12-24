@@ -243,10 +243,9 @@ it('refuses a consent that comes while the person is being taken off the staff',
     $rival = mcpRival('removal', ['user' => $user->id, 'actor' => mcpStaff()->id]);
     $ours = mcpDecide($key);
 
-    expect(mcpRivalSaid($rival))->toBe('removed')
-        ->and($ours->getStatusCode())->toBe(403)
-        ->and($ours->getContent())->toContain(__('mcp.stop.not_member.title'))
-        ->and(mcpGrant($client))->toBeNull()
+    expect(mcpRivalSaid($rival))->toBe('removed');
+    mcpStopped($ours, 'no_right', 403);
+    expect(mcpGrant($client))->toBeNull()
         ->and(DB::table('oauth_auth_codes')->count())->toBe(0);
 });
 
