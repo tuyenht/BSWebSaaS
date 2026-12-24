@@ -15,7 +15,7 @@
     $ppSearch = $ppMay && isset($this) && ($this->productOpen ?? null) === $i;
     $ppResults = $ppSearch ? $ppPicker->results($ppQuery, $ppUpper, $ppLocale) : [];
     $ppId = ($idp ?? '').'pp-'.$i;
-    $ppBtn = 'inline-flex size-control shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-muted disabled:opacity-40 any-pointer-coarse:size-hit';
+    $ppBtn = 'inline-flex h-control w-8.5 shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-muted disabled:opacity-40 any-pointer-coarse:h-hit';
 @endphp
 <fieldset class="product-pick m-0 flex min-w-0 flex-col gap-2 border-0 p-0" wire:key="pp-{{ $i }}">
     <legend class="mb-1 p-0 text-body font-semibold text-text-strong">{{ __('entries.pick_products_chosen') }}</legend>

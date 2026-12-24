@@ -59,6 +59,7 @@
     @endif
     @foreach ($fg['props'] as $prop)
         @php $spec = is_array($fgSchema[$prop] ?? null) ? $fgSchema[$prop] : []; @endphp
+        @continue(\App\Modules\Admin\Support\Builder\ProductPicker::idle($block['type'], $prop, is_array($block['props'] ?? null) ? $block['props'] : []))
         @if (\App\Modules\Admin\Support\Builder\ProductPicker::picks($block['type'], $prop))
             {{-- only a hand-picked grid shows its list (board 27); the saved keys stay under any other source --}}
             @if (\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES) === 'picked')

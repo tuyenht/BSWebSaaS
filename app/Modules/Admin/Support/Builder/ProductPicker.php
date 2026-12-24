@@ -52,6 +52,27 @@ final class ProductPicker
         return $type === 'product_grid' && $prop === 'product_keys';
     }
 
+    /**
+     * Whether a product grid's setting does nothing under its present source (board 27 leaves it out): the
+     * category unless the products come from one; the order and the count when they are picked by hand (the
+     * list is both). The saved value stays.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function idle(string $type, string $prop, array $props): bool
+    {
+        if ($type !== 'product_grid') {
+            return false;
+        }
+        $source = SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES);
+
+        return match ($prop) {
+            'taxonomy_key' => $source !== 'category',
+            'sort', 'limit' => $source === 'picked',
+            default => false,
+        };
+    }
+
     /** Whether the member may be shown products here. */
     public function allowed(): bool
     {

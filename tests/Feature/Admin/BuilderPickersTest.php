@@ -324,3 +324,25 @@ it('draws and names every icon it offers, in every admin language', function ():
     preg_match_all("/^    '([a-z]+)' => '</m", (string) file_get_contents(base_path('themes/default/partials/icon.blade.php')), $drawn);
     expect($drawn[1])->toEqualCanonicalizing(BlockIcons::glyphs(BlockIcons::FEATURES));
 });
+
+it('leaves out a product grid\'s settings that do nothing under its source', function (string $source, array $idle): void {
+    $props = ['source' => $source];
+    $left = array_values(array_filter(['source', 'taxonomy_key', 'sort', 'limit', 'heading'], fn (string $prop): bool => ProductPicker::idle('product_grid', $prop, $props)));
+
+    expect($left)->toBe($idle)
+        ->and(ProductPicker::idle('entry_grid', 'taxonomy_key', $props))->toBeFalse();
+
+    app(Tenancy::class)->enter(1, function () use ($source): void {
+        $category = 'wire:model.live="blocks.0.props.taxonomy_key"';
+        $limit = 'blocks.0.props.limit"';
+        $c = pickerBuilder()->set('blocks', [['type' => 'product_grid', 'props' => ['source' => $source, 'limit' => 4]]]);
+
+        $source === 'category' ? $c->assertSeeHtml($category) : $c->assertDontSeeHtml($category);
+        $source === 'picked' ? $c->assertDontSeeHtml($limit) : $c->assertSeeHtml($limit);
+        $c->assertSet('blocks.0.props.limit', 4); // kept as saved
+    });
+})->with([
+    'the newest' => ['latest', ['taxonomy_key']],
+    'a category' => ['category', []],
+    'picked by hand' => ['picked', ['taxonomy_key', 'sort', 'limit']],
+]);
