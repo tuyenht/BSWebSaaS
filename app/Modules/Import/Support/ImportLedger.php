@@ -1,0 +1,144 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Import\Support;
+
+use App\Modules\Import\Models\ImportItem;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
+use DateTimeImmutable;
+use DateTimeInterface;
+use DateTimeZone;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use RuntimeException;
+
+/**
+ * The import_items rows of the current website: one per old page, post or address and language, whatever
+ * the number of imports. claim() takes the row (made when it is the first time) and holds it to the end
+ * of the transaction, so two imports of the same item come one after the other and the second finds
+ * what the first did; settle() writes what came of it. Both work on many rows in the same number of
+ * statements. Holds no state.
+ */
+final readonly class ImportLedger
+{
+    public function __construct(private CurrentSite $site) {}
+
+    /**
+     * Take the row of each address: insert the ones that are new (status `failed` until settle(), which
+     * the same transaction always calls), then lock and read them all. Locked in one order, so two
+     * imports of the same addresses never wait for each other.
+     *
+     * @template TKey of array-key
+     *
+     * @param  array<TKey, array{locale: string, address: SourceAddress, publishedAt?: DateTimeInterface|null}>  $wanted  by any key
+     * @return array<TKey, ImportItem> by the same keys
+     */
+    public function claim(string $kind, ?int $runId, array $wanted): array
+    {
+        uasort($wanted, static fn (array $a, array $b): int => [$a['locale'], $a['address']->key] <=> [$b['locale'], $b['address']->key]);
+        $rows = [];
+        foreach ($wanted as $item) {
+            $rows[] = [
+                'ulid' => (string) Str::ulid(),
+                'site_id' => $this->site->id(),
+                'item_kind' => $kind,
+                'locale' => $item['locale'],
+                'source_key' => self::bytes($item['address']->key),
+                'source_url' => $item['address']->url,
+                'source_published_at' => self::moment($item['publishedAt'] ?? null),
+                'first_run_id' => $runId,
+                'last_run_id' => $runId,
+                'status' => 'failed',
+            ];
+        }
+        DB::table('import_items')->insertOrIgnore($rows);
+
+        $held = [];
+        $locales = array_values(array_unique(array_column($wanted, 'locale')));
+        $keys = array_map(static fn (array $item): string => self::bytes($item['address']->key), array_values($wanted));
+        $found = ImportItem::query()->where('item_kind', $kind)->whereIn('locale', $locales)->whereIn('source_key', $keys)
+            ->orderBy('locale')->orderBy('source_key')->lockForUpdate()
+            ->select(['id', 'ulid', 'locale', 'source_url', 'entry_id', 'last_run_id', 'status'])
+            ->selectRaw("encode(source_key, 'hex') as key_hex, encode(source_text_hash, 'hex') as text_hex")
+            ->get();
+        foreach ($found as $row) {
+            $held[$row->locale.' '.Cast::string($row->getAttribute('key_hex'))] = $row;
+        }
+
+        return array_map(static fn (array $item): ImportItem => $held[$item['locale'].' '.$item['address']->key]
+            ?? throw new RuntimeException('An imported item could not be claimed.'), $wanted);
+    }
+
+    /** The imported page at this address, in this language; null when none was brought in. */
+    public function importedPage(string $locale, SourceAddress $address): ?ImportItem
+    {
+        return ImportItem::query()->where('item_kind', 'page')->where('locale', $locale)->where('source_key', self::bytes($address->key))
+            ->where('status', 'created')->first(['id', 'entry_id']);
+    }
+
+    /** Whether the old text is still the one that was imported. */
+    public static function sameText(ImportItem $row, string $hash): bool
+    {
+        return hash_equals(Cast::string($row->getAttribute('text_hex')), $hash);
+    }
+
+    /**
+     * Write what came of claimed rows, in one statement. A row whose item was imported before stays
+     * `created`, with the reason this import left it alone. `entryId` and `hash` are given only for an
+     * item written now; what a row already holds is kept otherwise.
+     *
+     * @param  list<array{id: int, status: 'created'|'skipped'|'failed', problem: string|null, entryId?: int, hash?: string, address?: SourceAddress, publishedAt?: DateTimeInterface|null}>  $rows
+     */
+    public function settle(?int $runId, array $rows): void
+    {
+        if ($rows === []) {
+            return;
+        }
+        $json = json_encode(array_map(static fn (array $row): array => [
+            'id' => $row['id'],
+            'status' => $row['status'],
+            'problem' => $row['problem'],
+            'entry_id' => $row['entryId'] ?? null,
+            'hash' => $row['hash'] ?? null,
+            'url' => ($row['address'] ?? null)?->url,
+            'published_at' => self::moment($row['publishedAt'] ?? null),
+        ], $rows), JSON_THROW_ON_ERROR);
+        $site = $this->site->id();
+        $settled = DB::affectingStatement(<<<'SQL'
+            update import_items i set
+                status = n.status, problem = n.problem, last_run_id = ?, updated_at = now(),
+                entry_id = coalesce(n.entry_id, i.entry_id),
+                source_text_hash = coalesce(decode(n.hash, 'hex'), i.source_text_hash),
+                source_url = coalesce(n.url, i.source_url),
+                source_published_at = coalesce(n.published_at, i.source_published_at)
+            from json_to_recordset(?::json) as n(id bigint, status text, problem text, entry_id bigint, hash text, url text, published_at timestamptz)
+            where i.id = n.id and i.site_id = ?
+            SQL, [$runId, $json, $site]);
+        if ($settled !== count($rows)) {
+            throw new RuntimeException('What came of an imported item could not be written.');
+        }
+    }
+
+    /**
+     * The old website's date as the column takes it, in UTC. One outside the years 1 to 9999 (WordPress
+     * writes 0000-00-00 for a text never published) says nothing, so none is kept.
+     */
+    private static function moment(?DateTimeInterface $at): ?string
+    {
+        if ($at === null) {
+            return null;
+        }
+        $utc = DateTimeImmutable::createFromInterface($at)->setTimezone(new DateTimeZone('UTC'));
+        $year = (int) $utc->format('Y');
+
+        return $year >= 1 && $year <= 9999 ? $utc->format('Y-m-d H:i:sP') : null;
+    }
+
+    /** A key as PostgreSQL reads a bytea value: `\x` and the hex digits. */
+    private static function bytes(string $hex): string
+    {
+        return '\x'.$hex;
+    }
+}
