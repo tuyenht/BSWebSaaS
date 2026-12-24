@@ -28,6 +28,8 @@ use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\ResolveLivewireContext;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
+use App\Modules\Admin\Listeners\EndOlderSessionsOfNewStaff;
+use App\Modules\Admin\Listeners\EndRemovedStaffSessions;
 use App\Modules\Admin\Listeners\NoteAutomaticPrimaryDomain;
 use App\Modules\Admin\Listeners\RecordTenantMail;
 use App\Modules\Admin\Listeners\ReserveMailQuota;
@@ -62,12 +64,15 @@ use App\Modules\Admin\Livewire\NotificationBell;
 use App\Modules\Admin\Livewire\Placeholder;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog as PlatformAuditCleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as PlatformAuditIndex;
+use App\Modules\Admin\Livewire\Platform\NotificationBell as PlatformNotificationBell;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlatformPlansEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlatformPlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PlatformPricingIndex;
 use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as PlatformSitesDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as PlatformSitesIndex;
+use App\Modules\Admin\Livewire\Platform\Staff\Accept as PlatformStaffAccept;
+use App\Modules\Admin\Livewire\Platform\Staff\Index as PlatformStaffIndex;
 use App\Modules\Admin\Livewire\Platform\Support\Index as PlatformSupportIndex;
 use App\Modules\Admin\Livewire\Platform\Support\StartDialog as PlatformSupportStartDialog;
 use App\Modules\Admin\Livewire\Platform\Tenants\ChangePlanDialog as PlatformChangePlanDialog;
@@ -108,6 +113,8 @@ use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
 use App\Modules\Notifications\Contracts\NoticeWording;
+use App\Modules\Rbac\Events\PlatformStaffJoined;
+use App\Modules\Rbac\Events\PlatformStaffRemoved;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Contracts\AiUsageBook;
@@ -298,6 +305,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.component-gallery', ComponentGallery::class);
         Livewire::component('admin.placeholder', Placeholder::class);
         Livewire::component('admin.notification-bell', NotificationBell::class);
+        Livewire::component('admin.platform.notification-bell', PlatformNotificationBell::class);
         Livewire::component('admin.catalog.index', CatalogIndex::class);
         Livewire::component('admin.catalog.editor', CatalogEditor::class);
         Livewire::component('admin.catalog-settings', CatalogSettings::class);
@@ -325,6 +333,8 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.platform.sites.detail', PlatformSitesDetail::class);
         Livewire::component('admin.platform.audit.index', PlatformAuditIndex::class);
         Livewire::component('admin.platform.audit.cleanup-dialog', PlatformAuditCleanupDialog::class);
+        Livewire::component('admin.platform.staff.index', PlatformStaffIndex::class);
+        Livewire::component('admin.platform.staff.accept', PlatformStaffAccept::class);
         Livewire::component('admin.platform.support.index', PlatformSupportIndex::class);
         Livewire::component('admin.platform.support.start-dialog', PlatformSupportStartDialog::class);
         Livewire::component('admin.platform.plans.index', PlatformPlansIndex::class);
@@ -405,6 +415,8 @@ final class AdminServiceProvider extends ServiceProvider
         Event::listen(MessageSent::class, RecordTenantMail::class);
 
         // A website's own domain needs its managers (design.md §28): bell + mail.
+        Event::listen(PlatformStaffRemoved::class, EndRemovedStaffSessions::class);
+        Event::listen(PlatformStaffJoined::class, EndOlderSessionsOfNewStaff::class);
         Event::listen(DomainNeedsAttention::class, TellSiteAboutDomain::class);
         // A primary the platform chose on its own goes on the site's trail like one chosen by hand.
         Event::listen(DomainMadePrimary::class, NoteAutomaticPrimaryDomain::class);

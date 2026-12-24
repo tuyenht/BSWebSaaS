@@ -84,6 +84,10 @@ const ADMIN_HAND_BUILT_PARTS = [
     'platform/audit/index.blade.php' => [0, 2, 0],
     // the lists' error states
     'platform/plans/index.blade.php' => [0, 2, 0],
+    // the same sign-in surface: the closed link, a refusal, and «signed in with another address»
+    'platform/staff/accept.blade.php' => [0, 3, 0],
+    // the filter line, the list's loading line and its error state
+    'platform/staff/index.blade.php' => [0, 3, 0],
     // the list's loading line, read out while it loads, as board 20 draws it
     'platform/support/index.blade.php' => [0, 1, 0],
     // the list's loading line and its error state, as board 04 draws them
@@ -97,6 +101,9 @@ const ADMIN_HAND_BUILT_PARTS = [
     'roles/index.blade.php' => [0, 3, 0],
     // + the screen's error state
     'settings/domains-body.blade.php' => [0, 3, 0],
+    // the line saying which role the clean-up list is kept to, with «Xem tất cả» in it that wraps under the
+    // words on a phone (its board's .tv-clfl: plain text on a pale band, which the shared alert does not draw)
+    'users/clean-up.blade.php' => [0, 1, 0],
     // the list's error state (its error lines are the shared field-error)
     'users/index.blade.php' => [0, 1, 0],
     // the invitations list's error state (heading, words, "Thử lại", as its board draws it)

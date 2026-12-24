@@ -33,7 +33,7 @@ before the dump.
 | | permission | `rbac:sync` after the reload, then `octane:reload` once more (each worker keeps the permission list it first loads); once per release, and again after a rollback, which syncs the old list back |
 | | composer-lock, npm, data, content-pack, ops-script | listed for review; content packs are reported only, never loaded |
 | | worker (`deploy/media-worker/`) | listed for review only: the media Worker on Cloudflare is deployed apart (`docs/runbooks/media-worker-deploy.md`), never by this engine |
-| stop | migration-edit (edited or deleted migration; an edited one passes only when `MIG_EDIT_OK` pins its exact bytes, see below), server (docker, deploy/ other than deploy/media-worker/, compose, Dockerfile, octane, artisan, any `public/*.php`, `.phtml`, `.phar` or `.htaccess`), unknown (also a name with a tab or newline) | stop |
+| stop | migration-edit (edited or deleted migration; an edited one passes only when `MIG_EDIT_OK` pins its exact bytes, see below), server (docker, deploy/ other than deploy/media-worker/, compose, Dockerfile, `config/octane.php` unless `SERVER_OK` pins its exact bytes, see below, artisan, any `public/*.php`, `.phtml`, `.phar` or `.htaccess`), unknown (also a name with a tab or newline) | stop |
 
 Paths are read with `-z` and `core.quotePath=false`, so a Vietnamese file name keeps its class.
 
@@ -65,6 +65,11 @@ reason and its full `git diff OLD TARGET`. An accepted edit only lifts the stop:
 goes in `MIGRATIONS`, and is never staged or run again. **Prefer a new migration.** `MIG_EDIT_OK` is only for a
 file that already shipped whose edit does not change what `up()` does (`down()`, comments, message text); check
 that in the printed diff before signing the release.
+
+`config/octane.php` stops too, unless the release pins it the same way:
+`declare -gA SERVER_OK=([config/octane.php]="<sha256 at TARGET> · <reason>")`. No other server file can pass, whatever
+the key says. Pin it only when a reload is enough: the listener lists are read at the start of each worker, while the
+keys the server itself starts with (server, https, port and worker settings) need the container started again.
 
 `PGB_SKIP` may only narrow the restart, with a reason; step 4 snapshots the columns around every file run
 without a restart and stops (restarting PgBouncer) when a `col|` line changed. New `env('X')` names in config, and new keys in `.env.example`, are

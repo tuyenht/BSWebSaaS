@@ -28,9 +28,9 @@ use App\Modules\Tenancy\Context\SiteTime;
  *   with its own try limit), as turning the app off does. A member with no password sets one first.
  * - Right after sign-in: passing step two WITH A CODE (app, recovery or emailed code) leaves a
  *   one-time grant in the session (grantAfterSignIn(), FRESH_GRANT) for FRESH_SECONDS, bound to
- *   the member and the host; optionsAfterSignIn() spends it, so the offer to add a passkey needs
- *   no second password. A passkey sign-in leaves no grant. The add is on record with context
- *   `after_sign_in`.
+ *   the member, their password and address of that moment, and the host; optionsAfterSignIn()
+ *   spends it, so the offer to add a passkey needs no second password. A passkey sign-in leaves no
+ *   grant. The add is on record with context `after_sign_in`.
  *
  * Nothing here works in a support session (staff signed in as the member): sign-in ways are
  * never changed on someone's behalf.
@@ -55,6 +55,7 @@ final readonly class AccountPasskeys
     {
         session()->put(self::FRESH_GRANT, [
             'user' => $user->id,
+            'account' => $user->signInFingerprint(),
             'host' => request()->getHost(),
             'until' => now()->getTimestamp() + self::FRESH_SECONDS,
         ]);
@@ -76,7 +77,8 @@ final readonly class AccountPasskeys
 
     /**
      * The options for navigator.credentials.create() right after sign-in, without the password:
-     * only with this member's grant for this host, not run out, and never in a support session.
+     * only with this member's grant for this host, not run out, while the account signs in the way it
+     * did then (User::signInFingerprint()), and never in a support session.
      * The grant is taken first, whatever the outcome, so it is used once. Null when refused.
      */
     public function optionsAfterSignIn(User $user): ?string
@@ -85,6 +87,7 @@ final readonly class AccountPasskeys
         $host = request()->getHost();
         if (! is_array($grant)
             || ($grant['user'] ?? null) !== $user->id
+            || ! $user->signsInAs(Cast::string($grant['account'] ?? null))
             || ($grant['host'] ?? null) !== $host
             || Cast::int($grant['until'] ?? null) < now()->getTimestamp()
             || app(SupportSession::class)->active()) {

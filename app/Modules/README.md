@@ -43,8 +43,10 @@ Shared            (interface + tiện ích thuần — không phụ thuộc modu
        ├─ Identity    (user + hashing)
        │    ├─ Audit
        │    ├─ Rbac   (role/permission trên nền user; dùng Audit)
-       │    ├─ Notifications (thông báo trong ứng dụng: site_notifications + kênh + tuỳ chọn
-       │    │                theo người; Cms/Forms/Admin gửi QUA nó, không chiều ngược lại)
+       │    ├─ Notifications (thông báo trong ứng dụng: site_notifications của website và
+       │    │                platform_notifications của khung nền tảng + kênh + tuỳ chọn theo người;
+       │    │                dùng Rbac để biết ai giữ quyền nền tảng; Cms/Forms/Admin gửi QUA nó,
+       │    │                không chiều ngược lại)
        │    ├─ Workflow  (máy trạng thái duyệt, subject-agnostic ở code)
        │    └─ Media     (thư viện ảnh & tệp)
        ├─ Theme       (trình bày; KHÔNG biết content; dùng Media)
@@ -81,7 +83,7 @@ Cạnh được arch test ép (ngoài "Tenancy không dùng module tính năng n
   không mở) — và đường ghi `Tenancy\Actions`,
   vd `ConfigureSiteLocale` bật/tắt ngôn ngữ theo hạn mức gói, `RememberModuleState` giữ trạng thái riêng
   của một module). Việc chạy nền quét mọi website đi qua
-  `Tenancy::eachSite()` (vào ngữ cảnh từng site), `Tenancy::siteIds()` (chỉ lấy id theo keyset,
+  `Tenancy::eachSite()` (vào ngữ cảnh từng site; lỗi ở một site chỉ hoàn tác site đó, báo một lần rồi đi tiếp, cuối lượt ném `SitesFailed` để lệnh kết thúc với mã lỗi), `Tenancy::siteIds()` (chỉ lấy id theo keyset,
   không vào site), hoặc `DueSites` (lịch mỗi phút: chỉ id của website đang có việc tới hạn) — không module nào tự nạp bảng `sites`. Ngoại lệ: shell `Admin` + orchestrator
   `Provisioning` được đọc model registry của Tenancy (vd `ContentSection`). Luật được ép
   **từng module một** (`tests/Arch/ModuleBoundariesTest.php`), không còn ngoại lệ: 5 chỗ đọc thẳng
