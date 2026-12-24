@@ -52,8 +52,8 @@
 <div class="pb-itabs" role="tablist" aria-label="{{ __('entries.pb.panel') }}" x-on:keydown="inspKey($event)">
     @foreach (['content' => ['ri-edit-2', 'entries.pb.tab_content'], 'look' => ['ri-palette', 'entries.look_heading']] as $tabKey => [$tabIcon, $tabLabel])
         <button type="button" role="tab" class="pb-itab" id="pb-itab-{{ $tabKey }}-{{ $i }}" aria-controls="pb-ipane-{{ $tabKey }}-{{ $i }}" data-pb-itab="{{ $tabKey }}"
-                aria-selected="{{ $tabKey === 'content' ? 'true' : 'false' }}" x-bind:aria-selected="inspTab === '{{ $tabKey }}' ? 'true' : 'false'"
-                tabindex="{{ $tabKey === 'content' ? 0 : -1 }}" x-bind:tabindex="inspTab === '{{ $tabKey }}' ? 0 : -1" x-on:click="inspTab = '{{ $tabKey }}'">
+                aria-selected="{{ $tabKey === 'content' ? 'true' : 'false' }}" x-bind:aria-selected="inspTab === {{ \Illuminate\Support\Js::from($tabKey) }} ? 'true' : 'false'"
+                tabindex="{{ $tabKey === 'content' ? 0 : -1 }}" x-bind:tabindex="inspTab === {{ \Illuminate\Support\Js::from($tabKey) }} ? 0 : -1" x-on:click="inspTab = {{ \Illuminate\Support\Js::from($tabKey) }}">
             <x-bs-admin::icon :name="$tabIcon" class="size-[calc(1rem+var(--user-text-boost)*0.5)]" />{{ __($tabLabel) }}
         </button>
     @endforeach
@@ -93,8 +93,8 @@
             <fieldset class="prop-list m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0" wire:key="list-{{ $i }}-{{ $prop }}">
                 <legend class="mb-1 p-0 text-body font-semibold text-text-strong">{{ \App\Modules\Admin\Support\Builder\PropLabel::for($prop) }}</legend>
                 @if ($rows)
-                    <div x-show="itemAt({{ $i }}, '{{ $prop }}') >= 0" style="display: none">
-                        <button type="button" class="pb-ib" x-on:click="itemsAll({{ $i }}, '{{ $prop }}')">
+                    <div x-show="itemAt({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }}) >= 0" style="display: none">
+                        <button type="button" class="pb-ib" x-on:click="itemsAll({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }})">
                             <x-bs-admin::icon name="ri-arrow-left" class="size-[calc(0.875rem+var(--user-text-boost)*0.5)]" />{{ __('entries.pb.all_items') }}
                         </button>
                     </div>
@@ -111,35 +111,35 @@
                         $itemHead = $itemName !== '' ? $itemName : __('entries.item_n', ['n' => $j + 1]);
                         $stat = $isStat && is_array($item) ? \App\Modules\Admin\Support\Builder\StatItemForm::describe($item) : null;
                     @endphp
-                    <div class="prop-list__item flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-3" wire:key="item-{{ $i }}-{{ $prop }}-{{ $j }}" data-pb-item="{{ $i }}.{{ $prop }}.{{ $j }}"@if ($rows) x-show="[-1, {{ (int) $j }}].includes(itemAt({{ $i }}, '{{ $prop }}'))"@endif>
+                    <div class="prop-list__item flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-3" wire:key="item-{{ $i }}-{{ $prop }}-{{ $j }}" data-pb-item="{{ $i }}.{{ $prop }}.{{ $j }}"@if ($rows) x-show="[-1, {{ \Illuminate\Support\Js::from((int) $j) }}].includes(itemAt({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }}))"@endif>
                       @if ($rows)
                         @php
                             $rowId = "pb-it-$i-$prop-$j";
                             $rowUrl = $rowImage !== null && is_array($item) && is_int($item[$rowImage] ?? null) ? ($blockImageUrls[$item[$rowImage]] ?? null) : null;
                         @endphp
                         <div class="pb-it">
-                            <button type="button" class="pb-it__o" data-pb-itb="open" aria-expanded="false" aria-controls="{{ $rowId }}" x-bind:aria-expanded="itemAt({{ $i }}, '{{ $prop }}') === {{ (int) $j }} ? 'true' : 'false'" x-on:click="itemOpen({{ $i }}, '{{ $prop }}', {{ (int) $j }})">
+                            <button type="button" class="pb-it__o" data-pb-itb="open" aria-expanded="false" aria-controls="{{ $rowId }}" x-bind:aria-expanded="itemAt({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }}) === {{ \Illuminate\Support\Js::from((int) $j) }} ? 'true' : 'false'" x-on:click="itemOpen({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }}, {{ \Illuminate\Support\Js::from((int) $j) }})">
                                 <span class="pb-it__no" aria-hidden="true">{{ $j + 1 }}</span>
                                 @if ($rowUrl)
                                     <img src="{{ $rowUrl }}" alt="" class="pb-it__pic" loading="lazy">
                                 @elseif ($rowImage !== null)
-                                    <span class="pb-it__pic" aria-hidden="true"><x-bs-admin::icon name="ri-image" class="size-4" /></span>
+                                    <span class="pb-it__pic" aria-hidden="true"><x-bs-admin::icon name="ri-image" class="size-ic" /></span>
                                 @endif
                                 <span class="pb-it__n">{{ $itemHead }}</span>
                             </button>
                             <span class="pb-it__acts">
-                                <button type="button" class="pb-it__b" data-pb-itb="up" x-on:click="itemMove({{ $i }}, '{{ $prop }}', {{ (int) $j }}, -1)" aria-label="{{ __('entries.move_up') }}: {{ $itemHead }}" title="{{ __('entries.move_up') }}" @disabled($j === 0)>
-                                    <x-bs-admin::icon name="ri-arrow-up" class="size-4" />
+                                <button type="button" class="pb-it__b" data-pb-itb="up" x-on:click="itemMove({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }}, {{ \Illuminate\Support\Js::from((int) $j) }}, -1)" aria-label="{{ __('entries.move_up') }}: {{ $itemHead }}" title="{{ __('entries.move_up') }}" @disabled($j === 0)>
+                                    <x-bs-admin::icon name="ri-arrow-up" class="size-ic" />
                                 </button>
-                                <button type="button" class="pb-it__b" data-pb-itb="down" x-on:click="itemMove({{ $i }}, '{{ $prop }}', {{ (int) $j }}, 1)" aria-label="{{ __('entries.move_down') }}: {{ $itemHead }}" title="{{ __('entries.move_down') }}" @disabled($j === count($listItems) - 1)>
-                                    <x-bs-admin::icon name="ri-arrow-down" class="size-4" />
+                                <button type="button" class="pb-it__b" data-pb-itb="down" x-on:click="itemMove({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }}, {{ \Illuminate\Support\Js::from((int) $j) }}, 1)" aria-label="{{ __('entries.move_down') }}: {{ $itemHead }}" title="{{ __('entries.move_down') }}" @disabled($j === count($listItems) - 1)>
+                                    <x-bs-admin::icon name="ri-arrow-down" class="size-ic" />
                                 </button>
-                                <button type="button" class="pb-it__b pb-it__b--del" data-pb-itb="del" x-on:click="itemDrop({{ $i }}, '{{ $prop }}', {{ (int) $j }})" aria-label="{{ __('entries.remove_item') }}: {{ $itemHead }}" title="{{ __('entries.remove_item') }}">
-                                    <x-bs-admin::icon name="ri-close" class="size-4" />
+                                <button type="button" class="pb-it__b pb-it__b--del" data-pb-itb="del" x-on:click="itemDrop({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }}, {{ \Illuminate\Support\Js::from((int) $j) }})" aria-label="{{ __('entries.remove_item') }}: {{ $itemHead }}" title="{{ __('entries.remove_item') }}">
+                                    <x-bs-admin::icon name="ri-close" class="size-ic" />
                                 </button>
                             </span>
                         </div>
-                        <div class="flex min-w-0 flex-col gap-3" id="{{ $rowId }}" x-show="itemAt({{ $i }}, '{{ $prop }}') === {{ (int) $j }}" style="display: none">
+                        <div class="flex min-w-0 flex-col gap-3" id="{{ $rowId }}" x-show="itemAt({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }}) === {{ \Illuminate\Support\Js::from((int) $j) }}" style="display: none">
                       @else
                         <div class="flex min-w-0 items-center gap-1">
                             <span class="min-w-0 flex-1 truncate text-body font-semibold text-text-strong" title="{{ $itemHead }}">{{ $itemHead }}</span>
@@ -189,8 +189,8 @@
                 @if ($listFull)
                     <p class="m-0 text-caption text-text-muted">{{ __('entries.list_full', ['max' => $listMax]) }}</p>
                 @elseif ($rows)
-                    <div x-show="itemAt({{ $i }}, '{{ $prop }}') < 0">
-                        <x-bs-admin::button variant="outline" color="secondary" size="sm" x-on:click="itemAdd({{ $i }}, '{{ $prop }}')" data-pb-item-add="{{ $i }}.{{ $prop }}">
+                    <div x-show="itemAt({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }}) < 0">
+                        <x-bs-admin::button variant="outline" color="secondary" size="sm" x-on:click="itemAdd({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }})" data-pb-item-add="{{ $i }}.{{ $prop }}">
                             <x-bs-admin::icon name="ri-add" class="size-4" /> {{ __('entries.add_item') }}
                         </x-bs-admin::button>
                     </div>

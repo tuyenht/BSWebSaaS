@@ -11743,6 +11743,7 @@
     "entries.pb.pic_alt": "图片说明（alt）会按页面语言自动取自图片库。",
     "entries.pb.bad_phone": "这个电话号码似乎不对。请只输入数字，例如 0901 234 567。",
     "entries.pb.bad_email": "这个邮箱地址似乎不对。正确示例：name@company.com。",
+    "entries.pb.choice_unlisted": "已保存的选项不能再使用，因此页面无法保存。请在上方点选一项。",
     "entries.disp.layout": "列表排列方式",
     "entries.disp.columns": "电脑上的列数",
     "entries.disp.mobile": "在手机上",

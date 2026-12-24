@@ -6,13 +6,14 @@ namespace App\Modules\Admin\Support\Builder;
 
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ListDisplay;
-use App\Modules\Theme\Components\SectionProps;
 
 /**
  * The choices of a block's own schema that the page builder's panel draws on «Trình bày» (board 27),
  * beside the look every block shares (StyleProps): «Kiểu bố cục» as buttons at the top, the block's
  * presentation choices, and how a list is laid out (the schema's `display` group). A choice that has no
- * effect with the present ones is not offered; its saved value stays. FieldGroups leaves these props
+ * effect with the present ones (ListDisplay::settings) is not offered; its saved value stays. A saved value
+ * that is no longer listed is never shown as another one: none is chosen, and a note says so (a save
+ * refuses it, so its choice is offered even where it has no effect). FieldGroups leaves these props
  * out of the panel's «Nội dung». Presentation only, no query; Editor::setBlockChoice writes a choice.
  *
  * @phpstan-type Row array{prop: string, label: string, options: list<array{value: string, label: string}>, now: string|null, note: string}
@@ -31,14 +32,8 @@ final class LookRows
         'video' => ['player_width'],
     ];
 
-    /** The settings of a row that scrolls. */
-    private const array SCROLLING = ['autoplay', 'arrows', 'advance', 'loop'];
-
     /** The order the panel shows the `display` group in. */
     private const array DISPLAY = ['layout', 'columns', 'mobile', 'autoplay', 'arrows', 'advance', 'loop', 'view_all'];
-
-    /** The looks of an article list whose cards can scroll in a row. */
-    private const array ENTRY_RAILS = ['icon-cards', 'project-cards', 'news-cards'];
 
     /**
      * Whether this prop is chosen on «Trình bày» through Editor::setBlockChoice.
@@ -55,7 +50,33 @@ final class LookRows
     }
 
     /**
-     * «Kiểu bố cục» of the block, or null for a kind with one layout.
+     * The choice shown as chosen, or null: none is on a list saved before its settings existed, nor for
+     * a saved value that is not listed.
+     *
+     * @param  array<array-key, mixed>  $spec
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function now(string $prop, array $spec, array $props): ?string
+    {
+        $saved = $props[$prop] ?? null;
+        if (self::unlisted($prop, $spec, $props)) {
+            return null;
+        }
+        if (($spec['group'] ?? null) === 'display') {
+            if (! ListDisplay::applies($props)) {
+                return null;
+            }
+            if ($prop === 'advance' && ! array_key_exists('advance', $props)) {
+                return 'item'; // what a block saved without it does (ListDisplay::plan)
+            }
+        }
+
+        return is_string($saved) ? $saved : (is_string($spec['default'] ?? null) ? $spec['default'] : (self::values($spec)[0] ?? null));
+    }
+
+    /**
+     * «Kiểu bố cục» of the block, or null for a kind with one layout, or whose layouts are a number of
+     * columns once the list's own «Số cột» has taken over.
      *
      * @param  array<array-key, mixed>  $schema
      * @param  array<array-key, mixed>  $props
@@ -65,7 +86,8 @@ final class LookRows
     {
         $prop = self::layoutProp($type);
         $spec = $schema[$prop] ?? null;
-        if (! is_array($spec) || ! self::holds($type, $prop, $spec)) {
+        if (! is_array($spec) || ! self::holds($type, $prop, $spec)
+            || (isset(ListDisplay::COLUMN_LOOKS[$type]) && ListDisplay::applies($props) && ! self::unlisted($prop, $spec, $props))) {
             return null;
         }
         $row = self::row($prop, $spec, $props);
@@ -94,7 +116,7 @@ final class LookRows
             // the second button's colour: only the card layout draws it, and only with a second button
             $idle = $prop === 'button2_tone'
                 && (($props['variant'] ?? null) !== 'card' || trim(Cast::string($props['button2_label'] ?? '')) === '');
-            if (is_array($spec) && ! $idle) {
+            if (is_array($spec) && (! $idle || self::unlisted($prop, $spec, $props))) {
                 $rows[] = self::row($prop, $spec, $props);
             }
         }
@@ -113,9 +135,11 @@ final class LookRows
     public static function display(string $type, array $schema, array $props): array
     {
         $rows = [];
+        $works = ListDisplay::settings($type, $props);
         foreach (self::DISPLAY as $prop) {
             $spec = $schema[$prop] ?? null;
-            if (! is_array($spec) || ($spec['group'] ?? null) !== 'display' || ! self::works($type, $prop, $props)) {
+            if (! is_array($spec) || ($spec['group'] ?? null) !== 'display'
+                || ! (in_array($prop, $works, true) || self::unlisted($prop, $spec, $props))) {
                 continue;
             }
             $row = self::row($prop, $spec, $props);
@@ -123,40 +147,33 @@ final class LookRows
             foreach ($row['options'] as $k => $option) {
                 $row['options'][$k]['label'] = Cast::string(__('entries.disp_'.$prop.'.'.$option['value']));
             }
-            if (! ListDisplay::applies($props)) {
-                $row['now'] = null;
-            } elseif ($prop === 'advance' && ! array_key_exists('advance', $props)) {
-                $row['now'] = 'item'; // what a block saved without it does (ListDisplay::plan)
+            if ($prop === 'mobile' && $row['note'] === '') {
+                $row['note'] = Cast::string(__('entries.disp_mobile_note'));
             }
-            $row['note'] = $prop === 'mobile' ? Cast::string(__('entries.disp_mobile_note')) : '';
             $rows[] = $row;
         }
 
         return $rows;
     }
 
-    /** @param  array<array-key, mixed>  $props */
-    private static function works(string $type, string $prop, array $props): bool
+    /**
+     * Whether a value is saved that the schema does not list (ValidPageJson refuses to save it again).
+     *
+     * @param  array<array-key, mixed>  $spec
+     * @param  array<array-key, mixed>  $props
+     */
+    private static function unlisted(string $prop, array $spec, array $props): bool
     {
-        $variant = $props['variant'] ?? null;
-        if ($type === 'features' && $variant !== 'icon-cards') {
-            return false;
-        }
-        if ($type === 'entry_grid' && ! in_array($variant, self::ENTRY_RAILS, true)) {
-            return $variant === 'zigzag' && $prop === 'view_all';
-        }
-        if (! in_array($prop, self::SCROLLING, true)) {
-            return true;
-        }
-        $layout = SectionProps::choice($props, 'layout', SectionProps::LIST_LAYOUT['layout']['options']);
+        return ($props[$prop] ?? null) !== null && ! in_array($props[$prop], self::values($spec), true);
+    }
 
-        return match ($layout) {
-            'slider' => true,
-            // a grid on a wide screen never runs by itself; only the logos do, on a phone
-            'slider_small' => $prop !== 'autoplay'
-                || ($type === 'partners' && SectionProps::choice($props, 'mobile', SectionProps::LIST_LAYOUT['mobile']['options']) === 'auto'),
-            default => false,
-        };
+    /**
+     * @param  array<array-key, mixed>  $spec
+     * @return list<string>
+     */
+    private static function values(array $spec): array
+    {
+        return array_values(array_filter(is_array($spec['options'] ?? null) ? $spec['options'] : [], is_string(...)));
     }
 
     private static function layoutProp(string $type): string
@@ -171,19 +188,15 @@ final class LookRows
      */
     private static function row(string $prop, array $spec, array $props): array
     {
-        $values = array_values(array_filter(is_array($spec['options'] ?? null) ? $spec['options'] : [], is_string(...)));
-        $saved = $props[$prop] ?? null;
-        $default = is_string($spec['default'] ?? null) ? $spec['default'] : ($values[0] ?? null);
-
         return [
             'prop' => $prop,
             'label' => PropLabel::for($prop),
             'options' => array_map(static fn (string $value): array => [
                 'value' => $value,
                 'label' => Cast::string(__('entries.opt_'.$prop.'_'.$value)),
-            ], $values),
-            'now' => is_string($saved) && in_array($saved, $values, true) ? $saved : $default,
-            'note' => '',
+            ], self::values($spec)),
+            'now' => self::now($prop, $spec, $props),
+            'note' => self::unlisted($prop, $spec, $props) ? Cast::string(__('entries.pb.choice_unlisted')) : '',
         ];
     }
 }

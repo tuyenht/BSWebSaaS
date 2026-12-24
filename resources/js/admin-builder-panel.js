@@ -17,15 +17,37 @@ export function reachable(kind, value) {
     return /^(tel:)?[+\d\s().-]+$/i.test(v) && v.replace(/\D/g, '').length >= 3;
 }
 
-const frame = () => new Promise((done) => requestAnimationFrame(() => done()));
+export const frame = () => new Promise((done) => requestAnimationFrame(() => done()));
 
 export function panelParts() {
+    // the presses on the lists' buttons not landed yet, in order: { i, list, n?, by?, gone }
+    let waiting = [];
+    let last = Promise.resolve();
+
     return {
         inspTab: 'content',
         item: null, // the list item opened: { i, list, n }, i = its block
-        itemBusy: false,
 
-        reachable,
+        // a phone number or an email field: told when what it holds does not look right. While it is typed
+        // the message only goes away; a value that comes from elsewhere («Hoàn tác») is judged at once
+        reach(kind, path) {
+            return {
+                bad: false,
+
+                init() {
+                    const field = this.$el.querySelector('input');
+                    this.$watch(() => this.$wire.$get(path), (v) => (field === globalThis.document.activeElement ? this.typed(v) : this.told(v)));
+                },
+
+                told(v) {
+                    this.bad = !reachable(kind, v);
+                },
+
+                typed(v) {
+                    this.bad = this.bad && !reachable(kind, v);
+                },
+            };
+        },
 
         // the arrow keys, Home and End on the tabs
         inspKey(e) {
@@ -54,6 +76,28 @@ export function panelParts() {
             }
         },
 
+        // the blocks took other places (`to` gives a block's new one, null when it is gone): the item open
+        // and the presses waiting stay with their block
+        itemFollow(to) {
+            if (this.item) {
+                const i = to(this.item.i);
+                this.item = i === null ? null : { ...this.item, i };
+            }
+            waiting.forEach((job) => {
+                const i = to(job.i);
+                job.i = i;
+                job.gone ||= i === null;
+            });
+        },
+
+        // another version of the page came back: its lists show all their items, and no press waits
+        itemReset() {
+            this.item = null;
+            waiting.forEach((job) => {
+                job.gone = true;
+            });
+        },
+
         // the item open in this list, or -1: all are shown (also when it is gone, after «Hoàn tác»)
         itemAt(i, list) {
             const it = this.item;
@@ -75,56 +119,102 @@ export function panelParts() {
             this.itemFocus(i, list, n, ['open']);
         },
 
-        async itemMove(i, list, n, by) {
-            const open = this.itemAt(i, list) === n;
-            if (await this.itemAsk(by < 0 ? 'moveItemUp' : 'moveItemDown', i, list, n)) {
-                if (open) {
-                    this.item = { i, list, n: n + by };
+        itemMove(i, list, n, by) {
+            return this.itemTurn({ i, list, n, by }, async (job) => {
+                const to = job.n + by;
+                // the presses before it took the item to the end
+                if (to < 0 || to >= this.itemCount(job.i, list)) {
+                    return;
                 }
-                await this.itemFocus(i, list, n + by, by < 0 ? ['up', 'down'] : ['down', 'up']);
-            }
+                if (await this.itemAsk(by < 0 ? 'moveItemUp' : 'moveItemDown', job, job.n)) {
+                    const from = job.n;
+                    this.itemShift(job, (k) => (k === from ? to : k === to ? from : k));
+                    await this.itemFocus(job.i, list, to, by < 0 ? ['up', 'down'] : ['down', 'up']);
+                }
+            });
         },
 
-        async itemDrop(i, list, n) {
-            if (await this.itemAsk('removeItem', i, list, n)) {
-                this.item = null;
-                await this.itemFocus(i, list, n, ['open']);
-            }
+        itemDrop(i, list, n) {
+            return this.itemTurn({ i, list, n }, async (job) => {
+                if (await this.itemAsk('removeItem', job, job.n)) {
+                    const from = job.n;
+                    this.itemShift(job, (k) => (k === from ? null : k > from ? k - 1 : k));
+                    await this.itemFocus(job.i, list, from, ['open']);
+                }
+            });
         },
 
+        // a second press before the item is there adds no second one
         async itemAdd(i, list) {
-            const before = this.itemCards(i, list).length;
-            if (await this.itemAsk('addItem', i, list)) {
+            if (waiting.some((job) => job.add && job.i === i && job.list === list)) {
+                return;
+            }
+            await this.itemTurn({ i, list, add: true }, async (job) => {
+                const before = this.itemCards(job.i, list).length;
+                if (!await this.itemAsk('addItem', job)) {
+                    return;
+                }
                 await this.$nextTick();
                 await frame();
-                const n = this.itemCards(i, list).length - 1;
+                const n = this.itemCards(job.i, list).length - 1;
                 if (n < before) {
                     return;
                 }
-                this.item = { i, list, n };
+                this.item = { i: job.i, list, n };
                 await this.$nextTick();
                 await frame();
-                const card = this.itemCards(i, list)[n];
+                const card = this.itemCards(job.i, list)[n];
                 const first = [...(card?.querySelectorAll('input, textarea, select, button') ?? [])].find((el) => !el.disabled && !el.closest('.pb-it') && el.getClientRects().length > 0);
                 first?.focus();
-            }
+            });
         },
 
-        // one change of a list at a time; a refused one is told by the editor as any other
-        async itemAsk(method, ...args) {
-            if (this.itemBusy) {
-                return false;
-            }
-            this.itemBusy = true;
+        // one change of a list at a time, in the order they were pressed; none is dropped for being quick
+        itemTurn(job, run) {
+            waiting.push(job);
+            last = last.then(async () => {
+                try {
+                    if (!job.gone) {
+                        await run(job);
+                    }
+                } finally {
+                    waiting = waiting.filter((other) => other !== job);
+                }
+            });
+
+            return last;
+        },
+
+        // a refused change is told by the editor as any other
+        async itemAsk(method, job, ...args) {
             try {
-                await this.$wire[method](...args);
+                await this.$wire[method](job.i, job.list, ...args);
 
                 return true;
             } catch {
                 return false;
             } finally {
-                this.itemBusy = false;
+                waiting = waiting.filter((other) => other !== job);
             }
+        },
+
+        // a change landed: the item open and the presses waiting on this list follow their item
+        itemShift({ i, list }, to) {
+            const it = this.item;
+            if (it && it.i === i && it.list === list) {
+                const n = to(it.n);
+                this.item = n === null ? null : { ...it, n };
+            }
+            waiting.forEach((job) => {
+                if (job.i === i && job.list === list && Number.isInteger(job.n)) {
+                    job.n = to(job.n);
+                    job.gone ||= job.n === null;
+                }
+            });
+        },
+
+        itemCount(i, list) {
+            return Object.keys(this.$wire?.blocks?.[i]?.props?.[list] ?? {}).length;
         },
 
         itemCards(i, list) {

@@ -147,7 +147,7 @@ final readonly class EntryGridComponent implements Component
             ->limit($limit + (ListDisplay::applies($props) ? 1 : 0))
             ->get();
 
-        $kind = ['icon-cards' => 'icon', 'project-cards' => 'project', 'news-cards' => 'news'][$variant] ?? null;
+        $kind = ListDisplay::ENTRY_KINDS[$variant] ?? null;
         // The alternating rows are always one column of rows, so only the "view all" part of the group counts.
         $display = match (true) {
             $kind !== null => ListDisplay::plan($kind, $props, $items->count(), $limit),
@@ -315,7 +315,7 @@ final readonly class EntryGridComponent implements Component
             ->get()
             ->keyBy('id');
 
-        $kind = ['icon-cards' => 'icon', 'project-cards' => 'project', 'news-cards' => 'news'][$variant];
+        $kind = ListDisplay::ENTRY_KINDS[$variant];
         $tabs = [];
         foreach ($named as $child) {
             $ids = $ranked[(int) $child->taxonomy_id];

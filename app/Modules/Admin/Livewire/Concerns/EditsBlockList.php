@@ -418,8 +418,9 @@ trait EditsBlockList
     /**
      * One choice of the block's own schema made on the builder's «Trình bày» (LookRows): its layout, a
      * presentation choice, how its list is laid out. Only a value the schema lists is kept, on a prop
-     * that belongs there; the choice already saved changes nothing. The list's settings count only once
-     * the block has a `layout` (ListDisplay::applies), so the first one on an older block adds it.
+     * that belongs there; the choice already shown changes nothing. The list's settings count only once
+     * the block has a `layout`, so the first one on an older block writes with it, in the same change,
+     * how its list is drawn so far (ListDisplay::begin).
      */
     public function setBlockChoice(int $index, string $prop, string $value): void
     {
@@ -436,11 +437,11 @@ trait EditsBlockList
         }
 
         $props = $this->lookProps($index);
-        if (($props[$prop] ?? null) === $value) {
+        if (LookRows::now($prop, $spec, $props) === $value) {
             return;
         }
-        if (($spec['group'] ?? null) === 'display' && ! ListDisplay::applies($props)) {
-            $props['layout'] = 'auto';
+        if (($spec['group'] ?? null) === 'display') {
+            $props = ListDisplay::begin($type, $props);
         }
         $props[$prop] = $value;
         $this->setBlockProp("{$index}.props", $props);

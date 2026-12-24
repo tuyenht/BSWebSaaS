@@ -1,9 +1,12 @@
 <?php
 
+use App\Modules\Admin\Livewire\Blocks\Editor as BlockEditor;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\FieldGroups;
 use App\Modules\Admin\Support\Builder\LookRows;
 use App\Modules\Admin\Support\Builder\PreflightPanel;
+use App\Modules\Cms\Models\ContentBlock;
+use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Identity\Models\User;
@@ -12,7 +15,9 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\ListDisplay;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\View;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -60,6 +65,25 @@ function bptProps(array $rows): array
     return array_column($rows, 'prop');
 }
 
+/** How many columns the page draws a team or a testimonial list in on a wide screen. */
+function bptColumns(string $type, array $props): int
+{
+    $html = View::make('theme::sections.'.$type, ['props' => $props])->render();
+    $cards = count($props[$type === 'team' ? 'members' : 'items']);
+    if (preg_match('/<ul class="sf-(?:team|quotes)__list [^"]*--n(\d)"/', $html, $old) === 1) {
+        return (int) $old[1];
+    }
+    expect(preg_match('/<ul class="sf-rail__list sf-rail__list--grid sf-rail__list--c(\d) /', $html, $new))->toBe(1);
+
+    return min($cards, (int) $new[1]);
+}
+
+/** @return list<array<string, string>> */
+function bptCards(string $type, int $n): array
+{
+    return array_map(static fn (int $i): array => $type === 'team' ? ['name' => "Thợ {$i}"] : ['quote' => "Tốt {$i}", 'name' => "Khách {$i}"], range(1, $n));
+}
+
 it('reaches every prop of every kind in exactly one place', function (): void {
     $registry = app(ComponentRegistry::class);
     // chosen by another control (`bg` by the colour set and the photo), or kept as saved with no control yet
@@ -73,8 +97,8 @@ it('reaches every prop of every kind in exactly one place', function (): void {
         $content = array_merge(...array_column(FieldGroups::build(['type' => $type, 'props' => []], $schema, 'vi'), 'props'), ...[[]]);
         // the states that offer every choice of the kind
         $look = [];
-        foreach (['icon-cards', 'card', 'zigzag', null] as $variant) {
-            $props = array_filter(['variant' => $variant, 'layout' => 'slider', 'button2_label' => 'Gọi']);
+        foreach ([['icon-cards', 'slider'], ['card', 'slider'], ['zigzag', 'slider'], [null, 'slider'], [null, null]] as [$variant, $list]) {
+            $props = array_filter(['variant' => $variant, 'layout' => $list, 'button2_label' => 'Gọi']);
             $layout = LookRows::layout($type, $schema, $props);
             $rows = [...($layout !== null ? [$layout] : []), ...LookRows::choices($type, $schema, $props), ...LookRows::display($type, $schema, $props)];
             expect(bptProps($rows))->toBe(array_values(array_unique(bptProps($rows))), $type);
@@ -102,8 +126,8 @@ it('names every choice of «Trình bày» in every language', function (): void 
         app()->setLocale($lang);
         foreach ($registry->types() as $type) {
             $schema = $registry->schemaFor($type);
-            foreach (['icon-cards', 'card', null] as $variant) {
-                $props = array_filter(['variant' => $variant, 'layout' => 'slider', 'button2_label' => 'Gọi']);
+            foreach ([['icon-cards', 'slider'], ['card', 'slider'], [null, 'slider'], [null, null], ['không có', 'không có']] as [$variant, $list]) {
+                $props = array_filter(['variant' => $variant, 'layout' => $list, 'button2_label' => 'Gọi']);
                 foreach ([LookRows::layout($type, $schema, $props), ...LookRows::choices($type, $schema, $props), ...LookRows::display($type, $schema, $props)] as $row) {
                     if ($row !== null) {
                         expect(implode('|', [$row['label'], $row['note'], ...array_column($row['options'], 'label')]))->not->toContain('entries.');
@@ -120,15 +144,19 @@ it('offers only the list settings that work with the present choice', function (
 
     expect($of('team', ['layout' => 'grid']))->toBe(['layout', 'columns', 'mobile'])
         ->and($of('team', ['layout' => 'slider']))->toBe(['layout', 'columns', 'mobile', 'autoplay', 'arrows', 'advance', 'loop'])
-        // a grid on a wide screen never runs by itself; the logos do on a phone
+        // the logos run by themselves on a phone, a grid of anything else nowhere
         ->and($of('team', ['layout' => 'slider_small']))->toBe(['layout', 'columns', 'mobile', 'arrows', 'advance', 'loop'])
         ->and($of('partners', ['layout' => 'slider_small']))->toContain('autoplay')
         ->and($of('partners', ['layout' => 'slider_small', 'mobile' => 'swipe']))->not->toContain('autoplay')
-        ->and($of('product_grid', ['layout' => 'grid']))->toBe(['layout', 'columns', 'mobile', 'view_all'])
+        ->and($of('product_grid', ['layout' => 'grid', 'mobile' => 'two']))->toBe(['layout', 'columns', 'mobile', 'view_all'])
+        // six products are swiped on a phone, with arrows there
+        ->and($of('product_grid', ['layout' => 'grid', 'limit' => 6]))->toBe(['layout', 'columns', 'mobile', 'arrows', 'loop', 'view_all'])
         ->and($of('features', ['variant' => 'default', 'layout' => 'slider']))->toBe([])
         ->and($of('entry_grid', ['variant' => 'list', 'layout' => 'slider']))->toBe([])
         ->and($of('entry_grid', ['variant' => 'zigzag', 'layout' => 'slider']))->toBe(['view_all'])
         ->and($of('hero', []))->toBe([])
+        // every tab is a grid
+        ->and($of('entry_grid', ['variant' => 'news-cards', 'layout' => 'slider', 'tabs' => 'auto', 'limit' => 2]))->toBe(['columns', 'mobile', 'view_all'])
         ->and(bptProps(LookRows::choices('cta', $schema('cta'), ['variant' => 'card'])))->toBe([])
         ->and(bptProps(LookRows::choices('cta', $schema('cta'), ['variant' => 'card', 'button2_label' => 'Gọi'])))->toBe(['button2_tone']);
 });
@@ -140,8 +168,58 @@ it('shows the choice in force: none on a block saved before the list settings, o
     expect(array_filter($now([])))->toBe([])
         ->and($now(['layout' => 'slider']))->toMatchArray(['layout' => 'slider', 'columns' => 'auto', 'advance' => 'item'])
         ->and($now(['layout' => 'slider', 'advance' => 'view']))->toMatchArray(['advance' => 'view'])
-        ->and($now(['layout' => 'bogus'])['layout'])->toBe('auto');
+        ->and($now(['layout' => 'bogus'])['layout'])->toBeNull();
 });
+
+it('shows a saved choice that is no longer listed as none chosen, and says what to do', function (): void {
+    $schema = app(ComponentRegistry::class)->schemaFor('team');
+    $note = Cast::string(__('entries.pb.choice_unlisted'));
+    $layout = LookRows::layout('team', $schema, ['variant' => 'grid-9']);
+    $rows = array_column(LookRows::display('team', $schema, ['layout' => 'grid', 'autoplay' => '99', 'members' => []]), null, 'prop');
+
+    expect($layout['now'] ?? null)->toBeNull()->and($layout['note'] ?? '')->toBe($note)
+        ->and(LookRows::layout('team', $schema, ['variant' => 'grid-9', 'layout' => 'grid'])['note'] ?? '')->toBe($note)
+        // offered although a grid never runs by itself: the save asks for another choice
+        ->and($rows['autoplay']['now'] ?? null)->toBeNull()->and($rows['autoplay']['note'] ?? '')->toBe($note)
+        ->and($rows['layout']['note'])->toBe('');
+});
+
+it('offers a layout that is only a number of columns until the list has its own «Số cột»', function (string $type): void {
+    $schema = app(ComponentRegistry::class)->schemaFor($type);
+
+    expect(LookRows::layout($type, $schema, [])['prop'] ?? null)->toBe('variant')
+        ->and(LookRows::layout($type, $schema, ['layout' => 'grid', 'variant' => 'grid-3']))->toBeNull();
+})->with(['team', 'testimonial']);
+
+it('draws an older list in as many columns after its first list setting as before it', function (string $type, ?string $variant, int $cards): void {
+    $props = array_filter(['variant' => $variant, $type === 'team' ? 'members' : 'items' => bptCards($type, $cards)]);
+    $after = ['mobile' => 'swipe'] + ListDisplay::begin($type, $props);
+
+    expect(bptColumns($type, $after))->toBe(bptColumns($type, $props))
+        ->and($after['variant'] ?? null)->toBe($variant);
+})->with([
+    'team, no layout saved' => ['team', null, 7],
+    'team in 3' => ['team', 'grid-3', 7],
+    'team in 4' => ['team', 'grid-4', 7],
+    'team of 2' => ['team', 'grid-3', 2],
+    'quotes, no layout saved' => ['testimonial', null, 5],
+    'quotes in 2' => ['testimonial', 'grid-2', 5],
+    'quotes in 3' => ['testimonial', 'grid-3', 5],
+]);
+
+it('writes the columns of an older list with the first setting pressed, as one change', function (string $type, string $variant, string $columns): void {
+    app(Tenancy::class)->enter(1, function () use ($type, $variant, $columns): void {
+        $list = $type === 'team' ? 'members' : 'items';
+        $c = bptOpen([['type' => $type, 'props' => ['variant' => $variant, $list => bptCards($type, 5)]]]);
+        $before = bptColumns($type, $c->get('blocks.0.props'));
+        $version = $c->get('layoutVersion');
+        $c->call('setBlockChoice', 0, 'mobile', 'swipe');
+
+        expect($c->get('blocks.0.props'))->toMatchArray(['variant' => $variant, 'layout' => 'grid', 'columns' => $columns, 'mobile' => 'swipe'])
+            ->and($c->get('layoutVersion'))->toBe($version + 1)
+            ->and(bptColumns($type, $c->get('blocks.0.props')))->toBe($before);
+    });
+})->with([['team', 'grid-3', '3'], ['team', 'grid-4', '4'], ['testimonial', 'grid-2', '2'], ['testimonial', 'grid-3', '3']]);
 
 it('draws the two tabs with their panels, and each choice on its own tab', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
@@ -162,10 +240,18 @@ it('draws the two tabs with their panels, and each choice on its own tab', funct
 });
 
 it('leaves the form under a block\'s row as it was: no tabs, the layout a list, every item open', function (): void {
+    DB::connection('pgsql_admin')->table('site_modules')->insert([
+        'site_id' => 1, 'module_key' => 'blocks', 'enabled' => true, 'created_at' => now(), 'updated_at' => now(),
+    ]);
     app(Tenancy::class)->enter(1, function (): void {
-        $c = bptOpen([['type' => 'features', 'props' => ['heading' => 'Vì sao', 'variant' => 'default', 'items' => [['title' => 'Một', 'text' => 'A']]]]], false);
+        $user = User::factory()->create();
+        grantRole($user, 'bpt-library', ['entries.view', 'blocks.manage']);
+        $block = ContentBlock::query()->create(['key' => 'vi-sao', 'name' => 'Vì sao', 'region' => 'inline', 'status' => 'draft']);
+        ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => [
+            ['type' => 'features', 'props' => ['heading' => 'Vì sao', 'variant' => 'default', 'items' => [['title' => 'Một', 'text' => 'A']]]],
+        ]]]);
 
-        $c->set('openBlock', 0)
+        Livewire::actingAs($user->fresh() ?? $user)->test(BlockEditor::class, ['ulid' => $block->ulid])->assertOk()
             ->assertSeeHtml('wire:model="blocks.0.props.variant"')
             ->assertSeeHtml('wire:model="blocks.0.props.items.0.title"')
             ->assertSeeHtml('moveItemUp(0, ')
@@ -186,7 +272,9 @@ it('changes nothing in the page while nothing is chosen', function (): void {
         $c = $closed->call('openBuilder');
         expect(json_encode($c->get('blocks')))->toBe($before);
 
-        // the choice already saved is no change either
+        // the choice already shown is no change either, saved or not
+        $c->call('setBlockChoice', 0, 'variant', 'grid-3');
+        expect(json_encode($c->get('blocks')))->toBe($before);
         $c->call('setBlockChoice', 0, 'variant', 'grid-4');
         $chosen = json_encode($c->get('blocks'));
         $c->call('setBlockChoice', 0, 'variant', 'grid-4');
@@ -209,7 +297,7 @@ it('keeps only a listed value, on a prop chosen there, and turns the list settin
         expect(json_encode($c->get('blocks')))->toBe($before);
 
         $c->call('setBlockChoice', 0, 'columns', '3');
-        expect($c->get('blocks.0.props'))->toMatchArray(['layout' => 'auto', 'columns' => '3'])->not->toHaveKey('mobile');
+        expect($c->get('blocks.0.props'))->toMatchArray(['layout' => 'grid', 'columns' => '3'])->not->toHaveKey('autoplay');
         $c->call('setBlockChoice', 0, 'layout', 'slider');
         expect($c->get('blocks.0.props'))->toMatchArray(['layout' => 'slider', 'columns' => '3']);
         $c->assertSeeHtml("setBlockChoice(0, 'autoplay', '5')");
@@ -217,14 +305,13 @@ it('keeps only a listed value, on a prop chosen there, and turns the list settin
 });
 
 it('asks the policy again: an author whose page is no longer theirs is refused a choice', function (): void {
-    $author = User::factory()->create();
-    grantRole($author, 'bpt-author', ['entries.view', 'entries.create', 'entries.edit.own']);
-    $author = $author->fresh() ?? $author;
-
-    app(Tenancy::class)->enter(1, function () use ($author): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $author = User::factory()->create();
+        grantRole($author, 'bpt-author', ['entries.view', 'entries.create', 'entries.edit.own']);
+        $author = $author->fresh() ?? $author;
         $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $author->id, 'meta' => []]);
         $page->translations()->create(['locale' => 'vi', 'title' => 'Trang', 'slug' => 'trang', 'status' => 'draft', 'body' => ['blocks' => [['type' => 'team', 'props' => ['members' => []]]]]]);
-        $c = Livewire::actingAs($author)->test(Editor::class, ['ulid' => $page->ulid]);
+        $c = Livewire::actingAs($author)->test(Editor::class, ['ulid' => $page->ulid])->assertOk();
         $page->update(['author_id' => null]);
 
         $c->call('setBlockChoice', 0, 'variant', 'grid-4')->assertForbidden();
@@ -265,7 +352,18 @@ it('draws the picture with its own buttons, and a phone and an email with their 
         expect($contact)->toMatch('/<input type="tel" inputmode="tel"[^>]*wire:model="blocks\.0\.props\.phone"/')
             ->toMatch('/<input type="email" inputmode="email"[^>]*wire:model="blocks\.0\.props\.email"/')
             ->toMatch('/<input type="url" wire:model="blocks\.0\.props\.map_embed"/')
-            ->toContain(Cast::string(__('entries.pb.bad_phone')));
+            ->toContain(Cast::string(__('entries.pb.bad_phone')))
+            // told, never a mistake the save waits for
+            ->not->toContain('aria-invalid');
+    });
+});
+
+it('marks an anchor that cannot be used, so the focus finds it', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $look = bptTab(bptOpen([['type' => 'about', 'props' => ['heading' => 'Về chúng tôi']]])->set('blocks.0.props.anchor_id', 'お問い合わせ'), 'look');
+
+        expect($look)->toMatch('/<input type="text" wire:model\.blur="blocks\.0\.props\.anchor_id"[^>]*aria-invalid="true" aria-describedby="pb-look-0-anchor-e"/')
+            ->toContain('id="pb-look-0-anchor-e"');
     });
 });
 
@@ -282,6 +380,7 @@ it('asks the database nothing more for a page of many blocks with lists', functi
 
             return $queries;
         };
+        $count(1); // what is read once and kept is read here
         expect($count(12))->toBe($count(2));
     });
 });

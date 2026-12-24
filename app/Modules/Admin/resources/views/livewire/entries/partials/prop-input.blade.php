@@ -5,7 +5,8 @@
      draws as buttons in a row (board 27), and $live sends the choice at once so the form redraws
      around it (a stats item's kind). In the builder's panel ($grouped) a picture is drawn as board 27
      draws it, and a phone number or an email address has its own keyboard and a plain message when it
-     does not look right (told only: what is saved and its check stay the same). $hint is a line under the field, in red with $hintWarn. --}}
+     does not look right (told only: the field is not marked invalid, and what is saved and its check stay
+     the same). $hint is a line under the field, in red with $hintWarn. --}}
 @php
     $buttonView = $fieldType === 'url' ? (($buttons ?? [])[\Illuminate\Support\Str::after($model, 'blocks.')] ?? null) : null;
     $fieldKey ??= $fieldLabel;
@@ -61,10 +62,10 @@
     </div>
 @elseif ($fieldType === 'url' && ($grouped ?? false) && in_array($fieldKey, ['phone', 'email'], true))
     @php $reachId = ($idp ?? '').'e-'.str_replace('.', '-', $model); @endphp
-    <div class="flex min-w-0 flex-col gap-1.5" x-data="{ bad: false }">
+    <div class="flex min-w-0 flex-col gap-1.5" wire:key="{{ $reachId }}" x-data="reach({{ \Illuminate\Support\Js::from($fieldKey) }}, {{ \Illuminate\Support\Js::from($model) }})">
         <label class="flex min-w-0 flex-col gap-1.5 text-body font-medium text-text">{{ $fieldLabel }}
             <input type="{{ $fieldKey === 'phone' ? 'tel' : 'email' }}" inputmode="{{ $fieldKey === 'phone' ? 'tel' : 'email' }}" autocomplete="off" {{ $wireModel }}="{{ $model }}" class="field block w-full rounded border border-border-input bg-surface px-3 font-normal text-text transition-colors focus:border-primary-text"
-                   x-on:blur="bad = ! reachable('{{ $fieldKey }}', $el.value)" x-on:input="bad = bad && ! reachable('{{ $fieldKey }}', $el.value)" x-bind:aria-invalid="bad ? 'true' : null" x-bind:aria-describedby="bad ? '{{ $reachId }}' : null">
+                   x-on:blur="told($el.value)" x-on:input="typed($el.value)" x-bind:aria-describedby="bad ? {{ \Illuminate\Support\Js::from($reachId) }} : null">
         </label>
         <p class="m-0 text-caption font-semibold text-danger-text" id="{{ $reachId }}" x-show="bad" style="display: none">{{ __('entries.pb.bad_'.$fieldKey) }}</p>
     </div>

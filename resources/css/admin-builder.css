@@ -1660,8 +1660,10 @@ body.sorting .pb-rows__end {
     outline-offset: 2px;
 }
 
+/* the buttons go under the name when it would be left with too little room beside them */
 .pb-it {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 4px;
     min-width: 0;
@@ -1669,7 +1671,7 @@ body.sorting .pb-rows__end {
 
 .pb-it__o {
     display: flex;
-    flex: 1;
+    flex: 1 1 calc(var(--text-small) * 11);
     align-items: center;
     gap: 8px;
     min-width: 0;
@@ -1695,8 +1697,8 @@ body.sorting .pb-rows__end {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 36px;
-    height: 36px;
+    width: var(--spacing-control-row);
+    height: var(--spacing-control-row);
     flex-shrink: 0;
     border-radius: 6px;
     background: var(--color-surface-hover);
@@ -1715,13 +1717,14 @@ body.sorting .pb-rows__end {
 .pb-it__acts {
     display: flex;
     flex-shrink: 0;
+    margin-inline-start: auto;
 }
 
 .pb-it__b {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
+    width: calc(var(--spacing-control-row) - 4px);
     height: var(--spacing-control-row);
     border-radius: 6px;
     color: var(--color-text-muted);

@@ -11743,6 +11743,7 @@
     "entries.pb.pic_alt": "The picture’s description (alt) comes from the library by itself, in the page’s language.",
     "entries.pb.bad_phone": "This phone number does not look right. Type digits only, for example 0901 234 567.",
     "entries.pb.bad_email": "This email address does not look right. A correct one: name@company.com.",
+    "entries.pb.choice_unlisted": "The saved choice can no longer be used, so the page cannot be saved. Press one of the choices above.",
     "entries.disp.layout": "List layout",
     "entries.disp.columns": "Columns on a computer",
     "entries.disp.mobile": "On a phone",

@@ -11743,6 +11743,7 @@
     "entries.pb.pic_alt": "画像の説明（alt）は、ページの言語に合わせてライブラリから自動で入ります。",
     "entries.pb.bad_phone": "電話番号が正しくないようです。数字だけで入力してください（例：0901 234 567）。",
     "entries.pb.bad_email": "メールアドレスが正しくないようです。例：name@company.com",
+    "entries.pb.choice_unlisted": "保存されている選択肢は使えなくなったため、ページを保存できません。上の選択肢から一つ押してください。",
     "entries.disp.layout": "一覧の並べ方",
     "entries.disp.columns": "パソコンでの列数",
     "entries.disp.mobile": "スマートフォンでは",

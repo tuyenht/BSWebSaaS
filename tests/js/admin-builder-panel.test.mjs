@@ -136,7 +136,99 @@ test('a refused change leaves the list as it is, and the next one is taken', asy
     p.$wire.moveItemDown = async () => { throw new Error('419'); };
     await p.itemMove(0, 'items', 0, 1);
     assert.equal(p.itemAt(0, 'items'), 0);
-    assert.equal(p.itemBusy, false);
+    p.$wire.moveItemDown = async () => {};
+    await p.itemMove(0, 'items', 0, 1);
+    assert.equal(p.itemAt(0, 'items'), 1);
+});
+
+test('quick presses are all done, in order, each on the item it was pressed on', async (t) => {
+    const { p, calls } = panel(t, 4);
+    p.itemMove(0, 'items', 3, -1);
+    p.itemMove(0, 'items', 3, -1); // the row still shows it last
+    p.itemDrop(0, 'items', 0);
+    await p.itemMove(0, 'items', 3, -1);
+    assert.deepEqual(calls, [['up', 0, 'items', 3], ['up', 0, 'items', 2], ['drop', 0, 'items', 0]],
+        'first in the list by then: the last press has nothing left to move past');
+    calls.length = 0;
+    p.itemDrop(0, 'items', 1);
+    p.itemMove(0, 'items', 1, 1);
+    await p.itemDrop(0, 'items', 2);
+    assert.deepEqual(calls, [['drop', 0, 'items', 1], ['drop', 0, 'items', 1]], 'the item removed is not moved, the one after it is found');
+});
+
+test('a second press on «Thêm mục» while the first is on its way adds no second item', async (t) => {
+    const { p, calls } = panel(t, 1);
+    p.itemAdd(0, 'items');
+    await p.itemAdd(0, 'items');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(calls.length, 1);
+    await p.itemAdd(0, 'items');
+    assert.equal(calls.length, 2);
+});
+
+test('the open item and the presses waiting follow their block, and «Hoàn tác» closes the item', async (t) => {
+    const { p, calls } = panel(t, 3);
+    p.itemOpen(0, 'items', 2);
+    p.itemFollow((i) => i + 1);
+    p.itemLeft(1);
+    assert.deepEqual(p.item, { i: 1, list: 'items', n: 2 });
+    p.itemFollow(() => null);
+    assert.equal(p.item, null);
+    p.itemOpen(0, 'items', 2);
+    const press = p.itemDrop(0, 'items', 1);
+    p.itemReset();
+    await press;
+    assert.equal(p.item, null);
+    assert.deepEqual(calls, []);
+});
+
+test('a phone or email message follows the value: it goes while typing, and a value from elsewhere is judged at once', (t) => {
+    const { p, w } = panel(t, 1);
+    const root = w.document.createElement('div');
+    root.innerHTML = '<input type="tel">';
+    w.document.body.append(root);
+    let path = null;
+    let changed = null;
+    const f = { ...p.reach('phone', 'blocks.0.props.phone'), $el: root, $wire: { $get: (v) => { path = v; } }, $watch: (get, fn) => { get(); changed = fn; } };
+    f.init();
+    assert.equal(path, 'blocks.0.props.phone');
+    f.told('chưa có');
+    assert.equal(f.bad, true);
+    changed('0901 234 567');
+    assert.equal(f.bad, false, '«Hoàn tác» put a right number back');
+    root.querySelector('input').focus();
+    changed('09');
+    assert.equal(f.bad, false, 'nothing is said while it is typed');
+});
+
+test('the first field to fix is shown and focused, in a closed item and in a folded part of «Trình bày»', async (t) => {
+    const { p, w } = panel(t, 2);
+    const right = w.document.getElementById('pb-right');
+    const insp = right.querySelector('[data-pb-insp]');
+    insp.addEventListener('pb-at', (e) => p.panelAt(e.detail));
+    const b = Object.assign(builder({ say: {} }), { $root: right, $refs: {}, $nextTick: p.$nextTick, open: true, drawer: null });
+    let sel = null;
+    Object.defineProperty(b, 'sel', { get: () => sel, set: (v) => { sel = v; }, configurable: true });
+    const [first, second] = right.querySelectorAll('[data-pb-item] input');
+    second.setAttribute('aria-invalid', 'true');
+    second.getClientRects = () => (p.itemAt(0, 'items') === 1 ? [{}] : []);
+    p.inspTab = 'look';
+    await b.toBad(right);
+    assert.equal(sel, 0);
+    assert.equal(p.inspTab, 'content');
+    assert.equal(p.itemAt(0, 'items'), 1);
+    assert.equal(w.document.activeElement, second);
+
+    second.removeAttribute('aria-invalid');
+    right.querySelector('[data-pb-pane=look]').insertAdjacentHTML('beforeend', '<details><summary>Nâng cao</summary><input aria-invalid="true"></details>');
+    await b.toBad(right);
+    assert.equal(p.inspTab, 'look');
+    assert.equal(right.querySelector('details').open, true);
+    assert.equal(w.document.activeElement, right.querySelector('details input'));
+
+    right.querySelector('details input').remove();
+    await b.toBad(right, first);
+    assert.equal(w.document.activeElement, first, 'nothing to fix: where the caller says');
 });
 
 test('a click on the page opens the tab and the item of the field it marks', async (t) => {

@@ -21,7 +21,7 @@
 // inside a clipping box when the middle column is narrower, so the page inside never re-flows and
 // the column never scrolls sideways.
 
-import { panelParts } from './admin-builder-panel.js';
+import { frame, panelParts } from './admin-builder-panel.js';
 
 export const WIDTHS = { desktop: 1080, tablet: 834, phone: 390 };
 export const CODES = [403, 404, 413, 419, 422, 429, 500, 503]; // BuilderFrameError::CODES
@@ -301,6 +301,15 @@ export function itemOf(value) {
     return m ? { i: Number(m[1]), list: m[2], n: Number(m[3]) } : null;
 }
 
+// the form of block i opens the group (its first one when no field is given), the tab and the item a field is in
+function openAt(panel, i, at) {
+    const tell = (el, name, detail) => el?.dispatchEvent(new el.ownerDocument.defaultView.CustomEvent(name, { detail }));
+    tell(panel.querySelector(`[data-pb-groups="${i}"]`), 'pb-grp', at?.closest('[data-pb-grp]')?.dataset.pbGrp ?? null);
+    if (at) {
+        tell(panel.querySelector(`[data-pb-insp="${i}"]`), 'pb-at', { tab: at.closest('[data-pb-pane]')?.dataset.pbPane ?? 'content', item: itemOf(at.closest('[data-pb-item]')?.dataset.pbItem) });
+    }
+}
+
 function markWith(panel, i, pick, still) {
     const run = ++hit.run;
     unmark();
@@ -322,17 +331,10 @@ function markWith(panel, i, pick, still) {
             }
             const k = pick(fields);
             const at = k < 0 ? null : fields[k].at;
-            if (box) {
-                const Ev = box.ownerDocument.defaultView.CustomEvent;
-                box.dispatchEvent(new Ev('pb-grp', { detail: at?.closest('[data-pb-grp]')?.dataset.pbGrp ?? null }));
-            }
+            // its group, its tab and its item opened before it is scrolled to
+            openAt(panel, i, at);
             if (!at) {
                 return done(null);
-            }
-            // its tab, and its item opened, before it is scrolled to
-            if (insp) {
-                const Ev = insp.ownerDocument.defaultView.CustomEvent;
-                insp.dispatchEvent(new Ev('pb-at', { detail: { tab: at.closest('[data-pb-pane]')?.dataset.pbPane ?? 'content', item: itemOf(at.closest('[data-pb-item]')?.dataset.pbItem) } }));
             }
             at.classList.add('pb-hit');
             hit.el = at;
@@ -840,10 +842,7 @@ export function builder(cfg) {
                 }
                 this.busy = false;
                 if (!url) {
-                    requestAnimationFrame(() => {
-                        const bad = Array.from(document.querySelectorAll('[aria-invalid="true"]:not([disabled])')).find(shownEl);
-                        (bad || document.getElementById('entry-title'))?.focus();
-                    });
+                    this.toBad(document, document.getElementById('entry-title'));
 
                     return;
                 }
@@ -981,10 +980,36 @@ export function builder(cfg) {
 
                 return;
             }
-            requestAnimationFrame(() => {
-                const bad = Array.from(this.$root.querySelectorAll('[aria-invalid="true"]:not([disabled])')).find(shownEl);
-                (bad || this.$refs.status)?.focus();
-            });
+            await this.toBad(this.$root, this.$refs.status);
+        },
+
+        // The focus on the first field to fix, also one that is hidden: its block is chosen, its part of the
+        // panel and what folds it open first. One that cannot be shown leaves it to the next that is, then to
+        // `other`.
+        async toBad(root, other = null) {
+            await frame();
+            const fields = () => Array.from(root.querySelectorAll('[aria-invalid="true"]:not([disabled])'));
+            const bad = fields()[0];
+            const insp = this.open ? bad?.closest('[data-pb-insp]') : null;
+            if (insp) {
+                const i = Number(insp.dataset.pbInsp);
+                if (this.writing) {
+                    await this.closeProse(i);
+                }
+                this.sel = i;
+                if (this.drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
+                    this.openDrawer('right');
+                }
+                openAt(this.$root, i, bad);
+            }
+            for (let fold = bad?.closest('details'); fold; fold = fold.parentElement?.closest('details')) {
+                fold.open = true;
+            }
+            // once it shows, and after a drawer that opens has given the focus to its close button
+            await this.$nextTick();
+            await frame();
+            await frame();
+            (shownEl(bad) ? bad : fields().find(shownEl) ?? other)?.focus();
         },
 
         // An update of this editor is sent (Livewire's commit hook): on its way it may move the blocks, so
@@ -1658,6 +1683,7 @@ export function builder(cfg) {
                     this.toast = null;
                     this.count = this.liveCount();
                     this.readNames();
+                    this.itemReset();
                     this.sel = to.sel !== null && to.sel < this.count && typeof this.names[to.sel] === 'string' ? to.sel : null;
                     // a screen reader hears that it went (the page itself changes without a word); emptied
                     // first so the same words twice are read twice
@@ -1914,6 +1940,7 @@ export function builder(cfg) {
                 this.track();
                 // a row picked while the call was out was picked among the rows as drawn before it landed
                 // (Livewire redraws them before the call returns): it follows its block, as the chosen one does
+                this.itemFollow((k) => followSort(k, a, b));
                 this.sel = followSort(this.sel, a, b);
                 this.toast = { text: this.say('moved'), tone: 'success', seq: ++this.toastSeq };
             } else {
@@ -2030,8 +2057,10 @@ export function builder(cfg) {
                 await this.$wire[step < 0 ? 'moveUp' : 'moveDown'](i);
                 done = true;
                 this.track();
+                const to = Math.max(0, Math.min(this.liveCount() - 1, i + step));
+                this.itemFollow((k) => followSort(k, i, to));
                 if (this.sel === i) {
-                    this.sel = Math.max(0, Math.min(this.liveCount() - 1, i + step));
+                    this.sel = to;
                 }
             } catch (err) {
                 this.lost(err);
@@ -2091,6 +2120,7 @@ export function builder(cfg) {
             if (this.hist && this.hist.now.v !== before) {
                 this.toast = { text: this.say('removed', { name: typeof name === 'string' ? name : '' }), tone: 'success', undo: true, seq: ++this.toastSeq, at: this.hist.now.v };
             }
+            this.itemFollow((k) => (k === i ? null : k > i ? k - 1 : k));
             if (this.sel === i) {
                 this.sel = null;
             } else if (this.sel !== null && this.sel > i) {
@@ -2143,7 +2173,7 @@ export function builder(cfg) {
             if (this.st === 'offline') {
                 document.querySelector('[data-entry-editor] .ped-retry')?.click();
             } else if (this.st === 'error') {
-                Array.from(this.$root.querySelectorAll('[aria-invalid="true"]')).find(shownEl)?.focus();
+                this.toBad(this.$root);
             }
         },
 

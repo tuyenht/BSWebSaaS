@@ -11743,6 +11743,7 @@
     "entries.pb.pic_alt": "Mô tả ảnh (alt) lấy tự động từ thư viện ảnh, theo ngôn ngữ của trang.",
     "entries.pb.bad_phone": "Số điện thoại này có vẻ chưa đúng. Chỉ gõ số, ví dụ 0901 234 567.",
     "entries.pb.bad_email": "Email này có vẻ chưa đúng. Ví dụ đúng: ten@congty.vn.",
+    "entries.pb.choice_unlisted": "Lựa chọn đang lưu không còn dùng được nên trang chưa lưu lại được. Hãy bấm một lựa chọn ở trên.",
     "entries.disp.layout": "Cách bày danh sách",
     "entries.disp.columns": "Số cột trên máy tính",
     "entries.disp.mobile": "Trên điện thoại",

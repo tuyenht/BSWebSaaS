@@ -38,9 +38,12 @@
             <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-kind">{{ $layoutRow['label'] }}</span>
             <div class="pb-kinds">
                 @foreach ($layoutRow['options'] as $option)
-                    <button type="button" class="pb-kind" wire:click="setBlockChoice({{ $i }}, '{{ $layoutRow['prop'] }}', '{{ $option['value'] }}')" aria-pressed="{{ $layoutRow['now'] === $option['value'] ? 'true' : 'false' }}">{{ $option['label'] }}</button>
+                    <button type="button" class="pb-kind" wire:click="setBlockChoice({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($layoutRow['prop']) }}, {{ \Illuminate\Support\Js::from($option['value']) }})" aria-pressed="{{ $layoutRow['now'] === $option['value'] ? 'true' : 'false' }}">{{ $option['label'] }}</button>
                 @endforeach
             </div>
+            @if ($layoutRow['note'] !== '')
+                <p class="block-look__hint">{{ $layoutRow['note'] }}</p>
+            @endif
         </div>
     @endif
 
@@ -122,17 +125,7 @@
             </div>
         @endforeach
         @foreach ($kindRows as $row)
-            <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-c-{{ $row['prop'] }}">
-                <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-c-{{ $row['prop'] }}">{{ $row['label'] }}</span>
-                <div class="seg seg-soft">
-                    @foreach ($row['options'] as $option)
-                        <button type="button" wire:click="setBlockChoice({{ $i }}, '{{ $row['prop'] }}', '{{ $option['value'] }}')"@if ($row['prop'] === 'mobile') x-on:click="showPhone({{ \Illuminate\Support\Js::from(__('entries.disp_mobile_said')) }})"@endif aria-pressed="{{ $row['now'] === $option['value'] ? 'true' : 'false' }}">{{ $option['label'] }}</button>
-                    @endforeach
-                </div>
-                @if ($row['note'] !== '')
-                    <p class="block-look__hint">{{ $row['note'] }}</p>
-                @endif
-            </div>
+            @include('admin::livewire.entries.partials.look-choice')
         @endforeach
         @if ($look['heading'] ?? false)
             {{-- board 27: a block that draws a section heading — its alignment, then its decoration --}}
@@ -154,17 +147,7 @@
             </div>
         @endif
         @foreach ($listRows as $row)
-            <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-c-{{ $row['prop'] }}">
-                <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-c-{{ $row['prop'] }}">{{ $row['label'] }}</span>
-                <div class="seg seg-soft">
-                    @foreach ($row['options'] as $option)
-                        <button type="button" wire:click="setBlockChoice({{ $i }}, '{{ $row['prop'] }}', '{{ $option['value'] }}')"@if ($row['prop'] === 'mobile') x-on:click="showPhone({{ \Illuminate\Support\Js::from(__('entries.disp_mobile_said')) }})"@endif aria-pressed="{{ $row['now'] === $option['value'] ? 'true' : 'false' }}">{{ $option['label'] }}</button>
-                    @endforeach
-                </div>
-                @if ($row['note'] !== '')
-                    <p class="block-look__hint">{{ $row['note'] }}</p>
-                @endif
-            </div>
+            @include('admin::livewire.entries.partials.look-choice')
         @endforeach
         <div>
             <x-bs-admin::switch row wire:click="toggleLookSplit({{ $i }})" :checked="$look['split']">{{ __('entries.look_split') }}</x-bs-admin::switch>
@@ -201,9 +184,9 @@
         </div>
         <label class="block-look__setting">
             <span class="block-look__label">{{ __('entries.look_anchor') }}</span>
-            <span class="block-look__anchor">#<input type="text" wire:model.blur="blocks.{{ $i }}.props.anchor_id" placeholder="lien-he" class="field" maxlength="64" autocapitalize="off" spellcheck="false"></span>
+            <span class="block-look__anchor">#<input type="text" wire:model.blur="blocks.{{ $i }}.props.anchor_id" placeholder="lien-he" class="field" maxlength="64" autocapitalize="off" spellcheck="false"@error("blocks.{$i}.props.anchor_id") aria-invalid="true" aria-describedby="{{ $idp ?? '' }}look-{{ $i }}-anchor-e"@enderror></span>
         </label>
-        @error("blocks.{$i}.props.anchor_id") <p class="error">{{ $message }}</p> @enderror
+        @error("blocks.{$i}.props.anchor_id") <p class="error" id="{{ $idp ?? '' }}look-{{ $i }}-anchor-e">{{ $message }}</p> @enderror
         <p class="block-look__hint">{{ __('entries.look_anchor_hint') }}</p>
     </details>
 </fieldset>
