@@ -116,7 +116,7 @@ final class Account extends Component
 
     /**
      * Kinds shown in the notification table and who receives each (a permission, `owner` for the
-     * site owner role, null for everyone). Kinds the platform does not send yet stay out.
+     * site owner role, null for everyone; any of them, or all of those NEEDS_ALL names). Kinds the platform does not send yet stay out.
      */
     private const array NOTICE_AUDIENCE = [
         'workflow.pending_review' => ['entries.review', 'entries.approve'],
@@ -128,10 +128,14 @@ final class Account extends Component
         'security.two_factor_disabled' => null,
         'security.support_sign_in' => 'owner',
         'security.domain_taken_over' => ['domains.manage'],
+        'system.storage_near_limit' => ['settings.manage', 'media.view'],
         'system.domain_problem' => ['domains.manage'],
         'member.access_requested' => ['users.manage'],
         'member.role_changed' => null,
     ];
+
+    /** Kinds sent only to a member who holds every right of their audience. */
+    private const array NEEDS_ALL = ['system.storage_near_limit'];
 
     /** The icon of each kind of device (board 23). */
     private const array DEVICE_ICONS = [
@@ -146,7 +150,7 @@ final class Account extends Component
     ];
 
     /** Kinds whose sender also mails (the only ones with an e-mail switch). */
-    private const array MAILED = ['system.domain_problem'];
+    private const array MAILED = ['system.domain_problem', 'system.storage_near_limit'];
 
     #[Url(except: 'profile')]
     public string $tab = 'profile';
@@ -2440,13 +2444,9 @@ final class Account extends Component
             return $user->hasRole('owner');
         }
 
-        foreach ($audience as $permission) {
-            if ($user->can($permission)) {
-                return true;
-            }
-        }
-
-        return false;
+        return in_array($kind, self::NEEDS_ALL, true)
+            ? array_all($audience, fn (string $permission): bool => $user->can($permission))
+            : array_any($audience, fn (string $permission): bool => $user->can($permission));
     }
 
     /** Whether «Liên kết» shows for this provider: offered here and not linked yet. */
