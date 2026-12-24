@@ -265,23 +265,25 @@ trait ShowsAuditLog
         // the people on the newest rows matching every other filter, plus everyone already chosen
         $sample = $this->filtered($catalog, skipPeople: true)
             ->orderByDesc('created_at')->orderByDesc('id')->limit(self::PEOPLE_SAMPLE)
-            ->get(['actor_id', 'impersonator_id']);
+            ->get(['actor_id', 'actor_label', 'impersonator_id', 'impersonator_label']);
         $open = $this->open === '' ? null : $this->filter()->rows()->where('ulid', $this->open)->first();
         if ($open === null) {
             $this->open = '';
         }
 
-        $ids = [];
-        foreach ([$rows, $sample, $open === null ? [] : [$open]] as $set) {
-            foreach ($set as $row) {
-                foreach (['actor_id', 'impersonator_id'] as $column) {
+        // each person on them, and what the rows call an account that has no name (first as a helper, then as the one who did it)
+        $called = [];
+        foreach (['impersonator' => 'impersonator_id', 'actor' => 'actor_id'] as $as => $column) {
+            foreach ([$rows, $sample, $open === null ? [] : [$open]] as $set) {
+                foreach ($set as $row) {
                     if ($row->getAttribute($column) !== null) {
-                        $ids[Cast::int($row->getAttribute($column))] = true;
+                        $id = Cast::int($row->getAttribute($column));
+                        $called[$id] = ($called[$id] ?? '') ?: Cast::string($row->getAttribute($as.'_label'));
                     }
                 }
             }
         }
-        $users = $this->peopleNamed(array_keys($ids));
+        $users = $this->peopleNamed(array_keys($called));
         $names = [];
         foreach ($users as $user) {
             $names[Cast::int($user->getKey())] = Cast::string($user->getAttribute('name'));
@@ -298,7 +300,7 @@ trait ShowsAuditLog
         foreach ($users as $user) {
             $ulid = Cast::string($user->getAttribute('ulid'));
             if (isset($sampled[Cast::int($user->getKey())]) || in_array($ulid, $this->people, true)) {
-                $people[] = ['value' => $ulid, 'label' => Cast::string($user->getAttribute('name'))];
+                $people[] = ['value' => $ulid, 'label' => trim(Cast::string($user->getAttribute('name'))) ?: ($called[Cast::int($user->getKey())] ?? '')];
             }
         }
         usort($people, fn (array $a, array $b): int => strcmp(VietnameseFold::text($a['label']), VietnameseFold::text($b['label'])));

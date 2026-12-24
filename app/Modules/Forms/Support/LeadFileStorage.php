@@ -23,6 +23,10 @@ use LogicException;
  * written as `application/octet-stream` + `attachment`, and the only way out is a signed link that
  * lives LINK_SECONDS, made after the permission check and the audit row
  * (LeadFileDownloadController).
+ *
+ * No code removes a website for good today (soft delete only); one that does must first empty the
+ * website's `leads/{site ulid}/` here and only then delete its rows: forms:sweep-files and
+ * forms:reconcile-files walk the websites there are, so nothing would find those files after.
  */
 final class LeadFileStorage
 {

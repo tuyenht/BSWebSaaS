@@ -12,6 +12,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\GridCategoryKey;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\TemplateSamples;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Media\Models\Media;
@@ -65,6 +66,7 @@ final readonly class PublishChecklist
     public function __construct(
         private ComponentRegistry $components,
         private TemplateSamples $samples,
+        private LegalDocumentSection $documents,
     ) {}
 
     /** Whether an error refuses publishing (config cms.publish_check.enforce); the list shows either way. */
@@ -483,7 +485,7 @@ final readonly class PublishChecklist
             'blocks' => $ulids === [] ? [] : $this->sharedBlocks(array_keys($ulids)),
             'alts' => $media === [] ? [] : Media::query()->whereIn('id', array_keys($media))->get(['id', 'alt'])
                 ->mapWithKeys(static fn (Media $m): array => [$m->id => array_map(Cast::string(...), $m->alt)])->all(),
-            'paths' => $paths === [] ? [] : array_fill_keys(SiteRoute::query()->whereIn('path', array_keys($paths))->distinct()->pluck('path')->map(Cast::string(...))->all(), true),
+            'paths' => $paths === [] ? [] : $this->openPaths(array_map(strval(...), array_keys($paths))),
         ];
     }
 
@@ -506,7 +508,8 @@ final readonly class PublishChecklist
 
     /**
      * The categories named by these keys or slugs, in these languages, one query. Slugs are read as text:
-     * a leakproof `=` that RLS lets the (site_id, locale, (slug::text)) index serve.
+     * a leakproof `=` that RLS lets the (site_id, locale, (slug::text)) index serve. A category of the
+     * «Văn bản» section the website's plan leaves out is not found, as in the block.
      *
      * @param  list<string>  $locales
      * @param  list<string>  $keys
@@ -520,6 +523,7 @@ final readonly class PublishChecklist
             ->join('taxonomies', 'taxonomies.id', '=', 'taxonomy_translations.taxonomy_id')
             ->whereIn('taxonomy_translations.locale', $locales)
             ->where(fn ($query) => $query->whereIn('taxonomies.ulid', $keys)->orWhereIn(DB::raw('taxonomy_translations.slug::text'), $slugs))
+            ->whereRaw(...$this->documents->openCategory('taxonomy_translations.taxonomy_id'))
             ->get(['taxonomy_translations.locale', 'taxonomy_translations.slug', 'taxonomies.ulid']);
         foreach ($rows as $row) {
             $found[$row->locale."\0key\0".strtoupper(Cast::string($row->getAttribute('ulid')))] = true;
@@ -527,6 +531,23 @@ final readonly class PublishChecklist
         }
 
         return $found;
+    }
+
+    /**
+     * Which of these addresses the website answers, one query: a post or category of the «Văn bản»
+     * section its plan leaves out is a missing page (RouteResolver).
+     *
+     * @param  list<string>  $paths
+     * @return array<string, true>
+     */
+    private function openPaths(array $paths): array
+    {
+        $open = SiteRoute::query()->whereIn('path', $paths)
+            ->whereRaw(...$this->documents->openEntry('routes.entry_id'))
+            ->where(fn ($query) => $query->whereNull('routes.taxonomy_id')->orWhereRaw(...$this->documents->openCategory('routes.taxonomy_id')))
+            ->distinct()->pluck('path')->map(Cast::string(...))->all();
+
+        return array_fill_keys($open, true);
     }
 
     /**
