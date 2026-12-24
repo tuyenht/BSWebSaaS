@@ -1,7 +1,7 @@
-# Release file: prod 8c2b5dc5 → 55ef63f2 (main on 25/12). Data checks only; the engine (scripts/deploy/deploy.sh)
+# Release file: prod 8c2b5dc5 → 6e88b3d4 (main on 25/12). Data checks only; the engine (scripts/deploy/deploy.sh)
 # does every generic step. Review this file and the printed plan:
-#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/8c2b5dc5-55ef63f2.sh
-# Range (`git log 8c2b5dc5..55ef63f2`):
+#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/8c2b5dc5-6e88b3d4.sh
+# Range (`git log 8c2b5dc5..6e88b3d4`):
 #
 # Migrations, seven, all before the new code, each in one transaction that gives up after 5 s of waiting for a lock:
 #   2141, two: one column on `billing_checkout_lines`, promotion_discount_vnd, 0 for every row and without a rewrite, a check
@@ -68,6 +68,14 @@
 #   saved, and a refusal is kept.
 # New read-only page «Gói & mức dùng»; staff may open a website again whose trial was paused. The list of «Văn bản» shows
 #   only where a plan has that section: none has it until `cms:open-legal-documents` runs, which this file does not.
+# The platform's name, tagline and support channels are read in one place (platform_settings, group `brand`), and the console
+#   has the screen «Thông tin» for them. Nothing is stored there today: every page and mail shows what the server's
+#   configuration says, as before. «Hướng dẫn» in the admin ends with the support channels that are set.
+# A tab of a website's admin left open stops working once its website is paused, suspended or closed; loading any page of a
+#   paused trial's admin opens it again, as before. Every website is open today.
+# A text of a page that is off the website, once rewritten, stays off when the page comes back, until it is published itself.
+# Staff may put a website on the free plan back on its customer's paid plan, and an import can take in the pictures of an old
+#   WordPress website: the server parts. No screen, command or schedule calls either yet.
 # In the code, switched off: writing a post with AI (bs-ai.write_post.enabled, false without its .env name), a passkey in place of the password and its
 #   screens (step 0 stops when a stored setting turns it on), sign-up and its Google button, and refusing to publish a page with errors (cms.publish_check.enforce is false:
 #   the builder lists them, nothing is refused). A sign-in with a passkey left open during the reload is asked for again.
@@ -96,7 +104,7 @@
 #   (nobody is signed in here): the list release_smoke prints last.
 # shellcheck shell=bash disable=SC2034
 OLD=8c2b5dc5f94b708444df7c0a80cca0594d563c4d
-TARGET=55ef63f298542adf036810e7477b8c183c9fb506
+TARGET=6e88b3d4b4aedf75f7bc03342c1a625e0b508a3c
 HOST=ckanvinh.vn
 # asked in step 0 (old code), step 4 and step 8, each with the same answer, whatever it is: the public pages, the sitemap,
 # robots.txt, the search and its suggestions, an unknown address, an address behind the default language's code (/vi/…)
@@ -475,6 +483,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       9. «Gói & mức dùng» và «Nhật ký» của trang đó mở được; «Chuyên mục»: mở hộp xoá một chuyên mục (không cần xoá) xem số bài đúng"
     echo "      10. trang chủ trên điện thoại, cửa sổ ẩn danh: bảng xin phép cookie hiện một lần, «Từ chối» được ghi nhớ khi sang trang khác"
     echo "      11. trang nền tảng, «Website»: có mục «Tạm dừng» (chưa có website nào trong đó là đúng)"
+    echo "      12. trang nền tảng, «Cài đặt» › «Thông tin»: tên nền tảng và các kênh hỗ trợ hiện đúng (chưa cần sửa); trong trang quản trị một website, cuối «Hướng dẫn» có các kênh đó"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới; lỗi cơ sở dữ liệu đã biết có thể được báo lại một lần như lỗi mới):"
     for s in "$REL_GUARD_MSG" 'The request ended in a fault' 'Scheduled background command failed' 'The work for website'; do
         echo "       grep -acF '$s' $PROD/storage/logs/laravel.log   (lúc này: $(rel_logged "$s"))"
