@@ -54,25 +54,25 @@
     $tid = 'confirm-title-'.$seed;
     $did = 'confirm-lines-'.$seed;
     //
-    // With `model`, Hủy, Escape and the backdrop hide the dialog in the browser at once (`shut`), then
+    // `open` is whether the question is shown (what the page's lock asks every dialog, DialogLock). With
+    // `model` the host's flag is `flag`: Hủy, Escape and the backdrop hide the dialog in the browser at once (`shut`), then
     // call the host's `cancel`, which resets the question on the server (#[Renderless] where nothing it
     // resets is drawn outside the dialog). The next time the server opens it, `shut` is dropped; a cancel
     // that fails (lost connection, a refused guard) shows the dialog again, as the server still has it open.
     $cancelCall = $alpine ? $cancel : 'dismiss()';
-    // taken out of the page while it is open: the page behind scrolls again
-    $leave = 'destroy() { if (this.up) { document.body.style.overflow = ``; } }';
+    $release = \App\Modules\Admin\Support\DialogLock::RELEASE;
     $data = $alpine
-        ? '{ get open() { return !!('.$state.'); }, get up() { return this.open; }, '.$leave.' }'
-        : "{ open: \$wire.entangle('".$model."').live, shut: false, get up() { return !! this.open && ! this.shut; },"
-            ." init() { this.\$watch('open', (v) => { if (v) { this.shut = false; } }); }, dismiss() { this.shut = true; this.\$wire.".$cancel.'().catch(() => { this.shut = false; }); }, '.$leave.' }';
+        ? '{ get open() { return !!('.$state.'); }, '.$release.' }'
+        : "{ flag: \$wire.entangle('".$model."').live, shut: false, get open() { return !! this.flag && ! this.shut; },"
+            ." init() { this.\$watch('flag', (v) => { if (v) { this.shut = false; } }); }, dismiss() { this.shut = true; this.\$wire.".$cancel.'().catch(() => { this.shut = false; }); }, '.$release.' }';
 @endphp
-<div x-data="{{ $data }}"
-     x-effect="document.body.style.overflow = up ? 'hidden' : ''"
-     @keydown.escape.window="up && {{ $cancelCall }}">
-    <div x-show="up" x-cloak class="fixed inset-0 z-90 flex items-end justify-center min-[600px]:items-center min-[600px]:p-4">
-        <div x-show="up" x-transition.opacity @click="{{ $cancelCall }}" class="absolute inset-0 bg-gray-900/45"></div>
+<div x-data="{{ $data }}" data-bs-modal
+     x-effect="if (open) { document.body.style.overflow = 'hidden'; } else { unlock(); }"
+     @keydown.escape.window="open && {{ $cancelCall }}">
+    <div x-show="open" x-cloak class="fixed inset-0 z-90 flex items-end justify-center min-[600px]:items-center min-[600px]:p-4">
+        <div x-show="open" x-transition.opacity @click="{{ $cancelCall }}" class="absolute inset-0 bg-gray-900/45"></div>
 
-        <div x-show="up" x-transition x-trap="up"
+        <div x-show="open" x-transition x-trap="open"
              role="alertdialog" aria-modal="true" aria-labelledby="{{ $tid }}" aria-describedby="{{ $did }}"
              @class(['relative flex max-h-[92dvh] w-full flex-col rounded-t-xl bg-surface shadow-lg min-[600px]:max-h-[calc(100dvh-2rem)] min-[600px]:rounded-md', $wide ? 'min-[600px]:max-w-130' : 'min-[600px]:max-w-120'])>
             <div class="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto px-5.5 pt-5 pb-4">

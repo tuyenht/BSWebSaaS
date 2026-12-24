@@ -46,3 +46,9 @@ it('keeps the tenant admin login switcher on the admin routes as a full-reload l
         // SPA morph would blank its iframe. The in-app topbar switcher keeps wire:navigate (no Turnstile).
         ->assertDontSee('wire:navigate');
 });
+
+it('leads nobody from a website\'s own language switch to the console', function (): void {
+    $this->get('http://a.test/admin/locale?set=ja&consent=client_id%3Dx')
+        ->assertRedirectContains('http://a.test/')
+        ->assertSessionHas('locale', 'ja');
+});

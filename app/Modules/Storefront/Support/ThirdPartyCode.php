@@ -11,7 +11,7 @@ use Illuminate\Http\Request;
 
 /**
  * Where code from outside the platform may run on a page: the website's extra embed code
- * (SiteEmbedCode) and its tracking tags (Tracking\GoogleTag, Tracking\AdPixels) share this one rule. The admin lives on
+ * (SiteEmbedCode) and its tracking tags (Tracking\GoogleTag, Tracking\AdPixels, Tracking\ChatWidget) share this one rule. The admin lives on
  * the same host (/admin), so a request that carries a session — a signed-in member, a visitor whose
  * form was just sent (StorefrontSession) — gets none of it, and neither does a preview, a request with
  * no resolved website host (the platform console, a job, a command) or anything but a GET/HEAD. Pages
