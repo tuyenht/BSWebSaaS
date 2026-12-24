@@ -26,6 +26,7 @@ use App\Modules\Admin\Http\Middleware\SetLocale;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Livewire\AcceptInvitation;
 use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Livewire\Activity\Index as ActivityIndex;
 use App\Modules\Admin\Livewire\AdminUiSettings;
 use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Livewire\Blocks\Editor as BlockEditor;
@@ -60,6 +61,7 @@ use App\Modules\Admin\Livewire\Platform\Notifications as PlatformNotifications;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
+use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as SiteDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as SiteIndex;
@@ -241,6 +243,8 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/notifications', PlatformNotifications::class)->name('platform.notifications');
         // The top-bar search's quick results (JSON): any operator; each group asks the right of its own screen.
         Route::get('/search/quick', [QuickSearchController::class, 'platform'])->middleware('throttle:'.QuickSearchController::LIMITER)->name('platform.search.quick');
+        // «Kết quả tìm kiếm», the full results of the same search: any operator; each group asks the right of its own screen.
+        Route::get('/search', PlatformSearchResults::class)->name('platform.search');
         // "Tài khoản của tôi": the operator's own account, the same page as a website's (own
         // profile, password, two-step sign-in, devices, linked accounts, preferences).
         Route::get('/account', Account::class)->name('platform.account');
@@ -477,6 +481,12 @@ Route::prefix(config('admin.prefix', 'admin'))
         // The website's roles, read-only: what each may do, who holds it. No `can:` here either: a
         // member without roles.manage sees the screen's own no-permission card.
         Route::get('/roles', RolesIndex::class)->name('admin.roles.index');
+
+        // «Nhật ký hoạt động»: who did what on this website. No `can:` here either: a member without
+        // activity.view sees the screen's own no-permission card, and the component asks again on every
+        // later request. Its file (CSV) asks activity.view and "not a support session" itself.
+        Route::get('/activity', ActivityIndex::class)->name('admin.activity.index');
+        Route::get('/activity/export', [AuditExportController::class, 'site'])->middleware('throttle:10,1')->name('admin.activity.export');
 
         // Dev-only design-system showcase (component mount() aborts in production).
         Route::get('/_gallery', ComponentGallery::class)->name('admin.gallery');

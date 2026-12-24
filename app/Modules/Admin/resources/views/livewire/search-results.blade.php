@@ -1,5 +1,6 @@
 @php
-    // «Kết quả tìm kiếm» (design board c-ket-qua-tim-kiem, inside the Shell: no padding or width of its own).
+    // «Kết quả tìm kiếm» (design board c-ket-qua-tim-kiem, inside the Shell: no padding or width of its own), one view
+    // for the website admin's page and the console's; the words that differ come from the page (ShowsSearchResults).
     // The keys (↑ ↓ between the field and the rows, Esc back to the field / clears it) are Alpine.data
     // 'bsSearchPage' (resources/js/admin-search-page.js), started by the lazy loader; without it the page
     // still works by Tab and Enter. A search that does not come back shows the board's «Chưa tìm được»
@@ -16,12 +17,12 @@
 <div class="@container/ks flex flex-col gap-4" data-ks>
     <header class="min-w-0">
         <h1 class="text-title font-semibold leading-[1.4] text-text-strong">{{ __('admin.search_page.title') }}</h1>
-        <p class="mt-1 text-body text-text-muted [text-wrap:pretty]">{{ __('admin.search_page.desc') }}</p>
+        <p class="mt-1 text-body text-text-muted [text-wrap:pretty]">{{ $desc }}</p>
     </header>
 
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div class="min-w-0 flex-[1_1_20rem]">
-            <x-bs-admin::search :label="__('admin.search_page.label')" :placeholder="__('admin.search_page.placeholder')"
+            <x-bs-admin::search :label="__('admin.search_page.label')" :placeholder="$placeholder"
                                 id="ks-q" data-ks-q maxlength="{{ \App\Modules\Admin\Support\Search\SearchQuery::MAX_LENGTH }}"
                                 wire:model.live.debounce.300ms="q" />
         </div>
@@ -90,7 +91,7 @@
                 </div>
             @elseif (! $searched)
                 <x-bs-admin::state-card state="empty" icon="ri-search-2" :title="__('admin.search_page.start_title')" data-ks-state="start">
-                    <p>{{ __('admin.search_page.start_text') }}</p>
+                    <p>{{ $startText }}</p>
                 </x-bs-admin::state-card>
             @elseif ($shown === [])
                 <x-bs-admin::state-card state="empty" icon="ri-search-eye" :title="__('admin.search_page.none_title', ['q' => $words])" data-ks-state="none">
@@ -123,9 +124,9 @@
                                             <span class="block font-semibold text-text-strong [overflow-wrap:anywhere]">{!! implode('', array_map(static fn (array $p): string => $p['hit'] ? '<mark class="'.$mark.'">'.e($p['s']).'</mark>' : e($p['s']), $r['parts'])) !!}</span>
                                             <span class="block text-small text-text-muted [overflow-wrap:anywhere]">{{ $r['meta'] }}</span>
                                         </span>
-                                        @if ($r['status'] !== null)
+                                        @if ($r['statusText'] !== null)
                                             <span class="@max-[37.4375rem]/ks:col-start-2 @max-[37.4375rem]/ks:justify-self-start">
-                                                <x-bs-admin::status-pill :status="$r['status']">{{ __('entries.status_'.$r['status']) }}</x-bs-admin::status-pill>
+                                                <x-bs-admin::status-pill :status="$r['status']">{{ $r['statusText'] }}</x-bs-admin::status-pill>
                                             </span>
                                         @endif
                                     </a>

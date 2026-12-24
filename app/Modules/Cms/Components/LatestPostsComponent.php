@@ -47,7 +47,8 @@ final class LatestPostsComponent implements Component
             ->where('type', 'post')
             ->where('status', 'published')
             ->with(['translations', 'routes'])
-            ->orderByDesc('published_at')
+            // nulls last: a backward walk of the posts list index
+            ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')
             ->limit($limit)
             ->get()
             ->map(function (Entry $entry) use ($locale): array {
