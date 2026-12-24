@@ -486,6 +486,8 @@ it('lets the owner switch support sign-in off and on again, each save stored and
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         Livewire::actingAs($owner)->test(AdvancedSettings::class)
             ->assertSee('Cho phép nhân viên hỗ trợ đăng nhập dưới tên thành viên')
+            ->assertSee('Công tắc này cũng cho nhân viên đó dùng ứng dụng đã kết nối (như Claude Code) để đọc website.')
+            ->assertSee('và các ứng dụng đó dừng đọc website ngay.')
             ->assertSee('Đang cho phép')
             ->assertSeeHtml('wire:click="toggleSupport"')
             ->assertSet('supportOn', true)

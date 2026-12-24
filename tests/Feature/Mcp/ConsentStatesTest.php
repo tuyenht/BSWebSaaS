@@ -122,7 +122,13 @@ it('keeps a request refused through every language', function (Closure $spoil, s
         $test->actingAs(mcpStaff('support'));
 
         return mcpConsentUrl(mcpRegistered());
-    }, 'not_member', 403],
+    }, 'no_right', 403],
+    'a website that lets no support staff in' => [function ($test): string {
+        $test->actingAs(mcpStaff());
+        mcpSupportAccess(false);
+
+        return mcpConsentUrl(mcpRegistered());
+    }, 'support_off', 403],
     'outside the network' => [function ($test): string {
         $test->withServerVariables(['REMOTE_ADDR' => '198.51.100.8'])->actingAs(mcpStaff());
         mcpAdminOnlyFrom(['203.0.113.0/24']);
@@ -299,9 +305,11 @@ it('writes every state in the four languages', function (string $code): void {
     ];
     mcpAdminOnlyFrom(['203.0.113.0/24']);
     $screens['outside_network'] = $this->get(mcpConsentUrl($new));
+    mcpSupportAccess(false);
+    $screens['support_off'] = $this->get(mcpConsentUrl($new));
     mcpAppOn($user, false);
     $screens['authenticator'] = $this->get(mcpConsentUrl($new).'&again=1');
-    $screens['not_member'] = $this->actingAs(mcpStaff('support'))->get(mcpConsentUrl($new));
+    $screens['no_right'] = $this->actingAs(mcpStaff('support'))->get(mcpConsentUrl($new));
 
     foreach ($screens as $name => $screen) {
         $words = in_array($name, ['consent', 'authenticator'], true) ? 'mcp.'.$name : 'mcp.stop.'.$name;

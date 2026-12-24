@@ -41,8 +41,9 @@ final readonly class ConsentRules
             return StopScreen::Expired;
         }
 
-        if (! $this->staff->allows($user)) {
-            return StopScreen::NotAllowed;
+        $refused = $this->staff->refusal($user);
+        if ($refused !== null) {
+            return $refused;
         }
         if (! $this->addresses->admits($request)) {
             return StopScreen::OutsideNetwork;

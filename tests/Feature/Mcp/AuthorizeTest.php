@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Registry\PermissionRegistry;
@@ -48,7 +49,7 @@ it('shows who asks for what, on which website and as whom, and writes nothing ye
     $screen->assertSee(__('mcp.consent.title'))->assertSee('a.test')->assertSee('Nguyễn Thu Hà')->assertDontSee($user->email)
         ->assertSee(mb_substr($user->email, 0, 1).'•••@')
         ->assertSeeInOrder([__('mcp.scope.read.name'), __('mcp.scope.import.name'), __('mcp.scope.redirects.name')])
-        ->assertSee(__('mcp.consent.term'))->assertDontSee('autofocus');
+        ->assertSee(__('mcp.consent.term'))->assertSee(__('mcp.consent.note'))->assertDontSee('autofocus');
     expect(mcpKeyOn($screen))->toHaveLength(40)
         ->and(DB::table('oauth_auth_codes')->count())->toBe(0)
         ->and(mcpAudited())->toBe([]);
@@ -159,7 +160,7 @@ it('stops staff whose group may not manage websites, an older account with a rol
         app(Tenancy::class)->enter(1, fn () => grantRole($user, 'owner', PermissionRegistry::TENANT_PERMISSIONS));
     }
 
-    mcpStopped($this->actingAs($user->fresh())->get(mcpConsentUrl(mcpRegistered())), 'not_member', 403);
+    mcpStopped($this->actingAs($user->fresh())->get(mcpConsentUrl(mcpRegistered())), 'no_right', 403);
 })->with(['support', 'billing'])->with(['no role on the website' => false, 'a role on the website' => true]);
 
 it('stops staff while the website\'s owner lets no support staff in, on that website only', function (): void {
@@ -167,41 +168,88 @@ it('stops staff while the website\'s owner lets no support staff in, on that web
     $client = mcpRegistered();
     mcpSupportAccess(false);
 
-    mcpStopped($this->get(mcpConsentUrl($client)), 'not_member', 403);
+    $stop = $this->get(mcpConsentUrl($client));
+    mcpStopped($stop, 'support_off', 403);
+    $stop->assertSee('auth-alert--info', false);
     $this->get(mcpConsentUrl($client, ['resource' => mcpUrl('/mcp/sites/'.MCP_SITE_B)]))->assertOk();
 
     mcpSupportAccess(true);
     mcpSupportAccess(false, 2);
     $this->get(mcpConsentUrl($client))->assertOk();
-    mcpStopped($this->get(mcpConsentUrl($client, ['resource' => mcpUrl('/mcp/sites/'.MCP_SITE_B)])), 'not_member', 403);
+    mcpStopped($this->get(mcpConsentUrl($client, ['resource' => mcpUrl('/mcp/sites/'.MCP_SITE_B)])), 'support_off', 403);
 });
 
-it('asks again whether the person may when they choose', function (Closure $change): void {
+it('says the first thing that is missing: the right, then the owner\'s switch, then the network', function (): void {
+    $user = mcpStaff('support');
+    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.8'])->actingAs($user);
+    $url = mcpConsentUrl(mcpRegistered());
+    mcpSupportAccess(false);
+    mcpAdminOnlyFrom(['203.0.113.0/24']);
+
+    mcpStopped($this->get($url), 'no_right', 403);
+    mcpStaffRole($user, 'super_admin');
+    mcpStopped($this->get($url), 'support_off', 403);
+    mcpSupportAccess(true);
+    mcpStopped($this->get($url), 'outside_network', 403);
+    mcpAdminOnlyFrom(null);
+    $this->get($url)->assertOk();
+});
+
+it('names the website to staff without the right only as the console does already: every group reads the customers, whose page lists their websites', function (): void {
+    foreach (array_diff(PermissionRegistry::platformRoleNames(), ['super_admin']) as $role) {
+        $user = mcpStaff($role);
+
+        expect(app(CustomerPermissions::class)->canView($user))->toBeTrue($role);
+        $this->actingAs($user)->get(mcpConsentUrl(mcpRegistered()))->assertSee('a.test')
+            ->assertSee(__('mcp.stop.no_right.text', ['website' => 'A']));
+    }
+});
+
+it('asks again whether the person may when they choose, and says why not', function (Closure $change, ?string $why): void {
     $user = mcpStaff();
     $client = mcpRegistered();
     $key = mcpKeyOn($this->actingAs($user)->get(mcpConsentUrl($client)));
     $change($user->fresh());
 
-    expect(mcpDecide($key)->getStatusCode())->toBe(403)
-        ->and(mcpGrant($client))->toBeNull()
+    $answer = mcpDecide($key)->assertForbidden();
+    if ($why !== null) {
+        mcpStopped($answer, $why, 403);
+    }
+    expect(mcpGrant($client))->toBeNull()
         ->and(DB::table('oauth_auth_codes')->count())->toBe(0);
 })->with([
-    'moved to support' => [fn (User $user) => mcpStaffRole($user, 'support')],
-    'moved to billing' => [fn (User $user) => mcpStaffRole($user, 'billing')],
+    'moved to support' => [fn (User $user) => mcpStaffRole($user, 'support'), 'no_right'],
+    'moved to billing' => [fn (User $user) => mcpStaffRole($user, 'billing'), 'no_right'],
     'an older account of the website, moved to support' => [function (User $user): void {
         mcpStaffRole($user, 'support');
         app(Tenancy::class)->enter(1, fn () => grantRole($user, 'owner', PermissionRegistry::TENANT_PERMISSIONS));
-    }],
-    'no longer staff' => [fn (User $user) => mcpStaffRole($user, null)],
-    'the owner lets no support staff in any more' => [fn () => mcpSupportAccess(false)],
+    }, 'no_right'],
+    // the console itself is closed to them
+    'no longer staff' => [fn (User $user) => mcpStaffRole($user, null), null],
+    'the owner lets no support staff in any more' => [fn () => mcpSupportAccess(false), 'support_off'],
+    'moved to support, and the switch is off as well' => [function (User $user): void {
+        mcpStaffRole($user, 'support');
+        mcpSupportAccess(false);
+    }, 'no_right'],
 ]);
 
-it('says why without naming the platform\'s brand or sending them to the website\'s administrator', function (): void {
-    foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
-        $said = json_decode((string) file_get_contents(lang_path($locale.'.json')), true)['mcp.stop.not_member.text'];
-        expect($said)->toContain(':website')->toContain('Claude Code')->not->toContain('Bảo Sơn')->not->toContain('Bao Son');
+it('calls the right, the switch and its page what the console and the website\'s settings call them, and never names the platform\'s brand', function (string $locale): void {
+    $said = json_decode((string) file_get_contents(lang_path($locale.'.json')), true);
+    $quoted = [
+        'mcp.stop.no_right.text' => ['rbac.role.super_admin', 'guide.sites.p1'],
+        'mcp.stop.support_off.text' => ['admin.adv.sp.title', 'admin.adv.title'],
+        'mcp.stop.outside_network.text' => ['admin.adv.title'],
+        'mcp.consent.note' => ['admin.adv.sp.title'],
+    ];
+
+    foreach ($quoted as $text => $names) {
+        expect($said[$text])->toContain(...array_map(fn (string $name): string => $said[$name], $names))
+            ->not->toContain('Bảo Sơn')->not->toContain('Bao Son');
+        if ($text !== 'mcp.consent.note') {
+            expect($said[$text])->toContain(':website');
+        }
     }
-});
+})->with(['vi', 'en', 'ja', 'zh']);
 
 it('sends a guest to sign in and brings them back to the same request', function (): void {
     $url = mcpConsentUrl(mcpRegistered());
