@@ -8,6 +8,7 @@ use App\Modules\Cms\Exceptions\TaxonomyChangeRejectedException;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
@@ -22,6 +23,7 @@ use Illuminate\Support\Facades\Gate;
  * holds the move to (it checks them all again when the move is made):
  *
  *  - a category never goes under itself or its own branch (those are not offered);
+ *  - a section the website's plan does not give takes no category in (section_read_only);
  *  - the tree stays within TaxonomyRules::MAX_DEPTH levels: the parent's level plus the height of
  *    the moved branch (depth_exceeded);
  *  - posts whose section runs an approval workflow never leave it (workflow_governed);
@@ -43,6 +45,7 @@ final readonly class CategoryMoveTargets
         private CategoryLimitGuard $guard,
         private EntryWorkflowResolver $workflows,
         private SiteLocale $locales,
+        private SectionWrites $writes,
     ) {}
 
     /**
@@ -82,6 +85,7 @@ final readonly class CategoryMoveTargets
 
         $groups = [];
         foreach ($candidates as $group) {
+            $shut = $this->writes->closed($group['section']);
             $options = [];
             foreach ($group['ids'] as $id) {
                 $row = $id === null ? null : $forest->get($id);
@@ -92,7 +96,7 @@ final readonly class CategoryMoveTargets
                 if ($needle !== '' && ($row === null || ! str_contains(CategoryScreen::fold($name), $needle))) {
                     continue;
                 }
-                $options[] = $this->option($context, $row, $name, $memo);
+                $options[] = $this->option($context, $row, $name, $memo, $shut);
             }
             if ($options !== []) {
                 $groups[] = [
@@ -108,9 +112,10 @@ final readonly class CategoryMoveTargets
     /**
      * @param  array<string, mixed>  $context
      * @param  array<string, bool>  $memo
+     * @param  bool  $shut  $parent is in a section the plan does not give
      * @return array<string, mixed>
      */
-    private function option(array $context, ?Taxonomy $parent, string $name, array &$memo): array
+    private function option(array $context, ?Taxonomy $parent, string $name, array &$memo, bool $shut): array
     {
         /** @var CategoryForest $forest */
         $forest = $context['forest'];
@@ -128,6 +133,8 @@ final readonly class CategoryMoveTargets
         $reason = null;
         if ($current) {
             $reason = null;
+        } elseif ($shut) {
+            $reason = 'section_read_only';
         } elseif ($level + $height > TaxonomyRules::MAX_DEPTH) {
             $reason = 'depth_exceeded';
         } elseif ($changesSection && $context['governed']) {

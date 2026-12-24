@@ -18,7 +18,7 @@
     use App\Modules\Admin\Support\SeoFields;
     use Illuminate\Support\Js;
 
-    $upsell = $readOnly && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->isOn();
+    $upsell = $readOnly && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->asksMember();
     $bandIcons = ['empty' => 'ri-edit', 'short' => 'ri-arrow-up', 'near' => 'ri-arrow-right-up', 'good' => 'ri-check', 'long' => 'ri-error-warning', 'over' => 'ri-close-circle'];
     // The name and summary meters are the shared part's (bsSeoFields): the name measured like a title, the summary like a short description.
     $infoConfig = SeoFields::clientConfig(['excerpt' => 'summary', 'title' => 'name', 'description' => null, 'pageTitle' => null, 'slug' => 'slug'], $address);

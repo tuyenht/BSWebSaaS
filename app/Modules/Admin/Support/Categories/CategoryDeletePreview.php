@@ -11,6 +11,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Support\Facades\Gate;
@@ -30,7 +31,7 @@ use Illuminate\Support\Facades\Gate;
  *  - locked: a section is built on one of them (never deleted); allowed: TaxonomyPolicy delete;
  *    governed: the section runs an approval workflow, so its posts may not leave it;
  *  - targets: where the items can go — same vocabulary, outside what goes (for a merge, outside
- *    the whole branch) — each with its refusal reason (workflow_governed, outside_category_limits).
+ *    the whole branch) — each with its refusal reason (section_read_only, workflow_governed, outside_category_limits).
  * A merge is a delete with the items moved and the sub-categories lifted (MergeTaxonomy).
  * A bounded number of queries, whatever the size of the tree.
  */
@@ -43,6 +44,7 @@ final readonly class CategoryDeletePreview
         private EntryWorkflowResolver $workflows,
         private CategoryScopes $scopes,
         private SiteLocale $locales,
+        private SectionWrites $writes,
     ) {}
 
     /**
@@ -71,6 +73,8 @@ final readonly class CategoryDeletePreview
 
         $groups = [];
         foreach ($candidates as $group) {
+            // a section the plan does not give takes nothing in; what is in it already may go to another category of it
+            $shut = $group['section'] !== $section['key'] && $this->writes->closed($group['section']);
             $options = [];
             foreach ($group['ids'] as $id) {
                 if ($id === null) {
@@ -81,7 +85,9 @@ final readonly class CategoryDeletePreview
                     continue;
                 }
                 $reason = null;
-                if ($governed && $forest->sectionOf($id) !== $from) {
+                if ($shut) {
+                    $reason = 'section_read_only';
+                } elseif ($governed && $forest->sectionOf($id) !== $from) {
                     $reason = 'workflow_governed';
                 } elseif ($limited && ! $this->scopes->coversId($viewer, $id, $taxonomy->vocabulary)) {
                     $reason = 'outside_category_limits';

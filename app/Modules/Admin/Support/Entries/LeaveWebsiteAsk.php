@@ -10,8 +10,8 @@ use Illuminate\Support\Js;
 
 /**
  * «Gỡ khỏi website?» for posts in a section the website's plan does not give: once off, this plan cannot put them
- * back, so it is asked first, in the list (one row or the ticked ones) and in the editor. $offer: the platform
- * invites to a higher plan (UpgradeInvitation::isOn(), asked once by the screen).
+ * back, so it is asked first, in the list (one row or the ticked ones) and in the editor. $offer: the
+ * member is asked to take a higher plan (UpgradeInvitation::asksMember(), asked once by the screen).
  */
 final class LeaveWebsiteAsk
 {

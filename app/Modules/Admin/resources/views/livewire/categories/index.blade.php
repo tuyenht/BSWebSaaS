@@ -9,7 +9,7 @@
     $u = fn (string $key, array $r = []): string => __('categories.ui_'.$key, $r);
     $supWhy = __('categories.reason_support_session');
     // the plan does not give the section: the reason its locked controls carry
-    $offer = $closed && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->isOn();
+    $offer = $closed && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->asksMember();
     $closedWhy = $closed ? \App\Modules\Admin\Support\UpgradeInvitation::words($products ? 'categories.reason_products_read_only' : 'categories.reason_section_read_only', $offer) : null;
     $j = fn (string $text): string => \Illuminate\Support\Js::from($text)->toHtml();
     $noun = $products ? $u('noun_products') : $u('noun_posts');

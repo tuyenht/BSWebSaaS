@@ -4,7 +4,7 @@
      for who may restore it). The trail and the screen's name stay above the card at every width — on a
      phone the admin's top bar is gone on this screen, and the trail is the way back. --}}
 @php
-    $upsell = $screen === 'ronew' && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->isOn();
+    $upsell = $screen === 'ronew' && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->asksMember();
     $cards = [
         'plan' => ['icon' => 'ri-lock-2', 'role' => 'status', 'title' => $offer['title'] ?? __('catalog.plan_title'), 'text' => $offer['benefit'] ?? __('catalog.plan_text')],
         'noperm' => ['icon' => 'ri-lock-2', 'role' => 'status',
@@ -41,7 +41,7 @@
                     <x-bs-admin::button color="primary" wire:click="restore" wire:loading.attr="disabled" wire:target="restore,undoLast">
                         <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('catalog.restore_action') }}
                     </x-bs-admin::button>
-                @elseif ($screen === 'ronew' && $supportMail !== '' && $upsell && \Illuminate\Support\Facades\Gate::allows('settings.manage'))
+                @elseif ($screen === 'ronew' && $supportMail !== '' && $upsell)
                     <x-bs-admin::button variant="outline" color="secondary" :href="'mailto:'.$supportMail">
                         <span>{{ __('admin.ro_strip.cta') }}</span><x-bs-admin::icon name="ri-arrow-right-up" class="size-4" />
                     </x-bs-admin::button>

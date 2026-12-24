@@ -2481,10 +2481,10 @@ final class Index extends Component
         $this->say($message, $all);
     }
 
-    /** Whether the platform invites to a higher plan (UpgradeInvitation): asked only where a lock of the plan is drawn. */
+    /** Whether a lock asks this member to take a higher plan (UpgradeInvitation): asked only where a lock of the plan is drawn. */
     private function offer(): bool
     {
-        return $this->offer ??= app(UpgradeInvitation::class)->isOn();
+        return $this->offer ??= app(UpgradeInvitation::class)->asksMember();
     }
 
     /** The name of the section this list shows when the website's plan does not give it (SectionWrites), or null. */

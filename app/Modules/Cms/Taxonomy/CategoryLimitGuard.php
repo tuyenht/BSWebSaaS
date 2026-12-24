@@ -179,7 +179,7 @@ final readonly class CategoryLimitGuard
     private function productsOpen(string $vocabulary): void
     {
         if ($vocabulary === CategoryScopes::PRODUCTS && $this->sections->productCategoriesClosed()) {
-            throw new TaxonomyChangeRejectedException('section_read_only');
+            throw new TaxonomyChangeRejectedException('products_read_only');
         }
     }
 
@@ -187,7 +187,7 @@ final readonly class CategoryLimitGuard
     private function intoOpen(?Taxonomy $at): void
     {
         if ($at !== null && $this->sections->closedAt($at)) {
-            throw new TaxonomyChangeRejectedException('section_read_only');
+            throw new TaxonomyChangeRejectedException($at->vocabulary === CategoryScopes::PRODUCTS ? 'products_read_only' : 'section_read_only');
         }
     }
 

@@ -2,7 +2,7 @@
     use Illuminate\Support\Js;
     use Illuminate\Support\Number;
 
-    $upsell = $readOnly && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->isOn();
+    $upsell = $readOnly && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->asksMember();
     // a list stops counting past the cap: such a count reads "hơn 10.000"
     $over = __('catalog.count_over');
     $fmt = fn (int|string $n): string => is_string($n) ? $n : ($n > $cap ? $over : Number::format($n, locale: app()->getLocale()));

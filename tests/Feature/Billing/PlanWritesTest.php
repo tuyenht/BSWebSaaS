@@ -512,16 +512,16 @@ describe('products in a plan without them', function (): void {
             ->assertDontSee(__('admin.ro_strip.cta'))
             ->assertDontSeeHtml('id="catalog-name"'));
 
-        // the way to a higher plan is shown only while the platform invites to one, and the button only to who may see the plan
+        // the way to a higher plan is shown only while the platform invites to one, and only to who may see the plan
         app(UpgradeInvitation::class)->set(true);
-        plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class)->assertDontSee(__('admin.ro_strip.cta'))->assertSee(__('catalog.ro_text_up')));
+        plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class)->assertDontSee(__('admin.ro_strip.cta'))->assertDontSee('âng gói'));
         $keeper = User::factory()->create();
         plwIn(1, fn () => grantRole($keeper, 'plw-keeper', ['catalog.view', 'catalog.manage', 'settings.manage']));
         app(TeamContext::class)->forget();
         $keeper = $keeper->fresh();
-        plwIn(1, fn () => Livewire::actingAs($keeper)->test(ProductEditor::class)->assertSee(__('admin.ro_strip.cta')));
-        plwIn(1, fn () => Livewire::actingAs($keeper)->test(ProductIndex::class)->assertSee(__('admin.ro_strip.cta')));
-        plwIn(1, fn () => Livewire::actingAs($member)->test(ProductIndex::class)->assertSee(__('catalog.ro_text_up'))->assertSee(__('catalog.ro_empty_text_up')));
+        plwIn(1, fn () => Livewire::actingAs($keeper)->test(ProductEditor::class)->assertSee(__('admin.ro_strip.cta'))->assertSee(__('catalog.ro_text_up')));
+        plwIn(1, fn () => Livewire::actingAs($keeper)->test(ProductIndex::class)->assertSee(__('admin.ro_strip.cta'))->assertSee(__('catalog.ro_text_up'))->assertSee(__('catalog.ro_empty_text_up')));
+        plwIn(1, fn () => Livewire::actingAs($member)->test(ProductIndex::class)->assertDontSee('âng gói'));
     });
 
     it('shows the list to read: the strip, no control that writes, the move to the Trash kept', function (): void {

@@ -858,7 +858,8 @@ it('keeps the product categories as they are while the plan takes no products: n
         fn () => app(MoveTaxonomy::class)->handle($one, $two, 0, true),
     ];
 
-    expect(array_map($refused, $writes))->toBe(array_fill(0, 5, 'section_read_only'))
+    expect(array_map($refused, $writes))->toBe(array_fill(0, 5, 'products_read_only'))
+        ->and(__('categories.reason_products_read_only'))->not->toBe('categories.reason_products_read_only')
         ->and(pscStored())->toBe($before)
         ->and(pscRefusal(fn () => app(SectionWrites::class)->guardCategory($one)))->toBe(__('catalog.err_plan_read_only'));
 
@@ -887,6 +888,20 @@ describe('the categories screen', function (): void {
                 ->assertViewHas('closed', false)
                 ->assertDontSeeHtml('data-read-only-strip')
                 ->assertDontSee(__('categories.reason_section_read_only'));
+        });
+
+        // what the dialogs offer is what the server takes: nothing goes into the closed section, its own may be merged there
+        $from = pscCategory('dich-vu-con', $this->services);
+        $own = pscCategory('tin-khac', $this->news);
+        pscIn(function () use ($from, $own): void {
+            $ok = fn (string $section, string $call, Taxonomy $category, mixed ...$with): array => collect(Livewire::withQueryParams(['section' => $section])->actingAs($this->member)
+                ->test(CategoriesScreen::class)->instance()->{$call}($section, $category->ulid, ...$with)[$call === 'moveTargets' ? 'groups' : 'targets'])
+                ->mapWithKeys(fn (array $group): array => [$group['section'] => collect($group['options'])->reject(fn (array $o): bool => $o['current'] ?? false)->pluck('reason')->unique()->values()->all()])->all();
+            $shut = ['section_read_only'];
+            expect($ok('services', 'moveTargets', $from)['posts'])->toBe($shut)
+                ->and($ok('posts', 'moveTargets', $own))->toMatchArray(['posts' => $shut, 'services' => [null]])
+                ->and($ok('services', 'deletePreview', $from, 'lift', null, true))->toMatchArray(['posts' => $shut, 'services' => [null]])
+                ->and($ok('posts', 'deletePreview', $own, 'lift', null, true))->toMatchArray(['posts' => [null], 'services' => [null]]);
         });
 
         // product categories: in the products' words, and with no other section to be moved to
@@ -987,7 +1002,7 @@ describe('the posts screens over a section the plan does not give', function ():
         pscIn(fn () => SiteLocale::query()->firstOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]));
 
         pscIn(function () use ($live, $open, $writer): void {
-            Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $live->ulid])->call('takeOffline');
+            Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $live->ulid])->call('takeOffline')->assertSet('statusTo', '');
             Livewire::withQueryParams(['locale' => 'en'])->actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid])->call('takeOffline');
             Livewire::withQueryParams([])->actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid])->call('takeOffline');
             expect($live->fresh()->status)->toBe('published')->and($open->fresh()->status)->toBe('published');
@@ -1187,15 +1202,15 @@ describe('the posts screens over a section the plan does not give', function ():
         expect(pscWords())->not->toContain('âng gói');   // a refusal says what the plan lacks, never an offer
 
         app(UpgradeInvitation::class)->set(true);
-        // the words name the offer to everyone, the button is for who may see the plan
+        // the offer, in words and as a button, is for who may see the plan; anyone else reads what the plan lacks
         $keeper = pscMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'taxonomies.manage', 'settings.manage']);
         foreach ([$list, $form, $tree] as $screen) {
-            $screen()->assertDontSee(__('admin.ro_strip.cta'));
+            $screen()->assertSeeHtml('data-read-only-strip')->assertDontSee(__('admin.ro_strip.cta'))->assertDontSee('âng gói');
             $screen($keeper)->assertSee(__('admin.ro_strip.cta'));
         }
-        $list()->assertSee(__('entries.ro_text_up'))->assertSeeHtml(e(LeaveWebsiteAsk::js('Tin tức', true)));
-        $form()->assertSee(__('entries.ro_text_up'))->assertSeeHtml('this.'.e(LeaveWebsiteAsk::js('Tin tức', true)));
-        $tree()->assertSee(__('categories.ui_ro_text_up'))->assertSee(__('categories.reason_section_read_only_up'));
+        $list($keeper)->assertSee(__('entries.ro_text_up'))->assertSeeHtml(e(LeaveWebsiteAsk::js('Tin tức', true)));
+        $form($keeper)->assertSee(__('entries.ro_text_up'))->assertSeeHtml('this.'.e(LeaveWebsiteAsk::js('Tin tức', true)));
+        $tree($keeper)->assertSee(__('categories.ui_ro_text_up'))->assertSee(__('categories.reason_section_read_only_up'));
         Livewire::withQueryParams([]);
     });
 

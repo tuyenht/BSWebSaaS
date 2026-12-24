@@ -2367,6 +2367,9 @@ final class Editor extends Component
         }
         $this->statusTo = EntryStatus::Archived->value;
         $this->save();
+        if ($this->status === EntryStatus::Published->value) {
+            $this->forgetChoice();   // refused: this form has no save that would clear the pick
+        }
     }
 
     /** The name of the section the form is in when the website's plan does not give it: the form is read only. */
@@ -3510,7 +3513,7 @@ final class Editor extends Component
             'actions' => $actions,
             'leave' => $leave = $this->leaveWords($actions, $locked || $closed !== null),
             'closed' => $closed,
-            'offer' => $closed !== null && app(UpgradeInvitation::class)->isOn(),
+            'offer' => $closed !== null && app(UpgradeInvitation::class)->asksMember(),
             'builder' => $this->builderShell($liveRow, $leave),
             'changes' => $this->changeCount(),
             'move' => $this->moveOpen && $this->moveWhy === '' ? $this->moveDialog() : null,

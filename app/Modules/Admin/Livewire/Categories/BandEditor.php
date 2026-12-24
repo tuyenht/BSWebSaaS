@@ -226,6 +226,7 @@ final class BandEditor extends Component
                 'blocks_invalid', 'blocks_too_many' => 'categories.band_err_body',
                 'outside_category_limits' => 'categories.reason_outside_category_limits',
                 'section_read_only' => 'categories.reason_section_read_only',
+                'products_read_only' => 'categories.reason_products_read_only',
                 default => 'categories.band_err_generic',
             }), 'error');
 

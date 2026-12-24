@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Support\Facades\Gate;
 
 /**
  * The platform switch "upgrade invitation" (owner 29/09; design.md §15.2). OFF by default: a
@@ -27,6 +28,15 @@ final readonly class UpgradeInvitation
     }
 
     /**
+     * Whether a lock asks this member to take a higher plan: the platform invites to one, and the member may see
+     * the plan (`settings.manage`, as PlanOffer). Anyone else reads only what the plan lacks.
+     */
+    public function asksMember(): bool
+    {
+        return $this->isOn() && Gate::allows('settings.manage');
+    }
+
+    /**
      * isOn() as SQL, for a screen that reads it inside a statement it runs anyway (no round trip of its own);
      * isOnFrom() reads what it yielded.
      *
@@ -45,7 +55,7 @@ final readonly class UpgradeInvitation
 
     /**
      * The words of a lock: "$key" says only what the plan lacks; "{$key}_up" also offers a higher plan, and is said
-     * only while the platform invites to one ($offer: isOn(), asked once by the screen).
+     * only to a member the lock asks to take one ($offer: asksMember(), asked once by the screen).
      *
      * @param  array<string, string|int>  $replace
      */
