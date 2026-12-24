@@ -11,7 +11,7 @@
  * shows, --sf-consent-h (set by sf-consent.js) lifts the floating contact buttons above it and
  * .sf-cookie-room keeps the end of the page scrollable clear of it. On a phone whose page has the bottom
  * contact strip (`--dock`, printed by the page), the bar and the saved line stand on that strip. The
- * bar's early script (StorefrontChrome) measures the height it needs before the first paint, so where
+ * bar's early script (StorefrontChrome) measures the height it needs and marks stacked buttons before the first paint, so where
  * scrollbars take no width (phones) large text does not make it grow once it is seen; only the strip's
  * height is a guess until sf-consent.js measures it.
  */
@@ -31,6 +31,7 @@
 .sf-cookie-room[hidden],
 .sf-cookie-toast__box[hidden],
 .sf-cookie__failed[hidden],
+.sf-cookie-toast__lost[hidden],
 .sf-cookie-dlg__gpc[hidden] {
     display: none;
 }
@@ -165,7 +166,6 @@
 /* While the website records a choice, the pressed button says so; it still answers a press. */
 .sf-cookie__btn[aria-busy="true"] {
     gap: 6px;
-    opacity: 0.85;
 }
 
 .sf-cookie__spin {
@@ -195,12 +195,8 @@
     margin-top: 2px;
 }
 
-.sf-cookie-dlg .sf-cookie__alert {
-    flex: none;
-}
-
 .sf-cookie-dlg .sf-cookie__failed {
-    margin: 0.75rem 1rem 0;
+    margin: 0.625rem 0 0;
 }
 
 .sf-cookie-room {
@@ -230,17 +226,16 @@
         overflow: auto;
     }
 
-    /* The bottom contact strip's height: measured by sf-consent.js; until then the strip's own sums (its
-       56px or the larger disc of a cell of 100px or more, gap, label and padding, and its border). */
-    /* At a large text size on a narrow phone, where the three do not fit beside each other, they stack with
-       «Đồng ý» first. */
+    /* At a large text size on a narrow phone, where the three do not fit beside each other, they stack in
+       the order Tab meets them, and the sheet (marked by both scripts) takes the height above the strip,
+       less 8px. */
     .sf-cookie {
         container-type: inline-size;
     }
 
     @container (max-width: 12rem) {
         .sf-cookie__actions {
-            flex-direction: column-reverse;
+            flex-direction: column;
         }
 
         .sf-cookie .sf-cookie__actions .sf-cookie__btn {
@@ -248,6 +243,13 @@
         }
     }
 
+    .sf-cookie[data-sf-stacked] {
+        max-height: calc(100vh - var(--sf-dock) - 8px);
+        max-height: calc(100dvh - var(--sf-dock) - 8px);
+    }
+
+    /* The bottom contact strip's height: measured by sf-consent.js; until then the strip's own sums (its
+       56px or the larger disc of a cell of 100px or more, gap, label and padding, and its border). */
     .sf-cookie--dock,
     .sf-cookie-toast--dock {
         --sf-dock: var(--sf-dock-h, calc(max(56px, 47px + 0.9rem) + 1px + env(safe-area-inset-bottom, 0px)));
@@ -326,6 +328,7 @@
     border: 0;
     border-radius: 14px 14px 0 0;
     background: var(--color-surface);
+    container-type: inline-size;
     box-shadow: 0 20px 50px rgb(15 23 42 / 30%);
     color: var(--color-text);
     font-size: 1rem;
@@ -374,7 +377,22 @@
     cursor: pointer;
 }
 
+/* The title and the switches, above the buttons: the switches scroll under the title, and with the not-saved
+   line showing (large text leaves them no room) title, line and switches scroll together. */
+.sf-cookie-dlg__scroll {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.sf-cookie-dlg__scroll:has(.sf-cookie__failed:not([hidden])) {
+    display: block;
+    overflow: auto;
+}
+
 .sf-cookie-dlg__body {
+    min-height: 0;
     padding: 0.375rem 1.375rem 0.5rem;
     overflow: auto;
 }
@@ -450,6 +468,20 @@
 @media (max-width: 767.98px) {
     .sf-cookie-dlg__foot .sf-cookie__btn {
         padding-inline: 0.3125rem;
+    }
+
+    .sf-cookie-dlg:has(.sf-cookie__failed:not([hidden])) {
+        max-height: 100%;
+    }
+
+    @container (max-width: 12rem) {
+        .sf-cookie-dlg__foot {
+            flex-direction: column;
+        }
+
+        .sf-cookie-dlg .sf-cookie-dlg__foot .sf-cookie__btn {
+            flex: none;
+        }
     }
 }
 
@@ -570,6 +602,51 @@
 
 .sf-cookie-toast__box .sf-icon {
     flex: none;
+}
+
+/* The notice for a save that failed with nothing on screen to say it: in the saved line's place, it stays
+   until dismissed. A warning red of its own: the website's roles have no danger colour. */
+.sf-cookie-toast__lost {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding: 10px 6px 10px 14px;
+    border-radius: 8px;
+    background: #9b2c16;
+    box-shadow: 0 6px 20px rgb(15 23 42 / 30%);
+    color: #fff;
+    font-size: 0.9375rem;
+    line-height: 1.45;
+}
+
+.sf-cookie-toast__lost > .sf-icon {
+    flex: none;
+    margin-top: 3px;
+}
+
+.sf-cookie-toast__lost > span {
+    flex: 1;
+    min-width: 0;
+}
+
+.sf-cookie-toast__x {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+}
+
+.sf-cookie-toast__x:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: -4px;
 }
 
 /* ───── The footer's consent links, at the end of its last line ───── */

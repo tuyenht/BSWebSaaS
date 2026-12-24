@@ -41,8 +41,13 @@
 //       notice the website no longer shows (422) reloads the page once, to ask with the current one; any
 //       other answer (429, 403, 5xx, no network, no answer in time) grants nothing and the bar (or the
 //       dialog) stays;
-//     - while it waits, the pressed button says so (aria-busy) and every button still answers a press; a grant
-//       that was not recorded puts a line in the bar and the dialog (role=alert) until the next press;
+//     - while it waits, the pressed button says so (aria-busy; the same grant pressed from the other place moves
+//       the words there) and every button still answers a press; a grant that was not recorded puts a line in the
+//       bar and the dialog (role=alert) until the next press. «Nothing has changed» is said only when that press
+//       turned no group off; else the line says the one is off and the other is not. With neither the bar nor the
+//       dialog on screen by then, a notice says it until dismissed or the next choice;
+//     - a choice saved in another tab while a grant waits is the newer one: the grant is not written over it,
+//       and this page follows the cookie;
 //     - the newest click decides: one made while a grant waits stops that grant (its request is aborted
 //       and a late answer to it is ignored);
 //     - a grant recorded on this page counts on it even when the browser keeps neither the cookie nor
@@ -144,6 +149,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
     const alert = bar?.querySelector('.sf-cookie__alert');
     const spinner = dialog.querySelector('template[data-sf-consent-busy]');
     const failures = d.querySelectorAll('[data-sf-consent-failed]');
+    const lost = d.querySelector('[data-sf-consent-lost]');
+    const scroller = dialog.querySelector('[data-sf-consent-scroll]');
     const strip = d.querySelector('.sf-fc-bar:not(.sf-fc-bar--ghost)');
     const gpcNote = dialog.querySelector('[data-sf-consent-gpc]');
     const switches = [...dialog.querySelectorAll('[data-sf-consent-group]')];
@@ -153,7 +160,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
     let watch = null;
     // each choice's number: only the newest one's answer counts
     let seq = 0;
-    // the grant waiting for the website's answer: {key: its cookie digits, stop()}
+    // the grant waiting for the website's answer: {key: its cookie digits, turned: whether it turned a group off, stop()}
     let pending = null;
     // gives the waiting button its own words back
     let restore = null;
@@ -380,12 +387,11 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
 
     const measure = () => {
         const lines = 2 * parseFloat(w.getComputedStyle(body).lineHeight);
-        // the failure line, where it shows, stands between the words and the buttons (12px: the bar's gap)
-        const failed = alert?.offsetHeight ? alert.offsetHeight + 12 : 0;
-        // with the buttons stacked (large text on a narrow phone) the sheet may take the whole height above
-        // the strip, less 8px
-        const need = w.getComputedStyle(actions).flexDirection === 'column-reverse' ? 'calc(100vh - var(--sf-dock, 0px) - 2.625rem - 9px)' : `${Math.ceil(body.offsetTop - title.offsetTop + lines + actions.offsetHeight + failed)}px`;
-        bar.style.setProperty('--sf-cookie-min', need);
+        // the failure line, where it shows, stands between the words and the buttons, the bar's gap with it
+        const failed = alert?.offsetHeight ? alert.offsetHeight + (parseFloat(w.getComputedStyle(bar).rowGap) || 12) : 0;
+        // the buttons stacked (large text on a narrow phone): sf-consent.css gives the sheet the height above the strip
+        bar.toggleAttribute('data-sf-stacked', w.getComputedStyle(actions).flexDirection === 'column');
+        bar.style.setProperty('--sf-cookie-min', `${Math.ceil(body.offsetTop - title.offsetTop + lines + actions.offsetHeight + failed)}px`);
         root.style.setProperty('--sf-consent-h', `${bar.offsetHeight}px`);
     };
     // where the focus goes when the bar it was in goes
@@ -458,9 +464,17 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
             }, 4000);
         }
     };
+    // the sentence inside $box for a save that could not be sent: the one for a save that also turned a group off
+    const word = (box, turned) => {
+        const words = box.querySelector('[data-mixed]');
+        words.textContent = turned ? words.dataset.mixed : words.dataset.plain;
+    };
     // the line that says a choice was not saved, in the bar and in the dialog
-    const fail = (on) => {
+    const fail = (on, turned = false) => {
         failures.forEach((line) => {
+            if (on) {
+                word(line, turned);
+            }
             line.hidden = !on;
         });
         if (bar && !bar.hidden) {
@@ -502,14 +516,20 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         const granted = valid() || {};
         const adds = GROUPS.some((group) => choice[group] && granted[group] !== true);
         if (adds && pending?.key === key) {
-            // the same grant is already on its way
+            // the same grant is already on its way: the wait shows on the button pressed now
+            idle();
+            busy(button);
             return;
         }
         const mine = ++seq;
+        const stopped = pending?.turned === true;
         pending?.stop();
         pending = null;
         idle();
         fail(false);
+        if (lost) {
+            lost.hidden = true;
+        }
 
         const from = bar && !bar.hidden ? 'banner' : 'settings';
         const before = valid();
@@ -577,6 +597,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         // a group turned off goes now, while the new one waits for the website: from every language's
         // answer the cookie holds (one made on another language's page included), and from this page
         const was = stored();
+        // whether this press, or the grant it stopped, turned off a group that was on
+        const turned = stopped || adsGo || off.some((group) => was?.[group] || granted[group] === true);
         if (adsGo || off.some((group) => was?.[group] || granted[group] === true || google([group]).length > 0)) {
             const kept = Object.fromEntries(GROUPS.map((group) => [group, choice[group] && granted[group] === true]));
             if (was && off.some((group) => was[group])) {
@@ -589,6 +611,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         }
 
         busy(button);
+        // the cookie as this grant leaves it: any other when the answer comes was saved after it, elsewhere
+        const sentWith = copies(own).join(';');
         const status = await new Promise((resolve) => {
             const ctl = typeof w.AbortController === 'function' ? new w.AbortController() : null;
             // no answer in time, or a later click: the request is aborted and nothing is granted
@@ -598,7 +622,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
                 resolve(0);
             };
             const timer = w.setTimeout(end, wait);
-            pending = { key, stop: end };
+            pending = { key, turned, stop: end };
             send(ctl?.signal).then(
                 (answer) => {
                     w.clearTimeout(timer);
@@ -616,16 +640,43 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         }
         pending = null;
         idle();
-        if (status >= 200 && status < 300) {
+        if (status >= 200 && status < 300 && copies(own).join(';') === sentWith) {
             keep();
+        } else if (status >= 200 && status < 300) {
+            follow(visitor);
         } else if (status === 422 && peek(RELOADED) !== cfg.v) {
             // the website shows another notice now: ask again with it (once per notice, should a kept copy
             // of the page still carry this one)
             put(RELOADED, cfg.v);
             reload();
         } else {
-            fail(true);
+            fail(true, turned);
+            if (scroller) {
+                scroller.scrollTop = 0;
+            }
+            // closed on a page that shows no bar: nothing on screen holds the line
+            if (lost && !dialog.hasAttribute('open') && (!bar || bar.hidden)) {
+                word(lost, turned);
+                lost.hidden = false;
+            }
         }
+    };
+    // A choice saved in another tab while this page's grant waited: that one stands. This page takes it as it
+    // would on loading, and keeps the visitor's key, which the website has recorded.
+    const follow = (visitor) => {
+        remember({ k: visitor });
+        const later = valid();
+        signal(later ?? {});
+        if (outdated()) {
+            stopAds(refused());
+        }
+        if (later) {
+            hideBar();
+            if (later.ads) {
+                allowAds(false);
+            }
+        }
+        shut();
     };
 
     const shut = () => {
@@ -678,6 +729,13 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
             shut();
         }
     };
+    lost?.querySelector('button').addEventListener('click', () => {
+        const inside = lost.contains(d.activeElement);
+        lost.hidden = true;
+        if (inside) {
+            toPage();
+        }
+    });
     bar?.addEventListener('click', act);
     dialog.addEventListener('click', act);
     for (const sw of switches) {

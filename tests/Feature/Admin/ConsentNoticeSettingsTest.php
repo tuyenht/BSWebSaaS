@@ -301,7 +301,7 @@ it('says under an empty field that the website still shows an earlier default, w
     cnsetEnglish();
     $admin = cnsetAdmin();
     $body = 'Cookie cần thiết giúp website chạy. Nếu bạn đồng ý, chúng tôi dùng thêm cookie để đếm lượt xem và hiện quảng cáo phù hợp. Đổi lựa chọn bất cứ lúc nào ở «Cài đặt cookie» cuối trang.';
-    $warning = 'Website đang hiện câu mặc định cũ, khác câu mặc định hiện nay. Câu mới sẽ hiện sau lần xuất bản tới.';
+    $warning = 'Website đang hiện câu mặc định cũ, khác câu mặc định hiện nay. Muốn đổi, hãy viết câu của riêng bạn rồi xuất bản.';
 
     // never published: the website shows today's defaults
     cnsetOpen($admin, fn (Testable $c): Testable => $c->assertDontSee($warning)->assertDontSeeHtml('placeholder="Theo mặc định"'));
@@ -312,7 +312,9 @@ it('says under an empty field that the website still shows an earlier default, w
     });
 
     cnsetOpen($admin, function (Testable $c) use ($warning, $body): void {
-        $c->assertSee($warning)->assertSee('Xem câu đang hiện')->assertSee($body)->assertSee('Đồng ý tất cả');
+        $c->assertSee($warning)->assertSee('Xem câu đang hiện')->assertSee($body)->assertSee('Đồng ý tất cả')
+            // words opened there stay open when another field is left
+            ->assertSeeHtml('<details wire:ignore.self>');
         expect(cnsetTag($c->html(), 'cn-body'))->toContain('placeholder="Theo mặc định"')->toContain('aria-describedby="cn-body-old"')
             ->and(cnsetTag($c->html(), 'cn-accept'))->toContain('placeholder="Theo mặc định"')->toContain('aria-describedby="cn-accept-old"')
             ->and(cnsetTag($c->html(), 'cn-reject'))->not->toContain('Theo mặc định');

@@ -75,6 +75,12 @@ it('prints the bar, the dialog and the footer link where the website asks for co
     expect(substr_count($html, 'data-sf-consent='))->toBe(1)
         ->and(substr_count($html, 'data-sf-consent-bar hidden>'))->toBe(1)
         ->and(substr_count($html, 'data-sf-consent-failed hidden>'))->toBe(2)
+        // the dialog's line stands with the title and the switches, in the part that scrolls
+        ->and($html)->toMatch('/data-sf-consent-scroll>.*sf-cookie-dlg__title.*sf-cookie-dlg__body">\s*<div class="sf-cookie__alert" role="alert">.*sf-cookie-dlg__intro/s')
+        // both sentences of a failure, and the notice for one that comes after the dialog was closed
+        ->toContain('data-mixed="Chưa lưu được. Nhóm bạn vừa tắt đã tắt; nhóm vừa bật thì chưa. Bấm lưu lại để thử lần nữa."')
+        ->toContain('data-sf-consent-lost hidden>')->toContain('aria-label="Đóng thông báo"')
+        ->toContain('data-mixed="Chưa lưu được lựa chọn cookie. Nhóm bạn vừa tắt đã tắt; nhóm vừa bật thì chưa. Mở «Cài đặt cookie» cuối trang để thử lại."')
         ->and($html)->toContain('data-sf-consent="'.e(json_encode(['l' => 'vi', 'v' => $version, 'p' => '/_consent', 'g' => ['analytics', 'ads'], 's' => 1], JSON_UNESCAPED_SLASHES)).'">')
         // the board's words, the three buttons, the dialog and its groups with the tools in use
         ->toContain('Website dùng cookie')->toContain('>Từ chối</button>')->toContain('>Tùy chọn</button>')->toContain('>Đồng ý</button>')->toContain('>Đồng ý tất cả</button>')

@@ -56,6 +56,8 @@ const WORDS = Object.fromEntries(['vi', 'en', 'ja', 'zh'].map((lang) => {
 const groupHtml = (group, name = group) => `<div class="sf-cookie-dlg__group"><p id="sf-cookie-g-${group}">${name}</p>
     <button type="button" class="sf-cookie-sw" role="switch" aria-checked="false" aria-labelledby="sf-cookie-g-${group}" data-sf-consent-group="${group}" data-on="Bật" data-off="Tắt"><span>Tắt</span><span class="sf-cookie-sw__track"></span></button></div>`;
 
+const failedHtml = (say) => `<div class="sf-cookie__alert" role="alert"><p data-sf-consent-failed hidden><span data-plain="${say('failed')}" data-mixed="${say('failed_mixed')}">${say('failed')}</span></p></div>`;
+
 const VERSION = 'default-aaaaaaaaaaaa';
 const KEY_B = 'B'.repeat(24);
 /** The island's memo for a visitor $key. */
@@ -77,7 +79,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
  * through $code (default: it arrives, as the built file hands itself over); $clears marks a page of a website
  * with pixels on its own domain (`t`), the pages that may not run them included.
  */
-function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform, inert, strip, observer, sizes, boot = true, run = true, google = true, ga4, pixels, clears = pixels !== undefined, code } = {}) {
+function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, cookie, memo, gpc, status = 204, bar = true, others = [], url = 'https://a.test/', said, wait, cleanup, view, platform, inert, strip, observer, sizes, stacked, boot = true, run = true, google = true, ga4, pixels, clears = pixels !== undefined, code } = {}) {
     const say = WORDS[lang] ?? WORDS.vi;
     const cfg = JSON.stringify({ l: lang, v: version, p: '/_consent', g: groups, ...(cleanup ? { c: cleanup } : {}), ...(platform ? { s: 1 } : {}), ...(inert ? { i: 1 } : {}), ...(clears ? { t: 1 } : {}), ...(pixels ? { x: pixels, u: '/build/pixels.js' } : {}) }).replace(/"/g, '&quot;');
     const tag = JSON.stringify({ ...(ga4 ? { ga4 } : {}), ads: ADS, a: false, now: false }).replace(/"/g, '&quot;');
@@ -86,8 +88,8 @@ function page({ groups = ['analytics', 'ads'], lang = 'vi', version = VERSION, c
 <a class="sf-skip" href="#main">Bỏ qua</a>
 ${bar ? `<div class="sf-cookie" role="region" aria-label="Thông báo cookie" data-sf-consent-bar hidden>
   <div class="sf-cookie__text"><p class="sf-cookie__title">Website dùng cookie</p><p class="sf-cookie__body" style="line-height: 21px">Cookie <a href="/chinh-sach">Chính sách</a></p></div>
-  <div class="sf-cookie__alert" role="alert"><p data-sf-consent-failed hidden>${say('failed')}</p></div>
-  <div class="sf-cookie__actions"><button type="button" data-sf-consent-do="options">Tùy chọn</button>
+  ${failedHtml(say)}
+  <div class="sf-cookie__actions"${stacked ? ' style="flex-direction: column"' : ''}><button type="button" data-sf-consent-do="options">Tùy chọn</button>
   <button type="button" data-sf-consent-do="reject">Từ chối</button>
   <button type="button" data-sf-consent-do="accept">Đồng ý</button></div>
 </div>
@@ -96,18 +98,20 @@ ${boot ? `<script data-sf-consent-boot="${lang}:${version}"${platform ? ' data-s
 <footer><button type="button" data-sf-consent-open>Cài đặt cookie</button></footer>
 ${bar ? '<div class="sf-cookie-room" hidden></div>' : ''}
 <dialog class="sf-cookie-dlg" id="sf-cookie-dlg" data-sf-consent="${cfg}">
-  <button type="button" data-sf-consent-do="close" aria-label="Đóng">×</button>
+  <div data-sf-consent-scroll><button type="button" data-sf-consent-do="close" aria-label="Đóng">×</button>
+  ${failedHtml(say)}
   ${groups.includes('ads') ? '<p data-sf-consent-gpc hidden>GPC</p>' : ''}
   <p id="sf-cookie-g-necessary">${say('necessary')}</p>
   <button type="button" role="switch" aria-checked="true" disabled>Luôn bật</button>
   ${groups.map((group) => groupHtml(group, say(group))).join('')}
-  <div class="sf-cookie__alert" role="alert"><p data-sf-consent-failed hidden>${say('failed')}</p></div>
+  </div>
   <template data-sf-consent-busy><svg class="sf-cookie__spin"></svg><span>${say('saving')}</span></template>
   <button type="button" data-sf-consent-do="reject">Từ chối</button>
   <button type="button" data-sf-consent-do="save">Lưu lựa chọn</button>
   <button type="button" data-sf-consent-do="accept">Đồng ý tất cả</button>
 </dialog>
 <div class="sf-cookie-toast" role="status"><span class="sf-cookie-toast__box" hidden><span data-all="${say('saved_all')}" data-choice="${say('saved_choice')}">${say('saved_none')}</span></span><span class="sf-cookie-toast__box" hidden><span>${say('blocked')}</span></span></div>
+<div class="sf-cookie-toast" role="alert"><div data-sf-consent-lost hidden><span data-plain="${say('failed_closed')}" data-mixed="${say('failed_closed_mixed')}">${say('failed_closed')}</span><button type="button" aria-label="${say('failed_close')}">×</button></div></div>
 ${strip === undefined ? '' : '<div class="sf-fc-bar sf-fc-bar--ghost"></div><nav class="sf-fc-bar"></nav>'}
 </body>`,
         {
@@ -1999,9 +2003,129 @@ test('the bar stands on top of a raised call button, not on the strip’s own ed
     assert.equal(p.d.documentElement.style.getPropertyValue('--sf-dock-h'), '84px');
 });
 
-test('where large text stacks the bar’s buttons, the sheet may take the whole height above the strip', () => {
-    const p = page({ run: false });
-    p.$('.sf-cookie__actions').style.flexDirection = 'column-reverse';
-    p.go();
-    assert.equal(p.bar.style.getPropertyValue('--sf-cookie-min'), 'calc(100vh - var(--sf-dock, 0px) - 2.625rem - 9px)');
+test('where large text stacks the bar’s buttons, the early script and the island mark the bar the same way', () => {
+    for (const setup of [{ run: false }, { boot: false }]) {
+        const stacked = page({ ...setup, stacked: true, sizes: SIZES });
+        assert.equal(stacked.bar.hasAttribute('data-sf-stacked'), true, JSON.stringify(setup));
+        assert.equal(stacked.bar.style.getPropertyValue('--sf-cookie-min'), '160px');
+        assert.equal(page({ ...setup, sizes: SIZES }).bar.hasAttribute('data-sf-stacked'), false);
+    }
+});
+
+test('the gap before the failure line is the bar’s own, which grows with the text', async () => {
+    const p = page({ status: 500, sizes: { ...SIZES, 'sf-cookie__alert': { offsetHeight: (box) => (box.firstElementChild.hidden ? 0 : 60) } } });
+    p.bar.style.rowGap = '24px';
+    const need = () => parseFloat(p.bar.style.getPropertyValue('--sf-cookie-min'));
+    const before = need();
+    await p.click(ACCEPT);
+    assert.equal(need(), before + 84);
+});
+
+const SAVE = '#sf-cookie-dlg [data-sf-consent-do="save"]';
+const MIXED = 'Chưa lưu được. Nhóm bạn vừa tắt đã tắt; nhóm vừa bật thì chưa. Bấm lưu lại để thử lần nữa.';
+const CLOSED = 'Chưa lưu được lựa chọn cookie, chưa có gì thay đổi. Mở «Cài đặt cookie» cuối trang để thử lại.';
+const CLOSED_MIXED = 'Chưa lưu được lựa chọn cookie. Nhóm bạn vừa tắt đã tắt; nhóm vừa bật thì chưa. Mở «Cài đặt cookie» cuối trang để thử lại.';
+/** Opens the dialog of a page with statistics saved, turns $switches and saves. */
+const change = async (p, ...switches) => {
+    await p.click('[data-sf-consent-open]');
+    for (const group of switches) await p.click(`[data-sf-consent-group="${group}"]`);
+    await p.click(SAVE);
+};
+/** The notice that stays, or null. */
+const lost = (p) => {
+    const box = p.$('[data-sf-consent-lost]');
+    return box.hidden ? null : box.querySelector('span').textContent;
+};
+
+test('a save that turned a group off and one on, and could not be sent, says which of the two holds', async () => {
+    const p = page({ cookie: V('100'), status: 500 });
+    await change(p, 'analytics', 'ads');
+    assert.equal(failure(p, 1), MIXED);
+    assert.equal(p.consentCookie(), V('000'));
+    assert.equal(lost(p), null, 'the dialog shows the line');
+
+    // pressed again, it turns nothing off any more
+    await p.click(SAVE);
+    assert.equal(failure(p, 1), FAILED);
+});
+
+test('a grant stopped by a newer one still counts as what turned a group off', async () => {
+    const p = page({ cookie: V('100'), status: 'hold' });
+    await change(p, 'analytics', 'ads');
+    p.answer.status = 500;
+    await p.click('#sf-cookie-dlg [data-sf-consent-do="accept"]');
+    assert.equal(failure(p, 1), MIXED);
+});
+
+test('a save that fails after the dialog was closed, with no bar, leaves a notice until it is dismissed', async () => {
+    for (const setup of [{ bar: false }, { cookie: V('100') }]) {
+        const p = page({ ...setup, status: 'hold', wait: 60000 });
+        await change(p, 'ads');
+        await p.click('#sf-cookie-dlg [data-sf-consent-do="close"]');
+        p.held[0].resolve(500);
+        await settle();
+        assert.equal(lost(p), CLOSED, JSON.stringify(setup));
+        assert.equal(p.$('[data-sf-consent-lost]').parentElement.getAttribute('role'), 'alert');
+
+        // opening the dialog is not dismissing it
+        await p.click('[data-sf-consent-open]');
+        await p.click('#sf-cookie-dlg [data-sf-consent-do="close"]');
+        assert.equal(lost(p), CLOSED);
+
+        p.$('[data-sf-consent-lost] button').focus();
+        await p.click('[data-sf-consent-lost] button');
+        assert.equal(lost(p), null);
+        assert.equal(p.d.activeElement, p.$('main'), 'the focus stays on the page');
+    }
+});
+
+test('the notice says what holds when that save also turned a group off, and a new choice takes it away', async () => {
+    const p = page({ cookie: V('100'), status: 'hold' });
+    await change(p, 'analytics', 'ads');
+    await p.click('#sf-cookie-dlg [data-sf-consent-do="close"]');
+    p.held[0].resolve(500);
+    await settle();
+    assert.equal(lost(p), CLOSED_MIXED);
+
+    await p.click('[data-sf-consent-open]');
+    await p.click('#sf-cookie-dlg [data-sf-consent-do="reject"]');
+    assert.equal(lost(p), null);
+});
+
+test('no notice while the bar or the dialog shows the line', async () => {
+    const p = page({ status: 'hold' });
+    await change(p, 'ads');
+    await p.click('#sf-cookie-dlg [data-sf-consent-do="close"]');
+    p.held[0].resolve(500);
+    await settle();
+    assert.equal(failure(p, 0), FAILED);
+    assert.equal(lost(p), null);
+});
+
+test('the same grant pressed from the other place shows the wait there, and is not sent twice', async () => {
+    const p = page({ status: 'hold' });
+    await p.click(ACCEPT);
+    await p.click('.sf-cookie [data-sf-consent-do="options"]');
+    const inDialog = '#sf-cookie-dlg [data-sf-consent-do="accept"]';
+    await p.click(inDialog);
+    assert.equal(p.posts.length, 1);
+    assert.equal(p.$(inDialog).textContent, 'Đang lưu…');
+    assert.equal(p.$(ACCEPT).textContent, 'Đồng ý');
+    p.held[0].resolve(204);
+    await settle();
+    assert.equal(p.$(inDialog).textContent, 'Đồng ý tất cả');
+    assert.equal(p.consentCookie(), V('110'));
+});
+
+test('a refusal saved in another tab while a grant waits is not written over by that grant', async () => {
+    const p = page({ status: 'hold' });
+    await p.click(ACCEPT);
+    p.d.cookie = `__Host-bs_consent=${V('000')}; Path=/; Secure`;
+    p.held[0].resolve(204);
+    await settle();
+    assert.equal(p.consentCookie(), V('000'));
+    assert.deepEqual(p.configs(), [], 'nothing is granted on this page');
+    assert.equal(p.bar.hidden, true, 'the choice made there answers this notice');
+    assert.equal(p.line(), null);
+    assert.equal(failure(p), null);
 });
