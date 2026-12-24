@@ -3,6 +3,7 @@
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /*
@@ -573,4 +574,54 @@ it('is taken back and built again without touching any other table', function ()
         $admin->rollBack();
     }
     expect($timeout)->toBe('5s');
+});
+
+it('is not taken back once a promotion was approved, stopped or used, and loses nothing then', function (string $state): void {
+    $by = prsUser();
+    $id = prsDraft($by);
+    prsSet($id, prsSubmission($by))();
+    if ($state === 'stopped') {
+        prsSet($id, ['status' => 'stopped', 'stopped_by' => $by, 'stopped_at' => now()])();
+    }
+    if ($state === 'used') {
+        prsUse($id, prsCheckout())();
+    }
+    $rows = fn (): array => array_map(fn (string $table): int => DB::table($table)->count(), [
+        'billing_promotions', 'billing_promotion_codes', 'billing_promotion_benefits', 'billing_promotion_redemptions',
+    ]);
+    $before = $rows();
+    try {
+        $refused = [prsFailure(fn () => billingPromotionsDown()), prsFailure(fn () => customPlanSetsDown())];
+    } finally {
+        // had it gone through, the tests after this one still find the tables
+        if (! Schema::connection('pgsql_admin')->hasTable('billing_promotions')) {
+            billingPromotionsUp();
+        }
+    }
+
+    expect($refused[0])->toContain('the promotions are not rolled back')
+        ->and($refused[1])->toBe($refused[0])                                                          // refused first: the later files keep theirs too
+        ->and(Schema::connection('pgsql_admin')->hasTable('ai_credit_lots'))->toBeTrue()
+        ->and($before)->toBe([1, 1, 1, $state === 'used' ? 1 : 0])
+        ->and($rows())->toBe($before);
+})->with(['approved', 'stopped', 'used']);
+
+it('is taken back while its promotions are drafts, waiting or rejected', function (): void {
+    [$by, $super] = [prsUser(), prsUser('super_admin')];
+    [, $waiting, $rejected] = [prsDraft($by), prsDraft($by, ['budget_vnd' => null]), prsDraft($by, ['budget_vnd' => null])];
+    prsSet($waiting, prsSubmission($by, true))();
+    prsSet($rejected, prsSubmission($by, true))();
+    prsSet($rejected, ['status' => 'rejected', 'decision_note' => 'Chưa phù hợp', 'decided_by' => $super, 'decided_at' => now()])();
+    $there = fn (): bool => Schema::connection('pgsql_admin')->hasTable('billing_promotions');
+    try {
+        $failure = prsFailure(fn () => billingPromotionsDown());
+        $gone = ! $there();
+    } finally {
+        if (! $there()) {
+            billingPromotionsUp();
+        }
+    }
+
+    expect($failure)->toBeNull()->and($gone)->toBeTrue()
+        ->and(DB::table('billing_promotions')->count())->toBe(0);
 });

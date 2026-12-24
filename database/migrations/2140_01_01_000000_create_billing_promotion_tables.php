@@ -69,8 +69,8 @@ use Illuminate\Support\Facades\DB;
  * New, empty tables, indexed inside this migration's transaction. The foreign keys take a brief SHARE ROW
  * EXCLUSIVE lock on users, tenants, billing_items and billing_checkouts (their writers wait, their readers
  * do not); lock_timeout 5 s, in down() too. No existing table, function or path changes. down() drops these
- * tables and functions only, whatever they hold, as the subscription and checkout tables' down() does: it is
- * for a release whose promotions were never used.
+ * tables and functions only, and refuses, dropping nothing, once a promotion was approved or used: what a
+ * customer was promised or given is not thrown away.
  */
 return new class extends Migration
 {
@@ -524,6 +524,18 @@ return new class extends Migration
 
         DB::statement("SET LOCAL lock_timeout = '5s'");
         DB::unprepared(<<<'SQL'
+            -- held first: nothing is approved or used between the check and the drop (a use locks its programme)
+            LOCK TABLE public.billing_promotions IN ACCESS EXCLUSIVE MODE;
+
+            DO $do$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM public.billing_promotions WHERE status IN ('approved', 'stopped'))
+                    OR EXISTS (SELECT 1 FROM public.billing_promotion_redemptions) THEN
+                    RAISE EXCEPTION 'billing: a promotion was approved or used, the promotions are not rolled back' USING ERRCODE = 'check_violation';
+                END IF;
+            END
+            $do$;
+
             DROP TABLE IF EXISTS public.billing_promotion_reversals, public.billing_promotion_redemptions, public.billing_promotion_accounts,
                 public.billing_promotion_benefits, public.billing_promotion_codes, public.billing_promotions;
             DROP FUNCTION IF EXISTS public.billing_promotion_reversal_guard(), public.billing_promotion_redemption_guard(),
