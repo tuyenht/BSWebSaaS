@@ -13,6 +13,7 @@ use App\Modules\Admin\Support\Mail\MailTemplateDefaults;
 use App\Modules\Admin\Support\Mail\MailTemplateRenderer;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
 use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Support\Cast;
@@ -116,7 +117,7 @@ final readonly class MailTemplateAiRun
         }
         $state = $this->quota->state($this->ai->period());
         if ($state['left'] < $units) {
-            return self::stop(__('entries.ai.err_quota', ['words' => self::number($units), 'left' => self::number($state['left'])]));
+            return self::stop(AiWordsShort::tooFew($units, $state));
         }
         $siteId = app(CurrentSite::class)->id();
         $paused = $this->ai->pausedFor(AiTask::Translate, $siteId);
@@ -138,9 +139,14 @@ final readonly class MailTemplateAiRun
             if (! $this->still($key, $to, $source)) {
                 return self::skip(__('admin.mt_ai_changed', $names));
             }
-            $held = $this->ai->reserve($slot, $units, $state['limit']);
-            if ($held !== true) {
-                return self::stop(__($held === null ? 'entries.ai.err_busy' : 'entries.ai.err_held'));
+            $why = match ($this->ai->reserve($slot, $units, $state['limit'])) {
+                AiReserve::Held => null,
+                AiReserve::Full => 'entries.ai.err_held',
+                AiReserve::Expiring => 'entries.ai.err_expiring',
+                AiReserve::Busy => 'entries.ai.err_busy',
+            };
+            if ($why !== null) {
+                return self::stop(__($why));
             }
             $reached = true;
             $slot->begin();
@@ -399,11 +405,6 @@ final readonly class MailTemplateAiRun
     private static function count(array $send): int
     {
         return $send === [] ? 0 : max(1, AiWordQuota::words(array_values($send)));
-    }
-
-    private static function number(int $n): string
-    {
-        return number_format($n, 0, ',', '.');
     }
 
     /** @return Result */

@@ -6,6 +6,8 @@ use App\Modules\Admin\Livewire\EmailTemplates;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Ai\AiUsageLedger;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Ai\MailTemplateAiRun;
+use App\Modules\Admin\Support\Mail\MailTemplateStore;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
@@ -576,6 +578,8 @@ it('says that paid words are about to run out wherever a call is refused for it,
         Livewire::actingAs($this->member)->test(ConsentNoticeSettings::class)
             ->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en')->call('translate')
             ->assertSet('aiNote', $message);
+        app(MailTemplateStore::class)->put('contact', 'vi', 'Cảm ơn {customer_name}', '<p>Chào {customer_name}</p>');
+        expect(app(MailTemplateAiRun::class)->run('contact', 'en'))->toMatchArray(['ok' => false, 'stop' => true, 'message' => $message, 'words' => 0]);
     });
 
     TextTranslationAgent::assertNeverPrompted();
