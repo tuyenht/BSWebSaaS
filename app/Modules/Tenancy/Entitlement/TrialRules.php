@@ -105,6 +105,23 @@ final readonly class TrialRules
     }
 
     /**
+     * The limit $key (ENTRIES, PRODUCTS) as SQL, for a screen that reads it inside a statement it runs anyway;
+     * limitFrom() reads what it yielded. Inside a site context only.
+     *
+     * @return array{0: string, 1: list<int|string>} the SQL and its bindings
+     */
+    public function limitExpression(string $key): array
+    {
+        return $this->entitlement->featureValueExpression($key);
+    }
+
+    /** The limit $key from what limitExpression() yielded. */
+    public function limitFrom(mixed $stored, string $key): int
+    {
+        return Cast::int($this->entitlement->valueFrom($stored, $key));
+    }
+
+    /**
      * isTrial() as SQL, for a screen that reads it inside a statement it runs anyway: true on the free trial, false
      * or NULL otherwise (no plan, a website in the trash). Without a site context, false.
      *
@@ -206,10 +223,11 @@ final readonly class TrialRules
     /**
      * Whether one more row fits under the cap $key (ENTRIES, PRODUCTS, FORM_LEADS) on the current website. Call it in
      * the transaction that writes the row, before the write. A website without a cap (every plan but the
-     * trial) costs one query and waits for nobody. A capped one takes the cap's lock for the website,
-     * held to the end of the transaction, so two saves cannot both take the last place, then counts the
-     * rows it holds: $count is given the cap and need not count past it. Take the lock before any other
-     * lock the write takes (the page tree's, PageRules::lock).
+     * trial) costs one query and waits for nobody here; a plan with a number of pages takes the lock of
+     * ENTRIES for each new page (Cms's PageCap). A capped one takes the cap's lock for the website, held to
+     * the end of the transaction, so two saves cannot both take the last place, then counts the rows it
+     * holds: $count is given the cap and need not count past it. Take the lock before any other lock the
+     * write takes (the page tree's, PageRules::lock).
      *
      * @param  Closure(int): int  $count
      */
@@ -219,9 +237,24 @@ final readonly class TrialRules
         if ($limit >= FeatureRegistry::LIMIT_MAX) {
             return true;
         }
-        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['trial-cap:'.$key.':'.$this->current->id()]);
+        $this->lock($key);
 
         return $count($limit) < $limit;
+    }
+
+    /**
+     * The lock of the cap $key for the current website, held to the end of the transaction (taking it again
+     * is free). With $wait false it is taken only when nobody else holds it; whether it is held now.
+     */
+    public function lock(string $key, bool $wait = true): bool
+    {
+        $name = ['trial-cap:'.$key.':'.$this->current->id()];
+        if (! $wait) {
+            return (bool) DB::scalar('select pg_try_advisory_xact_lock(hashtextextended(?, 0))', $name);
+        }
+        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', $name);
+
+        return true;
     }
 
     /** A limit's value for the current website, in one query (a site context), else the registry default. */

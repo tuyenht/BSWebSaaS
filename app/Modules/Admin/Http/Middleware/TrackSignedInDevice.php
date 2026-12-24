@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Http\Middleware;
 
+use App\Modules\Admin\Support\SessionHost;
 use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -61,7 +62,7 @@ final readonly class TrackSignedInDevice
 
         $session = $request->session();
         $before = self::marker($session);
-        if ($this->endedFor($request)) {
+        if ($this->endedOnThisHost($request) || $this->endedFor($request)) {
             Auth::logout();
             $session->invalidate();
             $session->regenerateToken();
@@ -81,9 +82,18 @@ final readonly class TrackSignedInDevice
     }
 
     /**
-     * Whether the signed-in session the request carries was ended (signedOut below): what handle()
-     * signs out. Reads only, so a page that runs without this middleware (the storefront) can treat
-     * such a session as a visitor's.
+     * HoldSessionToHost ended this request's session. A page then opens as for a visitor; a change
+     * sent from a page of that session (a Livewire update) is refused here, as for an ended session.
+     */
+    private function endedOnThisHost(Request $request): bool
+    {
+        return $request->attributes->get(HoldSessionToHost::ENDED) === true && ! $request->isMethodSafe();
+    }
+
+    /**
+     * Whether the signed-in session the request carries was ended (signedOut below) or belongs to
+     * another host (SessionHost): what handle() signs out. Reads only, so a page that runs without
+     * this middleware (the storefront) can treat such a session as a visitor's.
      */
     public function endedFor(Request $request): bool
     {
@@ -93,6 +103,9 @@ final readonly class TrackSignedInDevice
         $user = Auth::user();
         if (! $user instanceof User) {
             return false;
+        }
+        if (! SessionHost::holds($request)) {
+            return true;
         }
         $session = $request->session();
 
@@ -185,8 +198,8 @@ final readonly class TrackSignedInDevice
     }
 
     /**
-     * Stamp the session that just signed in with the time, before any of its requests can race (a
-     * request of it in flight later saves a copy that already carries it).
+     * Stamp the session that just signed in with the time and its host (SessionHost), before any of
+     * its requests can race (a request of it in flight later saves a copy that already carries both).
      */
     public static function signedIn(): void
     {
@@ -194,6 +207,7 @@ final readonly class TrackSignedInDevice
         if ($request->hasSession()) {
             $request->session()->put(SignedInDevices::SIGNED_IN_AT, now()->getTimestamp());
         }
+        SessionHost::stamp($request);
     }
 
     /**

@@ -9,6 +9,7 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MailText;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -18,8 +19,13 @@ use Throwable;
  * Security notice by mail to every owner a website had, and to its new owner: the platform gave the
  * website an owner again (site:recover-owner) — who, when, and why. Mail only: the owners it is
  * meant for may be the ones who cannot sign in. Queued like the other tenant mails.
+ *
+ * Through the platform's outbox only (TenantMailer::applyPlatform()): it reports what the platform did,
+ * and a website that lost its owner may have a mail server nobody keeps up any more.
+ *
+ * Encrypted on the queue (ShouldBeEncrypted): it carries the new owner's address and the reason.
  */
-final class OwnerRecoveredNotification extends Notification implements ShouldQueue
+final class OwnerRecoveredNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
     use Queueable;
     use QueuesTenantMail;
@@ -58,9 +64,14 @@ final class OwnerRecoveredNotification extends Notification implements ShouldQue
         return ['mail'];
     }
 
+    protected function platformOutboxOnly(): bool
+    {
+        return true;
+    }
+
     public function toMail(object $notifiable): MailMessage
     {
-        $this->applyTenantMailer();
+        $this->applyPlatformMailer();
 
         return (new MailMessage)
             ->subject(__('notifications.mail.owner_recovered_subject'))

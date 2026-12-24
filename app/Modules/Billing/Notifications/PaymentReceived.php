@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Notifications;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\MailText;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -15,10 +16,10 @@ use Illuminate\Notifications\Notification;
  * «Đã nhận tiền»: the mail to the address the customer's invoices go to, once staff have confirmed a
  * transfer and the payment was applied (ConfirmPayment, after the commit). A mail of the platform to its
  * customer, not a website's mail: no website context, sent from the platform's outbox, not counted in any
- * website's mail log. Queued; in Vietnamese, the language the customer bought in (the account keeps no
+ * website's mail log. Queued encrypted (it is about what a customer pays); in Vietnamese, the language the customer bought in (the account keeps no
  * other). Its look is the plain mail layout until the owner designs the billing mails.
  */
-final class PaymentReceived extends Notification implements ShouldQueue
+final class PaymentReceived extends Notification implements ShouldBeEncrypted, ShouldQueue
 {
     use Queueable;
 

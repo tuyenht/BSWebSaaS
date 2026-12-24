@@ -359,7 +359,7 @@ it('is told of every file being stored for a new row', function (Closure $store)
     'a direct upload' => [function (): void {
         Storage::disk('r2')->put('_incoming/s1/01x.png', (string) UploadedFile::fake()->image('x.png', 5, 5)->getContent());
         Cache::put(PresignMediaUpload::ownershipKey('_incoming/s1/01x.png'), 1, 300);
-        app(RegisterMediaUpload::class)->handle('_incoming/s1/01x.png', 'x.png', null, 5, 5);
+        app(RegisterMediaUpload::class)->handle('_incoming/s1/01x.png', 'x.png');
     }],
     'a seed file' => [function (): void {
         Storage::disk('r2')->put('seed/nen-abcd1234.png', 'x');
@@ -386,7 +386,7 @@ it('gets the copy of an upload that rolls back, which deletes nothing itself', f
     'a direct upload' => [function (): void {
         Storage::disk('r2')->put('_incoming/s1/01x.png', (string) UploadedFile::fake()->image('x.png', 5, 5)->getContent());
         Cache::put(PresignMediaUpload::ownershipKey('_incoming/s1/01x.png'), 1, 300);
-        app(RegisterMediaUpload::class)->handle('_incoming/s1/01x.png', 'x.png', null, 5, 5);
+        app(RegisterMediaUpload::class)->handle('_incoming/s1/01x.png', 'x.png');
     }],
 ]);
 
@@ -414,6 +414,7 @@ it('searches every column that can hold a file’s address, or says why not', fu
         'legal_document_details' => 'a document\'s number, the name of the body that issued it and a state word: never a file of the media library',
         'import_runs' => 'a record of one import: the old website\'s host, kinds and states: never a file of the media library',
         'import_items' => 'one page or file of an import: its address on the old website, a kind, a state and a problem word; the file it brings becomes a media row',
+        'mcp_grants' => 'an outside application a member let work in the website: a public id and scope words: never a file of the media library',
         'media' => 'the rows themselves, asked by key (storage_key, moved_from, seed_source); the rest is plain words',
         'content_sections.*' => $words, 'entries.*' => $words, 'entry_drafts.*' => $words, 'entry_revisions.*' => $words, 'entry_translations.*' => $words,
         'content_block_translations.*' => $words, 'forms.*' => $words, 'form_fields.*' => $words, 'mail_templates.*' => $words, 'menu_items.*' => $words,

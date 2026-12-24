@@ -44,13 +44,14 @@ final class DomainName
     /**
      * Labels kept for the platform's own services under every platform base. They always apply,
      * whatever `tenancy.reserved_labels` holds (that key only adds to them), so a stale config
-     * cache or a runtime config change can never switch the check off.
+     * cache or a runtime config change can never switch the check off. Compared without hyphens
+     * (reservedLabel()), so one spelling of each is enough.
      */
     public const RESERVED_LABELS = [
         // Control plane and sign-in
         'admin', 'administrator', 'api', 'app', 'auth', 'account', 'accounts', 'console',
         'dashboard', 'id', 'login', 'logout', 'oauth', 'panel', 'platform', 'portal', 'root',
-        'signin', 'signup', 'sso', 'system',
+        'signin', 'signup', 'sso', 'system', 'register', 'password', 'verify', 'otp', 'secure', 'security',
         // Media and static files
         'assets', 'cdn', 'companion', 'files', 'images', 'img', 'media', 'static', 'upload', 'uploads',
         // First-party tracking (ADR-22)
@@ -63,7 +64,11 @@ final class DomainName
         // Operations
         'ci', 'db', 'ftp', 'git', 'horizon', 'logs', 'metrics', 'monitor', 'sftp', 'ssh', 'status', 'vpn',
         // Money and support
-        'billing', 'docs', 'help', 'invoice', 'pay', 'payment', 'payments', 'support',
+        'billing', 'docs', 'help', 'invoice', 'pay', 'payment', 'payments', 'checkout', 'support',
+        // The same services by their Vietnamese names: a page there reads as the platform's own
+        'dang-nhap', 'dang-ky', 'dang-xuat', 'tai-khoan', 'mat-khau', 'quan-tri', 'quan-ly', 'he-thong',
+        'xac-minh', 'xac-thuc', 'bao-mat', 'thanh-toan', 'hoa-don', 'nap-tien', 'hoan-tien', 'hoan-phi',
+        'giao-dich', 'ho-tro', 'tro-giup', 'huong-dan', 'khieu-nai', 'cham-soc-khach-hang', 'cskh', 'tong-dai',
     ];
 
     /**
@@ -146,7 +151,7 @@ final class DomainName
 
     /**
      * The label of a `{label}.{base}` name when that label is kept for the platform's own services
-     * (`tenancy.reserved_labels`), else null — so a refusal can name it.
+     * (`tenancy.reserved_labels`) or is a platform base's own name, else null — so a refusal can name it.
      */
     public static function reservedLabel(string $host): ?string
     {
@@ -157,10 +162,12 @@ final class DomainName
         }
 
         $added = config('tenancy.reserved_labels');
+        // a base's own name (`example.example.com`) is the platform's brand
+        $kept = [...self::RESERVED_LABELS, ...(is_array($added) ? $added : []), ...array_map(fn (string $base): string => explode('.', $base)[0], self::bases())];
+        // hyphens never tell two names apart: `sign-in` and `signin`, `ho-tro` and `hotro` read the same
+        $bare = fn (mixed $name): string => is_string($name) ? str_replace('-', '', $name) : '';
 
-        return in_array($label, self::RESERVED_LABELS, true) || (is_array($added) && in_array($label, $added, true))
-            ? $label
-            : null;
+        return in_array($bare($label), array_map($bare, $kept), true) ? $label : null;
     }
 
     /**
@@ -179,6 +186,17 @@ final class DomainName
     public static function pairKey(string $host): string
     {
         return str_starts_with($host, 'www.') ? substr($host, 4) : $host;
+    }
+
+    /**
+     * pairKey() as SQL, for a count over many websites in one statement. Hostnames are stored in lower case.
+     *
+     * @param  literal-string  $column
+     * @return literal-string
+     */
+    public static function pairKeySql(string $column): string
+    {
+        return "regexp_replace({$column}::text, '^www[.]', '')";
     }
 
     /**

@@ -24,8 +24,9 @@ use Throwable;
  * sentence, a move its `moved` sentence. A passkey added or removed (one more way through step
  * two) reads `passkey_added` / `passkey_removed`, naming the host it works on.
  *
- * Queued like the other tenant mails (WithinSite isolation + re-applied tenant mailer); the
- * in-app row is written by the worker inside that same site context.
+ * Queued like the other tenant mails (WithinSite isolation + re-applied mailer); the in-app row is
+ * written by the worker inside that same site context. The mail leaves through the platform's outbox
+ * only: it is about the account every website shares.
  */
 final class TwoFactorDisabledNotification extends Notification implements ShouldQueue, ToSiteDatabase
 {
@@ -102,9 +103,14 @@ final class TwoFactorDisabledNotification extends Notification implements Should
         return ['kind' => 'security.two_factor_disabled', 'data' => [...$sentence, 'at' => $this->disabledAt, ...$host]];
     }
 
+    protected function platformOutboxOnly(): bool
+    {
+        return true;
+    }
+
     public function toMail(object $notifiable): MailMessage
     {
-        $this->applyTenantMailer();
+        $this->applyPlatformMailer();
 
         $mail = 'two_factor_'.$this->event();
 

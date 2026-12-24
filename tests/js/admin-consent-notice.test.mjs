@@ -395,3 +395,31 @@ test('taken off with the page: neither the guard nor the preview listens any mor
     assert.equal(preview().plain, true);
     assert.deepEqual(b.calls, []);
 });
+
+test('a guard that let the member go asks again once the page could not be opened and they stay', () => {
+    last?.destroy();
+    last = null;
+    let asked = 0;
+    const off = guardLeave({ dirty: () => true, ask: (go) => (asked += 1, go()), navigate: () => {} });
+    const leave = () => {
+        const e = new window.CustomEvent('livewire:navigate', { cancelable: true, detail: { url: new URL('https://a.test/admin/content') } });
+        document.dispatchEvent(e);
+        return e.defaultPrevented;
+    };
+    const closing = () => {
+        const e = new window.Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(e);
+        return e.defaultPrevented;
+    };
+    assert.equal(leave(), true);
+    assert.equal(leave(), false, 'the retry is not asked about again');
+    assert.equal(closing(), false);
+
+    window.dispatchEvent(new window.CustomEvent('bs-nav-stay'));
+    assert.equal(closing(), true);
+    assert.equal(leave(), true);
+    assert.equal(asked, 2);
+    off();
+    window.dispatchEvent(new window.CustomEvent('bs-nav-stay'));
+    assert.equal(closing(), false, 'a guard taken off stays off');
+});

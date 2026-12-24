@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Customers;
 
+use App\Modules\Admin\Support\Sites\SiteUsage;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
-use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\PlanFeature;
 use App\Modules\Tenancy\Models\Site;
@@ -125,10 +125,7 @@ final readonly class PlanChangePreview
                 'site' => $site->name,
                 'own' => Cast::strings(is_array($own) ? $own : []),
                 // a name and its www. spelling count once, as AttachDomain does
-                'domains' => count(array_unique(array_map(
-                    fn (mixed $host): string => DomainName::pairKey(Cast::string($host)),
-                    Cast::arr($domains->get($site->id)),
-                ))),
+                'domains' => SiteUsage::domainNames(Cast::arr($domains->get($site->id))),
                 'locales' => Cast::int($row->locales ?? null),
                 'locales_extra' => Cast::int($row->locales_extra ?? null),
                 'locales_gift' => Cast::int($row->locales_gift ?? null),
