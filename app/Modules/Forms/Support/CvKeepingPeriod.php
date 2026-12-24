@@ -78,10 +78,10 @@ final class CvKeepingPeriod
         return $months === [] ? null : min($months);
     }
 
-    /** What a visitor reads about it, in the page's language; '' for a form that keeps no CV. */
-    public static function sentence(?int $months): string
+    /** What a visitor reads about it, in $locale (the page's language unless given); '' for a form that keeps no CV. */
+    public static function sentence(?int $months, ?string $locale = null): string
     {
-        return $months === null ? '' : trans_choice('forms.cv_kept', $months, ['count' => $months]);
+        return $months === null ? '' : trans_choice('forms.cv_kept', $months, ['count' => $months], $locale);
     }
 
     /** Whether the platform takes CVs (config('forms.file_kinds')), so that a CV field must have a period. */

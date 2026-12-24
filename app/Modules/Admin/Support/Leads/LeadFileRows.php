@@ -11,6 +11,7 @@ use App\Modules\Forms\Support\LeadFileKinds;
 use App\Modules\Forms\Support\LeadFileStorage;
 use App\Modules\Shared\Support\Bytes;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteTime;
 use Illuminate\Support\Collection;
 
 /**
@@ -19,7 +20,9 @@ use Illuminate\Support\Collection;
  * not kept why, as far as its row tells: over the field's number of files (the files past it), larger
  * than the limit, else not of the kind the field takes (a wrong or disguised file, or one the
  * browser could not send whole). The reasons are read against today's limits (the field's number of
- * files, the size limit): a row keeps no reason of its own.
+ * files, the size limit): a row keeps no reason of its own. A kept file with a keeping period (a CV)
+ * also gives the day it goes, on the website's calendar, and its months, both from its own row: a form
+ * changed since says nothing about it.
  */
 final class LeadFileRows
 {
@@ -32,11 +35,12 @@ final class LeadFileRows
     /**
      * @param  Collection<int, FormSubmissionFile>  $files  the lead's files, in the order they came, as
      *                                                      FormSubmission::files() reads them: none past its keeping period
-     * @return list<array{ulid: string, name: string, meta: string, icon: string, bad: bool, reason: string}>
+     * @return list<array{ulid: string, name: string, meta: string, icon: string, bad: bool, reason: string, purge: string, months: int}> purge '' and months 0 on a file without a period
      */
     public static function of(Collection $files, ?Form $form, string $locale): array
     {
         $fields = $form?->fields->keyBy('key');
+        $siteTime = app(SiteTime::class);
         $seen = [];
         $out = [];
         foreach ($files as $file) {
@@ -44,6 +48,7 @@ final class LeadFileRows
             $field = $fields?->get($file->field_key);
             $bad = $file->status !== FormSubmissionFile::STORED;
             $extension = LeadFileKinds::extension($file->original_name);
+            $ends = $bad ? null : $siteTime->forDisplay($file->delete_after);
             $out[] = [
                 'ulid' => $file->ulid,
                 'name' => $file->original_name,
@@ -55,6 +60,8 @@ final class LeadFileRows
                     $file->size_bytes > LeadFileStorage::maxBytes() => __('leads.file_too_big', ['mb' => intdiv(LeadFileStorage::maxBytes(), 1024 * 1024)]),
                     default => __('leads.file_bad'),
                 }),
+                'purge' => $ends?->format('d/m/Y') ?? '',
+                'months' => $ends === null ? 0 : Cast::int($file->keep_months),
             ];
         }
 
