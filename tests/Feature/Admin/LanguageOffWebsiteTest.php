@@ -8,8 +8,8 @@ use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Actions\SaveEntrySeo;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
+use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
-use App\Modules\Tenancy\Tenancy;
 use Livewire\Livewire;
 
 /*
