@@ -67,8 +67,8 @@
                         <span id="cs-ref-l" class="text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong">{{ __('catalog.reference_price_label') }}</span>
                         <span id="cs-ref-h" class="text-caption text-text-muted">{{ __('catalog.reference_price_help', ['button' => $button]) }}</span>
                     </div>
-                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $referencePrice ? 'true' : 'false' }}" aria-labelledby="cs-ref-l" aria-describedby="cs-ref-h"
-                            wire:click="$toggle('referencePrice')"></button>
+                    <x-bs-admin::switch :checked="$referencePrice" aria-labelledby="cs-ref-l" aria-describedby="cs-ref-h"
+                            wire:click="$toggle('referencePrice')" />
                 </div>
                 @error('referencePrice')
                     <x-bs-admin::field-error>{{ $message }}</x-bs-admin::field-error>
@@ -84,8 +84,8 @@
                         <span id="cs-count-l" class="text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong">{{ __('catalog.stock_count_label') }}</span>
                         <span id="cs-count-h" class="text-caption text-text-muted">{{ __('catalog.stock_count_help') }}</span>
                     </div>
-                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $stockCount ? 'true' : 'false' }}" aria-labelledby="cs-count-l" aria-describedby="cs-count-h"
-                            wire:click="$toggle('stockCount')"></button>
+                    <x-bs-admin::switch :checked="$stockCount" aria-labelledby="cs-count-l" aria-describedby="cs-count-h"
+                            wire:click="$toggle('stockCount')" />
                 </div>
                 @error('stockCount')
                     <x-bs-admin::field-error>{{ $message }}</x-bs-admin::field-error>
