@@ -21,7 +21,8 @@ use Symfony\Component\HttpFoundation\Response;
  * The website is the host's (SetCurrentSite). Nothing of the request's body or query is read or
  * stored, so which page was seen is not known. Answers as RecordEntryView does: 204 whatever it
  * decides (a crawler, a post another website sent), 429 for a visitor past the limit the two addresses
- * share, never a cookie or a session.
+ * share, never a cookie or a session. Maintenance is not asked about here either: its page names no
+ * address, and a page opened just before it began still counts.
  */
 final readonly class RecordPageView
 {
