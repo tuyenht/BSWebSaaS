@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SignedInDevices;
+use App\Modules\Admin\Support\SocialLinkGrant;
 use App\Modules\Admin\Support\SupportSessions;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\Models\AuditLog;
@@ -716,7 +717,11 @@ it('still starts an OAuth link or sender connect from a live session', function 
     $sid = dvSid();
     $this->actingAs($user)->withCookie(config('session.cookie'), $sid)->get('http://a.test/admin/account')->assertOk();
 
-    $states = dvOAuthStates(fn () => $this->actingAs($user)->withCookie(config('session.cookie'), $sid)
+    // a link starts right after the account page confirmed who the member is
+    $grant = $purpose === 'connect'
+        ? [SocialLinkGrant::KEY => ['user' => $user->id, 'provider' => 'google', 'host' => 'a.test', 'until' => now()->getTimestamp() + 60]]
+        : [];
+    $states = dvOAuthStates(fn () => $this->actingAs($user)->withSession($grant)->withCookie(config('session.cookie'), $sid)
         ->get("http://a.test/admin/oauth/google/start?purpose={$purpose}")
         ->assertRedirectContains('accounts.google.com')
         ->assertRedirectContains("client_id={$client}"));

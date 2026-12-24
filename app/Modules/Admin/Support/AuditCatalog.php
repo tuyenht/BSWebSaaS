@@ -24,7 +24,7 @@ final class AuditCatalog
             'auth.login.succeeded', 'auth.login.failed', 'auth.login.throttled', 'auth.login.captcha_failed',
             'auth.login.platform_denied', 'auth.otp.locked', 'auth.otp.send_failed', 'auth.otp.throttled',
             'auth.password.reset', 'auth.password.forgot_throttled', 'auth.password.reset_send_failed',
-            'auth.password.changed', 'auth.session.signed_out', 'auth.2fa.enabled', 'auth.2fa.disabled', 'auth.2fa.recovery_regenerated', 'auth.2fa.moved', 'auth.2fa.locked', 'auth.passkey.added', 'auth.passkey.renamed', 'auth.passkey.removed', 'auth.social.linked', 'auth.social.unlinked', 'auth.social.facebook_deletion',
+            'auth.password.changed', 'auth.session.signed_out', 'auth.2fa.enabled', 'auth.2fa.disabled', 'auth.2fa.recovery_regenerated', 'auth.2fa.moved', 'auth.2fa.locked', 'auth.passkey.added', 'auth.passkey.renamed', 'auth.passkey.removed', 'auth.social.linked', 'auth.social.notice_failed', 'auth.social.unlinked', 'auth.social.facebook_deletion',
             'identity.email.changed', 'identity.email.change_locked', 'identity.email.code_throttled', 'identity.email.code_send_failed',
             'identity.email.notice_failed', 'identity.email.reversed', 'identity.email.given_back', 'signup.code.send_failed',
         ],
@@ -232,6 +232,7 @@ final class AuditCatalog
         'auth.password.forgot_throttled',
         'auth.password.reset_send_failed',
         'auth.social.facebook_deletion',
+        'auth.social.notice_failed',
         'identity.email.change_locked',
         'identity.email.code_throttled',
         'identity.email.code_send_failed',
@@ -273,7 +274,7 @@ final class AuditCatalog
         'billing.discount.cancelled', 'billing.discount.scheduled',
         'billing.invoice.adjustment_requested', 'billing.invoice.buyer_corrected', 'billing.invoice.buyer_unreadable', 'billing.invoice.corrected', 'billing.invoice.failed', 'billing.invoice.issued', 'billing.invoice.lookup_filled', 'billing.invoice.replacement_requested', 'billing.invoice.requested', 'billing.invoice.retried', 'billing.invoice.withdrawn',
         'billing.item.created', 'billing.item.text_approved', 'billing.item.text_saved', 'billing.item.updated', 'billing.plan.composition_saved', 'billing.price.cancelled', 'billing.price.scheduled', 'billing.price_tiers.filled', 'billing.site.values_kept',
-        'billing.subscription.cancel_at_period_end', 'billing.subscription.changed', 'billing.subscription.changed_now', 'billing.subscription.ended', 'billing.subscription.expired', 'billing.subscription.next_set', 'billing.subscription.past_due', 'billing.subscription.renewal_paid', 'billing.subscription.renewed', 'billing.transfer_account.set',
+        'billing.subscription.cancel_at_period_end', 'billing.subscription.changed', 'billing.subscription.changed_now', 'billing.subscription.end_promised', 'billing.subscription.end_withdrawn', 'billing.subscription.ended', 'billing.subscription.expired', 'billing.subscription.expired_unpaid', 'billing.subscription.next_set', 'billing.subscription.past_due', 'billing.subscription.renewal_paid', 'billing.subscription.renewed', 'billing.transfer_account.set',
     ];
 
     /**

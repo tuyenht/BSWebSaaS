@@ -124,7 +124,9 @@ Schedule::command('billing:pause-idle-trials')->dailyAt('02:40')->timezone('UTC'
 
 // Open the renewal order of every active plan whose period ends within 7 days (not while checkout is
 // switched off: the command says so and opens nothing), then roll every plan whose period has ended:
-// renewed when paid, ended when set to stop, past due otherwise (it runs whether checkout is on or not).
+// renewed when paid, ended when set to stop, past due otherwise, and ended unpaid once the days staff have
+// to confirm a payment after the day its customer was told are over (RollPeriod; it runs whether checkout is
+// on or not).
 // The roll runs often so a paid period starts close to its end; both overlap locks last 30 minutes, so a
 // pass killed by a scheduler restart does not keep the next ones out.
 Schedule::command('billing:renew')->hourlyAt(20)->withoutOverlapping(30);
