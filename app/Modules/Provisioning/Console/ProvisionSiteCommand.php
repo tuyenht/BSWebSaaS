@@ -11,6 +11,7 @@ use App\Modules\Provisioning\Exceptions\HostnameNotPlatformSubdomainException;
 use App\Modules\Provisioning\Exceptions\HostnameOwnedByAnotherTenantException;
 use App\Modules\Provisioning\Exceptions\HostnamePendingVerificationException;
 use App\Modules\Provisioning\Exceptions\OwnerChangeRefusedException;
+use App\Modules\Provisioning\Exceptions\OwnerIsPlatformStaffException;
 use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
 use App\Modules\Provisioning\Exceptions\TenantSelectionException;
 use App\Modules\Shared\Support\Cast;
@@ -110,6 +111,10 @@ final class ProvisionSiteCommand extends Command
             return self::FAILURE;
         } catch (OwnerChangeRefusedException $e) {
             $this->error(Cast::string(__('provisioning.owner_change_refused', ['host' => $e->hostname])));
+
+            return self::FAILURE;
+        } catch (OwnerIsPlatformStaffException) {
+            $this->error(Cast::string(__('provisioning.owner_is_staff')));
 
             return self::FAILURE;
         } catch (SiteLimitReachedException $e) {
