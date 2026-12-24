@@ -4096,7 +4096,8 @@ final class Editor extends Component
     /**
      * «Chuyển sang mục khác…» in the ⋮: opens «Chuyển bài sang mục khác?» on the first section the member's
      * move takes this post into. A post the member may not move anywhere (or that no section takes) opens
-     * «Chưa chuyển được» with the sentence of the reason instead, as the move itself would refuse it.
+     * «Chưa chuyển được» instead: the sentence of the reason, as the move itself would refuse it (moveChoices),
+     * or, when it has none to give, that no other section takes the post.
      */
     public function askMove(): void
     {
@@ -4109,7 +4110,7 @@ final class Editor extends Component
         }
         $offer = $this->moveChoices();
         if ($offer['refused'] !== null || $offer['targets'] === []) {
-            $this->moveWhy = $offer['why'] ?? Cast::string(__('entries.move.err_forbidden'));
+            $this->moveWhy = $offer['why'] ?? Cast::string(__('entries.move.err_no_target'));
         } else {
             $this->moveOffer = ['from' => $offer['from'] ?? null, 'status' => $offer['status'] ?? '', 'targets' => $offer['targets']];
             $this->moveSection = $offer['targets'][0]['key'];
