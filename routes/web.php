@@ -67,6 +67,7 @@ use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
 use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
+use App\Modules\Admin\Livewire\Platform\Settings\General as PlatformGeneralSettings;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as SiteDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as SiteIndex;
@@ -286,6 +287,8 @@ Route::domain((string) config('tenancy.platform_host'))
         // changing it platform.billing.manage (checked by the component on every request, actions included).
         Route::get('/pricing', PricingIndex::class)->name('platform.pricing.index');
 
+        // «Thông tin»: the platform's name, tagline and support channels (super_admin only, checked by the component on every request).
+        Route::get('/settings/general', PlatformGeneralSettings::class)->name('platform.settings.general');
         Route::get('/settings/email', EmailSettings::class)->defaults('scope', 'platform')->name('platform.settings.email');
         // The platform's shared Google/Facebook sign-in apps (super_admin only, checked by the component on every request).
         Route::get('/settings/social', SocialSettings::class)->defaults('scope', 'platform')->name('platform.settings.social');

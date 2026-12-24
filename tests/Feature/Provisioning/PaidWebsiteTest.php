@@ -5,8 +5,10 @@ use App\Modules\Billing\Actions\ConfirmPayment;
 use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\QuoteSiteComposition;
 use App\Modules\Billing\Actions\ResumeIdleSite;
+use App\Modules\Billing\Actions\ReturnSiteToCustomerPlan;
 use App\Modules\Billing\Actions\RollPeriod;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
+use App\Modules\Billing\Exceptions\SiteReturnRefused;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\CheckoutSwitch;
@@ -638,6 +640,24 @@ describe('an unpaid website', function (): void {
                 ->and(DB::table('sites')->whereIn('id', [1, 2])->pluck('plan_id')->unique()->all())->toBe([$plan->id]);
         }
     })->with(['its order open' => true, 'its order run out' => false]);
+
+    it('is an ordinary website of the customer once staff put it back on its plan: no order this way, and it follows every change', function (): void {
+        pwPausedOrder($this->owner);
+        $site = (string) pwSite()?->ulid;
+        pwEndUnpaid((int) pwSite()?->id);
+        Cache::flush();
+        $held = pwPlan(3);
+
+        expect(app(ReturnSiteToCustomerPlan::class)->handle(pwPlatformStaff(), $site, 'Khách dùng chung gói'))->toBeTrue()
+            ->and([pwSite()?->status, pwSite()?->plan_id])->toBe(['active', $held])
+            ->and(pwRefusal($this->owner))->toBe(PaidWebsiteRefused::ADDRESS_TAKEN);
+
+        foreach (['free', 'biz'] as $key) {
+            $plan = Plan::query()->where('key', $key)->firstOrFail();
+            expect(app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $plan, 'Đổi gói')->freeSites)->toBe([])
+                ->and(pwSite()?->plan_id)->toBe($plan->id);
+        }
+    });
 });
 
 it('pauses the extra website when its paid plan ends past the customer\'s limit, and leaves one within it as it was', function (int $max): void {
@@ -874,6 +894,24 @@ describe('the job', function (): void {
         'the invoice details' => 'INSERT INTO billing_accounts',
         'the order' => 'insert into billing_checkouts',
     ])->with(['a new try' => false, 'a new press' => true]);
+
+    it('leaves a website whose setup never finished to the next press: staff cannot put it back on the customer\'s plan', function (): void {
+        $run = pwPress($this->owner)->ulid;
+        pwOnce('insert into "site_profiles"', fn () => throw new RuntimeException('it breaks here'));
+        pwWorkThrows(pwJob($run));
+        pwJob($run)->failed(new RuntimeException('it breaks here'));
+        expect(pwSite()?->status)->toBe('paused');
+
+        $staff = pwPlatformStaff();
+        $back = fn (): bool => app(ReturnSiteToCustomerPlan::class)->handle($staff, (string) pwSite()?->ulid, 'Khách dùng chung gói');
+        expect($back)->toThrow(SiteReturnRefused::class, SiteReturnRefused::NO_OWNER)
+            ->and(pwSite()?->status)->toBe('paused');
+
+        $again = pwPress($this->owner)->ulid;
+        pwWork(pwJob($again));
+        expect(pwRead($this->owner, $again)?->state)->toBe(PaidWebsiteRun::DONE)
+            ->and(pwSite()?->status)->toBe('active');
+    });
 
     it('pauses a website that cannot be judged, and orders for it once it can be', function (): void {
         $keys = config('billing.trial_claim_keys');

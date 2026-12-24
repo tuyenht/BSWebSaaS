@@ -10,6 +10,7 @@ use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 
 /**
  * The public address of the current site's product list, or null when it has none: the site must
@@ -64,9 +65,12 @@ final class ProductIndexLink
         return $this->roots[$site];
     }
 
-    /** Whether the site has at least one published product. */
+    /** Whether the site shows at least one published product: none while its plan has no products. */
     public function hasPublishedProducts(): bool
     {
+        if (! app(PlanWrites::class)->productsShown()) {
+            return false;
+        }
         $site = $this->site();
         if ($site === null) {
             return Product::query()->where('status', 'published')->exists();

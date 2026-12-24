@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Support;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use RuntimeException;
 
 /**
@@ -21,8 +22,9 @@ use RuntimeException;
  *   - the templates' own texts of 8 characters or more (the pack is written in Vietnamese): one of them in
  *     another language's version is text nobody translated.
  *
- * The files are read once per worker and never change while it runs; nothing here depends on the site
- * (the brand is the platform's), so it is safe under Octane.
+ * The files are read once per worker and platform name, and only the latest name's copy is kept; nothing here
+ * depends on the site (the brand is the platform's), so it is safe under Octane. A text that names the brand
+ * counts as a sample under the platform's present name only.
  */
 final class TemplateSamples
 {
@@ -41,7 +43,7 @@ final class TemplateSamples
     /** The brand a template names in place of `:brand`: the platform's own (white-label). */
     public static function brand(): string
     {
-        return Cast::string(config('admin.brand.name'));
+        return app(PlatformBrand::class)->name();
     }
 
     /** A whole text a template invents, still word for word. */
@@ -121,13 +123,13 @@ final class TemplateSamples
                     }
                 }
             }
-            self::$read[$key] = [
+            self::$read = [$key => [
                 'err' => $set('err', true),
                 'warn' => $set('warn', true),
                 'sig' => $set('sig', true),
                 'placeholders' => array_diff_key($set('placeholders'), ['' => true]),
                 'texts' => $texts,
-            ];
+            ]];
         }
 
         return self::$read[$key];
