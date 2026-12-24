@@ -19,6 +19,10 @@ use Illuminate\Support\Facades\DB;
  * never stopping the others); this command writes one website's views: summed per calendar day of
  * the website (its own timezone), then added to its rows with ONE upsert inside its tenant context
  * (RLS) — views add up, never overwrite. Scheduled every five minutes (routes/console.php).
+ *
+ * One run at a time: «nothing lost or written twice» holds for a run alone. The schedule keeps to that;
+ * do not start one by hand beside it. A connection lost while a website's rows are being committed
+ * leaves the outcome unknown: its views go back to the buffer and may then be counted twice.
  */
 final class FlushPageViews extends Command
 {

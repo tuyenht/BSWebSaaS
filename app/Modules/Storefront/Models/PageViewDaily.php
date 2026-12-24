@@ -16,8 +16,8 @@ use Illuminate\Database\Eloquent\Model;
  * only by `page-views:flush` (one upsert per website and run); the last KEEP_DAYS days are kept
  * (`page-views:prune`). This table holds no visitor data and not which page was seen; beside it, a view of
  * a page or post adds to that entry's running total (entries.view_count) and VisitorLimit counts an
- * address for one minute. The number is indicative: a view is lost when Valkey is down, so nothing
- * may be billed by it.
+ * address for one minute. The number is indicative: a view is lost when Valkey is down, and one sender
+ * can add to it within the visitor limit, so nothing may be billed by it.
  *
  * @property int $id
  * @property int $site_id
