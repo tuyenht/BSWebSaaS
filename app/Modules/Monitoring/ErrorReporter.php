@@ -11,6 +11,7 @@ use App\Modules\Monitoring\Support\EventCapture;
 use App\Modules\Monitoring\Support\NoticeMailer;
 use App\Modules\Monitoring\Support\ReportScope;
 use Closure;
+use Illuminate\Console\Events\ScheduledBackgroundTaskFinished;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Scheduling\Event as ScheduledEvent;
 use Illuminate\Contracts\Bus\Dispatcher;
@@ -20,6 +21,7 @@ use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobReleasedAfterException;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -106,6 +108,28 @@ final readonly class ErrorReporter
 
             $this->count($this->capture->forCommand($event->exception, $command), commandFailure: true);
         });
+    }
+
+    /**
+     * A scheduled command that ran in the background ended. A non-zero exit code is a failure like any
+     * other: counted, then written to the log by the handler. A good end takes back the mark of an
+     * exception the command reported and got over, so it cannot hide the next run's failure.
+     */
+    public function backgroundTaskFinished(ScheduledBackgroundTaskFinished $event): void
+    {
+        $code = (int) $event->task->exitCode;
+
+        if ($code === 0) {
+            $this->guarded(function () use ($event): void {
+                $this->counter->takeCommandReported(self::commandName($event->task));
+            });
+
+            return;
+        }
+
+        $failure = new RuntimeException("Scheduled background command failed with exit code [{$code}].");
+        $this->scheduledTaskFailed(new ScheduledTaskFailed($event->task, $failure));
+        report($failure);
     }
 
     public function commandStarting(string $command): void

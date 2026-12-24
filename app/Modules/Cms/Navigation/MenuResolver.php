@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\MenuItemTranslation;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Shared\Support\MenuPath;
 use App\Modules\Tenancy\Context\OwnHosts;
@@ -320,7 +321,8 @@ final readonly class MenuResolver
      * Narrow one kind's routes to targets a visitor can open. A page taken offline or moved to the
      * Trash keeps its route row, so a bare route lookup would put a 404 in the main navigation:
      * an entry must be published AND have its translation in this locale published — the same test
-     * the storefront applies before rendering. A category needs its translation in this locale. A
+     * the storefront applies before rendering. A category needs its translation in this locale. Neither
+     * may belong to the «Văn bản» section while the website's plan leaves it out. A
      * kind another module registered (Catalog's product) applies its own rule.
      *
      * @param  Builder<SiteRoute>  $routes
@@ -330,6 +332,7 @@ final readonly class MenuResolver
         if ($linkType === 'entry') {
             $routes->whereHas('entry', fn (Builder $entry) => $entry
                 ->where('status', 'published')
+                ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
                 ->whereHas('translations', fn (Builder $translation) => $translation
                     ->where('locale', $locale)
                     ->where('status', 'published')));
@@ -339,6 +342,7 @@ final readonly class MenuResolver
 
         if ($linkType === 'taxonomy') {
             $routes->whereHas('taxonomy', fn (Builder $taxonomy) => $taxonomy
+                ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
                 ->whereHas('translations', fn (Builder $translation) => $translation->where('locale', $locale)));
 
             return;

@@ -11,8 +11,10 @@ use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Actions\SaveEntryDraft;
+use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -20,6 +22,7 @@ use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
@@ -123,14 +126,38 @@ final readonly class EntryAiItem implements AiTranslatable
         Entry::query()->whereKey($this->entry->id)->lockForUpdate()->value('id');
     }
 
+    public function writeRefusal(array $codes): ?string
+    {
+        $entry = Entry::withTrashed()->find($this->entry->id);
+        if ($this->actor === null || ! $entry instanceof Entry) {
+            return null;
+        }
+        // a scheduled post goes live in every language it holds: a new one is a write to it like any other
+        $lock = app(SaveEntryDraft::class)->scheduleLock($entry, $this->actor);
+        if ($lock !== null) {
+            return Cast::string(__('entries.err_'.$lock));
+        }
+        // a first version makes the page's link in that language, part of the address of the pages under it
+        foreach ($codes as $code) {
+            $below = app(ScheduledSubPages::class)->heldBy($entry, $this->actor, [$code => null]);
+            if ($below !== null) {
+                // of several languages asked for at once, the one that is held is named: the others can be made alone
+                return (count($codes) > 1 ? LangBar::name($code).': ' : '').ScheduledSubPages::sentence($below);
+            }
+        }
+
+        return null;
+    }
+
     public function replaceRefusal(string $to): ?string
     {
         $entry = Entry::withTrashed()->find($this->entry->id);
         if ($this->actor === null || ! $entry instanceof Entry || $entry->trashed()) {
             return 'entries.ai.err_language';
         }
-        if ($entry->approvedForLater()) {
-            return 'entries.err_approved_later';
+        $lock = app(SaveEntryDraft::class)->scheduleLock($entry, $this->actor);
+        if ($lock !== null) {
+            return 'entries.err_'.$lock;
         }
         $closed = app(SectionWrites::class)->refusal($entry);
         if ($closed !== null) {
@@ -238,6 +265,14 @@ final readonly class EntryAiItem implements AiTranslatable
             ?? throw new AiWriteRefused(Cast::string(__('entries.ai.err_changed')));
         $live = $entry->status === 'published';
         $revisions = app(RecordEntryRevision::class);
+        if ($live && $target->status === EntryStatus::Published->value) {
+            // written straight onto the website: refused as «Cập nhật» is, the charge going back
+            try {
+                PublishBlockedException::guardLive($entry, $to, $text['body']['blocks']);
+            } catch (PublishBlockedException $blocked) {
+                throw new AiWriteRefused($blocked->getMessage(), previous: $blocked);
+            }
+        }
         if ($live) {
             // the text it held stays in the history (written only when it is not the newest one there already)
             $revisions->forLocale($entry, $target, RevisionKind::Baseline, $actor);

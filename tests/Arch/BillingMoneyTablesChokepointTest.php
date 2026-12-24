@@ -28,7 +28,7 @@ use Illuminate\Support\Facades\File;
  * and Blade (JavaScript, .sql files), database/factories and database/migrations, a model that sets its
  * table at run time (setTable) and SQL that is not inside a string token.
  *
- * The list holds the eight tables of this series (a check below fails when a migration creates another
+ * The list holds the tables of this series, the platform's promotions included (a check below fails when a migration creates another
  * table of the series that is not listed), and trial_claims: not money, but the same RLS-less site_id
  * (issue #1312), so the same rule: only Billing (Billing\Support\TrialClaims) names it.
  */
@@ -39,6 +39,8 @@ function moneyTables(): array
     return [
         'billing_accounts', 'subscriptions', 'subscription_items', 'billing_checkouts', 'billing_checkout_lines', 'einvoices',
         'billing_attention_items', 'subscription_item_sets', 'trial_claims',
+        'billing_promotions', 'billing_promotion_codes', 'billing_promotion_benefits', 'billing_promotion_accounts',
+        'billing_promotion_redemptions', 'billing_promotion_reversals',
     ];
 }
 
@@ -235,7 +237,7 @@ it('lists tables that a migration creates', function (): void {
 it('lists every table of the money series that a migration creates', function (): void {
     $series = array_values(array_filter(
         moneyTablesMigrationsCreate(),
-        static fn (string $table): bool => preg_match('~^(?:billing_accounts|billing_checkouts?|billing_checkout_\w+|billing_attention_\w+|subscriptions?|subscription_\w+|einvoices?|einvoice_\w+)$~', $table) === 1,
+        static fn (string $table): bool => preg_match('~^(?:billing_accounts|billing_checkouts?|billing_checkout_\w+|billing_attention_\w+|billing_promotions?|billing_promotion_\w+|subscriptions?|subscription_\w+|einvoices?|einvoice_\w+)$~', $table) === 1,
     ));
 
     expect(array_values(array_diff($series, moneyTables())))->toBe([]);
