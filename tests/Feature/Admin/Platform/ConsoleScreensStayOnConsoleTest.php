@@ -6,6 +6,7 @@ use App\Modules\Admin\Livewire\EmailOtpChallenge;
 use App\Modules\Admin\Livewire\EmailSettings;
 use App\Modules\Admin\Livewire\ForgotPassword;
 use App\Modules\Admin\Livewire\Login;
+use App\Modules\Admin\Livewire\NotMe;
 use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Livewire\Settings\Domains;
 use App\Modules\Admin\Livewire\TwoFactorChallenge;
@@ -41,7 +42,7 @@ beforeEach(function (): void {
  */
 function cscBothHosts(): array
 {
-    return [Account::class, Login::class, ForgotPassword::class, ResetPassword::class, EmailOtpChallenge::class, TwoFactorChallenge::class];
+    return [Account::class, Login::class, ForgotPassword::class, NotMe::class, ResetPassword::class, EmailOtpChallenge::class, TwoFactorChallenge::class];
 }
 
 /** @return list<class-string> every Livewire component class under Livewire\Platform */
