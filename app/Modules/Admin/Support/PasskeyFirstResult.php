@@ -1,0 +1,48 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Support;
+
+/**
+ * What a call of the sign-in with a passkey instead of the password came to; the value is what the
+ * browser gets. (A prompt the person closed never reaches the server.)
+ */
+enum PasskeyFirstResult: string
+{
+    /** The options for the browser's prompt come with it. */
+    case Ready = 'ready';
+
+    /** Signed in: the page goes on to the admin. */
+    case SignedIn = 'signed_in';
+
+    /** This way of signing in is not open here. */
+    case SwitchedOff = 'switched_off';
+
+    /** Too many tries: the seconds to wait come with it. */
+    case TooManyTries = 'too_many_tries';
+
+    /** The bot check did not pass; the page gets a fresh one. */
+    case BotCheck = 'bot_check';
+
+    /** The one ordinary refusal: it never says why, nor whether an account exists. */
+    case Refused = 'refused';
+
+    /**
+     * The passkey used is on record for nobody on this host (removed here, still in the person's
+     * provider); its id comes with it, for PublicKeyCredential.signalUnknownCredential().
+     */
+    case RemovedKey = 'removed_key';
+
+    /** The device did not check who is using it (PIN, fingerprint or face). */
+    case NotUserVerified = 'not_user_verified';
+
+    /** Platform staff with a passkey that may be copied to other devices: they sign in the ordinary way. */
+    case SyncedKey = 'synced_key';
+
+    /**
+     * The passkey was right, the account's email is not verified yet. A fresh link is sent, unless the
+     * address cannot be reached or had its share of links this hour.
+     */
+    case EmailUnverified = 'email_unverified';
+}
