@@ -4,10 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Http\Middleware;
 
-use App\Http\Middleware\AddSecurityHeaders;
-use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Support\SignupHost;
-use App\Modules\Theme\Chrome\StorefrontCsp;
 use Closure;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Session\Session;
@@ -18,16 +15,16 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * The customer sign-up host (tenancy.signup_host), first in the web group so it runs for every
- * request on that host before a session starts; every other host is left as it was.
+ * The customer sign-up host (tenancy.signup_host), ahead of the web group's session so it runs for
+ * every request on that host before one starts; every other host is left as it was.
  *
  * - While sign-up is switched off (config signup.enabled), every address on the host answers "not
  *   found", with no session and no cookie.
  * - The host serves only the sign-up routes (named `signup.…`). Everything else answers "not
  *   found", so nothing on it resolves a website or reads a tenant table (no tenant context here,
  *   as on the console host).
- * - That "not found" is answered here, before the rest of the group, so it is passed through
- *   AddSecurityHeaders itself (HSTS, the storefront CSP and the rest) like every other response.
+ * - That "not found" is answered here, before the rest of the group; AddSecurityHeaders runs around
+ *   this middleware, so it carries the same security headers as any other response of its address.
  * - Its session and XSRF cookies carry the __Host- prefix: Secure, path "/", no Domain attribute,
  *   so no other host of the brand domain (a customer's website on a sibling subdomain included)
  *   can set or overwrite them.
@@ -36,8 +33,8 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  * when it is built, so the name is switched for this request and put back afterwards, whatever
  * happens; the session config (Secure, path, Domain) is read per request and restored the same way.
  *
- * A page whose form ends on another host names where it may lead (FORM_TARGETS): its content policy is the
- * strict one with those origins added to form-action.
+ * A page whose form ends on another host names where it may lead (FORM_TARGETS): AddSecurityHeaders sends
+ * it the strict content policy with those origins added to form-action.
  *
  * Laravel names the XSRF cookie itself, so the one it sets is renamed on the way out. Its value is
  * only ever read back from the X-XSRF-TOKEN header, which does not depend on the cookie's name.
@@ -57,7 +54,7 @@ final readonly class GuardSignupHost
      */
     public const string FORM_TARGETS = 'signup.form_targets';
 
-    public function __construct(private SessionManager $sessions, private AddSecurityHeaders $headers) {}
+    public function __construct(private SessionManager $sessions) {}
 
     /** @param  Closure(Request): Response  $next */
     public function handle(Request $request, Closure $next): Response
@@ -67,7 +64,7 @@ final readonly class GuardSignupHost
         }
 
         if (config('signup.enabled') !== true || ! str_starts_with((string) $request->route()?->getName(), 'signup.')) {
-            return $this->headers->handle($request, $this->notFound(...));
+            return $this->notFound($request);
         }
 
         $store = $this->sessions->driver();
@@ -89,10 +86,6 @@ final readonly class GuardSignupHost
             $this->dropSessionCookies($response);
         }
         $this->renameXsrfCookie($response);
-        $targets = Cast::strings($request->attributes->get(self::FORM_TARGETS));
-        if ($targets !== []) {
-            $response->headers->set('Content-Security-Policy', StorefrontCsp::header(['form-action' => $targets]));
-        }
 
         return $response;
     }

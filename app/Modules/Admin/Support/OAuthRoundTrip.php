@@ -31,9 +31,10 @@ final readonly class OAuthRoundTrip
      *
      * The flow is bound to the browser that begins it: a random nonce goes into an HttpOnly cookie on this
      * host (OAuthNonces) and only its hash is kept on the server, so a token completes only in the browser
-     * that holds its nonce.
+     * that holds its nonce. $account is how the account signs in now (User::signInFingerprint()), for a flow
+     * that may end only while that has not changed.
      */
-    public function begin(Request $request, string $origin, string $provider, string $purpose, string $clientId, int|string|null $userId): RedirectResponse
+    public function begin(Request $request, string $origin, string $provider, string $purpose, string $clientId, int|string|null $userId, ?string $account = null): RedirectResponse
     {
         $state = OAuthState::mint($origin);
         $verifier = Str::random(64);
@@ -45,6 +46,7 @@ final readonly class OAuthRoundTrip
             'purpose' => $purpose,
             'verifier' => $verifier,
             'user_id' => $userId,
+            'account' => $account,
             'nonce' => hash('sha256', $nonce),
         ], self::STATE_TTL);
 

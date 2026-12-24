@@ -9,6 +9,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Signup\Data\SignupCompletion;
 use App\Modules\Signup\Data\SignupWebsite;
 use App\Modules\Signup\Jobs\ProvisionSignupWebsite;
+use App\Modules\Signup\Notifications\SignupWelcomeNotification;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupProgress;
 use App\Modules\Signup\Support\SignupStore;
@@ -38,8 +39,9 @@ use Throwable;
  *
  * The result (for any later press) and the queued progress are written inside that transaction, last, and
  * forgotten when it rolls back: once it commits both are there whatever happens next, and a press after a
- * rollback finds neither. After the commit the proved sign-up is forgotten and the website job queued
- * (ProvisionSignupWebsite); a run lost on the way is tried again from step 4 (RetrySignupWebsite).
+ * rollback finds neither. After the commit the proved sign-up is forgotten, the welcome mail
+ * (SignupWelcomeNotification) and then the website job (ProvisionSignupWebsite) are queued; a run lost on
+ * the way is tried again from step 4 (RetrySignupWebsite), which mails no second welcome.
  * Finishes per network address are capped like starts (signup.per_ip_per_hour).
  */
 final readonly class CompleteSignup
@@ -169,6 +171,14 @@ final readonly class CompleteSignup
         ['user' => $user, 'customer' => $customer] = $made;
         // it can make nothing more
         $this->signups->forget($token);
+        // only this press made the account, and it is committed: the one welcome mail, queued ahead of
+        // the website (whose own mail follows)
+        try {
+            $user->notify((new SignupWelcomeNotification($user->name))->locale($locale));
+        } catch (Throwable $e) {
+            // a mail never fails the sign-up
+            report($e);
+        }
         try {
             ProvisionSignupWebsite::dispatch($customer, $user->id, trim($website->name), $website->hostname(), $locale);
         } catch (Throwable $e) {

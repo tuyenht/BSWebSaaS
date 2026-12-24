@@ -22,6 +22,7 @@ use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Identity\Security\SecurityCheck;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
@@ -412,6 +413,11 @@ final class Account extends Component
      * out at once (a support session too, on record) and counted for the message; rotating the
      * hash signs out any session the device index does not know (AuthenticateSession). This one is
      * re-seeded so the member stays in.
+     *
+     * The current password is checked, and the new one hashed, before the member's row is locked (both
+     * are slow on purpose). Under the lock the account must still have the password that was checked:
+     * when something else replaced it meanwhile (a reset, or an email change taken back), the one typed
+     * here is no longer the account's, and it is refused as any wrong one.
      */
     public function changePassword(): void
     {
@@ -440,9 +446,21 @@ final class Account extends Component
             return;
         }
 
-        // Counted while the index still knows the old password; then the new one is saved.
-        $others = $this->signOutOthersQuietly($user);
-        $user->forceFill(['password' => Hash::make($this->password)])->save();
+        $hash = Hash::make($this->password);
+        try {
+            $others = DB::transaction(function () use ($user, $hash): int {
+                $user->lockUnderSamePassword();
+                // Counted while the index still knows the old password; then the new one is saved.
+                $others = $this->signOutOthersQuietly($user);
+                $user->forceFill(['password' => $hash])->save();
+
+                return $others;
+            });
+        } catch (PasswordReplaced) {
+            $this->addError('current_password', __('admin.account.pw_current_wrong'));
+
+            return;
+        }
         // A new session id with the new password: an id copied before the change is worth nothing.
         session()->regenerate(true);
         session()->put('password_hash_'.Cast::string(config('auth.defaults.guard')), $user->getAuthPassword());
@@ -598,7 +616,17 @@ final class Account extends Component
             return;
         }
 
-        if (! app(TwoFactorService::class)->enable($user, $secret, $code)) {
+        try {
+            $enabled = app(TwoFactorService::class)->enable($user, $secret, $code);
+        } catch (PasswordReplaced) {
+            // the password this setup was opened with is no longer the account's: back to asking for it
+            $this->cancelTwoFactor();
+            $this->openDialog('enable');
+            $this->addError('confirmPassword', __('admin.account.dlg_pw_wrong'));
+
+            return;
+        }
+        if (! $enabled) {
             $this->addError('tfaCode', __('admin.account.tfa_code_wrong'));
 
             return;
@@ -612,9 +640,11 @@ final class Account extends Component
         $user->notify((new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             turnedOn: true,
-        ))->forCurrentSite());
+        ))->forCurrentSite()->locale(app()->getLocale()));
 
-        $this->recoveryCodes = $user->refresh()->recoveryCodes();
+        // read from what enable() has just stored on $user: never read again, or this session would take over
+        // the hash of a password replaced in between and stay signed in
+        $this->recoveryCodes = $user->recoveryCodes();
         $this->tfaStep = 3;
         $this->reset('tfaCode');
         $this->securityChanged($user);
@@ -794,7 +824,18 @@ final class Account extends Component
             return;
         }
 
-        $result = app(TwoFactorService::class)->moveTo($user, $move['from'], $move['secret'], $code, $move['recovery']);
+        try {
+            $result = app(TwoFactorService::class)->moveTo($user, $move['from'], $move['secret'], $code, $move['recovery']);
+        } catch (PasswordReplaced) {
+            // the password of step 1 is no longer the account's: step 1 again
+            $this->forgetMove();
+            $this->reset('mvPassword', 'mvOld', 'mvNew', 'mvUsedRecovery');
+            $this->mvStep = 1;
+            $this->addError('mvPassword', __('admin.account.dlg_pw_wrong'));
+            $this->focus('ac-mv-pw');
+
+            return;
+        }
         if ($result === TwoFactorService::MOVE_WRONG_CODE) {
             $this->addError('mvNew', __('admin.account.mv_new_wrong'));
             $this->focus('ac-mv-new');
@@ -828,7 +869,7 @@ final class Account extends Component
         $user->notify((new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             moved: true,
-        ))->forCurrentSite());
+        ))->forCurrentSite()->locale(app()->getLocale()));
 
         $this->reset('mvPassword', 'mvOld', 'mvNew');
         $this->mvStep = 4;
@@ -918,7 +959,9 @@ final class Account extends Component
         }
 
         $codes = app(TwoFactorService::class)->generateRecoveryCodes();
-        $user->forceFill(['two_factor_recovery_codes' => $codes])->save();
+        if (! $this->saveUnderCheckedPassword($user, ['two_factor_recovery_codes' => $codes])) {
+            return;
+        }
         Audit::record('auth.2fa.recovery_regenerated', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
 
         $this->recoveryCodes = $codes;
@@ -940,22 +983,48 @@ final class Account extends Component
             return;
         }
 
-        $user->forceFill([
+        $saved = $this->saveUnderCheckedPassword($user, [
             'two_factor_secret' => null,
             'two_factor_recovery_codes' => null,
             'two_factor_confirmed_at' => null,
-        ])->save();
+            'two_factor_secret_set_at' => null,
+        ]);
+        if (! $saved) {
+            return;
+        }
 
         // Weakening sign-in is a security event: on record, and the member is told in the bell
         // and by mail (a locked notice), so a hijacked session cannot do it quietly.
         Audit::record('auth.2fa.disabled', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
         $user->notify((new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
-        ))->forCurrentSite());
+        ))->forCurrentSite()->locale(app()->getLocale()));
 
         $this->closeDialog();
         $this->tfaStep = 0;
         $this->securityChanged($user);
+    }
+
+    /**
+     * Saves $values on the member with their row locked, while the account still has the password the
+     * dialog just checked. False, with nothing saved and the line of a wrong password, when it does not.
+     *
+     * @param  array<string, mixed>  $values
+     */
+    private function saveUnderCheckedPassword(User $user, array $values): bool
+    {
+        try {
+            DB::transaction(static function () use ($user, $values): void {
+                $user->lockUnderSamePassword();
+                $user->forceFill($values)->save();
+            });
+        } catch (PasswordReplaced) {
+            $this->addError('confirmPassword', __('admin.account.dlg_pw_wrong'));
+
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -1130,8 +1199,18 @@ final class Account extends Component
         }
 
         $this->reset('pkOptions', 'pkOptionsUntil');
-        $passkey = app(AccountPasskeys::class)->add($this->member(), $response);
         $this->pkWaiting = false;
+        try {
+            $passkey = app(AccountPasskeys::class)->add($this->member(), $response);
+        } catch (PasswordReplaced) {
+            // the password of step 1 is no longer the account's: step 1 again
+            $this->pkError = '';
+            $this->pkStep = 'ask';
+            $this->addError('confirmPassword', __('admin.account.dlg_pw_wrong'));
+            $this->focus('ac-dlg-pw');
+
+            return;
+        }
         if ($passkey === null) {
             $this->pkError = 'cancel';
 
@@ -1782,13 +1861,14 @@ final class Account extends Component
     }
 
     /**
-     * Sign the other devices out after a password change. The password is already changed, so a
-     * failure here only loses the count: rotating the hash still signs those sessions out.
+     * Sign the other devices out for a password change, in the transaction that makes it. A failure
+     * here only loses the count: rotating the hash still signs those sessions out.
      */
     private function signOutOthersQuietly(User $user): int
     {
         try {
-            return app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members'];
+            // in its own savepoint, so a failed statement there does not abort the password change
+            return DB::transaction(static fn (): int => app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members']);
         } catch (Throwable $e) {
             if (ConcurrencyError::is($e)) {
                 throw $e;
