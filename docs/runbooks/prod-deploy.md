@@ -229,8 +229,8 @@ Rollback (any step): `sed -i '/^DB_ADMIN_PASSWORD=/d' /opt/bswebsaas/prod/.env &
 ### Reading the background bot check
 
 The lead forms, the sign-in and the reset request ask the visitor's browser for a small calculation and only count
-the answers (`config/botcheck.php`, `Shared\Support\BotCheck`); nobody is refused because of them. The daily summary
-carries one line about it, and the detail comes from:
+the answers (`config/botcheck.php`, `Shared\Support\BotCheck`); nobody is refused because of them. The daily summary,
+when it is sent, carries one line about it if there were checks. The detail comes from:
 
 ```bash
 docker exec bsweb_prod_app php artisan bot-check:rates --days=7 --sites=50
@@ -238,7 +238,9 @@ docker exec bsweb_prod_app php artisan bot-check:rates --days=7 --sites=50
 
 It reads counters only. The sums are kept 35 days, the numbers per website 14. Days before every kept page was drawn
 again by the new code (`storefront:purge-edge --all`, step 5) count forms that could not ask yet: leave them out. To
-stop asking, set `driver` to `off` in `config/botcheck.php` and deploy; the forms then work as they did before.
+stop the check, set `driver` to `off` in `config/botcheck.php` and deploy: the server gives out and judges nothing
+more (the pages still ask once and are told there is none), and the lead forms, the sign-in and the reset request
+work as they did before.
 
 ## Loading a site's content pack
 
