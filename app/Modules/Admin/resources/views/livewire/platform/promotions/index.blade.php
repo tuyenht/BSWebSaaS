@@ -119,6 +119,4 @@
             </div>
         </section>
     @endif
-
-    <x-bs-admin::toast :message="$toast" :seq="$toastSeq" dismiss="dismissToast" />
 </div>

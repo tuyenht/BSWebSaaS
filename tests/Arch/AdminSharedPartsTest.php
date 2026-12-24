@@ -87,6 +87,8 @@ const ADMIN_HAND_BUILT_PARTS = [
     'platform/staff/accept.blade.php' => [0, 3, 0],
     // the filter line, the list's loading line and its error state
     'platform/staff/index.blade.php' => [0, 3, 0],
+    // the line under the customer search saying there are more, or none, as its board draws it: plain small text
+    'platform/promotions/partials/customers.blade.php' => [0, 1, 0],
     // the list's loading line, read out while it loads, as board 20 draws it
     'platform/support/index.blade.php' => [0, 1, 0],
     // the list's loading line and its error state, as board 04 draws them

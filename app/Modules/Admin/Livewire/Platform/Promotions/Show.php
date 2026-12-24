@@ -106,10 +106,6 @@ final class Show extends Component
         $this->ulid = $row['ulid'];
         $this->submittedAt = $row['submitted_at'] === null ? '' : Catalog::at($row['submitted_at']);
         $this->readAt = $row['updated_at'] === null ? '' : Catalog::at($row['updated_at']);
-        $handed = session('promotions.toast');
-        if (is_string($handed)) {
-            $this->say($handed);
-        }
     }
 
     /** @throws AuthorizationException */

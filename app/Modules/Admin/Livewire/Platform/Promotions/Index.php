@@ -45,24 +45,9 @@ final class Index extends Component
     #[Locked]
     public ?string $next = null;
 
-    #[Locked]
-    public string $toast = '';
-
-    #[Locked]
-    public int $toastSeq = 0;
-
     public function boot(): void
     {
         abort_unless(auth()->user() instanceof User, 403);
-    }
-
-    public function mount(): void
-    {
-        $handed = session('promotions.toast');
-        if (is_string($handed)) {
-            $this->toast = $handed;
-            $this->toastSeq++;
-        }
     }
 
     public function updated(string $property): void
@@ -100,13 +85,6 @@ final class Index extends Component
         $this->operator();
         $this->search = '';
         $this->trail = [];
-    }
-
-    public function dismissToast(?int $seq = null): void
-    {
-        if ($seq === null || $seq === $this->toastSeq) {
-            $this->toast = '';
-        }
     }
 
     public function render(): View

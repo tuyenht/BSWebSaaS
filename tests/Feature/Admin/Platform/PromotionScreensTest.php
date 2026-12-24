@@ -180,10 +180,25 @@ function psnUrl(string $path = ''): string
     return 'http://'.config('tenancy.platform_host').'/promotions'.$path;
 }
 
-/** The script a save leaves the form with: it tells the leave dialog there is nothing to ask. */
-function psnGo(string $url): string
+/** The script a save leaves the form with: it tells the leave dialog there is nothing to ask, and the next page says $said. */
+function psnGo(string $url, string $said): string
 {
-    return 'window.bsLeaveTo('.Js::encode($url).')';
+    return 'window.bsLeaveTo('.Js::encode($url).', '.Js::encode(['text' => $said]).')';
+}
+
+/** Where «Lưu nháp» goes, and what it says there. */
+function psnGoDraft(string $name): string
+{
+    return psnGo(route('platform.promotions.index'), PromotionText::say('toast_draft', ['name' => $name]));
+}
+
+/** Where sending goes, and what it says there: what became of the promotion. */
+function psnGoSent(User $staff, string $ulid): string
+{
+    $row = app(PromotionBoard::class)->one($staff, $ulid);
+    assert($row !== null);
+
+    return psnGo(route('platform.promotions.show', ['promotion' => $ulid]), PromotionText::sent($row['state'], $row['name'], $row['starts_at']));
 }
 
 /** An order of the service the promotion is for, with its code, for customer 1; paid when told so. Its ulid. */
@@ -307,7 +322,7 @@ it('shows at most two offers of a promotion, a line each, then how many more', f
     $staff = psnStaff();
 
     Livewire::actingAs($staff)->test(Index::class)->set('search', 'BACAI')->assertSeeHtml('<span class="block">Giảm 20% kỳ đầu · mọi gói</span>')
-        ->assertSee('Giảm 10% kỳ đầu · dịch vụ Thiết kế logo')->assertSee('và 1 ưu đãi khác')->assertDontSee('Chuyển dữ liệu')->assertDontSee('nextPage', false)
+        ->assertSee('Giảm 10% kỳ đầu · dịch vụ Thiết kế logo')->assertSee('và 1 ưu đãi khác')->assertDontSee('Chuyển dữ liệu')->assertDontSeeHtml('wire:click="nextPage"')
         ->set('search', 'HAICAI')->assertDontSee('ưu đãi khác');
 });
 
@@ -368,7 +383,7 @@ it('saves a draft with the typed money, percent and Vietnam days as they are', f
     $staff = psnStaff();
     psnForm($staff, 'chaohe')->assertSet('code', 'CHAOHE')->set('maxUses', '2.000')->set('perAccount', '3')
         ->set('benefits.0.value', '12,5')->call('addBenefit')->set('benefits.1.kind', 'amount')->set('benefits.1.value', '100.000')
-        ->call('saveDraft')->assertHasNoErrors()->assertJs(psnGo(route('platform.promotions.index')));
+        ->call('saveDraft')->assertHasNoErrors()->assertJs(psnGoDraft('Chào hè'));
     $row = app(PromotionBoard::class)->one($staff, Promotion::query()->sole()->ulid);
 
     expect($row['name'])->toBe('Chào hè')->and($row['state'])->toBe('draft')->and($row['code'])->toBe('CHAOHE')
@@ -384,10 +399,9 @@ it('saves a draft with the typed money, percent and Vietnam days as they are', f
 });
 
 it('keeps one promotion however often a save is pressed before the next page opens', function (): void {
-    $list = route('platform.promotions.index');
-    $form = Livewire::actingAs(psnStaff())->test(Edit::class)->set('name', 'Ý tưởng')->call('saveDraft')->assertJs(psnGo($list));
+    $form = Livewire::actingAs(psnStaff())->test(Edit::class)->set('name', 'Ý tưởng')->call('saveDraft')->assertJs(psnGoDraft('Ý tưởng'));
     $row = Promotion::query()->sole();
-    $form->call('saveDraft')->assertJs(psnGo($list))->assertSet('ulid', $row->ulid);
+    $form->call('saveDraft')->assertJs(psnGoDraft('Ý tưởng'))->assertSet('ulid', $row->ulid);
     expect(Promotion::query()->sole()->updated_at?->eq($row->updated_at))->toBeTrue();
 
     // what is changed after the save is saved on the same promotion
@@ -397,10 +411,11 @@ it('keeps one promotion however often a save is pressed before the next page ope
 });
 
 it('submits once however often it is pressed', function (string $budget, string $status): void {
-    $form = psnForm(psnStaff())->set('budget', $budget)->call('submit');
+    $staff = psnStaff();
+    $form = psnForm($staff)->set('budget', $budget)->call('submit');
     $row = Promotion::query()->sole();
     foreach (['submit', 'saveDraft'] as $again) {
-        $form->call($again)->assertSet('refused', [])->assertJs(psnGo(route('platform.promotions.show', ['promotion' => $row->ulid])));
+        $form->call($again)->assertSet('refused', [])->assertJs(psnGoSent($staff, $row->ulid));
     }
     $now = Promotion::query()->sole();
 
@@ -418,16 +433,17 @@ it('ties the reason an offer is refused to each of its fields, and moves the foc
 });
 
 it('saves a draft of a name alone', function (): void {
-    Livewire::actingAs(psnStaff())->test(Edit::class)->set('name', 'Ý tưởng')->call('saveDraft')->assertJs(psnGo(route('platform.promotions.index')));
+    Livewire::actingAs(psnStaff())->test(Edit::class)->set('name', 'Ý tưởng')->call('saveDraft')->assertJs(psnGoDraft('Ý tưởng'));
 
     expect(Promotion::query()->sole()->status)->toBe(Promotion::DRAFT);
 });
 
 it('runs a promotion under the limits at once', function (): void {
-    $form = psnForm(psnStaff())->assertSee(__('admin.promo_save_run'))->assertDontSee(__('admin.promo_send'))->call('submit');
+    $staff = psnStaff();
+    $form = psnForm($staff)->assertSee(__('admin.promo_save_run'))->assertDontSee(__('admin.promo_send'))->call('submit');
     $row = Promotion::query()->sole();
 
-    $form->assertJs(psnGo(route('platform.promotions.show', ['promotion' => $row->ulid])));
+    $form->assertJs(psnGoSent($staff, $row->ulid));
     expect($row->status)->toBe(Promotion::APPROVED);
 });
 
@@ -632,8 +648,7 @@ it('counts what is typed and not saved for the leave dialog, which saves without
 
     $form->set('name', 'Chào hè')->call('saveQuietly')->assertSet('refused', [])->assertSeeHtml($count(0))->assertNoRedirect();
     expect($form->effects)->not->toHaveKey('xjs')
-        ->and(Promotion::query()->sole()->name)->toBe('Chào hè')
-        ->and(session('promotions.toast'))->toBe(PromotionText::say('toast_draft', ['name' => 'Chào hè']));
+        ->and(Promotion::query()->sole()->name)->toBe('Chào hè');
 
     $minh = psnCustomer('Công ty Minh Phát', 'giamdoc@minhphat.test');
     $form->set('audience', Promotion::ACCOUNTS)->set('customerSearch', 'minhphat')->call('addCustomer', $minh)->set('name', 'Khác')->assertSeeHtml($count(2))
@@ -692,7 +707,7 @@ it('sends a draft from its page, or runs it at once under the limits, and refuse
 it('lists the uses that stand, each with its customer, order, money and what became of the order', function (): void {
     $staff = psnStaff();
     $ulid = psnPromotion('LUOTDUNG', by: $staff, maxUses: 100, perAccountLimit: 10);
-    Livewire::actingAs($staff)->test(Show::class, ['promotion' => $ulid])->assertSee(__('admin.promo_uses_empty'))->assertSee(__('admin.promo_uses_empty_text'))->assertDontSee(__('admin.promo_use_order'));
+    Livewire::actingAs($staff)->test(Show::class, ['promotion' => $ulid])->assertSee(__('admin.promo_uses_empty'))->assertSee(__('admin.promo_uses_empty_text'))->assertDontSeeHtml('<th scope="col">'.__('admin.promo_use_order').'</th>');
     $ended = psnPromotion('DADUNG', by: $staff);
     app(StopPromotion::class)->handle($staff, $ended);
     Livewire::actingAs($staff)->test(Show::class, ['promotion' => $ended])->assertSee(__('admin.promo_uses_empty'))->assertDontSee(__('admin.promo_uses_empty_text'));

@@ -273,12 +273,10 @@ final class Edit extends Component
         }
     }
 
-    /** «Lưu và rời đi» of the leave dialog, which goes on itself; a refused save keeps the page. */
+    /** «Lưu và rời đi» of the leave dialog, which goes on itself to the page the person chose; a refused save keeps this one. */
     public function saveQuietly(): void
     {
-        if ($this->store(false)) {
-            session()->flash('promotions.toast', $this->done['toast'] ?? '');
-        }
+        $this->store(false);
     }
 
     /** «Bỏ thay đổi và rời đi» of the leave dialog: back to what was read or saved last. */
@@ -402,10 +400,9 @@ final class Edit extends Component
     /** To the promotion's page once submitted, to the list with a draft, the message going along. */
     private function leave(): void
     {
-        session()->flash('promotions.toast', $this->done['toast'] ?? '');
         $this->js('window.bsLeaveTo('.Js::encode(($this->done['submit'] ?? false)
             ? route('platform.promotions.show', ['promotion' => $this->ulid])
-            : route('platform.promotions.index')).')');
+            : route('platform.promotions.index')).', '.Js::encode(['text' => $this->done['toast'] ?? '']).')');
     }
 
     /** The terms as typed, or null with every field that cannot be read or is wrong marked. */
