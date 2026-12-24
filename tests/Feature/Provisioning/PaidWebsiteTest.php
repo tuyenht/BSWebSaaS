@@ -214,7 +214,7 @@ function pwSupport(User $member): void
     });
 }
 
-function pwStaff(): User
+function pwPlatformStaff(): User
 {
     $user = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('billing'));
@@ -526,7 +526,7 @@ describe('the order that waits', function (): void {
         (clone $sites)->update(['deleted_at' => null]);
         expect(pwWaiting($this->owner, $order))->not->toBeNull();
 
-        pwPay(pwStaff(), $order);
+        pwPay(pwPlatformStaff(), $order);
         expect(pwWaiting($this->owner, $order))->toBeNull()->and(pwWaiting($this->owner))->toBeNull();
     });
 
@@ -583,7 +583,7 @@ describe('an unpaid website', function (): void {
         expect(pwRefusal($this->owner))->toBe(PaidWebsiteRefused::WAITING)
             ->and(pwWaiting($this->owner)?->order)->toBe($order);
 
-        pwPay(pwStaff(), $order);
+        pwPay(pwPlatformStaff(), $order);
         expect(pwSite()?->status)->toBe('active')
             ->and(pwRefusal($this->owner))->toBe(PaidWebsiteRefused::ADDRESS_TAKEN);
     });
@@ -592,7 +592,7 @@ describe('an unpaid website', function (): void {
         $run = pwPress($this->owner)->ulid;
         pwWork(pwJob($run));
         $order = pwRead($this->owner, $run)?->order;
-        pwPay(pwStaff(), (string) $order);
+        pwPay(pwPlatformStaff(), (string) $order);
 
         expect(pwPress($this->owner))->toEqual(new PaidWebsiteRun($run, PaidWebsiteRun::DONE, $order));
         Queue::assertPushed(MakePaidWebsite::class, 1);
@@ -613,7 +613,7 @@ describe('an unpaid website', function (): void {
 });
 
 it('pauses the extra website when its paid plan ends past the customer\'s limit, and leaves one within it as it was', function (int $max): void {
-    $staff = pwStaff();
+    $staff = pwPlatformStaff();
     $order = pwPausedOrder($this->owner);
     pwPay($staff, $order);
     $held = pwPlan($max);
