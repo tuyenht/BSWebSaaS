@@ -393,7 +393,7 @@ it('sorts and filters the list by author as the names it shows, keeping each per
         $list->set('creatorF', [])->call('setSort', 'creator');
         $shown = collect($list->viewData('rows')->items())->map(fn (array $r): string => $r['entry']->ulid)->all();
         $order = [$rows['An Viết'], $rows['me'], $rows['gone'], $rows['staff']];   // An, Bình, Người đã rời, Nhân viên
-        expect($shown)->toBeIn([$order, array_reverse($order)]);
+        expect($shown)->toBe($order);
     });
 })->with(['posts' => ['post', 'posts'], 'pages' => ['page', 'pages']]);
 

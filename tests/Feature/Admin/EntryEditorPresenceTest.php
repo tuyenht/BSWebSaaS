@@ -307,7 +307,7 @@ it('says who saved live content and when, in the website\'s time, exactly when t
 
 it('names the platform\'s staff by what they are, in the strip, the question and the history', function (): void {
     [$hoa, $minh] = [eepMember('Lê Hoa'), eepMember('Trần Minh')];
-    $staff = User::factory()->create(['name' => 'Phúc Kỹ Thuật', 'email' => 'phuc@nen-tang.test']);
+    $staff = User::factory()->create(['name' => 'Phúc Kỹ Thuật']);
     app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
     $staff = $staff->fresh() ?? $staff;
     $post = eepEntry();
@@ -318,7 +318,7 @@ it('names the platform\'s staff by what they are, in the strip, the question and
     expect(eepAsk($hoa, $form))->toBe(['name' => 'Nhân viên hỗ trợ', 'time' => '10:45'])
         ->and(eepAsked($hoa, $form))->toBeTrue()
         ->and($form->get('stale')['name'])->toBe('Nhân viên hỗ trợ');
-    $form->assertDontSee('Phúc Kỹ Thuật')->assertDontSee('phuc@nen-tang.test');
+    $form->assertDontSee('Phúc Kỹ Thuật')->assertDontSee($staff->email);
 
     [$who, $html] = eepHistory($hoa, $post);
     expect($who)->toBe(['Nhân viên hỗ trợ', 'Trần Minh'])->and($html)->not->toContain('Phúc Kỹ Thuật');
@@ -346,7 +346,7 @@ it('names a member of the website who is on the platform\'s staff too, and one w
 
 it('goes on calling a version the platform\'s staff saved theirs, once they left the staff or joined the website', function (): void {
     [$hoa, $minh] = [eepMember('Lê Hoa'), eepMember('Trần Minh')];
-    $staff = User::factory()->create(['name' => 'Phúc Kỹ Thuật', 'email' => 'phuc@nen-tang.test']);
+    $staff = User::factory()->create(['name' => 'Phúc Kỹ Thuật']);
     app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
     $staff = $staff->fresh() ?? $staff;
     $post = eepEntry();
@@ -357,7 +357,7 @@ it('goes on calling a version the platform\'s staff saved theirs, once they left
     app(PlatformAccess::class)->onPlatform(fn () => $staff->syncRoles([]));
     [$who, $html] = eepHistory($hoa, $post);
     expect($who)->toBe(['Nhân viên hỗ trợ', 'Trần Minh'])
-        ->and($html)->not->toContain('Phúc Kỹ Thuật')->not->toContain('phuc@nen-tang.test')
+        ->and($html)->not->toContain('Phúc Kỹ Thuật')->not->toContain($staff->email)
         ->and(eepAsk($hoa, $form)['name'])->toBe('Nhân viên hỗ trợ');
 
     // invited to the website later: what they save now is under their name, what they saved then is not
