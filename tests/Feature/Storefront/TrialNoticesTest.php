@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
-use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Actions\SetSitePlan;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -243,11 +243,12 @@ describe('kept copies', function (): void {
         expect(tnGet($this)->getContent())->toContain('class="sf-trl"')->toContain('sf-ad');
 
         edgeCacheRecorder();
-        Bus::fake([PurgeSiteEdgeCache::class]);
+        Bus::fake([PurgeEdgeLine::class]); // the website stays in the line, to be read
         app(SetSitePlan::class)->handle(1, $paid, 'Website trả gói');
 
-        Bus::assertDispatched(PurgeSiteEdgeCache::class, fn (PurgeSiteEdgeCache $job): bool => $job->siteId === 1);
-        expect(tnGet($this)->getContent())->not->toContain('class="sf-trl"')->not->toContain('sf-ad');
+        Bus::assertDispatched(PurgeEdgeLine::class);
+        expect(edgeLineSites())->toBe([1])
+            ->and(tnGet($this)->getContent())->not->toContain('class="sf-trl"')->not->toContain('sf-ad');
     });
 });
 
