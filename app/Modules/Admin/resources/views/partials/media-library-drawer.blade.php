@@ -35,6 +35,7 @@
             'tip' => __('admin.ai_form.tip'),
             'done' => __('admin.ai_form.done'),
             'locked' => __('media.drw.ai_lock_toast'),
+            'close' => __('admin.close'),
         ],
     ];
     $words = [

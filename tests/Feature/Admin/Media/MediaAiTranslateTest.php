@@ -103,11 +103,6 @@ function maiFill(Testable $page, mixed $item, mixed $code, mixed $after = []): a
     return $page->call('aiFill', $item, $code, $after)->effects['returns'][0] ?? [];
 }
 
-function maiUsed(): int
-{
-    return (int) DB::connection('pgsql_admin')->table('ai_usage_monthly')->where('tenant_id', 1)->sum('words_used');
-}
-
 /** What the ledger holds as used, read inside the test's own transaction. */
 function maiCharged(): int
 {
@@ -258,6 +253,7 @@ it('charges nothing when every box was filled, or the file deleted, while the AI
         maiLanguages('en');
         $got = maiFill(maiOpen($user, $file), $file->ulid, 'en');
         expect($got['ok'])->toBeFalse()->and($got['texts'])->toBe([])->and($got['words'])->toBe(0)
+            ->and($got['tone'])->toBe($case === 'gone' ? 'error' : 'warn')
             ->and($got['message'])->toBe($case === 'gone' ? __('admin.ai_form.gone') : __('entries.ai.err_filled', ['lang' => 'Tiếng Anh']))
             ->and(maiCharged())->toBe(0);
     });
@@ -487,6 +483,24 @@ it('never lets an untouched AI text take the place of words somebody saved meanw
         $page->set('detailAlt.en', $texts['alt'])->set('detailTitle.en', 'My title')->call('saveDetail')
             ->assertSet('toast', __('media.drw.ai_theirs', ['names' => 'Tiếng Anh']))->assertSet('detailAlt.en', 'Typed by Lan')->assertSet('detailAi', []);
         expect($file->fresh()->alt['en'])->toBe('Typed by Lan')->and($file->fresh()->title['en'])->toBe('My title');
+    });
+});
+
+it('still knows an AI text of an earlier run after another box of that language was filled again', function (): void {
+    maiFake();
+    $user = maiUser();
+    $file = maiFile();
+    app(Tenancy::class)->enter(1, function () use ($user, $file): void {
+        maiLanguages('en');
+        $page = maiOpen($user, $file);
+        $first = maiFill($page, $file->ulid, 'en')['texts'];
+        $page->set('detailAlt.en', '')->set('detailTitle.en', $first['title']);
+        $again = maiFill($page, $file->ulid, 'en')['texts'];
+        expect(array_keys($again))->toBe(['alt']);
+        $file->fresh()->update(['title' => ['vi' => MAI_TITLE, 'en' => 'Lan\'s title']]);
+
+        $page->set('detailAlt.en', $again['alt'])->call('saveDetail');
+        expect($file->fresh()->title['en'])->toBe('Lan\'s title')->and($file->fresh()->alt['en'])->toBe($again['alt']);
     });
 });
 

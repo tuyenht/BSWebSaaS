@@ -7,13 +7,15 @@
 //    when the save left no field in error and nothing unsaved; otherwise the dialog closes, the
 //    page shows its errors and the typed text stays. "Ở lại" (also Escape and the backdrop) keeps
 //    the page and puts the focus back. "Bỏ thay đổi và <đi>" drops the draft through the page's
-//    discard method, then goes;
+//    discard method, then goes. Both tell the page first ('bs-unsaved-leaving'), so work of the page
+//    that goes on by itself stops;
 //  - a link to another settings section says "sang mục khác", any other link "rời đi"; a link to
 //    the section already open does nothing. Back and forward through the history pass;
 //  - a link that carries its own words (data-ud-body, data-ud-save, data-ud-discard: the language
 //    bar's "switch to another version") is asked about in those words.
 // Text typed into a field that reaches the server only when the field is left (wire:model.blur)
-// counts as a change until a round trip has carried it. Before asking, the field is left and the
+// counts as a change until a round trip has carried it and drawn the count again (an answer that draws
+// nothing says nothing about it). Before asking, the field is left and the
 // draft sent, so the dialog opens only when the server's count says something is unsaved. A part of
 // the page marked [data-unsaved-skip] (a block embedded in the page that guards its own words) is not
 // counted: its typing is never this page's change.
@@ -246,8 +248,9 @@ export function unsavedDialog(cfg) {
                     // (Enter in it pressed "Lưu"): Livewire puts a .blur field's text in the updates.
                     // (Another field typed in meanwhile moved seq on, so `at === seq` covers a change of field.)
                     const carried = typedField && typedField.getAttribute(modelOf(typedField)) in { ...(commit && commit.updates) };
-                    succeed(() => {
-                        if (at === seq && (!typedField || carried)) {
+                    succeed(({ effects }) => {
+                        // an action that draws nothing leaves the count as it was, though the text was carried
+                        if (at === seq && effects && effects.html && (!typedField || carried)) {
                             typedField = null;
                             setTyped(false);
                         }
@@ -394,6 +397,7 @@ export function unsavedDialog(cfg) {
                 return;
             }
             this.busy = true;
+            window.dispatchEvent(new window.CustomEvent('bs-unsaved-leaving'));
             let sent = true;
             try {
                 await this.$wire[cfg.save]();
@@ -434,6 +438,7 @@ export function unsavedDialog(cfg) {
                 return;
             }
             this.busy = true;
+            window.dispatchEvent(new window.CustomEvent('bs-unsaved-leaving'));
             try {
                 await this.$wire[cfg.discard]();
             } catch {

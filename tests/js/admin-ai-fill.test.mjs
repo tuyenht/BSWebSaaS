@@ -15,7 +15,7 @@ const doc = window.document;
 
 const w = {
     toMany: 'to :count', toOne: 'to :lang', busy: 'busy', off: 'off', failed: 'failed', quota: ':left left', quotaOut: 'none left', quotaTip: ':left for :count',
-    need: 'need source', full: 'all filled', short: 'needs :words of :left', tip: ':words for :count, :rest after', done: 'did :count for :words', locked: 'locked',
+    need: 'need source', full: 'all filled', short: 'needs :words of :left', tip: ':words for :count, :rest after', done: 'did :count for :words', locked: 'locked', close: 'close',
 };
 const words = { full: 'full', empty: 'empty', miss: 'miss', ai: 'ai', lineFull: ':name full', lineEmpty: ':name empty', lineAi: ':name by AI', lineSource: 'source' };
 const names = { vi: 'Tiếng Việt', en: 'English', ja: '日本語' };
@@ -145,7 +145,7 @@ test('a refusal or a lost request stops the run, keeps what is done, and stays o
         assert.equal(calls.length, 2);
         assert.equal(box('en', 'alt').value, 'en alt');
         assert.equal(box('ja', 'alt').value, '');
-        assert.deepEqual(toasts, [{ text: 'did 1 for 5 ' + said, icon: 'error', stay: true }]);
+        assert.deepEqual(toasts, [{ text: 'did 1 for 5 ' + said, icon: 'error', stay: true, close: 'close' }]);
         assert.equal(part.aiBusy, false);
         assert.equal(part.aiHeld('ja'), false);
     }
@@ -154,7 +154,34 @@ test('a refusal or a lost request stops the run, keeps what is done, and stays o
 test('what the server says about a language stays until it is read', async () => {
     const { part } = drawer(source, (code) => ({ ...gives(code), lines: code === 'en' ? ['one was cut'] : [] }));
     await part.aiRun();
-    assert.deepEqual(toasts, [{ text: 'did 2 for 10 one was cut', stay: true }]);
+    assert.deepEqual(toasts, [{ text: 'did 2 for 10 one was cut', stay: true, close: 'close' }]);
+});
+
+test('a language somebody filled meanwhile is said and passed over; the next ones are still asked', async () => {
+    const { part, calls, box } = drawer(source, (code) => (code === 'en' ? { ok: false, tone: 'warn', message: 'en has words', texts: {} } : gives(code)));
+    await part.aiRun();
+    assert.deepEqual(calls.map((c) => c[1]), ['en', 'ja']);
+    assert.equal(box('ja', 'alt').value, 'ja alt');
+    assert.deepEqual(toasts, [{ text: 'did 1 for 5 en has words', stay: true, close: 'close' }]);
+});
+
+test('once the person chose to save or drop the form on the way out, no further language is asked', async () => {
+    let go;
+    const { part, calls, box } = drawer(source, () => new Promise((r) => { go = r; }));
+    const run = part.aiRun();
+    await new Promise((r) => setTimeout(r, 0));
+    window.dispatchEvent(new window.CustomEvent('bs-unsaved-leaving'));
+    go(gives('en'));
+    await run;
+    // what was already asked still lands in the form, so a save takes it along
+    assert.deepEqual([calls.length, box('en', 'alt').value, toasts.length, part.aiBusy], [1, 'en alt', 0, false]);
+    assert.equal(part.aiHeld('ja'), false);
+    // the save was refused and the form stays: a new run works
+    const again = part.aiRun();
+    await new Promise((r) => setTimeout(r, 0));
+    go(gives('ja'));
+    await again;
+    assert.equal(box('ja', 'alt').value, 'ja alt');
 });
 
 test('closing the drawer stops the run: nothing more is asked or said', async () => {

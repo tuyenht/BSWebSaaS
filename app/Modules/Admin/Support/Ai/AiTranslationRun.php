@@ -253,7 +253,8 @@ final readonly class AiTranslationRun
      * back by box. Refused before anything is held when the source cannot be sent, no box is empty, or
      * this language and those still to come ($after) need more words together than are left. A box somebody
      * filled while the AI worked is left out, and the words charged are those of the boxes handed back;
-     * none of them, or an item deleted meanwhile, charges nothing.
+     * none of them, or an item deleted meanwhile, charges nothing. A refusal of tone `warn` is about this
+     * language only (nothing left to fill in it): a run over several goes on with the next one.
      *
      * @param  list<string>  $after
      * @return Filled
@@ -271,7 +272,7 @@ final readonly class AiTranslationRun
         }
         $open = self::openTexts($form, $source, $to);
         if ($open === []) {
-            return self::unfilled(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
+            return [...self::unfilled(__('entries.ai.err_filled', ['lang' => LangBar::name($to)])), 'tone' => 'warn'];
         }
         $texts = array_values(array_unique($open));
         $words = AiWordQuota::words($texts);
@@ -339,7 +340,9 @@ final readonly class AiTranslationRun
             $this->ai->failed(AiTask::Translate, $slot->siteId);
             $this->record($slot, 'skipped', $there ? 'filled' : 'gone');
 
-            return self::refuse($there ? __('entries.ai.err_filled', ['lang' => $toName]) : __('admin.ai_form.gone'));
+            return $there
+                ? [...self::refuse(__('entries.ai.err_filled', ['lang' => $toName])), 'tone' => 'warn']
+                : self::refuse(__('admin.ai_form.gone'));
         }
         $paid = $this->pay($slot, $words, array_values(array_unique(array_intersect_key($open, $still))), $partial);
         if ($paid['refused'] !== null) {

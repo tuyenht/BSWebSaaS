@@ -474,7 +474,7 @@ trait WithMediaDetailDrawer
     /** @param  array<string, string>  $texts */
     private function aiFormFilled(string $code, array $texts): void
     {
-        $this->detailAi[$code] = $texts;
+        $this->detailAi[$code] = [...($this->detailAi[$code] ?? []), ...$texts];
     }
 
     /** The open file: live, or trashed when this person sees it in the Trash. */
