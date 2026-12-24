@@ -2776,7 +2776,7 @@ final class Editor extends Component
         $this->authorize('update', $entry);
 
         $page = app(WorkflowTrail::class)->forEntry($entry->id, self::TRAIL_PAGE, $this->trailCursor);
-        $this->trail = array_merge($this->trail, $this->trailRows($page['rows']));
+        $this->trail = array_merge($this->trail, $this->trailRows($page['rows'], $entry->site_id));
         $this->trailCursor = $page['cursor'];
         $this->trailTotal = $page['total'];
     }
@@ -2785,24 +2785,26 @@ final class Editor extends Component
     private function loadTrail(int $entryId): void
     {
         $page = app(WorkflowTrail::class)->forEntry($entryId, self::TRAIL_PAGE);
-        $this->trail = $this->trailRows($page['rows']);
+        $this->trail = $this->trailRows($page['rows'], app(CurrentSite::class)->id());
         $this->trailCursor = $page['cursor'];
         $this->trailTotal = $page['total'];
     }
 
     /**
      * Trail rows as plain state: the timestamp becomes ISO-8601 so it survives the Livewire
-     * snapshot (the view renders it relative, in the site's zone).
+     * snapshot (the view renders it relative, in the site's zone), and who moved it a name.
      *
-     * @param  list<array{id: int, at: CarbonInterface, actor: string|null, transition: string, from: string, to: string, note: string|null}>  $rows
+     * @param  list<array{id: int, at: CarbonInterface, actor_id: int|null, transition: string, from: string, to: string, note: string|null}>  $rows
      * @return list<array{id: int, at: string, actor: string|null, transition: string, from: string, to: string, note: string|null}>
      */
-    private function trailRows(array $rows): array
+    private function trailRows(array $rows, int $siteId): array
     {
+        $names = SitePersonName::named(array_column($rows, 'actor_id'), $siteId);
+
         return array_map(static fn (array $row): array => [
             'id' => $row['id'],
             'at' => $row['at']->toIso8601String(),
-            'actor' => $row['actor'],
+            'actor' => $row['actor_id'] === null ? null : ($names[$row['actor_id']] ?? SitePersonName::left()),
             'transition' => $row['transition'],
             'from' => $row['from'],
             'to' => $row['to'],
@@ -2907,7 +2909,7 @@ final class Editor extends Component
             ];
         }
 
-        $assignee = $entry?->assigned_to !== null ? User::query()->whereKey($entry->assigned_to)->value('name') : null;
+        $assignee = $entry?->assigned_to !== null ? (SitePersonName::named([$entry->assigned_to], $entry->site_id)[$entry->assigned_to] ?? SitePersonName::left()) : null;
 
         return [
             'name' => $workflow->name,
@@ -2922,7 +2924,7 @@ final class Editor extends Component
             // content that actually lands at the start; a live post simply stands at its stage.
             'pre_workflow' => $entry !== null && $entry->workflow_state === null && $currentKey === $initialKey,
             'is_live' => $entry?->status === 'published',
-            'assignee' => is_string($assignee) ? $assignee : null,
+            'assignee' => $assignee,
             'missing' => $this->missingPublicFields(),
             'actions' => $actions,
         ];
@@ -4040,7 +4042,7 @@ final class Editor extends Component
     /**
      * Who saved last after this form was loaded, and at what time of the website's day. Who: the newest
      * history version of this language saved by another member since then (history is kept for live
-     * content), named as SitePersonName says; otherwise no one is named.
+     * content), named as SitePersonName::ofVersion() says; otherwise no one is named.
      *
      * @return array{name: string|null, time: string}
      */
@@ -4053,7 +4055,7 @@ final class Editor extends Component
             static fn ($row): bool => $row->created_by !== null && (int) $row->created_by !== $me
                 && ($since === null || $row->created_at->gt($since)),
         );
-        $name = SitePersonName::of($revision?->creator);
+        $name = SitePersonName::ofVersion($revision?->creator, $revision?->by_platform);
 
         $at = $revision?->created_at;
         if (! $at instanceof DateTimeInterface) {

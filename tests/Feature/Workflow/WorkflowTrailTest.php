@@ -78,10 +78,10 @@ it('reads the snapshotted labels newest-first with the actor name and note', fun
         expect($page['total'])->toBe(2)
             ->and($page['rows'])->toHaveCount(2)
             ->and($page['rows'][0])->toMatchArray([
-                'actor' => 'Ngô Thị Hà', 'transition' => 'Trả lại', 'from' => 'Chờ duyệt', 'to' => 'Bản nháp', 'note' => 'Thiếu ảnh máy CNC',
+                'actor_id' => $editor->id, 'transition' => 'Trả lại', 'from' => 'Chờ duyệt', 'to' => 'Bản nháp', 'note' => 'Thiếu ảnh máy CNC',
             ])
             ->and($page['rows'][1])->toMatchArray([
-                'actor' => 'Trần Văn Nam', 'transition' => 'Gửi duyệt', 'from' => 'Bản nháp', 'to' => 'Chờ duyệt', 'note' => null,
+                'actor_id' => $author->id, 'transition' => 'Gửi duyệt', 'from' => 'Bản nháp', 'to' => 'Chờ duyệt', 'note' => null,
             ]);
     });
 });
@@ -119,7 +119,7 @@ it('pages by keyset — the next page starts strictly after the cursor and never
     });
 });
 
-it('names a departed actor plainly instead of breaking the row', function (): void {
+it('keeps the move of an account that is gone, by no one', function (): void {
     $author = User::factory()->create(['name' => 'Người sắp nghỉ']);
 
     app(Tenancy::class)->enter(1, function () use ($author): void {
@@ -131,7 +131,7 @@ it('names a departed actor plainly instead of breaking the row', function (): vo
         $author->delete();   // actor_id → NULL (soft reference, D4)
 
         $row = app(WorkflowTrail::class)->forEntry($entryId)['rows'][0];
-        expect($row['actor'])->toBeNull()
+        expect($row['actor_id'])->toBeNull()
             ->and($row['transition'])->toBe('Gửi duyệt');
     });
 });

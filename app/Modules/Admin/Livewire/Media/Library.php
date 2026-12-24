@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\MediaDeleteRights;
 use App\Modules\Admin\Support\MediaLibraryDirectory;
 use App\Modules\Admin\Support\MediaUsageLocator;
 use App\Modules\Admin\Support\UpgradeInvitation;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Actions\PurgeMedia;
@@ -1306,7 +1307,7 @@ final class Library extends Component
                 // else the chosen ones alone, for their names; ulid only to the page
                 $uploaderIds = array_keys($counts['uploaders']);
                 if ($this->tally && count($uploaderIds) >= 2) {
-                    $people = User::query()->whereIn('id', $uploaderIds)->get(['id', 'ulid', 'name']);
+                    $people = SitePersonName::people(app(CurrentSite::class)->id())->addSelect('users.ulid')->whereIn('users.id', $uploaderIds)->get();
                 } elseif ($this->by !== []) {
                     $people = $directory->uploadersAmong($this->by);
                 }
@@ -1747,13 +1748,14 @@ final class Library extends Component
     private function uploaderOptions(Collection $people, ?array $counts): array
     {
         $me = Auth::id();
-        $sorted = $people->sort(fn (User $a, User $b): int => [$a->id !== $me, mb_strtolower((string) $a->name), (string) $a->ulid]
-            <=> [$b->id !== $me, mb_strtolower((string) $b->name), (string) $b->ulid]);
+        $name = static fn (User $person): string => (string) SitePersonName::orLeft($person);
+        $sorted = $people->sort(fn (User $a, User $b): int => [$a->id !== $me, mb_strtolower($name($a)), (string) $a->ulid]
+            <=> [$b->id !== $me, mb_strtolower($name($b)), (string) $b->ulid]);
         $out = [];
         foreach ($sorted as $person) {
             $out[] = [
                 'value' => (string) $person->ulid,
-                'label' => $person->id === $me ? Cast::string(__('entries.f_mine', ['name' => $person->name])) : (string) $person->name,
+                'label' => $person->id === $me ? Cast::string(__('entries.f_mine', ['name' => $person->name])) : $name($person),
             ] + ($counts === null ? [] : ['count' => $counts[$person->id] ?? 0]);
         }
 

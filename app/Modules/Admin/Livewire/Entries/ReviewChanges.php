@@ -21,8 +21,10 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\ContentSection;
@@ -458,7 +460,7 @@ final class ReviewChanges extends Component
         $stages = $this->queue()['stages'];
         $byType = $this->queue()['workflows']->keyBy('applies_to_type');
 
-        $writers = User::query()->whereKey($changes->pluck('updated_by')->filter()->unique()->values()->all())->pluck('name', 'id')->all();
+        $writers = SitePersonName::named(array_values($changes->map(static fn (EntryDraft $change): ?int => $change->updated_by)->all()), app(CurrentSite::class)->id());
         $categoryIds = [];
         foreach ($changes as $change) {
             $categoryIds[] = PendingChangeDiff::targetCategory($change);
@@ -502,8 +504,7 @@ final class ReviewChanges extends Component
             $primary = $entry->type === 'post' ? $entry->primaryCategory()?->id : null;
             $rowsDiff = $diff->between($entry, $change, $live, $primary, static fn (array $ids): array => array_intersect_key($names, array_flip($ids)), $order, $covers)['rows'];
 
-            $writer = $change->updated_by !== null ? ($writers[$change->updated_by] ?? null) : null;
-            $by = is_string($writer) ? $writer : Cast::string(__('admin.inbox.chg_writer_gone'));
+            $by = $writers[$change->updated_by ?? 0] ?? Cast::string(__('admin.inbox.chg_writer_gone'));
             $at = app(SiteTime::class)->forDisplay($change->updated_at)?->format('H:i d/m') ?? '';
             $langs = $this->localeNames($change);
             $step = $multi ? $this->stateLabel($workflow, (string) $change->workflow_state) : null;
@@ -809,9 +810,7 @@ final class ReviewChanges extends Component
 
     private function writerName(EntryDraft $change): string
     {
-        $name = $change->updated_by !== null ? User::query()->whereKey($change->updated_by)->value('name') : null;
-
-        return is_string($name) ? $name : Cast::string(__('admin.inbox.chg_writer_gone'));
+        return SitePersonName::named([$change->updated_by], $change->site_id)[$change->updated_by ?? 0] ?? Cast::string(__('admin.inbox.chg_writer_gone'));
     }
 
     /** The row after $ulid on screen (or before it, at the end): where focus goes when it leaves. */

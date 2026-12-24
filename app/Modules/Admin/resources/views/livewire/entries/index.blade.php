@@ -458,7 +458,7 @@
                         $homeChip = ! $isPost && ! $trashed && $isHome;
                         $title = $t?->title ?? __('entries.untitled');
                         $isSelected = in_array($entry->ulid, $selected, true);
-                        $creator = $entry->author?->name;
+                        $creator = \App\Modules\Cms\Support\SitePersonName::orLeft($entry->author);
                         // board 05's disc: the first letters of the last two words, one letter for a one-word name
                         $initials = ($creator ? \App\Modules\Admin\Support\DisplayName::initials($creator, fillOneWord: false) : '') ?: '—';
                         $c = $avatarPalette[$creator ? abs(crc32($creator)) % count($avatarPalette) : 0];

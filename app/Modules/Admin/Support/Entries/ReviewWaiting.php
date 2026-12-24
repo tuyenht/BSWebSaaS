@@ -33,8 +33,8 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
  */
 final readonly class ReviewWaiting
 {
-    /** What "Hộp duyệt" shows of each row (its reader reads every language). */
-    public const array INBOX_RELATIONS = ['translations', 'author', 'taxonomies.translations'];
+    /** What "Hộp duyệt" shows of each row besides its author (its reader reads every language). */
+    public const array INBOX_RELATIONS = ['translations', 'taxonomies.translations'];
 
     /**
      * @param  array<int|string, string|Closure>  $with  the relations to load on each row

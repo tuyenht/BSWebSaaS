@@ -14,8 +14,10 @@ use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -339,5 +341,74 @@ it('adds at most four queries to an editor save of live content', function (): v
         expect(revisionTally($live))->toBe(['vi:edit' => 2])
             ->and($onLive - $onDraft)->toBeGreaterThan(0)
             ->and($onLive - $onDraft)->toBeLessThanOrEqual(4);
+    });
+});
+
+it('keeps in what capacity each version was saved: a member, the platform\'s staff, or neither', function (): void {
+    [$member, $staff, $both, $elsewhere, $nobody] = User::factory()->count(5)->create()->all();
+    foreach ([$staff, $both] as $person) {
+        app(PlatformAccess::class)->onPlatform(fn () => $person->assignRole('support'));
+    }
+    app(Tenancy::class)->enter(2, fn () => grantRole($elsewhere, 'editor', ['entries.view']));
+    app(TeamContext::class)->forget();
+
+    app(Tenancy::class)->enter(1, function () use ($member, $staff, $both, $elsewhere, $nobody): void {
+        grantRole($member, 'editor', ['entries.view']);
+        grantRole($both, 'editor', ['entries.view']);
+
+        foreach ([[$member, false], [$staff, true], [$both, false], [$elsewhere, null], [$nobody, null], [null, null]] as $i => [$actor, $expected]) {
+            $page = revisionPage("tu-cach-{$i}", ['vi', 'en']);
+            expect(app(RecordEntryRevision::class)->forAllLocales($page, RevisionKind::Edit, $actor))->toBe(2);
+
+            // every language of the call, not the first alone
+            expect(EntryRevision::query()->where('entry_id', $page->id)->get()->map(fn (EntryRevision $revision): ?bool => $revision->by_platform)->all())
+                ->toBe([$expected, $expected], "person {$i}");
+        }
+
+        // the first language is unchanged and writes nothing: the second still says who
+        $page = revisionPage('tu-cach-mot-tieng', ['en', 'vi']);
+        app(RecordEntryRevision::class)->forAllLocales($page, RevisionKind::Edit, null);
+        $page->translations()->where('locale', 'vi')->update(['title' => 'Trang đã sửa']);
+        expect(app(RecordEntryRevision::class)->forAllLocales($page->fresh(), RevisionKind::Edit, $staff))->toBe(1)
+            ->and(EntryRevision::query()->where('entry_id', $page->id)->where('locale', 'vi')->orderByDesc('id')->first()?->by_platform)->toBeTrue();
+    });
+});
+
+it('says the platform\'s staff saved a version in a support session, for the member signed in as alone', function (): void {
+    [$member, $other, $staff] = User::factory()->count(3)->create()->all();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
+
+    app(Tenancy::class)->enter(1, function () use ($member, $other, $staff): void {
+        grantRole($member, 'editor', ['entries.view']);
+        grantRole($other, 'editor', ['entries.view']);
+        $this->actingAs($member);
+        request()->setLaravelSession(app('session')->driver());
+        app(SupportSession::class)->start($staff, $member, 1, 'Sửa giúp bài', now()->addMinutes(30));
+        expect(app(SupportSession::class)->active())->toBeTrue();
+
+        foreach ([[$member, true], [$other, false], [null, null]] as $i => [$actor, $expected]) {
+            $page = revisionPage("ho-tro-{$i}", ['vi']);
+            app(RecordEntryRevision::class)->forAllLocales($page, RevisionKind::Edit, $actor);
+            expect(EntryRevision::query()->where('entry_id', $page->id)->firstOrFail()->by_platform)->toBe($expected, "person {$i}");
+        }
+    });
+});
+
+it('reads the capacity in the comparison\'s own statement, once for all languages', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view']);
+        $page = revisionPage('mot-lan-doc', ['vi', 'en']);
+
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        app(RecordEntryRevision::class)->forAllLocales($page, RevisionKind::Edit, $editor);
+        $sql = array_column(DB::getQueryLog(), 'query');
+        DB::disableQueryLog();
+
+        expect(array_filter($sql, fn (string $query): bool => str_contains($query, 'model_has_roles')))->toHaveCount(1)
+            // a comparison and an insert for each language, as before
+            ->and(array_filter($sql, fn (string $query): bool => str_contains($query, 'entry_revisions')))->toHaveCount(4);
     });
 });
