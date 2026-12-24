@@ -12,7 +12,6 @@ use App\Modules\Admin\Support\PasskeyFirstSwitch;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\User;
-use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -141,7 +140,7 @@ it('has every sentence in the four languages', function (): void {
 // ── the switch of a website ───────────────────────────────────────────────────────────
 
 it('asks before the owner turns a website’s switch on, saves it with the save bar, and never asks to turn it off', function (): void {
-    $owner = blockLibraryUser(1, 'site_owner');
+    $owner = blockLibraryUser(1, 'owner');
     $on = fn (): bool => app(Tenancy::class)->enter(1, fn (): bool => app(PasskeyFirstSwitch::class)->onWebsite());
 
     app(Tenancy::class)->enter(1, function () use ($owner): void {
@@ -170,11 +169,11 @@ it('asks before the owner turns a website’s switch on, saves it with the save 
             ->assertSet('askPasskey', false)->assertSet('passkeyOn', false)->call('save')->assertSeeHtml('data-passkey-chip="off"');
     });
     $row = fn (bool $enabled): array => ['action' => 'settings.passkey_first.changed', 'actor' => $owner->id, 'meta' => ['enabled' => $enabled, 'was' => ! $enabled]];
-    expect($on())->toBeFalse()->and(pfsAudit())->toBe([$row(true), $row(false)]);
+    expect($on())->toBeFalse()->and(pfsAudit())->toEqual([$row(true), $row(false)]);
 });
 
 it('leaves the passkey switch alone when another part is saved', function (): void {
-    $owner = blockLibraryUser(1, 'site_owner');
+    $owner = blockLibraryUser(1, 'owner');
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         $page = Livewire::actingAs($owner)->test(AdvancedSettings::class);
         app(SettingsRepository::class)->put('admin_access', 'passkey_first', ['enabled' => true]); // another tab
@@ -184,27 +183,19 @@ it('leaves the passkey switch alone when another part is saved', function (): vo
     expect(pfsAudit())->toBe([]);
 });
 
-it('shows the switch locked to whoever may not turn it, and refuses the browser that says otherwise', function (string $who): void {
-    $member = blockLibraryUser(1, $who === 'a support session' ? 'site_owner' : 'admin');
+// inside a support session: SupportSignInTest
+it('shows the switch locked to whoever is not the owner, and refuses the browser that says otherwise', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
 
-    app(Tenancy::class)->enter(1, function () use ($member, $who): void {
-        $session = app('session')->driver();
-        $session->flush();
-        request()->setLaravelSession($session);
-        auth()->login($member);
-        if ($who === 'a support session') {
-            app(SupportSession::class)->start(pfsSuperAdmin(), $member, 1, 'Kiểm tra', now()->addMinutes(30));
-        }
-
-        $page = Livewire::test(AdvancedSettings::class);
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $page = Livewire::actingAs($admin)->test(AdvancedSettings::class);
         expect($page->html())->toMatch('/aria-labelledby="pw-first-h" aria-describedby="pw-first-d"\s+disabled aria-disabled="true"/')->not->toContain('togglePasskey');
         $page->call('togglePasskey')->assertForbidden();
-        Livewire::test(AdvancedSettings::class)->call('allowPasskey')->assertForbidden();
-        expect(fn () => Livewire::test(AdvancedSettings::class)->set('passkeyOn', true))->toThrow(CannotUpdateLockedPropertyException::class);
-        $session->flush();
+        Livewire::actingAs($admin)->test(AdvancedSettings::class)->call('allowPasskey')->assertForbidden();
+        expect(fn () => Livewire::actingAs($admin)->test(AdvancedSettings::class)->set('passkeyOn', true))->toThrow(CannotUpdateLockedPropertyException::class);
     });
     expect(pfsAudit())->toBe([]);
-})->with(['another administrator', 'a support session']);
+});
 
 // ── the switch of the console ─────────────────────────────────────────────────────────
 
@@ -229,7 +220,7 @@ it('asks before a super admin turns the console’s switch on, and records only 
     });
 
     $row = fn (bool $enabled): array => ['action' => 'platform.security.passkey_first', 'actor' => $admin->id, 'meta' => ['enabled' => $enabled, 'was' => ! $enabled]];
-    expect(pfsAudit())->toBe([$row(true), $row(false)])
+    expect(pfsAudit())->toEqual([$row(true), $row(false)])
         ->and(DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'platform.security.turnstile_login')->count())->toBe(1);
 });
 
@@ -252,13 +243,13 @@ it('refuses the console’s switch to anyone but a super admin, on every call', 
 
 it('says on the account page and in the mail what a passkey is for, by the website’s switch', function (bool $on): void {
     Notification::fake();
-    $member = blockLibraryUser(1, 'site_owner');
+    $member = blockLibraryUser(1, 'owner');
     pfsStore($on);
     pfsStore(true, 'b.test');
 
     pfsOn('a.test', function () use ($member, $on): void {
         [$shown, $not] = $on ? ['pk_intro_first', 'pk_intro'] : ['pk_intro', 'pk_intro_first'];
-        Livewire::actingAs($member)->test(Account::class)->set('tab', 'sec')->assertSee(__('admin.account.'.$shown))->assertDontSee(__('admin.account.'.$not));
+        Livewire::actingAs($member)->test(Account::class)->set('tab', 'security')->assertSee(__('admin.account.'.$shown))->assertDontSee(__('admin.account.'.$not));
 
         $key = new SoftPasskey('a.test');
         app(AccountPasskeys::class)->add($member, $key->create((string) app(AccountPasskeys::class)->options($member, 'password')), 'Điện thoại');

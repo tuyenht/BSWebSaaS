@@ -190,7 +190,7 @@ it('shows another holder of settings.manage the page «Chỉ xem», with no save
             ->assertSet('readOnly', true)
             ->assertSee('Chỉ xem')
             ->assertSee('Chỉ Chủ website đổi được mục này.')
-            ->assertSee('nên chỉ xem được. Chỉ Chủ website đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm và quyền đăng nhập của nhân viên hỗ trợ.')
+            ->assertSee('nên chỉ xem được. Chỉ Chủ website đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm, quyền đăng nhập của nhân viên hỗ trợ và đăng nhập không mật khẩu.')
             ->assertSeeHtml('disabled aria-disabled="true"')
             ->assertDontSeeHtml('data-set-savebar')
             ->assertDontSee('Ví dụ: Chúng tôi đang cập nhật');
@@ -544,7 +544,7 @@ it('shows a member who is not the owner the support switch read-only, and refuse
         Livewire::actingAs($member)->test(AdvancedSettings::class)
             ->assertSet('readOnly', true)
             ->assertSee('Cho phép nhân viên hỗ trợ đăng nhập dưới tên thành viên')
-            ->assertSee('mã nhúng thêm và quyền đăng nhập của nhân viên hỗ trợ.')
+            ->assertSee('mã nhúng thêm, quyền đăng nhập của nhân viên hỗ trợ và đăng nhập không mật khẩu.')
             ->assertDontSeeHtml('wire:click="toggleSupport"');
         Livewire::actingAs($member)->test(AdvancedSettings::class)->call('toggleSupport')->assertForbidden();
         Livewire::actingAs($member)->test(AdvancedSettings::class)->call('save')->assertForbidden();

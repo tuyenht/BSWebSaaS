@@ -1674,7 +1674,7 @@ final class Account extends Component
 
         $view = view('admin::livewire.account', [
             // on a website whose switch is on, the passkey card says a passkey signs in alone
-            'passkeyAlone' => ! $platform && app(PasskeyFirstSwitch::class)->on(),
+            'passkeyAlone' => $this->tab === 'security' && ! $platform && app(PasskeyFirstSwitch::class)->on(),
             'user' => $user,
             'platform' => $platform,
             'platformName' => $platform ? Cast::string(config('admin.brand.name')) : '',
