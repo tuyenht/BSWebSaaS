@@ -297,7 +297,7 @@ Route::domain((string) config('tenancy.platform_host'))
     });
 
 // ── Customer sign-up — its own host (SIGNUP_HOST), NO tenant context, registered only when a host is
-//    set. GuardSignupHost (first in the web group) answers "not found" for every address on the host
+//    set. GuardSignupHost (ahead of the web group's session) answers "not found" for every address on the host
 //    while sign-up is switched off (SIGNUP_ENABLED) and for any route not named signup.…, and gives
 //    the host __Host- session and XSRF cookies. Plain server-drawn pages and form posts (no Livewire:
 //    the host keeps the strict storefront CSP, and its guard serves no route but these). ──

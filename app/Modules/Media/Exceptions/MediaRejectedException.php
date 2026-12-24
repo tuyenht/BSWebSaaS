@@ -61,6 +61,11 @@ final class MediaRejectedException extends DomainException
     /** The sentence to show, in the current locale. */
     public function userMessage(): string
     {
-        return __(self::KEYS[$this->reason] ?? 'media.err_'.$this->reason, $this->replace);
+        // a refusal for space that names the room left has its own sentence
+        $key = $this->reason === 'storage_full' && isset($this->replace['left'])
+            ? 'media.err_quota_left'
+            : (self::KEYS[$this->reason] ?? 'media.err_'.$this->reason);
+
+        return __($key, $this->replace);
     }
 }

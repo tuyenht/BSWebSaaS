@@ -14,6 +14,7 @@ use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaKey;
+use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Media\Support\RawAddresses;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -271,15 +272,20 @@ trait WithMediaDetailDrawer
 
     /**
      * The browser could not send the new file: the toast says why. $reason is one of the upload's
-     * own reason codes; anything else reads as the plain "try again".
+     * own reason codes; anything else reads as the plain "try again". $size is the new file's bytes,
+     * named in the sentence of a refusal for space.
      */
-    public function replaceFailed(string $reason): void
+    public function replaceFailed(string $reason, int $size = 0): void
     {
         abort_unless(Gate::allows('media.upload'), 403);
 
         // the sentence of a copy needs the other file's name, which only the server knows
         $known = in_array($reason, MediaRejectedException::REASONS, true) && $reason !== 'replace_duplicate' && $reason !== 'fetch_failed';
-        $this->replaceEnded($known ? new MediaRejectedException($reason) : null);
+        $this->replaceEnded(match (true) {
+            ! $known => null,
+            $reason === 'storage_full' && $size > 0 => app(MediaStorage::class)->refusal($size),
+            default => new MediaRejectedException($reason),
+        });
     }
 
     private function replaceEnded(?MediaRejectedException $why): void
