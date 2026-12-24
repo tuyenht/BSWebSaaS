@@ -8,6 +8,7 @@ use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Support\OAuthNonces;
 use App\Modules\Admin\Support\OAuthRoundTrip;
 use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Admin\Support\ProviderMailbox;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SocialSignup;
 use App\Modules\Billing\Support\TrialClaimKind;
@@ -37,6 +38,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
@@ -268,6 +270,14 @@ it('goes out with the shared app and comes back to the sign-up host with nothing
     $this->assertGuest();
 });
 
+it('asks Google for the account alone, with a choice of account and no lasting access', function (): void {
+    $away = (string) sgSend('POST', '/dang-ky/google')->headers->get('Location');
+    parse_str((string) parse_url($away, PHP_URL_QUERY), $query);
+
+    expect($query)->toHaveKey('prompt', 'select_account')->not->toHaveKey('access_type')
+        ->and($query['scope'])->toBe('openid email profile');
+});
+
 it('completes only in the browser that began, and once', function (): void {
     sgGoogle();
     $back = sgCallback(sgBegin());
@@ -340,6 +350,42 @@ it('leads every failure back to the sign-up page with both ways on', function (a
     'a verification in words' => [['email_verified' => 'true'], null],
     'no account id' => [['sub' => null], null],
 ]);
+
+it('leads back from an email too long to keep, or that is not one', function (string $email): void {
+    sgGoogle(['email' => $email]);
+    sgSend('GET', sgCallback(sgBegin()))->assertRedirect('https://signup.test/dang-ky');
+    sgFailed(sgPage());
+    expect(sgAt(GoogleCards::KEY))->toBeNull();
+})->with([
+    'too long' => [str_repeat('a', 246).'@gmail.com'],
+    'no address' => ['an.nguyen'],
+]);
+
+it('keeps nothing of the answer when the account cannot be looked up', function (): void {
+    sgGoogle();
+    $back = sgCallback(sgBegin());
+    Exceptions::fake();
+    SocialIdentity::addGlobalScope('broken', function (): never {
+        throw new RuntimeException('unreadable');
+    });
+    try {
+        sgSend('GET', $back)->assertRedirect('https://signup.test/dang-ky');
+    } finally {
+        SocialIdentity::addGlobalScope('broken', fn () => null);
+    }
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'unreadable');
+    expect(sgAt(GoogleCards::KEY))->toBeNull();
+    sgFailed(sgPage());
+});
+
+it('takes the mailbox as run by the provider for Google alone', function (): void {
+    $info = ['email' => 'an@congty.vn', 'email_verified' => true, 'hd' => 'congty.vn'];
+
+    expect(ProviderMailbox::runs($info, 'google'))->toBeTrue()
+        ->and(ProviderMailbox::runs($info, 'microsoft'))->toBeFalse()
+        ->and(ProviderMailbox::runs(['hd' => ''] + $info, 'google'))->toBeFalse();
+});
 
 it('leads back when Google does not answer, and when the state is spent or too old', function (): void {
     sgGoogle();

@@ -29,6 +29,9 @@ return [
             ],
             // access_type=offline + prompt=consent are required to receive a refresh_token.
             'authorize_params' => ['access_type' => 'offline', 'prompt' => 'consent'],
+            // a purpose named here takes these instead: sign-up reads the account once and keeps no token,
+            // and «Dùng email khác» must be able to reach another Google account.
+            'purpose_params' => ['signup' => ['prompt' => 'select_account']],
             'token_auth' => 'body',
             'token_method' => 'post',
             'smtp' => ['host' => 'smtp.gmail.com', 'port' => 587, 'encryption' => 'tls'],

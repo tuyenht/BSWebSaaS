@@ -97,7 +97,7 @@ final readonly class GoogleSignupController
         }
 
         $ip = (string) $request->ip();
-        if (! $this->signups->ipMayStart($ip) || (! $card->vouched && ! $this->signups->ipMayMail($ip))) {
+        if (! $card->vouched && ! $this->signups->ipMayMail($ip)) {
             return $back->withErrors(['form' => __('signup.page.error.ip_limit')]);
         }
 
