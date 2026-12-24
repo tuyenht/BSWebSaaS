@@ -7,6 +7,7 @@ use App\Modules\Monitoring\Support\DayWindow;
 use App\Modules\Monitoring\Support\ErrorCounter;
 use Illuminate\Bus\Queueable;
 use Illuminate\Console\Events\CommandStarting;
+use Illuminate\Console\Events\ScheduledBackgroundTaskFinished;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Scheduling\CacheEventMutex;
 use Illuminate\Console\Scheduling\Event as ScheduledEvent;
@@ -326,4 +327,60 @@ it('counts a command failure once when its own process already reported the exce
         ->and((string) $mails[0]->getTextBody())->toContain('entries:publish-due')
         ->and(array_sum(monitoringToday()['counts']))->toBe(1)
         ->and(monitoringToday()['commands'])->toBe(['entries:publish-due' => 1]);
+});
+
+it('reports a scheduled command that failed in the background, and nothing when it ended well', function (): void {
+    $task = monitoringScheduledTask("'/usr/local/bin/php' 'artisan' domains:recheck-waiting --token=SECRET42");
+
+    // What schedule:finish does once a background command ends: the exit code on the task, then the event.
+    $task->exitCode = 0;
+    event(new ScheduledBackgroundTaskFinished($task));
+    expect(monitoringToday()['commands'])->toBe([]);
+
+    $task->exitCode = 137;
+    event(new ScheduledBackgroundTaskFinished($task));
+    sendMonitoringNotices();
+
+    $mails = monitoringMails();
+
+    expect(monitoringToday()['commands'])->toBe(['domains:recheck-waiting' => 1])
+        ->and(array_sum(monitoringToday()['counts']))->toBe(1)
+        ->and($mails)->toHaveCount(1)
+        ->and((string) $mails[0]->getTextBody())->toContain('domains:recheck-waiting')
+        ->not->toContain('SECRET42');
+});
+
+it('counts a background failure once when the command already reported the exception it died of', function (): void {
+    event(new CommandStarting('domains:recheck-waiting', new ArrayInput([]), new NullOutput));
+    report(new RuntimeException('inside the command'));
+
+    // schedule:finish runs in a process of its own.
+    app()->forgetScopedInstances();
+    $task = monitoringScheduledTask("'/usr/local/bin/php' 'artisan' domains:recheck-waiting");
+    $task->exitCode = 1;
+    event(new ScheduledBackgroundTaskFinished($task));
+    sendMonitoringNotices();
+
+    expect(monitoringMails())->toHaveCount(1)
+        ->and(array_sum(monitoringToday()['counts']))->toBe(1)
+        ->and(monitoringToday()['commands'])->toBe(['domains:recheck-waiting' => 1]);
+});
+
+it('still reports a background command that dies after an earlier run got over an exception', function (): void {
+    $task = monitoringScheduledTask("'/usr/local/bin/php' 'artisan' domains:recheck-waiting");
+
+    event(new CommandStarting('domains:recheck-waiting', new ArrayInput([]), new NullOutput));
+    report(new RuntimeException('reported, and the command went on'));
+    app()->forgetScopedInstances();
+    $task->exitCode = 0;
+    event(new ScheduledBackgroundTaskFinished($task));
+
+    app()->forgetScopedInstances();
+    $task->exitCode = 137;
+    event(new ScheduledBackgroundTaskFinished($task));
+    sendMonitoringNotices();
+
+    expect(monitoringMails())->toHaveCount(2)
+        ->and(array_sum(monitoringToday()['counts']))->toBe(2)
+        ->and(monitoringToday()['commands'])->toBe(['domains:recheck-waiting' => 1]);
 });
