@@ -1,10 +1,17 @@
 <?php
 
+use App\Modules\Billing\Actions\CancelSubscription;
+use App\Modules\Billing\Actions\ConfirmPayment;
 use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\QuoteSiteComposition;
+use App\Modules\Billing\Actions\ResumeIdleSite;
+use App\Modules\Billing\Actions\RollPeriod;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Support\CatalogSettings;
+use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\CheckoutSwitch;
+use App\Modules\Billing\Support\ConfirmedPayment;
+use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -23,10 +30,14 @@ use App\Modules\Shared\Billing\GatewayUnavailable;
 use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Shared\Contracts\PaidWebsiteStarter;
 use App\Modules\Shared\Sites\PaidWebsite;
+use App\Modules\Shared\Sites\PaidWebsiteOrder;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Shared\Sites\PaidWebsiteRun;
+use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\Plan;
+use App\Modules\Tenancy\Models\Tenant;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Database\Events\QueryExecuted;
@@ -48,7 +59,7 @@ use Tests\Fixtures\FakeBillingGateway;
 
 const PW_HOST = 'chinhanh.platform.test';
 
-const PW_CUSTOMER = 'TENANT0000000000000000001';
+const PW_CUSTOMER = 'TENANT0000000000000000001 '; // as char(26) gives it back
 
 beforeEach(function (): void {
     Cache::flush();
@@ -189,6 +200,63 @@ function pwOnce(string $needle, Closure $then): void
     });
 }
 
+/** Staff signed in as $member on website A. */
+function pwSupport(User $member): void
+{
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    auth()->login($member);
+    app(SupportSession::class)->start(User::factory()->create(), $member, 1, 'Hỗ trợ kiểm tra thanh toán', now()->addMinutes(30));
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+}
+
+function pwStaff(): User
+{
+    $user = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('billing'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user->fresh() ?? $user;
+}
+
+/** Staff confirm the transfer for order $order. */
+function pwPay(User $staff, string $order): void
+{
+    $amount = (int) DB::table('billing_checkouts')->where('ulid', $order)->value('amount_vnd');
+    expect(app(ConfirmPayment::class)->handle($staff, $order, $amount, 'FTPW'.Str::upper(Str::random(8)), now())->result)->toBe(ConfirmedPayment::APPLIED);
+}
+
+/** What website $site's member $actor is told of the order the customer has waiting. */
+function pwWaiting(User $actor, ?string $order = null, int $site = 1): ?PaidWebsiteOrder
+{
+    return app(Tenancy::class)->enter($site, fn (): ?PaidWebsiteOrder => app(PaidWebsiteStarter::class)->waiting($actor, $order));
+}
+
+/** The order of a website made, paused and waiting: customer 1 has no room for another free one. */
+function pwPausedOrder(User $owner): string
+{
+    pwPlan(2);
+    $run = pwPress($owner)->ulid;
+    pwWork(pwJob($run));
+    expect(pwSite()?->status)->toBe('paused');
+
+    return (string) pwRead($owner, $run)?->order;
+}
+
+/** Customer 2 with its website C (id 3); its account owner. */
+function pwOtherOwner(): User
+{
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('sites')->insert(['ulid' => 'SITEC000000000000000000001', 'tenant_id' => 2, 'code' => 'cccccc', 'name' => 'C', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+
+    return pwOwner(2, 3);
+}
+
 function pwSite(string $host = PW_HOST): ?stdClass
 {
     return DB::table('sites as s')->join('domains as d', 'd.site_id', '=', 's.id')->where('d.hostname', $host)->first(['s.*']);
@@ -263,15 +331,7 @@ describe('the press', function (): void {
     });
 
     it('refuses a support session', function (): void {
-        $session = app('session')->driver();
-        request()->setLaravelSession($session);
-        auth()->login($this->owner);
-        app(SupportSession::class)->start(User::factory()->create(), $this->owner, 1, 'Hỗ trợ kiểm tra thanh toán', now()->addMinutes(30));
-        app()->rebinding('request', function ($app, Request $request) use ($session): void {
-            if (! $request->hasSession()) {
-                $request->setLaravelSession($session);
-            }
-        });
+        pwSupport($this->owner);
 
         expect(pwRefusal($this->owner))->toBe(PaidWebsiteRefused::SUPPORT_SESSION);
         Queue::assertNotPushed(MakePaidWebsite::class);
@@ -381,10 +441,7 @@ describe('the press', function (): void {
 
 describe('the run', function (): void {
     it('is told only to those who may read what its customer pays', function (): void {
-        $admin = DB::connection('pgsql_admin');
-        $admin->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
-        $admin->table('sites')->insert(['ulid' => 'SITEC000000000000000000001', 'tenant_id' => 2, 'code' => 'cccccc', 'name' => 'C', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
-        $other = pwOwner(2, 3);
+        $other = pwOtherOwner();
         $run = pwPress($this->owner)->ulid;
 
         expect(pwRead($this->owner, $run)?->state)->toBe(PaidWebsiteRun::WAITING)
@@ -423,6 +480,167 @@ describe('the run', function (): void {
         }
     });
 });
+
+describe('the order that waits', function (): void {
+    it('is read by the account owner from another website of the customer, with how to pay it', function (): void {
+        $order = pwPausedOrder($this->owner);
+
+        $told = pwWaiting($this->owner, $order);
+        expect($told)->not->toBeNull()
+            ->and([$told?->website, $told?->name, $told?->address])->toBe([pwSite()?->ulid, 'Chi nhánh Đà Nẵng', PW_HOST])
+            ->and($told?->order)->toBe($order)
+            ->and($told?->amountVnd)->toBe(pwTotal())
+            ->and($told?->cycle)->toBe('monthly')
+            ->and($told?->labels)->toHaveCount(1)
+            ->and($told?->late)->toBeFalse()
+            ->and($told?->expiresAt->isFuture())->toBeTrue()
+            ->and($told?->transfer?->accountNumber)->toBe('0123456789')
+            ->and($told?->transfer?->amountVnd)->toBe(pwTotal())
+            ->and($told?->transfer?->content)->toContain((string) $told?->code)
+            ->and((string) $told?->qrText)->toContain((string) $told?->code)
+            ->and((string) $told?->qrSvg)->toContain('<svg')
+            // by its code, and with no reference kept
+            ->and(pwWaiting($this->owner, strtolower((string) $told?->code)))->toEqual($told)
+            ->and(pwWaiting($this->owner))->toEqual($told)
+            // the reads of one website still end at that website
+            ->and(app(Tenancy::class)->enter(1, fn () => app(CustomerBilling::class)->order($this->owner, $order)))->toBeNull()
+            ->and(app(Tenancy::class)->enter(1, fn () => app(CustomerBilling::class)->payment($this->owner, $order)))->toBeNull();
+    });
+
+    it('is told to nobody else, and is not there once paid, cancelled or its website is in the trash', function (): void {
+        $other = pwOtherOwner();
+        $order = pwPausedOrder($this->owner);
+        $sites = DB::connection('pgsql_admin')->table('sites')->where('ulid', pwSite()?->ulid);
+
+        expect(pwWaiting($other, $order, 3))->toBeNull()
+            ->and(pwWaiting($other, $order))->toBeNull()
+            ->and(pwWaiting(blockLibraryUser(1, 'payer', ['billing.manage']), $order))->toBeNull()
+            // the owner, from a website where the right is not held
+            ->and(pwWaiting($this->owner, $order, 2))->toBeNull()
+            ->and(app(PaidWebsiteStarter::class)->waiting($this->owner, $order))->toBeNull()
+            ->and(pwWaiting($this->owner, (string) Str::ulid()))->toBeNull()
+            ->and(pwWaiting($this->owner, 'không phải mã'))->toBeNull();
+
+        (clone $sites)->update(['deleted_at' => now()]);
+        expect(pwWaiting($this->owner, $order))->toBeNull();
+        (clone $sites)->update(['deleted_at' => null]);
+        expect(pwWaiting($this->owner, $order))->not->toBeNull();
+
+        pwPay(pwStaff(), $order);
+        expect(pwWaiting($this->owner, $order))->toBeNull()->and(pwWaiting($this->owner))->toBeNull();
+    });
+
+    it('is not told in a support session', function (): void {
+        $order = pwPausedOrder($this->owner);
+        pwSupport($this->owner);
+
+        expect(pwWaiting($this->owner, $order))->toBeNull()->and(pwWaiting($this->owner))->toBeNull();
+    });
+});
+
+describe('an unpaid website', function (): void {
+    it('gets a new order by the same press once its order is gone, and is neither opened nor given new free time', function (Closure $gone, bool $kept): void {
+        $order = pwPausedOrder($this->owner);
+        $before = pwSite();
+        $gone($order, (int) $before?->id);
+        if (! $kept) {
+            Cache::flush();
+        }
+
+        $again = pwPress($this->owner);
+        expect($again->state)->toBe(PaidWebsiteRun::WAITING)
+            ->and(pwJob($again->ulid)->site)->toBe($before?->ulid);
+        pwWork(pwJob($again->ulid));
+
+        $new = (string) pwRead($this->owner, $again->ulid)?->order;
+        expect($new)->not->toBe($order)
+            ->and(pwSite()?->status)->toBe('paused')
+            ->and(pwSite()?->last_admin_seen_at)->toBe($before?->last_admin_seen_at)
+            ->and(DB::table('billing_checkouts')->where('ulid', $order)->value('status'))->toBe('cancelled')
+            ->and(pwWaiting($this->owner)?->order)->toBe($new);
+        pwExpectOneOfEach($new);
+    })->with([
+        'cancelled by staff' => [fn (string $order, int $site) => CheckoutCancellation::run(null, $order, 'billing.checkout.cancelled')],
+        'run out unpaid' => [fn (string $order, int $site) => pwEndUnpaid($site)],
+        'past its time to pay' => [fn (string $order, int $site) => DB::connection('pgsql_admin')->transaction(function ($admin) use ($order): void {
+            $admin->statement('set local session_replication_role = replica');
+            $admin->table('billing_checkouts')->where('ulid', $order)->update(['status' => 'expired']);
+        })],
+    ])->with(['its run kept' => true, 'its run no longer kept' => false]);
+
+    it('asks the price again for the new order', function (): void {
+        $total = pwTotal();
+        $order = pwPausedOrder($this->owner);
+        CheckoutCancellation::run(null, $order, 'billing.checkout.cancelled');
+        pwRaisePrice();
+
+        expect(pwRefusal($this->owner, ['shownVnd' => $total]))->toBe(PaidWebsiteRefused::TOTAL_CHANGED);
+    });
+
+    it('gets no second order while one is open, and none this way once it was paid for', function (): void {
+        $order = pwPausedOrder($this->owner);
+        Cache::flush();
+        expect(pwRefusal($this->owner))->toBe(PaidWebsiteRefused::WAITING)
+            ->and(pwWaiting($this->owner)?->order)->toBe($order);
+
+        pwPay(pwStaff(), $order);
+        expect(pwSite()?->status)->toBe('active')
+            ->and(pwRefusal($this->owner))->toBe(PaidWebsiteRefused::ADDRESS_TAKEN);
+    });
+
+    it('is told as done to the same press once it was paid for', function (): void {
+        $run = pwPress($this->owner)->ulid;
+        pwWork(pwJob($run));
+        $order = pwRead($this->owner, $run)?->order;
+        pwPay(pwStaff(), (string) $order);
+
+        expect(pwPress($this->owner))->toEqual(new PaidWebsiteRun($run, PaidWebsiteRun::DONE, $order));
+        Queue::assertPushed(MakePaidWebsite::class, 1);
+    });
+
+    it('keeps the free plan, paused, when staff change the customer\'s plan, and is no drift', function (): void {
+        pwPausedOrder($this->owner);
+        $free = (int) DB::table('plans')->where('key', 'free')->value('id');
+        $biz = Plan::query()->where('key', 'biz')->firstOrFail();
+
+        app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $biz, 'Nâng gói');
+        $this->artisan('tenancy:backfill-site-plans', ['--resync' => true])->assertSuccessful();
+
+        expect(pwSite()?->plan_id)->toBe($free)
+            ->and(pwSite()?->status)->toBe('paused')
+            ->and(DB::table('sites')->whereIn('id', [1, 2])->pluck('plan_id')->unique()->all())->toBe([$biz->id]);
+    });
+});
+
+it('pauses the extra website when its paid plan ends past the customer\'s limit, and leaves one within it as it was', function (int $max): void {
+    $staff = pwStaff();
+    $order = pwPausedOrder($this->owner);
+    pwPay($staff, $order);
+    $held = pwPlan($max);
+    [$site, $subscription] = [pwSite(), (int) DB::table('billing_checkouts')->where('ulid', $order)->value('subscription_id')];
+    expect($site?->status)->toBe('active');
+    app(CancelSubscription::class)->atPeriodEnd($staff, (string) $site?->ulid);
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($subscription): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->update("update subscriptions set current_period_start = now() - interval '1 month' - interval '1 minute', current_period_end = now() - interval '1 minute' where id = ?", [$subscription]);
+    });
+
+    app(RollPeriod::class)->handle($subscription);
+
+    $within = $max >= 3;
+    expect(DB::table('subscriptions')->where('id', $subscription)->value('status'))->toBe('cancelled')
+        ->and(pwSite()?->status)->toBe($within ? 'active' : 'paused')
+        ->and(pwSite()?->plan_id)->toBe($within ? $held : (int) DB::table('plans')->where('key', 'free')->value('id'))
+        ->and(DB::table('sites')->whereIn('id', [1, 2])->pluck('status')->unique()->all())->toBe(['active']);
+    if (! $within) {
+        // signing in does not open it, and it is no website «never paid for»; paying for it again opens it
+        expect(app(ResumeIdleSite::class)->handle((int) $site?->id))->toBeFalse()
+            ->and(pwRefusal($this->owner))->not->toBeNull();
+        $again = app(OpenCheckout::class)->plan($this->owner, (string) $site?->ulid, 'plan.biz', 'monthly', 'https://a.test/admin');
+        pwPay($staff, $again->ulid);
+        expect(pwSite()?->status)->toBe('active');
+    }
+})->with(['past the limit' => 2, 'within it' => 3]);
 
 describe('the job', function (): void {
     it('makes the website on the free plan whatever the customer pays for, and opens its order', function (): void {
@@ -488,9 +706,49 @@ describe('the job', function (): void {
         'the right taken away' => [fn (User $owner) => app(Tenancy::class)->enter(1, fn () => $owner->removeRole('owner')), PaidWebsiteRefused::NOT_ALLOWED],
         'another account owner' => [fn () => DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => User::factory()->create()->id]), PaidWebsiteRefused::NOT_ALLOWED],
         'checkout switched off' => [fn () => DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']), PaidWebsiteRefused::CHECKOUT_OFF],
+        'checkout switched off, for an owner who is platform staff too' => [function (User $owner): void {
+            app(PlatformAccess::class)->onPlatform(fn () => $owner->assignRole('billing'));
+            app(PlatformAccess::class)->forgetMemo();
+            DB::table('platform_settings')->where('group_name', 'billing')->where('key', CheckoutSwitch::KEY)->update(['value' => 'false']);
+        }, PaidWebsiteRefused::CHECKOUT_OFF],
         'the plan off sale' => [fn () => DB::connection('pgsql_admin')->table('plans')->where('key', 'biz')->update(['is_active' => false]), PaidWebsiteRefused::PLAN_NOT_ON_SALE],
         'another price' => [fn () => pwRaisePrice(), PaidWebsiteRefused::TOTAL_CHANGED],
     ]);
+
+    it('settles its own website before it gives way to a lost record or another run', function (string $needle, string $status, bool $superseded): void {
+        $run = pwPress($this->owner)->ulid;
+        pwOnce($needle, fn () => throw new RuntimeException('it breaks here'));
+        pwWorkThrows(pwJob($run));
+        expect(pwSite()?->status)->toBe('provisioning');
+
+        if ($superseded) {
+            $this->travel(PaidWebsiteRuns::STALE_MINUTES + 1)->minutes();
+            pwPress($this->owner, ['hostname' => 'khac.platform.test']);
+        } else {
+            Cache::flush();
+        }
+        pwWork(pwJob($run));
+        $this->travelBack();
+
+        expect(pwSite()?->status)->toBe($status)
+            ->and(pwSite('khac.platform.test'))->toBeNull()
+            ->and(DB::table('sites')->count())->toBe(3)
+            ->and(DB::table('billing_checkouts')->count())->toBe(0);
+    })->with([
+        'its setup not done' => ['insert into "site_profiles"', 'paused'],
+        'its setup done' => ["set status = 'active'", 'active'],
+    ])->with(['its record lost' => false, 'another run in its place' => true]);
+
+    it('settles no website but its own', function (): void {
+        $run = pwPress($this->owner)->ulid;
+        $admin = DB::connection('pgsql_admin');
+        $admin->table('domains')->insert(['site_id' => 2, 'hostname' => PW_HOST, 'kind' => 'subdomain', 'is_primary' => false, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+        $admin->table('sites')->where('id', 2)->update(['status' => 'provisioning']);
+        Cache::flush();
+        pwWork(pwJob($run));
+
+        expect(DB::table('sites')->where('id', 2)->value('status'))->toBe('provisioning');
+    });
 
     it('makes nothing at an address another website took meanwhile', function (): void {
         $run = pwPress($this->owner)->ulid;

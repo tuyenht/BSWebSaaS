@@ -34,7 +34,8 @@ use Illuminate\Support\Facades\DB;
  * second run changes 0. With `--dry-run` it only counts, ending with that number.
  *
  * A website paying for a plan of its own (Shared\Contracts\SitePlanHolder) carries that plan, not its
- * customer's: it is never drift, and --resync never moves it. A payment putting the plan on a website
+ * customer's: it is never drift, and --resync never moves it; nor is one waiting for its first payment on
+ * the plan it carries meanwhile. A payment putting the plan on a website
  * (SetSitePlan) only share-locks the customer, so the customers' lock alone does not order the two: a
  * resync batch also locks its websites, in id order after the customers (the order SetSitePlan takes
  * them in), and only then reads which of them pay. A payment already holding a website commits first
@@ -132,7 +133,7 @@ final class BackfillSitePlans extends Command
                     'update sites s set plan_id = t.plan_id from tenants t
                      where t.id = s.tenant_id and s.plan_id is distinct from t.plan_id and s.id between ? and ?
                        and s.id <> all(?::bigint[])',
-                    [$from, $to, self::pgArray(self::paidBetween($from, $to))],
+                    [$from, $to, self::pgArray(self::apartBetween($from, $to))],
                 );
             });
         }
@@ -192,7 +193,7 @@ final class BackfillSitePlans extends Command
 
     /**
      * Every website (trashed ones too): with a plan of its own, with none (and neither has its
-     * customer), and whose plan is not its customer's (a website paying for a plan of its own is not),
+     * customer), and whose plan is not its customer's (one paying for its own, or waiting to, is not),
      * counted batch by batch.
      *
      * @return array{set: int, none: int, drift: int}
@@ -207,7 +208,7 @@ final class BackfillSitePlans extends Command
                         count(*) filter (where s.plan_id is distinct from t.plan_id and s.id <> all(?::bigint[])) as drift
                  from sites s join tenants t on t.id = s.tenant_id
                  where s.id between ? and ?',
-                [self::pgArray(self::paidBetween($from, $to)), $from, $to],
+                [self::pgArray(self::apartBetween($from, $to)), $from, $to],
             );
             $fields = is_object($row) ? get_object_vars($row) : [];
             $counts['set'] += Cast::int($fields['with_plan'] ?? 0);
@@ -219,13 +220,19 @@ final class BackfillSitePlans extends Command
     }
 
     /**
-     * The websites with an id from $from to $to paying for a plan of their own (none while no module tells).
+     * The websites with an id from $from to $to whose plan is not their customer's: paying for one of their
+     * own, or waiting for its first payment (none while no module tells).
      *
      * @return list<int>
      */
-    private static function paidBetween(int $from, int $to): array
+    private static function apartBetween(int $from, int $to): array
     {
-        return app()->bound(SitePlanHolder::class) ? app(SitePlanHolder::class)->paidSiteIdsBetween($from, $to) : [];
+        if (! app()->bound(SitePlanHolder::class)) {
+            return [];
+        }
+        $holder = app(SitePlanHolder::class);
+
+        return [...$holder->paidSiteIdsBetween($from, $to), ...$holder->waitingSiteIdsBetween($from, $to)];
     }
 
     /** @param list<int> $ids a Postgres array literal of them, bound as one parameter */

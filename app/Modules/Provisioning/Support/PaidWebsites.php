@@ -7,19 +7,23 @@ namespace App\Modules\Provisioning\Support;
 use App\Modules\Billing\Actions\SaveBillingAccount;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\CustomerBilling;
+use App\Modules\Billing\Support\PaidSitePlans;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Provisioning\Jobs\MakePaidWebsite;
 use App\Modules\Shared\Contracts\PaidWebsiteStarter;
 use App\Modules\Shared\Sites\PaidWebsite;
+use App\Modules\Shared\Sites\PaidWebsiteOrder;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Shared\Sites\PaidWebsiteRun;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Domains\DomainName;
+use App\Modules\Tenancy\Domains\HostnameRegistry;
 use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
-use App\Modules\Tenancy\Models\Domain;
+use App\Modules\Tenancy\Models\TenantHistory;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -43,9 +47,12 @@ use Throwable;
  * asked here first, and all of it again by the job.
  *
  * Presses of one customer go one at a time (a cache lock). The same press again (everything asked the same,
- * the invoice details included, compared by a keyed digest) gets the same run while it is under way or done.
- * After a failure, or a run lost on the way, a press for the same address goes on with the website that run
- * was making, known by its code; any other website at that address is someone's, and refused.
+ * the invoice details included, compared by a keyed digest) gets the same run while it is under way, and once
+ * done as long as its order is open or paid. Any other press for the address of a website made this way and
+ * never paid for (its run failed, was lost, is no longer kept, or its order ran out or was cancelled) goes on
+ * with that website: it is known by what is stored (the customer's history says it was made to be paid for,
+ * Billing that nobody paid), not by the run. It only gets a new order, once none is open: it is not opened, and
+ * its free time does not start again. Any other website at that address is refused, the customer's own too.
  */
 final readonly class PaidWebsites implements PaidWebsiteStarter
 {
@@ -57,6 +64,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
         private PaidWebsiteRuns $runs,
         private PaidWebsitePrice $price,
         private SiteLimit $limit,
+        private CustomerBilling $billing,
     ) {}
 
     public function start(Authenticatable $actor, PaidWebsite $website): PaidWebsiteRun
@@ -115,6 +123,31 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
         }
     }
 
+    public function waiting(Authenticatable $actor, ?string $order = null): ?PaidWebsiteOrder
+    {
+        if (! $actor instanceof User) {
+            return null;
+        }
+        try {
+            $waiting = $this->billing->waitingOrder($actor, $order);
+        } catch (AuthorizationException) {
+            return null;
+        }
+        if ($waiting === null) {
+            return null;
+        }
+        ['site' => $site, 'order' => $o, 'payment' => $payment] = $waiting;
+        $transfer = $payment['transfer'] ?? null;
+
+        return new PaidWebsiteOrder(
+            website: $site['ulid'], name: $site['name'], address: $site['address'],
+            order: $o['ulid'], code: $o['code'], cycle: $o['cycle'], labels: array_column($waiting['lines'], 'label'),
+            netVnd: $o['net_vnd'], vatVnd: $o['vat_vnd'], amountVnd: $o['amount_vnd'],
+            expiresAt: $o['expires_at'], late: $o['expires_at']->isPast(),
+            transfer: $transfer['to'] ?? null, qrText: $transfer['qr_text'] ?? null, qrSvg: $transfer['qr_svg'] ?? null,
+        );
+    }
+
     /** @param  array{id: int, ulid: string, owner: int|null, site: string}  $customer */
     private function press(User $actor, array $customer, PaidWebsite $website, string $name, string $hostname): PaidWebsiteRun
     {
@@ -123,26 +156,37 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             $website->shownVnd, $website->buyer], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), Cast::string(config('app.key')));
 
         $before = $this->runs->current($customer['ulid']);
-        if ($before !== null && ($before['state'] === PaidWebsiteRun::DONE || PaidWebsiteRuns::underWay($before)) && hash_equals($before['asked'], $asked)) {
-            return PaidWebsiteRuns::told($before);
-        }
-        if ($before !== null && PaidWebsiteRuns::underWay($before)) {
-            throw new PaidWebsiteRefused(PaidWebsiteRefused::RUNNING);
+        $site = $this->unpaid($customer['id'], $hostname);
+        if ($before !== null) {
+            $same = hash_equals($before['asked'], $asked);
+            if (PaidWebsiteRuns::underWay($before)) {
+                return $same ? PaidWebsiteRuns::told($before) : throw new PaidWebsiteRefused(PaidWebsiteRefused::RUNNING);
+            }
+            // done, and its order stands: open, or paid
+            if ($same && $before['state'] === PaidWebsiteRun::DONE
+                && (self::isOpen($this->billing->waitingOrder($actor, $before['order'])) || self::paid($before['site']))) {
+                return PaidWebsiteRuns::told($before);
+            }
         }
         if ($this->limit->hasAwaiting($customer['id'])) {
-            throw new PaidWebsiteRefused(PaidWebsiteRefused::WAITING);
+            // one open order at a time: only the website at this address, its order run out, gets another
+            $waiting = $this->billing->waitingOrder($actor);
+            if ($waiting === null || self::isOpen($waiting) || $waiting['site']['ulid'] !== $site) {
+                throw new PaidWebsiteRefused(PaidWebsiteRefused::WAITING);
+            }
         }
 
-        // only a run that did not end well is gone on with, and only at its own address
-        $again = $before !== null && $before['state'] !== PaidWebsiteRun::DONE && $before['hostname'] === $hostname ? $before['site'] : null;
-        $domain = Domain::query()->where('hostname', $hostname)->with('site:id,ulid')->first(['id', 'site_id']);
-        if ($domain === null) {
+        if ($site === null) {
+            if (HostnameRegistry::isTaken($hostname)) {
+                throw new PaidWebsiteRefused(PaidWebsiteRefused::ADDRESS_TAKEN);
+            }
             // the job counts again under the customer's lock (ProvisionSite)
             if (! $this->limit->roomForAwaiting($customer['id'])) {
                 throw new PaidWebsiteRefused(PaidWebsiteRefused::OVER_LIMIT);
             }
-        } elseif ($again === null || $domain->site?->ulid !== $again) {
-            throw new PaidWebsiteRefused(PaidWebsiteRefused::ADDRESS_TAKEN);
+            // a run for this address that made nothing yet keeps its code: were it only late, it would make this one
+            $site = $before !== null && $before['state'] !== PaidWebsiteRun::DONE && $before['hostname'] === $hostname
+                ? $before['site'] : (string) Str::ulid();
         }
 
         $run = (string) Str::ulid();
@@ -151,7 +195,7 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
             customer: $customer['ulid'],
             from: $customer['site'],
             userId: Cast::int($actor->getKey()),
-            site: $again ?? (string) Str::ulid(),
+            site: $site,
             name: $name,
             hostname: $hostname,
             siteLocale: $website->locale,
@@ -176,6 +220,38 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
         });
 
         return new PaidWebsiteRun($run, PaidWebsiteRun::WAITING);
+    }
+
+    /**
+     * The website at $hostname (its ulid) when it is this customer's, was made to be paid for, and never was;
+     * null for any other, one in the trash or stopped by staff included.
+     */
+    private function unpaid(int $customerId, string $hostname): ?string
+    {
+        $siteId = HostnameRegistry::verifiedSiteId($hostname);
+        $ulid = $siteId === null ? null : DB::table('sites')->where('id', $siteId)->where('tenant_id', $customerId)
+            ->whereNull('deleted_at')->whereIn('status', ['provisioning', 'active', 'paused'])->value('ulid');
+        if ($siteId === null || ! is_string($ulid) || PaidSitePlans::everPaid($siteId)) {
+            return null;
+        }
+        // one row per website of the customer
+        $made = TenantHistory::query()->where('tenant_id', $customerId)->where('kind', TenantHistory::KIND_SITE_CREATED)->get(['id', 'meta'])
+            ->contains(static fn (TenantHistory $row): bool => ($row->meta['site'] ?? null) === $ulid && ($row->meta[TenantHistory::AWAITS_PAYMENT] ?? false) === true);
+
+        return $made ? $ulid : null;
+    }
+
+    private static function paid(string $site): bool
+    {
+        $id = DB::table('sites')->where('ulid', $site)->value('id');
+
+        return $id !== null && PaidSitePlans::everPaid(Cast::int($id));
+    }
+
+    /** @param  array{order: array{status: string, ...}, ...}|null  $waiting  a CustomerBilling::waitingOrder() */
+    private static function isOpen(?array $waiting): bool
+    {
+        return $waiting !== null && $waiting['order']['status'] === 'open';
     }
 
     /** @throws PaidWebsiteRefused address_invalid */

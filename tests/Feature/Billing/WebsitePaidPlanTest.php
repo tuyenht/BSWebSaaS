@@ -165,8 +165,11 @@ it('leaves a website paying for its own plan on it when staff change the custome
     // the website kept on its plan shows the same: only A is told
     expect(collect(Event::dispatched(PublicSiteChanged::class))->map(fn (array $e): int => $e[0]->siteId)->all())->toBe([2, 1]);
 
-    // a plan waiting for its first payment does not count: once B's is cancelled and a new one waits, B follows
+    // one waiting for its first payment keeps the plan it carries too, but is not named as paying for it
+    $free = wppPlan('free');
     DB::table('subscriptions')->update(['status' => 'cancelled']);
+    app(SetSitePlan::class)->handle(2, $free->id, 'Website B về gói miễn phí');
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['status' => 'paused']);
     DB::table('subscriptions')->insert([
         'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 2, 'item_id' => (int) DB::table('billing_items')->where('code', 'plan.biz')->value('id'),
         'kind' => 'plan', 'quantity' => 1, 'cycle' => 'monthly', 'status' => 'pending',
@@ -174,7 +177,27 @@ it('leaves a website paying for its own plan on it when staff change the custome
     ]);
     $back = app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $biz, 'Nâng gói');
     expect($back->was)->toBe($lpk->id)->and($back->keptSites)->toBe([])
-        ->and(DB::table('sites')->orderBy('id')->pluck('plan_id')->all())->toBe([$biz->id, $biz->id]);
+        ->and(DB::table('sites')->orderBy('id')->pluck('plan_id')->all())->toBe([$biz->id, $free->id])
+        ->and(DB::table('sites')->where('id', 2)->value('status'))->toBe('paused');
+
+    // carrying no plan at all, it takes its customer's as every website does
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['plan_id' => null]);
+    app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $lpk, 'Đổi gói');
+    expect(DB::table('sites')->orderBy('id')->pluck('plan_id')->all())->toBe([$lpk->id, $lpk->id]);
+});
+
+it('never counts a website waiting for its first payment as drift, nor moves it with --resync', function (): void {
+    $lpk = wppPlan('lpk');
+    $free = wppPlan('free');
+    app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $lpk, 'Ký hợp đồng');
+    wppPaying(2, 'plan.biz', 'pending');
+    app(SetSitePlan::class)->handle(2, $free->id, 'Website B chờ thanh toán');
+
+    $this->artisan('tenancy:backfill-site-plans')->expectsOutput('Filled 0 website(s); already set 2; no plan 0; drift 0.')->assertSuccessful();
+    $this->artisan('tenancy:backfill-site-plans', ['--resync' => true])
+        ->expectsOutput("Resynced 0 website(s) to their customer's plan; drift 0.")
+        ->assertSuccessful();
+    expect(DB::table('sites')->orderBy('id')->pluck('plan_id')->all())->toBe([$lpk->id, $free->id]);
 });
 
 it('counts a website on the plan it pays for under a customer on another, and one waiting to pay, and a rise asks notice', function (): void {

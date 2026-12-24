@@ -50,6 +50,26 @@ final class PaidSitePlans implements SitePlanHolder
         return self::ids(DB::table('subscriptions')->whereBetween('site_id', [$fromSiteId, $toSiteId]));
     }
 
+    public function waitingSiteIds(int $customerId): array
+    {
+        return self::ids(self::carryingAPlan(DB::table('subscriptions')->where('tenant_id', $customerId)), ['pending']);
+    }
+
+    public function waitingSiteIdsBetween(int $fromSiteId, int $toSiteId): array
+    {
+        return self::ids(self::carryingAPlan(DB::table('subscriptions')->whereBetween('site_id', [$fromSiteId, $toSiteId])), ['pending']);
+    }
+
+    /** Whether website $siteId ever had a plan of its own paid for: a first order paid, or a period begun. */
+    public static function everPaid(int $siteId): bool
+    {
+        return (bool) DB::scalar(<<<'SQL'
+            select exists (select 1 from billing_checkouts c where c.site_id = ? and c.purpose = 'new' and c.status = 'paid')
+                or exists (select 1 from subscriptions x where x.site_id = ? and x.kind = 'plan'
+                    and (x.status in ('active', 'past_due') or x.current_period_start is not null))
+            SQL, [$siteId, $siteId]);
+    }
+
     public function unsubscribedSiteCount(int $customerId, ?int $exceptSiteId = null, bool $openOnly = false): int
     {
         return Cast::int(DB::scalar(
@@ -79,12 +99,21 @@ final class PaidSitePlans implements SitePlanHolder
         return "exists (select 1 from subscriptions x where x.site_id = {$site}.id and x.kind = 'plan' and x.status in ({$in}))";
     }
 
-    /** @return list<int> the websites of $subscriptions' plan subscriptions paid for now, ascending */
-    private static function ids(Builder $subscriptions): array
+    private static function carryingAPlan(Builder $subscriptions): Builder
+    {
+        return $subscriptions->whereExists(static fn (Builder $site): Builder => $site->from('sites')
+            ->whereColumn('sites.id', 'subscriptions.site_id')->whereNotNull('sites.plan_id'));
+    }
+
+    /**
+     * @param  list<string>  $statuses
+     * @return list<int> the websites of $subscriptions' plan subscriptions in $statuses (paid for now), ascending
+     */
+    private static function ids(Builder $subscriptions, array $statuses = self::PAID): array
     {
         return array_values(array_map(static fn (mixed $id): int => Cast::int($id), $subscriptions
             ->where('kind', 'plan')
-            ->whereIn('status', self::PAID)
+            ->whereIn('status', $statuses)
             ->orderBy('site_id')
             ->distinct()
             ->pluck('site_id')

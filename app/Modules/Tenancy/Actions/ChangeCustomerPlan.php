@@ -30,7 +30,9 @@ use Illuminate\Support\Facades\DB;
  * written here in the same transaction as the customer's; Entitlement reads a website's features from it.
  * A website that pays for a plan of its own (SitePlanHolder: a plan subscription active or past due) keeps
  * the plan it pays for: a staff change of the customer's plan never overwrites it, and the result names
- * it. Its plan is SetSitePlan's to write.
+ * it. Its plan is SetSitePlan's to write. So is that of a website that waits for its first payment
+ * (SitePlanHolder::waitingSiteIds()): it keeps the plan it carries until it is paid for, or it would get the
+ * customer's paid plan, and be opened, without paying; the result does not name it.
  *
  * The free trial's idle pause follows the plan in the same transaction: moving the customer onto the free
  * plan starts the idle days of each website that comes onto it (sites.last_admin_seen_at = now), and
@@ -76,13 +78,16 @@ final readonly class ChangeCustomerPlan
             Site::query()->withTrashed()->where('tenant_id', $customer->id)->orderBy('id')->lock('for no key update')->pluck('id');
 
             // read under the customer's lock: a payment putting a plan on a website waits for it (SetSitePlan)
-            $paid = app()->bound(SitePlanHolder::class) ? app(SitePlanHolder::class)->paidSiteIds($customer->id) : [];
+            $holder = app()->bound(SitePlanHolder::class) ? app(SitePlanHolder::class) : null;
+            $paid = $holder?->paidSiteIds($customer->id) ?? [];
+            // every website whose plan is not the customer's: paying for its own, or waiting for its first payment
+            $apart = [...$paid, ...($holder?->waitingSiteIds($customer->id) ?? [])];
 
             // a website coming onto the free trial starts its idle days now (read before its plan is
             // written: the plan it carried, else the customer's old one, was not the free one)
             $toTrial = $to !== null && (bool) Plan::query()->whereKey($to)->value('is_free');
             if ($toTrial) {
-                Site::query()->withTrashed()->where('tenant_id', $customer->id)->whereNotIn('id', $paid)
+                Site::query()->withTrashed()->where('tenant_id', $customer->id)->whereNotIn('id', $apart)
                     ->whereRaw('not coalesce((select p.is_free from plans p where p.id = coalesce(sites.plan_id, ?)), false)', [$was])
                     ->toBase()->update(['last_admin_seen_at' => now()]);
             }
@@ -90,8 +95,8 @@ final readonly class ChangeCustomerPlan
             Tenant::query()->withTrashed()->whereKey($customer->id)->update(['plan_id' => $to]);
             // every website of the customer, trashed ones too, carries its plan: same transaction, so
             // the two never disagree (the websites' own updated_at is left as it was); a website paying
-            // for a plan of its own keeps it
-            Site::query()->withTrashed()->where('tenant_id', $customer->id)->whereNotIn('id', $paid)->toBase()->update(['plan_id' => $to]);
+            // for a plan of its own, or waiting for its first payment, keeps it
+            Site::query()->withTrashed()->where('tenant_id', $customer->id)->whereNotIn('id', $apart)->toBase()->update(['plan_id' => $to]);
 
             TenantHistory::query()->create([
                 'tenant_id' => $customer->id,
@@ -112,8 +117,8 @@ final readonly class ChangeCustomerPlan
                 app(KeepSiteFeatures::class)->clear($customer->id, $actorUserId);
             }
 
-            // what the customer's websites may show follows the plan; a website kept on its paid plan shows the same
-            foreach (Site::query()->where('tenant_id', $customer->id)->whereNotIn('id', $paid)->orderBy('id')->pluck('id') as $siteId) {
+            // what the customer's websites may show follows the plan; a website that kept its own shows the same
+            foreach (Site::query()->where('tenant_id', $customer->id)->whereNotIn('id', $apart)->orderBy('id')->pluck('id') as $siteId) {
                 event(new PublicSiteChanged(Cast::int($siteId)));
             }
 

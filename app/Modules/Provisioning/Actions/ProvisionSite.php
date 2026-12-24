@@ -212,7 +212,7 @@ final readonly class ProvisionSite
                     throw new HostnameOwnedByAnotherTenantException($hostname);
                 }
 
-                $this->recordHistory($tenant, $site, $data->actorUserId);
+                $this->recordHistory($tenant, $site, $data->actorUserId, $data->awaitsPayment);
 
                 if ($overLimit) {
                     // never made past the limit unrecorded: the row is written in this transaction or nothing is
@@ -385,9 +385,10 @@ final readonly class ProvisionSite
      * The customer's history (tenant_history), in the same transaction as the rows it tells of: a new
      * customer's creation (with the plan it starts on), then the new website — by its ulid and its
      * name as given, never its bigint id. Both name the staff member who asked ($actorUserId, as
-     * ChangeCustomerPlan does); with none (the console, a seeder) the row shows "Hệ thống".
+     * ChangeCustomerPlan does); with none (the console, a seeder) the row shows "Hệ thống". A website made
+     * to be paid for says so: that is how its customer's next press knows it again (PaidWebsites).
      */
-    private function recordHistory(Tenant $tenant, Site $site, ?int $actorUserId): void
+    private function recordHistory(Tenant $tenant, Site $site, ?int $actorUserId, bool $awaitsPayment): void
     {
         if ($tenant->wasRecentlyCreated) {
             TenantHistory::query()->create([
@@ -401,7 +402,7 @@ final readonly class ProvisionSite
         TenantHistory::query()->create([
             'tenant_id' => $tenant->id,
             'kind' => TenantHistory::KIND_SITE_CREATED,
-            'meta' => ['site' => $site->ulid, 'site_name' => $site->name],
+            'meta' => ['site' => $site->ulid, 'site_name' => $site->name, ...($awaitsPayment ? [TenantHistory::AWAITS_PAYMENT => true] : [])],
             'actor_user_id' => $actorUserId,
         ]);
     }

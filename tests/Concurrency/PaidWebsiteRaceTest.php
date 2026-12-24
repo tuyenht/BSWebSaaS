@@ -1,19 +1,31 @@
 <?php
 
+use App\Modules\Billing\Actions\QuoteSiteComposition;
+use App\Modules\Billing\Support\CatalogSettings;
+use App\Modules\Billing\Support\CheckoutSwitch;
+use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Provisioning\Exceptions\SiteAwaitsPaymentException;
 use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
+use App\Modules\Provisioning\Jobs\MakePaidWebsite;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Contracts\PaidWebsiteStarter;
+use App\Modules\Shared\Sites\PaidWebsite;
+use App\Modules\Tenancy\Context\Tenancy;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Queue;
 use PgSql\Connection;
+use Symfony\Component\Process\Process;
 
 /*
  * Two real sessions at once: a website that waits for its first payment is made while another session has
  * written, and not committed, what takes that place: another website of the customer, or an order that makes
  * one wait. The new one waits on the customer's row, then counts what the other committed and is refused.
+ * And the same button pressed twice at once, in two processes: one run, one job.
  */
 
 const PWR_MARK = 730_214_611;
@@ -135,4 +147,77 @@ it('refuses it when another session is opening the first order of a website of t
     expect($errors)->toBe([])
         ->and($refused)->toBe(SiteAwaitsPaymentException::class)
         ->and(DB::table('sites')->where('tenant_id', 1)->count())->toBe(2);
+});
+
+/**
+ * The other press: boots the application on the shared cache $argv[4] and presses as user $argv[2] with the
+ * total $argv[3]. Inside the press (its first read of the address, under the press lock) it says so with a
+ * file, waits until this process says it presses too, and stays there a while longer. Prints its run and how
+ * many jobs it queued.
+ */
+const PWR_PRESS = <<<'PHP'
+    require $argv[1].'/vendor/autoload.php';
+    $app = require $argv[1].'/bootstrap/app.php';
+    $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+    [, , $user, $shown, $dir] = $argv;
+    config(['cache.default' => 'file', 'cache.stores.file.path' => $dir.'/cache', 'cache.stores.file.lock_path' => $dir.'/cache']);
+    Illuminate\Support\Facades\Queue::fake();
+    $held = false;
+    Illuminate\Support\Facades\DB::listen(function ($query) use (&$held, $dir): void {
+        if ($held || ! in_array('chinhanh.platform.test', $query->bindings, true)) {
+            return;
+        }
+        $held = true;
+        touch($dir.'/pressing');
+        for ($i = 0; $i < 2000 && ! file_exists($dir.'/pressed'); $i++) {
+            usleep(10_000);
+            clearstatcache();
+        }
+        usleep(1_000_000);
+    });
+    $run = app(App\Modules\Tenancy\Context\Tenancy::class)->enter(1, fn () => app(App\Modules\Shared\Contracts\PaidWebsiteStarter::class)->start(
+        App\Modules\Identity\Models\User::query()->findOrFail((int) $user),
+        new App\Modules\Shared\Sites\PaidWebsite('Chi nhánh', 'chinhanh.platform.test', 'vi', 'plan.biz', 'monthly', (int) $shown,
+            ['buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test']),
+    ));
+    echo json_encode(['run' => $run->ulid, 'held' => $held, 'queued' => Illuminate\Support\Facades\Queue::pushed(App\Modules\Provisioning\Jobs\MakePaidWebsite::class)->count()]);
+    PHP;
+
+it('queues one run for the same press made twice at once', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('plans')->where('key', 'biz')->update(['is_active' => true]);
+    CatalogSettings::bumpVersion();
+    TransferAccount::tidy('970436', '0123456789', 'Công ty TNHH Bảo Sơn')->save();
+    DB::table('platform_settings')->updateOrInsert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY], ['value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+    $owner = blockLibraryUser(1, 'owner');
+    $admin->table('tenants')->where('id', 1)->update(['owner_user_id' => $owner->id]);
+    $shown = app(QuoteSiteComposition::class)->plan('plan.biz', 'monthly')->totals['amount'];
+    $dir = sys_get_temp_dir().'/pwr-'.bin2hex(random_bytes(6));
+    File::ensureDirectoryExists($dir.'/cache');
+    config(['cache.default' => 'file', 'cache.stores.file.path' => $dir.'/cache', 'cache.stores.file.lock_path' => $dir.'/cache']);
+    Queue::fake();
+
+    $rival = new Process([PHP_BINARY, '-r', PWR_PRESS, '--', base_path(), (string) $owner->id, (string) $shown, $dir]);
+    $rival->setTimeout(60);
+    $rival->start();
+    try {
+        for ($i = 0; $i < 3000 && $rival->isRunning() && ! file_exists($dir.'/pressing'); $i++) {
+            usleep(10_000);
+            clearstatcache();
+        }
+        expect(file_exists($dir.'/pressing'))->toBeTrue($rival->getOutput().$rival->getErrorOutput());
+        touch($dir.'/pressed');
+        $ours = app(Tenancy::class)->enter(1, fn () => app(PaidWebsiteStarter::class)->start($owner, new PaidWebsite('Chi nhánh', 'chinhanh.platform.test',
+            'vi', 'plan.biz', 'monthly', $shown, ['buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test'])));
+        $rival->wait();
+    } finally {
+        if ($rival->isRunning()) {
+            $rival->stop(0);
+        }
+        File::deleteDirectory($dir);
+    }
+
+    expect(json_decode($rival->getOutput(), true) ?? $rival->getOutput().$rival->getErrorOutput())
+        ->toBe(['run' => $ours->ulid, 'held' => true, 'queued' => 1]);
+    Queue::assertNotPushed(MakePaidWebsite::class);
 });

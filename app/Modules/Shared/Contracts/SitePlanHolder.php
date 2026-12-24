@@ -10,7 +10,8 @@ namespace App\Modules\Shared\Contracts;
  * customer's `sites.max` (unsubscribedSiteCount(), Tenancy\Entitlement\SiteLimit: one paid up or waiting
  * for its first payment is left out, one past due counts). Such a website carries the plan it pays for in
  * `sites.plan_id`, written by Tenancy\Actions\SetSitePlan, and a staff change of the customer's plan
- * (Tenancy\Actions\ChangeCustomerPlan) leaves it there.
+ * (Tenancy\Actions\ChangeCustomerPlan) leaves it there; so it does the plan of a website that waits for its
+ * first payment (waitingSiteIds()), which gets no paid plan before it is paid for.
  *
  * In Shared\Contracts because the subscriptions belong to Billing, which depends on Tenancy: Tenancy asks
  * through this seam and never names a Billing table.
@@ -31,6 +32,21 @@ interface SitePlanHolder
      * @return list<int>
      */
     public function paidSiteIdsBetween(int $fromSiteId, int $toSiteId): array;
+
+    /**
+     * The ids of the customer's websites that wait for the first payment of a plan and carry a plan
+     * meanwhile (one that carries none is left out: it takes its customer's), ascending; one query.
+     *
+     * @return list<int>
+     */
+    public function waitingSiteIds(int $customerId): array;
+
+    /**
+     * waitingSiteIds() of the websites, whoever their customer, with an id from $fromSiteId to $toSiteId.
+     *
+     * @return list<int>
+     */
+    public function waitingSiteIdsBetween(int $fromSiteId, int $toSiteId): array;
 
     /**
      * How many of the customer's websites not in the trash count toward its limit; one query. A website

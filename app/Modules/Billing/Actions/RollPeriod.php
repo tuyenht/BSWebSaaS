@@ -44,7 +44,8 @@ use Throwable;
  *    what it already holds beyond them is kept, not hidden. It is a trial again only as
  *    TrialSiteGuard::fallBack() allows (the customer's other open trial websites under `sites.max`, the
  *    owner's trial claim free or the customer's), paused otherwise, in the same transaction; what was
- *    judged goes in the audit line (trial, claim).
+ *    judged goes in the audit line (trial, claim). When the customer's websites are then past its limit,
+ *    the website goes on the free plan whatever plan the customer has, and is held to the same rule.
  *  - Its next period paid (a renewal order paid for the period from this current_period_end, on the item,
  *    cycle and set the subscription still waits for): the period moves on by its cycle, kept on the day of
  *    the month it started on (nextEnd()); a change waiting for the next period (next_item_id, next_cycle,
@@ -585,10 +586,12 @@ final readonly class RollPeriod
 
         $stopped = clone $subscription;
         $stopped->status = $status;
-        // back on the customer's plan without what the plan gave; on the free trial only as TrialSiteGuard
-        // allows, paused otherwise: one paid period never buys a second trial
-        $trial = $this->guard->fallBack($locks, $siteId, ['subscription' => Cast::string($subscription->ulid)], function () use ($locks, $siteId, $stopped, $promised): void {
-            $this->plans->backToCustomer($siteId, $promised === null ? self::END_REASON : self::EXPIRE_REASON);
+        // back on the customer's plan (past its limit: on the free one) without what the plan gave; on the free
+        // trial only as TrialSiteGuard allows, paused otherwise: one paid period never buys a second trial,
+        // nor a place past the limit
+        $trial = $this->guard->fallBack($locks, $siteId, ['subscription' => Cast::string($subscription->ulid)], function (bool $pastLimit) use ($locks, $siteId, $stopped, $promised): void {
+            $reason = $promised === null ? self::END_REASON : self::EXPIRE_REASON;
+            $pastLimit ? $this->plans->toFreePlan($siteId, $reason) : $this->plans->backToCustomer($siteId, $reason);
             $this->composition->applyInTenancy($locks, $stopped);
         });
 

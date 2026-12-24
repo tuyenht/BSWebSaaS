@@ -336,6 +336,10 @@ it('records for staff, never applies, a renewal paid for a period its plan no lo
 });
 
 it('ends a plan set to stop at its period end: its checkouts cancelled, its sets retired, the website back on its customer\'s plan without what the plan gave', function (): void {
+    // room for both websites once this one pays no more: it is not past its customer's limit
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('plan_features')->updateOrInsert(['plan_id' => rollPlanOf('plan.lpk'), 'feature_key' => 'sites.max'], ['value' => '2']);
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => rollPlanOf('plan.lpk')]);
     $staff = rollStaff();
     $sub = rollCustom($staff, ['feature.intro' => 1, 'feature.lang' => 1]);
     app(CancelSubscription::class)->atPeriodEnd($staff, ROLL_SITE);

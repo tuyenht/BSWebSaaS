@@ -72,21 +72,25 @@ final readonly class TrialSiteGuard
      * taken ($locks->site(), which moves the counters first), then the customer's row (before $land reads it:
      * SetSitePlan takes it FOR SHARE, never to be raised to a stronger lock later), then $land puts the
      * website on the plan it falls to (null: it keeps the one it has), then the website is judged as `active`;
-     * refused, it is paused with $meta beside the reason. The verdict, for the caller's audit line (null: no
-     * trial to judge).
+     * refused, it is paused with $meta beside the reason. $land is told whether the customer's websites, this
+     * one among them again, are past its limit (`sites.max`, SiteLimit::counted()): the website then goes on
+     * the free plan whatever plan the customer has (SetSitePlan::toFreePlan()), so it is judged as every
+     * website nobody pays for, never left open past the limit on a plan its customer pays for others. The
+     * verdict, for the caller's audit line (null: no trial to judge).
      *
      * @param  array<string, mixed>  $meta
-     * @param  (Closure(): mixed)|null  $land
+     * @param  (Closure(bool): mixed)|null  $land
      * @return array{trial: string, claim: string|null}|null
      */
     public function fallBack(BillingLocks $locks, int $siteId, array $meta, ?Closure $land = null): ?array
     {
         $locks->site($siteId);
-        $locked = $this->lockCustomer($siteId) !== null;
+        $customer = $this->lockCustomer($siteId);
         if ($land !== null) {
-            $land();
+            $customerId = Cast::int($customer->id ?? null);
+            $land($customer !== null && $this->limit->counted($customerId) > $this->limit->max($customerId));
         }
-        if (! $locked) {
+        if ($customer === null) {
             return null;
         }
         $trial = $this->judge($siteId, 'active');

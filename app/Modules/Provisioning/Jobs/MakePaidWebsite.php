@@ -9,6 +9,7 @@ use App\Modules\Billing\Actions\SaveBillingAccount;
 use App\Modules\Billing\Exceptions\BillingAccountRefused;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Exceptions\QuoteRefused;
+use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Identity\Models\User;
@@ -49,8 +50,8 @@ use Throwable;
  * any request and its transaction:
  *
  *  1. asked again, before anything is made: the run is still the customer's current one, whoever pressed is
- *     still the account owner and may still pay for the website it was pressed on, checkout is on, and the plan
- *     is on sale for the amount shown;
+ *     still the account owner and may still pay for the website it was pressed on, checkout is on (for platform
+ *     staff too, whom OpenCheckout lets past the switch), and the plan is on sale for the amount shown;
  *  2. the website, on the free plan whatever plan the customer has and with the code the press chose, left at
  *     `provisioning` (ProvisionSite, which holds the customer's limit under its lock);
  *  3. at once, whether it may be open before it is paid for, by the one rule every website not paid for
@@ -60,7 +61,9 @@ use Throwable;
  * A new try, or a new run for the same address after a failure, goes on where the last one stopped: the
  * website is found by its code (one with another code at that address is never touched), one past step 2 is
  * not made or judged again, and an order already open is the answer. So there is never a second website,
- * address or order, and a run that ends without its order leaves a website that is open or paused.
+ * address or order, and a run that ends without its order leaves a website that is open or paused. So does one
+ * that may not go on (its record lost, or another run in its place): it settles the website with its own code,
+ * if it made one, and does nothing else.
  *
  * What no new try can change ends the run as failed with its reason; anything else is thrown and tried again
  * (3 tries), and failed() ends the run once the tries are spent. The invoice details are personal data: the
@@ -117,7 +120,14 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
         OpenCheckout $checkout,
     ): void {
         if (! $runs->goesOn($this->run)) {
-            // ended, no longer kept, or another run of the customer took its place
+            // ended, no longer kept, or another run of the customer took its place: nobody else is sure to come
+            // back for a website this one made and left half way
+            try {
+                $this->settle($guard);
+            } catch (PaidWebsiteRefused) {
+                // the website at the address has another code: not this run's
+            }
+
             return;
         }
         $runs->move($this->run, PaidWebsiteRun::MAKING);
@@ -213,6 +223,9 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
      */
     private function starter(OpenCheckout $checkout): array
     {
+        if (! CheckoutSwitch::enabled()) {
+            throw new CheckoutRefused(CheckoutRefused::CHECKOUT_OFF);
+        }
         $customer = DB::table('tenants')->where('ulid', $this->customer)->whereNull('deleted_at')->first(['id', 'name', 'owner_user_id']);
         $owner = User::query()->find($this->userId);
         if (! $customer instanceof stdClass || ! $owner instanceof User || Cast::int($customer->owner_user_id) !== $owner->id
