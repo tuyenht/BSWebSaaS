@@ -67,7 +67,7 @@ final readonly class WithdrawSentInvitation
             return $invitation === null || ($invitation->accepted_at === null && ! $invitation->isPending());
         }
 
-        Audit::record('rbac.invitation.revoked', [
+        Audit::recordInTransaction('rbac.invitation.revoked', [   // on record or not at all: nobody is signed in
             'actor_id' => $sender->id,
             'actor_label' => $senderLabel,
             'auditable_type' => Invitation::class,

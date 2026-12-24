@@ -875,7 +875,7 @@
     "auth.next_steps": "What to do next",
     "auth.reset_done_everywhere": "The new password works on every website you belong to.",
     "auth.reset_closed_head": "You cannot sign in on this website yet",
-    "auth.reset_closed_website": "This website is paused, so its sign-in page is not open.",
+    "auth.reset_closed_website": "This website is suspended, so its sign-in page is not open.",
     "auth.reset_closed_website_step": "Sign in with the new password on another website you belong to, if you have one.",
     "auth.reset_closed_website_support": "To get into this website: contact its owner, or support :contact.",
     "auth.reset_closed_network": "This website allows signing in from certain networks only, and the one you are using is not among them.",
