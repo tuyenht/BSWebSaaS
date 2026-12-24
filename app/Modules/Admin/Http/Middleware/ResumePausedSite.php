@@ -8,9 +8,11 @@ use App\Modules\Admin\Errors\PausedRefusal;
 use App\Modules\Admin\Support\LivewireUpdate;
 use App\Modules\Admin\Support\SiteReopenedNotice;
 use App\Modules\Billing\Actions\ResumeIdleSite;
+use App\Modules\Billing\Support\PauseReason;
 use App\Modules\Billing\Support\ResumeOutcome;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
@@ -55,6 +57,8 @@ final readonly class ResumePausedSite
         private SupportSession $support,
         private PlatformAccess $platform,
         private ResumeIdleSite $resume,
+        private PauseReason $pauses,
+        private EnsureTenantMember $members,
     ) {}
 
     /**
@@ -88,6 +92,37 @@ final readonly class ResumePausedSite
         $request->attributes->remove(EnsureSiteActive::PAUSED);
 
         return $next($request);
+    }
+
+    /**
+     * Who reads the refusal of an update from a tab left open on a paused website, as a fixed word for the
+     * page's script: `owner` (loading a page opens it for them: the owner-or-admin rule of handle(), and the
+     * trial's judgement refuses nothing), `member` (any other member), `closed` (platform staff, a support
+     * session, a pause not on record as left idle, or any doubt). It reads only: the website stays paused.
+     */
+    public function openTabReader(Request $request): string
+    {
+        $user = $request->user();
+        if (! $user instanceof User || ! $this->current->hasId() || $this->support->active()) {
+            return 'closed';
+        }
+        $siteId = $this->current->id();
+        try {
+            return DB::transaction(function () use ($user, $siteId): string {
+                if ($this->pauses->idleDays($siteId) === null) {
+                    return 'closed';
+                }
+                if ($this->ownerOrAdmin($user, $siteId)) {
+                    return $this->resume->refusal($siteId) === null ? 'owner' : 'closed';
+                }
+
+                return ! $this->platform->isOperator($user) && $this->members->admits($user) ? 'member' : 'closed';
+            });
+        } catch (Throwable $e) {
+            report($e);
+
+            return 'closed';
+        }
     }
 
     /** Opens the website for its owner or an admin: null once it is open, else why not (false: no reason to say). */
