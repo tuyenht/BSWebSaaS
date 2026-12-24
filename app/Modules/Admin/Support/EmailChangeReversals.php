@@ -15,6 +15,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
 use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -81,6 +82,7 @@ final readonly class EmailChangeReversals
         private SupportSignIn $support,
         private PlatformAccess $platform,
         private WithdrawSentPlatformInvitations $staffInvitations,
+        private SentInvitations $sentInvitations,
     ) {}
 
     /**
@@ -160,7 +162,9 @@ final readonly class EmailChangeReversals
      *  - the recovery codes always go: nothing tells who has seen them. A member whose app stayed signs
      *    in with it and makes new ones;
      *  - an invitation to the platform's staff the account sent, or sent again, from that line on and that
-     *    nobody has accepted is withdrawn, on record; older ones stay;
+     *    nobody has accepted is withdrawn, on record; older ones stay. How many it sent from that line on
+     *    were accepted by now, to the staff and to websites, is on this undo's own record: whoever accepted
+     *    stays, and is for a person to look at;
      *  - a sign-in code, a reset or invitation link and an email change waiting on the account go;
      *  - this request is used, and so are those of the account's LATER changes: their «old» address is
      *    one the account was moved to after this change, and must not take it back again. Requests of
@@ -237,6 +241,9 @@ final readonly class EmailChangeReversals
             // an account that did not get its address back is found by the one it had until now
             $label = $outcome === EmailReversalOutcome::Restored ? $user->email : $previousEmail;
             $this->staffInvitations->handle($user, $label, $since);
+            // after the withdrawal, which waits for an acceptance under way
+            $staffJoined = $this->quietly(fn (): int => $this->staffInvitations->accepted($user, $since));
+            $websitesJoined = $this->quietly(fn (): array => $this->sentInvitations->accepted($user, $since));
 
             // Only the addresses this account had and has: another one may belong to someone else now.
             DB::table(Cast::string(config('auth.passwords.users.table'), 'password_reset_tokens'))
@@ -255,6 +262,11 @@ final readonly class EmailChangeReversals
                     'social_links_removed' => $links,
                     'authenticator_removed' => $hadApp && ! $keepsApp,
                     'devices_signed_out' => $ended,
+                    // null: could not be read
+                    'staff_invitations_accepted' => $staffJoined,
+                    'website_invitations_accepted' => $websitesJoined['count'] ?? null,
+                    // the account is on more websites than were read: there may be more
+                    ...($websitesJoined['moreSites'] ?? false ? ['website_invitations_accepted_partial' => true] : []),
                 ],
             ]);
 
@@ -419,9 +431,22 @@ final readonly class EmailChangeReversals
      */
     private function endSessions(User $user): ?int
     {
+        return $this->quietly(fn (): int => $this->devices->signOutOthers($user, '')['members']);
+    }
+
+    /**
+     * $work in its own savepoint, so a failed statement or a lock conflict there does not undo the rest;
+     * null when it fails (reported).
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $work
+     * @return T|null
+     */
+    private function quietly(Closure $work): mixed
+    {
         try {
-            // in its own savepoint, so a failed statement or a lock conflict there does not undo the rest
-            return DB::transaction(fn (): int => $this->devices->signOutOthers($user, '')['members']);
+            return DB::transaction($work);
         } catch (Throwable $e) {
             report($e);
 

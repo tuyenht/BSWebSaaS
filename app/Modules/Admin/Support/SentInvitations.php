@@ -17,6 +17,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Context\TenantContextMismatch;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -45,7 +46,8 @@ use Throwable;
  * website's time zone) only where there are any. At most SITES websites are read, those where the
  * account's role is highest first (list() says when there are more), and at most ROWS invitations are
  * listed, the last sent first.
- * withdraw() enters the one website the invitation is on.
+ * withdraw() enters the one website the invitation is on. accepted() reads the same websites, with one
+ * statement for them, one to return, and two for each (the context and the count).
  *
  * Holds no request state (Octane).
  */
@@ -145,6 +147,27 @@ final readonly class SentInvitations
         session()->put(self::GRANT.'.listed', $listed + $account['listed']);
 
         return ['rows' => array_column($found, 'row'), 'more' => $more, 'moreSites' => $read['moreSites']];
+    }
+
+    /**
+     * How many invitations $user sent to websites at $since or later have been accepted, on the SITES websites
+     * read; and whether $user is on more than those. For the record of an account taken back
+     * (EmailChangeReversals): it asks nothing of this browser's right, and whatever fails is thrown, with
+     * the page's own website the current one again.
+     *
+     * @return array{count: int, moreSites: bool}
+     */
+    public function accepted(User $user, CarbonInterface $since): array
+    {
+        return $this->visiting(function () use ($user, $since): array {
+            ['read' => $sites, 'more' => $moreSites] = $this->sitesOf($user);
+            $count = 0;
+            foreach (array_keys($sites) as $siteId) {
+                $count += $this->tenancy->enter($siteId, fn (): int => $this->withdrawal->accepted($user, $since));
+            }
+
+            return ['count' => $count, 'moreSites' => $moreSites];
+        });
     }
 
     /**

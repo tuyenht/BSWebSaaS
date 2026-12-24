@@ -280,6 +280,9 @@ it('withdraws at once the invitations to the staff the account sent from the lin
     pserInvite($colleague, 'of-a-colleague@example.test', now());
     $joined = pserInvite($staff, 'joined@example.test', now(), ['accepted_at' => now()]);
     $gone = pserInvite($staff, 'gone@example.test', now(), ['revoked_at' => now()->subHour()]);
+    pserInvite($staff, 'joined-at-the-line@example.test', $line, ['accepted_at' => now()]);
+    pserInvite($staff, 'joined-before@example.test', $line->copy()->subSecond(), ['accepted_at' => now()]);
+    pserInvite($colleague, 'joined-by-a-colleague@example.test', now(), ['accepted_at' => now()]);
 
     $updates = 0;
     DB::listen(function ($query) use (&$updates): void {
@@ -292,6 +295,10 @@ it('withdraws at once the invitations to the staff the account sent from the lin
         ->and($joined->fresh()->revoked_at)->toBeNull()
         ->and($gone->fresh()->revoked_at?->equalTo(now()->subHour()))->toBeTrue()
         ->and(fn () => app(AcceptPlatformInvitation::class)->find('after@example.test'))->toThrow(PlatformStaffRejectedException::class, 'revoked');
+
+    // those who accepted stay: how many is on the record of the account taken back
+    expect(AuditLog::query()->where('action', 'identity.email.reversed')->sole()->meta)
+        ->toMatchArray(['staff_invitations_accepted' => 2, 'website_invitations_accepted' => 0]);
 
     $row = AuditLog::query()->where('action', 'platform.staff.invitation_revoked')->sole();
     expect($row->site_id)->toBeNull()

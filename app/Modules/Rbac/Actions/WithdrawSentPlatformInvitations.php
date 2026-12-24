@@ -6,6 +6,7 @@ namespace App\Modules\Rbac\Actions;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Models\PlatformInvitation;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 
@@ -56,5 +57,15 @@ final readonly class WithdrawSentPlatformInvitations
         ]);
 
         return count($withdrawn);
+    }
+
+    /** How many of those $sender sent, or was the last to send again, at $since or later have been accepted. */
+    public function accepted(User $sender, CarbonInterface $since): int
+    {
+        return PlatformInvitation::query()
+            ->where('invited_by', $sender->id)
+            ->where('sent_at', '>=', $since)
+            ->whereNotNull('accepted_at')
+            ->count();
     }
 }

@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\ForgotPassword;
 use App\Modules\Admin\Livewire\NotMe;
 use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Support\EmailChangeReversals;
+use App\Modules\Admin\Support\EmailReversalOutcome;
 use App\Modules\Admin\Support\SentInvitations;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
@@ -19,8 +20,10 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Context\TenantContextMismatch;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonInterface;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
@@ -851,6 +854,61 @@ it('goes no further when the database shows another website than the one entered
     'withdrawing' => [fn (string $ulid) => app(SentInvitations::class)->withdraw($ulid)],
 ]);
 
+// ── how many were accepted already, on the record of the account taken back ─────────────────
+it('puts on record how many invitations sent to websites from the line on were accepted already', function (?int $here): void {
+    $user = siPerson('quan', 1, 2);
+    $colleague = siPerson('lan', 1, 2);
+    $line = now()->subHours(EmailChangeReversals::LOOKBACK_HOURS);
+    $accepted = ['accepted_at' => now()];
+    siInvite(1, $user, 'a@khach.example.com', now()->subHour(), $accepted);
+    siInvite(2, $user, 'b@khach.example.com', now(), $accepted);
+    siInvite(2, $user, 'c@khach.example.com', $line, $accepted);
+    siInvite(1, $user, 'before@khach.example.com', $line->copy()->subSecond(), $accepted);
+    siInvite(1, $user, 'waiting@khach.example.com');
+    siInvite(2, $user, 'withdrawn@khach.example.com', now(), ['revoked_at' => now()]);
+    siInvite(2, $colleague, 'by-lan@khach.example.com', now(), $accepted);
+    $token = siMoved($user);
+
+    $use = function () use ($token, $here): void {
+        expect(app(EmailChangeReversals::class)->use($token)?->outcome)->toBe(EmailReversalOutcome::Restored)
+            ->and(app(CurrentSite::class)->hasId() ? app(CurrentSite::class)->id() : null)->toBe($here)
+            ->and((string) DB::scalar("select current_setting('app.current_site_id', true)"))->toBe((string) $here);
+    };
+    $here === null ? $use() : app(Tenancy::class)->enter($here, $use);
+
+    $row = AuditLog::query()->where('action', 'identity.email.reversed')->sole();
+    expect($row->site_id)->toBe($here)
+        ->and($row->meta)->toMatchArray(['website_invitations_accepted' => 3, 'staff_invitations_accepted' => 0])
+        ->not->toHaveKey('website_invitations_accepted_partial');
+})->with(['on the console' => [null], 'on a website' => [1]]);
+
+it('takes the account back though the accepted invitations cannot be counted, and says that number is not known', function (?int $here, string $count, string $unknown): void {
+    Exceptions::fake();
+    $user = siPerson('quan', 1, 2);
+    siInvite(2, $user, 'b@khach.example.com', now(), ['accepted_at' => now()]);
+    $token = siMoved($user);
+    $met = lockConflictOnce($count);
+
+    $use = function () use ($token, $here): void {
+        expect(app(EmailChangeReversals::class)->use($token)?->outcome)->toBe(EmailReversalOutcome::Restored)
+            ->and(app(CurrentSite::class)->hasId() ? app(CurrentSite::class)->id() : null)->toBe($here)
+            ->and((string) DB::scalar("select current_setting('app.current_site_id', true)"))->toBe((string) $here);
+    };
+    $here === null ? $use() : app(Tenancy::class)->enter($here, $use);
+
+    $row = AuditLog::query()->where('action', 'identity.email.reversed')->sole();
+    expect($met())->toBeTrue()
+        ->and($user->fresh()->email)->toBe('quan@sentinv.example.com')
+        ->and($row->site_id)->toBe($here)
+        ->and($row->meta)->toMatchArray([
+            'website_invitations_accepted' => 1, 'staff_invitations_accepted' => 0, $unknown => null,
+        ]);
+    Exceptions::assertReported(DeadlockException::class);
+})->with(['on the console' => [null], 'on a website' => [1]])->with([
+    'of websites' => ['select count(*) as aggregate from "invitations"', 'website_invitations_accepted'],
+    'of the staff' => ['select count(*) as aggregate from "platform_invitations"', 'staff_invitations_accepted'],
+]);
+
 // ── what it costs ───────────────────────────────────────────────────────────────────────
 it('asks a fixed number of statements a website, and stops at the most it reads', function (): void {
     $user = siPerson('quan', 1);
@@ -874,4 +932,28 @@ it('asks a fixed number of statements a website, and stops at the most it reads'
 
     siJoinMore($user, 1, SentInvitations::SITES + 5);
     expect($list())->toBe(3 + SentInvitations::SITES * $each + 2);
+});
+
+it('counts the accepted ones with a fixed number of statements a website, stops at the most it reads, and says there may be more', function (): void {
+    $user = siPerson('quan', 1);
+    $cost = function () use ($user): int {
+        $token = siMoved($user->fresh());
+
+        return countQueries(fn () => app(EmailChangeReversals::class)->use($token));
+    };
+    $partial = fn (): bool => AuditLog::query()->where('action', 'identity.email.reversed')->orderByDesc('id')->firstOrFail()->meta['website_invitations_accepted_partial'] ?? false;
+
+    $one = $cost();
+    foreach (range(1, 3) as $i) {
+        siInvite(1, $user, $i.'@khach.example.com', now(), ['accepted_at' => now()]);
+    }
+    expect($cost())->toBe($one);
+
+    // the website's context, the check of it that tests always make, the count
+    siJoinMore($user, 1, SentInvitations::SITES - 1);
+    $most = $cost();
+    expect($most)->toBe($one + (SentInvitations::SITES - 1) * 3)->and($partial())->toBeFalse();
+
+    siJoinMore($user, 1, 5);
+    expect($cost())->toBe($most)->and($partial())->toBeTrue();
 });

@@ -893,6 +893,7 @@ it('leaves one audit row, with no token, hash or new password in it', function (
         ->and($rows[0]->actor_label)->toBe($old)
         ->and(json_decode((string) $rows[0]->meta, true))->toMatchArray([
             'outcome' => 'restored', 'passkeys_removed' => 1, 'social_links_removed' => 0, 'authenticator_removed' => false, 'devices_signed_out' => 1,
+            'staff_invitations_accepted' => 0, 'website_invitations_accepted' => 0,
         ])
         ->and($text)->not->toContain($token)->not->toContain(hash('sha256', $token))
         ->and($text)->not->toContain((string) $result?->resetToken)->not->toContain($new);
@@ -921,7 +922,9 @@ it('sends the same number of statements however many passkeys, links, devices an
     };
 
     expect([$count(1), $count(6)])->toBe([$statements, $statements]);
-})->with(['the address goes back' => [false, 18], 'another account holds it' => [true, 17]]);
+    // three of them for the record: the staff's accepted invitations, the account's websites, and the return
+    // to the page's own website. Each website it is on, up to a fixed number, adds its own (SentInvitationsPageTest)
+})->with(['the address goes back' => [false, 21], 'another account holds it' => [true, 20]]);
 
 // ── the purge ────────────────────────────────────────────────────────────────
 
