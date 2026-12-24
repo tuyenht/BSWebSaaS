@@ -16,7 +16,7 @@
                     <div class="{{ $row }}">
                         <dt class="text-text-muted">{{ __('leads.'.LeadSource::LABELS[$field]) }}</dt>
                         @if ($field === 'ad')
-                            <dd class="m-0 text-text-strong [overflow-wrap:anywhere]"><span class="inline-flex flex-wrap items-center gap-1.5"><x-bs-admin::icon name="ri-advertisement" class="size-4 shrink-0 text-primary-text" />{{ $source[$field] === 'Facebook' ? __('leads.source_ad_from_facebook') : __('leads.source_ad_from', ['platform' => $source[$field]]) }}</span></dd>
+                            <dd class="m-0 text-text-strong [overflow-wrap:anywhere]"><span class="flex items-start gap-1.5"><x-bs-admin::icon name="ri-advertisement" class="mt-0.5 size-4 shrink-0 text-primary-text" /><span class="min-w-0">{{ $source[$field] === 'Facebook' ? __('leads.source_ad_from_facebook') : __('leads.source_ad_from', ['platform' => $source[$field]]) }}</span></span></dd>
                         @else
                             <dd class="m-0 whitespace-pre-wrap text-text-strong [overflow-wrap:anywhere]">{{ $source[$field] }}</dd>
                         @endif
