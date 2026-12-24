@@ -29,6 +29,7 @@ final readonly class WithdrawSentPlatformInvitations
     public function handle(User $sender, string $senderLabel, CarbonInterface $since): int
     {
         $now = now();
+        /** @var list<object{email: string, role: string}> $withdrawn */
         $withdrawn = DB::select(
             'update platform_invitations set revoked_at = ?, updated_at = ?
              where invited_by = ? and sent_at >= ? and accepted_at is null and revoked_at is null
@@ -40,7 +41,7 @@ final readonly class WithdrawSentPlatformInvitations
             return 0;
         }
 
-        $invitations = array_map(static fn (object $row): array => (array) $row, $withdrawn);
+        $invitations = array_map(static fn (object $row): array => ['email' => $row->email, 'role' => $row->role], $withdrawn);
         Audit::record('platform.staff.invitation_revoked', [
             'site_id' => null,   // never a website's row
             'actor_id' => $sender->id,
