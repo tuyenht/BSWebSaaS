@@ -29,7 +29,8 @@
 <div class="flex flex-col gap-3.5" x-data="{
     aiBusy: false,
     aiTexts: {{ \Illuminate\Support\Js::from(['failed' => __('entries.ai.err_failed'), 'lost' => __('admin.mt_ai_no_reply'), 'done' => __('admin.mt_ai_done'), 'unsaved' => __('entries.ai.err_unsaved')]) }},
-    aiToast(text, error) { $dispatch('bs-toast', error ? { text, icon: 'error', stay: true } : { text }) },
+    {{-- the result stays until closed too: it says the mails use the translation at once, and a phone shows that nowhere else --}}
+    aiToast(text, error) { $dispatch('bs-toast', { text, icon: error ? 'error' : undefined, stay: true, close: {{ \Illuminate\Support\Js::from(__('admin.close')) }} }) },
     aiNum(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
     aiDirty() { const el = $root.querySelector('[data-mt-editor]'); return el ? !! window.Alpine.$data(el).dirty : false },
     async aiRun(key, lang) {

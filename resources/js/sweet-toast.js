@@ -15,6 +15,11 @@ const CHECK_SVG =
     '<svg viewBox="0 0 24 24" width="16" height="16" fill="#0ab39c" aria-hidden="true" style="flex:none;">' +
     '<path d="M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22ZM17.4571 9.45711L11 15.9142L6.79289 11.7071L8.20711 10.2929L11 13.0858L16.0429 8.04289L17.4571 9.45711Z"/></svg>';
 
+// `icon: 'error'`: a server or Alpine caller that has no markup of its own to send
+const ERROR_SVG =
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">' +
+    '<path d="M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM11 15V17H13V15H11ZM11 7V13H13V7H11Z"/></svg>';
+
 function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, (c) => ({
         '&': '&amp;',
@@ -30,7 +35,7 @@ async function bsToast(opts = {}) {
     await Swal.fire({
         toast: true,
         position: 'bottom',
-        html: `<span style="display:inline-flex;align-items:center;gap:8px;font-size:13px;line-height:1.4;">${opts.icon ? `<span aria-hidden="true" style="display:inline-flex;flex:none;color:#f7b84b;">${opts.icon}</span>` : CHECK_SVG}<span>${escapeHtml(opts.text)}</span></span>`,
+        html: `<span style="display:inline-flex;align-items:center;gap:8px;font-size:13px;line-height:1.4;">${opts.icon ? `<span aria-hidden="true" style="display:inline-flex;flex:none;color:#f7b84b;">${opts.icon === 'error' ? ERROR_SVG : opts.icon}</span>` : CHECK_SVG}<span>${escapeHtml(opts.text)}</span></span>`,
         showConfirmButton: false,
         timer: opts.stay ? undefined : opts.icon ? 6000 : 2400,
         showCloseButton: !!opts.stay,
