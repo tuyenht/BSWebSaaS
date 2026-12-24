@@ -390,7 +390,7 @@ it('shows «Trước khi đăng» atop «Bố cục» with its count on the tab 
             ->assertSeeHtml('x-on:click="pfGo(0)"')
             ->assertSeeHtml('x-on:click="pfGo(1)"');
         // read out by one region, outside the «Bố cục» pane
-        expect(substr_count($editor->html(), 'data-pf-said'))->toBe(1)
+        expect(substr_count($editor->html(), 'data-pf-said='))->toBe(1)
             ->and($editor->html())->toMatch('/data-pf-said[^>]*>(?:<!--.*?-->|\s)*Trước khi đăng: 1 lỗi phải sửa/u')
             ->and(strpos($editor->html(), 'data-pf-said'))->toBeGreaterThan(strpos($editor->html(), 'data-pb-said'));
 
@@ -446,7 +446,9 @@ it('judges only the languages that would be live: a draft language never refuses
         SiteLocale::query()->create(['locale' => 'en', 'enabled' => true, 'is_public' => false, 'is_default' => false]);
         app(PublishEntry::class)->handle($post->fresh(), 'vi', $member);
         expect($post->fresh()->status)->toBe('published')
-            ->and(array_keys(PublishChecklist::bodiesOf($post->fresh(), going: [])))->toBe(['vi']);
+            // staying live, nothing new goes up; going up again, the language already published does
+            ->and(PublishChecklist::bodiesOf($post->fresh(), going: []))->toBe([])
+            ->and(array_keys(PublishChecklist::bodiesOf($post->fresh(), going: [], keepsLive: false)))->toBe(['vi']);
 
         // «Cập nhật» of the live vi page is not refused for the en draft nobody sees
         Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
@@ -679,18 +681,24 @@ function pubCheckTwoBadLanguages(int $siteId, string $kind, User $member): Entry
 {
     $bad = [pubCheckCta('Gọi '.PUBCHECK_SLOT)];
 
-    return app(Tenancy::class)->enter($siteId, function () use ($kind, $member, $bad, $siteId): Entry {
+    // before entering the site: the helper enters it itself, and leaves it
+    $post = $kind === 'post' ? pubCheckPost($siteId, $bad, 'published', $member, ['en' => $bad]) : null;
+
+    return app(Tenancy::class)->enter($siteId, function () use ($kind, $member, $bad, $post): Entry {
         SiteLocale::query()->create(['locale' => 'en', 'enabled' => true, 'is_public' => true, 'is_default' => false]);
-        if ($kind === 'post') {
-            $entry = pubCheckPost($siteId, $bad, 'published', $member, ['en' => $bad]);
+        if ($post !== null) {
+            $entry = $post;
             $entry->translations()->update(['status' => 'published']);
 
             return $entry->refresh();
         }
         config(['cms.publish_check.enforce' => false]);
-        $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $member->id, 'meta' => []]);
+        // a website has its Home page from the start
+        $entry = $kind === 'home'
+            ? Entry::query()->whereHas('translations', fn ($q) => $q->where('slug', PathBuilder::HOME_SLUG))->firstOrFail()
+            : Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $member->id, 'meta' => []]);
         foreach (['vi' => 'Trang', 'en' => 'Page'] as $locale => $title) {
-            $entry->translations()->create(['locale' => $locale, 'title' => $title, 'status' => 'draft', 'body' => ['blocks' => $bad],
+            $entry->translations()->updateOrCreate(['locale' => $locale], ['title' => $title, 'status' => 'draft', 'body' => ['blocks' => $bad],
                 'slug' => $kind === 'home' ? PathBuilder::HOME_SLUG : 'trang-'.$locale]);
         }
         app(PublishEntry::class)->handle($entry->fresh(), 'vi', $member);
@@ -767,10 +775,13 @@ it('lets a published shared block be corrected one language after the other', fu
 it('lists a text page from the text being typed, before it is saved', function (): void {
     $siteId = StorefrontCards::site();
     $member = pubCheckMember($siteId);
-    $post = pubCheckPost($siteId, [], author: $member);
 
-    app(Tenancy::class)->enter($siteId, function () use ($post, $member): void {
-        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+    app(Tenancy::class)->enter($siteId, function () use ($member): void {
+        // a page: a post written as text has no builder
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $member->id, 'meta' => []]);
+        $page->translations()->create(['locale' => 'vi', 'title' => 'Điều khoản', 'slug' => 'dieu-khoan', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
             ->call('openBuilder')
             ->assertSet('prose', true)
             ->set('bodyHtml', '<p>Mã số thuế '.PUBCHECK_SLOT.'</p>')
