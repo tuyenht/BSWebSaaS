@@ -89,16 +89,16 @@
         {{-- Loading: also what shows while the screen's part downloads (admin-lazy.js) --}}
         <x-bs-admin::card flush data-bs-lazy-wait aria-busy="true" aria-label="{{ $u('loading') }}" x-show="screen === 'loading'">
             <div class="flex flex-wrap items-center gap-2 border-b border-border px-3.5 py-2.5">
-                <span class="h-[38px] max-w-[360px] flex-[1_1_190px] animate-pulse rounded bg-surface-hover"></span>
+                <x-bs-admin::skeleton class="h-[38px] max-w-[360px] flex-[1_1_190px]" />
                 @foreach (range(1, 3) as $i)
-                    <span class="h-8 w-[84px] animate-pulse rounded bg-surface-hover"></span>
+                    <x-bs-admin::skeleton class="h-8 w-[84px]" />
                 @endforeach
             </div>
             @foreach ([0, 0, 1, 1, 0] as $i => $deep)
                 <div class="flex min-h-11 items-center gap-2.5 py-1 pr-3.5 {{ $deep ? 'pl-9' : 'pl-3.5' }} {{ $i ? 'border-t border-border-soft' : '' }}">
-                    <span class="size-[18px] animate-pulse rounded bg-surface-hover"></span>
-                    <span class="h-3.5 max-w-[220px] flex-auto animate-pulse rounded bg-surface-hover"></span>
-                    <span class="ml-auto h-3.5 w-14 animate-pulse rounded bg-surface-hover"></span>
+                    <x-bs-admin::skeleton class="size-[18px]" />
+                    <x-bs-admin::skeleton class="h-3.5 max-w-[220px] flex-auto" />
+                    <x-bs-admin::skeleton class="ml-auto h-3.5 w-14" />
                 </div>
             @endforeach
             <p role="status" class="border-t border-border-soft px-3.5 py-2.5 text-caption text-text-muted">{{ $u('loading_text') }}</p>

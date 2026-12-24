@@ -82,7 +82,7 @@
                 <div class="flex flex-col gap-2">
                     <p class="m-0 text-small text-text-muted" aria-hidden="true">{{ __('entries.ref.loading') }}</p>
                     @for ($k = 0; $k < 3; $k++)
-                        <div class="h-14 shrink-0 animate-pulse rounded-[0.625rem] bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></div>
+                        <x-bs-admin::skeleton radius="rounded-[0.625rem]" class="h-14 shrink-0" />
                     @endfor
                 </div>
             </template>

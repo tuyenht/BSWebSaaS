@@ -21,15 +21,16 @@
         {{-- A figure card's skeleton (board 02): its label, its number and its line, and «Đang tải …» said once. --}}
         <div wire:loading.flex wire:target="retry('{{ $card }}')" aria-busy="true" class="flex-col items-start gap-1.5 py-2">
             <x-bs-admin::sr-live>{{ __('dash.m_loading', ['label' => $label]) }}</x-bs-admin::sr-live>
-            <span aria-hidden="true" class="h-3.5 w-3/5 animate-pulse rounded bg-surface-hover"></span>
-            <span aria-hidden="true" class="h-[1.875rem] w-[45%] animate-pulse rounded bg-surface-hover"></span>
-            <span aria-hidden="true" class="h-3 w-4/5 animate-pulse rounded bg-surface-hover"></span>
+            <x-bs-admin::skeleton class="h-3.5 w-3/5" />
+            <x-bs-admin::skeleton class="h-[1.875rem] w-[45%]" />
+            <x-bs-admin::skeleton class="h-3 w-4/5" />
         </div>
     @else
-        <div wire:loading.flex wire:target="retry('{{ $card }}')" aria-hidden="true" class="flex-col gap-2.5">
-            <span class="h-[1.125rem] w-1/2 animate-pulse rounded bg-surface-hover"></span>
-            <span class="h-3.5 w-[90%] animate-pulse rounded bg-surface-hover"></span>
-            <span class="h-3.5 w-3/4 animate-pulse rounded bg-surface-hover"></span>
+        <div wire:loading.flex wire:target="retry('{{ $card }}')" aria-busy="true" class="flex-col gap-2.5">
+            <x-bs-admin::sr-live>{{ __('dash.m_loading', ['label' => $label]) }}</x-bs-admin::sr-live>
+            <x-bs-admin::skeleton class="h-[1.125rem] w-1/2" />
+            <x-bs-admin::skeleton class="h-3.5 w-[90%]" />
+            <x-bs-admin::skeleton class="h-3.5 w-3/4" />
         </div>
     @endif
 </div>
