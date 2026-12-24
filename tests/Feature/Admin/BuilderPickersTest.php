@@ -346,3 +346,31 @@ it('leaves out a product grid\'s settings that do nothing under its source', fun
     'a category' => ['category', []],
     'picked by hand' => ['picked', ['taxonomy_key', 'sort', 'limit']],
 ]);
+
+it('still shows a count that cannot be saved while the products are picked by hand', function (): void {
+    foreach ([99, 0, -1, 'x'] as $limit) {
+        expect(ProductPicker::idle('product_grid', 'limit', ['source' => 'picked', 'limit' => $limit]))->toBeFalse();
+    }
+    foreach ([null, '', 1, '50'] as $limit) {
+        expect(ProductPicker::idle('product_grid', 'limit', ['source' => 'picked', 'limit' => $limit]))->toBeTrue();
+    }
+});
+
+it('leaves a field out with an @if, so the fields after it keep their places on the page', function (): void {
+    // Livewire marks an @if's place and matches the page by it; after a @continue there is no mark, and the
+    // next field takes over the input of the one left out
+    expect((string) file_get_contents(app_path('Modules/Admin/resources/views/livewire/entries/partials/builder/block-form.blade.php')))
+        ->toMatch('/@if \(! .*ProductPicker::idle/')
+        ->not->toMatch('/@continue\(.*ProductPicker::idle/');
+});
+
+it('closes the product search when another block form is opened', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        pickerProduct('Trục vít');
+        pickerBuilder()->set('blocks', [...pickerGrid(), ...pickerGrid()])
+            ->call('openProductSearch', 0)
+            ->assertSet('productOpen', 0)
+            ->set('openBlock', 1)
+            ->assertSet('productOpen', null);
+    });
+});

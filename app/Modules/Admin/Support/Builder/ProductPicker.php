@@ -12,6 +12,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
@@ -55,7 +56,7 @@ final class ProductPicker
     /**
      * Whether a product grid's setting does nothing under its present source (board 27 leaves it out): the
      * category unless the products come from one; the order and the count when they are picked by hand (the
-     * list is both). The saved value stays.
+     * list is both). The saved value stays; a count that cannot be saved is still shown, to be put right.
      *
      * @param  array<array-key, mixed>  $props
      */
@@ -68,9 +69,15 @@ final class ProductPicker
 
         return match ($prop) {
             'taxonomy_key' => $source !== 'category',
-            'sort', 'limit' => $source === 'picked',
+            'sort' => $source === 'picked',
+            'limit' => $source === 'picked' && self::savableLimit($props['limit'] ?? null),
             default => false,
         };
+    }
+
+    private static function savableLimit(mixed $limit): bool
+    {
+        return $limit === null || $limit === '' || (is_numeric($limit) && $limit >= ListDisplay::LIMIT_MIN && $limit <= ListDisplay::LIMIT_MAX);
     }
 
     /** Whether the member may be shown products here. */

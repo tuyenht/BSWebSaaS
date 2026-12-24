@@ -62,6 +62,12 @@ trait PicksBlockContent
         $this->productOpen = (int) $key;
     }
 
+    /** Another block's form is opened, or this one closed: its search goes with it. */
+    public function updatedOpenBlock(): void
+    {
+        $this->closeProductSearch();
+    }
+
     /** ↑ ↓ on a chosen product: the focus goes with the row, on the same arrow or, at the end, the other. */
     public function movePickedProduct(int $index, int $item, int $step): void
     {

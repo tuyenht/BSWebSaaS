@@ -59,7 +59,9 @@
     @endif
     @foreach ($fg['props'] as $prop)
         @php $spec = is_array($fgSchema[$prop] ?? null) ? $fgSchema[$prop] : []; @endphp
-        @continue(\App\Modules\Admin\Support\Builder\ProductPicker::idle($block['type'], $prop, is_array($block['props'] ?? null) ? $block['props'] : []))
+        {{-- an @if, not @continue: Livewire then keeps each field's place, so a field that comes or goes with
+             the source never hands its input to the next one --}}
+        @if (! \App\Modules\Admin\Support\Builder\ProductPicker::idle($block['type'], $prop, is_array($block['props'] ?? null) ? $block['props'] : []))
         @if (\App\Modules\Admin\Support\Builder\ProductPicker::picks($block['type'], $prop))
             {{-- only a hand-picked grid shows its list (board 27); the saved keys stay under any other source --}}
             @if (\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES) === 'picked')
@@ -156,6 +158,7 @@
             </div>
         @else
             @include('admin::livewire.entries.partials.prop-input', ['fieldType' => ($spec['type'] ?? 'text') === 'html' ? 'textarea' : ($spec['type'] ?? 'text'), 'model' => "blocks.$i.props.$prop", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $block['props'][$prop] ?? null, 'imageUrls' => $blockImageUrls, 'options' => $spec['options'] ?? [], 'min' => $spec['min'] ?? null, 'max' => $spec['max'] ?? null, 'live' => $block['type'] === 'product_grid' && $prop === 'source'])
+        @endif
         @endif
     @endforeach
     @if ($fgChrome)
