@@ -380,6 +380,45 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
             file_put_contents($dir.'/editor-prose-empty.html', $empty);
         }
     }
+    // an «about us» page with the builder open, so the right panel's forms and the rows of «Bố cục» are drawn
+    // as a member has them: a page band without a photo, figures drawn over it, texts, two lists, a call; the
+    // website's contact buttons and phone bar are on, which the frame leaves out. builder-check measures both
+    // panels and the frame on it
+    $aboutBlocks = [
+        ['type' => 'page_header', 'props' => ['title' => 'Giới thiệu công ty', 'subtitle' => 'Thiết kế, chế tạo đồ gá, khuôn mẫu và gia công CNC tại Hà Nội từ năm 2019']],
+        ['type' => 'stats', 'props' => ['variant' => 'floating', 'items' => [
+            ['kind' => 'years', 'value' => 2019, 'suffix' => '+', 'label' => 'Năm kinh nghiệm'],
+            ['kind' => 'number', 'value' => 3, 'suffix' => '', 'label' => 'Nhà máy sản xuất'],
+            ['kind' => 'number', 'value' => 7300, 'suffix' => 'm²', 'label' => 'Diện tích nhà xưởng'],
+            ['kind' => 'number', 'value' => 120, 'suffix' => '+', 'label' => 'Kỹ sư & công nhân'],
+        ]]],
+        ['type' => 'about', 'props' => ['heading' => 'Về chúng tôi', 'paragraphs' => ['Xưởng cơ khí chính xác phục vụ các nhà máy phía Bắc.', 'Mỗi chi tiết được kiểm tra trước khi giao.']]],
+        ['type' => 'features', 'props' => ['heading' => 'Tầm nhìn và sứ mệnh', 'items' => [['title' => 'Tầm nhìn', 'text' => 'Đơn vị gia công chính xác hàng đầu.'], ['title' => 'Sứ mệnh', 'text' => 'Giao đúng hẹn, đúng bản vẽ.']]]],
+        ['type' => 'features', 'props' => ['heading' => 'Giá trị cốt lõi', 'variant' => 'icon-cards', 'items' => [['title' => 'Chính xác', 'text' => 'Dung sai nhỏ.', 'icon' => 'check'], ['title' => 'Tận tâm', 'text' => 'Đồng hành cùng khách.', 'icon' => 'check']]]],
+        ['type' => 'about', 'props' => ['heading' => 'Nhà máy', 'variant' => 'showcase', 'paragraphs' => ['Ba nhà xưởng với máy phay 5 trục.']]],
+        ['type' => 'about', 'props' => ['heading' => 'Thư ngỏ', 'variant' => 'letter', 'paragraphs' => ['Cảm ơn quý khách đã tin tưởng.']]],
+        ['type' => 'cta', 'props' => ['heading' => 'Cần báo giá?', 'text' => 'Gửi bản vẽ, nhận báo giá trong ngày.', 'button_label' => 'Gửi yêu cầu', 'button_url_do' => ['k' => 'url', 'url' => 'https://example.com/lien-he', 'blank' => true]]],
+    ];
+    $about = app(Tenancy::class)->enter(1, function () use ($owner, $aboutBlocks): Entry {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu-xuong', 'status' => 'draft', 'body' => ['blocks' => $aboutBlocks]]);
+
+        return $entry;
+    });
+    app('livewire')->flushState();
+    $aboutHtml = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$about->ulid.'/edit?builder=1')->assertOk()->getContent();
+    expect($aboutHtml)->toContain('data-pb-pick="7"', 'id="pb-sel-7"', 'block-look__schemes');
+    file_put_contents($dir.'/editor-builder-panel.html', $aboutHtml);
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'floating_contact'], ['value' => [
+        'theme' => 'horizontal', 'layout' => 'combo', 'enabled' => true, 'position' => 'right', 'offset_x' => 20, 'offset_y' => 24,
+        'channels' => [['key' => 'phone', 'on' => true, 'value' => '0912345678'], ['key' => 'zalo', 'on' => true, 'value' => '0912345678']],
+    ]]));
+    $aboutFrame = $this->actingAs($owner)->post('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$about->ulid.'/builder-preview', [
+        'locale' => 'vi', 'title' => 'Giới thiệu', 'blocks' => json_encode($aboutBlocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'nonce' => str_repeat('0', 32),
+    ])->assertOk()->getContent();
+    expect($aboutFrame)->toContain('data-pb-i="7"', 'sf-stats--floating', 'class="sf-preview"', 'data-fc-root', 'sf-fc-bar', 'class="site-header"');
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'storefront')->where('key', 'floating_contact')->first()?->delete());
+    file_put_contents($dir.'/editor-builder-frame-'.$about->ulid.'.html', $aboutFrame);
     // «Dán khối đã sao chép» (board 27): the same page while the member has a block copied (kept on the
     // server), drawn with the builder open so each block's «Sao chép khối» is there too; builder-check
     // presses them and drags rows on this screen

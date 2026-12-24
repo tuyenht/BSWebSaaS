@@ -636,7 +636,6 @@
     "entries.pb.down": "下移",
     "entries.pb.remove": "删除",
     "entries.pb.panel": "区块属性",
-    "entries.pb.deselect": "取消选择",
     "entries.pb.deselect_tip": "取消选择 (Esc) — 返回页面设置",
     "entries.pb.deselect_label": "取消选择区块",
     "entries.pb.page": "本页",
