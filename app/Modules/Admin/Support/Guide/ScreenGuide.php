@@ -48,6 +48,12 @@ final class ScreenGuide
             'faq' => 2,
             'wf' => true,
         ],
+        // the console's «Tổng quan»: a figure's card, then the list of what needs attention
+        'overview' => [
+            'perms' => [['platform.tenants.view', 'p1'], ['platform.sites.view', 'p2']],
+            'steps' => ['figures' => 'ov-figure', 'attention' => 'ov-attention'],
+            'faq' => 0,
+        ],
         'customers' => [
             'perms' => [['platform.billing.manage', 'p1']],
             // «Đổi gói…» sits in the row's ⋮, locked with its reason for a member who may not change plans

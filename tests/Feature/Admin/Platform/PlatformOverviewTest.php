@@ -160,6 +160,17 @@ it('shows each role only the parts whose screen it may open', function (): void 
         ->and((string) $billing->saveHtml())->not->toContain('cho.example');
 });
 
+it('prints the guide of the member who reads it: what their role may see, and the marks its two steps point at', function (): void {
+    $dom = platOverviewPage($this, platOverviewAs('super_admin'));
+    $guide = json_decode((string) $dom->querySelector('script[data-guide-ctx]')?->textContent, true);
+    expect($guide['screen'])->toBe('overview')
+        ->and($guide['purpose'])->toBe(__('guide.overview.purpose'))
+        ->and($guide['role']['may'])->toContain(__('guide.overview.p1'))->toContain(__('guide.overview.p2'))
+        ->and(array_column($guide['parts'][0]['steps'], 'id'))->toBe(['figures', 'attention'])
+        ->and($dom->querySelectorAll('main [data-guide="ov-figure"]')->length)->toBeGreaterThan(0)
+        ->and(platOverviewText($dom, 'main h2[data-guide="ov-attention"]'))->toBe(__('admin.overview.attention'));
+});
+
 it('counts customers and websites by status, and the websites of the last 30 days, the trash left out', function (): void {
     // 01:00 on 09/10 in Vietnam, still 08/10 in UTC: thirty days, today included, start at 00:00 on 10/09
     $this->travelTo(CarbonImmutable::parse('2026-10-08 18:00:00', 'UTC'));

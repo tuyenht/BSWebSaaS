@@ -79,7 +79,8 @@
 @endphp
 <div class="@container/ov mx-auto flex w-full max-w-[90rem] flex-col gap-4 text-body"
      x-data x-on:overview-focus.window="$nextTick(() => document.getElementById('ov-h1')?.focus())">
-    <x-bs-admin::screen-head :title="__('admin.dashboard')" title-id="ov-h1" :desc="__('admin.overview.desc')" :guide="false" />
+    <x-bs-admin::screen-head :title="__('admin.dashboard')" title-id="ov-h1" :desc="__('admin.overview.desc')"
+        :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('overview', __('admin.dashboard'))" />
 
     @if ($failed)
         {{-- While it reads again the card is only hidden from sight, so the focus stays on «Thử lại». --}}
@@ -125,7 +126,7 @@
     @elseif ($stats !== [])
         <div class="{{ $statGrid }}">
             @foreach ($stats as $key => $s)
-                <section wire:key="ov-stat-{{ $key }}" data-ov-stat="{{ $key }}" aria-label="{{ $s['label'] }}" class="{{ $card }} flex flex-col gap-2 p-4">
+                <section wire:key="ov-stat-{{ $key }}" data-ov-stat="{{ $key }}" data-guide="ov-figure" aria-label="{{ $s['label'] }}" class="{{ $card }} flex flex-col gap-2 p-4">
                     <div class="{{ $statLabel }}"><x-bs-admin::icon :name="$s['icon']" class="size-5 shrink-0 text-primary-text" />{{ $s['label'] }}</div>
                     <div class="min-h-[2.125rem] text-[calc(1.75rem+var(--user-text-boost))] font-bold leading-tight text-text-strong" data-ov-n>{{ $num($s['n']) }}</div>
                     <ul role="list" class="m-0 flex list-none flex-wrap gap-x-3 gap-y-1 p-0 text-small text-text">
@@ -144,7 +145,7 @@
     @if ($attentionShown)
         <section class="{{ $card }}" aria-labelledby="ov-attention">
             <div class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-                <h2 id="ov-attention" class="{{ $h2 }} flex-auto">{{ __('admin.overview.attention') }}</h2>
+                <h2 id="ov-attention" data-guide="ov-attention" class="{{ $h2 }} flex-auto">{{ __('admin.overview.attention') }}</h2>
                 @if ($attentionRead)
                     <span class="{{ $chip }} {{ $tones[$tasks > 0 ? 'warning' : 'success'] }}" data-ov-tasks>{{ trans_choice('admin.overview.tasks', $tasks, ['n' => $num($tasks)]) }}</span>
                 @endif
