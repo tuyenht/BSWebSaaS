@@ -134,9 +134,9 @@
     $sfCv = array_filter($fields, fn (array $field): bool => $field['type'] === 'file' && $field['file_kind'] === \App\Modules\Forms\Support\CvKeepingPeriod::KIND);
     $sfNeedsCv = ! $sfPreview && in_array(true, array_column($sfCv, 'is_required'), true);
     $sfMissed = $sfSent ? (int) $sfSession?->get('form_files_missed', 0) : 0;
-    // «Đã nhận hồ sơ» heads the thank-you card of a form with a CV field, unless the website wrote its own sentence or a
-    // file did not come through.
-    $sfSentTitle = $sfCv !== [] && $sfMissed === 0 && $sfSent === __('forms.submit_success') ? __('forms.success_title_cv') : __('forms.success_title');
+    // «Đã nhận hồ sơ» heads the thank-you card of a form that requires a CV, unless the website wrote its own sentence
+    // or a file did not come through.
+    $sfSentTitle = $sfNeedsCv && $sfMissed === 0 && $sfSent === __('forms.submit_success') ? __('forms.success_title_cv') : __('forms.success_title');
     [$sfNoteBefore, $sfNoteAfter] = array_pad(explode('__MARK__', __('forms.required_note', ['mark' => '__MARK__']), 2), 2, '');
 @endphp
 @if (! empty($action))
@@ -352,8 +352,8 @@
             <div class="lead-form__actions">
                 <button type="submit" class="lead-form__submit" @if ($sfPreview)disabled @elseif ($sfAlert !== '' && $sfFirstBad === null) aria-describedby="{{ $sfFormId }}--alert" autofocus @endif>{{ __('forms.submit_button') }}</button>
 @if ($sfNeedsCv)
-                {{-- What the main button still waits for; sf-lead-files.js writes it, and it is read out when it changes. --}}
-                <p class="lead-form__need" id="{{ $sfFormId }}--need" role="status" data-both="{{ __('forms.need_cv_consent') }}" data-cv="{{ __('forms.need_cv') }}" data-consent="{{ __('forms.need_consent') }}"></p>
+                {{-- What the main button still waits for; sf-lead-files.js writes it, and has it read out after a press. --}}
+                <p class="lead-form__need" id="{{ $sfFormId }}--need" data-both="{{ __('forms.need_cv_consent') }}" data-cv="{{ __('forms.need_cv') }}" data-consent="{{ __('forms.need_consent') }}"></p>
 @endif
                 <p class="lead-form__note">{{ $sfNoteBefore }}<span class="lead-form__required">*</span>{{ $sfNoteAfter }}</p>
             </div>

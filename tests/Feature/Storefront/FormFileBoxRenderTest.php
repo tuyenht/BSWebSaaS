@@ -93,7 +93,7 @@ it('keeps the main button on until the script runs, and says what it waits for o
         ->and($need !== null)->toBe($line);
     if ($line) {
         expect($need?->textContent)->toBe('')
-            ->and($need?->getAttribute('role'))->toBe('status')
+            ->and($need?->hasAttribute('role'))->toBeFalse()
             ->and($need?->getAttribute('data-both'))->toBe('Chọn CV và tích ô đồng ý để gửi.');
     }
 })->with([
@@ -138,8 +138,8 @@ it('shows the frame in the admin\'s preview, where no script runs, with the box 
         ->and($section->querySelector('.lead-form__need'))->toBeNull();
 });
 
-it('heads the thank-you card with the CV received, only while the sentence is the platform\'s own and every file came through', function (?string $kind, ?string $own, int $missed, string $title): void {
-    ffbPage($kind, required: false);
+it('heads the thank-you card with the CV received, only while the sentence is the platform\'s own and every file came through', function (?string $kind, ?string $own, int $missed, string $title, bool $required = true): void {
+    ffbPage($kind, required: $required);
     $html = $this->withCookie((string) config('session.cookie'), 'visitor')
         ->withSession(['form_success' => $own ?? __('forms.submit_success'), 'form_success_key' => 'ung-tuyen', 'form_files_missed' => $missed])
         ->get('http://a.test/tuyen-dung')->assertOk()->getContent();
@@ -149,6 +149,7 @@ it('heads the thank-you card with the CV received, only while the sentence is th
     'the platform\'s sentence' => ['cv', null, 0, 'Đã nhận hồ sơ của bạn.'],
     'the website\'s own sentence' => ['cv', 'Cảm ơn anh/chị đã ứng tuyển.', 0, 'Đã gửi thành công'],
     'a file did not come through' => ['cv', null, 1, 'Đã gửi thành công'],
+    'a CV that may be left out' => ['cv', null, 0, 'Đã gửi thành công', false],
     'a form with another kind of file' => ['img', null, 0, 'Đã gửi thành công'],
     'a form without a file' => [null, null, 0, 'Đã gửi thành công'],
 ]);

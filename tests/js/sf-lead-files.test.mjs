@@ -127,6 +127,7 @@ for (const [what, wrong, words] of [
     ['no ending', file('pdf'), 'Tệp «pdf» không hợp lệ.'],
     ['a name with a pattern of the replacement', file("$&$'.exe"), "Tệp «$&$'.exe» không hợp lệ."],
     ['too large', file('CV.pdf', 10485761), 'Tệp «CV.pdf» lớn quá.'],
+    ['an ending behind an invisible mark', file('CV.exe\u200E'), 'Tệp «CV.exe\u200E» không hợp lệ.'],
     ['empty', file('CV.pdf', 0), 'Tệp «CV.pdf» trống.'],
 ]) {
     test(`a file is refused before the send, in words, and not kept: ${what}`, async () => {
@@ -146,6 +147,15 @@ for (const [what, wrong, words] of [
     });
 }
 
+test('a name is read as the server reads it, without its invisible marks and the signs it takes out', async () => {
+    const { choose, rows, error } = await open(form(field()));
+
+    for (const name of ['CV.pdf\u200E', 'CV.\u200Bpdf', 'CV.pdf?', ' CV.pdf ']) {
+        choose([file(name)]);
+        assert.deepEqual([error(), rows()], [null, [[name, 'PDF · 640 KB']]]);
+    }
+});
+
 test('several files: one row each, the wrong one and those over the number are left out and said', async () => {
     const { choose, rows, error, at } = await open(form(field({ id: 'anh', max: 2, cv: false, accept: '.jpg' }), ''));
 
@@ -155,6 +165,8 @@ test('several files: one row each, the wrong one and those over the number are l
     choose([file('a.jpg'), file('b.jpg'), file('c.jpg')], 'anh');
     assert.deepEqual(at('anh').files.map((f) => f.name), ['a.jpg', 'b.jpg']);
     assert.equal(error('anh'), 'Tối đa 2 tệp.');
+    choose([...'abc'].map((n) => file(`${n}.jpg`)).concat([...'def'].map((n) => file(`${n}.exe`))), 'anh');
+    assert.match(error('anh'), /^Tối đa 2 tệp\. Tệp «d\.exe»/, 'many wrong files never push that sentence out');
 });
 
 test('a browser that cannot rebuild the list keeps no refused file', async () => {
@@ -166,7 +178,7 @@ test('a browser that cannot rebuild the list keeps no refused file', async () =>
 });
 
 test('a drop on the frame is a choice; outside it the browser never opens the file', async () => {
-    const { doc, fire, rows, error, at } = await open(form(field()));
+    const { doc, fire, choose, rows, error, at } = await open(form(field()));
     const frame = doc.querySelector('.lead-form__drop');
     const pick = doc.querySelector('.lead-form__pick');
 
@@ -181,13 +193,20 @@ test('a drop on the frame is a choice; outside it the browser never opens the fi
     assert.deepEqual(rows(), [['CV.pdf', 'PDF · 640 KB']]);
     fire('drop', doc.querySelector('.lead-form__chosen'), [file('CV.exe')]);
     assert.equal(error(), 'Tệp «CV.exe» không hợp lệ.', 'the change a browser raises by itself does not wipe the sentence');
+    assert.deepEqual([rows(), at('cv').files.length], [[['CV.pdf', 'PDF · 640 KB']], 1], 'the good file chosen before stays');
+    choose([file('CV.exe')]);
+    assert.deepEqual(rows(), [], 'a choice in the box itself takes the place of the former one');
+    fire('drop', doc.querySelector('.lead-form__drop'), [file('CV.exe')]);
     assert.deepEqual(rows(), []);
     assert.equal(fire('drop', at('name'), [], ['text/plain']).defaultPrevented, false, 'dragged text is the browser\'s own');
 });
 
 test('what the server said about the last send goes once another file is chosen', async () => {
-    const { at, choose } = await open(form(`${field()}<p id="cv--error">Vui lòng chọn tệp</p>`), {
-        before: (doc) => doc.getElementById('cv').setAttribute('aria-invalid', 'true'),
+    const { at, choose } = await open(form(`${field()}<p id="cv--error">Vui lòng chọn tệp</p><p id="cv--lost">Chọn lại tệp</p>`), {
+        before: (doc) => {
+            doc.getElementById('cv').setAttribute('aria-invalid', 'true');
+            doc.getElementById('cv').setAttribute('aria-describedby', 'cv--files cv--error cv--lost');
+        },
     });
 
     assert.equal(at('cv').getAttribute('aria-invalid'), 'true');
@@ -195,7 +214,11 @@ test('what the server said about the last send goes once another file is chosen'
     assert.equal(at('cv--error').hidden, false);
     assert.equal(at('cv').getAttribute('aria-invalid'), 'true');
     choose([file('CV.pdf')]);
-    assert.equal(at('cv--error').hidden, true);
+    assert.deepEqual([at('cv--error').hidden, at('cv--lost').hidden], [true, true]);
+    assert.equal(at('cv').hasAttribute('aria-invalid'), false);
+    assert.equal(at('cv').getAttribute('aria-describedby'), 'cv--files', 'nor read out with the box any more');
+    choose([file('CV.exe')]);
+    choose([]);
     assert.equal(at('cv').hasAttribute('aria-invalid'), false);
 });
 
@@ -213,17 +236,21 @@ test('a required CV: the button looks off and says what is missing, and a press 
 
     assert.deepEqual(state(), ['true', 'CV và đồng ý', 'need']);
     assert.equal(send.disabled, false, 'still reached by the keyboard');
+    assert.equal(at('need').hasAttribute('role'), false, 'written quietly when the page opens');
     const words = at('need').firstChild;
     const heard = [];
     doc.addEventListener('submit', () => heard.push('submit'), true);
     send.click();
     assert.deepEqual([sent, doc.activeElement.id], [[], 'cv']);
+    assert.equal(at('need').getAttribute('role'), 'status');
+    mock.timers.tick(100);
     assert.notEqual(at('need').firstChild, words, 'the line is written anew, so it is read out');
     assert.equal(at('need').textContent, 'CV và đồng ý');
     assert.deepEqual(heard, [], 'neither the offline line nor the anti-spam check starts on it');
 
     choose([file('CV.pdf')]);
     assert.deepEqual(state(), ['true', 'Thiếu đồng ý', 'need']);
+    assert.equal(at('need').hasAttribute('role'), false, 'quiet again: a change has its own words');
     send.click();
     assert.deepEqual([sent, doc.activeElement.id], [[], 'consent']);
 
@@ -312,11 +339,12 @@ test('a script that does not arrive leaves the browser\'s own box and a form tha
 });
 
 test('a fault while the button looks off lets the send go out', async () => {
-    const { doc, at, sent } = await open(form(field()));
+    const { at, sent } = await open(form(field()));
 
     assert.equal(at('send').getAttribute('aria-disabled'), 'true');
-    doc.querySelector('.lead-form__pick').remove(); // no box to ask any more
-    at('consent').remove();
+    const seen = [];
+    globalThis.window.addEventListener('error', (e) => { seen.push(e.error.name); e.preventDefault(); });
+    at('cv').remove(); // the frame without its box: looking for what is missing breaks
     at('send').click();
-    assert.deepEqual(sent, ['sent'], 'the look alone never holds a send');
+    assert.deepEqual([seen, sent], [['TypeError'], ['sent']]);
 });

@@ -6,6 +6,8 @@
 const box = (pick) => pick.querySelector('input[type="file"]');
 // true while this script itself sets the files: some browsers raise `change` for that too
 let setting = false;
+// the files the box held before a drop: a drop with nothing the field can take leaves them there
+let former = [];
 
 function keep(input, files) {
     setting = true;
@@ -25,11 +27,13 @@ function size(bytes) {
     return kb < 1024 ? `${kb} KB` : `${(bytes / 1048576).toLocaleString(document.documentElement.lang || undefined, { maximumFractionDigits: 1 })} MB`;
 }
 
+// the name as the server reads it: without the invisible marks and the signs it takes out (LeadFileKinds::cleanName)
+const clean = (name) => name.replace(/[\x00-\x1F\x7F"<>|*?:\p{Cf}]+/gu, '').trim();
 const ending = (name) => name.slice(name.lastIndexOf('.') + 1);
 
 /** Why the field cannot take the file: the name of the sentence that says so, or '' when it can. */
 function fault(pick, file) {
-    const name = file.name.trim();
+    const name = clean(file.name);
     if (name.lastIndexOf('.') < 1 || !box(pick).accept.split(',').includes(`.${ending(name).toLowerCase()}`)) {
         return 'wrong';
     }
@@ -44,7 +48,7 @@ function draw(pick) {
     const files = [...box(pick).files];
     pick.querySelector('.lead-form__rows').replaceChildren(...files.map((file) => {
         const row = pick.querySelector('template').content.firstElementChild.cloneNode(true);
-        const kind = ending(file.name.trim());
+        const kind = ending(clean(file.name));
         row.dataset.kind = kind.toLowerCase();
         row.querySelector('.lead-form__row-name').textContent = file.name;
         row.querySelector('small').textContent = `${kind.toUpperCase()} · ${size(file.size)}`;
@@ -72,7 +76,7 @@ function take(pick) {
     const input = box(pick);
     const files = [...input.files];
     const said = [];
-    const good = files.filter((file) => {
+    let good = files.filter((file) => {
         const why = fault(pick, file);
         if (why) {
             said.push(pick.dataset[why].replace(':name', () => file.name));
@@ -82,9 +86,13 @@ function take(pick) {
     });
     if (good.length > Number(pick.dataset.max)) {
         good.length = Number(pick.dataset.max);
-        said.push(pick.dataset.many);
+        said.unshift(pick.dataset.many); // first, so the cut below never leaves it out
     }
-    if (good.length < files.length) {
+    const back = !good.length && former.length > 0;
+    if (back) {
+        good = former;
+    }
+    if (back || good.length < files.length) {
         keep(input, good);
     }
     draw(pick);
@@ -95,13 +103,15 @@ function take(pick) {
     line.hidden = said.length === 0;
     describe(input, line.id, said.length > 0);
     // what the server said about the last send is answered by a new choice
-    const before = document.getElementById(`${input.id}--error`);
-    if (before && files.length) {
-        before.hidden = true;
+    if (files.length) {
+        for (const id of [`${input.id}--error`, `${input.id}--lost`]) {
+            describe(input, id, false);
+            document.getElementById(id)?.setAttribute('hidden', '');
+        }
     }
     if (said.length) {
         input.setAttribute('aria-invalid', 'true');
-    } else if (!before || before.hidden) {
+    } else if (document.getElementById(`${input.id}--error`)?.hidden ?? true) {
         input.removeAttribute('aria-invalid');
     }
 }
@@ -126,6 +136,7 @@ export function refresh(form) {
     if (line.textContent !== words) {
         line.textContent = words;
     }
+    line.removeAttribute('role'); // written quietly; read out only after a press, below
     describe(send, line.id, words !== '');
     if (words) {
         send.setAttribute('aria-disabled', 'true');
@@ -149,7 +160,8 @@ window.addEventListener('submit', (e) => {
     e.stopImmediatePropagation();
     (cv ?? consent).focus({ focusVisible: true });
     refresh(e.target);
-    line.replaceChildren(line.textContent); // written anew, so it is read out at every press
+    line.setAttribute('role', 'status');
+    setTimeout(() => line.replaceChildren(line.textContent), 100); // written anew, so it is read out at every press
 }, true);
 
 document.addEventListener('change', (e) => {
@@ -200,10 +212,12 @@ document.addEventListener('drop', (e) => {
     mark(null);
     if (at?.pick && e.dataTransfer.files.length) {
         const input = box(at.pick);
+        former = [...input.files];
         setting = true;
         input.files = e.dataTransfer.files;
         setting = false;
         input.dispatchEvent(new Event('change', { bubbles: true }));
+        former = [];
     }
 });
 
