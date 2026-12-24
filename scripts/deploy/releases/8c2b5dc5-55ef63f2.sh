@@ -1,9 +1,13 @@
-# Release file: prod 8c2b5dc5 → 88d8382d (main on 25/12). Data checks only; the engine (scripts/deploy/deploy.sh)
+# Release file: prod 8c2b5dc5 → 55ef63f2 (main on 25/12). Data checks only; the engine (scripts/deploy/deploy.sh)
 # does every generic step. Review this file and the printed plan:
-#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/8c2b5dc5-88d8382d.sh
-# Range (`git log 8c2b5dc5..88d8382d`):
+#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/8c2b5dc5-55ef63f2.sh
+# Range (`git log 8c2b5dc5..55ef63f2`):
 #
-# Migrations, five, all before the new code, each in one transaction that gives up after 5 s of waiting for a lock:
+# Migrations, seven, all before the new code, each in one transaction that gives up after 5 s of waiting for a lock:
+#   2141, two: one column on `billing_checkout_lines`, promotion_discount_vnd, 0 for every row and without a rewrite, a check
+#     on it, and a guard at commit: what a promotion takes off an order's lines is what its use records. The second only
+#     reads the older lines against that check. The old code writes its lines as before: 0 passes both. Locks the
+#     order lines, reads too, and the uses of promotions against writing, for an instant.
 #   2143 `platform_notifications`, empty: the notices of the platform's own staff. No row security and no site_id, on
 #     purpose: it belongs to the platform, not to a website. app_user adds, reads and deletes, and changes only read_at.
 #     Locks users for a moment (reads go on). Nothing in this range writes a row yet.
@@ -15,7 +19,7 @@
 #   2172 marks rows of the activity log, see below. No column changes.
 #   2174 `page_view_daily`, empty: page views per website and day. A website's table: site_id, row security on and
 #     forced, one policy. Its rows go with the website. Locks sites for a moment (reads go on).
-#   The old code runs with each of them there. PgBouncer restarts (about 3 s) after 2143, 2155, 2171 and 2174, and once
+#   The old code runs with each of them there. PgBouncer restarts (about 3 s) after the first 2141, 2143, 2155, 2171 and 2174, and once
 #   more in step 7.
 #
 # The mark (approved by the owner for exactly four rows). A row of the activity log which the platform's staff wrote on a
@@ -57,12 +61,15 @@
 #   is on, or when a website, one in the trash too, is not on its customer's plan (0 of both today). One rule does not ask the
 #   switch: a website whose own paid plan ends goes to the free plan when its customer has more websites than the plan
 #   allows. There is no subscription today.
+# A promotion code on an order: the server part. No screen or caller passes a code yet.
+# What a website shows can follow its plan as well (tenancy.writes_by_plan, false in the code): off, no page changes and no
+#   query is added.
 # The cookie notice: its words are the ones on prod, so no visitor is asked again. New: a line when a choice could not be
 #   saved, and a refusal is kept.
 # New read-only page «Gói & mức dùng»; staff may open a website again whose trial was paused. The list of «Văn bản» shows
 #   only where a plan has that section: none has it until `cms:open-legal-documents` runs, which this file does not.
-# In the code, switched off: writing a post with AI (bs-ai.write_post.enabled, false without its .env name), a passkey in place of the password (step 0 stops when a stored setting turns it on; no screen
-#   does), sign-up and its Google button, and refusing to publish a page with errors (cms.publish_check.enforce is false:
+# In the code, switched off: writing a post with AI (bs-ai.write_post.enabled, false without its .env name), a passkey in place of the password and its
+#   screens (step 0 stops when a stored setting turns it on), sign-up and its Google button, and refusing to publish a page with errors (cms.publish_check.enforce is false:
 #   the builder lists them, nothing is refused). A sign-in with a passkey left open during the reload is asked for again.
 # Rights: the staff screen uses a right that super_admin already had. The engine runs no rbac:sync.
 # Packages: no change in composer.lock or pnpm-lock.yaml.
@@ -72,23 +79,24 @@
 #
 # One-offs: the mark above and nothing else. Still not run: `notifications:search-text --all`, the new edition of the AI
 #   writing guide, `cms:open-legal-documents`.
-# Rollback to 8c2b5dc5 (code only; tables, column and marks stay) is safe at any time:
+# Rollback to 8c2b5dc5 (code only; tables, columns and marks stay) is safe at any time:
 #   - The old code does not read the mark: it goes by who is on the staff at that moment, as before. Rows written after a
 #     rollback carry no mark; going up again marks them in step 7, because the rollback makes that step due again.
 #   - The two new kinds of mail still queued fail in Horizon and are listed there. A notice «storage is full» already in the
 #     bell shows its key instead of a sentence. An invitation's link answers «not found» until the release goes up again, and so does the
 #     button «Không phải tôi» of a mail already sent.
+#   - The guard on order lines stays: the old code writes 0 there and records no use of a promotion, so it never meets it.
 #   - is_first_factor stays as it is and is read by nothing while the switch is off. Page views waiting in Valkey are
 #     added up when the release goes up again. The five new jobs rest.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons.
 # Do not run 03:10–05:20, 06:55–07:15 or 09:35–10:55 VN (backups and the daily jobs).
 #
-# After the release. Step 8 checks: the three tables, the policy, the column, the mark, the session cookie, the new build
+# After the release. Step 8 checks: the three tables, the policy, the two columns, the guard, the mark, the session cookie, the new build
 #   on both sign-in pages, a page only the new code has, the content security header, Horizon, the app log. People check
 #   (nobody is signed in here): the list release_smoke prints last.
 # shellcheck shell=bash disable=SC2034
 OLD=8c2b5dc5f94b708444df7c0a80cca0594d563c4d
-TARGET=88d8382db1c072ac5a96b2e37d6aa9e8b1d059b6
+TARGET=55ef63f298542adf036810e7477b8c183c9fb506
 HOST=ckanvinh.vn
 # asked in step 0 (old code), step 4 and step 8, each with the same answer, whatever it is: the public pages, the sitemap,
 # robots.txt, the search and its suggestions, an unknown address, an address behind the default language's code (/vi/…)
@@ -98,7 +106,10 @@ PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem
 # Classes that need a human look and are in this range (the engine stops if this differs from what it finds)
 DECLARED=(migration schedule)
 REL_MARKING=2172_01_01_000000_mark_what_the_platforms_staff_did_on_websites
+REL_VALIDATING=2141_01_01_000100_validate_promotion_discount_of_billing_checkout_lines
 MIGRATIONS=(
+    2141_01_01_000000_add_promotion_discount_to_billing_checkout_lines
+    "$REL_VALIDATING"
     2143_01_01_000000_create_platform_notifications_table
     2155_01_01_000000_add_is_first_factor_to_user_passkeys
     2171_01_01_000000_create_platform_invitations_table
@@ -106,6 +117,8 @@ MIGRATIONS=(
     2174_01_01_000000_create_page_view_daily_table
 )
 declare -gA MIG_OK=(
+    [2141_01_01_000000_add_promotion_discount_to_billing_checkout_lines]="one transaction, lock_timeout 5 s: one whole-number column with a constant default, so no rewrite; a check added without reading the rows; one function and two triggers that look at commit; no row written"
+    [$REL_VALIDATING]="one transaction, lock_timeout 5 s: reads the older order lines once against that check, reads and writes go on; no row written"
     [2143_01_01_000000_create_platform_notifications_table]="one transaction, lock_timeout 5 s: one empty table with its keys, a check and three indexes; every right of app_user taken back, then the ones it needs given; no row written"
     [2155_01_01_000000_add_is_first_factor_to_user_passkeys]="one transaction, lock_timeout 5 s: one boolean column with a constant default, so no rewrite of the table; the old code never names it"
     [2171_01_01_000000_create_platform_invitations_table]="one transaction, lock_timeout 5 s: one empty table with its keys, checks and indexes; every right of app_user taken back, then the ones it needs given; no row written"
@@ -113,6 +126,7 @@ declare -gA MIG_OK=(
     [2174_01_01_000000_create_page_view_daily_table]="one transaction, lock_timeout 5 s: one empty table with its keys, row security on and forced with its policy, and the rights of app_user; no row written"
 )
 declare -gA PGB_SKIP=(
+    [$REL_VALIDATING]="proves a check on rows, no column: no prepared plan changes its result type"
     [$REL_MARKING]="changes values in rows, no column: no prepared plan changes its result type"
 )
 SCHEMA_REMOVED_NONE="2171 sets the type of a column of the table it has just created, 2174 drops a policy of its own table before creating it: nothing that was there before the release goes"
@@ -135,13 +149,16 @@ REL_BACK='Lùi được bất cứ lúc nào: thêm "rollback" vào dòng tmux c
 # what the migrations create, when it is there already
 REL_THERE_SQL="select coalesce(string_agg(x.name, ' ' order by x.name), 'none') from (
     select n as name from unnest(array['platform_notifications', 'platform_invitations', 'page_view_daily']) n where to_regclass('public.' || n) is not null
-    union all select 'user_passkeys.' || a.attname from pg_attribute a where a.attrelid = 'public.user_passkeys'::regclass and a.attname = 'is_first_factor' and not a.attisdropped) x"
+    union all select 'user_passkeys.' || a.attname from pg_attribute a where a.attrelid = 'public.user_passkeys'::regclass and a.attname = 'is_first_factor' and not a.attisdropped
+    union all select 'billing_checkout_lines.' || a.attname from pg_attribute a where a.attrelid = 'public.billing_checkout_lines'::regclass and a.attname = 'promotion_discount_vnd' and not a.attisdropped
+    union all select 'billing_promotion_discount_guard()' where to_regprocedure('public.billing_promotion_discount_guard()') is not null) x"
 # the policy of page_view_daily: name, commands (* all), permissive | the same rule for reading and for writing | the rule
 REL_POLICY_SQL="select coalesce((select string_agg(p.polname || ' ' || p.polcmd::text || p.polpermissive::int || '|' || coalesce((pg_get_expr(p.polqual, p.polrelid) = pg_get_expr(p.polwithcheck, p.polrelid))::int::text, '-') || '|' || coalesce(pg_get_expr(p.polqual, p.polrelid), 'none'), ' ; ' order by p.polname) from pg_policy p where p.polrelid = to_regclass('public.page_view_daily')), 'none')"
 REL_POLICY_WANT="page_view_daily_site_isolation *1|1|(site_id = (NULLIF(current_setting('app.current_site_id'::text, true), ''::text))::bigint)"
-# the new column of user_passkeys: type, never empty, default, app_user may read, add and change it
-REL_COLUMN_SQL="select coalesce((select format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::int || ' ' || coalesce(pg_get_expr(d.adbin, d.adrelid), 'none') || ' ' || has_column_privilege('app_user', a.attrelid, a.attnum, 'SELECT')::int || has_column_privilege('app_user', a.attrelid, a.attnum, 'INSERT')::int || has_column_privilege('app_user', a.attrelid, a.attnum, 'UPDATE')::int from pg_attribute a left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum where a.attrelid = 'public.user_passkeys'::regclass and a.attname = 'is_first_factor' and not a.attisdropped), 'none')"
-REL_COLUMN_WANT='boolean 1 false 111'
+# the guard on a promotion's discount: its two triggers, on, asked at commit (deferrable, deferred at first) | the function runs with
+# the rights of who writes, its search path fixed | the check is proven for every row
+REL_PROMO_SQL="select coalesce((select string_agg(t.tgrelid::regclass || ' ' || t.tgenabled::text || t.tgdeferrable::int || t.tginitdeferred::int, ' ; ' order by t.tgname) from pg_trigger t where not t.tgisinternal and t.tgfoid = to_regprocedure('public.billing_promotion_discount_guard()')), 'none') || '|' || coalesce((select p.prosecdef::int || ' ' || array_to_string(p.proconfig, ',') from pg_proc p where p.oid = to_regprocedure('public.billing_promotion_discount_guard()')), 'none') || '|' || coalesce((select c.convalidated::int::text from pg_constraint c where c.conrelid = 'public.billing_checkout_lines'::regclass and c.conname = 'billing_checkout_lines_promotion_discount_check'), 'none')"
+REL_PROMO_WANT='billing_checkout_lines O11 ; billing_promotion_redemptions O11|0 search_path=pg_catalog, pg_temp|1'
 # a stored setting that lets a passkey stand in for the password, on the console or on a website
 REL_PASSKEY_SQL="select (select count(*) from platform_settings where group_name = 'security' and key = 'passkey_first' and value ->> 'enabled' = 'true') + (select count(*) from site_settings where group_name = 'admin_access' and key = 'passkey_first' and value ->> 'enabled' = 'true')"
 # the stored switch that lets customers open a payment themselves; websites on another plan than their customer's
@@ -179,6 +196,9 @@ rel_count() { # rel_count <what> <sql>: one number; anything else stops
     got=$(q "$2") || die "không đếm được $1"
     [[ "$got" =~ ^[0-9]+$ ]] || die "không đếm được $1 (nhận '$got')"
     echo "$got"
+}
+rel_column() { # rel_column <table> <column> <wanted>: type, never empty, default, app_user may read, add and change it
+    rel_is "cột $1.$2: kiểu, không để trống, mặc định, app_user đọc+thêm+sửa được" "select coalesce((select format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::int || ' ' || coalesce(pg_get_expr(d.adbin, d.adrelid), 'none') || ' ' || has_column_privilege('app_user', a.attrelid, a.attnum, 'SELECT')::int || has_column_privilege('app_user', a.attrelid, a.attnum, 'INSERT')::int || has_column_privilege('app_user', a.attrelid, a.attnum, 'UPDATE')::int from pg_attribute a left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum where a.attrelid = 'public.$1'::regclass and a.attname = '$2' and not a.attisdropped), 'none')" "$3"
 }
 rel_table() { # rel_table <table> <wanted>: row security on, forced | owned by a role that row security does not hold (the
     # migrating one), not app_user | what app_user may do on the whole table | the columns it may update | rights of PUBLIC,
@@ -382,7 +402,9 @@ release_schema() { # what the migrations leave: step 4, right after them (old co
     rel_is "app_user thêm được dòng vào platform_notifications và platform_invitations (quyền trên bộ đếm số)" "select has_sequence_privilege('app_user', pg_get_serial_sequence('platform_notifications', 'id'), 'USAGE')::int || '|' || has_sequence_privilege('app_user', pg_get_serial_sequence('platform_invitations', 'id'), 'USAGE')::int" "1|1"
     rel_table page_view_daily '11|1|DELETE,INSERT,SELECT,UPDATE|none|0|4/4|2/2|5'
     rel_is "bảng page_view_daily chỉ cho thấy và ghi dòng của website đang mở" "$REL_POLICY_SQL" "$REL_POLICY_WANT"
-    rel_is "cột user_passkeys.is_first_factor: kiểu, không để trống, mặc định, app_user đọc+thêm+sửa được" "$REL_COLUMN_SQL" "$REL_COLUMN_WANT"
+    rel_column user_passkeys is_first_factor 'boolean 1 false 111'
+    rel_column billing_checkout_lines promotion_discount_vnd 'bigint 1 0 110'
+    rel_is "giảm giá khuyến mại trên dòng đơn: hai chốt kiểm lúc ghi xong | hàm của chốt | ràng buộc đã kiểm mọi dòng" "$REL_PROMO_SQL" "$REL_PROMO_WANT"
     rel_log_proof
 }
 
