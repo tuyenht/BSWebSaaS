@@ -423,6 +423,14 @@ it('writes a limit in the details with its unit, and a switch as on or off', fun
     expect($values($limit))->toEqualCanonicalizing([PlanFeatureText::value('media.storage_mb', 2000), PlanFeatureText::value('media.storage_mb', 500)])
         ->and(PlanFeatureText::value('media.storage_mb', 2000))->toBe('2.000 MB')
         ->and($values($switch))->toEqualCanonicalizing([__('admin.audit.meta.on'), __('admin.audit.meta.off')]);
+
+    // the number is found as the screen writes it, as it is kept, and nowhere but on a limit
+    auditRow('cms.menu.saved', ['meta' => ['name' => 'Trình đơn', 'value' => 2000]]);
+    $page = Livewire::actingAs(auditOperator('support'))->test(Index::class);
+    foreach (['2.000 MB', '2,000', '2.000', '500 MB'] as $typed) {
+        expect($page->set('q', $typed)->viewData('rows')->pluck('ulid')->all())->toBe([$limit->ulid], $typed);
+    }
+    expect($page->set('q', '2.001 MB')->viewData('rows')->count())->toBe(0);
 });
 
 it('opens one entry from a link, and ignores a link to nothing', function (): void {

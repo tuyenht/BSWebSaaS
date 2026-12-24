@@ -42,8 +42,9 @@ use Spatie\Permission\PermissionRegistrar;
  *
  * One asking per person and feature in EVERY_DAYS days, and PER_DAY per person in 24 hours, on each
  * website. Both are read from the audit rows the askings leave, so nothing is counted twice or lost with
- * a cache. The notices and the audit row are written in one transaction: an asking is on record exactly
- * when somebody was told. The mails leave after it, and one that fails takes nothing back.
+ * a cache. The bell notices and the audit row are written in one transaction: an asking is on record exactly
+ * when there was somebody to tell. The mails leave after it, and one that fails takes nothing back: whoever
+ * takes mail only is then not told, the failure is logged, and the member may ask again after EVERY_DAYS.
  */
 final readonly class AskToUpgrade
 {

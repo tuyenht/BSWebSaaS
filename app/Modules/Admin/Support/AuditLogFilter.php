@@ -284,6 +284,7 @@ final readonly class AuditLogFilter
             $like = VietnameseFold::like($needle);
             $codes = $catalog->codesMatching($needle);
             $features = self::featuresNamed($needle, registry: true);
+            $amount = self::amount($needle);
             // every matching person and website, as subqueries: a common name ("nguyễn") may match many;
             // trigram indexes on these exact expressions serve them (2039_01_01_000100), so keep them as written
             $users = fn () => User::query()->select('id')
@@ -291,7 +292,7 @@ final readonly class AuditLogFilter
             $sites = Site::query()->select('id')->whereRaw(VietnameseFold::sql('name').' LIKE ?', [$like]);
             $raw = trim($this->q);
 
-            $query->where(function (Builder $w) use ($like, $codes, $features, $users, $sites, $raw): void {
+            $query->where(function (Builder $w) use ($like, $codes, $features, $amount, $users, $sites, $raw): void {
                 $w->whereRaw(VietnameseFold::sql("coalesce(actor_label, '')").' LIKE ?', [$like])
                     ->orWhereRaw(VietnameseFold::sql("coalesce(impersonator_label, '')").' LIKE ?', [$like])
                     ->orWhereRaw("ip_address LIKE ? ESCAPE '\\'", [addcslashes($raw, '\\%_').'%'])
@@ -305,6 +306,10 @@ final readonly class AuditLogFilter
                 }
                 if ($features !== []) {
                     $w->orWhereIn(DB::raw("meta->>'feature'"), $features);
+                }
+                if ($amount !== null) {
+                    $w->orWhere(fn (Builder $o) => $o->whereIn(DB::raw("meta->>'feature'"), array_filter(array_keys(FeatureRegistry::listed()), PlanFeatureText::isLimit(...)))
+                        ->where(fn (Builder $n) => $n->where(DB::raw("meta->>'value'"), $amount)->orWhere(DB::raw("meta->>'was'"), $amount)));
                 }
             });
         }
@@ -346,6 +351,14 @@ final readonly class AuditLogFilter
                     ->whereIn(DB::raw("meta->>'feature'"), $features));
             }
         });
+    }
+
+    /** The number typed as the screen writes a limit («2.000 MB», "2,000"), as its row keeps it; null for anything else. */
+    private static function amount(string $needle): ?string
+    {
+        return preg_match('/^(\d{1,3}(?:[.,\s]\d{3})+|\d+(?=\s))(?:\s+[^\d\s][^\d]*)?$/u', $needle, $typed) === 1
+            ? (string) preg_replace('/\D/', '', $typed[1])
+            : null;
     }
 
     /**
