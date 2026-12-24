@@ -49,6 +49,7 @@ beforeEach(function (): void {
     DB::connection('pgsql_admin')->update("update users set email = 'cu-' || id || '@cu.test' where email like '%@khach.test' or email like '%@nen-tang.test'");
     resetAiLedger();
     enableTrackingIntegrations(1);
+    enableCatalog();
     DB::connection('pgsql_admin')->statement('truncate site_settings restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -355,6 +356,7 @@ it('costs a flat number of queries, however many people the rows are by', functi
     $page($reader, null);   // what one request caches for the next (languages, rights)
     $two = countQueries(fn () => $page($reader, null));
     $add('member', 'staff', 'nobody', 'member');
+    $page($reader, null);   // giving somebody a role empties the cache of rights
     $html = '';
     $six = countQueries(function () use ($page, $reader, &$html): void {
         $html = $page($reader, null);
