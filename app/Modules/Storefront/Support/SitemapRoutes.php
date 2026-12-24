@@ -10,9 +10,11 @@ use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -167,8 +169,8 @@ final readonly class SitemapRoutes
      * address of a listed page that moved (RouteSync's redirect) and the address of a live page or
      * product put in the trash. At most $limit of each, the latest first.
      *
-     * Only addresses the sitemap could have listed: no thank-you page, no product without a text in the
-     * route's language, no page taken back to a draft (not told apart from one never shown), and no
+     * Only addresses the sitemap could have listed: no thank-you page, nothing the website's plan hides, no product
+     * without a text in the route's language, no page taken back to a draft (not told apart from one never shown), and no
      * address left before its page was first published. Some cases no column tells, each the address of a
      * public redirect to the live page: one held only by one language's draft while the page was live in
      * another, one held only while a page published before was off the website, the draft address of a
@@ -203,11 +205,12 @@ final readonly class SitemapRoutes
                 // EXISTS by id, one probe a route: an IN list tied to the route's language is read again for each
                 ->whereExists(Entry::onlyTrashed()->whereColumn('entries.id', 'routes.entry_id')->where('status', 'published')->where('deleted_at', '>', $after)
                     ->whereNotIn('entries.ulid', $this->thankYou->all())
+                    ->tap(static fn (Builder $visible) => app(HiddenSections::class)->exceptPosts($visible))
                     ->whereHas('translations', fn (Builder $translation) => $translation
                         ->whereColumn('entry_translations.locale', 'routes.locale')->where('entry_translations.status', 'published'))->toBase())
-                ->orWhereExists(Product::onlyTrashed()->whereColumn('products.id', 'routes.product_id')->where('status', 'published')->where('deleted_at', '>', $after)
+                ->when(app(PlanWrites::class)->productsShown(), fn (Builder $query) => $query->orWhereExists(Product::onlyTrashed()->whereColumn('products.id', 'routes.product_id')->where('status', 'published')->where('deleted_at', '>', $after)
                     ->whereHas('translations', fn (Builder $translation) => $translation
-                        ->whereColumn('product_translations.locale', 'routes.locale'))->toBase()))
+                        ->whereColumn('product_translations.locale', 'routes.locale'))->toBase())))
             ->orderByDesc('id')
             ->limit($limit)
             ->toBase()
@@ -355,7 +358,8 @@ final readonly class SitemapRoutes
 
     private function planKey(int $max): string
     {
-        return 'sitemap-plan:v1:'.$this->site->id().':'.$max;
+        // what the website's plan hides is part of the key: a plan change shows at once
+        return 'sitemap-plan:v1:'.$this->site->id().':'.$max.app(HiddenSections::class)->cacheKey();
     }
 
     private function staleKey(int $max): string
@@ -398,17 +402,23 @@ final readonly class SitemapRoutes
     {
         // A form's thank-you page is sent with noindex: one lookup of the cached set, never a query per row.
         $thankYou = $this->thankYou->all();
+        // Nor is anything the website's plan hides.
+        $hidden = app(HiddenSections::class);
+        [$shown, $shownBindings] = $hidden->postsSql();
+        $products = app(PlanWrites::class)->productsShown();
 
         return SiteRoute::query()
             ->whereIn('locale', $this->locales->public())
-            ->where(function (Builder $query) use ($thankYou): void {
+            ->where(function (Builder $query) use ($thankYou, $hidden, $shown, $shownBindings, $products): void {
                 $query->whereHas('entry', fn (Builder $entry) => $entry
                     ->where('status', 'published')
                     ->whereNotIn('entries.ulid', $thankYou)
+                    ->tap(static fn (Builder $visible) => $hidden->exceptPosts($visible))
                     ->whereHas('translations', fn (Builder $translation) => $translation
                         ->whereColumn('entry_translations.locale', 'routes.locale')
                         ->where('entry_translations.status', 'published')))
                     ->orWhereHas('taxonomy', fn (Builder $taxonomy) => $taxonomy
+                        ->tap(static fn (Builder $visible) => $hidden->exceptCategories($visible))
                         ->whereHas('translations', fn (Builder $translation) => $translation
                             ->whereColumn('taxonomy_translations.locale', 'routes.locale'))
                         // a tag page is listed once it holds two posts published in the route's language
@@ -419,13 +429,13 @@ final readonly class SitemapRoutes
                                     and e.type = \'post\' and e.status = \'published\' and e.deleted_at is null
                                 where et.site_id = taxonomies.site_id and et.taxonomy_id = taxonomies.id and et.position >= ?
                                     and exists (select 1 from entry_translations t where t.site_id = e.site_id and t.entry_id = e.id
-                                        and t.locale = routes.locale and t.status = \'published\')
-                                limit 2)) = 2', [Entry::FACET_POSITION_BASE])))
-                    ->orWhereIn('product_id', Product::query()
+                                        and t.locale = routes.locale and t.status = \'published\')'.$shown.'
+                                limit 2)) = 2', [Entry::FACET_POSITION_BASE, ...$shownBindings])))
+                    ->when($products, fn (Builder $query) => $query->orWhereIn('product_id', Product::query()
                         ->select('products.id')
                         ->where('status', 'published')
                         ->whereHas('translations', fn (Builder $translation) => $translation
-                            ->whereColumn('product_translations.locale', 'routes.locale')));
+                            ->whereColumn('product_translations.locale', 'routes.locale'))));
             });
     }
 }

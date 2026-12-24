@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\GridCategoryKey;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
@@ -133,6 +134,7 @@ final readonly class EntryGridComponent implements Component
         $items = Entry::query()
             ->where('type', 'post')
             ->where('status', 'published')
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
             ->whereHas('taxonomies', fn (Builder $query) => $query->whereKey($taxonomyId))
             ->with(['translations', 'routes', 'sectors.translations'])
             // nulls last: a backward walk of the posts list index
@@ -195,6 +197,7 @@ final readonly class EntryGridComponent implements Component
         return TaxonomyTranslation::query()
             ->join('taxonomies', 'taxonomies.id', '=', 'taxonomy_translations.taxonomy_id')
             ->where('taxonomies.parent_id', $taxonomyId)
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
             ->where('taxonomy_translations.locale', $locale)
             ->orderBy('taxonomies.position')
             ->orderBy('taxonomies.id')
@@ -217,12 +220,15 @@ final readonly class EntryGridComponent implements Component
         // The branch is the category and its first TAB_CHILDREN_READ (12) sub-categories in their own
         // order, read without the language join: a post under a sub-category that has no name in this
         // language still counts and shows. Only the chips need a name, so only named ones get a chip.
-        $childIds = Taxonomy::query()->where('parent_id', $taxonomyId)->orderBy('position')->orderBy('id')->limit(self::TAB_CHILDREN_READ)->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all();
+        $childIds = Taxonomy::query()->where('parent_id', $taxonomyId)
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
+            ->orderBy('position')->orderBy('id')->limit(self::TAB_CHILDREN_READ)->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all();
         $names = $childIds === [] ? [] : TaxonomyTranslation::query()->where('locale', $locale)->whereIn('taxonomy_id', $childIds)->pluck('name', 'taxonomy_id')->all();
         $ids = [$taxonomyId, ...$childIds];
         $branch = fn (): Builder => Entry::query()
             ->where('type', 'post')
             ->where('status', 'published')
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
             ->whereHas('taxonomies', fn (Builder $query) => $query->whereIn('taxonomies.id', $ids));
 
         $entries = $branch()
@@ -339,6 +345,7 @@ final readonly class EntryGridComponent implements Component
             ->join('entry_taxonomies', 'entry_taxonomies.entry_id', '=', 'entries.id')
             ->where('entries.type', 'post')
             ->where('entries.status', 'published')
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
             ->whereIn('entry_taxonomies.taxonomy_id', $taxonomyIds)
             ->select(['entries.id as entry_id', 'entry_taxonomies.taxonomy_id'])
             ->selectRaw('row_number() over (partition by entry_taxonomies.taxonomy_id order by entries.published_at desc nulls last, entries.id desc) as tab_rank');

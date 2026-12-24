@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Search;
 
 use App\Modules\Catalog\Support\ProductSearchWords;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Support\ThankYouPages;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -136,6 +138,8 @@ final class SiteSearch
         if (! $q->searchable()) {
             return $empty;
         }
+        // a level-1 category the website's plan hides is no group: what shows below it is in the rest
+        $root = app(HiddenSections::class)->hidesCategory($root) ? 0 : $root;
         $plan = $this->plan($q, $locale);
         $hits = [];
         $last = $empty;
@@ -202,7 +206,7 @@ final class SiteSearch
         $site = $this->current->id();
         $counts = $plan[$kind];
         $cats = $plan['categories'];
-        if ($counts === []) {
+        if ($counts === [] || ($kind === 'products' && ! app(PlanWrites::class)->productsShown())) {
             return null;
         }
         $byWords = min($counts) > 0;
@@ -264,10 +268,11 @@ final class SiteSearch
         }
 
         if ($entries) {
+            [$shown, $shownBindings] = app(HiddenSections::class)->postsSql();
             $sql = "select 1 from entries e join entry_translations t on t.entry_id = e.id and t.site_id = ? and t.locale = ? and t.status = 'published'"
                 ." where e.site_id = ? and e.id = any (array({$source})) and e.deleted_at is null and e.status = 'published' and e.type in ('page', 'post')"
-                .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])';
-            $b = [$site, $locale, $site, ...$sb, self::pgTexts($this->thankYou->all())];
+                .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])'.$shown;
+            $b = [$site, $locale, $site, ...$sb, self::pgTexts($this->thankYou->all()), ...$shownBindings];
         } else {
             $sql = 'select 1 from products p join product_translations t on t.product_id = p.id and t.site_id = ? and t.locale = ?'
                 ." where p.site_id = ? and p.id = any (array({$source})) and p.deleted_at is null and p.status = 'published'"
@@ -309,12 +314,15 @@ final class SiteSearch
             $matched .= " and exists (select 1 from taxonomy_search_words o where o.site_id = ? and o.locale = ? and o.taxonomy_id = w.taxonomy_id and {$also})";
             $catBindings = [...$catBindings, $site, $locale, ...$more];
         }
-        $matched .= ' group by w.taxonomy_id limit ?';
-        $catBindings[] = self::CATEGORY_MAX;
+        // one the website's plan hides matches nothing, and nothing is found through it
+        [$named, $namedBindings] = app(HiddenSections::class)->categoriesSql('w.taxonomy_id');
+        [$listed, $listedBindings] = app(HiddenSections::class)->categoriesSql('s.id');
+        $matched .= $named.' group by w.taxonomy_id limit ?';
+        $catBindings = [...$catBindings, ...$namedBindings, self::CATEGORY_MAX];
         // with every category under them (by the ltree path; one whose path was never written is still itself)
         $select[] = "array(with m as ({$matched}) select s.id from taxonomies s where s.site_id = ? and s.vocabulary in ('post_cat', 'product_cat')"
-            .' and (s.id in (select taxonomy_id from m) or s.path <@ any (array(select t.path from taxonomies t where t.site_id = ? and t.id in (select taxonomy_id from m) and t.path is not null)))) as categories';
-        $bindings = [...$bindings, ...$catBindings, $site, $site];
+            ." and (s.id in (select taxonomy_id from m) or s.path <@ any (array(select t.path from taxonomies t where t.site_id = ? and t.id in (select taxonomy_id from m) and t.path is not null))){$listed}) as categories";
+        $bindings = [...$bindings, ...$catBindings, $site, $site, ...$listedBindings];
 
         $row = (array) DB::selectOne('select '.implode(', ', $select), $bindings);
         $plan = ['entries' => [], 'products' => [], 'categories' => self::intArray($row['categories'] ?? null)];
@@ -386,7 +394,9 @@ final class SiteSearch
             $sql = 'with c as ('.implode(' union ', $parts).')';
         }
 
-        // the visible ones, with each word's best weight and the main category (materialized: the filter, the
+        // The visible ones (a post the website's plan hides is judged here, after the walk's window: however many
+        // of the newest are hidden, the walk examines EXAMINE rows and goes on by its cursor),
+        // with each word's best weight and the main category (materialized: the filter, the
         // weight and the sort each read the weights, which an inlined CTE would compute again each time)
         $sql .= ', v as materialized (select e.id, e.ulid, e.published_at, t.title';
         foreach (array_keys($q->words) as $i) {
@@ -404,20 +414,22 @@ final class SiteSearch
         } else {
             $sql .= ', false as in_cat';
         }
+        [$shown, $shownBindings] = app(HiddenSections::class)->postsSql();
         $sql .= ', (select p.taxonomy_id from entry_taxonomies p where p.site_id = ? and p.entry_id = e.id and p.position = 0 order by p.id limit 1) as primary_id'
             .' from entries e join entry_translations t on t.entry_id = e.id and t.site_id = ? and t.locale = ? and t.status = \'published\''
             ." where e.site_id = ? and e.id = any (array(select id from c)) and e.deleted_at is null and e.status = 'published' and e.type in ('page', 'post')"
-            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])'.$keyset.')';
-        $b = [...$b, $site, $site, $locale, $site, self::pgTexts($this->thankYou->all()), ...$keysetBindings];
+            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])'.$shown.$keyset.')';
+        $b = [...$b, $site, $site, $locale, $site, self::pgTexts($this->thankYou->all()), ...$shownBindings, ...$keysetBindings];
 
         // the rows that match, their weight, accents and group (the main category's level-1 post category)
         [$weight, $accent, $accentBindings] = $this->scores($q);
+        [$rootShown, $rootBindings] = app(HiddenSections::class)->categoriesSql('root.id');
         $sql .= ", r as (select v.id, v.ulid, v.published_at, v.primary_id, coalesce(root.id, 0) as root_id, {$weight} as weight, {$accent} as accent"
             .' from v left join taxonomies pt on pt.site_id = ? and pt.id = v.primary_id'
             // the level-1 category: the first id of the main category's path (itself when it is top-level and has no path yet)
-            ." left join taxonomies root on root.site_id = ? and root.id = coalesce(nullif(split_part(pt.path::text, '.', 1), '')::bigint, case when pt.parent_id is null then pt.id end) and root.vocabulary = 'post_cat'"
+            ." left join taxonomies root on root.site_id = ? and root.id = coalesce(nullif(split_part(pt.path::text, '.', 1), '')::bigint, case when pt.parent_id is null then pt.id end) and root.vocabulary = 'post_cat'{$rootShown}"
             .' where ('.$this->allWords($q).' or v.in_cat)';
-        $b = [...$b, ...$accentBindings, $site, $site];
+        $b = [...$b, ...$accentBindings, $site, $site, ...$rootBindings];
         if ($root !== null) {
             $sql .= ' and coalesce(root.id, 0) = ?';
             $b[] = $root;
@@ -461,7 +473,7 @@ final class SiteSearch
     {
         $site = $this->current->id();
         $counts = $plan['products'];
-        if ($counts === []) {
+        if ($counts === [] || ! app(PlanWrites::class)->productsShown()) {
             return [];
         }
         $byWords = min($counts) > 0;

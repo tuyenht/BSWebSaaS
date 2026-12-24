@@ -8,6 +8,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Support\HiddenSections;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\DB;
 
@@ -73,13 +74,15 @@ final readonly class Breadcrumbs
     /**
      * A category and the categories above it, root first, each linking to its list page. The
      * category's own translation is passed in when the caller already holds it (no read for it).
+     * One the website's plan hides is left out: its page is not there.
      *
      * @return list<Crumb>
      */
     public function category(Taxonomy $category, string $locale, ?string $name = null, ?string $slug = null): array
     {
         $crumbs = [];
-        $ancestors = $this->ancestorIds($category);
+        $hidden = app(HiddenSections::class);
+        $ancestors = array_values(array_filter($this->ancestorIds($category), static fn (int $id): bool => ! $hidden->hidesCategory($id)));
         if ($ancestors !== []) {
             $names = TaxonomyTranslation::query()
                 ->whereIn('taxonomy_id', $ancestors)
@@ -94,6 +97,9 @@ final readonly class Breadcrumbs
             }
         }
 
+        if ($hidden->hidesCategory($category->id)) {
+            return $crumbs;
+        }
         if ($name === null || $slug === null) {
             $translation = $category->translationFor($locale);
             if ($translation === null) {

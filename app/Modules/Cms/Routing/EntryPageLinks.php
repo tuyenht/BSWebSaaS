@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Routing;
 
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Shared\Contracts\PageLinks;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -30,6 +31,7 @@ final readonly class EntryPageLinks implements PageLinks
             ->whereIn('entries.ulid', $ulids)
             ->whereHas('entry', fn (Builder $entry) => $entry
                 ->where('status', 'published')
+                ->tap(static fn (Builder $visible) => app(HiddenSections::class)->exceptPosts($visible))
                 ->whereHas('translations', fn (Builder $translation) => $translation
                     ->where('locale', $locale)
                     ->where('status', 'published')))

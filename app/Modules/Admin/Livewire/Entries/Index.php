@@ -1728,7 +1728,7 @@ final class Index extends Component
         try {
             $back = DB::transaction(function () use ($entry): bool {
                 $this->lockPageTree();
-                $trashed = Entry::onlyTrashed()->whereKey($entry->id)->first();
+                $trashed = Entry::onlyTrashed()->whereKey($entry->id)->lockForUpdate()->first();
 
                 return $trashed !== null && $trashed->restore();
             });

@@ -18,6 +18,7 @@ use App\Modules\Cms\Routing\ResolvedContent;
 use App\Modules\Cms\Routing\ResolvedProduct;
 use App\Modules\Cms\Routing\RouteResolver;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Cms\Taxonomy\CategoryTemplates;
 use App\Modules\Media\Models\Media;
@@ -385,7 +386,9 @@ final readonly class StorefrontController
                 // the cover's file named by id, in this query (EntryCover)
                 ->addSelect([EntryCover::KEY => EntryCover::keySubquery()])
                 ->join('entry_taxonomies', fn (JoinClause $join) => $join->on('entry_taxonomies.entry_id', '=', 'entries.id')->where('entry_taxonomies.position', 0))
-                ->whereIn('entry_taxonomies.taxonomy_id', $this->lists->subtree($taxonomy));
+                ->whereIn('entry_taxonomies.taxonomy_id', $this->lists->subtree($taxonomy))
+                // less the branches the website's plan hides
+                ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query, 'entry_taxonomies.taxonomy_id'));
         } else {
             // Posts whose PRIMARY category (pivot position 0) is this one.
             $query = $taxonomy->entries()->where('entry_taxonomies.position', 0);
@@ -497,6 +500,7 @@ final readonly class StorefrontController
         $live = $tagged(Entry::query())
             ->where('entries.type', 'post')
             ->where('entries.status', 'published')
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
             ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale)->where('status', 'published'));
         ['rows' => $rows, 'more' => $more] = $this->lists->window($live->select('entries.*')->addSelect([EntryCover::KEY => EntryCover::keySubquery()])->with(['translations', 'routes']), Entry::class, $position);
         $first = $position['after'] === null && $position['page'] === 1;

@@ -7,9 +7,11 @@ namespace App\Modules\Storefront\Search;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Support\ListPage;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -184,6 +186,9 @@ final readonly class SearchPage
      */
     public function exampleSku(string $locale): ?string
     {
+        if (! app(PlanWrites::class)->productsShown()) {
+            return null;   // the website's plan has no products
+        }
         $visible = fn (): Builder => Product::query()->where('status', 'published')->whereNotNull('sku')->where('sku', '<>', '')
             ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale));
         // in the order of the products index (site, status, newest first), so each read stops at its first
@@ -229,7 +234,8 @@ final readonly class SearchPage
             ->where('t.vocabulary', 'post_cat')->whereNull('t.parent_id')
             ->value('t.id');
 
-        return is_numeric($id) ? 'c'.$id : null;
+        // one the website's plan hides is no group either
+        return is_numeric($id) && ! app(HiddenSections::class)->hidesCategory((int) $id) ? 'c'.$id : null;
     }
 
     /**

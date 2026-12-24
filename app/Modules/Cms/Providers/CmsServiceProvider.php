@@ -58,6 +58,7 @@ use App\Modules\Cms\Support\EntryBytesReconciler;
 use App\Modules\Cms\Support\EntryCountsReconciler;
 use App\Modules\Cms\Support\EntryCoverUsage;
 use App\Modules\Cms\Support\EntryReviewReach;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LayoutSlotBlocks;
 use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Forms\Models\Form;
@@ -87,6 +88,10 @@ final class CmsServiceProvider extends ServiceProvider
         // category); scoped so the memo is flushed between Octane operations and never leaks across
         // requests, yet is shared within a request so bulk route-sync doesn't re-resolve per entry.
         $this->app->scoped(SectionResolver::class);
+
+        // What the plan takes off the website, read once per request and per website; scoped so one
+        // website's hidden categories never answer for another.
+        $this->app->scoped(HiddenSections::class);
 
         // CategoryScopes memoizes per request which categories a member may write in; scoped for the
         // same reason — a limit read in one request must never answer for another.

@@ -6,10 +6,12 @@ namespace App\Modules\Storefront\Search;
 
 use App\Modules\Catalog\Support\ProductSearchWords;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Storefront\Support\ThankYouPages;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -91,10 +93,12 @@ final readonly class SiteSuggest
 
         // the post and product categories whose own words hold every word typed (driven by the first), with a page in the language
         [$first, $values] = self::match('w.word', $q, 0);
+        // none the website's plan hides
+        [$named, $namedBindings] = app(HiddenSections::class)->categoriesSql('w.taxonomy_id');
         $cats = 'array(select w.taxonomy_id from taxonomy_search_words w'
             ." join taxonomies t on t.site_id = ? and t.id = w.taxonomy_id and t.vocabulary in ('post_cat', 'product_cat')"
-            ." where w.site_id = ? and w.locale = ? and {$first}";
-        $b = [...$b, $site, $site, $locale, ...$values];
+            ." where w.site_id = ? and w.locale = ? and {$first}{$named}";
+        $b = [...$b, $site, $site, $locale, ...$values, ...$namedBindings];
         foreach (array_keys($q->words) as $i) {
             if ($i === 0) {
                 continue;
@@ -150,11 +154,12 @@ final readonly class SiteSuggest
             $order = 'e.published_at desc nulls last, e.id desc';
         }
 
+        [$shown, $shownBindings] = app(HiddenSections::class)->postsSql();
         $inner = 'select e.id, e.type, e.published_at, '.EntryCover::valueSql('e')." as image, e.meta->>'display_date' as shown_day, t.title from {$source} join entries e on e.site_id = ? and e.id = c.id"
             ." join entry_translations t on t.entry_id = e.id and t.site_id = ? and t.locale = ? and t.status = 'published'"
             ." where e.deleted_at is null and e.status = 'published' and e.type in ('page', 'post')"
-            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])';
-        $b = [...$b, $site, $site, $locale, self::pgTexts($this->thankYou->all())];
+            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])'.$shown;
+        $b = [...$b, $site, $site, $locale, self::pgTexts($this->thankYou->all()), ...$shownBindings];
         foreach (array_keys($q->words) as $i) {
             [$cond, $values] = self::match('x.word', $q, $i);
             $inner .= " and exists (select 1 from entry_search_words x where x.site_id = ? and x.locale = ? and x.entry_id = e.id and x.weight = 1 and {$cond})";
@@ -164,13 +169,15 @@ final readonly class SiteSuggest
         $b[] = self::ROWS;
 
         // for the few rows found: the address and the level-1 post category of the main category (the group)
+        // (a level-1 category the website's plan hides is no group: the post is in the rest)
+        [$rootShown, $rootBindings] = app(HiddenSections::class)->categoriesSql('root.id');
         $sql = 'select x.id, x.type, x.published_at, x.shown_day, x.title, x.image, (select r.path from routes r where r.site_id = ? and r.locale = ? and r.entry_id = x.id order by r.id limit 1) as path,'
             ." coalesce(root.id, 0) as root_id from ({$inner}) as x"
             .' left join lateral (select p.taxonomy_id from entry_taxonomies p where p.site_id = ? and p.entry_id = x.id and p.position = 0 order by p.id limit 1) as main on true'
             .' left join taxonomies pt on pt.site_id = ? and pt.id = main.taxonomy_id'
-            ." left join taxonomies root on root.site_id = ? and root.id = coalesce(nullif(split_part(pt.path::text, '.', 1), '')::bigint, case when pt.parent_id is null then pt.id end) and root.vocabulary = 'post_cat'"
+            ." left join taxonomies root on root.site_id = ? and root.id = coalesce(nullif(split_part(pt.path::text, '.', 1), '')::bigint, case when pt.parent_id is null then pt.id end) and root.vocabulary = 'post_cat'{$rootShown}"
             .' order by x.published_at desc nulls last, x.id desc';
-        $b = [$site, $locale, ...$b, $site, $site, $site];
+        $b = [$site, $locale, ...$b, $site, $site, $site, ...$rootBindings];
 
         $out = [];
         foreach (DB::select($sql, $b) as $row) {
@@ -204,7 +211,7 @@ final readonly class SiteSuggest
      */
     private function products(SearchText $q, string $locale, array $counts): array
     {
-        if ($counts === [] || min($counts) === 0) {
+        if ($counts === [] || min($counts) === 0 || ! app(PlanWrites::class)->productsShown()) {
             return [];
         }
         $site = $this->current->id();

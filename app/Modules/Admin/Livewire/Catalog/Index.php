@@ -639,7 +639,9 @@ final class Index extends Component
                     $this->guardRow('delete', $product);
                     $status = Cast::string($op['status'] ?? '');
                     abort_unless(in_array($status, ChangeProductStatus::STATUSES, true), 422);
-                    $product->forceFill(['status' => $status])->save();
+                    if (app(PlanWrites::class)->productsWritable()) {   // no plan refuses a move to the Trash; a status is a write
+                        $product->forceFill(['status' => $status])->save();
+                    }
                     $product->delete();
                 }
                 break;
@@ -1079,7 +1081,9 @@ final class Index extends Component
                         $this->guardRow('delete', $product);
                         $status = Cast::string($items[$product->ulid] ?? '');
                         abort_unless(in_array($status, ChangeProductStatus::STATUSES, true), 422);
-                        $product->forceFill(['status' => $status])->save();
+                        if (app(PlanWrites::class)->productsWritable()) {   // as undoing one: the Trash yes, a status no
+                            $product->forceFill(['status' => $status])->save();
+                        }
                         $product->delete();
                         $back++;
                     }

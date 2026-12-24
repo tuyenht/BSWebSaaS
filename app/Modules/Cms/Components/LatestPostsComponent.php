@@ -4,7 +4,9 @@ namespace App\Modules\Cms\Components;
 
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Shared\Contracts\Component;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * A DATA-BOUND page component: pulls the latest published posts (from a different
@@ -46,6 +48,7 @@ final class LatestPostsComponent implements Component
         $posts = Entry::query()
             ->where('type', 'post')
             ->where('status', 'published')
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
             ->with(['translations', 'routes'])
             // nulls last: a backward walk of the posts list index
             ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')
