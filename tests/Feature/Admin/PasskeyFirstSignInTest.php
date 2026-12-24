@@ -747,3 +747,14 @@ it('refuses an answer whose copy flag is not the one kept', function (bool $kept
     });
     $this->assertGuest();
 })->with(['kept on one device' => false, 'synced' => true]);
+
+it('signs in with a passkey the browser offers, whatever was said of it when it was made', function (string $host, ?bool $said): void {
+    $user = $host === PF_CONSOLE ? pfStaff() : User::factory()->create();
+    pfSwitchOn($host);
+    $key = pfKey($user, $host);
+    Passkey::query()->where('user_id', $user->id)->update(['is_discoverable' => $said]);
+
+    expect(pfTry($key, host: $host))->toBe('signed_in')
+        ->and(Passkey::query()->where('user_id', $user->id)->sole()->is_discoverable)->toBe($said);
+    $this->assertAuthenticatedAs($user);
+})->with([PF_SITE, PF_CONSOLE])->with(['discoverable' => [true], 'not discoverable' => [false], 'it did not say' => [null]]);

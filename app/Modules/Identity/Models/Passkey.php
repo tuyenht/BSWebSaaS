@@ -20,6 +20,10 @@ use Illuminate\Support\Carbon;
  * `is_first_factor` says whether it may replace the password (PasskeyService::requirePasswordFirst()). It
  * is not mass assignable: only PasskeyService sets it.
  *
+ * `is_discoverable` is what the browser said when the passkey was made: whether it keeps the account's name
+ * itself, so the sign-in page can offer it alone; null when the browser did not say. It comes from the browser,
+ * so it only chooses words (signsInAlone()) and never allows or refuses a sign-in. Not mass assignable either.
+ *
  * @property int $id
  * @property string $ulid
  * @property int $user_id
@@ -29,6 +33,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $name
  * @property Carbon|null $last_used_at
  * @property bool $is_first_factor
+ * @property bool|null $is_discoverable
  */
 class Passkey extends Model
 {
@@ -49,6 +54,7 @@ class Passkey extends Model
             'credential' => 'array',
             'last_used_at' => 'datetime',
             'is_first_factor' => 'boolean',
+            'is_discoverable' => 'boolean',
         ];
     }
 
@@ -85,6 +91,19 @@ class Passkey extends Model
     public function askedThePerson(): bool
     {
         return ($this->credential['uvInitialized'] ?? null) === true;
+    }
+
+    /**
+     * Whether a text may say this passkey signs in alone from the sign-in page, where the switch for that is on: it
+     * may replace the password, the browser said it is discoverable, it asked for a fingerprint, face or PIN, and
+     * $onConsole it is not one that may be copied to another device. For words only: no sign-in asks this.
+     */
+    public function signsInAlone(bool $onConsole): bool
+    {
+        return $this->is_first_factor
+            && $this->is_discoverable === true
+            && $this->askedThePerson()
+            && ! ($onConsole && $this->synced());
     }
 
     /**

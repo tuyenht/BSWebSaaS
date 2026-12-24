@@ -19,6 +19,8 @@ use Symfony\Component\Serializer\SerializerInterface;
 use Throwable;
 use Webauthn\AttestationStatement\AttestationStatementSupportManager;
 use Webauthn\AttestationStatement\NoneAttestationStatementSupport;
+use Webauthn\AuthenticationExtensions\AuthenticationExtension;
+use Webauthn\AuthenticationExtensions\AuthenticationExtensions;
 use Webauthn\AuthenticatorAssertionResponse;
 use Webauthn\AuthenticatorAssertionResponseValidator;
 use Webauthn\AuthenticatorAttestationResponse;
@@ -92,6 +94,7 @@ final readonly class PasskeyService
     /**
      * The options for navigator.credentials.create() (JSON), and the challenge kept for register().
      * The member's passkeys on this host are excluded, so one authenticator is not added twice.
+     * The browser is also asked whether the passkey made is discoverable (credProps; admin-passkey.js reads it).
      * $context is kept with the challenge for the caller's record (registrationContext()).
      */
     public function registrationOptions(User $user, string $host, ?string $context = null): string
@@ -108,6 +111,7 @@ final readonly class PasskeyService
             attestation: PublicKeyCredentialCreationOptions::ATTESTATION_CONVEYANCE_PREFERENCE_NONE,
             excludeCredentials: $this->descriptors($user, $host),
             timeout: self::TTL * 1000,
+            extensions: AuthenticationExtensions::create([AuthenticationExtension::create('credProps', true)]),
         );
 
         return $this->remember(self::REGISTER, $user, $host, $options, $context);
@@ -137,9 +141,12 @@ final readonly class PasskeyService
      * only to a member who just proved who they are (Admin\Support\AccountPasskeys: the password typed
      * again, or a code of step two passed minutes ago).
      *
+     * $discoverable is what the browser said about the new passkey (null: it did not say), kept for the texts
+     * (Passkey::signsInAlone()). Nothing signed vouches for it, so nothing is allowed or refused by it.
+     *
      * @throws PasswordReplaced the account no longer has the password $user was loaded with
      */
-    public function register(User $user, string $host, string $response, ?string $name = null, string $userAgent = ''): ?Passkey
+    public function register(User $user, string $host, string $response, ?string $name = null, string $userAgent = '', ?bool $discoverable = null): ?Passkey
     {
         $options = $this->recall(self::REGISTER, $user, $host, PublicKeyCredentialCreationOptions::class);
         $credential = $this->credential($response);
@@ -159,16 +166,16 @@ final readonly class PasskeyService
         $label ??= mb_substr(PasskeyProviders::defaultName($record->aaguid->toRfc4122(), $userAgent), 0, 80);
 
         try {
-            return $this->keep($user, $host, $credentialId, $record, $label);
+            return $this->keep($user, $host, $credentialId, $record, $label, $discoverable);
         } catch (UniqueConstraintViolationException) {
             // the same credential sent for two members at the same moment: the second one is refused
             return null;
         }
     }
 
-    private function keep(User $user, string $host, string $credentialId, CredentialRecord $record, string $label): ?Passkey
+    private function keep(User $user, string $host, string $credentialId, CredentialRecord $record, string $label, ?bool $discoverable): ?Passkey
     {
-        return DB::transaction(function () use ($user, $host, $credentialId, $record, $label): ?Passkey {
+        return DB::transaction(function () use ($user, $host, $credentialId, $record, $label, $discoverable): ?Passkey {
             // the member row is the lock that makes the cap hold for adds sent side by side
             $user->lockUnderSamePassword();
             if (Passkey::query()->where('user_id', $user->id)->where('rp_id', $host)->count() >= self::MAX_PER_HOST
@@ -183,7 +190,7 @@ final readonly class PasskeyService
                 'credential' => $this->store($record),
                 'name' => $label,
             ]);
-            $passkey->forceFill(['is_first_factor' => true])->save();
+            $passkey->forceFill(['is_first_factor' => true, 'is_discoverable' => $discoverable])->save();
 
             return $passkey;
         });

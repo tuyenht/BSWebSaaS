@@ -103,9 +103,12 @@ final readonly class AccountPasskeys
      * of the other kind is refused. With no name, it is called after its provider, else after the
      * device the browser says it runs on.
      *
+     * $discoverable is what the browser's script says of the new passkey: only true and false count, anything
+     * else is «it did not say» (null) and refuses nothing.
+     *
      * @throws PasswordReplaced the account no longer has the password $user was loaded with
      */
-    public function add(User $user, string $response, ?string $name = null, bool $afterSignIn = false): ?Passkey
+    public function add(User $user, string $response, ?string $name = null, bool $afterSignIn = false, mixed $discoverable = null): ?Passkey
     {
         if (app(SupportSession::class)->active()) {
             session()->forget(PasskeyService::REGISTER);
@@ -122,7 +125,7 @@ final readonly class AccountPasskeys
             return null;
         }
 
-        $passkey = $this->passkeys->register($user, request()->getHost(), $response, $name, (string) request()->userAgent());
+        $passkey = $this->passkeys->register($user, request()->getHost(), $response, $name, (string) request()->userAgent(), is_bool($discoverable) ? $discoverable : null);
         if ($passkey !== null) {
             Audit::record('auth.passkey.added', [
                 'actor_id' => $user->getKey(),
@@ -195,10 +198,8 @@ final readonly class AccountPasskeys
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             passkeyAdded: $added,
             host: $passkey->rp_id,
-            // where the switch is on, the mail says the new passkey signs in alone; one that asks for no
-            // fingerprint, face or PIN never does, nor on the console one that may be copied to another device
-            // (PasskeyFirstSignIn)
-            passkeyAlone: $added && $passkey->askedThePerson() && ! ($console && $passkey->synced()) && app(PasskeyFirstSwitch::class)->on(),
+            // where the switch is on, the mail says the new passkey signs in alone, if this one does
+            passkeyAlone: $added && $passkey->signsInAlone($console) && app(PasskeyFirstSwitch::class)->on(),
             onConsole: $console,
             // after the commit: nobody is told of a passkey change that was rolled back
         ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);

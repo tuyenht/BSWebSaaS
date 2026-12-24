@@ -46,7 +46,7 @@ final class TwoFactorDisabledNotification extends Notification implements Should
 
     private string $host = '';
 
-    /** The passkey added signs in without the password on $host (its switch was on then). Plain, like $moved. */
+    /** The passkey added signs in without the password on $host (Passkey::signsInAlone(), its switch on then). Plain, like $moved. */
     private bool $passkeyAlone = false;
 
     /** The passkey was added on the platform's console: the worker that writes the mail is on no host. Plain, like $moved. */

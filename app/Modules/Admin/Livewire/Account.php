@@ -1225,9 +1225,9 @@ final class Account extends Component
      * The browser made a passkey (its JSON answer): kept under its suggested name, the member told
      * in the bell and by mail (AccountPasskeys), then step 3 names it. A refused answer (the
      * challenge ran out, the password or address changed since, another add filled the ten) reads as a
-     * prompt that ended too late.
+     * prompt that ended too late. $discoverable: what the browser said of the passkey (AccountPasskeys::add()).
      */
-    public function passkeyCreated(string $response): void
+    public function passkeyCreated(string $response, mixed $discoverable = null): void
     {
         $this->writable();
         if ($this->dialog !== 'pkAdd' || $this->pkStep !== 'wait' || ! $this->pkWaiting) {
@@ -1237,7 +1237,7 @@ final class Account extends Component
         $this->reset('pkOptions', 'pkOptionsUntil');
         $this->pkWaiting = false;
         try {
-            $passkey = app(AccountPasskeys::class)->add($this->member(), $response);
+            $passkey = app(AccountPasskeys::class)->add($this->member(), $response, discoverable: $discoverable);
         } catch (PasswordReplaced) {
             // the password of step 1 is no longer the account's: step 1 again
             $this->pkError = '';
@@ -1717,8 +1717,6 @@ final class Account extends Component
         $twoFactorSince = $twoFactorOn ? app(SiteTime::class)->forDisplay($user->two_factor_confirmed_at)?->format('d/m/Y') : null;
 
         $view = view('admin::livewire.account', [
-            // where the switch of this website, or of the console, is on, the passkey card says a passkey signs in alone
-            'passkeyAlone' => $this->tab === 'security' && app(PasskeyFirstSwitch::class)->on(),
             'user' => $user,
             'platform' => $platform,
             'platformName' => $platform ? app(PlatformBrand::class)->name() : '',
@@ -1809,14 +1807,16 @@ final class Account extends Component
      * What the passkey card and its dialogs draw (read on the «Bảo mật» tab only, where they are). «Chưa có bước 2» shows
      * when this account can sign in with no second step at all: no authenticator app, and no
      * password (a password sign-in always asks for an emailed code, Login), so only Google or
-     * Facebook vouching for the mailbox lets it in; platform staff never skip the code.
+     * Facebook vouching for the mailbox lets it in; platform staff never skip the code. The card says a passkey
+     * signs in alone (`passkeyAlone`) where the switch of this website, or of the console, is on, unless the member
+     * has passkeys here and none of them does (Passkey::signsInAlone()).
      *
-     * @return array{passkeys: list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, meta: string}>, passkeyHost: string, passkeyLock: ?string, passkeyLeft: int, passkeyNoStep: bool, passkeyTarget: ?array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, meta: string}}
+     * @return array{passkeys: list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}>, passkeyHost: string, passkeyLock: ?string, passkeyLeft: int, passkeyNoStep: bool, passkeyAlone: bool, passkeyTarget: ?array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}}
      */
     private function passkeyCard(User $user, bool $twoFactorOn): array
     {
         if ($this->tab !== 'security') {
-            return ['passkeys' => [], 'passkeyHost' => '', 'passkeyLock' => null, 'passkeyLeft' => 0, 'passkeyNoStep' => false, 'passkeyTarget' => null];
+            return ['passkeys' => [], 'passkeyHost' => '', 'passkeyLock' => null, 'passkeyLeft' => 0, 'passkeyNoStep' => false, 'passkeyAlone' => false, 'passkeyTarget' => null];
         }
 
         $rows = $this->passkeyRows($user);
@@ -1833,6 +1833,7 @@ final class Account extends Component
             'passkeyLock' => $this->passkeyLock($user, count($rows)),
             'passkeyLeft' => max(0, PasskeyService::MAX_PER_HOST - count($rows)),
             'passkeyNoStep' => ! $twoFactorOn && $this->lacksPassword($user) && ! $this->keepsAuthenticator($user),
+            'passkeyAlone' => ($rows === [] || in_array(true, array_column($rows, 'alone'), true)) && app(PasskeyFirstSwitch::class)->on(),
             'passkeyTarget' => $target,
         ];
     }
@@ -2017,14 +2018,15 @@ final class Account extends Component
      * The passkey card's rows, oldest first (a new passkey joins at the end), in one query of the
      * columns they need: the provider, its icon and whether it syncs are read from the stored record.
      *
-     * @return list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, meta: string}>
+     * @return list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}>
      */
     private function passkeyRows(User $user): array
     {
         $time = app(SiteTime::class);
         $today = $time->now();
+        $console = AdminPlane::isPlatform();
         $rows = [];
-        foreach ($this->passkeyQuery($user)->orderBy('id')->get(['id', 'ulid', 'name', 'credential', 'created_at', 'last_used_at']) as $passkey) {
+        foreach ($this->passkeyQuery($user)->orderBy('id')->get(['id', 'ulid', 'name', 'credential', 'is_first_factor', 'is_discoverable', 'created_at', 'last_used_at']) as $passkey) {
             $provider = $passkey->providerName();
             $name = self::passkeyName($passkey);
             $added = $time->forDisplay($passkey->created_at);
@@ -2036,6 +2038,7 @@ final class Account extends Component
                 // the provider's Remix line icon, drawn by the admin icon set under its short name
                 'icon' => (string) preg_replace('/-line$/', '', $passkey->providerIcon()),
                 'synced' => $passkey->synced(),
+                'alone' => $passkey->signsInAlone($console),
                 'meta' => implode(' · ', array_filter([
                     $provider !== null && $provider !== $name ? $provider : null,
                     $added !== null ? __('admin.account.pk_added_on', ['date' => $added->format('d/m/Y')]) : null,

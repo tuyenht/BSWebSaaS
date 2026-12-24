@@ -279,7 +279,8 @@ it('ends an adding begun before the account got another password or address, in 
     ->with(['changed on the account page' => 'changed on the account page', 'reset by mail' => 'reset by mail', 'another address, the same password' => 'another address', 'all as it was' => null]);
 
 it('is set by no form data', function (): void {
-    expect((new Passkey)->isFillable('is_first_factor'))->toBeFalse();
+    expect((new Passkey)->isFillable('is_first_factor'))->toBeFalse()
+        ->and((new Passkey)->isFillable('is_discoverable'))->toBeFalse();
 });
 
 // ── how all of them lose it ───────────────────────────────────────────────────────────
