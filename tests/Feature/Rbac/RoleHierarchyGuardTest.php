@@ -125,7 +125,7 @@ it('refuses a platform super_admin with no role on the site a grant of the site\
         ->toThrow(AuthorizationException::class, __('admin.staff.locked'));
 });
 
-it('lets a platform super_admin grant a platform role', function (): void {
+it('ranks a platform super_admin above the other platform roles', function (): void {
     $super = User::factory()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $super->assignRole('super_admin'));
     $support = app(PlatformAccess::class)->onPlatform(fn () => Role::query()->withoutGlobalScopes()->where('site_id', 0)->where('name', 'support')->firstOrFail());

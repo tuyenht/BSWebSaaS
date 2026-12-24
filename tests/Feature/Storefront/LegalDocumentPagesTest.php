@@ -23,7 +23,9 @@ use App\Modules\Tenancy\Models\ContentSectionCategory;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Vite;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\Fixtures\StorefrontCards;
@@ -134,7 +136,7 @@ function lpGet(string $uri, string $host = 'mau.platform.test'): TestResponse
  */
 function lpNumbers(string $html): array
 {
-    preg_match_all('#<td><span class="sf-legal__no">([^<]*)</span></td>#', $html, $found);
+    preg_match_all('#<td><span class="sf-legal__no[^"]*">([^<]*)</span></td>#', $html, $found);
 
     return array_map(html_entity_decode(...), $found[1]);
 }
@@ -230,8 +232,7 @@ it('finds a document by its kind and number, by part of its number and by its su
     ['nghi dinh', ['15/2025/NĐ-CP', '46/2025/NĐ-CP']],
     ['an toan xuo', ['15/2026/QĐ-TP']],
     ['bảo trì', ['46/2025/NĐ-CP']],
-    // one letter is looked for as a word of its own, not as the start of others («bảo», «ban»)
-    ['b', []],
+    // one letter after other words is looked for as a word of its own, not as the start of others («bảo», «ban»)
     ['nghị định b', []],
     ['22/2026', []],
 ]);
@@ -268,6 +269,108 @@ it('prints the words looked for escaped, with a way to clear them, when nothing 
     expect($html)->toContain('Không thấy văn bản «&lt;b&gt;22/2026&lt;/b&gt;»')
         ->and($html)->toContain('Thử bỏ bớt ký tự, hoặc bỏ lọc năm, cơ quan.')
         ->and($html)->not->toContain('<b>22/2026');
+});
+
+it('puts «Lọc» after the four choices and offers to drop the filters only while something narrows the list', function (): void {
+    lpFour();
+    $plain = lpGet('/van-ban')->assertOk()->getContent();
+
+    expect($plain)->toMatch('#name="hieu_luc".*</select>.*<button type="submit" class="sf-legal__apply">Lọc</button>#s')
+        ->and($plain)->not->toContain('Bỏ mọi lọc')
+        ->and($plain)->not->toContain('sf-legal__sel sf-legal__sel--on')
+        ->and($plain)->not->toContain('type="hidden" name="nam"');
+
+    $filtered = lpGet('/van-ban?loai=quyet-dinh&nam=2026')->assertOk()->getContent();
+    // beside the sort line, and in the phone's sheet
+    expect($filtered)->toContain('<a class="sf-legal__btn sf-legal__drop" href="http://mau.platform.test/van-ban">Bỏ mọi lọc</a>')
+        ->and($filtered)->toContain('<a class="sf-legal__btn sf-legal__reset" href="http://mau.platform.test/van-ban">Bỏ mọi lọc</a>')
+        ->and(substr_count($filtered, 'sf-legal__sel sf-legal__sel--on'))->toBe(2);
+
+    expect(lpGet('/van-ban?q=15')->assertOk()->getContent())->toContain('sf-legal__drop');
+});
+
+it('opens the whole form as a sheet on a phone, and keeps the chosen filters when only the box outside it is sent', function (): void {
+    lpFour();
+    $html = lpGet('/van-ban?loai=quyet-dinh&nam=2026')->assertOk()->getContent();
+
+    expect($html)->toContain('<button type="button" class="sf-legal__filter" popovertarget="sf-legal-sheet">Lọc (2)<svg')
+        ->and($html)->toContain('<div class="sf-legal__panel" id="sf-legal-sheet" popover role="group" aria-labelledby="sf-legal-sheet-h">')
+        ->and($html)->toContain('<b id="sf-legal-sheet-h">Tìm và lọc văn bản</b>')
+        ->and($html)->toContain('popovertargetaction="hide" aria-label="Đóng"')
+        ->and($html)->toContain('<input type="hidden" name="loai" value="quyet-dinh">')
+        ->and($html)->toContain('<input type="hidden" name="nam" value="2026">')
+        ->and(lpGet('/van-ban')->assertOk()->getContent())->toContain('popovertarget="sf-legal-sheet">Lọc<svg');
+
+    // the box outside the sheet, on the page of a kind, stays within that kind
+    expect(lpGet('/nghi-dinh')->assertOk()->getContent())->toContain('<input type="hidden" name="loai" value="nghi-dinh">');
+});
+
+it('counts on «Lọc» only the filters a select shows as chosen', function (string $uri, int $status, string $button): void {
+    lpFour();
+
+    expect(lpGet($uri)->assertStatus($status)->getContent())->toContain('popovertarget="sf-legal-sheet">'.$button.'<svg');
+})->with([
+    'a year of no document' => ['/van-ban?nam=1999', 200, 'Lọc'],
+    'a kind that is none' => ['/van-ban?loai=zzz', 404, 'Lọc'],
+    'beside one that is' => ['/van-ban?nam=1999&loai=quyet-dinh', 200, 'Lọc (1)'],
+    'the kind its own page preselects' => ['/nghi-dinh', 200, 'Lọc'],
+]);
+
+it('starts both search boxes with the words of the address and loads the sheet script with the form only', function (): void {
+    lpFour();
+    lpSite(host: 'trong.platform.test');
+    $this->swap(Vite::class, new class extends Vite
+    {
+        public function __invoke($entrypoints, $buildDirectory = null): HtmlString
+        {
+            return new HtmlString(collect((array) $entrypoints)->map(fn (string $entry): string => '<script type="module" src="/'.$entry.'"></script>')->implode(''));
+        }
+    });
+    $html = lpGet('/van-ban?q=15%2F2026')->assertOk()->getContent();
+
+    expect(substr_count($html, 'name="q" value="15/2026"'))->toBe(2)
+        ->and($html)->toContain('resources/js/sf-legal.js')
+        ->and(lpGet('/van-ban', 'trong.platform.test')->assertOk()->getContent())->not->toContain('resources/js/sf-legal.js');
+});
+
+it('draws the sheet along the bottom edge with only its body scrolling, and one plain form where no sheet can open', function (): void {
+    lpFour();
+    $html = lpGet('/van-ban')->assertOk()->getContent();
+
+    expect($html)->toContain('inset:auto 0 0;')
+        ->and($html)->toContain('max-height:92vh;max-height:92dvh;')
+        ->and($html)->toContain('.sf-legal__body{flex:1 1 auto;')
+        ->and($html)->toContain('env(safe-area-inset-bottom,0px)')
+        ->and($html)->toMatch('#@supports not selector\(:popover-open\)\{\s*@media \(max-width:1023\.98px\)\{\s*\.sf-legal__find\{display:none\}#')
+        ->and($html)->toMatch('#<div class="sf-legal__body">.*name="q".*name="hieu_luc".*</div>\s*<div class="sf-legal__act">#s');
+});
+
+it('says a search text is too short and lists as if nothing was typed', function (): void {
+    lpFour();
+    $all = lpNumbers(lpGet('/van-ban')->assertOk()->getContent());
+    $html = lpGet('/van-ban?q=+1+')->assertOk()->getContent();
+
+    expect(lpNumbers($html))->toBe($all)
+        ->and($html)->toContain('role="status">Gõ ít nhất '.SearchText::MIN_LENGTH.' ký tự để tìm.</p>')
+        ->and($html)->toContain('aria-describedby="sf-legal-short"')
+        ->and($html)->toContain('value="1"')
+        ->and($html)->not->toContain('Bỏ mọi lọc')
+        ->and($html)->toContain('noindex,follow')
+        ->and($html)->toContain('<link rel="canonical" href="http://mau.platform.test/van-ban">');
+
+    // the other filters still narrow the list
+    expect(lpNumbers(lpGet('/van-ban?q=b&nam=2025')->assertOk()->getContent()))->toBe(['15/2025/NĐ-CP', '46/2025/NĐ-CP'])
+        ->and(lpGet('/van-ban?q=15')->assertOk()->getContent())->not->toContain('ký tự để tìm');
+});
+
+it('says nothing was found by the filters alone, with a way to drop them', function (): void {
+    lpFour();
+    $html = lpGet('/van-ban?loai=quyet-dinh&nam=2025')->assertOk()->getContent();
+
+    expect($html)->toContain('<h2 class="sf-legal__empty-t">Không thấy văn bản</h2>')
+        ->and($html)->toContain('Thử bỏ bớt ký tự, hoặc bỏ lọc năm, cơ quan.')
+        ->and($html)->toContain('class="sf-legal__nofilter"')
+        ->and($html)->toContain('<a class="sf-legal__btn" href="http://mau.platform.test/van-ban">Bỏ mọi lọc</a>');
 });
 
 it('says so when the section has no document yet', function (): void {
