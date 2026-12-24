@@ -7891,6 +7891,7 @@
     "admin.int.sec_only_on": "Website chỉ cho chạy mã của đúng các công cụ đang bật.",
     "admin.int.sec_consent_on": "Có xin phép khách trước khi theo dõi marketing.",
     "admin.int.sec_consent_off": "Đang thu thập không xin phép — cân nhắc rủi ro pháp lý.",
+    "admin.int.sec_consent_idle": "Website đang tắt hỏi đồng ý cookie nên mã quảng cáo đã lưu không chạy với khách nào.",
     "admin.int.sec_keys": "Khóa của nhà cung cấp mã hóa ở máy chủ; dữ liệu khách tách riêng theo từng website.",
     "admin.int.lock_note": "Khóa của nhà cung cấp được mã hóa ở máy chủ, không lộ ra trình duyệt. Mỗi website có bộ theo dõi và tệp đối tượng riêng — dữ liệu khách không dùng chung giữa các website.",
     "admin.int.help_title": "Không rành kỹ thuật? Để chúng tôi lo.",

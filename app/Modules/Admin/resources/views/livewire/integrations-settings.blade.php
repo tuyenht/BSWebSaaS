@@ -464,12 +464,17 @@
 
                 {{-- security checklist --}}
                 @php
-                    // paused tools count as none in $board, so on such a plan the consent mode alone decides (as the board draws it)
-                    $consentOk = $consentMode !== 'off' || (! $paused && ! $board['marketingOn'] && $board['pixelsOff'] === []);
+                    // asking is off: an alarm only while a marketing tool runs, and a plain word when all that is on is a
+                    // pixel, which then runs for nobody (tools a plan pauses run for nobody either and count as none)
+                    $consentCheck = match (true) {
+                        $consentMode !== 'off' || (! $board['marketingOn'] && $board['pixelsOff'] === []) => ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_consent_on')],
+                        $board['marketingOn'] => ['ri-error-warning-fill', 'text-warning-text', __('admin.int.sec_consent_off')],
+                        default => ['ri-information-fill', 'text-info-text', __('admin.int.sec_consent_idle')],
+                    };
                     $checks = [
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_signed')],
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_only_on')],
-                        $consentOk ? ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_consent_on')] : ['ri-error-warning-fill', 'text-danger-text', __('admin.int.sec_consent_off')],
+                        $consentCheck,
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_keys')],
                     ];
                 @endphp
