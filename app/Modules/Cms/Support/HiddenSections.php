@@ -43,8 +43,11 @@ final class HiddenSections
     /** @var array<int, array<int, string>> per website id, for this request only: hidden category id => its section */
     private array $held = [];
 
-    /** @var array<int, list<int>> per website id, for this request only: the product categories, while products are not shown */
-    private array $products = [];
+    /** @var array<int, list<int>> per website id, for this request only: every hidden category (a page asks many times) */
+    private array $all = [];
+
+    /** @var array<int, list<int>> per website id, for this request only: the categories whose posts are hidden */
+    private array $posts = [];
 
     public function __construct(
         private readonly PlanWrites $plan,
@@ -59,17 +62,11 @@ final class HiddenSections
      */
     public function categories(): array
     {
-        $ids = array_keys($this->held());
-        if (! $this->current->hasId() || $this->plan->productsShown()) {
-            return $ids;
+        if (! $this->current->hasId() || $this->closed() === []) {
+            return [];
         }
-        // a product category stands under the products section, or (a website without that section) nowhere
-        $products = $this->products[$this->current->id()] ??= array_map(
-            Cast::int(...),
-            array_values(Taxonomy::query()->where('vocabulary', self::PRODUCT_VOCABULARY)->pluck('id')->all()),
-        );
 
-        return array_values(array_unique([...$ids, ...$products]));
+        return $this->all[$this->current->id()] ??= array_values(array_unique([...array_keys($this->held()), ...$this->productCategories()]));
     }
 
     public function hidesCategory(int $id): bool
@@ -178,18 +175,33 @@ final class HiddenSections
      */
     private function postCategories(): array
     {
-        return $this->plan->closedSections() === [] ? []
-            : array_keys(array_filter($this->held(), static fn (string $section): bool => $section !== self::PRODUCTS));
-    }
-
-    /** @return array<int, string> the categories of the closed sections => the section of each */
-    private function held(): array
-    {
-        if (! $this->current->hasId() || ($closed = $this->closed()) === []) {
+        if (! $this->current->hasId() || $this->plan->closedSections() === []) {
             return [];
         }
 
-        return $this->held[$this->current->id()] ??= $this->sections->categoriesIn($closed);
+        return $this->posts[$this->current->id()] ??= array_keys(array_filter($this->held(), static fn (string $section): bool => $section !== self::PRODUCTS));
+    }
+
+    /**
+     * The product categories of a website without products: each stands under the products section, or (a
+     * website without that section) nowhere.
+     *
+     * @return list<int>
+     */
+    private function productCategories(): array
+    {
+        return $this->plan->productsShown() ? [] : array_map(
+            Cast::int(...),
+            array_values(Taxonomy::query()->where('vocabulary', self::PRODUCT_VOCABULARY)->pluck('id')->all()),
+        );
+    }
+
+    /** @return array<int, string> the categories of the closed sections => the section of each (asked on a website with one) */
+    private function held(): array
+    {
+        $closed = $this->closed();
+
+        return $closed === [] ? [] : $this->held[$this->current->id()] ??= $this->sections->categoriesIn($closed);
     }
 
     /**

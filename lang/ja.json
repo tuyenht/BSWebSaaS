@@ -7247,7 +7247,7 @@
     "admin.pu.plan": ":nameプラン",
     "admin.pu.plan_note": "プランはこのサイトに紐づきます（1サイトにつき1プラン）",
     "admin.pu.plan_tip": "利用枠は毎月1日に付与し直されます。前月の未使用分は繰り越されません。追加購入した分だけが、それぞれの有効期限まで翌月以降も使えます。",
-    "admin.pu.lim.storage": "使用済み容量",
+    "admin.pu.lim.storage": "画像とファイルの容量",
     "admin.pu.lim_note.storage": "このサイトの分",
     "admin.pu.lim.locales": "言語数",
     "admin.pu.lim_note.locales": "このサイトの分（メイン言語を含む）",

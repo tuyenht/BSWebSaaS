@@ -7247,7 +7247,7 @@
     "admin.pu.plan": ":name plan",
     "admin.pu.plan_note": "The plan belongs to this website — one plan per website",
     "admin.pu.plan_tip": "The allowance starts again on the 1st — what was not used last month does NOT carry over. Only what you buy on top is kept for later months, until each purchase expires.",
-    "admin.pu.lim.storage": "Storage used",
+    "admin.pu.lim.storage": "Images & files storage",
     "admin.pu.lim_note.storage": "This website",
     "admin.pu.lim.locales": "Languages",
     "admin.pu.lim_note.locales": "This website, its main language included",

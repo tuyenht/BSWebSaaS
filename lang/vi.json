@@ -7247,7 +7247,7 @@
     "admin.pu.plan": "Gói :name",
     "admin.pu.plan_note": "Gói gắn với website này — mỗi website một gói",
     "admin.pu.plan_tip": "Hạn ngạch được cấp lại vào ngày 1 — phần chưa dùng của tháng trước KHÔNG cộng dồn. Chỉ phần bạn mua thêm mới giữ được sang tháng sau, theo hạn riêng của từng lô.",
-    "admin.pu.lim.storage": "Dung lượng đã dùng",
+    "admin.pu.lim.storage": "Dung lượng ảnh & tệp",
     "admin.pu.lim_note.storage": "Của website này",
     "admin.pu.lim.locales": "Số ngôn ngữ",
     "admin.pu.lim_note.locales": "Của website này, tính cả ngôn ngữ chính",

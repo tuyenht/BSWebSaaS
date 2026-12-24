@@ -7247,7 +7247,7 @@
     "admin.pu.plan": ":name 套餐",
     "admin.pu.plan_note": "套餐绑定本网站——每个网站一个套餐",
     "admin.pu.plan_tip": "额度于每月 1 日重新发放，上月未用完的部分不会累积。只有您加购的部分可以留到以后的月份，按每次购买各自的有效期计算。",
-    "admin.pu.lim.storage": "已用容量",
+    "admin.pu.lim.storage": "图片和文件容量",
     "admin.pu.lim_note.storage": "本网站",
     "admin.pu.lim.locales": "语言数量",
     "admin.pu.lim_note.locales": "本网站，包含主要语言",
