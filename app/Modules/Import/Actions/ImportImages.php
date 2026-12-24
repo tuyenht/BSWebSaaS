@@ -66,10 +66,11 @@ use Throwable;
  *    `stopAt` has passed or when it could take the call past MAX_BYTES, whatever became of what was
  *    downloaded. The rest is answered as not reached. A name lookup cannot be cut short (SafeHttp), so a
  *    call may outlast stopAt by one picture and its lookups.
- *  - Whether to send the same call again: the report's `goesOn`, true when a limit ended this call, this
- *    call brought in or tried for the first time at least one picture, and one it did not reach was never
- *    tried. The next call takes that one before any that failed. So a caller who sends the call again as
- *    long as `goesOn` is true comes to an end, however many pictures fail each time.
+ *  - Whether to send the same call again: the report's `goesOn`, true when a limit ended this call with
+ *    pictures left, and either this call brought one in, or it tried one for the first time and another
+ *    that never failed is left, which the next call takes before those that did. Both can happen only once
+ *    for a picture, so a caller who sends the call again as long as `goesOn` is true comes to an end,
+ *    however many pictures fail each time.
  *  - No room left, the member's right taken away meanwhile, the website closed or the database connection
  *    lost ends the call: nothing more is downloaded.
  *  - A refusal is kept on the picture's row (status `failed`) with its sentence. No row is written for what
@@ -136,8 +137,8 @@ final readonly class ImportImages
 
         $results = $left = [];
         $taken = 0;
-        // whether a limit ended the call; whether the call got further than the ones before it
-        $limit = $further = false;
+        // whether a limit ended the call; whether it brought a picture in; whether one failed for the first time
+        $limit = $came = $firstFailure = false;
         foreach (self::order($pictures, $failed) as $index) {
             $item = $batch->items[$index];
             $position = $index + 1;
@@ -195,13 +196,13 @@ final readonly class ImportImages
             $results[$index] = $result;
             if ($result->code === null || in_array($result->code, [ImportProblem::AlreadyHere, ImportProblem::FileInTrash], true)) {
                 $here[$address['key']] = $result;
-                $further = true;
+                $came = true;
             } else {
                 // a fault or a refusal of the library; what the old website answered is kept by fetch()
                 $refused[$address['url']] ??= ['why' => new DraftRefusal($result->code, (string) $result->problem), 'denied' => false];
                 // only a failure that was written down is known to the next call
                 if ($result->itemUlid !== null) {
-                    $further = $further || self::place($picture, $failed) === 0;
+                    $firstFailure = $firstFailure || self::place($picture, $failed) === 0;
                     $failed[$address['key']] = 1;
                 }
             }
@@ -210,7 +211,8 @@ final readonly class ImportImages
             }
         }
 
-        $goesOn = $limit && $further && array_any(array_keys($left), static fn (int $index): bool => self::place($pictures[$index], $failed) === 0);
+        $goesOn = $limit && $left !== []
+            && ($came || ($firstFailure && array_any(array_keys($left), static fn (int $index): bool => self::place($pictures[$index], $failed) === 0)));
         foreach ($left as $index => $code) {
             $results[$index] = self::notReached($index + 1, $batch->items[$index], $code, $goesOn);
         }

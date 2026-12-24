@@ -74,7 +74,10 @@ enum ImportProblem: string
     /** The website was closed, so nothing more is written. */
     case WebsiteClosed = 'website_closed';
 
-    /** The import stopped before this item's turn. The same call goes on from here, with pictures only while the report's `goesOn` is true. */
+    /**
+     * The import stopped before this item's turn. The same call goes on from here, with pictures only while
+     * the report's `goesOn` is true.
+     */
     case NotReached = 'not_reached';
 
     /** The database connection dropped while this item was written. */

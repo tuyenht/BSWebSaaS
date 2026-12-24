@@ -625,16 +625,18 @@ describe('pictures that fail', function (): void {
         $second = ipxImport($all, $writer);
         // the answers are in the caller's order
         expect(ipxSaid($second))->toBe([...array_fill(0, 5, 'failed too_large'), 'not_reached not_reached', 'created', 'created'])
-            // every one had its turn
-            ->and($second->goesOn)->toBeFalse()
+            // two came in, so one more call may help
+            ->and($second->goesOn)->toBeTrue()
             ->and(array_column($second->items, 'position'))->toBe(range(1, 8))
             ->and(array_column($second->items, 'source'))->toBe(array_map(static fn (string $name): string => IPX_OLD.$name, $all))
             ->and($this->asked)->toBe(['7.png', '8.png', '1.png', '2.png', '3.png', '4.png', '5.png']);
 
         // and among themselves the one that waited longest is first
         $this->asked = [];
-        ipxImport($all, $writer);
-        expect($this->asked)->toBe(['6.png', '1.png', '2.png', '3.png', '4.png', '5.png']);
+        $third = ipxImport($all, $writer);
+        expect($this->asked)->toBe(['6.png', '1.png', '2.png', '3.png', '4.png', '5.png'])
+            // no picture is left
+            ->and($third->goesOn)->toBeFalse();
     });
 
     it('come last too when they were brought in once and deleted for good since', function (): void {
@@ -746,9 +748,28 @@ describe('whether to send the same call again', function (): void {
 
         expect($reports)->toHaveCount($calls)
             ->and(ipxRows('media'))->toHaveCount(count($good))
-            ->and(array_count_values(array_slice(ipxSaid($reports[$calls - 1]), $slow)))->toHaveKeys(['created', 'skipped already_here'])
             ->and(array_slice(ipxSaid($reports[$calls - 1]), $slow))->not->toContain('not_reached not_reached');
-    })->with(['none' => [0, 5], 'three' => [3, 6]]);
+    })->with(['none' => [0, 5], 'three' => [3, 7]]);
+
+    it('brings a batch in whole though every picture failed before', function (): void {
+        $names = array_map(static fn (int $n): string => $n.'.png', range(1, ImportImages::MAX_ITEMS));
+        $writer = ipxMember();
+        $isDown = true;
+        ipxOld(array_combine($names, array_map(static fn (string $name): Closure => function () use (&$isDown, $name): string|int {
+            return $isDown ? 503 : ipxSlow(ipxPng($name), 5)();
+        }, $names)));
+        $down = ipxImport($names, $writer);
+        $isDown = false;
+
+        $reports = ipxFollow($names, $writer);
+
+        expect(array_unique(ipxSaid($down)))->toBe(['failed fetch_failed'])
+            ->and($down->goesOn)->toBeFalse()
+            ->and($reports)->toHaveCount(5)
+            ->and(ipxLeft($reports[0]))->toBe([__('import.not_reached')])
+            ->and(ipxRows('media'))->toHaveCount(ImportImages::MAX_ITEMS)
+            ->and($reports[4]->goesOn)->toBeFalse();
+    });
 
     it('is answered yes when the share ran out, until the last large picture is in', function (): void {
         $names = ['1.png', '2.png', '3.png', '4.png', '5.png', '6.png', '7.png'];
