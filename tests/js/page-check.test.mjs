@@ -15,7 +15,10 @@ registerHooks({
         : next(name, context)),
 });
 
-const settle = () => new Promise((r) => setTimeout(r, 5));
+// The script's own long waits (a minute for one solving) must not keep this process alive after the last test.
+const wait = globalThis.setTimeout;
+globalThis.setTimeout = (...args) => wait(...args).unref();
+const settle = () => new Promise((r) => { wait(r, 5); });
 const challenge = { parameters: { nonce: 'aa' }, signature: 'sig' };
 const json = (body, ok = true) => ({ ok, json: async () => body });
 
