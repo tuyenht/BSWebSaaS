@@ -509,7 +509,7 @@ it('says nothing about files when the field that carried one is no longer a file
     lsfExpectNothingAboutFiles(lsfPage());
 })->with([
     'deleted' => [fn (HasMany $field) => $field->delete()],
-    'now a text box' => [fn (HasMany $field) => $field->update(['type' => 'text', 'options' => null, 'validation' => null])],
+    'now a text box' => [fn (HasMany $field) => $field->update(['type' => 'text'])],
 ]);
 
 it('says nothing about files when a second failed send carried none', function (): void {
