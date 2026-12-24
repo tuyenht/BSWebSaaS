@@ -7283,6 +7283,7 @@
     "categories.ui_cx_title": "Chuyển \":name\" sang :section?",
     "categories.ui_cx_text": "Chuyên mục và các mục con sẽ thuộc :section.",
     "categories.ui_cx_line": ":n bài sẽ chuyển từ :from sang :section — quyền và quy trình duyệt sẽ theo :section.",
+    "categories.ui_cx_trash_line": "Bài trong Thùng rác của chuyên mục sẽ chuyển từ :from sang :section — quyền và quy trình duyệt sẽ theo :section.",
     "categories.ui_cx_ok": "Chuyển :n bài sang :section",
     "categories.ui_cx_leave_title": "Có :n bài sẽ rời loại nội dung này",
     "categories.ui_cx_leave_line": ":n bài chỉ thuộc chuyên mục này sẽ rời :from — quyền và quy trình duyệt sẽ theo mặc định của website.",

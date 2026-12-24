@@ -28,6 +28,7 @@ use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Workflow\Models\Workflow;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
@@ -309,6 +310,49 @@ it('previews a delete with its counts, then deletes and merges', function (): vo
         ->and($target->fresh()?->items_count)->toBe(2));
 
     expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $this->root->ulid))->toMatchArray(['ok' => true, 'locked' => true]);
+});
+
+it('asks before posts that are all in the Trash change section, as the action itself does', function (): void {
+    [$moved, $merged, $deleted, $projects, $site] = cxIn(1, function (): array {
+        $projects = cxCreate('Dự án');
+        ContentSection::query()->create(['key' => 'du-an', 'label' => 'Dự án', 'entry_type' => 'post', 'taxonomy_id' => $projects->id, 'permission_prefix' => 'entries', 'sort_order' => 2]);
+        $made = [];
+        foreach (['Sự kiện', 'Khai trương', 'Thông cáo'] as $name) {
+            $category = cxCreate($name, $this->root);
+            $post = Entry::query()->create(['type' => 'post', 'status' => 'draft']);
+            $post->translations()->create(['locale' => 'vi', 'title' => $name, 'slug' => 'bai-'.md5($name), 'status' => 'draft', 'body' => ['blocks' => []]]);
+            $post->assignCategories([$category->id]);
+            $post->delete();
+            $made[] = $category;
+        }
+
+        return [...$made, $projects, cxCreate('Công trình', $projects)];
+    });
+    $places = function (Taxonomy $moving): array {
+        $answer = cxCall($this->editor, 'moveTargets', 'tin-tuc', $moving->ulid);
+
+        return ['items' => $answer['items'], 'governed' => $answer['governed'], 'options' => collect($answer['groups'])->flatMap(fn (array $group): array => $group['options'])->keyBy('name')->all()];
+    };
+    $preview = fn (Taxonomy $category, ?Taxonomy $into, bool $merge = false): array => cxCall($this->editor, 'deletePreview', 'tin-tuc', $category->ulid, 'lift', $into?->ulid, $merge, 'reassign');
+
+    // an approval workflow keeps them in their section: no other place is offered, nothing is announced as leaving
+    cxIn(1, fn () => Workflow::query()->create(['key' => 'review', 'name' => 'Duyệt bài', 'applies_to_type' => 'posts', 'is_active' => true]));
+    $governed = $places($moved);
+    expect($governed)->toMatchArray(['items' => 0, 'governed' => true])
+        ->and($governed['options']['Công trình'])->toMatchArray(['ok' => false, 'reason' => 'workflow_governed'])
+        ->and($governed['options']['Thông cáo'])->toMatchArray(['ok' => true, 'confirm' => false])
+        ->and($preview($deleted, null))->toMatchArray(['items' => 0, 'held' => true, 'governed' => true, 'sectionChange' => false]);
+    cxIn(1, fn () => Workflow::query()->where('key', 'review')->update(['is_active' => false]));
+
+    // without one the person confirms, and the confirmed action goes through
+    expect($places($moved)['options']['Công trình'])->toMatchArray(['ok' => true, 'confirm' => true])
+        ->and(cxCall($this->editor, 'move', 'tin-tuc', $moved->ulid, $projects->ulid, 0, false)['reason'])->toBe('section_changed')
+        ->and(cxCall($this->editor, 'move', 'tin-tuc', $moved->ulid, $projects->ulid, 0, true)['ok'])->toBeTrue()
+        ->and($preview($merged, $site, true))->toMatchArray(['sectionChange' => true, 'leavingItems' => 0])
+        ->and(cxCall($this->editor, 'merge', 'tin-tuc', $merged->ulid, $site->ulid, false)['reason'])->toBe('section_changed')
+        ->and(cxCall($this->editor, 'merge', 'tin-tuc', $merged->ulid, $site->ulid, true)['ok'])->toBeTrue()
+        ->and($preview($deleted, $site))->toMatchArray(['sectionChange' => true, 'leavingItems' => 0])
+        ->and(cxCall($this->editor, 'delete', 'tin-tuc', $deleted->ulid, null, 'reassign', $site->ulid, true)['ok'])->toBeTrue();
 });
 
 it('finds categories by name whatever the accents', function (): void {

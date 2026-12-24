@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Categories;
 use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Cms\Exceptions\TaxonomyChangeRejectedException;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\CategoryRelinker;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentKinds;
@@ -31,7 +32,8 @@ use Illuminate\Support\Facades\Gate;
  *  - a member limited to some categories moves only onto a parent inside them
  *    (outside_category_limits), and nobody takes a branch into or out of another member's limits
  *    without being able to set those limits by hand (changes_member_limits);
- *  - a parent in another section moves the posts with it, which the person confirms (`confirm`).
+ *  - a parent in another section moves the posts with it, which the person confirms (`confirm`),
+ *    also when all of them are in the Trash (items is 0 then).
  *
  * Post categories are grouped by section — the one on screen first, then the others the viewer
  * may see — each starting with the section's root; a post category never goes to the outer
@@ -46,6 +48,7 @@ final readonly class CategoryMoveTargets
         private CategoryLimitGuard $guard,
         private EntryWorkflowResolver $workflows,
         private SiteLocale $locales,
+        private CategoryRelinker $relinker,
     ) {}
 
     /**
@@ -70,11 +73,13 @@ final readonly class CategoryMoveTargets
         // The posts that follow the moved category: its branch minus any sub-branch with a section of its own.
         $following = array_values(array_filter(array_keys($branch), static fn (int $id): bool => $forest->sectionOf($id) === $from));
         $items = $forest->items($following);
-        $governed = $from !== null && $items > 0 && $this->workflows->forCategory($moving) !== null;
+        // posts whose main category moves, the ones in the Trash too: what MoveTaxonomy judges a section by
+        $decides = $from !== null && ($items > 0 || $this->relinker->hasPrimaryPosts($following));
+        $governed = $decides && $this->workflows->forCategory($moving) !== null;
 
         $context = [
             'section' => $section['key'], 'forest' => $forest, 'moving' => $moving, 'branch' => $branch, 'height' => $height, 'from' => $from,
-            'items' => $items, 'governed' => $governed, 'limited' => CategoryScopes::isAxis($moving->vocabulary) && $this->scopes->isLimited($viewer, $moving->vocabulary), 'viewer' => $viewer,
+            'decides' => $decides, 'governed' => $governed, 'limited' => CategoryScopes::isAxis($moving->vocabulary) && $this->scopes->isLimited($viewer, $moving->vocabulary), 'viewer' => $viewer,
             'limits' => $this->scopes->siteLimits(), 'before' => $forest->ancestors($moving->id),
         ];
         $needle = CategoryScreen::fold($query);
@@ -127,7 +132,7 @@ final readonly class CategoryMoveTargets
         $to = $parentId === null ? null : $forest->sectionOf($parentId);
         $current = $forest->parentOf($moving->id) === $parentId;
         $from = is_string($context['from']) ? $context['from'] : null;
-        $changesSection = $to !== $context['from'] && $context['items'] > 0;
+        $changesSection = $to !== $context['from'] && $context['decides'] === true;
 
         $reason = null;
         if ($current) {

@@ -56,7 +56,7 @@
         $texts = collect([
             'netFail', 'retry', 'reload', 'reloaded', 'filtered', 'moved', 'movedUnder', 'movedInto', 'movedOut', 'undone',
             'mvHere', 'mvLockDepth', 'mvLock', 'mvLevel', 'mvTop', 'mvUnder', 'cxOk', 'mvPick', 'mvGoTop', 'mvGoUnder', 'mvGo',
-            'cxTitle', 'cxText', 'cxLine', 'nounProducts', 'nounPosts', 'mergeTitle', 'delTitle', 'mergeLead', 'nKids', 'and',
+            'cxTitle', 'cxText', 'cxLine', 'cxTrashLine', 'nounProducts', 'nounPosts', 'mergeTitle', 'delTitle', 'mergeLead', 'nKids', 'and',
             'delLead', 'delLeadNone', 'noProducts', 'noPosts', 'home', 'fxPagesKids', 'fxPage', 'fxItemsMove', 'fxItemsDetach',
             'fxRedirects', 'fxMenu', 'fxKidsUp', 'outer', 'mergeOk', 'delOk', 'mergeOkItems', 'delOkMany', 'andItems', 'delAnd',
             'delMoveItems', 'delDetachItems', 'pickTarget', 'cxLeaveTitle', 'cxLeaveLine', 'cxLeaveTrashTitle', 'cxLeaveTrashLine', 'merged', 'deletedKids', 'deleted',

@@ -452,7 +452,7 @@ window.Alpine.data('bsCategories', (cfg) => {
                 this.askOpen({
                     title: fill(t.cxTitle, { name: m.name, section: o.groupLabel }),
                     lead: fill(t.cxText, { section: o.groupLabel }),
-                    lines: m.items ? [fill(t.cxLine, { n: m.items, from: cfg.label, section: o.groupLabel })] : [],
+                    lines: [fill(m.items ? t.cxLine : t.cxTrashLine, { n: m.items, from: cfg.label, section: o.groupLabel })],
                     ok: m.items ? fill(t.cxOk, { n: m.items, section: o.groupLabel }) : t.mvPick,
                 }, () => this.doMove(m.k, o.key, pos, true));
                 return;
@@ -940,7 +940,7 @@ window.Alpine.data('bsCategories', (cfg) => {
         // The parent picked moves the category's posts to another section: what Save will do.
         get panCx() {
             const P = this.pan;
-            if (!P || !P.tgt || !P.tgtItems || (P.d.parent || '') === (P.node.parent || '')) {
+            if (!P || !P.tgt || (P.d.parent || '') === (P.node.parent || '')) {
                 return null;
             }
             for (const g of P.tgt) {
@@ -953,11 +953,11 @@ window.Alpine.data('bsCategories', (cfg) => {
         },
         get panCxLines() {
             const c = this.panCx;
-            return c ? [fill(t.cxLine, { n: c.n, from: cfg.label, section: c.section })] : [];
+            return c ? [fill(c.n ? t.cxLine : t.cxTrashLine, { n: c.n, from: cfg.label, section: c.section })] : [];
         },
         get saveText() {
             const c = this.panCx;
-            return c ? fill(t.saveMove, { n: c.n }) : t.save;
+            return c && c.n ? fill(t.saveMove, { n: c.n }) : t.save;
         },
         // Where the category may go in this section: every place with room for its branch.
         get parents() {
@@ -1117,7 +1117,7 @@ window.Alpine.data('bsCategories', (cfg) => {
             const cx = P.mode === 'edit' ? this.panCx : null;
             if (cx && !P.confirmed) {
                 // the posts change section: say so and ask first, as "Chuyển đến…" does
-                this.askOpen({ title: fill(t.cxSaveTitle, { section: cx.section }), lead: t.onSave, lines: this.panCxLines, ok: fill(t.saveMove, { n: cx.n }) }, () => {
+                this.askOpen({ title: fill(t.cxSaveTitle, { section: cx.section }), lead: t.onSave, lines: this.panCxLines, ok: this.saveText }, () => {
                     P.confirmed = true;
                     this.save(again, then);
                 });

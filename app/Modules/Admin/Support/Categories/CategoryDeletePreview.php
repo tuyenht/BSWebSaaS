@@ -78,7 +78,8 @@ final readonly class CategoryDeletePreview
         $kindRequired = $isKind && ($items > 0 || $held);
 
         $to = $target === null ? null : $forest->sectionOf($target->id);
-        $leaves = $from !== null && $decides && ($target === null || $to !== $from);
+        // nothing picked yet, and staying without a category is not offered: nothing leaves
+        $leaves = $from !== null && $decides && ($target === null ? ! $governed && ! $kindRequired : $to !== $from);
         // judged on the axis of the category's own vocabulary (posts, products); other vocabularies are never limited
         $limited = CategoryScopes::isAxis($taxonomy->vocabulary) && $this->scopes->isLimited($viewer, $taxonomy->vocabulary);
 

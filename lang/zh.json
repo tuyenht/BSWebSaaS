@@ -7283,6 +7283,7 @@
     "categories.ui_cx_title": "把\":name\"移到 :section？",
     "categories.ui_cx_text": "该分类及其子分类将归属 :section。",
     "categories.ui_cx_line": ":n 篇文章将从 :from 移到 :section — 权限和审批流程将遵循 :section。",
+    "categories.ui_cx_trash_line": "此分类在回收站中的文章将从 :from 移到 :section — 权限和审批流程将遵循 :section。",
     "categories.ui_cx_ok": "把 :n 篇文章移到 :section",
     "categories.ui_cx_leave_title": "有 :n 篇文章将离开此内容类型",
     "categories.ui_cx_leave_line": "仅属于此分类的 :n 篇文章将离开 :from — 权限和审批流程将遵循网站默认设置。",

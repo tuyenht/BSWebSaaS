@@ -7283,6 +7283,7 @@
     "categories.ui_cx_title": "Move \":name\" to :section?",
     "categories.ui_cx_text": "The category and its sub-categories will belong to :section.",
     "categories.ui_cx_line": ":n posts will move from :from to :section — permissions and the approval workflow will follow :section.",
+    "categories.ui_cx_trash_line": "The category's posts in the Trash will move from :from to :section — permissions and the approval workflow will follow :section.",
     "categories.ui_cx_ok": "Move :n posts to :section",
     "categories.ui_cx_leave_title": ":n posts will leave this content type",
     "categories.ui_cx_leave_line": ":n posts only in this category will leave :from — permissions and the approval workflow will follow the website defaults.",
