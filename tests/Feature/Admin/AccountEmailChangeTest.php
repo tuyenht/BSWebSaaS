@@ -913,6 +913,7 @@ it('opens «Đổi email đăng nhập» at step 1 from the button beside the si
             ->assertSee('Bước 1/3 · Nhập email mới và mật khẩu hiện tại.')
             ->assertSee('Email mới')->assertSee('Mật khẩu hiện tại')
             ->assertSee('Tiếp theo: xác nhận là bạn (mã gửi tới email hiện tại), rồi nhập mã 6 số gửi tới email mới.')
+            ->assertSee('Địa chỉ cũ nhận thư báo, thường kèm nút "Không phải tôi" để chặn ngay nếu không phải bạn đổi.')
             ->assertSeeHtml('wire:click="cancelEmailChange"')->assertSeeHtml('wire:click="startEmailChange"');
         expect(emTag($page, 'ac-em-new'))->toContain('type="email"')->toContain('autocomplete="email"')->toContain('autofocus')
             ->and(emTag($page, 'ac-em-pw'))->toContain('autocomplete="current-password"');
@@ -923,7 +924,8 @@ it('names the authenticator app as the next step on an account that has it on', 
     $user = emWithApp(emMember());
 
     app(Tenancy::class)->enter(1, fn () => emPage($user)->call('openEmailChange')
-        ->assertSee('Tiếp theo: xác nhận là bạn (mã trên ứng dụng xác thực), rồi nhập mã 6 số gửi tới email mới.'));
+        ->assertSee('Tiếp theo: xác nhận là bạn (mã trên ứng dụng xác thực), rồi nhập mã 6 số gửi tới email mới.')
+        ->assertSee('Địa chỉ cũ nhận thư báo, thường kèm nút "Không phải tôi" để chặn ngay nếu không phải bạn đổi.'));
 });
 
 it('shows step 1\'s errors under their fields, linked and announced, and focuses the first one', function (): void {
