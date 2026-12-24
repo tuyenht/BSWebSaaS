@@ -450,7 +450,8 @@ final readonly class ValidPageJson implements ValidationRule
 
     /**
      * Every `enum` prop (at any depth, through list `of`) holds null or one of its declared options,
-     * compared as strings exactly, and every text prop with a `pattern` holds null or a match. The render side falls back to the default for anything else
+     * compared as strings exactly, every `bool` prop null, true or false, and every text prop with a
+     * `pattern` null or a match. The render side falls back to the default for anything else
      * (SectionProps::choice), so this keeps a stored value honest rather than safe.
      */
     private function choicesValid(mixed $data, mixed $schema): bool
@@ -479,6 +480,11 @@ final readonly class ValidPageJson implements ValidationRule
                 }
 
                 continue;
+            }
+
+            // A tick is on or off; without the key the block draws its own default.
+            if ($type === 'bool' && $value !== null && ! is_bool($value)) {
+                return false;
             }
 
             $of = $spec['of'] ?? null;

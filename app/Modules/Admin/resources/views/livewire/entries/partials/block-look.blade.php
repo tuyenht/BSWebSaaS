@@ -28,7 +28,9 @@
     $ownSchema = $inPanel ? ($schemas[$block['type']] ?? []) : [];
     $layoutRow = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::layout($block['type'], $ownSchema, $props) : null;
     $kindRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::choices($block['type'], $ownSchema, $props) : [];
-    $listRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::display($block['type'], $ownSchema, $props) : [];
+    // the list's settings follow the tabs only where the page draws them (two sub-categories with posts)
+    $tabsDrawn = $inPanel && $block['type'] === 'entry_grid' && app(\App\Modules\Cms\Components\EntryGridComponent::class)->drawsTabs($props, $fgLocale);
+    $listRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::display($block['type'], $ownSchema, $props, $tabsDrawn) : [];
     $legendIcon = 'size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0 text-primary-text';
 @endphp
 <fieldset class="block-look" wire:key="look-{{ $i }}">

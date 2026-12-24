@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\View;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
+use Tests\Fixtures\StorefrontCards;
 
 /*
  * The page builder's panel: a block's form in two tabs, «Nội dung» and «Trình bày» (its layout as
@@ -94,11 +95,11 @@ it('reaches every prop of every kind in exactly one place', function (): void {
             continue; // a shared block draws its own card, with no tabs
         }
         $schema = $registry->schemaFor($type);
-        $content = array_merge(...array_column(FieldGroups::build(['type' => $type, 'props' => []], $schema, 'vi'), 'props'), ...[[]]);
+        $content = array_merge(...array_column(FieldGroups::build(['type' => $type, 'props' => ['variant' => 'news-cards']], $schema, 'vi'), 'props'), ...[[]]);
         // the states that offer every choice of the kind
         $look = [];
         foreach ([['icon-cards', 'slider'], ['card', 'slider'], ['zigzag', 'slider'], [null, 'slider'], [null, null]] as [$variant, $list]) {
-            $props = array_filter(['variant' => $variant, 'layout' => $list, 'button2_label' => 'Gọi']);
+            $props = array_filter(['variant' => $variant, 'layout' => $list, 'button2_label' => 'Gọi', 'view_all_label' => 'Xem tất cả', 'view_all_url' => '/tin-tuc']);
             $layout = LookRows::layout($type, $schema, $props);
             $rows = [...($layout !== null ? [$layout] : []), ...LookRows::choices($type, $schema, $props), ...LookRows::display($type, $schema, $props)];
             expect(bptProps($rows))->toBe(array_values(array_unique(bptProps($rows))), $type);
@@ -127,7 +128,7 @@ it('names every choice of «Trình bày» in every language', function (): void 
         foreach ($registry->types() as $type) {
             $schema = $registry->schemaFor($type);
             foreach ([['icon-cards', 'slider'], ['card', 'slider'], [null, 'slider'], [null, null], ['không có', 'không có']] as [$variant, $list]) {
-                $props = array_filter(['variant' => $variant, 'layout' => $list, 'button2_label' => 'Gọi']);
+                $props = array_filter(['variant' => $variant, 'layout' => $list, 'button2_label' => 'Gọi', 'view_all_label' => 'Xem tất cả', 'view_all_url' => '/tin-tuc']);
                 foreach ([LookRows::layout($type, $schema, $props), ...LookRows::choices($type, $schema, $props), ...LookRows::display($type, $schema, $props)] as $row) {
                     if ($row !== null) {
                         expect(implode('|', [$row['label'], $row['note'], ...array_column($row['options'], 'label')]))->not->toContain('entries.');
@@ -140,7 +141,8 @@ it('names every choice of «Trình bày» in every language', function (): void 
 
 it('offers only the list settings that work with the present choice', function (): void {
     $schema = fn (string $type): array => app(ComponentRegistry::class)->schemaFor($type);
-    $of = fn (string $type, array $props): array => bptProps(LookRows::display($type, $schema($type), $props));
+    $button = ['view_all_label' => 'Xem tất cả', 'view_all_url' => '/tin-tuc'];
+    $of = fn (string $type, array $props, bool $tabs = false): array => bptProps(LookRows::display($type, $schema($type), $props + $button, $tabs));
 
     expect($of('team', ['layout' => 'grid']))->toBe(['layout', 'columns', 'mobile'])
         ->and($of('team', ['layout' => 'slider']))->toBe(['layout', 'columns', 'mobile', 'autoplay', 'arrows', 'advance', 'loop'])
@@ -155,8 +157,13 @@ it('offers only the list settings that work with the present choice', function (
         ->and($of('entry_grid', ['variant' => 'list', 'layout' => 'slider']))->toBe([])
         ->and($of('entry_grid', ['variant' => 'zigzag', 'layout' => 'slider']))->toBe(['view_all'])
         ->and($of('hero', []))->toBe([])
-        // every tab is a grid
-        ->and($of('entry_grid', ['variant' => 'news-cards', 'layout' => 'slider', 'tabs' => 'auto', 'limit' => 2]))->toBe(['columns', 'mobile', 'view_all'])
+        ->and($of('partners', []))->toBe(['layout'])
+        ->and($of('partners', ['layout' => 'grid']))->toBe(['layout'])
+        // every tab is a grid; where the page draws none, the list has its own layout
+        ->and($of('entry_grid', ['variant' => 'news-cards', 'layout' => 'slider', 'tabs' => 'auto', 'limit' => 2], true))->toBe(['columns', 'mobile', 'view_all'])
+        ->and($of('entry_grid', ['variant' => 'news-cards', 'layout' => 'slider', 'tabs' => 'auto', 'limit' => 2]))->toBe(['layout', 'columns', 'mobile', 'arrows', 'advance', 'loop', 'view_all'])
+        // without its words the button is not drawn, whatever is chosen
+        ->and(bptProps(LookRows::display('entry_grid', $schema('entry_grid'), ['variant' => 'zigzag'])))->toBe([])
         ->and(bptProps(LookRows::choices('cta', $schema('cta'), ['variant' => 'card'])))->toBe([])
         ->and(bptProps(LookRows::choices('cta', $schema('cta'), ['variant' => 'card', 'button2_label' => 'Gọi'])))->toBe(['button2_tone']);
 });
@@ -220,6 +227,58 @@ it('writes the columns of an older list with the first setting pressed, as one c
             ->and(bptColumns($type, $c->get('blocks.0.props')))->toBe($before);
     });
 })->with([['team', 'grid-3', '3'], ['team', 'grid-4', '4'], ['testimonial', 'grid-2', '2'], ['testimonial', 'grid-3', '3']]);
+
+it('ticks what a news card shows as the page draws it, and keeps the older look when the first tick is pressed', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = bptOpen([['type' => 'entry_grid', 'props' => ['variant' => 'news-cards', 'heading' => 'Tin']]]);
+        $ticks = fn (): array => preg_match_all('/role="checkbox" class="pb-ck" aria-checked="(true|false)" wire:click="setBlockTick\(0, \'(\w+)\', (true|false)\)"/', bptTab($c, 'content'), $m) > 0 ? array_combine($m[2], $m[1]) : [];
+        expect($ticks())->toBe(['show_category' => 'true', 'show_excerpt' => 'true'])
+            ->and(bptTab($c, 'content'))->toContain('Hiện trên mỗi thẻ')->toContain('Chuyên mục, Đoạn tóm tắt');
+
+        $before = $c->get('blocks.0.props');
+        $c->call('setBlockTick', 0, 'show_excerpt', true);
+        expect($c->get('blocks.0.props'))->toBe($before, 'drawn already');
+
+        $c->call('setBlockTick', 0, 'show_excerpt', false);
+        expect($c->get('blocks.0.props'))->toMatchArray(['layout' => 'grid', 'columns' => '4', 'mobile' => 'one', 'view_all' => 'show', 'show_category' => true, 'show_excerpt' => false])
+            ->and($ticks())->toBe(['show_category' => 'true', 'show_excerpt' => 'false']);
+
+        // another prop, or a look with no such part: nothing
+        $now = $c->get('blocks.0.props');
+        $c->call('setBlockTick', 0, 'heading', true)->call('setBlockTick', 3, 'show_excerpt', true);
+        expect($c->get('blocks.0.props'))->toBe($now);
+        $c->set('blocks.0.props.variant', 'icon-cards')->call('setBlockTick', 0, 'show_excerpt', true);
+        expect($c->get('blocks.0.props.show_excerpt'))->toBeFalse()->and($ticks())->toBe([]);
+    });
+});
+
+it('adds an article list with no tick saved, unticked for its short card', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $props = bptOpen([])->call('addBlock', 'entry_grid')->get('blocks.0.props');
+
+        expect($props)->toHaveKey('layout')->not->toHaveKey('show_excerpt')->not->toHaveKey('show_category')
+            ->and(array_column(LookRows::ticks('entry_grid', app(ComponentRegistry::class)->schemaFor('entry_grid'), ['variant' => 'news-cards'] + $props), 'on'))->toBe([false, false]);
+    });
+});
+
+it('follows the tabs only where the page draws them', function (bool $posts): void {
+    app(Tenancy::class)->enter(1, function () use ($posts): void {
+        $news = StorefrontCards::category('Tin tức', 'tin-tuc');
+        foreach (['mot', 'hai'] as $n => $slug) {
+            $child = StorefrontCards::category("Nhóm {$slug}", $slug, $news, position: $n);
+            if ($posts) {
+                StorefrontCards::post($child, "Bài {$slug}", "bai-{$slug}", excerpt: 'Tóm tắt');
+            }
+        }
+        $c = bptOpen([['type' => 'entry_grid', 'props' => ['variant' => 'news-cards', 'tabs' => 'auto', 'taxonomy_key' => $news->ulid]]]);
+        $layout = "setBlockChoice(0, 'layout', 'slider')";
+        expect(str_contains(bptTab($c, 'look'), $layout))->toBe(! $posts);
+
+        $c->call('setBlockChoice', 0, 'mobile', 'swipe');
+        expect($c->get('blocks.0.props'))->toMatchArray(['layout' => 'grid', 'columns' => $posts ? 'auto' : '4', 'mobile' => 'swipe', 'show_category' => true, 'show_excerpt' => true])
+            ->and(str_contains(bptTab($c, 'look'), $layout))->toBe(! $posts);
+    });
+})->with(['two sub-categories with posts' => [true], 'sub-categories with none' => [false]]);
 
 it('draws the two tabs with their panels, and each choice on its own tab', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
@@ -304,19 +363,19 @@ it('keeps only a listed value, on a prop chosen there, and turns the list settin
     });
 });
 
-it('asks the policy again: an author whose page is no longer theirs is refused a choice', function (): void {
-    app(Tenancy::class)->enter(1, function (): void {
+it('asks the policy again: an author whose page is no longer theirs is refused a choice', function (string $method, array $press): void {
+    app(Tenancy::class)->enter(1, function () use ($method, $press): void {
         $author = User::factory()->create();
         grantRole($author, 'bpt-author', ['entries.view', 'entries.create', 'entries.edit.own']);
         $author = $author->fresh() ?? $author;
         $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $author->id, 'meta' => []]);
-        $page->translations()->create(['locale' => 'vi', 'title' => 'Trang', 'slug' => 'trang', 'status' => 'draft', 'body' => ['blocks' => [['type' => 'team', 'props' => ['members' => []]]]]]);
+        $page->translations()->create(['locale' => 'vi', 'title' => 'Trang', 'slug' => 'trang', 'status' => 'draft', 'body' => ['blocks' => [['type' => 'team', 'props' => ['members' => []]], ['type' => 'entry_grid', 'props' => ['variant' => 'news-cards']]]]]);
         $c = Livewire::actingAs($author)->test(Editor::class, ['ulid' => $page->ulid])->assertOk();
         $page->update(['author_id' => null]);
 
-        $c->call('setBlockChoice', 0, 'variant', 'grid-4')->assertForbidden();
+        $c->call($method, ...$press)->assertForbidden();
     });
-});
+})->with([['setBlockChoice', [0, 'variant', 'grid-4']], ['setBlockTick', [1, 'show_excerpt', false]]]);
 
 it('hands the panel the list item a check before publishing is about', function (): void {
     $item = ['level' => 'warn', 'locale' => 'vi', 'index' => 3, 'text' => 'Thư viện ảnh · ảnh 3', 'at' => 'images.2'];

@@ -20,7 +20,8 @@ export function reachable(kind, value) {
 export const frame = () => new Promise((done) => requestAnimationFrame(() => done()));
 
 export function panelParts() {
-    // the presses on the lists' buttons not landed yet, in order: { i, list, n?, by?, gone }
+    // the presses on the lists' buttons not landed yet, in order: { i, list, n?, by?, gone }; gone = the
+    // blocks changed place, or another version came back, since it was pressed: it is not sent
     let waiting = [];
     let last = Promise.resolve();
 
@@ -77,22 +78,22 @@ export function panelParts() {
         },
 
         // the blocks took other places (`to` gives a block's new one, null when it is gone): the item open
-        // and the presses waiting stay with their block
+        // stays with its block, and no press waits
         itemFollow(to) {
             if (this.item) {
                 const i = to(this.item.i);
                 this.item = i === null ? null : { ...this.item, i };
             }
-            waiting.forEach((job) => {
-                const i = to(job.i);
-                job.i = i;
-                job.gone ||= i === null;
-            });
+            this.itemsForget();
         },
 
         // another version of the page came back: its lists show all their items, and no press waits
         itemReset() {
             this.item = null;
+            this.itemsForget();
+        },
+
+        itemsForget() {
             waiting.forEach((job) => {
                 job.gone = true;
             });
@@ -169,11 +170,16 @@ export function panelParts() {
             });
         },
 
-        // one change of a list at a time, in the order they were pressed; none is dropped for being quick
+        // one change of a list at a time, in the order they were pressed; none is dropped for being quick.
+        // An undo or a change of the blocks on its way (`busy`) lands first: only then is it known whether
+        // the press still means the same item
         itemTurn(job, run) {
             waiting.push(job);
-            last = last.then(async () => {
+            const turn = last.then(async () => {
                 try {
+                    while (this.busy && !job.gone) {
+                        await new Promise((done) => setTimeout(done, 30));
+                    }
                     if (!job.gone) {
                         await run(job);
                     }
@@ -181,8 +187,10 @@ export function panelParts() {
                     waiting = waiting.filter((other) => other !== job);
                 }
             });
+            // one that broke does not hold up the next
+            last = turn.catch(() => {});
 
-            return last;
+            return turn;
         },
 
         // a refused change is told by the editor as any other

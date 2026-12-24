@@ -166,7 +166,7 @@ test('a second press on «Thêm mục» while the first is on its way adds no se
     assert.equal(calls.length, 2);
 });
 
-test('the open item and the presses waiting follow their block, and «Hoàn tác» closes the item', async (t) => {
+test('the open item follows its block, and «Hoàn tác» closes it and drops the presses waiting', async (t) => {
     const { p, calls } = panel(t, 3);
     p.itemOpen(0, 'items', 2);
     p.itemFollow((i) => i + 1);
@@ -180,6 +180,122 @@ test('the open item and the presses waiting follow their block, and «Hoàn tác
     await press;
     assert.equal(p.item, null);
     assert.deepEqual(calls, []);
+});
+
+// the real builder over an editor that takes one call at a time, 20 ms each, as Livewire queues them
+function slow(t, blocks) {
+    const names = {
+        window: { location: { origin: 'https://x.test' }, matchMedia: () => ({ matches: false }) },
+        requestAnimationFrame: (f) => setTimeout(f, 0),
+        document: { activeElement: null, querySelectorAll: () => [], querySelector: () => null },
+    };
+    const saved = Object.fromEntries(Object.keys(names).map((k) => [k, globalThis[k]]));
+    Object.assign(globalThis, names);
+    t.after(() => Object.assign(globalThis, saved));
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    const calls = [];
+    let line = Promise.resolve();
+    const lands = (name, args, change) => {
+        calls.push(`${name}(${args.join(', ')})`);
+        const on = {};
+        b.committing({ component: { id: 'ed' }, succeed: (f) => { on.done = f; }, respond: (f) => { on.back = f; } });
+        const call = line.then(async () => {
+            await new Promise((r) => setTimeout(r, 20));
+            const was = JSON.stringify(b.$wire.blocks);
+            const next = structuredClone(b.$wire.blocks);
+            const out = change(next);
+            if (JSON.stringify(next) !== was && out !== null) {
+                b.$wire.blocks = next;
+                b.$wire.layoutVersion++;
+            }
+            on.done();
+            on.back();
+
+            return Number.isInteger(out) ? out : (name === 'restoreLayout' ? out && b.$wire.layoutVersion : undefined);
+        });
+        line = call.catch(() => {});
+
+        return call;
+    };
+    const swap = (l, x, y) => {
+        if (l[x] !== undefined && l[y] !== undefined) {
+            [l[x], l[y]] = [l[y], l[x]];
+        }
+    };
+    const list = (all, i, k) => all[i]?.props[k] ?? [];
+    Object.assign(b, {
+        $nextTick: async (f) => f?.(),
+        $refs: {},
+        $root: { querySelector: () => null },
+        liveCount: () => b.$wire.blocks.length,
+        readNames: () => { b.names = b.$wire.blocks.map((x) => x.type); },
+        load: () => {},
+        forms: { redrawn: () => {} },
+        $wire: {
+            $id: 'ed', locale: 'vi', title: 'T', prose: false, layoutVersion: 0, layoutEpoch: 1, blocks,
+            moveItemDown: (i, k, n) => lands('moveItemDown', [i, k, n], (all) => { swap(list(all, i, k), n, n + 1); }),
+            removeItem: (i, k, n) => lands('removeItem', [i, k, n], (all) => { list(all, i, k).splice(n, 1); }),
+            moveDown: (i) => lands('moveDown', [i], (all) => { swap(all, i, i + 1); }),
+            removeBlock: (i) => lands('removeBlock', [i], (all) => { all.splice(i, 1); }),
+            duplicateBlock: (i) => lands('duplicateBlock', [i], (all) => { all.splice(i + 1, 0, structuredClone(all[i])); return i + 1; }),
+            restoreLayout: (json, base) => lands('restoreLayout', [], (all) => (base === b.$wire.layoutVersion ? { ok: all.splice(0, all.length, ...JSON.parse(json)) } : null)),
+        },
+    });
+    b.readNames();
+    b.count = blocks.length;
+    b.sel = 0;
+    b.open = true;
+    b.track();
+
+    return { b, calls, show: () => b.$wire.blocks.map((x) => `${x.type}:${x.props.items.join('')}`).join(' ') };
+}
+const letters = (type, items) => ({ type, props: { items: items.split('') } });
+const beat = (ms) => new Promise((r) => setTimeout(r, ms));
+
+for (const [what, act, want] of [
+    ['«Hoàn tác»', (b) => b.step(-1), ['features:ABCD faq:1234', 'restoreLayout()']],
+    ['a block moved', (b) => b.move(0, 1), ['faq:1234 features:BACD', 'moveDown(0)']],
+    ['a block removed', (b) => b.remove(0), ['faq:1234', 'removeBlock(0)']],
+    ['a block copied above it', (b) => b.dup(0), ['features:BACD features:BACD faq:1234', 'duplicateBlock(0)']],
+]) {
+    test(`a press waiting behind another is dropped after ${what}: no other item is removed`, async (t) => {
+        const { b, calls, show } = slow(t, [letters('features', 'ABCD'), letters('faq', '1234')]);
+        b.itemMove(0, 'items', 0, 1);
+        const press = b.itemDrop(0, 'items', 0);
+        await beat(5);
+        await act(b);
+        await press;
+        await beat(30);
+        assert.deepEqual([show(), calls.at(-1)], want);
+        assert.equal(calls.length, 2, 'the press waiting was never sent');
+        // the next one goes on as usual
+        await b.itemDrop(0, 'items', 0);
+        assert.equal(calls.length, 3);
+    });
+}
+
+test('a press made while a block is on its way waits for it, and is sent when nothing changed place', async (t) => {
+    const { b, calls, show } = slow(t, [letters('features', 'ABCD'), letters('faq', '1234')]);
+    b.$wire.moveDown = async (i) => { calls.push(`moveDown(${i})`); await beat(20); throw new Error('500'); };
+    b.lost = () => {};
+    const moving = b.move(0, 1);
+    const press = b.itemDrop(0, 'items', 1);
+    await beat(5);
+    assert.deepEqual(calls, ['moveDown(0)']);
+    await moving;
+    await press;
+    assert.deepEqual(calls, ['moveDown(0)', 'removeItem(0, items, 1)']);
+    assert.equal(show(), 'features:ACD faq:1234');
+});
+
+test('a press that breaks does not hold up the next one', async (t) => {
+    const { p, calls } = panel(t, 3);
+    const count = p.itemCount;
+    p.itemCount = () => { throw new Error('broken'); };
+    await assert.rejects(p.itemMove(0, 'items', 0, 1));
+    p.itemCount = count;
+    await p.itemDrop(0, 'items', 0);
+    assert.deepEqual(calls, [['drop', 0, 'items', 0]]);
 });
 
 test('a phone or email message follows the value: it goes while typing, and a value from elsewhere is judged at once', (t) => {

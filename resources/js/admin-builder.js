@@ -1473,6 +1473,7 @@ export function builder(cfg) {
             if (Number.isInteger(at)) {
                 this.track();
                 this.count = this.liveCount();
+                this.itemFollow((k) => (k >= at ? k + 1 : k));
                 this.sel = at;
             }
             this.$nextTick(() => {
@@ -1598,6 +1599,9 @@ export function builder(cfg) {
             }
             const v = w.layoutVersion;
             if (!this.hist || this.hist.epoch !== w.layoutEpoch) {
+                if (this.hist) {
+                    this.itemReset(); // another layout altogether
+                }
                 this.hist = history({ json: this.snapNow(), v, sel: this.sel }, w.layoutEpoch);
 
                 return;

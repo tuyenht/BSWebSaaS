@@ -75,7 +75,17 @@
             </button>
             <div class="pb-grp__b flex min-w-0 flex-col gap-4" id="{{ $fgId }}" x-show="isOpen(@js($fg['key']))"@unless ($loop->first) style="display: none"@endunless>
     @endif
-    @foreach ($fg['props'] as $prop)
+    @if ($fg['key'] === 'show')
+        {{-- what each card shows (board 27, «Hiện trên mỗi thẻ»): ticked as the page draws it now --}}
+        <div class="pb-cks">
+            @foreach (\App\Modules\Admin\Support\Builder\LookRows::ticks($block['type'], $fgSchema, $block['props']) as $tick)
+                <button type="button" role="checkbox" class="pb-ck" aria-checked="{{ $tick['on'] ? 'true' : 'false' }}" wire:click="setBlockTick({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($tick['prop']) }}, {{ \Illuminate\Support\Js::from(! $tick['on']) }})">
+                    <x-bs-admin::icon :name="$tick['on'] ? 'ri-checkbox-circle-fill' : 'ri-checkbox-blank-circle'" class="size-[calc(1.0625rem+var(--user-text-boost)*0.5)] shrink-0" /><span>{{ $tick['label'] }}</span>
+                </button>
+            @endforeach
+        </div>
+    @endif
+    @foreach ($fg['key'] === 'show' ? [] : $fg['props'] as $prop)
         @php $spec = is_array($fgSchema[$prop] ?? null) ? $fgSchema[$prop] : []; @endphp
         @if (($spec['type'] ?? 'text') === 'list')
             @php

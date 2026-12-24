@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\Builder\LayoutForStorage;
 use App\Modules\Admin\Support\Builder\LookRows;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Catalog\Components\ProductGridComponent;
+use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\GridCategoryKey;
@@ -441,10 +442,54 @@ trait EditsBlockList
             return;
         }
         if (($spec['group'] ?? null) === 'display') {
-            $props = ListDisplay::begin($type, $props);
+            $props = $this->listBegun($type, $props);
         }
         $props[$prop] = $value;
         $this->setBlockProp("{$index}.props", $props);
+    }
+
+    /**
+     * One tick of «Hiện trên mỗi thẻ» (LookRows::ticks). What the page draws already changes nothing; the
+     * first one on an older block starts the list's settings like any other (setBlockChoice).
+     */
+    public function setBlockTick(int $index, string $prop, bool $on): void
+    {
+        $this->authorizeEditing();
+        $type = $this->blocks[$index]['type'] ?? null;
+        $registry = app(ComponentRegistry::class);
+        if (! is_string($type) || $type === BlockReference::TYPE || ! $registry->has($type)) {
+            return;
+        }
+        $props = $this->lookProps($index);
+        $now = array_column(LookRows::ticks($type, $registry->schemaFor($type), $props), 'on', 'prop')[$prop] ?? null;
+        if ($now === null || $now === $on) {
+            return;
+        }
+
+        $props = $this->listBegun($type, $props);
+        $props[$prop] = $on;
+        $this->setBlockProp("{$index}.props", $props);
+    }
+
+    /**
+     * The props of a list block with its settings begun (ListDisplay::begin), as the page draws it now.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return array<array-key, mixed>
+     */
+    private function listBegun(string $type, array $props): array
+    {
+        return ListDisplay::applies($props) ? $props : ListDisplay::begin($type, $props, $this->tabsDrawn($type, $props));
+    }
+
+    /**
+     * Whether the page draws the tabs of this block: they need two sub-categories with posts.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    private function tabsDrawn(string $type, array $props): bool
+    {
+        return $type === GridCategoryKey::TYPE && app(EntryGridComponent::class)->drawsTabs($props, $this->locale);
     }
 
     /** Show the top and bottom spacing apart, or join them again (bottom takes the top step). */
@@ -978,6 +1023,10 @@ trait EditsBlockList
     {
         $props = [];
         foreach ($schema as $prop => $spec) {
+            // a tick nobody has pressed is not saved: the block draws its own default
+            if (is_array($spec) && ($spec['type'] ?? null) === 'bool') {
+                continue;
+            }
             $props[(string) $prop] = $this->defaultForSpec($spec);
         }
 

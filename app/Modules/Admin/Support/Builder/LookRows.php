@@ -14,8 +14,10 @@ use App\Modules\Theme\Components\ListDisplay;
  * effect with the present ones (ListDisplay::settings) is not offered; its saved value stays. A saved value
  * that is no longer listed is never shown as another one: none is chosen, and a note says so (a save
  * refuses it, so its choice is offered even where it has no effect). FieldGroups leaves these props
- * out of the panel's «Nội dung». Presentation only, no query; Editor::setBlockChoice writes a choice.
+ * out of the panel's «Nội dung», but for the ticks of what a card shows, which are a group there.
+ * Presentation only, no query; Editor::setBlockChoice and setBlockTick write a choice.
  *
+ * @phpstan-type Tick array{prop: string, label: string, on: bool}
  * @phpstan-type Row array{prop: string, label: string, options: list<array{value: string, label: string}>, now: string|null, note: string}
  */
 final class LookRows
@@ -130,12 +132,13 @@ final class LookRows
      *
      * @param  array<array-key, mixed>  $schema
      * @param  array<array-key, mixed>  $props
+     * @param  bool  $tabs  whether the page draws the block's tabs (EntryGridComponent::drawsTabs)
      * @return list<Row>
      */
-    public static function display(string $type, array $schema, array $props): array
+    public static function display(string $type, array $schema, array $props, bool $tabs = false): array
     {
         $rows = [];
-        $works = ListDisplay::settings($type, $props);
+        $works = ListDisplay::settings($type, $props, $tabs);
         foreach (self::DISPLAY as $prop) {
             $spec = $schema[$prop] ?? null;
             if (! is_array($spec) || ($spec['group'] ?? null) !== 'display'
@@ -154,6 +157,28 @@ final class LookRows
         }
 
         return $rows;
+    }
+
+    /**
+     * «Hiện trên mỗi thẻ»: what each card of the list shows, ticked as the page draws it now. Only news cards
+     * have such parts so far.
+     *
+     * @param  array<array-key, mixed>  $schema
+     * @param  array<array-key, mixed>  $props
+     * @return list<Tick>
+     */
+    public static function ticks(string $type, array $schema, array $props): array
+    {
+        $ticks = [];
+        if (ListDisplay::kind($type, $props) === 'news') {
+            foreach (ListDisplay::newsCard($props) as $prop => $on) {
+                if (isset($schema[$prop])) {
+                    $ticks[] = ['prop' => $prop, 'label' => PropLabel::for($prop), 'on' => $on];
+                }
+            }
+        }
+
+        return $ticks;
     }
 
     /**
