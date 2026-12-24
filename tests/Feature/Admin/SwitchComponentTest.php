@@ -51,6 +51,13 @@ it('locks a disabled switch and sends no click', function (): void {
         ->and($open->getAttribute('wire:click.prevent'))->toBe('toggle');
 });
 
+it('prints the state, then what the screen gave, then the lock, one space apart', function (): void {
+    $blade = '<x-bs-admin::switch :checked="false" :disabled="$locked" aria-labelledby="name" />';
+
+    expect(Blade::render($blade, ['locked' => false]))->toContain(' role="switch" aria-checked="false" aria-labelledby="name"></button>')
+        ->and(Blade::render($blade, ['locked' => true]))->toContain(' role="switch" aria-checked="false" aria-labelledby="name" disabled aria-disabled="true"></button>');
+});
+
 it('lets a screen mark a switch it keeps clickable to explain a lock', function (): void {
     $button = switchComponentButton('<x-bs-admin::switch aria-disabled="true" wire:click="explain" />');
 
