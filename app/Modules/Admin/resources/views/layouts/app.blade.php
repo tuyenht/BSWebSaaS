@@ -17,7 +17,7 @@
     @include('admin::partials.brand-tokens')
     @livewireStyles
 </head>
-<body class="admin-shell min-h-full bg-bg font-sans text-base text-text antialiased">
+<body class="admin-shell min-h-full bg-bg font-sans text-body text-text antialiased">
 {{-- Below 1024px the sidebar is a drawer the menu button opens: focus moves to its first item,
      Tab stays inside and the page behind does not scroll. Esc or the overlay closes it and focus
      goes back to the menu button; the page stays readable to screen readers, so they can also
