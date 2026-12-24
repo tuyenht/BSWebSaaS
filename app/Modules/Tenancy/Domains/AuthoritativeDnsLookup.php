@@ -457,7 +457,7 @@ final class AuthoritativeDnsLookup implements DnsLookup
      * Name servers are asked only at globally routable IPv4 addresses: a domain owner must not be
      * able to make the platform send packets to its own network (loopback, private, reserved, the
      * shared CGNAT range 100.64/10, the 192.0.0.0/24 protocol block — RFC 6890 "not global") nor to a
-     * multicast group. What is public is SafeHttp's rule, the same for every outbound address.
+     * multicast group. What is public is SafeHttp's rule.
      */
     private static function globalIpv4(string $ip): bool
     {

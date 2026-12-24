@@ -143,6 +143,39 @@ it('refuses a name whose lookup fails or runs out of time, after that one lookup
     'failed' => [false],
 ]);
 
+it('stores the server name it checked, without what stood around it', function (string $typed): void {
+    $admin = mhgAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $typed): void {
+        Livewire::actingAs($admin)->test(EmailSettings::class)
+            ->set('provider', 'other')->set('relay', 'smtp')->set('smtpHost', $typed)->set('smtpPort', 587)
+            ->set('smtpUsername', 'u')->set('smtpPassword', 'p')
+            ->call('save')
+            ->assertHasNoErrors()
+            ->assertSet('smtpHost', 'mail.example.net');
+
+        expect(app(SettingsRepository::class)->get('email')['smtp']['host'] ?? null)->toBe('mail.example.net');
+    });
+})->with([
+    'a NUL at the end' => ["mail.example.net\0"],
+    'a NUL at the start' => ["\0mail.example.net"],
+    'blanks and a line break' => [" \tmail.example.net\r\n"],
+]);
+
+it('refuses a server name with another control character at its end, and stores nothing', function (): void {
+    $admin = mhgAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(EmailSettings::class)
+            ->set('provider', 'other')->set('relay', 'smtp')->set('smtpHost', "mail.example.net\x01")->set('smtpPort', 587)
+            ->set('smtpUsername', 'u')->set('smtpPassword', 'p')
+            ->call('save')
+            ->assertHasErrors(['smtpHost']);
+
+        expect(SiteSetting::query()->where('group_name', 'email')->exists())->toBeFalse();
+    });
+});
+
 it('refuses a name no lookup can be made for, and the page says so', function (): void {
     $host = "mail\0.example.net";
     app()->instance(MailHostGuard::class, new MailHostGuard);    // the real lookup: it throws before asking anyone

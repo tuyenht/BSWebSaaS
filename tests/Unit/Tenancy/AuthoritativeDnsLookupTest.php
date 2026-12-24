@@ -190,16 +190,25 @@ it('stays unknown when one server is lame and another stays silent: the silent o
     expect(adnsLookup($dns)->addresses('congty.vn'))->toBeNull();
 });
 
-it('never sends a question to an address that is not globally routable', function (): void {
-    // Loopback, private, shared CGNAT space (100.64/10), the 192.0.0.0/24 protocol block, multicast
-    // and the old 6to4 relay.
+it('never sends a question to an address that is not globally routable', function (string $address): void {
+    // one address per case: only the first few of a server are ever looked at
     $dns = (new FakeDnsServers)
         ->zone('vn', VN_TLD)
-        ->delegate(VN_TLD, 'congty.vn', ['ns1.congty.vn' => ['127.0.0.11', '10.0.0.5', '192.168.1.1', '100.64.0.1', '100.127.255.254', '192.0.0.8', '224.0.0.1', '239.1.1.1', '192.88.99.1']]);
+        ->delegate(VN_TLD, 'congty.vn', ['ns1.congty.vn' => [$address]]);
 
     expect(adnsLookup($dns)->addresses('congty.vn'))->toBeNull()
         ->and(adnsAskedServers($dns))->toBe([VN_TLD]);
-});
+})->with([
+    'loopback' => ['127.0.0.11'],
+    'private, 10/8' => ['10.0.0.5'],
+    'private, 192.168/16' => ['192.168.1.1'],
+    'shared, first' => ['100.64.0.1'],
+    'shared, last' => ['100.127.255.254'],
+    'protocol block' => ['192.0.0.8'],
+    'multicast, all hosts' => ['224.0.0.1'],
+    'multicast, private groups' => ['239.1.1.1'],
+    'the old 6to4 relay' => ['192.88.99.1'],
+]);
 
 it('asks again over TCP when the UDP reply is cut short', function (): void {
     $dns = (new FakeDnsServers)

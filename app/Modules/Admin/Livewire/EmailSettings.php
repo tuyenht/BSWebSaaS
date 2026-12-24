@@ -525,6 +525,9 @@ final class EmailSettings extends Component
             $this->syncMethod();
         }
 
+        // The server name checked is the one stored: trimmed here as MailHostGuard trims it.
+        $this->smtpHost = trim($this->smtpHost);
+
         // Only what changed is checked and written: a signature or the notice addresses save
         // without the outbox, and back.
         $changed = $this->unsavedFields();
