@@ -44,10 +44,10 @@ use Symfony\Component\HttpFoundation\Response;
  * name with no rules shares nothing.
  *
  * The pages' own lifetime is long because a change purges them (Storefront\EdgeCache), and is cut
- * where no purge reaches: on a host outside the platform's zone (a customer's own domain, which our
- * purge cannot name) to `unpurged_s_maxage`, and on every host to the site's next midnight (at least
- * a minute), when what a page shows by date alone — a job's deadline state, "closing soon" — moves
- * with no write to purge it. A page whose item has an end time («Gỡ khỏi website lúc», PageEndTime)
+ * where no purge reaches: on a host outside the edge's zone (a customer's own domain, or a platform
+ * domain that is not that zone, which our purge cannot name) to `unpurged_s_maxage`, and on every
+ * host to the site's next midnight (at least a minute), when what a page shows by date alone — a job's
+ * deadline state, "closing soon" — moves with no write to purge it. A page whose item has an end time («Gỡ khỏi website lúc», PageEndTime)
  * is kept only until then, with no stale window: the edge never shows it past its end, even when the
  * purge of the sweep that takes it down fails. A free-trial website's page drawn before its ad day is
  * cut the same way at that day.
@@ -99,7 +99,7 @@ final readonly class EdgeCacheHeaders
     {
         $seconds = max(0, Cast::int(config('storefront.edge_cache.s_maxage'), 86400));
 
-        if (PurgeSiteEdgeCache::inZone([$request->getHost()]) === []) {
+        if (PurgeSiteEdgeCache::purgeable([$request->getHost()]) === []) {
             $seconds = min($seconds, max(0, Cast::int(config('storefront.edge_cache.unpurged_s_maxage'), 300)));
         }
 
