@@ -32,7 +32,9 @@ use Throwable;
  * one language are never counted nor translated.
  *
  * Drawing the page reads the month's words and the texts to count, and never calls the AI. While AI is
- * off the buttons are drawn off with the reason, as the post editor's, and nothing is counted.
+ * off the buttons are drawn off with the reason, as the post editor's, and nothing is counted. A button
+ * that is off stays pressable: `reason` is the line under it, said again on a press (the page sends
+ * nothing then, and aiPart() refuses by itself).
  *
  * Every method is an endpoint: the page's permission each time, the template and the language checked
  * against the catalog and the website. Used by EmailTemplates (visibleKeys(), languagesOf()).
@@ -43,9 +45,10 @@ trait TranslatesMailTemplates
 {
     /**
      * The run before any part is sent: the missing copies of every mail turned on ($key null), or of one
-     * template, in $lang or in every language, and the words they take. Charges nothing.
+     * template, in $lang or in every language, the words they take, and how the page calls the templates
+     * and languages of the run. Charges nothing.
      *
-     * @return array{ok: bool, message: string, jobs: list<array{key: string, lang: string}>, words: int}
+     * @return array{ok: bool, message: string, jobs: list<array{key: string, lang: string}>, words: int, names: array<string, string>, langs: array<string, string>}
      */
     #[Authorize('settings.manage')]
     #[Json]
@@ -53,12 +56,18 @@ trait TranslatesMailTemplates
     {
         $why = $key === null && $lang === null ? null : $this->aiRefusal($key, $lang, $lang === null);
         if ($why !== null) {
-            return ['ok' => false, 'message' => $why, 'jobs' => [], 'words' => 0];
+            return ['ok' => false, 'message' => $why, 'jobs' => [], 'words' => 0, 'names' => [], 'langs' => []];
         }
         $jobs = $this->aiMissing(MailTemplateCopies::read(is_string($key) ? $key : null), is_string($key) ? $key : null, is_string($lang) ? $lang : null);
         $bar = $this->aiState($jobs, is_string($key));
+        $names = [];
+        $langs = [];
+        foreach ($jobs as $job) {
+            $names[$job['key']] = Cast::string(__('admin.mt_n_'.$job['key']));
+            $langs[$job['lang']] = Cast::string(Locales::label($job['lang']));
+        }
 
-        return ['ok' => ! $bar['blocked'], 'message' => $bar['blocked'] ? $bar['tip'] : '', 'jobs' => $jobs, 'words' => $bar['words']];
+        return ['ok' => ! $bar['blocked'], 'message' => $bar['blocked'] ? $bar['tip'] : '', 'jobs' => $jobs, 'words' => $bar['words'], 'names' => $names, 'langs' => $langs];
     }
 
     /**
@@ -157,14 +166,17 @@ trait TranslatesMailTemplates
 
     /**
      * What the button and the chip beside it say for these missing copies ($one: in a template's editor).
+     * `reason`: why there are copies to fill and none may be, shown under the button (null: nothing to say).
      *
      * @param  list<array{key: string, lang: string}>  $jobs
-     * @return array{blocked: bool, tip: string, words: int, quota: string|null, quotaTip: string, low: bool, out: bool}
+     * @return array{blocked: bool, tip: string, reason: string|null, words: int, quota: string|null, quotaTip: string, low: bool, out: bool, left: int}
      */
     private function aiState(array $jobs, bool $one): array
     {
         if (! AiGateway::enabled(AiTask::Translate)) {
-            return ['blocked' => true, 'tip' => Cast::string(__('entries.ai.off')), 'words' => 0, 'quota' => null, 'quotaTip' => '', 'low' => false, 'out' => false];
+            $off = Cast::string(__('entries.ai.off'));
+
+            return ['blocked' => true, 'tip' => $off, 'reason' => $off, 'words' => 0, 'quota' => null, 'quotaTip' => '', 'low' => false, 'out' => false, 'left' => 0];
         }
         $state = app(AiWordQuota::class)->state();
         $words = $jobs === [] ? 0 : app(MailTemplateAiRun::class)->words($jobs);
@@ -177,22 +189,25 @@ trait TranslatesMailTemplates
         };
         $numbers = ['words' => number_format($words, 0, ',', '.'), 'left' => number_format($why === null ? $left - $words : $left, 0, ',', '.')];
         $labels = AiWordQuota::labels($state);
+        $tip = Cast::string(__($why ?? 'admin.mt_ai_tip', $numbers));
 
         return [
             'blocked' => $why !== null,
-            'tip' => Cast::string(__($why ?? 'admin.mt_ai_tip', $numbers)),
+            'tip' => $tip,
+            'reason' => $why !== null && $jobs !== [] ? $tip : null,
             'words' => $words,
             'quota' => $labels['quota'],
             'quotaTip' => $labels['quotaTip'],
             'low' => $labels['low'],
             'out' => $left <= 0,
+            'left' => $left,
         ];
     }
 
     /**
      * The chip and button above the list, or null on a website in one language.
      *
-     * @return array{label: string, blocked: bool, tip: string, words: int, quota: string|null, quotaTip: string, low: bool, out: bool}|null
+     * @return array{label: string, blocked: bool, tip: string, reason: string|null, words: int, quota: string|null, quotaTip: string, low: bool, out: bool, left: int}|null
      */
     private function aiListBar(MailTemplateCopies $copies): ?array
     {
@@ -209,7 +224,7 @@ trait TranslatesMailTemplates
      * The button beside a template's languages: every other language while the default one is open, else
      * the open one. Null where the template has one language or the website may not word it.
      *
-     * @return array{label: string, target: string|null, blocked: bool, tip: string, words: int, quota: string|null, quotaTip: string, low: bool, out: bool}|null
+     * @return array{label: string, target: string|null, blocked: bool, tip: string, reason: string|null, words: int, quota: string|null, quotaTip: string, low: bool, out: bool, left: int}|null
      */
     private function aiEditorButton(MailTemplateCopies $copies, string $key, string $lang): ?array
     {
@@ -224,6 +239,9 @@ trait TranslatesMailTemplates
         if (! $state['blocked']) {
             $state['tip'] = $label.' · '.$state['tip'];
         }
+        if ($state['out']) {
+            $state['reason'] = null;   // the note under the languages says it (langNote)
+        }
 
         return ['label' => $label, 'target' => $target, ...$state];
     }
@@ -232,7 +250,7 @@ trait TranslatesMailTemplates
      * How far each language is over the mails turned on, for the editor's language buttons.
      *
      * @param  non-empty-list<string>  $languages  the default first
-     * @return array<string, array{kind: 'src'|'ok'|'partial'|'empty', title: string}>
+     * @return array<string, array{kind: 'src'|'ok'|'partial'|'empty', missing: int, title: string}>
      */
     private function langProgress(MailTemplateCopies $copies, array $languages): array
     {
@@ -247,7 +265,7 @@ trait TranslatesMailTemplates
                 $done === 0 => 'empty',
                 default => 'partial',
             };
-            $progress[$code] = ['kind' => $kind, 'title' => Cast::string(__('admin.mt_lg_title', [
+            $progress[$code] = ['kind' => $kind, 'missing' => $total - $done, 'title' => Cast::string(__('admin.mt_lg_title', [
                 'lang' => Locales::label($code),
                 'state' => __('admin.mt_lg_'.$kind, ['count' => $total - $done]),
                 'done' => $done,
@@ -256,5 +274,45 @@ trait TranslatesMailTemplates
         }
 
         return $progress;
+    }
+
+    /**
+     * The note under a template's languages: the month's words when they are used up or few, else how far
+     * the open language is. Null where there is nothing to translate; while AI is off, the lines that
+     * say to press the button are left out (the button says why it is off).
+     *
+     * @param  array<string, array{kind: 'src'|'ok'|'partial'|'empty', missing: int, title: string}>  $progress  the default first
+     * @param  array{quota: string|null, low: bool, out: bool, left: int}|null  $ai  the editor's button (aiEditorButton)
+     * @return array{tone: 'danger'|'warning'|'success'|'plain', icon: string, text: string}|null
+     */
+    private function langNote(array $progress, string $lang, ?array $ai): ?array
+    {
+        $open = $progress[$lang] ?? null;
+        if ($ai === null || $open === null) {
+            return null;
+        }
+        $name = Cast::string(Locales::label($lang));
+        if ($open['kind'] === 'ok' && ! $ai['low'] && ! $ai['out']) {
+            return ['tone' => 'success', 'icon' => 'ri-checkbox-circle', 'text' => Cast::string(__('admin.mt_ln_ok', ['lang' => $name]))];
+        }
+        if ($ai['quota'] === null) {
+            return null;
+        }
+        if ($ai['out']) {
+            return ['tone' => 'danger', 'icon' => 'ri-lock', 'text' => Cast::string(__('admin.int.cn.ai_out'))];
+        }
+        if ($ai['low']) {
+            return ['tone' => 'warning', 'icon' => 'ri-flashlight', 'text' => Cast::string(__('admin.mt_ln_low', ['left' => number_format($ai['left'], 0, ',', '.')]))];
+        }
+        if ($open['kind'] === 'empty') {
+            return ['tone' => 'warning', 'icon' => 'ri-translate-2', 'text' => Cast::string(__('admin.mt_ln_empty', ['lang' => $name, 'source' => Locales::label((string) array_key_first($progress))]))];
+        }
+        if ($open['kind'] === 'partial') {
+            return ['tone' => 'warning', 'icon' => 'ri-error-warning', 'text' => Cast::string(__('admin.mt_ln_partial', ['count' => $open['missing'], 'lang' => $name]))];
+        }
+        $short = count(array_filter($progress, static fn (array $p): bool => in_array($p['kind'], ['partial', 'empty'], true)));
+
+        return ['tone' => 'plain', 'icon' => 'ri-star-fill', 'text' => Cast::string(__('admin.mt_ln_src', ['code' => strtoupper($lang), 'count' => count($progress) - 1]))
+            .($short > 0 ? Cast::string(__('admin.mt_ln_src_miss', ['count' => $short])) : '')];
     }
 }

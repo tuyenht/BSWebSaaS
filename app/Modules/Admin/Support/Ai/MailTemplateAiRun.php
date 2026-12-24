@@ -41,6 +41,8 @@ use Throwable;
  *    savepoint. A call that writes nothing charges nothing, is recorded with its cost and counts
  *    toward the pause after repeated failures; a rollback of the request takes the charge and the copy
  *    back together.
+ *  - A copy that holds the AI's words is marked with it until someone saves it (MailTemplateStore::add);
+ *    one worded by the code alone is not.
  *  - One part of a website at a time (the job's lock, kept until the request commits, so the next part
  *    sees what this one wrote).
  *
@@ -102,7 +104,7 @@ final readonly class MailTemplateAiRun
         }
         ['ships' => $ships, 'send' => $send] = $this->parts($key, $source, $to);
         if ($send === []) {
-            $kept = DB::transaction(fn (): bool => $this->write($key, $to, $source, [...$source, ...$ships]));
+            $kept = DB::transaction(fn (): bool => $this->write($key, $to, $source, [...$source, ...$ships], false));
 
             return $kept
                 ? ['ok' => true, 'stop' => false, 'message' => '', 'words' => 0, 'left' => $this->quota->state()['left']]
@@ -173,7 +175,7 @@ final readonly class MailTemplateAiRun
             }
             // the copy and its charge in one savepoint: neither is ever kept without the other
             $used = DB::transaction(function () use ($key, $to, $source, $texts, $slot, $units, $names): int {
-                if (! $this->write($key, $to, $source, $texts)) {
+                if (! $this->write($key, $to, $source, $texts, true)) {
                     throw new AiWriteRefused(Cast::string(__('admin.mt_ai_changed', $names)));
                 }
 
@@ -347,19 +349,19 @@ final readonly class MailTemplateAiRun
 
     /**
      * Keeps the copy while its source is still $source and the language still has none; false (nothing
-     * written) when either changed since it was read.
+     * written) when either changed since it was read. $ai: the AI wrote words of it.
      *
      * @param  Texts  $source
      * @param  Texts  $texts
      */
-    private function write(string $key, string $to, array $source, array $texts): bool
+    private function write(string $key, string $to, array $source, array $texts, bool $ai): bool
     {
         // the website's row of the source, locked until the request commits: a save or «Về mẫu gốc» of
         // it is either seen by the reads below or waits, and a waiting «Về mẫu gốc» then takes this copy
         // away too (MailTemplateStore::forgetAll)
         MailTemplate::query()->where('template_key', $key)->where('locale', $this->locales->default())->lockForUpdate()->first(['id']);
 
-        return $this->still($key, $to, $source) && $this->store->add($key, $to, $texts['subject'], $texts['body']);
+        return $this->still($key, $to, $source) && $this->store->add($key, $to, $texts['subject'], $texts['body'], $ai);
     }
 
     /**

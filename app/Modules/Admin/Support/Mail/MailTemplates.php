@@ -18,8 +18,10 @@ use App\Modules\Tenancy\Context\SiteLocale;
  * A «Hệ thống» template skips the website's tier; a template only the website's own people get uses
  * the website's default language alone.
  *
- * Also the website's on/off switches (site setting email.templates: {"off": [keys]}), read once per
- * website for the request or job (scoped binding): a batch of invitations asks for each address.
+ * Also the website's on/off switches and the versions an AI wrote that nobody saved since (site setting
+ * email.templates: {"off": [keys], "ai": {key: [languages]}}), read once per website for the request or
+ * job (scoped binding): a batch of invitations asks for each address. The second only marks the screen:
+ * a mail goes out the same with or without it.
  */
 final class MailTemplates
 {
@@ -29,8 +31,8 @@ final class MailTemplates
         private readonly SettingsRepository $settings,
     ) {}
 
-    /** @var array<int, list<string>> the off list per website id, for this request or job */
-    private array $off = [];
+    /** @var array<int, array{off: list<string>, ai: array<string, list<string>>}> the setting per website id, for this request or job */
+    private array $flags = [];
 
     /**
      * @return array{subject: string, body: string, tier: 'site'|'platform', locale: string}|null
@@ -74,22 +76,64 @@ final class MailTemplates
      */
     public function offKeys(): array
     {
-        if (! $this->current->hasId()) {
-            return [];
-        }
-        $site = $this->current->id();
-        if (! array_key_exists($site, $this->off)) {
-            $off = Cast::arr($this->settings->get('email', 'templates')['off'] ?? null);
-            $this->off[$site] = array_values(array_filter($off, static fn (mixed $k): bool => is_string($k) && MailTemplateCatalog::switchable($k)));
-        }
-
-        return $this->off[$site];
+        return $this->flags()['off'];
     }
 
-    /** After a switch is written: the next read takes the stored list again. */
-    public function forgetOff(): void
+    /**
+     * The languages of each template whose copy an AI wrote and nobody saved since, as they were marked:
+     * the caller asks whether the copy is still there (MailTemplateCopies::own).
+     *
+     * @return array<string, list<string>>
+     */
+    public function unchecked(): array
     {
-        $this->off = [];
+        return $this->flags()['ai'];
+    }
+
+    /** After a switch or a mark is written: the next read takes the stored value again. */
+    public function forgetFlags(): void
+    {
+        $this->flags = [];
+    }
+
+    /**
+     * The marks of a stored value; one written before there were any has none.
+     *
+     * @param  array<string, mixed>|null  $value
+     * @return array<string, list<string>>
+     */
+    public static function marks(?array $value): array
+    {
+        $marks = [];
+        foreach (Cast::arr($value['ai'] ?? null) as $key => $codes) {
+            $codes = array_values(array_filter(Cast::arr($codes), is_string(...)));
+            if (is_string($key) && $codes !== []) {
+                $marks[$key] = $codes;
+            }
+        }
+
+        return $marks;
+    }
+
+    /** @return array{off: list<string>, ai: array<string, list<string>>} */
+    private function flags(): array
+    {
+        if (! $this->current->hasId()) {
+            return ['off' => [], 'ai' => []];
+        }
+
+        return $this->flags[$this->current->id()] ??= $this->readFlags();
+    }
+
+    /** @return array{off: list<string>, ai: array<string, list<string>>} */
+    private function readFlags(): array
+    {
+        $value = $this->settings->get('email', 'templates');
+
+        return [
+            'off' => array_values(array_filter(Cast::arr($value['off'] ?? null), static fn (mixed $k): bool => is_string($k) && MailTemplateCatalog::switchable($k))),
+            'ai' => self::marks($value),
+        ];
     }
 
     public function isOff(string $key): bool
