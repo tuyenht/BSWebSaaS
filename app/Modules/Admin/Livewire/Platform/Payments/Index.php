@@ -344,15 +344,11 @@ final class Index extends Component
      */
     private static function outcome(ConfirmedPayment $done, array $order, int $amount, CarbonImmutable $received): array
     {
-        /** @param array<string, string> $with */
-        $line = static fn (string $color, string $icon, string $key, array $with = []): array => [
-            'color' => $color, 'icon' => $icon, 'lead' => __('admin.payments.result_'.$key.'_lead'), 'text' => __('admin.payments.result_'.$key, $with),
-        ];
         if ($done->result === ConfirmedPayment::ALREADY_APPLIED || $done->result === ConfirmedPayment::ALREADY_RECORDED) {
-            return [$line('info', 'ri-user-follow', 'already')];
+            return [self::line('info', 'ri-user-follow', 'already')];
         }
         if ($done->result === ConfirmedPayment::RECORDED) {
-            $kept = $line('warning', 'ri-close-circle', 'review');
+            $kept = self::line('warning', 'ri-close-circle', 'review');
 
             // the money of an order paid already, or whose plan changed since, waits for staff too: no reason is named then
             return [$order['status'] === 'cancelled' || $received->greaterThan($order['late_until']) ? $kept : ['lead' => ''] + $kept];
@@ -361,15 +357,24 @@ final class Index extends Component
         $with = ['code' => $done->code, 'amount' => PaymentReceived::vnd($amount)];
         $lines = [];
         if ($amount > $order['amount_vnd']) {
-            $lines[] = $line('warning', 'ri-coins', 'over', $with + ['excess' => PaymentReceived::vnd($amount - $order['amount_vnd'])]);
+            $lines[] = self::line('warning', 'ri-coins', 'over', $with + ['excess' => PaymentReceived::vnd($amount - $order['amount_vnd'])]);
         }
         if ($received->greaterThan($order['pay_until']) && $received->lessThanOrEqualTo($order['late_until'])) {
-            $lines[] = $line('info', 'ri-time', 'late', $with + [
+            $lines[] = self::line('info', 'ri-time', 'late', $with + [
                 'due' => $order['pay_until']->setTimezone(self::ZONE)->format('d/m'), 'received' => $received->setTimezone(self::ZONE)->format('d/m'),
             ]);
         }
 
-        return $lines === [] ? [$line('info', 'ri-checkbox-circle', 'full', $with)] : $lines;
+        return $lines === [] ? [self::line('info', 'ri-checkbox-circle', 'full', $with)] : $lines;
+    }
+
+    /**
+     * @param  array<string, string>  $with
+     * @return array{color: string, icon: string, lead: string, text: string}
+     */
+    private static function line(string $color, string $icon, string $key, array $with = []): array
+    {
+        return ['color' => $color, 'icon' => $icon, 'lead' => __('admin.payments.result_'.$key.'_lead'), 'text' => __('admin.payments.result_'.$key, $with)];
     }
 
     /** @return array{color: string, icon: string, lead: string, text: string} */
