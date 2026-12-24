@@ -491,6 +491,32 @@ it('locks the editor on a post approved for later, and «Duyệt đăng N bài»
     });
 });
 
+it('offers no save on a post approved for later, whoever opens it, with the reason beside «Hủy hẹn giờ» for who may cancel', function (bool $flowOn): void {
+    [$author, $approver] = laterPeople();
+    $editor = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($editor, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish', 'entries.review', 'entries.approve']));
+    $categoryId = laterSection();
+
+    app(Tenancy::class)->enter(1, function () use ($author, $approver, $editor, $categoryId, $flowOn): void {
+        $post = laterPost($categoryId, $author);
+        app(ApproveEntryForLater::class)->approve($post, 'vi', $approver, 'approve', now()->addDay());
+        if (! $flowOn) {
+            Workflow::query()->update(['is_active' => false]);
+        }
+
+        Livewire::actingAs($author)->test(Editor::class, ['ulid' => $post->ulid])
+            ->assertSeeHtml('data-sched-band')
+            ->assertSee(__('entries.err_scheduled_later'))
+            ->assertDontSeeHtml('data-unsched')
+            ->assertDontSeeHtml('wire:click="save"');
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $post->ulid])
+            ->assertSeeHtml('data-sched-band')
+            ->assertSee(__('entries.err_approved_later'))
+            ->assertSeeHtml('data-unsched')
+            ->assertDontSeeHtml('wire:click="save"');
+    });
+})->with(['its flow on' => true, 'its flow switched off since' => false]);
+
 it('offers «Hủy hẹn giờ» on a post approved for later in the list and the editor, naming the stage it goes back to', function (): void {
     [$author, $approver] = laterPeople();
     $editor = User::factory()->create(['name' => 'Biên tập']);
@@ -504,8 +530,10 @@ it('offers «Hủy hẹn giờ» on a post approved for later in the list and th
         app(ApproveEntryForLater::class)->approve($inEditor, 'vi', $approver, 'approve', now()->addDay());
         $editor = $editor->fresh();
 
-        // the writer is offered no way to take back an approval
-        expect(Livewire::actingAs($author)->test(Editor::class, ['ulid' => $inEditor->ulid])->viewData('scheduleBand'))->toBeNull();
+        // the writer is told why the post is locked and whom to ask, and offered no way to take back an approval
+        $told = Livewire::actingAs($author)->test(Editor::class, ['ulid' => $inEditor->ulid])->viewData('scheduleBand');
+        expect($told['sub'])->toBe(__('entries.err_scheduled_later'))
+            ->and($told['ask'])->toBeNull();
 
         $band = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $inEditor->ulid])->viewData('scheduleBand');
         expect($band)->not->toBeNull()
