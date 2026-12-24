@@ -38,6 +38,7 @@ use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Features as SiteFeaturesTab;
+use App\Modules\Admin\Livewire\Platform\Staff\Index as PlatformStaffIndex;
 use App\Modules\Admin\Livewire\Platform\Support\StartDialog;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SeoSettings;
@@ -52,6 +53,7 @@ use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Support\Staff\PlatformStaffInvitationMail;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
@@ -97,10 +99,12 @@ use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Rbac\Actions\InviteMember;
+use App\Modules\Rbac\Actions\InvitePlatformStaff;
 use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Storefront\Models\ContactClickDaily;
 use App\Modules\Storefront\Tracking\SiteIntegration;
@@ -704,6 +708,73 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $was?->replaceWith($page->importNode($now, true));
         file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
     }
+
+    // «Nhân sự vận hành»: only yourself, then with people and invitations, nobody matching, what another
+    // operator reads, each dialog and the undo message; then the invitation page's roads
+    $people = DB::connection('pgsql_admin')->table('model_has_roles')->where('site_id', PermissionRegistry::PLATFORM_TEAM_ID)->where('model_id', '<>', $top->id);
+    $kept = (clone $people)->get()->map(fn ($row): array => (array) $row)->all();
+    $people->delete();
+    app(PlatformAccess::class)->forgetMemo();
+    $staffShot = function (string $name, User $as, string $path = '/staff') use ($dir, $platform): void {
+        $this->flushSession();
+        $html = $this->actingAs($as)->get($platform.$path)->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    };
+    $staffShot('staff-alone', $top);
+    DB::connection('pgsql_admin')->table('model_has_roles')->insert($kept);
+    foreach ([['Lê Hoàng Nam', 'nam.le', 'support'], ['Đỗ Thị Kim Oanh', 'oanh.do', 'billing'], ['Nguyễn Trần Bảo Khánh Phương Linh', 'nguyen.tran.bao.khanh.phuong.linh', 'support']] as [$name, $box, $role]) {
+        $person = User::factory()->withAuthenticatorApp()->create(['name' => $name, 'email' => $box.'@preview.test']);
+        app(PlatformStaffRoster::class)->setRole($person, $role);
+    }
+    app(PlatformAccess::class)->forgetMemo();
+    $staffInvite = fn (string $email, string $role) => app(InvitePlatformStaff::class)->handle($top, $email, $role, null);
+    $late = $staffInvite('minh.dinh@preview.test', 'billing')->invitation;
+    DB::connection('pgsql_admin')->table('platform_invitations')->where('id', $late->id)->update(['expires_at' => now()->subDay()]);
+    $toNew = $staffInvite('nhung.vo@preview.test', 'support');
+    $staffShot('staff', $top);
+    $staffShot('staff-nomatch', $top, '/staff?q=khong-co-ai');
+    $staffShot('staff-noperm', $person);
+    // drawn from their first state, which keeps the page's component data (a later call's answer leaves it out)
+    $staffOpen = fn (array $state = []) => Livewire::actingAs($top)->test(PlatformStaffIndex::class, $state);
+    $about = ['target' => $person->ulid, 'targetName' => $person->name, 'targetRole' => 'support'];
+    $staffDialogs = [
+        'staff-dialog-invite' => $staffOpen(['inviteOpen' => true]),
+        'staff-dialog-invite-error' => $staffOpen()->call('openInvite')->set('inviteEmail', 'nhung'),
+        'staff-dialog-group' => $staffOpen([...$about, 'groupOpen' => true, 'newRole' => 'billing']),
+        'staff-dialog-remove' => $staffOpen([...$about, 'removeOpen' => true]),
+        'staff-toast-undo' => $staffOpen(['toast' => __('staff.moved_toast', ['name' => $person->name, 'group' => __('rbac.role.billing')]), 'toastSeq' => 1, 'undoTarget' => $person->ulid]),
+    ];
+    foreach ($staffDialogs as $name => $component) {
+        $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/staff.html'), LIBXML_NOERROR);
+        $now = HTMLDocument::createFromString('<!doctype html><body>'.$component->html(), LIBXML_NOERROR)->body?->firstElementChild;
+        $was = null;
+        foreach ($page->getElementsByTagName('div') as $div) {
+            if (str_contains((string) $div->getAttribute('wire:snapshot'), '"name":"admin.platform.staff.index"')) {
+                $was = $div;
+                break;
+            }
+        }
+        expect($was)->not->toBeNull()->and($now)->not->toBeNull();
+        $was?->replaceWith($page->importNode($now, true));
+        file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
+    }
+    $acceptShot = function (string $name, string $token, ?User $as) use ($dir, $platform): void {
+        $this->flushSession();
+        $as === null ? auth()->logout() : $this->actingAs($as);
+        $html = $this->get(PlatformStaffInvitationMail::url($token))->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    };
+    $acceptShot('staff-accept-create', $toNew->token, null);
+    $acceptShot('staff-accept-wrong-account', $toNew->token, $top);
+    $acceptShot('staff-accept-closed', str_repeat('x', 64), null);
+    $known = User::factory()->create(['name' => 'Phạm Văn Toàn', 'email' => 'toan.pham@preview.test']);
+    $toKnown = $staffInvite($known->email, 'billing');
+    $acceptShot('staff-accept-join-signed-out', $toKnown->token, null);
+    $acceptShot('staff-accept-join', $toKnown->token, $known);
+    expect(file_get_contents($dir.'/staff.html'))->toContain('nhung.vo@preview.test', e(__('staff.status_expired')), e(__('staff.lock_self_change')))
+        ->and(file_get_contents($dir.'/staff-alone.html'))->toContain(e(__('staff.alone_title')))
+        ->and(file_get_contents($dir.'/staff-toast-undo.html'))->toContain('undoGroup')
+        ->and(file_get_contents($dir.'/staff-accept-join.html'))->toContain(e(__('staff.accept_join')));
 
     // «Website nền tảng»: the list, one website's overview, its «Tên miền» tab (the console's domain screen inside it)
     // and its «Tính năng» tab

@@ -1929,6 +1929,124 @@
         }
     }
 
+    /* data-cols="staff" (the platform's own staff, board c-nhan-su-van-hanh): a table from 768; below it a card:
+       name and status, then "group · second step · last sign-in" as plain words, then the row's button filling
+       its line beside ⋮. The reason a row is locked (.list-c-full) takes a line of its own at every width. */
+    .list-brk {
+        display: none;
+    }
+    @container list (width < 48rem) {
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-r:not(.list-hd) {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.25rem 0.5rem;
+            padding: 0.75rem;
+            padding-inline-start: 3.625rem; /* every line under the name starts where the name does */
+        }
+        .list-rows[data-cols='staff'] .list-brk {
+            display: block;
+            order: 3;
+            flex: 0 0 100%;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-main {
+            flex: 1 1 12em;
+            margin-inline-start: -2.875rem; /* the initials stand in the margin */
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-st {
+            display: block;
+            order: 2;
+            flex: 0 1 auto;
+            margin-inline-start: auto;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f {
+            display: block;
+            order: 4;
+        }
+        /* the « · » ends a fact instead of opening the next, so a line never starts with one */
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f::before {
+            content: none;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] :is(.list-c-f1, .list-c-f2)::after {
+            content: ' ·';
+        }
+        /* !important: the pill's own utilities sit in a later layer and would win. */
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f2 [data-s] {
+            display: inline !important;
+            padding: 0 !important;
+            background: none !important;
+            font-weight: 400 !important;
+            color: inherit !important;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f2 [data-s] svg {
+            display: none;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-act {
+            order: 5;
+            flex: 1 1 100%;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-acts {
+            flex: 1 1 auto;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-act [data-row-btn] {
+            display: inline-flex !important;
+            flex: 1 1 auto;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-full {
+            order: 6;
+            padding-inline-start: 0;
+        }
+    }
+    @container list (width >= 48rem) {
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-r {
+            flex-wrap: wrap;
+            row-gap: 0.25rem;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-main {
+            min-width: 9rem;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f1 {
+            flex: 0 0 7.5rem;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f2 {
+            flex: 0 0 9.375rem;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f3 {
+            display: none;
+            white-space: normal;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-st {
+            flex: 0 0 8.75rem;
+            min-width: 0;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-act {
+            flex: 0 0 calc(9.375rem + 7 * var(--user-text-boost));
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-full {
+            order: 9;
+            padding-inline-start: 2.875rem;
+        }
+    }
+    @container list (width >= 64rem) {
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f1 {
+            flex-basis: 9.375rem;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f2 {
+            flex-basis: 11.5rem;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-st {
+            flex-basis: 10.5rem;
+        }
+    }
+    @container list (width >= 73.75rem) {
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f2 {
+            flex-basis: 14rem;
+        }
+        .list-rows[data-kind='facts'][data-cols='staff'] .list-c-f3 {
+            display: block;
+            flex: 0 0 9.5rem;
+        }
+    }
     /* data-cols="sites" (the console's website list): the status column holds "Đang hoạt động" on one
        line and the actions column holds «Mở website» + ⋮ side by side at every text size (board 04
        .wn-row); the customer column shares the room with the name. */
