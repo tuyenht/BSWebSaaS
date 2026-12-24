@@ -8,6 +8,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\EntryCoverUsage;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Media\Models\Mediable;
 
 /**
@@ -15,7 +16,7 @@ use App\Modules\Media\Models\Mediable;
  * its cover_media_id: written when an entry is created with a picture, its picture changes or it is restored
  * from the Trash, in that save's transaction, whichever path saved it.
  *
- * Cleans an entry's block image and featured picture usage rows when the entry is PERMANENTLY
+ * Cleans an entry's block image, featured picture and document file rows when the entry is PERMANENTLY
  * deleted. `mediables` is a polymorphic soft-attachment (no FK back to entries), so a force-delete
  * would otherwise strand the entry's rows — leaving the media they referenced read as "used" by a gone entry forever
  * (a false "used" in the library filter).
@@ -70,7 +71,7 @@ final class EntryObserver
         Mediable::query()
             ->where('mediable_type', 'entry')
             ->where('mediable_id', $entry->id)
-            ->whereIn('collection', [BlockMediaUsage::COLLECTION, EntryCoverUsage::COLLECTION])
+            ->whereIn('collection', [BlockMediaUsage::COLLECTION, EntryCoverUsage::COLLECTION, LegalDocumentFiles::COLLECTION])
             ->delete();
     }
 }
