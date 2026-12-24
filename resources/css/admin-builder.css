@@ -283,11 +283,11 @@ html.pb-lock body {
 .pb-main-b {
     padding: 0 15px;
     border-color: transparent;
-    background: var(--color-admin-primary);
+    background: var(--color-primary);
     color: #fff;
 
     &:hover {
-        background: var(--color-admin-primary);
+        background: var(--color-primary);
         filter: brightness(0.95);
     }
 
