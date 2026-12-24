@@ -59,7 +59,7 @@
                                     <div class="flex flex-wrap items-start gap-4">
                                         <figure class="m-0 flex w-[10.5rem] shrink-0 flex-col items-center gap-1.5 rounded-md border border-border bg-white p-2">
                                             <img src="{{ $qr }}" width="150" height="150" alt="{{ __('admin.bl.qr_alt', ['amount' => OrderText::vnd($order['amount_vnd']), 'code' => $order['code']]) }}">
-                                            <figcaption class="text-center text-caption text-admin-dark">{{ __('admin.bl.qr_hint') }}</figcaption>
+                                            <figcaption class="text-center text-caption text-gray-900">{{ __('admin.bl.qr_hint') }}</figcaption>
                                         </figure>
                                         <div class="min-w-0 flex-[1_1_16.25rem]">
                                             @foreach ($transfer as $row)

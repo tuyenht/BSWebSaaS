@@ -6,7 +6,8 @@ namespace App\Modules\Billing\Support;
 
 /**
  * The name customers know a bank by, for the BIN a receiving account is set with (TransferAccount keeps the
- * BIN alone). A BIN that is not listed has no name here: the page then gives the BIN itself.
+ * BIN alone). Checked against VietQR's public bank list (api.vietqr.io/v2/banks).
+ * A BIN that is not listed has no name here: the page then gives the BIN itself.
  */
 final class BankName
 {

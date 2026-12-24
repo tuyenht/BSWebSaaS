@@ -172,7 +172,7 @@
                                         <legend class="mb-1.5 p-0 text-body font-medium text-text">{{ __('admin.bl.buyer_kind') }} <span class="text-danger-text" aria-hidden="true">*</span></legend>
                                         <div class="inline-flex max-w-full overflow-hidden rounded border border-border-input">
                                             @foreach (['person', 'company'] as $kind)
-                                                <label class="flex min-h-control cursor-pointer items-center gap-1.5 px-3.5 py-1.5 text-body text-text any-pointer-coarse:min-h-hit has-[:checked]:bg-admin-primary has-[:checked]:text-white has-[:disabled]:cursor-default has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-4 has-[:focus-visible]:outline-current">
+                                                <label class="flex min-h-control cursor-pointer items-center gap-1.5 px-3.5 py-1.5 text-body text-text any-pointer-coarse:min-h-hit has-[:checked]:bg-primary has-[:checked]:text-white has-[:disabled]:cursor-default has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-4 has-[:focus-visible]:outline-current">
                                                     <input type="radio" name="bl-buyer_kind" value="{{ $kind }}" wire:model.live="form.buyer_kind" class="peer sr-only" @if ($loop->first) id="bl-buyer_kind" @endif @disabled($still)>
                                                     <x-bs-admin::icon name="ri-check" class="size-ic hidden shrink-0 peer-checked:block" />
                                                     {{ __('admin.bl.kind_'.$kind) }}
