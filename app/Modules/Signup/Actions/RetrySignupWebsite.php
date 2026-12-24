@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Actions;
 
+use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Signup\Data\SignupWebsite;
 use App\Modules\Signup\Jobs\ProvisionSignupWebsite;
 use App\Modules\Signup\Support\PendingSignups;
+use App\Modules\Signup\Support\SignupMade;
 use App\Modules\Signup\Support\SignupProgress;
 use App\Modules\Signup\Support\SignupStage;
 use App\Modules\Signup\Support\SignupStore;
@@ -57,8 +59,11 @@ final readonly class RetrySignupWebsite
 
     public function __construct(private SignupProgress $progress, private PendingSignups $signups) {}
 
-    /** @param  SignupWebsite|null  $website  the retry form's fields, already checked as step 3 checks them */
-    public function handle(string $customer, int $userId, string $ip, ?SignupWebsite $website = null): string
+    /**
+     * @param  SignupWebsite|null  $website  the retry form's fields, already checked as step 3 checks them
+     * @param  string|null  $stamp  how the account was entered when the asking browser was given it (SignupMade); null: no browser asks
+     */
+    public function handle(string $customer, int $userId, string $ip, ?SignupWebsite $website = null, ?string $stamp = null): string
     {
         // one retry at a time per customer: a second press at the same moment reads the state the
         // first one leaves
@@ -69,7 +74,7 @@ final readonly class RetrySignupWebsite
         }
 
         try {
-            return $this->retry($customer, $userId, $ip, $website);
+            return $this->retry($customer, $userId, $ip, $website, $stamp);
         } finally {
             $store->forget($busy);
         }
@@ -87,13 +92,21 @@ final readonly class RetrySignupWebsite
             ->exists();
     }
 
-    private function retry(string $customer, int $userId, string $ip, ?SignupWebsite $website): string
+    private function retry(string $customer, int $userId, string $ip, ?SignupWebsite $website, ?string $stamp): string
     {
-        $next = DB::transaction(function () use ($customer, $userId, $ip, $website): ProvisionSignupWebsite|string {
+        $next = DB::transaction(function () use ($customer, $userId, $ip, $website, $stamp): ProvisionSignupWebsite|string {
             $customerId = DB::table('tenants')->where('ulid', $customer)->where('owner_user_id', $userId)->whereNull('deleted_at')
                 ->lock('for no key update')->value('id');
             if ($customerId === null) {
                 return self::REFUSED;
+            }
+            // looked at again under the lock a return takes first (ReopenSignup): a browser whose account came
+            // back to its holder in the meantime starts no run
+            if ($stamp !== null) {
+                $account = User::query()->find($userId);
+                if (! $account instanceof User || ! hash_equals(SignupMade::stampOf($account), $stamp)) {
+                    return self::REFUSED;
+                }
             }
             $input = $this->input($customer, Cast::int($customerId), $userId, $website);
             if ($input === null) {

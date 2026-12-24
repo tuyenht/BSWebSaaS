@@ -999,6 +999,51 @@ it('keeps a password reset by «Quên mật khẩu» from a sign-up proved befor
     expect(Auth::validate(['email' => $email, 'password' => SB_NEW_PASSWORD]))->toBeTrue();
 })->with(['a proved email' => 'yes', 'an email nobody proved' => null]);
 
+it('dates the proof of a code by its mail: a reset between the mail and the typing is newer', function (): void {
+    fakePwnedVerifier();
+    $email = spEmail();
+    sbAccount($email);
+    $user = User::query()->sole();
+
+    $GLOBALS['sbSession'] = null;
+    sbSend('GET', '/dang-ky')->assertOk();
+    sbSend('POST', '/dang-ky', ['name' => 'Tên Khác', 'email' => $email, 'phone' => '0909 999 999', 'password' => 'Mat-khau-khac-1234', 'terms' => '1'])
+        ->assertRedirect('https://signup.test/dang-ky')->assertSessionHasNoErrors();
+    $token = (string) app('session')->driver()->get(SignupController::TOKEN);
+    $this->travel(5)->minutes();
+
+    Livewire::withQueryParams(['token' => Password::createToken($user), 'email' => $email])->test(ResetPassword::class)
+        ->set('password', SB_NEW_PASSWORD)->set('password_confirmation', SB_NEW_PASSWORD)
+        ->call('resetPassword')->assertHasNoErrors()->assertSet('done', true);
+    $this->travel(3)->minutes();
+
+    sbSend('POST', '/dang-ky/xac-minh', ['code' => str_split(sbCode($email)), SignupController::FORM_KEY => SignupController::formKey($token)]);
+    expect(sbMade())->toBeNull()
+        ->and(Auth::validate(['email' => $email, 'password' => SB_NEW_PASSWORD]))->toBeTrue()
+        ->and(DB::table('audit_logs')->where('action', ReopenSignup::AUDIT)->count())->toBe(0);
+});
+
+it('starts no run for a browser whose account changed hands while it pressed «Thử lại»', function (): void {
+    $email = spEmail();
+    $customer = sbAccount($email);
+    sbReturn($email)->assertRedirect(route('signup.progress'));
+    app(SignupProgress::class)->failed($customer, 'error');
+    $runs = Queue::pushed(ProvisionSignupWebsite::class)->count();
+
+    // committed by someone else just as this press takes the customer's row
+    $done = false;
+    DB::listen(function (QueryExecuted $query) use ($email, &$done): void {
+        if (! $done && str_contains($query->sql, 'for no key update') && str_contains($query->sql, '"owner_user_id"')) {
+            $done = true;
+            DB::connection('pgsql_admin')->table('users')->where('email', $email)->update(['email_verified_at' => now()->addMinute()]);
+        }
+    });
+    sbSend('POST', '/dang-ky/thu-lai')->assertRedirect(route('signup.progress'));
+
+    expect($done)->toBeTrue()
+        ->and(Queue::pushed(ProvisionSignupWebsite::class)->count())->toBe($runs);
+});
+
 it('takes a proof of the same second as the newest one or a later one, and dates the account by it', function (): void {
     $email = spEmail();
     sbAccount($email);

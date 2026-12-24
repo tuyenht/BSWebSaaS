@@ -384,7 +384,9 @@ final class PendingSignups
             if (! $this->store()->add($this->usedKey($token), '', now()->addMinutes(self::PENDING_MINUTES))) {
                 return SignupRefusal::Expired;
             }
-            $this->markProved($token, now()->getTimestamp());
+            // the code proves the mailbox as of when it was mailed, however late it is typed: what the account's
+            // holder proved in between is newer
+            $this->markProved($token, Cast::int($sent['expires_at']) - self::CODE_MINUTES * 60);
             $this->dropCode($token);
 
             return $this->toSignup($token, $record);

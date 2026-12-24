@@ -386,7 +386,7 @@ final readonly class SignupWebsiteController
             $website = self::website($request);
         }
 
-        $outcome = $this->retry->handle($made['customer'], $made['user'], (string) $request->ip(), $website);
+        $outcome = $this->retry->handle($made['customer'], $made['user'], (string) $request->ip(), $website, $made['stamp']);
         if ($editing && $outcome === RetrySignupWebsite::THROTTLED) {
             return self::backToForm($request)->withErrors(['form' => __('signup.page.progress.notice.throttled')]);
         }
