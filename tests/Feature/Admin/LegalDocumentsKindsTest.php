@@ -7,7 +7,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Identity\Models\User;
-use App\Modules\Identity\Support\TeamContext;
+use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
