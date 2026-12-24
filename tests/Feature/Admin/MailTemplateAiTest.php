@@ -601,7 +601,7 @@ it('says how far each language is on the editor\'s language buttons', function (
         $c->call('open', 'contact')
             ->assertSee('Bản nguồn — nội dung gốc')
             ->assertSee(Locales::label('en').' — Còn 1 mẫu chưa dịch')
-            ->assertSee(Locales::label('ja').' — Còn 2 mẫu chưa dịch');
+            ->assertSee(Locales::label('ja').' — Chưa dịch mẫu nào');
     });
 });
 
