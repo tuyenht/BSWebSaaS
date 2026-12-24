@@ -588,6 +588,21 @@ describe('an unpaid website', function (): void {
             ->and(pwRefusal($this->owner))->toBe(PaidWebsiteRefused::ADDRESS_TAKEN);
     });
 
+    it('orders nothing for a website staff stopped after the press', function (string $status): void {
+        pwPausedOrder($this->owner);
+        $site = (int) pwSite()?->id;
+        pwEndUnpaid($site);
+        Cache::flush();
+        $run = pwPress($this->owner)->ulid;
+        $orders = DB::table('billing_checkouts')->count();
+        DB::connection('pgsql_admin')->table('sites')->where('id', $site)->update(['status' => $status]);
+        pwWork(pwJob($run));
+
+        expect(pwRead($this->owner, $run))->toEqual(new PaidWebsiteRun($run, PaidWebsiteRun::FAILED, null, PaidWebsiteRefused::ADDRESS_TAKEN))
+            ->and(DB::table('billing_checkouts')->count())->toBe($orders)
+            ->and(pwSite()?->status)->toBe($status);
+    })->with(['suspended', 'archived']);
+
     it('is told as done to the same press once it was paid for', function (): void {
         $run = pwPress($this->owner)->ulid;
         pwWork(pwJob($run));

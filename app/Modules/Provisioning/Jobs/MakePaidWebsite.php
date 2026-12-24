@@ -24,6 +24,7 @@ use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
 use App\Modules\Provisioning\Support\FirstOwner;
 use App\Modules\Provisioning\Support\PaidWebsitePrice;
 use App\Modules\Provisioning\Support\PaidWebsiteRuns;
+use App\Modules\Provisioning\Support\PaidWebsites;
 use App\Modules\Shared\Sites\PaidWebsiteRefused;
 use App\Modules\Shared\Sites\PaidWebsiteRun;
 use App\Modules\Shared\Support\Cast;
@@ -141,6 +142,10 @@ final class MakePaidWebsite implements ShouldBeEncrypted, ShouldBeUnique, Should
                 $runs->done($this->run, $order);
 
                 return;
+            }
+            if ($made !== null && ! in_array($made['status'], PaidWebsites::PAYABLE, true)) {
+                // staff stopped it since the press: paying would not open it, so nothing is ordered, as at the press
+                throw new PaidWebsiteRefused(PaidWebsiteRefused::ADDRESS_TAKEN);
             }
             $price->assertShown($this->planCode, $this->cycle, $this->shownVnd);
 

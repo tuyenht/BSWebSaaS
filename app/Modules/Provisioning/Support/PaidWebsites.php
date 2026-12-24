@@ -58,6 +58,9 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
 {
     private const int NAME_MAX = 255;
 
+    /** The states of a website that a payment still opens or keeps open; staff stopped any other. */
+    public const array PAYABLE = ['provisioning', 'active', 'paused'];
+
     public function __construct(
         private CurrentSite $current,
         private SupportSession $support,
@@ -230,13 +233,12 @@ final readonly class PaidWebsites implements PaidWebsiteStarter
     {
         $siteId = HostnameRegistry::verifiedSiteId($hostname);
         $ulid = $siteId === null ? null : DB::table('sites')->where('id', $siteId)->where('tenant_id', $customerId)
-            ->whereNull('deleted_at')->whereIn('status', ['provisioning', 'active', 'paused'])->value('ulid');
+            ->whereNull('deleted_at')->whereIn('status', self::PAYABLE)->value('ulid');
         if ($siteId === null || ! is_string($ulid) || PaidSitePlans::everPaid($siteId)) {
             return null;
         }
-        // one row per website of the customer
-        $made = TenantHistory::query()->where('tenant_id', $customerId)->where('kind', TenantHistory::KIND_SITE_CREATED)->get(['id', 'meta'])
-            ->contains(static fn (TenantHistory $row): bool => ($row->meta['site'] ?? null) === $ulid && ($row->meta[TenantHistory::AWAITS_PAYMENT] ?? false) === true);
+        $made = TenantHistory::query()->where('tenant_id', $customerId)->where('kind', TenantHistory::KIND_SITE_CREATED)
+            ->where('meta->site', $ulid)->where('meta->'.TenantHistory::AWAITS_PAYMENT, true)->exists();
 
         return $made ? $ulid : null;
     }
