@@ -24,6 +24,8 @@ use Throwable;
  * on or off). The page asks for the plan of the run (aiPlan), then sends its parts one after another
  * (aiPart, each one template in one language: MailTemplateAiRun), then draws what was written (aiShow).
  *
+ * The list leaves out the templates whose mail nothing sends yet (aiCounted()).
+ *
  * A copy is missing where the mail does not go out worded in that language (MailTemplateCopies::has):
  * a template nobody edited is sent in the wording the code has in each language, so it is not missing
  * and costs no AI word. The mails the platform words and the ones only the website's own people get in
@@ -140,7 +142,8 @@ trait TranslatesMailTemplates
     }
 
     /**
-     * The templates the board counts: turned on, worded by the website, sent in several languages.
+     * The templates the board counts: turned on, worded by the website, sent in several languages, and
+     * whose mail exists. One nothing sends yet takes no words here; its own editor still translates it.
      *
      * @return list<string>
      */
@@ -148,7 +151,8 @@ trait TranslatesMailTemplates
     {
         $off = app(MailTemplates::class)->offKeys();
 
-        return array_values(array_filter($this->visibleKeys(), static fn (string $key): bool => self::aiTranslatable($key) && ! in_array($key, $off, true)));
+        return array_values(array_filter($this->visibleKeys(), static fn (string $key): bool => self::aiTranslatable($key)
+            && MailTemplateCatalog::TEMPLATES[$key]['wired'] && ! in_array($key, $off, true)));
     }
 
     /**

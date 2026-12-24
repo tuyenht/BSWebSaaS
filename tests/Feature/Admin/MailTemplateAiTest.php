@@ -12,9 +12,12 @@ use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteProfile;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -54,10 +57,14 @@ function mtAiMember(array $permissions = ['settings.manage']): User
     return $member->fresh();
 }
 
-/** «EN: » before the words of a text, its markup kept. */
-function mtAiAnswer(string $text): string
+/** MT_AI_SUBJECT, or MT_AI_BODY for a formatted text, in English or Japanese. */
+function mtAiAnswer(string $text, string $to = 'en'): string
 {
-    return (string) preg_replace('/^(<p>)?/', '$1EN: ', $text, 1);
+    return match (true) {
+        ! str_starts_with($text, '<') => $to === 'ja' ? '{customer_name}様、ありがとうございます' : 'Thank you {customer_name}',
+        $to === 'ja' => '<p>{customer_name}様、<a href="https://example.com/a">このページ</a>をご覧ください</p>',
+        default => '<p>Hello {customer_name}, see <a href="https://example.com/a">this page</a></p>',
+    };
 }
 
 /**
@@ -126,7 +133,8 @@ function mtAiSays(string $line, string $key = 'contact', string $lang = 'en'): s
 }
 
 it('translates the copies a worded mail lacks, charging the words of each one once', function (): void {
-    mtAiOn();
+    // the first part is the English one, the second the Japanese one
+    mtAiOn(answer: fn (array $texts): array => array_map(fn (string $text): string => mtAiAnswer($text, count($GLOBALS['mt_ai_asked']) === 1 ? 'en' : 'ja'), $texts));
     $member = mtAiMember();
     $plan = [];
     mtAiOpen(function (Testable $c) use (&$plan): void {
@@ -153,9 +161,9 @@ it('translates the copies a worded mail lacks, charging the words of each one on
         ->and(array_column(mtAiEvents(), 'status'))->toBe(['ok', 'ok']);
 
     mtAiOpen(function (Testable $c) use ($charged): void {
-        expect(mtAiCopy('contact', 'en')->subject)->toBe('EN: '.MT_AI_SUBJECT)
-            ->and(mtAiCopy('contact', 'en')->body)->toContain('EN: ')->toContain('{customer_name}')->toContain('href="https://example.com/a"')
-            ->and(mtAiCopy('contact', 'ja'))->not->toBeNull()
+        expect(mtAiCopy('contact', 'en')->subject)->toBe('Thank you {customer_name}')
+            ->and(mtAiCopy('contact', 'en')->body)->toContain('Hello {customer_name}')->toContain('href="https://example.com/a"')
+            ->and(mtAiCopy('contact', 'ja')->subject)->toBe('{customer_name}様、ありがとうございます')
             ->and(mtAiCopy('contact', 'vi')->subject)->toBe(MT_AI_SUBJECT);
         // the same part again: the copy exists, so nothing is sent nor charged
         expect(mtAiReturned($c->call('aiPart', 'contact', 'en')))->toMatchArray(['ok' => false, 'words' => 0])
@@ -175,7 +183,7 @@ it('counts no mail nobody edited, which ships in each language, and sends only t
         mtAiPut(body: $vi['body']);
         expect(mtAiReturned($c->call('aiPart', 'contact', 'en'))['ok'])->toBeTrue()
             ->and($GLOBALS['mt_ai_asked'])->toBe([[MT_AI_SUBJECT]])
-            ->and(mtAiCopy('contact', 'en')->subject)->toBe('EN: '.MT_AI_SUBJECT)
+            ->and(mtAiCopy('contact', 'en')->subject)->toBe('Thank you {customer_name}')
             ->and(strip_tags(mtAiCopy('contact', 'en')->body))->toBe(strip_tags($en['body']));
 
         // saved without a change: the shipped wording is kept as the copy, without the AI
@@ -236,9 +244,151 @@ it('keeps and charges nothing when the translation lost a variable, a link or it
 })->with([
     'variable of the subject' => [fn (array $t): array => ['Thank you', mtAiAnswer($t[1])]],
     'variable renamed in the body' => [fn (array $t): array => [mtAiAnswer($t[0]), str_replace('{customer_name}', '{ten_khach}', $t[1])]],
+    'variable in two pairs of braces, in the subject' => [fn (array $t): array => ['Thank you {{customer_name}}', mtAiAnswer($t[1])]],
+    'variable in two pairs of braces, in the body' => [fn (array $t): array => [mtAiAnswer($t[0]), str_replace('{customer_name}', '{{customer_name}}', mtAiAnswer($t[1]))]],
     'link dropped' => [fn (array $t): array => [mtAiAnswer($t[0]), '<p>Hello {customer_name}, see this page</p>']],
-    'subject over its length' => [fn (array $t): array => [$t[0].str_repeat(' long', 60), mtAiAnswer($t[1])]],
+    'subject over its length' => [fn (array $t): array => [mtAiAnswer($t[0]).str_repeat(' long', 60), mtAiAnswer($t[1])]],
 ]);
+
+it('keeps and charges nothing when the answer is still in the source language, and names the template', function (string $subject, Closure $answer): void {
+    mtAiOn(answer: $answer);
+    mtAiOpen(function (Testable $c) use ($subject): void {
+        mtAiPut(subject: $subject);
+        expect(mtAiReturned($c->call('aiPart', 'contact', 'en')))->toMatchArray(['ok' => false, 'stop' => false, 'message' => mtAiSays('mt_ai_same'), 'words' => 0])
+            ->and(mtAiCopy('contact', 'en'))->toBeNull()
+            ->and(mtAiUsed())->toBe(0)
+            ->and(mtAiEvents())->toBe([['status' => 'skipped', 'error_code' => 'untranslated', 'units_charged' => 0]])
+            ->and(mtAiBook()->table('ai_usage_holds')->count())->toBe(0);
+    });
+})->with([
+    'the body as it was' => [MT_AI_SUBJECT, fn (array $t): array => [mtAiAnswer($t[0]), $t[1]]],
+    'the short subject as it was' => [MT_AI_SUBJECT, fn (array $t): array => [$t[0], mtAiAnswer($t[1])]],
+    'most of the body\'s words' => [MT_AI_SUBJECT, fn (array $t): array => [mtAiAnswer($t[0]), '<p>Dear {customer_name}, cảm ơn bạn đã xem <a href="https://example.com/a">trang này</a></p>']],
+    'a sentence typed without its marks' => ['Cam on quy khach {customer_name}', fn (array $t): array => [$t[0], mtAiAnswer($t[1])]],
+    'a subject of variables only' => [MT_AI_SUBJECT, fn (array $t): array => ['{customer_name}', mtAiAnswer($t[1])]],
+]);
+
+it('keeps a subject that is rightly the same in both languages', function (string $subject): void {
+    mtAiOn(answer: fn (array $t): array => [$t[0], mtAiAnswer($t[1])]);
+    mtAiOpen(function (Testable $c) use ($subject): void {
+        SiteProfile::query()->create(['brand_name' => 'Xưởng cơ khí Bảo Sơn']);
+        mtAiPut(subject: $subject);
+        expect(mtAiReturned($c->call('aiPart', 'contact', 'en')))->toMatchArray(['ok' => true, 'message' => ''])
+            ->and(mtAiCopy('contact', 'en')->subject)->toBe($subject)
+            ->and(mtAiUsed())->toBeGreaterThan(0);
+    });
+})->with([
+    'variables alone' => ['{site_name} – {customer_name}'],
+    'the website\'s name' => ['Xưởng cơ khí Bảo Sơn'],
+    'the website\'s name beside a variable' => ['{customer_name} – Xưởng cơ khí Bảo Sơn'],
+    'a name' => ['Nguyễn Văn An'],
+    'an address' => ['Hotline {hotline} – hotro.baoson.example.com'],
+    'a word both languages use' => ['Newsletter'],
+]);
+
+it('keeps each link\'s own address when the translation orders the sentence differently', function (): void {
+    mtAiOn(answer: fn (array $t): array => [mtAiAnswer($t[0]), '<p>Visit <a href="https://example.com/b">the website</a> or <a href="https://example.com/a">your account</a></p>']);
+    mtAiOpen(function (Testable $c): void {
+        mtAiPut(body: '<p>Vào <a href="https://example.com/a">tài khoản</a> hoặc <a href="https://example.com/b">trang web</a></p>');
+        expect(mtAiReturned($c->call('aiPart', 'contact', 'en'))['ok'])->toBeTrue()
+            ->and(mtAiCopy('contact', 'en')->body)->toBe('<p>Visit <a href="https://example.com/b">the website</a> or <a href="https://example.com/a">your account</a></p>');
+    });
+});
+
+it('keeps no translation that gives two links one address', function (): void {
+    mtAiOn(answer: fn (array $t): array => [mtAiAnswer($t[0]), '<p>Visit <a href="https://example.com/a">your account</a> or <a href="https://example.com/a">the website</a></p>']);
+    mtAiOpen(function (Testable $c): void {
+        mtAiPut(body: '<p>Vào <a href="https://example.com/a">tài khoản</a> hoặc <a href="https://example.com/b">trang web</a></p>');
+        expect(mtAiReturned($c->call('aiPart', 'contact', 'en')))->toMatchArray(['ok' => false, 'message' => mtAiSays('mt_ai_lost'), 'words' => 0])
+            ->and(mtAiCopy('contact', 'en'))->toBeNull()->and(mtAiUsed())->toBe(0);
+    });
+});
+
+it('takes the copy back when its words can no longer be charged', function (): void {
+    mtAiOn(answer: function (array $texts): array {
+        // a stalled worker: the words it held stopped counting while the AI worked
+        DB::connection('pgsql_admin')->table('ai_usage_holds')->where('site_id', 1)->update(['expires_at' => now()->addSeconds(30)]);
+
+        return array_map(mtAiAnswer(...), $texts);
+    });
+    mtAiOpen(function (Testable $c): void {
+        mtAiPut();
+        expect(mtAiReturned($c->call('aiPart', 'contact', 'en')))->toMatchArray(['ok' => false, 'message' => __('entries.ai.err_failed'), 'words' => 0])
+            ->and(mtAiCopy('contact', 'en'))->toBeNull()
+            ->and(mtAiCopy('contact', 'vi')->subject)->toBe(MT_AI_SUBJECT)
+            ->and(mtAiUsed())->toBe(0)
+            ->and(mtAiEvents())->toBe([['status' => 'skipped', 'error_code' => 'refused', 'units_charged' => 0]])
+            ->and(mtAiBook()->table('ai_usage_holds')->count())->toBe(0)
+            ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(1);
+    });
+});
+
+it('takes the copy and its charge back together when the request rolls back, and lets the words go', function (): void {
+    mtAiOn();
+    $member = mtAiMember();
+    mtAiOpen(fn () => mtAiPut(), $member);
+    try {
+        mtAiOpen(function (Testable $c): void {
+            expect(mtAiReturned($c->call('aiPart', 'contact', 'en'))['ok'])->toBeTrue()
+                ->and(mtAiCopy('contact', 'en'))->not->toBeNull()->and(mtAiUsed())->toBeGreaterThan(0);
+
+            throw new RuntimeException('the request failed after the part');
+        }, $member);
+    } catch (RuntimeException $e) {
+        expect($e->getMessage())->toBe('the request failed after the part');
+    }
+
+    expect(DB::connection('pgsql_admin')->table('mail_templates')->where('site_id', 1)->pluck('locale')->all())->toBe(['vi'])
+        ->and(mtAiUsed())->toBe(0)
+        ->and(mtAiEvents())->toBe([])
+        ->and(mtAiBook()->table('ai_usage_holds')->count())->toBe(0)
+        ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(1);
+
+    // nothing is left locked: the same part runs again and is charged once
+    mtAiOpen(function (Testable $c): void {
+        $part = mtAiReturned($c->call('aiPart', 'contact', 'en'));
+        expect($part['ok'])->toBeTrue()->and(mtAiUsed())->toBe($part['words']);
+    }, $member);
+});
+
+it('takes away with «Về mẫu gốc» a copy committed while the reset waited for the template', function (Closure $reset): void {
+    app(Tenancy::class)->enter(1, function () use ($reset): void {
+        mtAiPut();
+        $added = false;
+        // the reset has the rows it waited for: what the other request committed meanwhile is there now
+        DB::listen(function (QueryExecuted $query) use (&$added): void {
+            if ($added || ! str_contains($query->sql, 'mail_templates') || ! str_contains($query->sql, 'for update')) {
+                return;
+            }
+            $added = true;
+            DB::connection('pgsql_admin')->table('mail_templates')->insert([
+                'site_id' => 1, 'template_key' => 'contact', 'locale' => 'en', 'subject' => 'Thank you', 'body' => '<p>Hello</p>', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+
+        expect($reset(app(MailTemplateStore::class)))->toBe(2)
+            ->and($added)->toBeTrue()
+            ->and(MailTemplate::query()->count())->toBe(0);
+    });
+})->with([
+    'one template' => [fn (MailTemplateStore $store): int => $store->forget('contact')],
+    'the ones the website sees' => [fn (MailTemplateStore $store): int => $store->forgetAll(['contact', 'team_invite'])],
+    'all of them' => [fn (MailTemplateStore $store): int => $store->forgetAll()],
+]);
+
+it('leaves a template nothing sends yet out of the count and the run, and still translates it from its editor', function (string $key): void {
+    mtAiOn();
+    mtAiOpen(function (Testable $c) use ($key): void {
+        mtAiPut($key);
+        $c->call('$refresh')->assertSee('Mọi mẫu đã có bản dịch');
+        expect(mtAiReturned($c->call('aiPlan'))['jobs'])->toBe([]);
+
+        $c->call('open', $key)->assertSee('Dịch sang 2 ngôn ngữ');
+        expect(mtAiReturned($c->call('aiPlan', $key))['jobs'])->toBe([['key' => $key, 'lang' => 'en'], ['key' => $key, 'lang' => 'ja']])
+            ->and(mtAiReturned($c->call('aiPart', $key, 'en'))['ok'])->toBeTrue()
+            ->and(mtAiCopy($key, 'en')->subject)->toBe('Thank you {customer_name}');
+    });
+})->with(['welcome', 'pwchanged']);
 
 it('charges nothing when the AI brings nothing back, lets the words go and counts toward the pause', function (): void {
     mtAiOn(answer: fn (array $texts): array => []);
@@ -355,7 +505,7 @@ it('counts the mails turned on in the list, and offers the open one in its edito
             ->call('pickLang', 'en')->assertSee('Dịch bản '.Locales::label('en'));
         expect(mtAiReturned($c->call('aiPlan', 'contact', 'en'))['jobs'])->toBe([['key' => 'contact', 'lang' => 'en']]);
         $c->call('aiPart', 'contact', 'en');
-        $c->call('aiShow')->assertSet('lang', 'en')->assertSee('EN: Cảm ơn')->assertSee('Mẫu này đã có đủ bản dịch — không tốn từ AI nào');
+        $c->call('aiShow')->assertSet('lang', 'en')->assertSee('Thank you {customer_name}')->assertSee('Mẫu này đã có đủ bản dịch — không tốn từ AI nào');
         $c->call('pickLang', 'vi')->call('aiShow', 'en')->assertSet('lang', 'en');
         $c->call('aiShow', 'zh')->assertSet('lang', 'en');
     });

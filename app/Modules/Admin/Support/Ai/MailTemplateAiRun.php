@@ -15,6 +15,10 @@ use App\Modules\Admin\Support\Mail\MailTemplateStore;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\Content\TranslationLint;
+use App\Modules\Shared\Ai\Content\TranslationRules;
+use App\Modules\Shared\Ai\TranslationContext;
+use App\Modules\Shared\Ai\TranslationRole;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -33,7 +37,8 @@ use Throwable;
  *    source must still be the one read and the target still without a copy (the source's row is locked,
  *    the copy is an INSERT that never replaces). A text saved or put back meanwhile stays as it is.
  *  - A translation must keep the variables, the links and the tags of its source, and fit the fields;
- *    otherwise it is not kept, and the member is told which template.
+ *    otherwise it is not kept, and the member is told which template. Neither is one still in the
+ *    source language (untranslated()).
  *  - The words are held and charged as the other AI jobs' (AiTask::Translate through AiGateway): the
  *    source words sent are held before the call and charged once the copy is written, in the same
  *    savepoint. A call that writes nothing charges nothing, is recorded with its cost and counts
@@ -56,6 +61,9 @@ final readonly class MailTemplateAiRun
     /** Characters one call may send per word of `bs-ai.translate.max_words`, markup included (as AiTranslationRun). */
     private const int CHARS_PER_WORD = 12;
 
+    /** What TranslationLint calls an answer in the source language, or one that lost all its words. */
+    private const array UNTRANSLATED = ['untranslated', 'source_language_left', 'empty_answer'];
+
     public function __construct(
         private AiGateway $ai,
         private AiWordQuota $quota,
@@ -63,6 +71,7 @@ final readonly class MailTemplateAiRun
         private MailTemplateDefaults $defaults,
         private MailTemplateRenderer $renderer,
         private MailTemplateStore $store,
+        private SiteTranslationBrief $brief,
     ) {}
 
     /**
@@ -162,6 +171,11 @@ final readonly class MailTemplateAiRun
                 $this->spent($slot, 'skipped', 'markup');
 
                 return self::skip(__('admin.mt_ai_lost', $names));
+            }
+            if ($this->untranslated($source, $texts, array_keys($send), $to)) {
+                $this->spent($slot, 'skipped', 'untranslated');
+
+                return self::skip(__('admin.mt_ai_same', $names));
             }
             // the copy and its charge in one savepoint: neither is ever kept without the other
             $used = DB::transaction(function () use ($key, $to, $source, $texts, $slot, $units, $names): int {
@@ -291,14 +305,83 @@ final readonly class MailTemplateAiRun
     }
 
     /**
-     * What a translation must not change: the variables in its words, the link addresses and the tags
-     * (sorted: another language may order a sentence differently; a variable counts once).
+     * Whether a translated field is still in the source language, read without what both languages
+     * rightly share: the variables, the website's own name, the web and e-mail addresses. A field left
+     * with no word is never one, nor a name kept as it is (every word capitalized). Beyond that:
      *
-     * @return array{vars: list<string>, links: list<string>, tags: list<string>}
+     *  - TranslationLint's own finding, each field read as a headline: Vietnamese left as it was is found
+     *    at any length («Cảm ơn»), and enough Vietnamese words left in a changed text;
+     *  - the same text as the source holding a few words of a sentence, for the languages (and for
+     *    Vietnamese typed without its marks) that finding cannot tell. A shorter one is kept: it may be a
+     *    word both languages use.
+     *
+     * @param  Texts  $source
+     * @param  Texts  $texts
+     * @param  list<'subject'|'body'>  $sent
+     */
+    private function untranslated(array $source, array $texts, array $sent, string $to): bool
+    {
+        $from = $this->locales->default();
+        ['brand' => $brand, 'targetBrand' => $targetBrand] = $this->brief->site($from, $to);
+        $names = array_values(array_filter([$brand, $targetBrand], static fn (?string $name): bool => $name !== null && $name !== ''));
+        $was = [];
+        $is = [];
+        foreach ($sent as $field) {
+            $words = self::ownWords($source[$field], $names);
+            if (preg_match('/\p{L}/u', $words) === 1) {
+                $was[] = $words;
+                $is[] = self::ownWords($texts[$field], $names);
+            }
+        }
+        if ($was === []) {
+            return false;
+        }
+        $roles = array_fill(0, count($was), [TranslationRole::Title]);
+        foreach (TranslationLint::check($was, $is, $from, $to, new TranslationContext('page', brand: $brand, targetBrand: $targetBrand, roles: $roles)) as $issue) {
+            if ($issue->isBlock() && in_array($issue->code, self::UNTRANSLATED, true)) {
+                return true;
+            }
+        }
+        foreach ($was as $i => $words) {
+            // words in lower case, or the letters a Japanese sentence is built with: neither is a name
+            if ($words === $is[$i] && preg_match_all('/(?<![\p{L}\p{N}])\p{Ll}[\p{L}\p{M}]+|\p{Hiragana}/u', $words) >= TranslationRules::UNTRANSLATED_WORDS) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * A text's words without its tags, its variables, web and e-mail addresses and these names.
+     *
+     * @param  list<string>  $names
+     */
+    private static function ownWords(string $text, array $names): string
+    {
+        $text = (string) preg_replace(['/<[^>]*>/', '/\{[a-z][a-z0-9_]*\}/i'], ' ', $text);
+        $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5);
+        // ASCII only: a Japanese or Chinese sentence goes on right after an address, with no space
+        $text = (string) preg_replace('/https?:\/\/[!-~]+|[!-~]+@[!-~]+|(?<![\p{L}\p{N}])(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[!-~]*)?/u', ' ', $text);
+        foreach ($names as $name) {
+            $text = (string) preg_replace('/(?<![\p{L}\p{N}])'.preg_quote($name, '/').'(?![\p{L}\p{N}])/iu', ' ', $text);
+        }
+
+        return trim((string) preg_replace('/\s+/u', ' ', $text));
+    }
+
+    /**
+     * What a translation must not change: the variables in its words, the braces around none (a
+     * `{{name}}` would be mailed with a pair of them), the link addresses and the tags (sorted: another
+     * language may order a sentence differently; a variable counts once).
+     *
+     * @return array{vars: list<string>, braces: string, links: list<string>, tags: list<string>}
      */
     private static function marks(string $text): array
     {
-        preg_match_all('/\{[a-z][a-z0-9_]*\}/i', strip_tags($text), $vars);
+        $words = strip_tags($text);
+        preg_match_all('/\{[a-z][a-z0-9_]*\}/i', $words, $vars);
+        $braces = (string) preg_replace(['/\{[a-z][a-z0-9_]*\}/i', '/[^{}]+/'], '', $words);
         preg_match_all('/\bhref="([^"]*)"/i', $text, $links);
         preg_match_all('/<\/?[a-z][a-z0-9]*/i', $text, $tags);
         $vars = array_values(array_unique($vars[0]));
@@ -308,7 +391,7 @@ final readonly class MailTemplateAiRun
         sort($links);
         sort($tags);
 
-        return ['vars' => $vars, 'links' => $links, 'tags' => $tags];
+        return ['vars' => $vars, 'braces' => $braces, 'links' => $links, 'tags' => $tags];
     }
 
     /**
@@ -321,7 +404,8 @@ final readonly class MailTemplateAiRun
     private function write(string $key, string $to, array $source, array $texts): bool
     {
         // the website's row of the source, locked until the request commits: a save or «Về mẫu gốc» of
-        // it is either seen by the reads below or waits
+        // it is either seen by the reads below or waits, and a waiting «Về mẫu gốc» then takes this copy
+        // away too (MailTemplateStore::forgetAll)
         MailTemplate::query()->where('template_key', $key)->where('locale', $this->locales->default())->lockForUpdate()->first(['id']);
 
         return $this->still($key, $to, $source) && $this->store->add($key, $to, $texts['subject'], $texts['body']);

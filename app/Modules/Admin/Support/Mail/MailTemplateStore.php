@@ -45,17 +45,24 @@ final class MailTemplateStore
     /** «Về mẫu gốc»: the template's copies in every language go; the number removed. */
     public function forget(string $key): int
     {
-        return Cast::int(MailTemplate::query()->where('template_key', $key)->delete());
+        return $this->forgetAll([$key]);
     }
 
     /**
      * «Về mẫu gốc tất cả»: the copies of the templates the website sees (all of them without a list).
      *
+     * Two statements, in the request's transaction: a translation being written holds its source's row
+     * until it commits (MailTemplateAiRun::write), so taking the rows first waits for it, and the DELETE,
+     * which reads anew, sees the copy it added. One DELETE alone would wait too, then leave that copy.
+     *
      * @param  list<string>|null  $keys
      */
     public function forgetAll(?array $keys = null): int
     {
-        return Cast::int(MailTemplate::query()->when($keys !== null, fn ($q) => $q->whereIn('template_key', $keys))->delete());
+        $copies = fn () => MailTemplate::query()->when($keys !== null, fn ($q) => $q->whereIn('template_key', $keys));
+        $copies()->orderBy('id')->lockForUpdate()->pluck('id');
+
+        return Cast::int($copies()->delete());
     }
 
     /** A switch: the template goes on the website's off list, or comes off it. */

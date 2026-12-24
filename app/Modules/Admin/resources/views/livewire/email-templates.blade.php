@@ -24,10 +24,11 @@
         .($done ? 'border border-success-text/35 bg-success-soft text-success-text' : 'border border-dashed border-text-faint bg-surface text-text-muted');
 @endphp
 {{-- The AI run (Concerns\TranslatesMailTemplates) lives on the root, so it goes on when the editor opens or
-     closes: the plan, then one part after another (a template in one language each), then the stored text drawn. --}}
+     closes: the plan, then one part after another (a template in one language each), then the stored text drawn.
+     A part whose answer never came may have been written and charged: it is told so, and the run ends. --}}
 <div class="flex flex-col gap-3.5" x-data="{
     aiBusy: false,
-    aiTexts: {{ \Illuminate\Support\Js::from(['failed' => __('entries.ai.err_failed'), 'done' => __('admin.mt_ai_done'), 'unsaved' => __('entries.ai.err_unsaved')]) }},
+    aiTexts: {{ \Illuminate\Support\Js::from(['failed' => __('entries.ai.err_failed'), 'lost' => __('admin.mt_ai_no_reply'), 'done' => __('admin.mt_ai_done'), 'unsaved' => __('entries.ai.err_unsaved')]) }},
     aiToast(text, error) { $dispatch('bs-toast', error ? { text, icon: 'error', stay: true } : { text }) },
     aiNum(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
     aiDirty() { const el = $root.querySelector('[data-mt-editor]'); return el ? !! window.Alpine.$data(el).dirty : false },
@@ -43,7 +44,7 @@
             let part = null;
             try { part = await $wire.aiPart(job.key, job.lang) } catch (e) {}
             if (part && part.ok) { filled.push(job.lang); keys.add(job.key); words += part.words; left = part.left ?? 0; continue }
-            said.add(part ? part.message : this.aiTexts.failed);
+            said.add(part ? part.message : this.aiTexts.lost);
             if (! part || part.stop) break;
         }
         const show = key !== null && $wire.editing === key && $wire.lang === at && filled.length && ! filled.includes(at) ? filled[0] : null;
