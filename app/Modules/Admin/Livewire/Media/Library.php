@@ -1399,10 +1399,10 @@ final class Library extends Component
 
     /**
      * The «Dung lượng đã dùng» card from the library's totals (board 12): the level — `full` once the
-     * ceiling is reached, `warn` from 80 %, else `ok` — the bar's percent (at most 100) and the texts in
-     * megabytes to a tenth. As on the board, the level comes from the used figure the card shows (to a
-     * tenth of a megabyte), and the percent is rounded down from it, so the bar never reads 80 while
-     * the card is still `ok`, nor 100 before it says the room is used up. `full` (nothing more can be
+     * ceiling is reached, `warn` from 80 %, else `ok` — the bar's percent (at most 100) and the sizes in
+     * words (MediaStorage::figures(), which "Tổng quan" reads too). The level comes from the used
+     * figure to a tenth of a megabyte, and the percent is rounded down from it, so the bar never reads
+     * 80 while the card is still `ok`, nor 100 before it says the room is used up. `full` (nothing more can be
      * uploaded) only while the storage switch refuses uploads: with it off a website above its plan is
      * told so on the `warn` card, never «chưa tải thêm được», which would not be true.
      *
@@ -1411,22 +1411,17 @@ final class Library extends Component
      */
     public static function storageMeter(array $usage, bool $enforcing): array
     {
-        $used = max(0, $usage['used']);
-        $limit = max(0, $usage['limit']);
-        $share = MediaStorage::share($used, $limit);
-        $over = $share['over'];
-        $level = $over && $enforcing ? 'full' : ($share['warn'] ? 'warn' : 'ok');
-        $limitText = Bytes::megabytes($limit, 0);
-        $left = Bytes::megabytes(max(0, $limit - $used));
+        $room = MediaStorage::figures($usage['used'], $usage['limit']);
+        $level = $room['over'] && $enforcing ? 'full' : ($room['warn'] ? 'warn' : 'ok');
 
         return [
             'level' => $level,
-            'pct' => $share['pct'],
-            'used' => Bytes::megabytes($used),
-            'limit' => $limitText,
-            'status' => $over ? __('media.lib.st_used_all', ['limit' => $limitText])
-                : __($level === 'warn' ? 'media.lib.st_warn' : 'media.lib.st_left', ['left' => $left]),
-            'trash' => Bytes::megabytes(max(0, $usage['trash'])),
+            'pct' => $room['pct'],
+            'used' => $room['used'],
+            'limit' => $room['limit'],
+            'status' => $room['over'] ? __('media.lib.st_used_all', ['limit' => $room['limit']])
+                : __($level === 'warn' ? 'media.lib.st_warn' : 'media.lib.st_left', ['left' => $room['left']]),
+            'trash' => Bytes::ofPlan(max(0, $usage['trash']), max(0, $usage['limit'])),
         ];
     }
 

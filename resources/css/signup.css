@@ -87,6 +87,11 @@
     min-height: 44px;
 }
 
+.su-hd__r.su-hd__t {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 /* page and card */
 .su-main {
     display: flex;
@@ -371,6 +376,12 @@ a.su-btn {
     color: #fff;
 }
 
+.su-btn--o {
+    background: #fff;
+    color: var(--strong);
+    border-color: var(--bi);
+}
+
 .su-btn--dis,
 .su-btn[aria-disabled="true"] {
     background: #c7d0de;
@@ -384,7 +395,28 @@ a.su-btn {
     cursor: progress;
 }
 
+/* two buttons in a row; the main one takes the rest, or a row of its own when it does not fit */
+.su-acts {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 16px;
+}
+
+.su-acts .su-btn {
+    flex: none;
+    width: auto;
+}
+
+.su-acts .su-btn--f {
+    flex: 1 1 210px;
+}
+
 /* alerts */
+.su-h + .su-al {
+    margin-top: 14px;
+}
+
 .su-al {
     display: flex;
     gap: 10px;
@@ -405,6 +437,12 @@ a.su-btn {
     background: #eef3fb;
     border: 1px solid #c9d8f0;
     color: #1f3b66;
+}
+
+.su-al--warn {
+    background: #fff8e6;
+    border: 1px solid #f0d48a;
+    color: #6b4a00;
 }
 
 .su-al a,
@@ -503,6 +541,15 @@ button.su-lk {
     border-radius: 4px;
     background: var(--pf);
     animation: su-prog 1.6s ease-in-out infinite;
+}
+
+.su-dnl {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin: 12px 0 4px;
+    font-size: 15px;
+    overflow-wrap: anywhere;
 }
 
 @keyframes su-prog {
