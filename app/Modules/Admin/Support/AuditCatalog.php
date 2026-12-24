@@ -171,6 +171,7 @@ final class AuditCatalog
         'cms.taxonomy.updated' => [],
         'cms.taxonomy.moved' => [],
         'cms.taxonomy.deleted' => [],
+        'cms.legal_documents.section_opened' => [],
         'tenancy.domain.attached' => ['hostnames'],
         'tenancy.domain.verified' => ['hostname'],
         'tenancy.domain.primary_changed' => ['hostname'],
