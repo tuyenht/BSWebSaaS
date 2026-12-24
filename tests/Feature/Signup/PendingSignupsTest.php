@@ -576,3 +576,148 @@ it('never reports the number of codes when the alert number is 0', function (): 
     expect(app(PendingSignups::class)->sendCode(signupStart(), '203.0.113.7'))->toBeNull();
     Exceptions::assertNothingReported();
 });
+
+it('changes the email of a sign-up: a new token, the rest kept, and the old one over with its code', function (): void {
+    $signups = app(PendingSignups::class);
+    $old = signupStart();
+    $signups->sendCode($old, '203.0.113.7');
+    $oldCode = signupLastCode();
+
+    $new = (string) $signups->changeEmail($old, ' Binh@Example.VN ', '203.0.113.7', 'browser');
+    $changed = $signups->find($new);
+    expect($new)->toMatch('/\A[0-9a-f]{40}\z/')->not->toBe($old)
+        ->and($changed?->email)->toBe('binh@example.vn')
+        ->and($changed?->emailIdentity)->toBe('binh@example.vn')
+        ->and($changed?->name)->toBe('Nguyễn Văn An')
+        ->and($changed?->phone)->toBe('+84901234567')
+        ->and($changed?->password())->toBe('mot cau de nho 2026')
+        ->and($changed?->plan)->toBe('web-san-pham')
+        ->and($signups->find($old))->toBeNull()
+        ->and($signups->codeOut($old))->toBeFalse()
+        ->and($signups->verify($old, $oldCode))->toBe(SignupRefusal::Unknown)
+        // over, but not proved: nobody proved the old email
+        ->and($signups->proved($old))->toBeNull()
+        ->and($signups->sendCode($old, '203.0.113.7'))->toBe(SignupRefusal::Unknown)
+        ->and($signups->changeEmail($old, 'chi@example.vn', '203.0.113.7', 'browser'))->toBe(SignupRefusal::Unknown)
+        ->and($signups->verify($new, signupLastCode()))->toBeInstanceOf(PendingSignup::class);
+});
+
+it('leads from the old sign-up to the changed one only the session that changed it, however often', function (): void {
+    config(['signup.per_ip_per_hour' => 100]);
+    $signups = app(PendingSignups::class);
+    $first = signupStart();
+    $second = (string) $signups->changeEmail($first, 'binh@example.vn', '203.0.113.7', 'browser');
+    $third = (string) $signups->changeEmail($second, 'chi@example.vn', '203.0.113.7', 'browser');
+
+    expect($signups->latest($first, 'browser'))->toBe($third)
+        ->and($signups->latest($second, 'browser'))->toBe($third)
+        ->and($signups->latest($third, 'browser'))->toBe($third)
+        ->and($signups->latest($first, 'another'))->toBe($first);
+});
+
+it('counts a change against every limit of a new sign-up, so changing back and forth resets none', function (): void {
+    config(['signup.per_ip_per_hour' => 3]);
+    $signups = app(PendingSignups::class);
+    $token = signupStart('an@example.vn');
+    $signups->sendCode($token, '203.0.113.7');
+
+    $token = (string) $signups->changeEmail($token, 'binh@example.vn', '203.0.113.7', 'browser');
+    // back within the minute: the first email had a code just now
+    expect($signups->changeEmail($token, 'an@example.vn', '203.0.113.7', 'browser'))->toBe(SignupRefusal::ResendTooSoon);
+    $this->travel(61)->seconds();
+    // the network started its three (the refused try counts too)
+    expect($signups->changeEmail($token, 'an@example.vn', '203.0.113.7', 'browser'))->toBe(SignupRefusal::IpLimit)
+        ->and($signups->find($token)?->email)->toBe('binh@example.vn');
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 2);
+
+    // an email that had its five codes of the day gets none through a change either
+    foreach (range(1, 4) as $n) {
+        $other = signupStart('an@example.vn', "198.51.100.{$n}");
+        expect($signups->sendCode($other, "198.51.100.{$n}"))->toBeNull();
+        $this->travel(61)->seconds();
+    }
+    expect($signups->changeEmail($token, 'an@example.vn', '198.51.100.9', 'browser'))->toBe(SignupRefusal::DailyMailCap)
+        ->and($signups->mailsUsedUp($other))->toBeTrue()
+        ->and($signups->mailsUsedUp($token))->toBeFalse();
+});
+
+it('counts a sign-up whose email is being changed as over, never as proved', function (): void {
+    $store = signupRaceStore();
+    $signups = app(PendingSignups::class);
+    $token = signupStart();
+
+    // the claim is made and the code is out, the old sign-up not yet forgotten
+    $proved = $left = null;
+    $store->on('after', 'signup:mail-all', function () use ($signups, $token, &$proved, &$left): void {
+        $left = $signups->find($token);
+        $proved = $signups->proved($token);
+    });
+    $signups->changeEmail($token, 'binh@example.vn', '203.0.113.7', 'browser');
+
+    expect($left)->toBeInstanceOf(PendingSignup::class)->and($proved)->toBeNull();
+});
+
+it('lets one sign-up change its email five times, from however many networks', function (): void {
+    $signups = app(PendingSignups::class);
+    $token = signupStart('an@example.vn');
+    foreach (range(1, PendingSignups::EMAIL_CHANGES) as $n) {
+        $token = $signups->changeEmail($token, "nguoi{$n}@example.vn", "198.51.100.{$n}", 'browser');
+        expect($token)->toBeString();
+    }
+
+    expect($signups->changeEmail($token, 'nua@example.vn', '198.51.100.99', 'browser'))->toBe(SignupRefusal::ChangeLimit)
+        ->and($signups->find($token)?->email)->toBe('nguoi5@example.vn');
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 5);
+});
+
+it('lets only one of a right code and a change of email at once pass, and only one of two changes', function (): void {
+    $store = signupRaceStore();
+    $signups = app(PendingSignups::class);
+    $token = signupStart();
+    $signups->sendCode($token, '203.0.113.7');
+    $code = signupLastCode();
+
+    // the check has read the code; the email is changed meanwhile
+    $changed = null;
+    $store->on('after', 'signup:attempts:', function () use ($signups, $token, &$changed): void {
+        $changed = $signups->changeEmail($token, 'binh@example.vn', '203.0.113.7', 'browser');
+    });
+    expect($signups->verify($token, $code))->toBe(SignupRefusal::Expired)
+        ->and($changed)->toBeString()
+        ->and($signups->proved((string) $changed))->toBeNull();
+
+    // the change is past the look at the sign-up; the right code is checked meanwhile
+    $code = signupLastCode();
+    $proved = null;
+    $store->on('after', 'signup:mail-day:', function () use ($signups, $changed, $code, &$proved): void {
+        $proved = $signups->verify((string) $changed, $code);
+    });
+    expect($signups->changeEmail((string) $changed, 'chi@example.vn', '203.0.113.7', 'browser'))->toBe(SignupRefusal::Unknown)
+        ->and($proved)->toBeInstanceOf(PendingSignup::class)
+        ->and($signups->proved((string) $changed)?->email)->toBe('binh@example.vn');
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 2);
+
+    // two changes, each to its own email: one code
+    $token = signupStart('dung@example.vn');
+    $second = null;
+    $store->on('after', 'signup:mail-day:', function () use ($signups, $token, &$second): void {
+        $second = $signups->changeEmail($token, 'em@example.vn', '203.0.113.7', 'browser');
+    });
+    expect($signups->changeEmail($token, 'gia@example.vn', '203.0.113.7', 'browser'))->toBe(SignupRefusal::Unknown)
+        ->and($second)->toBeString()
+        ->and($signups->latest($token, 'browser'))->toBe($second);
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 3);
+});
+
+it('leaves the sign-up and its code as they were when the code for the new email cannot be mailed', function (): void {
+    $signups = app(PendingSignups::class);
+    $token = signupStart();
+    $signups->sendCode($token, '203.0.113.7');
+    $code = signupLastCode();
+
+    Notification::shouldReceive('send')->once()->andThrow(new RuntimeException('no outbox'));
+    expect(fn () => $signups->changeEmail($token, 'binh@example.vn', '203.0.113.7', 'browser'))->toThrow(RuntimeException::class, 'no outbox');
+
+    expect($signups->latest($token, 'browser'))->toBe($token)
+        ->and($signups->verify($token, $code))->toBeInstanceOf(PendingSignup::class);
+});
