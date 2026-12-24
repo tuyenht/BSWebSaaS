@@ -12415,6 +12415,7 @@
     "sections.legal_documents.entries.bulk_governed": ":count 份文件正在走审批流程，保持不变——请逐份打开审批。",
     "sections.legal_documents.entries.bulk_path_taken": ":count 份文件未能发布：其路径已被其他内容使用——请逐份打开查看是哪个路径。",
     "sections.legal_documents.entries.bulk_expired": ":count 份文件未能发布：已过下线时间——请逐份打开，修改或清除下线时间后重新发布。",
+    "sections.legal_documents.entries.bulk_blocked": ":count 份文件因构建的内容仍有错误需修正（示例文字、占位符或失效引用）而未发布 — 请逐份打开，在构建器的布局选项卡中查看后重新发布。",
     "sections.legal_documents.entries.bulk_failed": ":count 份文件无法完成——请逐份打开查看原因。",
     "sections.legal_documents.entries.bulk_conflict": "有其他人正在更改这些文件，因此未做任何更改。请重试。",
     "sections.legal_documents.entries.wf_off_text": "文件将不再显示在网站上，目前也无法从列表中恢复。",

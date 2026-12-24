@@ -12415,6 +12415,7 @@
     "sections.legal_documents.entries.bulk_governed": ":count 件の文書は承認フローの対象のため、そのままにしました。それぞれ開いて承認してください。",
     "sections.legal_documents.entries.bulk_path_taken": ":count 件の文書は公開できませんでした：パスが他のコンテンツで既に使用されています。それぞれ開いてどのパスかご確認ください。",
     "sections.legal_documents.entries.bulk_expired": ":count 件の文書は公開できませんでした：サイトから外す日時を過ぎています。それぞれ開き、その日時を変更または削除してから、もう一度公開してください。",
+    "sections.legal_documents.entries.bulk_blocked": ":count 件の文書は構築した内容に要修正のエラー（サンプル文、プレースホルダー、壊れた参照）があるため公開されませんでした — 各文書を開き、ページビルダーのレイアウトタブを確認してから再度公開してください。",
     "sections.legal_documents.entries.bulk_failed": ":count 件の文書は実行できませんでした。それぞれ開いて原因をご確認ください。",
     "sections.legal_documents.entries.bulk_conflict": "他のユーザーが同じ文書を変更中のため、何も変更されませんでした。もう一度お試しください。",
     "sections.legal_documents.entries.wf_off_text": "文書はサイトに表示されなくなり、一覧から元に戻すことはまだできません。",

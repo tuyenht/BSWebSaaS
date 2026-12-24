@@ -12415,6 +12415,7 @@
     "sections.legal_documents.entries.bulk_governed": ":count văn bản đang theo quy trình duyệt nên giữ nguyên — mở từng văn bản để duyệt.",
     "sections.legal_documents.entries.bulk_path_taken": ":count văn bản chưa đăng được vì đường dẫn đã có nội dung khác dùng — mở từng văn bản để xem đường dẫn nào.",
     "sections.legal_documents.entries.bulk_expired": ":count văn bản chưa đăng được vì đã qua giờ gỡ khỏi website — mở từng văn bản, dời hoặc xóa giờ gỡ rồi đăng lại.",
+    "sections.legal_documents.entries.bulk_blocked": ":count văn bản chưa đăng được vì nội dung dựng còn lỗi phải sửa (chữ mẫu, ô giữ chỗ hoặc tham chiếu hỏng) — mở từng văn bản, xem thẻ Bố cục trong Trình dựng rồi đăng lại.",
     "sections.legal_documents.entries.bulk_failed": ":count văn bản không thực hiện được — mở từng văn bản để xem vì sao.",
     "sections.legal_documents.entries.bulk_conflict": "Có người khác đang thay đổi cùng các văn bản này nên chưa văn bản nào được đổi. Vui lòng thử lại.",
     "sections.legal_documents.entries.wf_off_text": "Văn bản sẽ không còn hiện trên website và chưa thể đưa lại từ danh sách.",

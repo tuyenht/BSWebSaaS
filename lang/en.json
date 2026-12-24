@@ -12415,6 +12415,7 @@
     "sections.legal_documents.entries.bulk_governed": ":count follow an approval workflow and were left as they were — open each to review.",
     "sections.legal_documents.entries.bulk_path_taken": ":count could not be published: their path is already used by other content — open each to see which path.",
     "sections.legal_documents.entries.bulk_expired": ":count could not be published: they are past their time to leave the website — open each, move or clear that time, then publish again.",
+    "sections.legal_documents.entries.bulk_blocked": "Not published because of errors in the built content (sample text, a placeholder or a broken reference): :count. Open each document, check the Layout tab in the Page builder, then publish again.",
     "sections.legal_documents.entries.bulk_failed": ":count could not be done — open each to see why.",
     "sections.legal_documents.entries.bulk_conflict": "Someone else is changing these documents right now, so nothing was changed. Please try again.",
     "sections.legal_documents.entries.wf_off_text": "The document will no longer show on the website, and it cannot be brought back from the list yet.",
