@@ -38,9 +38,10 @@ test('a figure near an edge of the plot moves inside it, any other stays', () =>
 
 const own = {};
 const box = (answer) => Object.assign(bsViewsDays(), {
+    $nextTick(run) { run(); },
     $refs: {
-        btn: { contains: (el) => el === own },
-        pop: { dataset: { from: '2026-12-18', to: '2026-12-24', both: 'Chọn đủ', order: 'Đổi lại', lost: 'Mất kết nối' } },
+        btn: { contains: (el) => el === own, focus() { this.pressed = (this.pressed || 0) + 1; } },
+        pop: { dataset: { from: '2026-12-18', to: '2026-12-24', both: 'Chọn đủ', order: 'Đổi lại', lost: 'Mất kết nối', close: 'Đóng' } },
     },
     $wire: { sent: [], async applyViewsDays(...days) { this.sent.push(days); if (answer instanceof Object) { throw answer; } return answer; } },
 });
@@ -89,8 +90,58 @@ test('a press outside closes the box, a press on its own button is left to the b
     one.toggle();
     one.leave({ target: own });
     assert.equal(one.open, true);
+    one.away = true;
     one.leave({ target: {} });
     assert.equal(one.open, false);
+    // the focus stays where the press put it
+    assert.equal(one.$refs.btn.pressed, undefined);
+    one.toggle();
+    assert.equal(one.away, false);
+});
+
+test('closing from the box itself, or applying its days, gives the focus back to «Chọn ngày»', async () => {
+    const one = box('');
+    one.toggle();
+    one.close();
+    assert.equal(one.$refs.btn.pressed, 1);
+    one.toggle();
+    await one.apply();
+    assert.equal(one.$refs.btn.pressed, 2);
+});
+
+test('a lost request of a range button or «Thử lại» says so, and nothing else does', () => {
+    const said = [];
+    globalThis.window = { bsToast: (toast) => said.push(toast) };
+    let intercept;
+    let stopped = false;
+    const one = box('');
+    one.$wire.$intercept = (callback) => { intercept = callback; return () => { stopped = true; }; };
+    one.init();
+
+    /** One request of an action, ending without an answer (`status` null) or with a failed one. */
+    const lose = (name, params, status) => {
+        const on = {};
+        let prevented = false;
+        intercept({ action: { name, params }, onFailure: (f) => { on.failure = f; }, onError: (f) => { on.error = f; } });
+        if (status === null) {
+            on.failure?.();
+        } else {
+            on.error?.({ response: { status }, preventDefault: () => { prevented = true; } });
+        }
+        return prevented;
+    };
+
+    assert.equal(lose('setViewsRange', ['year'], null), false);
+    assert.equal(lose('retry', ['chart'], 503), true);
+    assert.deepEqual(said, Array(2).fill({ text: 'Mất kết nối', icon: 'error', stay: true, close: 'Đóng' }));
+    assert.equal(lose('setViewsRange', ['30d'], 419), false);
+    lose('retry', ['todo'], null);
+    lose('applyViewsDays', [], null);
+    assert.equal(said.length, 2);
+
+    one.destroy();
+    assert.equal(stopped, true);
+    delete globalThis.window;
 });
 
 test('a box closed while its days are on their way stays closed', async () => {
@@ -100,6 +151,15 @@ test('a box closed while its days are on their way stays closed', async () => {
     one.close();
     await answer;
     assert.equal(one.open, false);
+});
+
+test('days applied after a press outside closed the box leave the focus alone', async () => {
+    const one = box('');
+    one.toggle();
+    const answer = one.apply();
+    one.leave({ target: {} });
+    await answer;
+    assert.equal(one.$refs.btn.pressed, undefined);
 });
 
 test('a second press while the days are on their way sends nothing', async () => {

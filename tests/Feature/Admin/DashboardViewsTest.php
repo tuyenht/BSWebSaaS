@@ -230,7 +230,10 @@ it('marks the days before the first counted one, and says since when it counts',
             ->assertSee('Cột kẻ sọc là hôm nay, chưa hết ngày nên còn thấp; trung bình không tính cột này.');
         expect(substr_count($page->html(), 'data-k="pre"'))->toBe(3)
             ->and(substr_count($page->html(), 'data-k="part"'))->toBe(1)
-            ->and(dviewsSaid($page))->toBe('Lượt xem website 18/12–24/12/2026: 7 cột theo ngày, cao nhất 5 lượt vào 23/12/2026, trung bình 3 lượt mỗi ngày (không tính hôm nay), tổng 10 lượt. Đếm từ ngày 21/12/2026. Cột cuối là hôm nay, chưa hết ngày.');
+            ->and(dviewsSaid($page))->toBe('Lượt xem website 18/12–24/12/2026: 7 cột theo ngày, cao nhất 5 lượt vào 23/12/2026, trung bình 2,5 lượt mỗi ngày (không tính hôm nay và ngày đầu chưa đủ giờ), tổng 10 lượt. Đếm từ ngày 21/12/2026. Cột cuối là hôm nay, chưa hết ngày.');
+
+        // days that end before today have only the first counted day to leave out
+        $page->call('applyViewsDays', '2026-12-20', '2026-12-23')->assertSee('(không tính ngày đầu chưa đủ giờ)')->assertDontSee('không tính hôm nay');
 
         $page->call('setViewsRange', 'year')->assertSee('title="tháng 11/2026: chưa đếm"', false)
             ->assertSee('title="tháng 12/2026: 10 lượt (chưa hết tháng)"', false)
@@ -279,7 +282,11 @@ it('counts a website created later from its own first day', function (): void {
     dviewsRows(1, ['2027-01-11' => 6]);
 
     dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $page) => $page
-        ->assertSee('Đếm từ ngày 09/01/2027.')->assertSee('title="08/01/2027: chưa đếm"', false)->assertSee('title="09/01/2027: 0 lượt"', false));
+        ->assertSee('Website được tạo ngày 09/01/2027, lượt xem được đếm từ ngày đó. Trước ngày này (vạch gạch đứt) website chưa được tạo.')
+        ->assertDontSee('không phải website không có khách')
+        ->assertSee('title="08/01/2027: chưa đếm"', false)->assertSee('title="09/01/2027: 0 lượt"', false)
+        // a year from the month before it was created
+        ->call('setViewsRange', 'year')->assertSee('Website được tạo ngày 09/01/2027,'));
 });
 
 it('leaves the partly counted first month of a year out of the average, and always says since when it counts', function (string $today, bool $dashed): void {
@@ -323,8 +330,10 @@ it('says nothing of stripes on a day without a view so far', function (): void {
     $this->travelTo(CarbonImmutable::parse('2026-12-24 03:00', 'UTC'));
     dviewsRows(1, ['2026-12-01' => 2, '2026-12-23' => 5]);
 
-    dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $page) => $page->assertSee('bsViewsChart', false)
-        ->assertDontSee('Cột kẻ sọc')->assertSee('(không tính hôm nay)'));
+    dviewsScreen(dviewsMember(['settings.manage']), function (Testable $page): void {
+        $page->assertSee('bsViewsChart', false)->assertDontSee('Cột kẻ sọc')->assertSee('(không tính hôm nay)');
+        expect(dviewsSaid($page))->toEndWith('lượt.')->not->toContain('Cột cuối');
+    });
 });
 
 it('writes one view in the singular in English', function (): void {
@@ -351,6 +360,7 @@ it('takes a range only through its two actions', function (string $property): vo
 it('closes the box of days on a press outside it, and tells it what to say without the server', function (): void {
     dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $page) => $page
         ->assertSee('x-on:click.outside="leave($event)"', false)->assertSee('x-ref="btn"', false)
+        ->assertSee('x-trap.noreturn="open && !away"', false)->assertSee('data-close="'.e(__('admin.close')).'"', false)
         ->assertSee('data-both="'.e(__('dash.ch_err_both')).'"', false)->assertSee('data-order="'.e(__('dash.ch_err_order')).'"', false)
         ->assertSee('data-lost="'.e(__('admin.nav_loading.failed_text')).'"', false));
 });

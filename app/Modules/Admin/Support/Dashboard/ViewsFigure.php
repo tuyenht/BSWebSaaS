@@ -10,8 +10,9 @@ use Carbon\CarbonImmutable;
  * «Lượt xem website» ready to draw: a column for every day (or month) of the range, with the axis, the
  * highest column, the average and the total. A column before the website's first counted day is not a 0
  * but «not counted» (pre); the one of today, or of this month, is not over yet (part). The average is of
- * the counted columns that are over, or of the counted ones when none is; a month counted only from
- * some day in its middle is left out as well, while another whole month is there. Pure.
+ * the counted columns that are over, or of the counted ones when none is; a first column counted only
+ * in part (the first counted day, or in a year a month counted from some day in its middle) is left
+ * out as well, while another whole one is there. Pure.
  */
 final readonly class ViewsFigure
 {
@@ -26,8 +27,8 @@ final readonly class ViewsFigure
      * @param  bool  $unfinished  today's (this month's) counted column is in the range
      * @param  bool  $striped  that column has a view, so its stripes can be seen
      * @param  bool  $leftOut  the average leaves that column out
-     * @param  bool  $partlyCounted  a year: the first counted day is in the range and not the first of its month
-     * @param  bool  $firstLeftOut  the average leaves that month out
+     * @param  bool  $partlyCounted  the first counted day is in the range and, in a year, not the first of its month
+     * @param  bool  $firstLeftOut  the average leaves that day (that month) out
      */
     private function __construct(
         public ChartScale $scale,
@@ -58,8 +59,9 @@ final readonly class ViewsFigure
         $highest = 0;
         $total = $over = $overTotal = $counted = 0;
         $unfinished = $striped = false;
-        $partly = $range->monthly() && $since !== null && $since >= $range->from->toDateString() && ! str_ends_with($since, '-01');
-        $partlyViews = null; // that month's views, once it is over
+        $partly = $since !== null && $since >= $range->from->toDateString() && $since <= $range->to->toDateString()
+            && ! ($range->monthly() && str_ends_with($since, '-01'));
+        $partlyViews = null; // that day's (that month's) views, once it is over
         foreach ($range->columns() as $i => $at) {
             $key = $range->keyOf($at);
             $pre = $key < $first;

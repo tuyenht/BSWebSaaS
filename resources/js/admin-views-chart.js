@@ -3,7 +3,7 @@
 // the widths on screen, whether every column shows its figure and which days are written under them, and
 // decides again when the card or the text size changes. bsViewsDays is the «Chọn ngày» box: a missing
 // day or the wrong order is said at once, and the server checks the days again and answers with the hint
-// to show.
+// to show. It also says so when a range button or «Thử lại» of the card gets no answer.
 
 /** Every figure fits over its own column (34px at most) with a hair to spare. */
 export function figuresFit(widths, column) {
@@ -80,20 +80,46 @@ export function bsViewsDays() {
         from: '',
         to: '',
         err: '',
+        // pressed outside: the box lets go of the focus before the press moves it
+        away: false,
+        init() {
+            this.stop = this.$wire.$intercept(({ action, onError, onFailure }) => {
+                if (action.name !== 'setViewsRange' && !(action.name === 'retry' && action.params?.[0] === 'chart')) {
+                    return;
+                }
+                const say = () => {
+                    const { lost, close } = this.$refs.pop.dataset;
+                    window.bsToast?.({ text: lost, icon: 'error', stay: true, close });
+                };
+                onFailure(say);
+                onError(({ response, preventDefault }) => {
+                    if (response && response.status < 500) {
+                        return;
+                    }
+                    preventDefault();
+                    say();
+                });
+            });
+        },
+        destroy() {
+            this.stop?.();
+        },
         toggle() {
             if (!this.open) {
                 const { from, to } = this.$refs.pop.dataset;
-                Object.assign(this, { from, to, err: '' });
+                Object.assign(this, { from, to, err: '', away: false });
             }
             this.open = !this.open;
         },
+        /** Escape, «Hủy» and «Áp dụng»: the focus goes back to «Chọn ngày», once the box has let go of it. */
         close() {
             this.open = false;
+            this.$nextTick(() => this.$refs.btn.focus());
         },
-        /** A press outside the box; its own button already opens and closes it. */
+        /** A press outside the box leaves the focus where it went; the box's own button opens and closes it. */
         leave(event) {
             if (!this.$refs.btn.contains(event.target)) {
-                this.close();
+                this.open = false;
             }
         },
         async apply() {
@@ -108,7 +134,7 @@ export function bsViewsDays() {
             this.busy = true;
             try {
                 this.err = (await this.$wire.applyViewsDays(this.from, this.to)) || '';
-                if (!this.err) {
+                if (!this.err && this.open) {
                     this.close();
                 }
             } catch (failed) {

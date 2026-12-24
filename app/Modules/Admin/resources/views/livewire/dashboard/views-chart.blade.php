@@ -20,12 +20,20 @@
     $vFig = $vData !== null && $vData['oldest'] !== null ? ViewsFigure::of($vRange, $vData['views'], $vData['since'], $views['today'], $locale) : null;
     $vBy = $vRange->monthly() ? 'month' : 'day';
     $vSince = $vData !== null && $vData['since'] !== null ? $vDates->day(CarbonImmutable::parse($vData['since'], 'UTC')) : '';
-    // The average leaves today's column (this month's) out while another counted one is there, and a first
-    // month counted from its middle while a whole one is there, and says so.
-    $vWithout = $vFig?->leftOut ? __('dash.ch_wo', ['now' => __($vFig->firstLeftOut ? 'dash.ch_now_first' : 'dash.ch_now_'.$vBy)]) : '';
+    // The average leaves today's column (this month's) out while another counted one is there, and a partly
+    // counted first day (month) while a whole one is there, and says so.
+    $vOut = match (true) {
+        $vFig === null => null,
+        $vFig->leftOut && $vFig->firstLeftOut => $vRange->monthly() ? 'dash.ch_now_first' : 'dash.ch_now_first_day',
+        $vFig->leftOut => 'dash.ch_now_'.$vBy,
+        $vFig->firstLeftOut => 'dash.ch_now_only_first_day',
+        default => null,
+    };
+    $vWithout = $vOut === null ? '' : __('dash.ch_wo', ['now' => __($vOut)]);
     $vSaysSince = $vFig !== null && ($vFig->someBefore || $vFig->partlyCounted);
     $vNotes = $vFig === null ? [] : array_filter([
-        $vSaysSince && ! $vFig->allBefore ? __($vFig->someBefore ? 'dash.ch_note_since' : 'dash.ch_note_since_all', ['day' => $vSince]) : null,
+        // a website created after counting began had no visitor to miss before that day
+        $vSaysSince && ! $vFig->allBefore ? __('dash.ch_note_'.($vData['new'] ? 'new' : 'since').($vFig->someBefore ? '' : '_all'), ['day' => $vSince]) : null,
         $vFig->striped ? __('dash.ch_note_'.($vFig->leftOut ? 'part_' : 'only_').$vBy) : null,
         __('dash.ch_note_fresh'),
     ]);
@@ -60,9 +68,9 @@
                         aria-pressed="{{ $vRange->key === 'custom' ? 'true' : 'false' }}" class="{{ $vRange->key === 'custom' ? $vChipOn : $vChipOff }}">
                     <x-bs-admin::icon name="ri-calendar-2" class="size-ic" />{{ __('dash.ch_pick') }}
                 </button>
-                <div x-ref="pop" x-show="open" x-cloak x-trap="open" x-on:keydown.escape.window="open && close()" x-on:click.outside="leave($event)" role="dialog" aria-label="{{ __('dash.ch_pop') }}"
+                <div x-ref="pop" x-show="open" x-cloak x-trap.noreturn="open && !away" x-on:keydown.escape.window="open && close()" x-on:pointerdown.outside="open && (away = true)" x-on:click.outside="leave($event)" role="dialog" aria-label="{{ __('dash.ch_pop') }}"
                      data-from="{{ $viewsFrom !== '' ? $viewsFrom : max($vMin, $vRange->from->toDateString()) }}" data-to="{{ $viewsTo !== '' ? $viewsTo : $vRange->to->toDateString() }}"
-                     data-both="{{ __('dash.ch_err_both') }}" data-order="{{ __('dash.ch_err_order') }}" data-lost="{{ __('admin.nav_loading.failed_text') }}"
+                     data-both="{{ __('dash.ch_err_both') }}" data-order="{{ __('dash.ch_err_order') }}" data-lost="{{ __('admin.nav_loading.failed_text') }}" data-close="{{ __('admin.close') }}"
                      class="absolute right-4 top-[calc(100%-4px)] z-30 flex w-[min(300px,calc(100cqw-32px))] flex-col gap-3 rounded-md border border-border-strong bg-surface p-3.5 shadow-[0_10px_30px_rgb(20_22_30/.16)]">
                     <div class="{{ $tt }}">{{ __('dash.ch_pop') }}</div>
                     <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,calc(7.5rem+var(--user-text-boost)*8)),1fr))] gap-2.5">
@@ -128,7 +136,7 @@
                 @endphp
                 {{-- A new range or new numbers are a new drawing (wire:key); a redraw of the screen leaves this one alone. --}}
                 <div wire:key="tq-chart-{{ md5($vDays.$views['today']->toDateString().json_encode($vData).$locale) }}" wire:ignore x-ignore data-bs-lazy="bsViewsChart" x-data="bsViewsChart"
-                     role="img" aria-label="{{ trans_choice('dash.ch_aria_'.$vBy, $n, ['range' => $vDays, 'cols' => $n, 'max' => $full($vFig->max()), 'when' => $top, 'avg' => $avg, 'wo' => $vWithout, 'total' => $full($vFig->total)]) }}{{ $vSaysSince ? __('dash.ch_aria_since', ['day' => $vSince]) : '' }}{{ $vFig->unfinished ? __('dash.ch_aria_part_'.$vBy) : '' }}"
+                     role="img" aria-label="{{ trans_choice('dash.ch_aria_'.$vBy, $n, ['range' => $vDays, 'cols' => $n, 'max' => $full($vFig->max()), 'when' => $top, 'avg' => $avg, 'wo' => $vWithout, 'total' => $full($vFig->total)]) }}{{ $vSaysSince ? __('dash.ch_aria_since', ['day' => $vSince]) : '' }}{{ $vFig->striped ? __('dash.ch_aria_part_'.$vBy) : '' }}"
                      class="group/ch grid min-w-0 grid-cols-[minmax(44px,auto)_minmax(0,1fr)] gap-x-2" data-all="0" @if ($each) data-each @endif
                      style="--n:{{ $n }};--g:clamp({{ $near }}px,(100% - {{ $wide * $n }}px)*99,{{ $far }}px);--w:max({{ $len * 7 + 10 }}px,{{ round($em, 2) }}em)">
                     <div class="relative h-[180px]" aria-hidden="true">

@@ -134,10 +134,10 @@ it('writes an average under ten with one decimal of the language, and any other 
 it('counts the days before the first counted one neither as 0 nor in the average', function (): void {
     $of = fn (string $key, string $since, array $views): ViewsFigure => ViewsFigure::of(ViewsRange::of($key, '2026-12-01', '2026-12-05', viewsToday()), $views, $since, viewsToday(), 'vi');
 
-    // counting began on 30 December: 30 and 31 December make the average, 1 January is not over
+    // counting began on 30 December: that day is not a whole one and 1 January is not over, so 31 December is the average
     $some = $of('7d', '2026-12-30', ['2026-12-31' => 5, '2027-01-01' => 1]);
     expect(array_column($some->columns, 'pre'))->toBe([true, true, true, true, false, false, false])
-        ->and([$some->average, $some->total, $some->highest, $some->someBefore, $some->allBefore])->toBe([2.5, 6, 5, true, false]);
+        ->and([$some->average, $some->total, $some->highest, $some->someBefore, $some->allBefore])->toBe([5.0, 6, 5, true, false]);
 
     // a month is counted from the month of the first day
     expect(array_column($of('year', '2026-11-20', ['2026-11' => 3])->columns, 'pre'))->toBe([...array_fill(0, 9, true), false, false, false]);
@@ -183,10 +183,32 @@ it('leaves a month counted from its middle out of the average once a whole month
         ->and($facts($of('2026-12-01', ['2026-12' => 800, '2027-01' => 3100], '2027-02-10')))->toBe([1950.0, false, false, true, true])
         ->and($facts($of('2026-11-20', ['2026-12' => 800], '2027-11-10')))->toBe([800 / 11, false, false, true, false]);
 
-    // a range of days has no such column
-    $days = ViewsFigure::of(ViewsRange::of('7d', '', '', viewsToday()), ['2026-12-31' => 5], '2026-12-30', viewsToday(), 'vi');
-    expect([$days->partlyCounted, $days->firstLeftOut, $days->average])->toBe([false, false, 2.5]);
 });
+
+it('leaves the first counted day of a range of days out of the average once a whole day is there', function (string $from, string $to, string $since, array $views, array $facts): void {
+    $figure = ViewsFigure::of(ViewsRange::of('custom', $from, $to, viewsToday()), $views, $since, viewsToday(), 'vi');
+
+    expect([$figure->average, $figure->partlyCounted, $figure->firstLeftOut])->toBe($facts);
+})->with([
+    'a whole day and today' => ['2026-12-26', '2027-01-01', '2026-12-30', ['2026-12-30' => 100, '2026-12-31' => 500], [500.0, true, true]],
+    'a range that ends before today' => ['2026-12-20', '2026-12-31', '2026-12-30', ['2026-12-30' => 100, '2026-12-31' => 500], [500.0, true, true]],
+    'the first column of the range' => ['2026-12-30', '2026-12-31', '2026-12-30', ['2026-12-30' => 100, '2026-12-31' => 500], [500.0, true, true]],
+    'no whole day yet' => ['2026-12-26', '2027-01-01', '2026-12-31', ['2026-12-31' => 100, '2027-01-01' => 4], [100.0, true, false]],
+    'the only day' => ['2026-12-30', '2026-12-30', '2026-12-30', ['2026-12-30' => 100], [100.0, true, false]],
+    'counted before the range' => ['2026-12-30', '2026-12-31', '2026-12-29', ['2026-12-30' => 100, '2026-12-31' => 500], [300.0, false, false]],
+    'counted after the range' => ['2026-12-20', '2026-12-21', '2026-12-30', [], [0.0, false, false]],
+]);
+
+it('knows a website created after counting began from one that was there before', function (?string $started, ?string $created, ?string $since, bool $new): void {
+    $at = fn (?string $utc): ?CarbonImmutable => $utc === null ? null : CarbonImmutable::parse($utc, 'UTC');
+
+    expect(ViewsChart::bornCounted($at($started), $at($created), $since, viewsToday()))->toBe($new);
+})->with([
+    'created later, on the website\'s calendar' => ['2026-12-24 05:00', '2026-12-28 17:30', '2026-12-29', true],
+    'there before counting began' => ['2026-12-24 05:00', '2026-03-01 05:00', '2026-12-24', false],
+    'a view older than the creation decides' => ['2026-12-24 05:00', '2026-12-28 05:00', '2026-12-27', false],
+    'the start is not written down' => [null, '2026-12-28 05:00', '2026-12-28', false],
+]);
 
 it('knows whether the column of today can show its stripes', function (array $views, bool $striped): void {
     $figure = ViewsFigure::of(ViewsRange::of('7d', '', '', viewsToday()), $views, '2026-01-01', viewsToday(), 'vi');

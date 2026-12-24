@@ -25,7 +25,7 @@ final readonly class ViewsChart
 
     /**
      * @param  CarbonImmutable  $today  the website's own, in its timezone
-     * @return array{oldest: string|null, since: string|null, pruned: bool, views: array<string, int>} oldest the first day with a view among those kept; since the first counted day; pruned days counted since then are already removed; views by day (2026-12-24), or by month (2026-12) for a year
+     * @return array{oldest: string|null, since: string|null, new: bool, pruned: bool, views: array<string, int>} oldest the first day with a view among those kept; since the first counted day; new that day is the website's creation, after counting began; pruned days counted since then are already removed; views by day (2026-12-24), or by month (2026-12) for a year
      */
     public function read(ViewsRange $range, CarbonImmutable $today): array
     {
@@ -49,19 +49,24 @@ final readonly class ViewsChart
             $views[$slot] = Cast::int($n);
         }
         $first = is_string($row['oldest'] ?? null) ? $row['oldest'] : null;
-        $since = self::since(
-            PageViewStart::from($row['started'] ?? null),
-            is_numeric($row['created'] ?? null) ? CarbonImmutable::createFromTimestampUTC((int) $row['created']) : null,
-            $first,
-            $today,
-        );
+        $started = PageViewStart::from($row['started'] ?? null);
+        $made = is_numeric($row['created'] ?? null) ? CarbonImmutable::createFromTimestampUTC((int) $row['created']) : null;
+        $since = self::since($started, $made, $first, $today);
 
         return [
             'oldest' => $first,
             'since' => $since,
+            'new' => self::bornCounted($started, $made, $since, $today),
             'pruned' => $since !== null && $since < $today->subDays(PageViewDaily::KEEP_DAYS - 1)->toDateString(),
             'views' => $views,
         ];
+    }
+
+    /** Whether the first counted day is the day the website was created, counting having begun before it. */
+    public static function bornCounted(?CarbonImmutable $started, ?CarbonImmutable $created, ?string $since, CarbonImmutable $today): bool
+    {
+        return $started !== null && $created !== null && $created > $started
+            && $since === $created->setTimezone($today->getTimezone())->toDateString();
     }
 
     /**
