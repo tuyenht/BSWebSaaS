@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Models\SiteNearLimit;
+use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\Sites\SiteFeatureRows;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Shared\Support\Cast;
@@ -24,6 +25,7 @@ use Illuminate\Support\Facades\DB;
  */
 
 beforeEach(function (): void {
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'site_limits')->delete();
     seedTenancy(); // customer T1 with the open websites A (1) and B (2), one language each
     deleteAllPlans();
     $admin = DB::connection('pgsql_admin');
@@ -55,6 +57,12 @@ function nearLocales(int $site, array $locales): void
     foreach ($locales as $locale) {
         DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => $site, 'locale' => $locale, 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
     }
+}
+
+/** When the platform last recorded that every website was measured. */
+function nearMeasuredAt(): ?string
+{
+    return app(PlatformSettings::class)->get('site_limits', 'measured')['at'] ?? null;
 }
 
 function nearMeasure(): void
@@ -192,12 +200,15 @@ it('goes on with the other websites when one fails, keeps what that one had, and
         }
     });
 
+    $at = nearMeasuredAt();
+    $this->travel(1)->days();
     $this->artisan('sites:measure-limits')->expectsOutputToContain('Failed on 1 site(s)')->assertFailed();
+    expect($at)->not->toBeNull()->and(nearMeasuredAt())->toBe($at);
     expect(nearRows())->toBe([1 => ['media.storage_mb' => [900, 1000]], 2 => ['media.storage_mb' => [850, 1000]]]);
 
     $broken = false;
     nearMeasure();
-    expect(nearRows()[1])->toBe(['media.storage_mb' => [950, 1000]]);
+    expect(nearRows()[1])->toBe(['media.storage_mb' => [950, 1000]])->and(nearMeasuredAt())->not->toBe($at);
 });
 
 it('changes nothing but the time of measuring on a second run', function (): void {
@@ -293,7 +304,9 @@ it('stops on time and goes on with the next website the next run', function (): 
 
     $this->artisan('sites:measure-limits', ['--minutes' => '1'])->expectsOutputToContain('Time was up')->assertSuccessful();
     expect(array_keys(nearRows()))->toBe([1])
-        ->and(Cache::get(SiteTurns::cursorKey('sites:measure-limits')))->toEqual(1);
+        ->and(Cache::get(SiteTurns::cursorKey('sites:measure-limits')))->toEqual(1)
+        // a run cut short records no time of measuring
+        ->and(nearMeasuredAt())->toBeNull();
 
     $this->artisan('sites:measure-limits', ['--minutes' => '1'])->assertSuccessful();
     expect(array_keys(nearRows()))->toBe([1, 2])

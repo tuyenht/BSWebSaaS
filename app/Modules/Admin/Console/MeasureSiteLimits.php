@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Console;
 
+use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\Sites\SiteNearLimits;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Support\SiteTurns;
@@ -20,6 +21,7 @@ use Throwable;
  * one. A website that fails keeps the rows it had, is logged and skipped, the others are still measured,
  * and the command then exits non-zero. Safe to run again at any time.
  * With --minutes the run stops on time and the next one goes on with the websites left (SiteTurns).
+ * Only a run that measured every website, none failing, records its end as the time of measuring.
  */
 final class MeasureSiteLimits extends Command
 {
@@ -30,7 +32,7 @@ final class MeasureSiteLimits extends Command
     #[\Override]
     protected $description = 'Find the websites that have used 80 % or more of a limit of their plan, a use of one never counted (safe to re-run)';
 
-    public function handle(Tenancy $tenancy): int
+    public function handle(Tenancy $tenancy, PlatformSettings $platform): int
     {
         $minutes = SiteTurns::minutes($this->option('minutes'));
         if ($minutes === false) {
@@ -59,6 +61,10 @@ final class MeasureSiteLimits extends Command
             $this->error("Failed on {$failed} site(s); see the log.");
 
             return self::FAILURE;
+        }
+
+        if (! $turns->stoppedEarly()) {
+            $platform->put(SiteNearLimits::MEASURED_GROUP, SiteNearLimits::MEASURED_KEY, ['at' => now()->toIso8601String()]);
         }
 
         return self::SUCCESS;

@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Overview;
 
 use App\Modules\Admin\Support\Customers\CustomerDirectory;
+use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\Sites\SiteDirectory;
+use App\Modules\Admin\Support\Sites\SiteNearLimits;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\Site;
@@ -20,7 +22,7 @@ use Throwable;
  * The figures of the console's «Tổng quan». `tenants`, `sites` and `domains` are platform-wide tables (D6,
  * no RLS): the console reads across every customer by design, behind its own permissions, and never enters
  * a tenant context. The websites near a limit are kept in a tenant table, read through the one database
- * function that may look across it (sites_near_limit()). Four statements at most, whatever the number of
+ * function that may look across it (sites_near_limit()). Five statements at most, whatever the number of
  * customers and websites, each kept in the cache for SECONDS and shared by everyone who may see it; a change
  * shows at the latest that much later.
  *
@@ -43,7 +45,7 @@ final readonly class PlatformOverview
     /** The domain groups of «Cần chú ý», in the board's order. */
     public const array DOMAIN_GROUPS = ['wait', 'broken', 'stopped'];
 
-    public function __construct(private CustomerDirectory $customers, private SiteTime $time) {}
+    public function __construct(private CustomerDirectory $customers, private SiteTime $time, private PlatformSettings $platform) {}
 
     /** @return array{all: int, active: int, suspended: int} */
     public function customers(): array
@@ -89,13 +91,14 @@ final readonly class PlatformOverview
      * The websites whose own domain name needs a look, each once, under its most urgent name, by the rule
      * of the website list's badge (SiteDirectory::domainState): no longer served, else failing its daily
      * check, else waiting to be pointed; a spelling that only redirects is not one. One pass over the
-     * customers' own names, the LISTED longest-standing websites of each group kept.
+     * customers' own names, LISTED websites of each group kept: the longest waiting, the longest failing
+     * and the most recently stopped.
      *
      * @return array<string, array{n: int, rows: list<Row>}> by DOMAIN_GROUPS, a group with no website left out
      */
     public function domains(): array
     {
-        $read = $this->kept('domains:v1', fn (): array => array_map(fn (mixed $row): array => (array) $row, DB::select(<<<'SQL'
+        $read = $this->kept('domains:v2', fn (): array => array_map(fn (mixed $row): array => (array) $row, DB::select(<<<'SQL'
             with named as (
                 select distinct on (d.site_id) d.site_id, d.hostname::text as host, d.state, d.since
                 from (
@@ -109,7 +112,7 @@ final readonly class PlatformOverview
                 order by d.site_id, d.urgency, d.since, d.id
             ), ranked as (
                 select n.state, n.host, n.since, s.ulid, s.name as site, s.tenant_id,
-                    row_number() over (partition by n.state order by n.since, n.site_id) as place,
+                    row_number() over (partition by n.state order by case when n.state = 'stopped' then n.since end desc, n.since, n.site_id) as place,
                     count(*) over (partition by n.state) as total
                 from named as n join sites as s on s.id = n.site_id and s.deleted_at is null
             )
@@ -147,13 +150,16 @@ final readonly class PlatformOverview
      * The open websites that had used 80 % or more of a limit of their plan when they were last measured
      * (`sites:measure-limits`, every night; a use of one is never near), each once with its most used limit:
      * the LISTED most used ones, and how many there are. `host` is the name the website list shows, or the
-     * website's code without one.
+     * website's code without one. `measured_at` is when every website was last measured, in the console's
+     * clock; null when no measuring has ever finished, whatever rows there are.
      *
-     * @return array{n: int, rows: list<NearRow>}
+     * @return array{n: int, rows: list<NearRow>, measured_at: CarbonImmutable|null}
      */
     public function nearLimits(): array
     {
-        $read = $this->kept('near:v1', fn (): array => array_map(fn (mixed $row): array => (array) $row, DB::select(<<<'SQL'
+        $kept = $this->kept('near:v2', fn (): array => [
+            'at' => $this->platform->get(SiteNearLimits::MEASURED_GROUP, SiteNearLimits::MEASURED_KEY)['at'] ?? null,
+            'rows' => array_map(fn (mixed $row): array => (array) $row, DB::select(<<<'SQL'
             select n.total, n.feature_key, n.used, n.limit_value, s.ulid, s.name as site, coalesce(d.hostname::text, s.code) as host,
                 coalesce(t.name, '') as customer, coalesce(t.ulid, '') as customer_ulid
             from public.sites_near_limit(?::integer) with ordinality as n (site_id, feature_key, used, limit_value, total, place)
@@ -163,11 +169,13 @@ final readonly class PlatformOverview
                 select hostname from domains where domains.site_id = s.id order by domains.is_primary desc, domains.id limit 1
             ) as d on true
             order by n.place
-            SQL, [self::LISTED])));
+            SQL, [self::LISTED])),
+        ]);
+        $at = Cast::string($kept['at'] ?? '');
 
         $total = 0;
         $rows = [];
-        foreach ($read as $row) {
+        foreach (Cast::arr($kept['rows'] ?? []) as $row) {
             $row = Cast::arr($row);
             $total = Cast::int($row['total'] ?? 0);
             $rows[] = [
@@ -182,7 +190,7 @@ final readonly class PlatformOverview
             ];
         }
 
-        return ['n' => $total, 'rows' => $rows];
+        return ['n' => $total, 'rows' => $rows, 'measured_at' => $at === '' ? null : $this->time->forDisplay(CarbonImmutable::parse($at))];
     }
 
     /**

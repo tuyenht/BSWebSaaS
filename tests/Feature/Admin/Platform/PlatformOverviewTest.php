@@ -26,7 +26,7 @@ use Livewire\Livewire;
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
-    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'email')->delete();
+    DB::connection('pgsql_admin')->table('platform_settings')->whereIn('group_name', ['email', 'site_limits'])->delete();
     platOverviewForget();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -34,15 +34,15 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
-    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'email')->delete();
+    DB::connection('pgsql_admin')->table('platform_settings')->whereIn('group_name', ['email', 'site_limits'])->delete();
     platOverviewForget();
 });
 
 function platOverviewForget(): void
 {
     Cache::forget('admin:customers:base-counts:v1');
-    Cache::forget('admin:overview:domains:v1');
-    Cache::forget('admin:overview:near:v1');
+    Cache::forget('admin:overview:domains:v2');
+    Cache::forget('admin:overview:near:v2');
     Cache::forget('admin:overview:websites:v1:'.app(PlatformOverview::class)->newSince()->format('Ymd'));
 }
 
@@ -92,6 +92,12 @@ function platOverviewName(int $site, string $host, ?string $verified, ?string $f
 function platOverviewNear(int $site, string $key, int $used, int $limit): void
 {
     DB::connection('pgsql_admin')->table('site_near_limits')->insert(['site_id' => $site, 'feature_key' => $key, 'used' => $used, 'limit_value' => $limit]);
+}
+
+/** Every website was last measured at $at. */
+function platOverviewMeasured(string $at = '2026-12-23 19:00:00+00'): void
+{
+    app(PlatformSettings::class)->put('site_limits', 'measured', ['at' => $at]);
 }
 
 function platOverviewMail(): void
@@ -238,6 +244,7 @@ it('lists the websites near a limit between the domain names and the system emai
     platOverviewNear(1, 'locales.max', 4, 5);
     platOverviewNear(2, 'media.storage_mb', 1650, 2000);
     platOverviewNear(2, 'locales.max', 4, 5);
+    platOverviewMeasured();
 
     foreach (['super_admin', 'support'] as $role) {
         $dom = platOverviewPage($this, platOverviewAs($role));
@@ -281,6 +288,7 @@ it('sends a console link pressed after the session ended to the sign-in, not to 
 
 it('says nothing is left to do once the names work and the system email is set up, only to who sees both', function (): void {
     platOverviewMail();
+    platOverviewMeasured();
     expect(platOverviewPage($this, platOverviewAs('billing'))->querySelector('#ov-attention'))->toBeNull();
 
     $dom = platOverviewPage($this, platOverviewAs('super_admin'));
@@ -349,6 +357,7 @@ it('costs the same few statements whatever the number of websites, and none for 
 
         return $n;
     };
+    platOverviewMeasured();
     platOverviewForget();
     $few = $count();
 
@@ -363,12 +372,92 @@ it('costs the same few statements whatever the number of websites, and none for 
     $many = $count();
     $kept = $count();
 
-    // four figures' reads, spared while they are kept
-    expect($many)->toBe($few)->and($few - $kept)->toBe(4)->and($few)->toBeLessThanOrEqual(13);
+    // the four figures' reads and the time of measuring, spared while they are kept
+    expect($many)->toBe($few)->and($few - $kept)->toBe(5)->and($few)->toBeLessThanOrEqual(14);
 
     $dom = platOverviewPage($this, $super);
     expect($dom->querySelectorAll('[data-ov-group="wait"] li'))->toHaveCount(PlatformOverview::LISTED)
         ->and(platOverviewText($dom, '[data-ov-group="wait"]'))->toContain($rows.' mục')
         ->and($dom->querySelectorAll('[data-ov-group="near"] li'))->toHaveCount(PlatformOverview::LISTED)
         ->and(platOverviewText($dom, '[data-ov-group="near"]'))->toContain($rows.' mục');
+});
+
+it('says when every website was last measured, in the console\'s clock', function (): void {
+    app()->setLocale('vi');
+    platOverviewNear(1, 'locales.max', 4, 5);
+    // 02:00 on 24/12 in Vietnam
+    platOverviewMeasured('2026-12-23 19:00:00+00');
+
+    $dom = platOverviewPage($this, platOverviewAs('super_admin'));
+    expect(platOverviewText($dom, '[data-ov-group="near"] [data-ov-meta]'))->toBe('Đo lúc 02:00, 24/12/2026 — số đo cập nhật mỗi đêm một lần.');
+});
+
+it('says the limits were never measured, counting it as nothing to do and never as all checked', function (): void {
+    app()->setLocale('vi');
+    platOverviewMail();
+    // rows of a measuring that never finished are not listed
+    platOverviewNear(1, 'locales.max', 5, 5);
+
+    $dom = platOverviewPage($this, platOverviewAs('super_admin'));
+    expect(platOverviewNames($dom, 'data-ov-group'))->toBe([])
+        ->and(platOverviewText($dom, '[data-ov-tasks]'))->toBe('0 việc')
+        ->and((string) $dom->querySelector('main')?->textContent)->toContain(__('admin.overview.all_ok_unmeasured'))
+        ->not->toContain(__('admin.overview.all_ok'));
+
+    // beside something to do: a group of its own, last, with no button and no lock
+    platOverviewName(2, 'cho.example', null, null);
+    platOverviewForget();
+    $dom = platOverviewPage($this, platOverviewAs('support'));
+    expect(platOverviewNames($dom, 'data-ov-group'))->toBe(['wait', 'near-never'])
+        ->and(platOverviewText($dom, '[data-ov-group="near-never"]'))->toBe('Website gần chạm hạn mức chưa đo Chưa đo hạn mức lần nào '.__('admin.overview.near_never_sub'))
+        ->and($dom->querySelector('[data-ov-group="near-never"] a'))->toBeNull()
+        ->and($dom->querySelector('[data-ov-group="near-never"] [role="alert"]'))->toBeNull()
+        ->and(platOverviewText($dom, '[data-ov-tasks]'))->toBe('1 việc');
+
+    // billing may not open the websites: nothing is said of them
+    expect(platOverviewNames(platOverviewPage($this, platOverviewAs('billing')), 'data-ov-group'))->toBe([]);
+});
+
+it('says which rows of each group it lists, only when there are more', function (): void {
+    app()->setLocale('vi');
+    platOverviewMeasured();
+    $admin = DB::connection('pgsql_admin');
+    $make = function (string $state, int $i) use ($admin): void {
+        $id = $admin->table('sites')->insertGetId(['ulid' => sprintf('%s%024d', strtoupper(substr($state, 0, 2)), $i), 'tenant_id' => 1, 'code' => substr($state, 0, 2).sprintf('%04d', $i), 'name' => $state.' '.$i, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+        match ($state) {
+            'wait' => platOverviewName($id, "wait-{$i}.example", null, null, now()->subDays($i)->toDateTimeString()),
+            'broken' => platOverviewName($id, "broken-{$i}.example", now()->subDays(100)->toDateTimeString(), now()->subDays($i)->toDateTimeString()),
+            'stopped' => platOverviewName($id, "stopped-{$i}.example", null, now()->subDays(30 + $i)->toDateTimeString()),
+            default => platOverviewNear($id, 'media.storage_mb', 900 + $i, 1000),
+        };
+    };
+    $states = ['wait', 'broken', 'stopped', 'near'];
+    foreach ($states as $state) {
+        for ($i = 1; $i <= PlatformOverview::LISTED; $i++) {
+            $make($state, $i);
+        }
+    }
+
+    $super = platOverviewAs('super_admin');
+    $dom = platOverviewPage($this, $super);
+    foreach (['wait', 'broken', 'stopped'] as $state) {
+        expect($dom->querySelectorAll('[data-ov-group="'.$state.'"] li'))->toHaveCount(20)
+            ->and($dom->querySelector('[data-ov-group="'.$state.'"] [data-ov-meta]'))->toBeNull();
+    }
+    expect(platOverviewText($dom, '[data-ov-group="near"] [data-ov-meta]'))->not->toContain('Đang hiện');
+
+    foreach ($states as $state) {
+        $make($state, PlatformOverview::LISTED + 1);
+    }
+    platOverviewForget();
+    $dom = platOverviewPage($this, $super);
+    expect(platOverviewText($dom, '[data-ov-group="wait"] [data-ov-meta]'))->toBe('Đang hiện 20 tên miền chờ lâu nhất trong 21.')
+        ->and(platOverviewText($dom, '[data-ov-group="broken"] [data-ov-meta]'))->toBe('Đang hiện 20 tên miền hỏng lâu nhất trong 21.')
+        ->and(platOverviewText($dom, '[data-ov-group="stopped"] [data-ov-meta]'))->toBe('Đang hiện 20 tên miền ngừng gần nhất trong 21.')
+        ->and(platOverviewText($dom, '[data-ov-group="near"] [data-ov-meta]'))->toEndWith(' Đang hiện 20 website dùng nhiều nhất trong 21.')
+        // the order the words name: the longest waiting and failing first, the latest to stop first
+        ->and(platOverviewText($dom, '[data-ov-group="wait"] li:first-child'))->toContain('wait-21.example')
+        ->and(platOverviewText($dom, '[data-ov-group="broken"] li:first-child'))->toContain('broken-21.example')
+        ->and(platOverviewText($dom, '[data-ov-group="stopped"] li:first-child'))->toContain('stopped-1.example')
+        ->and((string) $dom->querySelector('[data-ov-group="stopped"]')?->textContent)->not->toContain('stopped-21.example');
 });

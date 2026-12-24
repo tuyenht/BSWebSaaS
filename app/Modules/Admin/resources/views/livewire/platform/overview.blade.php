@@ -43,6 +43,9 @@
         'new' => $websites !== null && ! $websites['ok'] ? ['ri-add-box', __('admin.overview.new')] : null,
     ]);
 
+    // a group that lists fewer websites than it has says which ones it lists
+    $more = fn (string $key, array $rows, int $n): string => $n > count($rows) ? __('admin.overview.more_'.$key, ['shown' => $num(count($rows)), 'n' => $num($n)]) : '';
+
     // «Cần chú ý»: the domain names of the websites this member may open, the websites near a limit for who may
     // open the websites or the customers, and the system email for all of the staff
     $groupLook = ['wait' => ['ri-time', 'warning'], 'broken' => ['ri-error-warning', 'danger'], 'stopped' => ['ri-close-circle', 'danger']];
@@ -59,10 +62,13 @@
                 default => __('admin.overview.stopped_why'),
             }]), 'go' => __('admin.overview.open_domains'), 'url' => route('platform.sites.show', ['ulid' => $row['ulid'], 'tab' => 'ten-mien'])];
         }
-        $groups[] = ['key' => $state, 'label' => __('admin.overview.g_'.$state), 'icon' => $icon, 'tone' => $tone, 'n' => $found['n'], 'rows' => $rows];
+        $groups[] = ['key' => $state, 'label' => __('admin.overview.g_'.$state), 'icon' => $icon, 'tone' => $tone, 'n' => $found['n'], 'rows' => $rows, 'meta' => $more($state, $rows, $found['n'])];
     }
-    if (($near['data']['rows'] ?? []) !== []) {
-        $groups[] = ['key' => 'near', 'label' => __('admin.overview.g_near'), 'icon' => 'ri-dashboard-3', 'tone' => 'warning', 'n' => $near['data']['n'], 'rows' => array_map(function (array $row) use ($canSites, $line): array {
+    // the websites near a limit are listed only once a measuring of them all has finished
+    $measuredAt = $near['data']['measured_at'] ?? null;
+    if ($measuredAt !== null && $near['data']['rows'] !== []) {
+        $meta = implode(' ', array_filter([__('admin.overview.measured_at', ['time' => $measuredAt->format('H:i, d/m/Y')]), $more('near', $near['data']['rows'], $near['data']['n'])]));
+        $groups[] = ['key' => 'near', 'label' => __('admin.overview.g_near'), 'icon' => 'ri-dashboard-3', 'tone' => 'warning', 'n' => $near['data']['n'], 'meta' => $meta, 'rows' => array_map(function (array $row) use ($canSites, $line): array {
             $limit = __('admin.overview.near_limit', ['name' => PlanFeatureText::name($row['feature']),
                 'used' => SiteFeatureRows::usedText(['key' => $row['feature'], 'used' => $row['used']]), 'limit' => PlanChangePreview::format($row['feature'], $row['limit'])]);
 
@@ -78,6 +84,13 @@
         ]];
     }
     $tasks = array_sum(array_column($groups, 'n'));
+    // never measured: said to who may open the websites, beside what else there is to do, and counted as none of it
+    $unmeasured = ($near['ok'] ?? false) && $measuredAt === null;
+    if ($unmeasured && $canSites && $tasks > 0) {
+        $groups[] = ['key' => 'near-never', 'label' => __('admin.overview.g_near'), 'icon' => 'ri-dashboard-3', 'tone' => 'info', 'count' => __('admin.overview.near_never_n'), 'rows' => [
+            ['key' => 'near-never', 'name' => __('admin.overview.near_never'), 'sub' => __('admin.overview.near_never_sub'), 'url' => null, 'lock' => null],
+        ]];
+    }
     // the count and «nothing to do» only for who sees every part, once every one was read: the others get what there is
     $attention = ! $empty && $domains !== null;
     $attentionRead = $attention && $domains['ok'] && ($near['ok'] ?? false) && ($mail['ok'] ?? false);
@@ -86,7 +99,7 @@
     $card = 'min-w-0 rounded-md border border-border bg-surface shadow-card';
     $h2 = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-[1.4] text-text-strong';
     $chip = 'inline-flex min-h-[1.375rem] items-center gap-1 rounded-full px-2 text-caption font-semibold leading-snug';
-    $tones = ['warning' => 'bg-warning-soft text-warning-text', 'danger' => 'bg-danger-soft text-danger-text', 'success' => 'bg-success-soft text-success-text'];
+    $tones = ['warning' => 'bg-warning-soft text-warning-text', 'danger' => 'bg-danger-soft text-danger-text', 'success' => 'bg-success-soft text-success-text', 'info' => 'bg-info-soft text-info-text'];
     $statLabel = 'flex items-center gap-2 font-semibold text-text-muted';
     $statGrid = 'grid grid-cols-1 gap-4 @min-[40rem]/ov:grid-cols-2 @min-[62.5rem]/ov:grid-cols-3';
     $bar = 'block animate-pulse rounded bg-surface-hover';
@@ -165,14 +178,17 @@
                 @endif
             </div>
             @if ($tasks === 0)
-                <div class="flex items-center gap-2 p-4 text-success-text"><x-bs-admin::icon name="ri-checkbox-circle" class="size-ic shrink-0" /><span>{{ __('admin.overview.all_ok') }}</span></div>
+                <div class="flex items-center gap-2 p-4 text-success-text"><x-bs-admin::icon name="ri-checkbox-circle" class="size-ic shrink-0" /><span>{{ __($unmeasured ? 'admin.overview.all_ok_unmeasured' : 'admin.overview.all_ok') }}</span></div>
             @endif
             @foreach ($groups as $g)
                 <div wire:key="ov-group-{{ $g['key'] }}" data-ov-group="{{ $g['key'] }}">
                     <div class="flex items-center gap-1.5 px-4 pb-1 pt-3">
                         <h3 id="ov-g-{{ $g['key'] }}" class="{{ $chip }} m-0 {{ $tones[$g['tone']] }}"><x-bs-admin::icon :name="$g['icon']" class="size-ic shrink-0" />{{ $g['label'] }}</h3>
-                        <span class="text-small text-text-muted">{{ trans_choice('admin.overview.items', $g['n'], ['n' => $num($g['n'])]) }}</span>
+                        <span class="text-small text-text-muted">{{ $g['count'] ?? trans_choice('admin.overview.items', $g['n'], ['n' => $num($g['n'])]) }}</span>
                     </div>
+                    @if (($g['meta'] ?? '') !== '')
+                        <p data-ov-meta class="m-0 px-4 pb-2 text-small text-text-muted [overflow-wrap:anywhere]">{{ $g['meta'] }}</p>
+                    @endif
                     <ul role="list" aria-labelledby="ov-g-{{ $g['key'] }}" class="m-0 list-none p-0">
                         @foreach ($g['rows'] as $row)
                             <li wire:key="ov-row-{{ $row['key'] }}" class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 py-2.5 last:border-b-0">
@@ -182,7 +198,7 @@
                                 </div>
                                 @if ($row['url'] !== null)
                                     <x-bs-admin::button variant="outline" color="neutral" size="sm" :href="$row['url']" class="@max-[29.9375rem]/ov:w-full" aria-label="{{ $row['go'] }}: {{ $row['name'] }}">{{ $row['go'] }}</x-bs-admin::button>
-                                @else
+                                @elseif ($row['lock'] !== null)
                                     <p class="m-0 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-lock" class="mt-0.5 size-ic shrink-0" /><span>{{ $row['lock'] }}</span></p>
                                 @endif
                             </li>
