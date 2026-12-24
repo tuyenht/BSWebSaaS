@@ -253,7 +253,8 @@ final readonly class ImportEntryDrafts
             array_unshift($parents, $parent);
         }
         $before = count($made);
-        $result = $this->context->asMember($siteId, $actor, function () use ($position, $item, $actor, $parents, $before): ImportItemResult {
+        $pages = count(array_filter($made, static fn (ImportedEntry $written): bool => $written->kind === ImportedKind::Page));
+        $result = $this->context->asMember($siteId, $actor, function () use ($position, $item, $actor, $parents, $before, $pages): ImportItemResult {
             if ($before > 0) {
                 $rows = $this->ledger->claim($item->kind->value, null, self::wanted([...$parents, $item]));
                 if (($rows[count($parents)] ?? null)?->status === 'created') {
@@ -261,7 +262,7 @@ final readonly class ImportEntryDrafts
                     return $this->bring($position, $item, $actor, null);
                 }
             }
-            $full = $before > 0 ? $this->cap->refusal($before) : null;
+            $full = $before > 0 ? $this->cap->refusal($item->kind->value, planned: $before, plannedPages: $pages) : null;
             foreach ($parents as $parent) {
                 $this->bring(0, $parent, $actor, null);
             }

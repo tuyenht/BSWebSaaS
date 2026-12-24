@@ -6,6 +6,7 @@ use App\Modules\Cms\Models\MemberCategoryScope;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryProseBody;
+use App\Modules\Cms\Support\PageCap;
 use App\Modules\Identity\Models\User;
 use App\Modules\Import\Actions\ImportEntryDrafts;
 use App\Modules\Import\Data\ImportBatch;
@@ -108,8 +109,8 @@ function iedTraces(): array
     return $counts;
 }
 
-/** Run $then while website 1 is on a free trial that holds $max pages and posts. */
-function iedCapped(int $max, Closure $then): void
+/** Run $then while website 1 is on a free trial that holds $max pages and posts, and $pages pages of its own when given. */
+function iedCapped(int $max, Closure $then, ?int $pages = null): void
 {
     deleteAllPlans();
     Cache::flush();
@@ -118,6 +119,10 @@ function iedCapped(int $max, Closure $then): void
         'key' => 'ied-trial', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now(),
     ]);
     $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'trial.entries_max', 'value' => json_encode($max)]);
+    if ($pages !== null) {
+        $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'site.pages_max', 'value' => json_encode($pages)]);
+        config(['tenancy.writes_by_plan' => true]);
+    }
     $admin->table('sites')->where('id', 1)->update(['plan_id' => $plan]);
     try {
         $then();
@@ -415,6 +420,21 @@ describe('a trial', function (): void {
                 ->and(array_column(iedSaid($trial), 0))->toBe(['created', 'created', 'created', 'failed', 'failed'])
                 ->and(iedSaid(iedImport($batch, $writer)))->toBe(iedSaid($trial));
         });
+    });
+
+    it('counts the plan\'s number of pages over the whole batch, and posts beside it', function (): void {
+        $writer = iedMember();
+        $category = iedCategory('tin');
+
+        iedCapped(20, function () use ($writer, $category): void {
+            $post = static fn (string $path): ImportedEntry => iedPage($path, 'Tin '.$path, kind: ImportedKind::Post, categoryUlid: $category->ulid);
+            $batch = [$post('t1'), iedPage('a', 'A'), iedPage('b', 'B', parent: 'a'), iedPage('c', 'C', parent: 'b'), $post('t2'), iedPage('d', 'D')];
+            $trial = iedImport($batch, $writer, trial: true);
+            $full = ['failed', __('entries.err_pages_full', ['max' => 2, 'legal' => PageCap::LEGAL_FREE])];
+
+            expect(iedSaid($trial))->toBe([['created', null], ['created', null], ['created', null], $full, ['created', null], $full])
+                ->and(iedSaid(iedImport($batch, $writer)))->toBe(iedSaid($trial));
+        }, pages: 2);
     });
 
     it('holds the items\' rows before the cap\'s lock, as an import does', function (): void {

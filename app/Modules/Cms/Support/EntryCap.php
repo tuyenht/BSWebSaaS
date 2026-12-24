@@ -25,17 +25,19 @@ final readonly class EntryCap
     /**
      * Why one more entry of $type (a page: of kind $kind) may not be written (the cap reached, or for a page the
      * plan's number of pages, PageCap), or null when it fits. Takes the cap's lock on a capped website
-     * (TrialRules::hasRoom()), and for a page on one whose plan has a number of pages.
+     * (TrialRules::hasRoom()), and for a page on one whose plan has a number of pages. $planned counts entries
+     * that would be written before this one but are not in the database (an import tried out item by item),
+     * $plannedPages the pages of no kind among them.
      */
-    public function refusal(string $type, ?PageKind $kind = null): ?string
+    public function refusal(string $type, ?PageKind $kind = null, int $planned = 0, int $plannedPages = 0): ?string
     {
-        $room = $this->trial->hasRoom(TrialRules::ENTRIES, $this->held(...));
+        $room = $this->trial->hasRoom(TrialRules::ENTRIES, fn (int $cap): int => $planned + $this->held($cap));
 
         if (! $room) {
             return Cast::string(__('entries.err_cap_full', ['max' => $this->trial->entriesMax()]));
         }
 
-        return $type === 'page' ? $this->pages->refusal($kind) : null;
+        return $type === 'page' ? $this->pages->refusal($kind, planned: $plannedPages) : null;
     }
 
     /** The rows that count against the cap, the Trash included, never counted past $cap. No lock: refusal() takes it first. */
