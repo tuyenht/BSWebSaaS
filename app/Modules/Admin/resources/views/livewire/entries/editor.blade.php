@@ -46,6 +46,8 @@
     $cardTitle = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-tight text-text';
     $chip = $multiLocale ? \App\Modules\Admin\Support\LangName::short($locale) : null;
     $glyph = 'size-[1.15em] shrink-0';
+    // a document asked to go live without its summary: the card's sentence says so, and the title is where it is typed
+    $titleMissing = in_array('summary', $legalCard['missing'] ?? [], true);
     $saveMark = \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-save-3" class="size-4" />');
     // the dialog's «move» button: an archived post (or one left in the retired private state) is moved as it is, nothing goes to review
     $goLabel = match ($move['review'] ?? null) {
@@ -173,10 +175,10 @@
 
         <div class="flex min-w-0 flex-wrap items-start gap-5">
             <div class="flex min-w-0 flex-[999_1_520px] flex-col gap-4">
-                <section class="{{ $card }} px-5 py-4" aria-label="{{ $isPage ? __('entries.ed.title_page') : __('entries.ed.title_post') }}" x-data="bsSeoFields({{ Js::from($headingConfig) }})">
+                <section class="{{ $card }} px-5 py-4" aria-label="{{ $titleLabel }}" x-data="bsSeoFields({{ Js::from($headingConfig) }})">
                     <div class="mb-1.5 flex flex-wrap items-center gap-2">
                         <label for="entry-title" class="{{ $label }}">
-                            <span>{{ $isPage ? __('entries.ed.title_page') : __('entries.ed.title_post') }} <span class="text-danger-text" aria-hidden="true">*</span></span>
+                            <span>{{ $titleLabel }} <span class="text-danger-text" aria-hidden="true">*</span></span>
                             @if ($chip)
                                 <span class="rounded-sm bg-primary-soft px-1.5 text-caption font-bold text-primary-text" title="{{ __('admin.seo.locale_chip_title') }}">{{ $chip }}</span>
                             @endif
@@ -186,7 +188,7 @@
                          a pause in the typing sends the title and the server makes the link again. --}}
                     <input type="text" id="entry-title" wire:model="title" lang="{{ $locale }}" aria-required="true" maxlength="{{ SeoFields::hardCap('title') }}"
                            x-on:input.debounce.400ms="$wire.slugFresh && ! $wire.slugTouched && ! $wire.pageHome && $wire.$refresh()"
-                           aria-describedby="entry-title-c @error('title') entry-title-e @enderror" @error('title') aria-invalid="true" @enderror class="field {{ $fieldLook }}">
+                           aria-describedby="entry-title-c @error('title') entry-title-e @enderror @if ($titleMissing) entry-legal-miss @endif" @if ($titleMissing || $errors->has('title')) aria-invalid="true" @endif class="field {{ $fieldLook }}">
                     <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                         <span class="seo-meter min-w-24 flex-1" :data-b="headingMeter.band" aria-hidden="true">
                             <span class="seo-meter__zone" :style="{ left: headingMeter.lo + '%', width: headingMeter.zw + '%' }"></span>
@@ -212,7 +214,12 @@
                         :hint="__('entries.ed.slug_hint')" :placeholder="__('entries.ed.slug_ph')" :held="$tagsHeld" />
                 </section>
 
-                <x-bs-admin::seo-fields excerpt="excerpt" part="excerpt" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo" />
+                @if ($legalCard !== null)
+                    @include('admin::livewire.entries.partials.legal-document-cards')
+                @else
+                    {{-- a document has no «Mô tả ngắn» box (board 07); what was typed before stays stored --}}
+                    <x-bs-admin::seo-fields excerpt="excerpt" part="excerpt" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo" />
+                @endif
 
                 {{-- The content card (ADR-19, one body / two editors). «Soạn thảo»: the body as one
                      formatted-text document (Jodit), or, when the body is a layout of other blocks, a
@@ -427,7 +434,9 @@
                     @endif
                 </section>
 
-                @if ($categoryCard !== null)
+                {{-- A post filed under the «Văn bản» section draws neither «Chuyên mục» nor «Ảnh đại diện» (board 07): its
+                     «Loại văn bản» is the main category; the other categories and a cover chosen before stay as stored. --}}
+                @if ($categoryCard !== null && $legalCard === null)
                     {{-- «Chuyên mục» (board 07): a box per category — the post's section first, then the other sections' with
                          their name beside them — in menu order and indented; the search ignores diacritics and case and shows
                          the names above each result. Two or more ticked: «Chuyên mục chính» picks the one the address and the
@@ -570,10 +579,12 @@
                     </section>
                 @endif
 
-                {{-- «Ảnh đại diện» (design 07 :987-1030): the card is always drawn; a member without media.view sees
-                     the picture (or «Chưa có ảnh») and no buttons. The cover is every language's: another
-                     language shows the «Chung» chip and its buttons say where to change it (Editor::coverRefused). --}}
+                {{-- «Ảnh đại diện» (design 07 :987-1030): drawn for every page and post but a document of «Văn bản»; a
+                     member without media.view sees the picture (or «Chưa có ảnh») and no buttons. The cover is every
+                     language's: another language shows the «Chung» chip and its buttons say where to change it
+                     (Editor::coverRefused). --}}
                 @php($mayPick = auth()->user()?->can('media.view') ?? false)
+                @if ($legalCard === null)
                 <section class="{{ $card }} flex flex-col gap-3 px-4 py-4" aria-labelledby="entry-cover-h" data-picker-home>
                     <div class="flex flex-wrap items-center gap-2">
                         <h2 id="entry-cover-h" class="{{ $cardTitle }}">{{ __('entries.ed.card_cover') }}</h2>
@@ -678,6 +689,7 @@
                             </div>
                     @endif
                 </section>
+                @endif
 
                 @if ($isPage)
                     <button type="button" x-on:click="setMore(! more)" x-bind:aria-expanded="more ? 'true' : 'false'" aria-expanded="false" aria-controls="entry-props"
