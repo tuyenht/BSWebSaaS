@@ -15,9 +15,9 @@ use Illuminate\Support\Facades\DB;
  *
  * Seeded (ids in this order): 1,200 old websites named "Web Lò Hơi …" (every tenth in the trash), 5,200
  * websites that match nothing, then 30 new ones: a third by name, a third through their customer's name,
- * a third nothing. Every website but A and B has one address, w{id}.example.vn. The websites found by
- * their own name or not at all are spread over 100 customers: each new website adds one to its
- * customer's count, and thousands of additions to one row in one statement take 17 seconds.
+ * a third nothing. Every website but A and B has one address, w{id}.example.vn. The 6,400 old websites
+ * are spread over 100 customers: each new website adds one to its customer's count, and 5,200 additions
+ * to one row in one statement took 15 seconds.
  */
 
 beforeEach(function (): void {
