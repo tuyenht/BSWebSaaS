@@ -80,7 +80,7 @@
         @if ($needTwoFactor)
             <div class="ac-al" data-k="warning" role="note">
                 <x-bs-admin::icon name="ri-shield-keyhole" class="mt-0.5 {{ $glyph }}" />
-                <span><strong>{{ $t('tfa_plat_need_title') }}</strong> {{ $t('tfa_plat_need_body') }}</span>
+                <span><strong>{{ $t('tfa_plat_need_title') }}</strong> {{ $t($noPassword ? 'tfa_plat_need_body_no_password' : 'tfa_plat_need_body') }}</span>
             </div>
         @endif
 
@@ -558,7 +558,7 @@
                                 <p class="ac-rule text-text">{{ $t(! $passkeyAlone ? 'pk_intro' : ($platform ? 'pk_intro_first_console' : 'pk_intro_first')) }}</p>
                                 <p class="ac-rule flex items-start gap-1.5"><x-bs-admin::icon name="ri-global" class="mt-0.5 {{ $small }}" /><span>{!! str_replace(':host', '<b>'.e($passkeyHost).'</b>', e($t('pk_host'))) !!}</span></p>
                                 @if ($passkeyNoStep)
-                                    <div class="ac-al" data-k="warning"><x-bs-admin::icon name="ri-information" class="mt-0.5 {{ $glyph }}" /><span>{{ $t('pk_no_step') }}</span></div>
+                                    <div class="ac-al" data-k="warning"><x-bs-admin::icon name="ri-information" class="mt-0.5 {{ $glyph }}" /><span>{{ $t($noPassword ? 'pk_no_step_no_password' : 'pk_no_step') }}</span></div>
                                 @endif
                                 @if ($pkUnsupported)
                                     <div class="ac-al" data-k="warning"><x-bs-admin::icon name="ri-alert" class="mt-0.5 {{ $glyph }}" /><span>{{ $t('pk_unsupported') }}</span></div>
