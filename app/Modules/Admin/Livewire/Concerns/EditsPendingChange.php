@@ -27,6 +27,7 @@ use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
@@ -558,7 +559,7 @@ trait EditsPendingChange
         }
         [$workflow, $change] = $this->changeContext($entry);
         $back = $workflow !== null && $change !== null
-            ? collect(app(EntryWorkflowResolver::class)->changeMovesFor($workflow, $entry, $change, $this->user()))
+            ? collect(app(SectionWrites::class)->changeMovesTaken($entry, $workflow, app(EntryWorkflowResolver::class)->changeMovesFor($workflow, $entry, $change, $this->user())))
                 ->first(fn (WorkflowTransition $t): bool => $t->requires_note && ! $this->publishesAt($workflow, $t->to_state))
             : null;
         if (! $back instanceof WorkflowTransition) {
@@ -865,17 +866,19 @@ trait EditsPendingChange
      * The band above the form while the entry is live and its edits are held back (board 07): where
      * the change stands, what visitors see, and the moves this member may make — or the line that
      * says an edit will be held back, before there is a change. Null when edits go straight live.
+     * $readOnly (the plan does not give the section): no edit is asked for, and of a stored change's moves only
+     * reading, giving back and dropping it stay.
      *
      * @return array{tone: 'info'|'warning', icon: string, head: string, sub: string, acts: list<array{do: string, label: string, icon: string, soft: bool, why: string|null, key: string|null}>, ask: array{title: string, ok: string, lines: list<string>}, discard: list<string>, return: array{by: string}, diff: array{sub: string, rows: list<array{lang: string|null, label: string, now: string, seen: string}>}}|null
      */
-    private function changeBand(?Workflow $workflow, ?Entry $entry): ?array
+    private function changeBand(?Workflow $workflow, ?Entry $entry, bool $readOnly = false): ?array
     {
         if (! $entry instanceof Entry || $this->status !== 'published') {
             return null;
         }
         $change = $this->pendingChange($entry);
         $held = $workflow !== null || ! $this->mayPublish;
-        if ($change === null && ! $held) {
+        if ($change === null && ($readOnly || ! $held)) {
             return null;
         }
         $noun = $this->changeNoun();
@@ -897,6 +900,10 @@ trait EditsPendingChange
         $discard = $act('discard', 'entries.chg.btn_discard', 'ri-arrow-go-back');
         $resolver = app(EntryWorkflowResolver::class);
         $moves = $workflow !== null ? $resolver->changeMovesFor($workflow, $entry, $change, $this->user()) : [];
+        $reviews = $moves !== [];
+        if ($readOnly && $workflow !== null) {
+            $moves = array_values(array_filter($moves, static fn (WorkflowTransition $move): bool => app(SectionWrites::class)->allowsMoveTo($entry, $workflow->states->firstWhere('key', $move->to_state), ofChange: true)));
+        }
 
         $band = match (true) {
             $workflow === null && ! $this->mayPublish => ['tone' => 'info', 'icon' => 'ri-time',
@@ -910,10 +917,16 @@ trait EditsPendingChange
             ! $resolver->changeIsOpen($workflow, $change) => ['tone' => 'warning', 'icon' => 'ri-lock',
                 'head' => Cast::string(__('entries.chg.head_sent', ['noun' => $noun, 'by' => $by, 'at' => $at])),
                 'sub' => $old.' '.Cast::string(__('entries.chg.sub_locked')).$count,
-                'acts' => [...($moves !== [] ? [$compare] : []), ...$this->moveActs($workflow, $moves, $act),
+                'acts' => [...($reviews ? [$compare] : []), ...$this->moveActs($workflow, $moves, $act),
                     $act('discard', 'entries.chg.btn_discard', 'ri-arrow-go-back', false, Cast::string(__('entries.change_err_change_pending')))]],
             default => $this->openBand($entry, $change, $noun, $by, $at, $old, [$compare, $discard]),
         };
+
+        if ($readOnly) {
+            // nothing here says to edit on, to send or to update the website
+            $band['sub'] = $old.$count;
+            $band['acts'] = array_values(array_filter($band['acts'], static fn (array $act): bool => $act['do'] !== 'apply'));
+        }
 
         $draftLangs = $this->localeNames($diff['drafts']);
         $changeLangs = $this->localeNames(array_map('strval', array_keys($change->content['locales'])));

@@ -11,6 +11,7 @@ use App\Modules\Cms\Routing\CategoryRelinker;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentKinds;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
@@ -25,6 +26,7 @@ use Illuminate\Support\Facades\Gate;
  * holds the move to (it checks them all again when the move is made):
  *
  *  - a category never goes under itself or its own branch (those are not offered);
+ *  - a section the website's plan does not give takes no category in (section_read_only);
  *  - the tree stays within TaxonomyRules::MAX_DEPTH levels: the parent's level plus the height of
  *    the moved branch (depth_exceeded);
  *  - posts whose section runs an approval workflow never leave it (workflow_governed);
@@ -48,6 +50,7 @@ final readonly class CategoryMoveTargets
         private CategoryLimitGuard $guard,
         private EntryWorkflowResolver $workflows,
         private SiteLocale $locales,
+        private SectionWrites $writes,
         private CategoryRelinker $relinker,
     ) {}
 
@@ -137,6 +140,8 @@ final readonly class CategoryMoveTargets
         $reason = null;
         if ($current) {
             $reason = null;
+        } elseif (! LegalDocumentKinds::crosses($from, $to) && $this->writes->closed($to)) {
+            $reason = 'section_read_only';
         } elseif ($level + $height > TaxonomyRules::MAX_DEPTH) {
             $reason = 'depth_exceeded';
         } elseif ($changesSection && $context['governed']) {

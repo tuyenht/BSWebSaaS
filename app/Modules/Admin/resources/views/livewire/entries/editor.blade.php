@@ -77,6 +77,9 @@
                 @endif
             </div>
         @endif
+        @if ($closed !== null)
+            <x-bs-admin::read-only-strip id="entry-ro" :title="__('entries.ro_title', ['section' => $closed])" :text="\App\Modules\Admin\Support\UpgradeInvitation::words('entries.ro_text', $offer)" :offer="$offer" />
+        @endif
         @if ($scheduleBand !== null)
             {{-- A scheduled entry (board 07's band, the list's «Hủy hẹn giờ»): when it goes live, and the way back to a
                  draft, asked first (Editor::unschedule). The time itself is changed in the "Đăng" card. On one
@@ -170,6 +173,7 @@
 
         <div class="flex min-w-0 flex-wrap items-start gap-5">
             <div class="flex min-w-0 flex-[999_1_520px] flex-col gap-4">
+                <fieldset class="contents" @if ($closed !== null) disabled aria-describedby="entry-ro" @endif>
                 <section class="{{ $card }} px-5 py-4" aria-label="{{ $isPage ? __('entries.ed.title_page') : __('entries.ed.title_post') }}" x-data="bsSeoFields({{ Js::from($headingConfig) }})">
                     <div class="mb-1.5 flex flex-wrap items-center gap-2">
                         <label for="entry-title" class="{{ $label }}">
@@ -228,7 +232,10 @@
                         .', confirm: '.Js::from(__('entries.ed.block_remove'))
                         .', cancel: '.Js::from(__('admin.cancel')).' })';
                 @endphp
-                <section class="{{ $card }} overflow-hidden" aria-labelledby="entry-body-h" x-data="{ tab: 'text', openBlock: $wire.entangle('openBlock') }"
+                @if ($closed !== null)
+                    <div class="sr-only">{{ $prose ? trim(html_entity_decode(strip_tags(str_replace('<', ' <', $bodyHtml)))) : app(\App\Modules\Admin\Support\Entries\EntryBodyLines::class)->words($blocks) }}</div>
+                @endif
+                <section @if ($closed !== null) inert @endif class="{{ $card }} overflow-hidden" aria-labelledby="entry-body-h" x-data="{ tab: 'text', openBlock: $wire.entangle('openBlock') }"
                          @unless ($isPage) x-on:bs-rich-editors-remount.document="tab = 'text'" @endunless>
                     <h2 id="entry-body-h" class="sr-only">{{ __('entries.ed.body_label') }}</h2>
                     <div class="flex min-w-0 items-center gap-3 overflow-hidden border-b border-border px-4">
@@ -372,6 +379,7 @@
                      website's default language only (Editor::shareRefused says where). --}}
                 <x-bs-admin::seo-fields excerpt="excerpt" part="card" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo"
                                        keyword-model="focusKeyword" :keyword-note="__('entries.ed.keyword_note')" :share="$share" :suggest="$seoSuggest" />
+                </fieldset>
             </div>
 
             {{-- A page's «Thuộc tính trang» and a post's «Thuộc tính bài» wait behind «Thêm tùy chọn» (design 07), open or
@@ -413,7 +421,9 @@
                                 {{-- An active workflow governs this post: its steps and moves replace "Đăng". --}}
                                 <div>@include('admin::livewire.entries.partials.workflow-status')</div>
                             @endif
+                            <fieldset class="contents" @if ($closed !== null) disabled aria-describedby="entry-ro" @endif>
                             @include('admin::livewire.entries.partials.publish-dates')
+                            </fieldset>
                             @if ($revisions !== null)
                                 @if ($statusPanel !== null || $schedule !== null || $workflow !== null || $expiry !== null || $pdLine !== null)
                                     <div class="h-px bg-border" aria-hidden="true"></div>
@@ -424,6 +434,7 @@
                     @endif
                 </section>
 
+                <fieldset class="contents" @if ($closed !== null) disabled aria-describedby="entry-ro" @endif>
                 @if ($categoryCard !== null)
                     {{-- «Chuyên mục» (board 07): a box per category — the post's section first, then the other sections' with
                          their name beside them — in menu order and indented; the search ignores diacritics and case and shows
@@ -506,7 +517,7 @@
                                     <p id="entry-cat-main-h" class="m-0 text-caption text-text-muted [overflow-wrap:anywhere]">{{ __('entries.ed.cat_main_hint') }}</p>
                                 </div>
                             @endif
-                            @if ($categoryCard['add'] !== null)
+                            @if ($categoryCard['add'] !== null && $closed === null)
                                 <div class="flex flex-col gap-1.5" x-show="! adding">
                                     @if ($categoryCard['add']['lock'] !== null)
                                         <button type="button" class="ped-star self-start" x-ref="casOpen" aria-disabled="true" aria-describedby="entry-cat-add-why"
@@ -803,6 +814,7 @@
                         @include('admin::livewire.entries.partials.job-card')
                     @endif
                 @endif
+                </fieldset>
             </div>
         </div>
 

@@ -132,7 +132,7 @@
                                 $title = ($action['note'] ? __('admin.wfb.tip_note').' ' : '')
                                     .__('admin.wfb.tip_move', ['label' => $action['to_label']])
                                     .($action['to_published'] ? ' '.__('admin.wfb.tip_public') : '')
-                                    .($workflow['is_live'] && ! $action['to_published'] ? ' '.__('admin.wfb.tip_offline') : '');
+                                    .($workflow['is_live'] && ! $action['to_published'] ? ' '.($closed !== null ? '— '.\App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::text($closed, $offer) : __('admin.wfb.tip_offline')) : '');
                             @endphp
                             @if ($action['to_published'])
                                 <x-bs-admin::button color="primary" wire:click="applyTransition({{ \Illuminate\Support\Js::from($action['key']) }})" wire:loading.attr="disabled" title="{{ $title }}" wire:key="wf-action-{{ $action['key'] }}" class="@max-[35rem]:w-full">
@@ -141,6 +141,11 @@
                             @elseif ($action['note'])
                                 <x-bs-admin::button color="danger" variant="outline" x-on:click="open({{ \Illuminate\Support\Js::from($action['key']) }})" title="{{ $title }}" wire:key="wf-action-{{ $action['key'] }}" class="@max-[35rem]:w-full">
                                     <x-bs-admin::icon name="ri-arrow-go-back" class="size-4 shrink-0" />{{ $action['label'] }}
+                                </x-bs-admin::button>
+                            @elseif ($closed !== null && $workflow['is_live'])
+                                {{-- off the website in a section the plan does not give: asked first --}}
+                                <x-bs-admin::button color="light" x-on:click="{{ \App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::js($closed, $offer) }}.then(ok => ok && $wire.applyTransition({{ \Illuminate\Support\Js::from($action['key']) }}))" wire:loading.attr="disabled" title="{{ $title }}" wire:key="wf-action-{{ $action['key'] }}" class="@max-[35rem]:w-full" data-off-ask>
+                                    <x-bs-admin::icon name="ri-eye-off" class="size-4 shrink-0" />{{ $action['label'] }}
                                 </x-bs-admin::button>
                             @else
                                 <x-bs-admin::button color="light" wire:click="applyTransition({{ \Illuminate\Support\Js::from($action['key']) }})" wire:loading.attr="disabled" title="{{ $title }}" wire:key="wf-action-{{ $action['key'] }}" class="@max-[35rem]:w-full">
@@ -222,7 +227,12 @@
                 <div class="flex flex-col gap-3 overflow-auto p-4">
                     <p class="flex items-start gap-2 rounded bg-warning/15 px-3 py-2.5 text-small leading-relaxed text-warning-text">
                         <x-bs-admin::icon name="ri-alert" class="mt-0.5 size-4 shrink-0" />
-                        <span>{{ $workflow['is_live'] && ! $action['to_published'] ? __('admin.wfb.modal_retract') : __('admin.wfb.modal_return', ['label' => $action['to_label']]) }}</span>
+                        {{-- in a section the plan does not give it cannot be published again: said here in place of «đăng lại lúc nào cũng được» --}}
+                        <span>{{ match (true) {
+                            ! $workflow['is_live'] || $action['to_published'] => __('admin.wfb.modal_return', ['label' => $action['to_label']]),
+                            $closed !== null => \App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::text($closed, $offer),
+                            default => __('admin.wfb.modal_retract'),
+                        } }}</span>
                     </p>
                     <p class="text-small leading-relaxed text-text-muted">{{ __('admin.wfb.modal_hint') }}</p>
                     @error('workflow') <p class="text-caption font-semibold text-danger-text">{{ $message }}</p> @enderror

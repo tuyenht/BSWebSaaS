@@ -395,8 +395,8 @@
                         </p>
                     @endif
 
-                    {{-- What the post still lacks (board 17 `missLine`): approving stays possible --}}
-                    @if ($reader['missing'] !== [])
+                    {{-- What the post still lacks (board 17 `missLine`): approving stays possible, so not said where the plan refuses it --}}
+                    @if ($reader['missing'] !== [] && $reader['closed'] === null)
                         <p class="m-0 flex gap-2.5 rounded-r border-l-2 border-warning-base bg-warning-base/15 px-3 py-3 text-small leading-relaxed text-warning-text" data-inbox-missing>
                             <x-bs-admin::icon name="ri-error-warning" class="size-ic shrink-0" />
                             <span class="min-w-0 [overflow-wrap:anywhere]">{{ __('admin.inbox.missing_line', ['items' => implode(', ', $reader['missing'])]) }}</span>
@@ -567,6 +567,12 @@
                 </div>
 
                 {{-- The only place approval actions live (design: foot of the reader), with the walk through the list --}}
+                @if ($reader['closed'] !== null)
+                    <x-bs-admin::alert color="warning" icon="ri-lock" role="note" class="mx-4 mb-2" data-inbox-read-only>
+                        <strong class="block font-semibold">{{ __('admin.inbox.ro_head') }}</strong>
+                        <span class="block">{{ __('entries.err_plan_section_read_only', ['section' => $reader['closed']]) }}</span>
+                    </x-bs-admin::alert>
+                @endif
                 <div @class([
                     'flex flex-wrap items-center gap-2 border-t border-border bg-surface-muted px-4 py-3 lg:rounded-b-md max-[599.98px]:[&_[data-inbox-act]]:flex-[1_1_8.75rem]',
                     'max-lg:pb-[calc(0.75rem+env(safe-area-inset-bottom))]' => $detail,

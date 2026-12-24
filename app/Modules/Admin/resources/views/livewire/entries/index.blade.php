@@ -12,10 +12,13 @@
     // A locked item's click: its reason in a toast with the lock mark, kept until the member closes it.
     $lockMark = \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock" class="size-4" />');
     $lockToast = fn (string $why): Js => Js::from(['text' => $why, 'icon' => $lockMark, 'stay' => true, 'close' => __('admin.close')]);
+    // in a section the plan does not give: what taking a post off the website means, asked once for the whole list
+    $leaveAsk = $closed !== null ? \App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::js($closed, $offer) : '';
+    $leaveText = $closed !== null ? \App\Modules\Admin\Support\Entries\LeaveWebsiteAsk::text($closed, $offer) : null;
     // The rows' ⋮ and status menus: each kind of item drawn once for the list (partials/row-menu-part), each row
     // carrying which items it has, chosen below from its own rights, and its own words (App\Modules\Admin\Support\ListMenuKit)
     $menuKit = new \App\Modules\Admin\Support\ListMenuKit('entries', ['t', 'u', 'vh', 'cu', 'ch', 'cw', 'tl', 'o', 'ow', 'oc', 'ocw', 'wt', 'wd'],
-        fn (string $kind, array $v): string => view('admin::livewire.entries.partials.row-menu-part', ['kind' => $kind, 'v' => $v, 'type' => $type, 'noun' => $noun, 'lockToast' => $lockToast, 'schedDefault' => $schedDefault])->render());
+        fn (string $kind, array $v): string => view('admin::livewire.entries.partials.row-menu-part', ['kind' => $kind, 'v' => $v, 'type' => $type, 'noun' => $noun, 'lockToast' => $lockToast, 'schedDefault' => $schedDefault, 'leaveAsk' => $leaveAsk])->render());
     // a list stops counting past 10,000 rows: such a count reads "hơn 10.000"
     $fmt = fn (int|string $n): string => is_string($n) ? $n : ($n > \App\Modules\Admin\Support\Entries\EntryListQuery::CAP ? __('entries.count_over') : \Illuminate\Support\Number::format($n, locale: app()->getLocale()));
     $num = fn (int $n): string => \Illuminate\Support\Number::format($n, locale: app()->getLocale());
@@ -144,7 +147,7 @@
     // status group alone is not a filter: its empty line says the group has nothing); a section with nothing in
     // it yet, not even in the Trash, shows one card in place of the list, with the add button for who may add.
     $narrowing = $filterCount > 0 || trim($search) !== '';
-    $createOk = $canCreate && ! $addLock;
+    $createOk = $canCreate && ! $addLock && $pagesFull === null;
     $nothingYet = ! $narrowing && $pageUlids === [] && ($counts['all'] ?? 0) === 0 && ($counts['trash'] ?? 0) === 0;
     $chips = [];
     if (trim($search) !== '') {
@@ -190,6 +193,13 @@
                 :label="$words('entries.add_'.$type)" :short="__('admin.list.add_short')">
                 <x-bs-admin::icon name="ri-lock" class="size-4" />
             </x-bs-admin::button>
+        @elseif ($canCreate && $pagesFull !== null)
+            {{-- the plan's number of pages is reached, and a legal text still fits beside it --}}
+            <x-bs-admin::button color="primary" class="shrink-0" data-guide="add" :title="__('entries.ro_legal_why')"
+                :href="route('admin.entries.create', ($sectionKey ? ['section' => $sectionKey] : []) + ['kind' => 'legal'])"
+                :label="__('entries.ro_legal_add')" :short="__('admin.list.add_short')">
+                <x-bs-admin::icon name="ri-scales-3" class="size-4" />
+            </x-bs-admin::button>
         @elseif ($canCreate)
             <x-bs-admin::button color="primary" class="shrink-0" data-guide="add" :href="route('admin.entries.create', $sectionKey ? ['section' => $sectionKey] : [])"
                 :label="$words('entries.add_'.$type)" :short="__('admin.list.add_short')">
@@ -205,6 +215,11 @@
          closes it again after (resources/js/admin-guide.js). --}}
     @if ($roleNote)
         @include('admin::livewire.entries.partials.role-card', ['note' => $roleNote, 'copy' => false])
+    @endif
+    @if ($closed !== null)
+        <x-bs-admin::read-only-strip :title="__('entries.ro_title', ['section' => $closed])" :text="\App\Modules\Admin\Support\UpgradeInvitation::words('entries.ro_text', $offer)" :offer="$offer" />
+    @elseif ($pagesFull !== null)
+        <x-bs-admin::read-only-strip :title="__('entries.ro_pages_title', ['max' => $pagesFull])" :text="\App\Modules\Admin\Support\UpgradeInvitation::words('entries.ro_pages_text', $offer).($addLock ? '' : ' '.__('entries.ro_legal_too'))" :offer="$offer" />
     @endif
     @if ($isPost)
         <div wire:ignore class="contents" data-guide-role-box>
@@ -411,7 +426,7 @@
                 </div>
             @endif
             @if ($tab === 'trash')
-                <x-bs-admin::trash-note class="@max-[56.25rem]/lt:order-3" :text="__('entries.trash_note', ['days' => $num(\App\Modules\Cms\Support\EntryTrash::days())])" />
+                <x-bs-admin::trash-note class="@max-[56.25rem]/lt:order-3" :text="__($closed === null ? 'entries.trash_note' : 'entries.ro_trash_note', ['days' => $num(\App\Modules\Cms\Support\EntryTrash::days()), 'section' => (string) $closed])" />
             @endif
             <template x-ref="tick"><x-bs-admin::icon name="ri-check" class="list-box-i" /></template>
             <div x-ref="rows" data-fold-wait class="min-w-0 @max-[56.25rem]/lt:order-3 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
@@ -482,7 +497,10 @@
                         $isLive = $status === 'published' && ! $trashed;
                         $slugLeaf = $t?->slug;
                         $slugPrefix = ($path !== null && $slugLeaf) ? \Illuminate\Support\Str::beforeLast($path, $slugLeaf) : '/';
-                        $quickEdit = ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
+                        $quickEdit = $closed === null && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
+                        // in a section the plan does not give, the name still opens the editor (read only): it is where a
+                        // post is read in full, moved to another section or taken off its schedule
+                        $readOnlyEdit = $closed !== null && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
                         $may = $rowCan[$entry->ulid];
                         // outside the member's limits: «🔒 Xem» and the reason instead of «Sửa», its items locked
                         $out = $trashed ? null : $may['out'];
@@ -549,7 +567,7 @@
                                     }
                                 @endphp
                                 <div x-show="! editing">
-                                    <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed ? null : $path)" :external="! $quickEdit"
+                                    <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit || $readOnlyEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed ? null : $path)" :external="! $quickEdit && ! $readOnlyEdit" :tip="$readOnlyEdit ? __('entries.ro_open_title') : null"
                                         :quick-edit="$quickEdit ? __('entries.quick_edit_named', ['title' => $title]) : null" :grip="$grip">{!! $nameHtml !!}<x-slot:tag>@if ($homeChip)<span class="list-home"><x-bs-admin::icon name="ri-home-4" class="list-home-i" />{{ __('entries.kind_home') }}</span>@endif</x-slot:tag></x-bs-admin::list.name>
                                 </div>
                                 @if ($quickEdit)
@@ -610,7 +628,7 @@
                                     <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$title" show="vLangs"
                                         :has="$entry->translations->pluck('locale')->all()"
                                         :href="$quickEdit ? fn (string $lc): string => route('admin.entries.edit', ['ulid' => $entry->ulid, 'locale' => $lc]) : null"
-                                        :why="$trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => $words('entries.noun_'.$entry->type)])" />
+                                        :why="$closed !== null ? __('entries.ro_title', ['section' => $closed]) : ($trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => $words('entries.noun_'.$entry->type)]))" />
                                     {{-- a page's «Mẫu trang»: the layout its kind gives (a plain page: «Mặc định»), as board 05 names every row's --}}
                                     @if (! $isPost)
                                         <span class="list-m" data-for="tpl" x-show="vTpl">{{ __('entries.meta_tpl', ['name' => \App\Modules\Admin\Support\Entries\PageKindNames::template(\App\Modules\Admin\Support\Entries\PageKindNames::shown($entry))]) }}</span>
@@ -663,15 +681,16 @@
                                                     @php
                                                         $run = '$wire.applyTransition('.$Js::from($entry->ulid).', '.$Js::from($move['key']).')';
                                                         $moveCall = match (true) {
-                                                            $move['note'] => '$dispatch(\'entries-wf-note\', '.$Js::from(['ulid' => $entry->ulid, 'key' => $move['key'], 'title' => __('entries.wf_note_title', ['label' => $move['label']])]).')',
+                                                            $move['note'] => '$dispatch(\'entries-wf-note\', '.$Js::from(['ulid' => $entry->ulid, 'key' => $move['key'], 'title' => __('entries.wf_note_title', ['label' => $move['label']]), 'warn' => $move['off'] ? $leaveText : null]).')',
                                                             $move['first'] => '$bsConfirm({ icon: \'question\', danger: false, title: '.$Js::from(__('entries.wf_ap_title', ['title' => $title])).', text: '.$Js::from($words('entries.wf_ap_text')).', confirm: '.$Js::from(__('entries.wf_ap_ok')).', cancel: '.$Js::from(__('entries.wf_ap_cancel')).' }).then(ok => ok && '.$run.')',
+                                                            $move['off'] && $closed !== null => $leaveAsk.'.then(ok => ok && '.$run.')',
                                                             $move['off'] => '$bsConfirm({ icon: \'warning\', title: '.$Js::from(__('entries.wf_off_title', ['title' => $title])).', text: '.$Js::from($words('entries.wf_off_text')).', confirm: '.$Js::from(__('entries.wf_off_ok')).', cancel: '.$Js::from(__('entries.wf_off_cancel')).' }).then(ok => ok && '.$run.')',
                                                             default => $run,
                                                         };
                                                         $moveFlag = match (true) {
                                                             $move['first'] => ' data-first',
-                                                            $move['off'] => ' data-off',
                                                             $move['note'] => ' data-note',
+                                                            $move['off'] => ' data-off',
                                                             default => '',
                                                         };
                                                     @endphp
@@ -701,7 +720,7 @@
                                             </button>
                                         </div>
                                     </div>
-                                @elseif ($may['publish'] && ! $trashed)
+                                @elseif ($may['publish'] && ! $trashed && ($closed === null || $status === 'published'))
                                     {{-- the status menu as board 05 draws it: «Đổi trạng thái» over the statuses in one order, Đã đăng ·
                                          Hẹn giờ đăng · Bản nháp · Gỡ khỏi website (a live row only, what it does on a small second line),
                                          each with its colour dot; the row's own status is not listed. The live Home page stays published:
@@ -721,9 +740,13 @@
                                                 $stOpts[] = $opt;
                                             }
                                         }
+                                        if ($closed !== null) {
+                                            $stOpts = ['archived'];
+                                        }
                                         $stMenu = $menuKit->menu('panel:st', array_map(fn (string $opt): string => match (true) {
                                             $opt === 'unsched' => 'unsched',
                                             $opt === 'sched' => $homeLive ? 'schedHome' : 'sched',
+                                            $closed !== null => 'optRo:'.$opt,
                                             default => ($homeLive ? 'optHome:' : 'opt:').$opt,
                                         }, $stOpts), ['u' => $entry->ulid, 't' => $title, 'wt' => $when?->format('H:i'), 'wd' => $when?->format('d/m/Y')]);
                                     @endphp
@@ -834,7 +857,7 @@
                         <x-bs-admin::list.cell col="act">
                             <x-bs-admin::list.actions-kit :name="$title" :kit="$rowMenu">
                                 @if ($trashed)
-                                    @if ($may['delete'])
+                                    @if ($may['delete'] && ($closed === null || \App\Modules\Tenancy\Entitlement\PlanWrites::justTrashed($entry->deleted_at)))
                                         <x-bs-admin::button size="sm" variant="soft" color="primary" wire:click="restore('{{ $entry->ulid }}')">
                                             <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('entries.action_restore') }}
                                         </x-bs-admin::button>
@@ -990,6 +1013,8 @@
             x-on:entries-wf-note.window="ask($event.detail)">
             <x-bs-admin::modal state="wfNote" close="wfNote = null" :close-label="__('admin.close')">
                 <x-slot:heading><span x-text="wfNote ? wfNote.title : ''"></span></x-slot:heading>
+                {{-- off the website in a section the plan does not give: what that means, before the reason --}}
+                <p x-cloak x-show="wfNote && wfNote.warn" x-text="wfNote ? wfNote.warn : ''" class="m-0 rounded bg-warning/15 px-3 py-2.5 text-small leading-relaxed text-warning-text [overflow-wrap:anywhere]" data-off-warn></p>
                 <p class="m-0 text-small text-text-muted">{{ __('entries.wf_note_hint') }}</p>
                 <div class="flex flex-col gap-1.5">
                     <label for="entries-wf-note" class="text-small font-semibold text-text">{{ __('admin.wfb.note_label') }} <span class="text-danger-text" aria-hidden="true">*</span></label>

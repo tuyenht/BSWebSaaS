@@ -21,6 +21,7 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -173,7 +174,7 @@ final class ReviewChanges extends Component
         $move = match ($mode) {
             'view' => null,
             'approve' => $this->publishMove($workflow, $this->movesOf($workflow, $entry, $change), $key),
-            'return' => $this->noteMove($workflow, $this->movesOf($workflow, $entry, $change), $key),
+            'return' => $this->noteMove($workflow, app(SectionWrites::class)->changeMovesTaken($entry, $workflow, $this->movesOf($workflow, $entry, $change)), $key),
             default => false,
         };
         if ($move === false || ($mode !== 'view' && $move === null)) {
@@ -473,6 +474,7 @@ final class ReviewChanges extends Component
         $covers = PendingChangeDiff::coverRefs($changes);
         $scopes = app(CategoryScopes::class);
         $actor = $this->actor();
+        $writes = app(SectionWrites::class);
 
         $rows = [];
         foreach ($changes as $change) {
@@ -487,11 +489,17 @@ final class ReviewChanges extends Component
             $moves = $entry->type === 'post' && $target !== null && ! $scopes->coversId($actor, $target)
                 ? []
                 : $this->movesOf($workflow, $entry, $change);
+            $closed = $writes->limits() ? $writes->closedName($section) : null;
+            if ($closed !== null) {
+                // the plan does not give the section: only the moves that give the change back are offered
+                $moves = array_values(array_filter($moves, static fn (WorkflowTransition $move): bool => $writes->allowsMoveTo($entry, $workflow->states->firstWhere('key', $move->to_state), ofChange: true)));
+            }
             $multi = $this->waitingStages($workflow) >= 2;
             $publish = $this->publishMove($workflow, $moves);
             $back = $this->noteMove($workflow, $moves, null);
             $shown = $multi ? $this->moveButtons($workflow, $moves) : [];
             $why = match (true) {
+                $closed !== null => Cast::string(__('entries.err_plan_section_read_only', ['section' => $closed])),
                 $multi && $shown === [] => Cast::string(__('admin.inbox.chg_why_none')),
                 ! $multi && $publish === null => Cast::string(__('admin.inbox.chg_why_approve')),
                 default => null,
@@ -519,7 +527,7 @@ final class ReviewChanges extends Component
                 'at' => $at,
                 'step' => $step,
                 'pair' => ! $multi && $publish !== null,
-                'return' => ! $multi && $publish !== null ? $back?->key : null,
+                'return' => ! $multi && ($publish !== null || $closed !== null) ? $back?->key : null,
                 'approve' => ! $multi ? $publish?->key : null,
                 'moves' => $shown,
                 'why' => $why,

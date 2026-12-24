@@ -298,6 +298,14 @@ window.Alpine.data('bsCategories', (cfg) => {
             }
             return false;
         },
+        // the plan does not give this section: its categories are not added, edited or re-ordered
+        sectionClosed() {
+            if (cfg.closedWhy) {
+                this.say(cfg.closedWhy, 'error');
+                return true;
+            }
+            return false;
+        },
         refused(r) {
             if (r.reason === 'taxonomy_invalid' || r.reason === 'move_stale') {
                 this.say(r.message, 'error', { act: t.reload, run: () => this.reload() });
@@ -317,7 +325,7 @@ window.Alpine.data('bsCategories', (cfg) => {
 
         // ---- moves: the tree hands each one here (host mode) ------------------------------------
         async treeMove(k, parent, pos) {
-            if (this.supportOnly()) {
+            if (this.supportOnly() || this.sectionClosed()) {
                 return false;
             }
             if (this.filtering) {
@@ -767,7 +775,7 @@ window.Alpine.data('bsCategories', (cfg) => {
 
         // ---- the editor drawer ------------------------------------------------------------------
         openAdd(parent, child = false) {
-            if (this.supportOnly() || !cfg.canManage) {
+            if (this.supportOnly() || this.sectionClosed() || !cfg.canManage) {
                 return;
             }
             const p = parent ? this.node(parent) : null;
@@ -781,7 +789,7 @@ window.Alpine.data('bsCategories', (cfg) => {
         },
         openEdit(k, lang = null) {
             const n = this.node(k);
-            if (!n) {
+            if (!n || this.sectionClosed()) {
                 return;
             }
             const d = blank();
@@ -1311,7 +1319,7 @@ window.Alpine.data('bsCategories', (cfg) => {
             return n ? this.missing(n)[0] || null : null;
         },
         async addExample(name) {
-            if (this.supportOnly()) {
+            if (this.supportOnly() || this.sectionClosed()) {
                 return;
             }
             const r = await this.$wire.save(cfg.section, null, null, { names: { [cfg.main]: name }, slugs: {}, descriptions: {}, seoTitles: {}, seoDescriptions: {} }).catch(() => null);

@@ -43,12 +43,12 @@
                                                 wire:click="openChange({{ $Js::from($row['ulid']) }}, 'view')" wire:loading.attr="disabled" data-chg-view>
                                 <x-bs-admin::icon name="ri-git-commit" :class="$btnIcon" />{{ __('entries.chg.btn_compare') }}
                             </x-bs-admin::button>
+                            @if ($row['return'] !== null)
+                                <x-bs-admin::button variant="outline" color="neutral" wire:click="openChange({{ $Js::from($row['ulid']) }}, 'return')" wire:loading.attr="disabled" data-chg-return>
+                                    <x-bs-admin::icon name="ri-reply" :class="$btnIcon" />{{ __('entries.chg.btn_return') }}
+                                </x-bs-admin::button>
+                            @endif
                             @if ($row['pair'])
-                                @if ($row['return'] !== null)
-                                    <x-bs-admin::button variant="outline" color="neutral" wire:click="openChange({{ $Js::from($row['ulid']) }}, 'return')" wire:loading.attr="disabled" data-chg-return>
-                                        <x-bs-admin::icon name="ri-reply" :class="$btnIcon" />{{ __('entries.chg.btn_return') }}
-                                    </x-bs-admin::button>
-                                @endif
                                 <x-bs-admin::button color="primary" wire:click="openChange({{ $Js::from($row['ulid']) }}, 'approve')" wire:loading.attr="disabled" data-chg-approve>
                                     <x-bs-admin::icon name="ri-check-double" :class="$btnIcon" />{{ __('entries.chg.btn_approve') }}
                                 </x-bs-admin::button>
@@ -99,14 +99,14 @@
                     @endforeach
                 </ul>
             @endif
-            @if ($dialog['pair'] || $dialog['moves'] !== [])
+            @if ($dialog['pair'] || $dialog['return'] || $dialog['moves'] !== [])
                 <x-slot:footer>
+                    @if ($dialog['return'])
+                        <x-bs-admin::button variant="outline" color="neutral" wire:click="switchChange('return')" wire:loading.attr="disabled" data-chg-dlg-return>
+                            <x-bs-admin::icon name="ri-reply" :class="$btnIcon" />{{ __('entries.chg.btn_return') }}
+                        </x-bs-admin::button>
+                    @endif
                     @if ($dialog['pair'])
-                        @if ($dialog['return'])
-                            <x-bs-admin::button variant="outline" color="neutral" wire:click="switchChange('return')" wire:loading.attr="disabled" data-chg-dlg-return>
-                                <x-bs-admin::icon name="ri-reply" :class="$btnIcon" />{{ __('entries.chg.btn_return') }}
-                            </x-bs-admin::button>
-                        @endif
                         <x-bs-admin::button color="primary" wire:click="switchChange('approve')" wire:loading.attr="disabled" data-chg-dlg-approve>
                             <x-bs-admin::icon name="ri-check-double" :class="$btnIcon" />{{ __('entries.chg.btn_approve') }}
                         </x-bs-admin::button>

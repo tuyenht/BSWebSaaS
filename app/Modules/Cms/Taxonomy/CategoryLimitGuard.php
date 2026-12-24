@@ -42,7 +42,8 @@ use Illuminate\Support\Facades\Auth;
  * The one rule here that no member's limits decide: a content section the website's plan does not give
  * (SectionWrites) keeps its categories, which may be deleted or moved out, and is refused a new one, a
  * change to one, one moved in or reordered there, and another section's posts taken in by a delete or a
- * merge, whoever acts: TaxonomyChangeRejectedException('section_read_only').
+ * merge, whoever acts: TaxonomyChangeRejectedException('section_read_only'). Product categories follow the
+ * products: a plan that takes none keeps them, to be read, merged and deleted.
  *
  * A category change can also change OTHER members' limits: a move takes a branch into or out of
  * their reach, a merge moves their limit onto the target. One rule decides both (mayChangeLimitsOf):
@@ -117,6 +118,7 @@ final readonly class CategoryLimitGuard
     /** @throws TaxonomyChangeRejectedException */
     public function create(string $vocabulary, ?Taxonomy $parent): void
     {
+        $this->productsOpen($vocabulary);
         $this->intoOpen($parent);
         $member = $this->limited($vocabulary);
         if ($member !== null && ($parent === null || ! $this->scopes->coversId($member, $parent->id, $vocabulary))) {
@@ -137,6 +139,7 @@ final readonly class CategoryLimitGuard
     /** @throws TaxonomyChangeRejectedException */
     public function move(Taxonomy $taxonomy, ?Taxonomy $parent): void
     {
+        $this->productsOpen($taxonomy->vocabulary);
         $this->intoOpen($parent);
         $this->branch($taxonomy->id);
         $member = $this->limited($taxonomy->vocabulary);
@@ -172,11 +175,19 @@ final readonly class CategoryLimitGuard
         }
     }
 
+    /** Product categories are one tree with no section to move out to: while the plan takes no products, none is added or moved. */
+    private function productsOpen(string $vocabulary): void
+    {
+        if ($vocabulary === CategoryScopes::PRODUCTS && $this->sections->productCategoriesClosed()) {
+            throw new TaxonomyChangeRejectedException('products_read_only');
+        }
+    }
+
     /** A section the website's plan does not give takes no new category and no change to one, whoever acts. */
     private function intoOpen(?Taxonomy $at): void
     {
         if ($at !== null && $this->sections->closedAt($at)) {
-            throw new TaxonomyChangeRejectedException('section_read_only');
+            throw new TaxonomyChangeRejectedException($at->vocabulary === CategoryScopes::PRODUCTS ? 'products_read_only' : 'section_read_only');
         }
     }
 

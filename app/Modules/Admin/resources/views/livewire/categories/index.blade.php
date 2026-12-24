@@ -12,6 +12,9 @@
     $supWhy = $words('reason_support_session');
     // only documents must keep a type (kindRequired): no other section's page carries the sentence
     $kindWhy = $section === \App\Modules\Cms\Support\LegalDocumentSection::KEY ? $words('reason_document_kind_required') : '';
+    // the plan does not give the section: the reason its locked controls carry
+    $offer = $closed && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->asksMember();
+    $closedWhy = $closed ? \App\Modules\Admin\Support\UpgradeInvitation::words($products ? 'categories.reason_products_read_only' : 'categories.reason_section_read_only', $offer) : null;
     $j = fn (string $text): string => \Illuminate\Support\Js::from($text)->toHtml();
     $noun = $products ? $u('noun_products') : $u('noun_posts');
     $layoutName = fn (?string $name): string => $name === null ? $u('tpl_default') : (\Illuminate\Support\Facades\Lang::has('categories.ui_layout_'.$name) ? $u('layout_'.$name) : $name);
@@ -73,7 +76,7 @@
         $config = [
             'section' => $screen['section']['key'], 'label' => $label, 'main' => $main, 'locales' => $locales, 'langNames' => $langNames,
             'bases' => $bases, 'layouts' => $layouts, 'detailLayouts' => $detailLayouts, 'products' => $products, 'canManage' => $canManage, 'limits' => $screen['limits'], 'texts' => $texts,
-            'support' => $support, 'supportWhy' => $supWhy,
+            'support' => $support, 'supportWhy' => $supWhy, 'closedWhy' => $closedWhy,
             'bandSite' => $bandSite, 'bandUrl' => $bandUrl, 'open' => $open, 'flash' => $flash,
         ];
         // a few names to start from, for the standard sections (a section of the website's own has none)
@@ -82,7 +85,7 @@
         $namePh = $u($examples[0] ?? ($products ? 'ex_p1' : 'ex_n1'));
         $roleText = $support ? $u('role_text_support') : ($limitNames !== null ? $u('role_text_limited', ['list' => implode(', ', $limitNames)]) : $u('role_text'));
         // support staff signed in for a member: every change greys out and says why (the server refuses it too)
-        $offWhy = $support ? $supWhy : ($canManage ? null : $u('no_manage'));
+        $offWhy = $support ? $supWhy : ($canManage ? $closedWhy : $u('no_manage'));
         $off = $offWhy === null ? null : 'true';
         $col = 'shrink-0 text-small text-text-muted';
         $tplCol = $col.' w-[calc(11.25rem+var(--user-text-boost)*10)] @max-[63.99rem]:hidden';
@@ -99,6 +102,10 @@
                 <x-bs-admin::icon name="ri-add" class="size-4" />
             </x-bs-admin::button>
         </x-bs-admin::screen-head>
+
+        @if ($closed)
+            <x-bs-admin::read-only-strip :title="$products ? __('catalog.ro_title') : __('categories.ui_ro_title', ['section' => $label])" :text="\App\Modules\Admin\Support\UpgradeInvitation::words($products ? 'categories.ui_ro_text_products' : 'categories.ui_ro_text', $offer)" :offer="$offer" />
+        @endif
 
         {{-- shown until the screen's part has started (one more download for this screen only); the
              shared loader marks the root when the download is lost, and the CSS swaps the two blocks --}}
@@ -126,7 +133,7 @@
                     <h2 class="text-h3 font-semibold text-text-strong">{{ $u('empty_title') }}</h2>
                     <p class="text-body text-text-muted">{{ $products ? $u('empty_text_products') : $u('empty_text', ['section' => $lowerLabel]) }}</p>
                     <x-bs-admin::button x-on:click="openAdd(null)" aria-disabled="{{ $off }}"><x-bs-admin::icon name="ri-add" class="size-4" /> {{ $u('empty_title') }}</x-bs-admin::button>
-                    @if ($canManage && $examples !== [])
+                    @if ($canManage && ! $closed && $examples !== [])
                         <p class="text-small text-text-muted">{{ $u('examples') }}</p>
                         <div class="flex flex-wrap justify-center gap-2">
                             @foreach ($examples as $ex)
@@ -230,11 +237,15 @@
                                 $tpl = $layoutName($n['listTemplate']);
                                 $lockWhy = ! $isRoot && ! $n['movable'] ? $words('reason_outside_category_limits') : null;
                                 $data = collect($n)->only(['key', 'parent', 'name', 'names', 'slugs', 'descriptions', 'seoTitles', 'seoDescriptions', 'trail', 'listTemplate', 'detailTemplate', 'cover', 'items', 'locked', 'editable', 'movable', 'bands'])->all();
-                                $canChild = $canManage && ! $support && $r['level'] < $depth;
+                                $canChild = $canManage && ! $support && ! $closed && $r['level'] < $depth;
+                                // a closed section's categories are not edited or re-ordered; «Chuyển đến…», «Gộp» and «Xóa» stay
+                                $sortWhy = $support ? $supWhy : $closedWhy;
+                                // product categories have no other section to go to
+                                $moveWhy = $products ? $closedWhy : null;
                                 $changeOff = $lockWhy !== null || ! $canManage || $support;
                                 $changeWhy = $lockWhy ?? ($support ? $supWhy : null);
                             @endphp
-                            <x-bs-admin::tree.row :row="$r" :name="$n['name']" :locked="$lockWhy" :drag-off="$isRoot ? $u('root_tip', ['section' => $label, 'slug' => $slug]) : ($support ? $supWhy : null)"
+                            <x-bs-admin::tree.row :row="$r" :name="$n['name']" :locked="$lockWhy" :drag-off="$isRoot ? $u('root_tip', ['section' => $label, 'slug' => $slug]) : $sortWhy"
                                 wire:key="cm-{{ $n['key'] }}" data-node="{{ json_encode($data, JSON_UNESCAPED_UNICODE) }}">
                                 <span class="flex min-w-0 flex-1 flex-col">
                                     @if ($n['of'] !== null)
@@ -258,8 +269,8 @@
                                         <span class="list-m @min-[64rem]:hidden">{{ $tpl }}</span>
                                         <x-bs-admin::list.langs :locales="$locales" :source="$main" :name="$n['name']"
                                             :has="array_values(array_filter($locales, fn (string $c): bool => ! in_array($c, $missing, true) && isset($n['names'][$c])))"
-                                            :run="$canManage && $n['editable'] ? fn (string $c): string => 'openEdit('.$j($n['key']).', '.$j($c).')' : null"
-                                            :why="$u('no_manage')" />
+                                            :run="$canManage && ! $closed && $n['editable'] ? fn (string $c): string => 'openEdit('.$j($n['key']).', '.$j($c).')' : null"
+                                            :why="$closedWhy ?? $u('no_manage')" />
                                     </span>
                                 </x-slot:sub>
                                 <x-slot:actions>
@@ -271,7 +282,7 @@
                                             <span>{{ $count }}</span>
                                         @endif
                                     </span>
-                                    <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="openEdit({{ $j($n['key']) }})" aria-label="{{ $u('edit_of', ['name' => $n['name']]) }}" data-guide="row-edit" class="@max-[20.6rem]:hidden">
+                                    <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="openEdit({{ $j($n['key']) }})" aria-label="{{ $u('edit_of', ['name' => $n['name']]) }}" :aria-disabled="$closed ? 'true' : null" :title="$closedWhy" data-guide="row-edit" class="@max-[20.6rem]:hidden">
                                         <x-bs-admin::icon name="ri-pencil" class="size-4" /> {{ $u('edit') }}
                                     </x-bs-admin::button>
                                     @if ($r['level'] < $depth)
@@ -284,16 +295,16 @@
                                     @endif
                                     <x-bs-admin::list.actions :name="$n['name']" :title="$n['name']">
                                         <x-slot:menu>
-                                            <x-bs-admin::list.menu-item icon="ri-pencil" x-on:click="openEdit({{ $j($n['key']) }})">{{ $u('edit') }}</x-bs-admin::list.menu-item>
+                                            <x-bs-admin::list.menu-item icon="ri-pencil" x-on:click="openEdit({{ $j($n['key']) }})" :off="$closed" :why="$closedWhy">{{ $u('edit') }}</x-bs-admin::list.menu-item>
                                             @if ($canChild)
                                                 <x-bs-admin::list.menu-item icon="ri-add" x-on:click="openAdd({{ $j($n['key']) }}, true)">{{ $u('add_child') }}</x-bs-admin::list.menu-item>
-                                            @elseif ($support && $r['level'] < $depth)
-                                                <x-bs-admin::list.menu-item icon="ri-add" off :why="$supWhy">{{ $u('add_child') }}</x-bs-admin::list.menu-item>
+                                            @elseif (($support || $closed) && $r['level'] < $depth)
+                                                <x-bs-admin::list.menu-item icon="ri-add" off :why="$sortWhy">{{ $u('add_child') }}</x-bs-admin::list.menu-item>
                                             @elseif (! $isRoot)
                                                 <x-bs-admin::list.menu-item icon="ri-add" off :why="$canManage ? $u('too_deep_child', ['n' => $depth]) : $u('no_manage')">{{ $u('add_child') }}</x-bs-admin::list.menu-item>
                                             @endif
                                             @if ($missing !== [])
-                                                <x-bs-admin::list.menu-item icon="ri-translate-2" x-on:click="openEdit({{ $j($n['key']) }}, '{{ $missing[0] }}')" :off="$support" :why="$support ? $supWhy : null">{{ $u('add_tr') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::list.menu-item icon="ri-translate-2" x-on:click="openEdit({{ $j($n['key']) }}, '{{ $missing[0] }}')" :off="$sortWhy !== null" :why="$sortWhy">{{ $u('add_tr') }}</x-bs-admin::list.menu-item>
                                             @endif
                                             @if ($n['items'] > 0)
                                                 <x-bs-admin::list.menu-item icon="ri-file-list-3" :href="$listUrl">{{ $u('see_items', ['n' => $n['items'], 'noun' => $noun]) }}</x-bs-admin::list.menu-item>
@@ -305,8 +316,8 @@
                                             @if ($isRoot)
                                                 <span class="list-mwhy flex gap-2"><x-bs-admin::icon name="ri-information" class="size-4 shrink-0" /><span>{{ $u('root_note', ['section' => $label]) }}</span></span>
                                             @else
-                                                <x-bs-admin::tree.move-menu :row="$r" :reason="$support ? $supWhy : null" />
-                                                <x-bs-admin::list.menu-item icon="ri-drag-move-2" x-on:click="openMv({{ $j($n['key']) }})" :off="$changeOff" :why="$changeWhy">{{ $u('move_to') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::tree.move-menu :row="$r" :reason="$sortWhy" />
+                                                <x-bs-admin::list.menu-item icon="ri-drag-move-2" x-on:click="openMv({{ $j($n['key']) }})" :off="$changeOff || $moveWhy !== null" :why="$changeWhy ?? $moveWhy">{{ $u('move_to') }}</x-bs-admin::list.menu-item>
                                                 <x-bs-admin::list.menu-sep />
                                                 <x-bs-admin::list.menu-item icon="ri-git-merge" x-on:click="openDel({{ $j($n['key']) }}, true)" :off="$changeOff" :why="$changeWhy">{{ $u('merge') }}</x-bs-admin::list.menu-item>
                                                 <x-bs-admin::list.menu-sep />

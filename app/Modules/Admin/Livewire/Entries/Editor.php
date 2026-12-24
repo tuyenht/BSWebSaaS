@@ -36,6 +36,7 @@ use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\LangName;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\SeoFields;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\ChangeEntryExpiry;
@@ -781,6 +782,10 @@ final class Editor extends Component
                 $this->presetParent($parent ?? request()->query('parent'));
                 $this->placePageOrder($this->parentUlid === null ? null : $this->findPage($this->parentUlid)?->id);
                 $this->loadPageKind(null);
+                // «Thêm trang pháp lý» of a list at its plan's number of pages (?kind=legal)
+                if (request()->query('kind') === PageKind::Legal->value && ! $this->sharedLocked()) {
+                    $this->pageKind = PageKind::Legal->value;
+                }
             }
             $this->slugFresh = true;
             $this->loadJobCard(null);
@@ -1821,7 +1826,9 @@ final class Editor extends Component
             static fn (string $code): string => route('admin.entries.edit', ['ulid' => $entry->ulid] + ($code !== $default ? ['locale' => $code] : [])),
             array_keys($this->aiMarks),
         );
-        $this->aiBar = $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar, $entry);
+        // in a section the plan does not give, nothing the AI writes could be kept: the languages stay, its button goes
+        $this->aiBar = $this->type === 'post' && app(SectionWrites::class)->closedNameOf($entry) !== null
+            ? [] : $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar, $entry);
         // the month's words read for the bar serve the Google card too (readSeoAi); none read, it keeps its own
         $this->seoAiLeft = $this->aiBar['left'] ?? $this->seoAiLeft;
         $this->seoAiQuotaTip = $this->aiBar['quotaTip'] ?? $this->seoAiQuotaTip;
@@ -2404,6 +2411,34 @@ final class Editor extends Component
             : __('entries.ed.toast_kept', ['status' => $this->statusPill()['label']]));
     }
 
+    /**
+     * «Gỡ khỏi website» in a section the plan does not give, where the form has no save to carry the status:
+     * it applies at once. Anywhere else the status goes with the save.
+     */
+    public function takeOffline(): void
+    {
+        $this->authorizeEditing();
+        if ($this->status !== EntryStatus::Published->value || $this->sectionClosed() === null) {
+            return;
+        }
+        $this->statusTo = EntryStatus::Archived->value;
+        $this->save();
+        if ($this->status === EntryStatus::Published->value) {
+            $this->forgetChoice();   // refused: this form has no save that would clear the pick
+        }
+    }
+
+    /** The name of the section the form is in when the website's plan does not give it: the form is read only. */
+    private function closedSection(): ?string
+    {
+        $sections = app(SectionWrites::class);
+        if ($this->type !== 'post' || ! $sections->limits()) {
+            return null;
+        }
+
+        return $this->ulid === null ? $sections->closedName($this->sectionKey) : $sections->closedNameOf($this->resolveOrFail($this->ulid));
+    }
+
     /** Why nothing written in this form can be saved (SectionWrites: the plan does not give the post's section), or null. */
     private function sectionClosed(): ?string
     {
@@ -2430,7 +2465,11 @@ final class Editor extends Component
                 || ($waits && ! $this->applyExpiry($entry->refresh()))) {
                 return;
             }
-            $this->dispatch('bs-toast', text: Cast::string($off ? __('entries.status_changed') : ($this->expiryPanel()['hint'] ?? '')));
+            $this->dispatch('bs-toast', text: Cast::string(match (true) {
+                $to === EntryStatus::Archived->value => __('entries.ro_toast_off'),
+                $off => __('entries.status_changed'),
+                default => $this->expiryPanel()['hint'] ?? '',
+            }));
             if ($this->textChanges() === 0) {
                 return;
             }
@@ -3479,7 +3518,9 @@ final class Editor extends Component
         $this->readSeoAi();
 
         $this->blocksChanged = $this->blocksHash() !== ($this->saved['blocks'] ?? '') ? 1 : 0;
-        $actions = $this->actions($workflow, $liveRow, $locked);
+        // a section the plan does not give: no save is offered, as on a locked entry
+        $closed = $this->closedSection();
+        $actions = $this->actions($workflow, $liveRow, $locked || $closed !== null);
         $unit = $this->unit();
         $title = Cast::string(__($this->ulid === null ? 'entries.ed.h1_new' : 'entries.ed.h1_edit', ['unit' => $unit]));
         $listUrl = route('admin.entries.index', $this->sectionKey !== null ? ['section' => $this->sectionKey] : []);
@@ -3489,6 +3530,16 @@ final class Editor extends Component
         $preview = $this->ulid !== null && $this->mayPreview
             ? ['url' => route('admin.entries.preview', ['ulid' => $this->ulid] + ($this->locale !== app(SiteLocale::class)->default() ? ['locale' => $this->locale] : [])), 'why' => null, 'dialog' => true]
             : ['url' => null, 'why' => $this->ulid === null ? Cast::string(__('admin.editor.preview_new')) : null];
+
+        $panel = $workflow !== null ? $this->workflowPanel($workflow, $row) : null;
+        $band = $this->changeBand($workflow, $liveRow, $closed !== null);
+        if ($closed !== null) {
+            // of the workflow's moves only those off the website
+            if ($panel !== null) {
+                $live = $panel['is_live'];
+                $panel['actions'] = array_values(array_filter($panel['actions'], static fn (array $action): bool => $live && ! $action['to_published']));
+            }
+        }
 
         return view('admin::livewire.entries.editor', [
             'unit' => $unit,
@@ -3516,7 +3567,9 @@ final class Editor extends Component
             'listUrl' => route('admin.entries.index', $this->sectionKey !== null ? ['section' => $this->sectionKey] : []),
             'note' => $this->saveNote(),
             'actions' => $actions,
-            'leave' => $leave = $this->leaveWords($actions, $locked),
+            'leave' => $leave = $this->leaveWords($actions, $locked || $closed !== null),
+            'closed' => $closed,
+            'offer' => $closed !== null && app(UpgradeInvitation::class)->asksMember(),
             'builder' => $this->builderShell($liveRow, $leave),
             'changes' => $this->changeCount(),
             'move' => $this->moveOpen && $this->moveWhy === '' ? $this->moveDialog() : null,
@@ -3569,13 +3622,13 @@ final class Editor extends Component
             'goneProducts' => $this->goneProductKeys(),
             'looks' => $this->looks(),
             'schemeColours' => $this->schemeColours(),
-            'workflow' => $workflow !== null ? $this->workflowPanel($workflow, $row) : null,
+            'workflow' => $panel,
             'schedule' => $this->schedulePanel($workflow),
             'expiry' => $this->expiryPanel(),
             'pdLine' => $this->type === 'post' ? $this->pdLine() : null,
-            'statusPanel' => $this->statusPanel(),
+            'statusPanel' => $this->statusPanel($closed),
             'scheduleBand' => $this->scheduleBand($workflow, $scheduled, $locked),
-            'changeBand' => $this->changeBand($workflow, $liveRow),
+            'changeBand' => $band,
             'revisions' => $this->revisionPanel(),
         ]);
     }
@@ -5983,7 +6036,7 @@ final class Editor extends Component
      *
      * @return list<array{key: string, short: string, sub: string, why: string}>|null
      */
-    private function statusOptions(): ?array
+    private function statusOptions(?string $closed = null): ?array
     {
         if ($this->governingWorkflow() !== null) {
             return null;
@@ -6008,13 +6061,19 @@ final class Editor extends Component
             ? Cast::string(__('entries.ed.shared_guard', ['lang' => Locales::label(app(SiteLocale::class)->default())]))
             : null;
 
-        return array_map(function (array $option) use ($saved, $homeLive, $shared): array {
+        // in a section the plan does not give, only leaving the website is offered; the strip above says why
+        $strip = $closed !== null ? Cast::string(__('entries.err_plan_section_read_only', ['section' => $closed])) : null;
+
+        return array_map(function (array $option) use ($saved, $homeLive, $shared, $strip): array {
             $why = $option['key'] === $saved ? '' : $option['why'];
             if ($option['key'] !== $saved && $homeLive) {
                 $why = Cast::string(__('entries.home_trash_why'));
             }
             if ($shared !== null && $option['key'] !== $saved) {
                 $why = $shared;
+            }
+            if ($strip !== null && ! in_array($option['key'], [$saved, EntryStatus::Archived->value], true)) {
+                return ['key' => $option['key'], 'short' => Cast::string(__('entries.ed.st_'.$option['key'])), 'sub' => '', 'why' => $strip];
             }
 
             return ['key' => $option['key'], 'short' => Cast::string(__('entries.ed.st_'.$option['key'])), 'sub' => $why !== '' ? $why : $option['sub'], 'why' => $why];
@@ -6164,9 +6223,9 @@ final class Editor extends Component
      *
      * @return array{label: string, options: list<array{key: string, short: string, sub: string, why: string}>, current: string, currentShort: string, pending: string|null, vis: array{icon: string, text: string}, homeWhy: string|null}|null
      */
-    private function statusPanel(): ?array
+    private function statusPanel(?string $closed): ?array
     {
-        $options = $this->statusOptions();
+        $options = $this->statusOptions($closed);
         if ($options === null) {
             return null;
         }
@@ -6182,6 +6241,8 @@ final class Editor extends Component
             'pending' => $current !== $saved ? Cast::string(__('entries.ed.st_not_yet', ['status' => $this->statusShort($current, $options)])) : null,
             'vis' => ['icon' => $icons[$saved] ?? 'ri-draft', 'text' => Cast::string(__('entries.ed.vis_'.(isset($icons[$saved]) ? $saved : 'draft')))],
             'homeWhy' => $this->homePage && $saved === EntryStatus::Published->value ? Cast::string(__('entries.home_trash_why')) : null,
+            // a read-only section has no save to carry the pick: leaving the website applies at once
+            'now' => $closed,
         ];
     }
 

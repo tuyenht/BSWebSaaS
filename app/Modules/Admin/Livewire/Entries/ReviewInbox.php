@@ -24,6 +24,7 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\JobFacts;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -823,7 +824,8 @@ final class ReviewInbox extends Component
         $targets = [];
         foreach ($this->visible()->whereIn('ulid', $this->picked) as $entry) {
             $workflow = $this->workflowFor($entry);
-            if (! $workflow instanceof Workflow) {
+            // a post of a section the plan does not give is never approved for publishing
+            if (! $workflow instanceof Workflow || $this->closedSectionOf($entry) !== null) {
                 continue;
             }
             foreach ($resolver->movesFor($workflow, $entry, $actor) as $transition) {
@@ -1258,6 +1260,7 @@ final class ReviewInbox extends Component
      *     fields: list<array{label: string, value: string}>, missing: list<string>, seo_edit: bool,
      *     words: int, paragraphs: int,
      *     actions: list<array{key: string, label: string, to_label: string, to_published: bool, first: bool, note: bool, icon: string, primary: bool}>,
+     *     closed: string|null,
      *     schedule: array{at: string, offset: int, zone: string},
      *     trail: list<array{id: int, at: string, actor: string|null, transition: string, from: string, to: string, note: string|null}>,
      *     trail_total: int, trail_more: int,
@@ -1290,7 +1293,11 @@ final class ReviewInbox extends Component
         $actor = $this->actor();
         $resolver = app(EntryWorkflowResolver::class);
         $actions = [];
+        $closed = $this->closedSectionOf($entry);
         foreach (app(WorkflowEngine::class)->allowedTransitions($workflow, $fromState, $actor) as $transition) {
+            if ($closed !== null && ! app(SectionWrites::class)->allowsMoveTo($entry, $states->firstWhere('key', $transition->to_state))) {
+                continue;   // only the moves back to the writer and off the website stay
+            }
             if (! $resolver->mayApply($transition, $entry, $actor)) {
                 continue;   // a move the action would refuse is never offered
             }
@@ -1338,7 +1345,7 @@ final class ReviewInbox extends Component
             // «Mở bài viết đầy đủ để sửa»: only for someone the edit policy lets in (an approve-only role has none)
             'edit_url' => $mayEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : null,
             // the Google boxes: someone the edit policy lets in, on a post that is not live or locked by its schedule
-            'seo_edit' => $mayEdit && $entry->status !== 'published' && app(SaveEntryDraft::class)->scheduleLock($entry, $actor) === null && $translation instanceof EntryTranslation,
+            'seo_edit' => $mayEdit && $closed === null && $entry->status !== 'published' && app(SaveEntryDraft::class)->scheduleLock($entry, $actor) === null && $translation instanceof EntryTranslation,
             'fields' => $this->mainFields($entry, $locale),
             // «Bài này còn thiếu …» (board 17): what a reader of the card or of Google will miss
             'missing' => array_values(array_filter([
@@ -1356,6 +1363,7 @@ final class ReviewInbox extends Component
             'step_icon' => WorkflowStepLook::icon($states->get($currentIndex)),
             'workflow' => $workflow->name,
             'actions' => $actions,
+            'closed' => $closed,
             'schedule' => $this->scheduleField(),
             'trail' => array_map(static fn (array $row): array => [
                 'id' => $row['id'],
@@ -1519,6 +1527,14 @@ final class ReviewInbox extends Component
     private function sectionKey(Entry $entry): ?string
     {
         return app(SectionResolver::class)->forEntry($entry)['key'] ?? null;
+    }
+
+    /** The name of $entry's section when the website's plan does not give it (SectionWrites), or null. */
+    private function closedSectionOf(Entry $entry): ?string
+    {
+        $writes = app(SectionWrites::class);
+
+        return $entry->type === 'post' && $writes->limits() ? $writes->closedName($this->sectionKey($entry)) : null;
     }
 
     private function sectionLabel(Entry $entry): string

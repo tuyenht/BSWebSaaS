@@ -156,7 +156,7 @@ final class Editor extends Component
 
     /**
      * What the screen shows in place of the form, in the board's order: 'plan' (the website's plan has
-     * no catalog), 'noperm' (no right to see products, or to add one), 'error' (the product could not
+     * no catalog), 'ronew' (a new product on a plan that takes no product write), 'noperm' (no right to see products, or to add one), 'error' (the product could not
      * be read: «Thử lại»), 'trash' (the product is in the Trash: «Khôi phục»); 'form' otherwise.
      */
     #[Locked]
@@ -170,6 +170,13 @@ final class Editor extends Component
      */
     #[Locked]
     public bool $canEdit = true;
+
+    /**
+     * The member's own right to change this product (the policy), whatever the plan takes: the Trash, the
+     * preview and «Hoàn tác» ask this one. $canEdit is this right and a plan that takes product writes.
+     */
+    #[Locked]
+    public bool $mayUpdate = true;
 
     /** The Trash card offers «Khôi phục» (the policy's restore, asked about the product). */
     #[Locked]
@@ -435,8 +442,7 @@ final class Editor extends Component
     private function open(?string $ulid): void
     {
         $this->screen = 'form';
-        // a new product in a plan that takes none: the same card, before anything is typed
-        if (! $this->entitled() || ($ulid === null && ! app(PlanWrites::class)->productsWritable())) {
+        if (! $this->entitled()) {
             $this->screen = 'plan';
 
             return;
@@ -445,6 +451,11 @@ final class Editor extends Component
         if ($ulid === null) {
             if (! Gate::allows('create', Product::class)) {
                 $this->screen = 'noperm';
+
+                return;
+            }
+            if ($this->readOnlyByPlan()) {
+                $this->screen = 'ronew';
 
                 return;
             }
@@ -481,8 +492,7 @@ final class Editor extends Component
             return;
         }
 
-        $this->canEdit = Gate::allows('update', $product);
-        $this->mayTrash = $this->canEdit && $this->mayDelete($product);
+        $this->readRights($product);
         $this->guideDue = true;
         if ($product->trashed()) {
             $this->screen = 'trash';
@@ -526,7 +536,7 @@ final class Editor extends Component
     public function undoLast(): void
     {
         // only who could make the change can take it back (a member who may only read has nothing to undo)
-        abort_unless($this->canEdit, 403);
+        abort_unless($this->mayUpdate, 403);
         $undo = $this->undo;
         $image = $this->undoImage;
         $video = $this->undoVideo;
@@ -608,11 +618,10 @@ final class Editor extends Component
         // a language with no version yet has no page on the website
         $this->liveUrl = $this->status === 'published' && $this->slug !== '' ? $this->address['base'].$this->slug : null;
         $this->checked = null;
-        $this->canEdit = Gate::allows('update', $back);
-        $this->mayTrash = $this->canEdit && $this->mayDelete($back);
+        $this->readRights($back);
         $this->readLangBar($back);
         if ($said) {
-            $this->dispatch('bs-toast', text: Cast::string(__($asDraft ? 'catalog.ed.toast_restored' : 'catalog.toast_undone')));
+            $this->dispatch('bs-toast', text: Cast::string(__($asDraft ? 'catalog.ed.toast_restored' : 'catalog.ed.ro_restored')));
         }
     }
 
@@ -830,7 +839,20 @@ final class Editor extends Component
             array_keys($this->aiMarks),
         );
         // the AI button for who may change the stored product (asked only while AI is on)
-        $this->aiBar = $this->readAiBar(fn (): bool => Gate::allows('update', $product ?? ($this->checked ??= $this->resolveOrFail($ulid))), $this->langBar);
+        // with no products in the plan there is nothing AI could write: no button at all
+        $this->aiBar = $this->readOnlyByPlan() ? [] : $this->readAiBar(fn (): bool => Gate::allows('update', $product ?? ($this->checked ??= $this->resolveOrFail($ulid))), $this->langBar);
+    }
+
+    private function readOnlyByPlan(): bool
+    {
+        return ! app(PlanWrites::class)->productsWritable();
+    }
+
+    private function readRights(Product $product): void
+    {
+        $this->mayUpdate = Gate::allows('update', $product);
+        $this->canEdit = $this->mayUpdate && ! $this->readOnlyByPlan();
+        $this->mayTrash = $this->mayUpdate && $this->mayDelete($product);
     }
 
     private function entitled(): bool
@@ -1558,7 +1580,7 @@ final class Editor extends Component
                     : null,
                 // the preview page is for who may manage products: a member who may only read gets none
                 'preview' => match (true) {
-                    ! $this->canEdit => ['url' => null, 'why' => null],
+                    ! $this->mayUpdate => ['url' => null, 'why' => null],
                     $isNew => ['url' => null, 'why' => Cast::string(__('admin.editor.preview_new'))],
                     default => ['url' => route('admin.catalog.preview', ['ulid' => $this->ulid] + ($this->translating() ? ['locale' => $this->locale] : [])), 'why' => null],
                 },
@@ -1579,7 +1601,8 @@ final class Editor extends Component
             'zoneName' => app(SiteTime::class)->offsetLabel(),
             'summaryWarning' => $this->summaryWarning(),
             'changes' => $this->changeCount(),
-            'roRole' => ! $this->canEdit && $user instanceof User ? RoleLabel::topOf($user) : null,
+            'roRole' => ! $this->mayUpdate && $user instanceof User ? RoleLabel::topOf($user) : null,
+            'readOnly' => $this->readOnlyByPlan(),
             // «Quản lý ngôn ngữ» on the language bar: the site's languages, for a member who may change them
             'langManage' => $this->langBar !== [] && $user instanceof User && $user->can('settings.manage') ? route('admin.settings.languages') : null,
             // the product's own fields are every language's: another language shows them locked («Chung»)
@@ -1594,7 +1617,13 @@ final class Editor extends Component
      */
     private function stateView(string $title, bool $isNew, ?User $user): View
     {
+        $readOnly = in_array($this->screen, ['trash', 'ronew'], true) && $this->readOnlyByPlan();
+
         return view('admin::livewire.catalog.editor-state', [
+            'readOnly' => $readOnly,
+            // the Trash card of a plan with no products: still within its minutes?
+            'late' => $readOnly && $this->screen === 'trash'
+                && ! PlanWrites::justTrashed(Product::onlyTrashed()->where('ulid', $this->ulid)->first(['id', 'deleted_at'])?->deleted_at),
             'title' => $title,
             'crumbs' => [
                 ['label' => Cast::string(__('catalog.ed.crumb_list')), 'url' => route('admin.catalog.index')],
@@ -1602,7 +1631,7 @@ final class Editor extends Component
             ],
             'role' => $user !== null && $this->screen === 'noperm' ? RoleLabel::topOf($user) : null,
             'mayList' => $user !== null && $this->screen === 'noperm' && $user->can('viewAny', Product::class),
-            'supportMail' => $this->screen === 'plan' ? (Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'))) : '',
+            'supportMail' => in_array($this->screen, ['plan', 'ronew'], true) ? (Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'))) : '',
             'offer' => $this->screen === 'plan' ? app(PlanOffer::class)->for('catalog', __('catalog.title')) : null,
         ]);
     }

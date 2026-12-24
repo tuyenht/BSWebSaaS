@@ -16,6 +16,7 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -43,7 +44,7 @@ use Illuminate\Support\Facades\Gate;
  *    held: the count is 0 and items are still filed there, which DeleteTaxonomy asks a place for
  *    (has_items): inTrash when some of them are in the Trash, which the count leaves out;
  *  - targets: where the items can go — same vocabulary, outside what goes (for a merge, outside
- *    the whole branch) — each with its refusal reason (workflow_governed,
+ *    the whole branch) — each with its refusal reason (section_read_only, workflow_governed,
  *    document_kind_required — for a document type, filed or not, a place that is no document type —
  *    outside_category_limits).
  * A merge is a delete with the items moved and the sub-categories lifted (MergeTaxonomy).
@@ -58,6 +59,7 @@ final readonly class CategoryDeletePreview
         private EntryWorkflowResolver $workflows,
         private CategoryScopes $scopes,
         private SiteLocale $locales,
+        private SectionWrites $writes,
         private CategoryRelinker $relinker,
     ) {}
 
@@ -104,9 +106,14 @@ final readonly class CategoryDeletePreview
                     continue;
                 }
                 $reason = null;
-                if ($governed && $forest->sectionOf($id) !== $from) {
+                $at = $forest->sectionOf($id);
+                if ($at !== $from && ! $isKind && $this->writes->closed($at)) {
+                    // a section the plan does not give takes nothing in; what is in it already may go to another category of it
+                    // (a document type leaves «Văn bản» for no section, whatever the plan: said below)
+                    $reason = 'section_read_only';
+                } elseif ($governed && $at !== $from) {
                     $reason = 'workflow_governed';
-                } elseif ($isKind && ($forest->sectionOf($id) !== $from || $forest->isSectionRoot($id))) {
+                } elseif ($isKind && ($at !== $from || $forest->isSectionRoot($id))) {
                     $reason = 'document_kind_required';
                 } elseif ($limited && ! $this->scopes->coversId($viewer, $id, $taxonomy->vocabulary)) {
                     $reason = 'outside_category_limits';

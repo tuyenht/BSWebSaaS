@@ -99,7 +99,7 @@
         @endif
     @else
         {{-- the part of the address before the slug sits inside the field (board 07); a long one wraps --}}
-        <div class="flex min-w-0 flex-wrap items-center rounded border border-border-input bg-surface ps-3 focus-within:border-primary-text has-aria-invalid:border-danger-text">
+        <div class="flex min-w-0 flex-wrap items-center rounded border border-border-input bg-surface ps-3 has-disabled:bg-surface-muted focus-within:border-primary-text has-aria-invalid:border-danger-text">
             <span class="min-w-0 max-w-full font-mono text-small leading-snug text-text-muted [overflow-wrap:anywhere]" dir="ltr">{{ $prefix }}</span>
             <input type="text" id="{{ $id }}" wire:model.live.blur="{{ $model }}" @readonly($readonly) dir="ltr" spellcheck="false" autocomplete="off"
                    placeholder="{{ $placeholder }}"

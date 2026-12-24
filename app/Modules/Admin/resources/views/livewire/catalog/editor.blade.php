@@ -18,6 +18,7 @@
     use App\Modules\Admin\Support\SeoFields;
     use Illuminate\Support\Js;
 
+    $upsell = $readOnly && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->asksMember();
     $bandIcons = ['empty' => 'ri-edit', 'short' => 'ri-arrow-up', 'near' => 'ri-arrow-right-up', 'good' => 'ri-check', 'long' => 'ri-error-warning', 'over' => 'ri-close-circle'];
     // The name and summary meters are the shared part's (bsSeoFields): the name measured like a title, the summary like a short description.
     $infoConfig = SeoFields::clientConfig(['excerpt' => 'summary', 'title' => 'name', 'description' => null, 'pageTitle' => null, 'slug' => 'slug'], $address);
@@ -53,7 +54,7 @@
     <x-bs-admin::editor-frame :title="$frame['title']" :crumbs="$frame['crumbs']" :description="$frame['description']" :guide="$frame['guide']"
                               :back-url="route('admin.catalog.index')" :back-label="__('catalog.ed.back_title')"
                               :note="$note" :save-config="$saveConfig" :actions="$actions" target="save,publish,publishDraft,unpublish,toDraft"
-                              :preview="$frame['preview']" :preview-bar="false" :trash="$frame['trash']" :trash-hint="$frame['trash'] !== null ? __('catalog.menu_trash_hint') : null"
+                              :preview="$frame['preview']" :preview-bar="false" :trash="$frame['trash']" :trash-hint="$frame['trash'] !== null ? __($readOnly ? 'catalog.ro_menu_trash_hint' : 'catalog.menu_trash_hint') : null"
                               :name="$name !== '' ? $name : $frame['title']">
         {{-- the ⋮'s status moves (the board's): a published product can be taken off the website or put back
              to draft, an archived one put back to draft — each a full save, a field to fix stops it --}}
@@ -67,12 +68,16 @@
                 <span class="list-mwhy">{{ __($status === 'published' ? 'catalog.ed.menu_to_draft_hint_live' : 'catalog.ed.menu_to_draft_hint_archived') }}</span>
             </x-slot:menu>
         @endif
-        @unless ($canEdit)
+        @if ($readOnly)
+            <x-bs-admin::read-only-strip :title="__('catalog.ro_title')" :text="\App\Modules\Admin\Support\UpgradeInvitation::words('catalog.ro_text', $upsell)" :offer="$upsell" />
+        @endif
+        {{-- the role's own «Chỉ được xem»: a member the plan alone stops reads the strip above instead --}}
+        @if ($roRole !== null || (! $canEdit && ! $readOnly))
             <div class="flex items-start gap-2.5 rounded-md border border-[color-mix(in_srgb,var(--color-primary-text)_26%,var(--color-surface))] bg-[color-mix(in_srgb,var(--color-primary-text)_7%,var(--color-surface))] px-3.5 py-3 text-body text-text-strong" role="note" data-state="readonly">
                 <x-bs-admin::icon name="ri-eye" class="mt-0.5 size-[min(24px,calc(1.125rem+var(--user-text-boost)))] shrink-0 text-primary-text" />
                 <p class="m-0 min-w-0 flex-1"><b>{{ __('catalog.ed.ro_lead') }}</b> {{ $roRole !== null ? __('catalog.ed.ro_text', ['role' => $roRole]) : __('catalog.ed.ro_text_plain') }}</p>
             </div>
-        @endunless
+        @endif
         @if (count($langBar) > 1)
             {{-- The language bar (board 09) with «Dịch sang N ngôn ngữ» / «Dịch bản X», or «Dịch — đang khóa» while
                  the plan gives no AI words and no paid lot is live; a version opens with its name field focused. --}}
