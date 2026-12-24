@@ -9,6 +9,7 @@ use App\Modules\Cms\Data\EntryMoveResult;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\EntryMoveRejectedException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\LegalDocumentDetail;
@@ -246,6 +247,25 @@ it('takes a live post into a section with an approval workflow offline and sends
     app(Tenancy::class)->enter(1, function () use ($post, $newPath): void {
         expect(Entry::query()->findOrFail($post->id)->status)->toBe('published')
             ->and(SiteRoute::query()->where('entry_id', $post->id)->value('path'))->toBe($newPath);
+    });
+});
+
+it('takes everything back when the live post it would send for review still holds an error of the check before publishing', function (): void {
+    config(['cms.publish_check.enforce' => true]);
+    app(Tenancy::class)->enter(1, function (): void {
+        $news = mtsCategory('su-kien', mtsSection('tin-tuc'));
+        $jobs = mtsCategory('ky-thuat', mtsSection('tuyen-dung', order: 2));
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true);
+        $publisher = mtsPublisher();
+        $post = mtsPublish(mtsPost([$news], $publisher), $publisher);
+        $post->translations()->update(['body' => json_encode(['blocks' => [['type' => 'cta', 'props' => ['heading' => 'MST [Mã số doanh nghiệp]']]]])]);
+
+        expect(fn () => mtsMove($post, 'tuyen-dung', $jobs, $publisher))->toThrow(PublishBlockedException::class);
+
+        $row = Entry::query()->findOrFail($post->id);
+        expect($row->status)->toBe('published')
+            ->and($row->workflow_state)->toBeNull()
+            ->and(mtsCategories($post))->toBe([$news->id]);
     });
 });
 

@@ -9,6 +9,7 @@ use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
@@ -68,6 +69,9 @@ final readonly class ApproveEntryForLater
     /** The audit mark of an official document taken out of the due queue because its facts are not complete. */
     public const string HELD_DOCUMENT = 'document';
 
+    /** The audit mark of a post taken out of the due queue because its content fails «Kiểm tra trước khi đăng». */
+    public const string HELD_BLOCKED = 'blocked';
+
     /** The audit mark of a post taken out of the due queue because its section is outside the website's plan. */
     public const string HELD_PLAN = 'plan';
 
@@ -101,6 +105,7 @@ final readonly class ApproveEntryForLater
                 throw new SchedulePastException;
             }
             ExpiredContentException::guard($entry->expires_at, $publishAt);
+            PublishBlockedException::guard($entry, going: [$locale]);
             if (! $entry->translationFor($locale) instanceof EntryTranslation) {
                 throw InvalidTransitionException::notDefined($transitionKey);
             }
@@ -266,6 +271,7 @@ final readonly class ApproveEntryForLater
      *
      * @throws RouteConflictException
      * @throws IncompleteLegalDocumentException
+     * @throws PublishBlockedException content that still holds an error of «Kiểm tra trước khi đăng» (nothing was written)
      * @throws SectionReadOnlyException the plan no longer gives the post's section (nothing was written)
      */
     public function publishDue(Entry $entry): string
@@ -336,6 +342,9 @@ final readonly class ApproveEntryForLater
 
             try {
                 $this->transitions->handle($entry, $locale, $approver, $move->key);
+            } catch (PublishBlockedException $blocked) {
+                // not a lost right: entries:publish-due takes it out of the queue and says why (holdBlocked)
+                throw $blocked;
             } catch (AuthorizationException) {
                 $entry->refresh();
 
@@ -382,6 +391,22 @@ final readonly class ApproveEntryForLater
     {
         return $this->leaveQueue($entry, 'failed_document', ['held' => self::HELD_DOCUMENT, 'missing' => $refused->missing],
             static fn (string $locale): array => ['missing' => $refused->missing]);
+    }
+
+    /**
+     * entries:publish-due after a due post was refused because its content still holds an error of «Kiểm tra
+     * trước khi đăng» (a template's sample text, a placeholder, a form or a category that is gone): it stays
+     * so until someone edits it, so it leaves the due queue the way holdTakenAddress() takes a post out of
+     * it, its author and whoever scheduled it told once how many errors to fix.
+     *
+     * @return bool false when the row was no longer due (trashed, cancelled, rescheduled or gone) and nothing was written
+     */
+    public function holdBlocked(Entry $entry, PublishBlockedException $blocked): bool
+    {
+        $errors = count($blocked->errors);
+
+        return $this->leaveQueue($entry, 'failed_blocked', ['held' => self::HELD_BLOCKED, 'errors' => $errors],
+            static fn (string $locale): array => ['n' => $errors]);
     }
 
     /**

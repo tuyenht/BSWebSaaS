@@ -16,6 +16,7 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SchemaImages;
@@ -76,6 +77,8 @@ final readonly class EntryContentWriter
     {
         $body = $snapshot['body'] ?? null;
         $blocks = is_array($body) ? ($body['blocks'] ?? []) : null;
+        // an older version may keep other keys: checked and written as the editor reads it
+        $blocks = is_array($blocks) ? BlockLists::blocks($blocks) : null;
         $meta = $snapshot['meta'] ?? [];
         $title = $snapshot['title'] ?? null;
         $slug = $snapshot['slug'] ?? null;

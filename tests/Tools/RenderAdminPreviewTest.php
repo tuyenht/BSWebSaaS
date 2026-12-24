@@ -115,6 +115,7 @@ use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Tenancy\Registry\ModuleCatalog;
 use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
@@ -374,6 +375,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($insert)->not->toBeNull()
         ->and($openDoc->saveHtml($insert))->toContain('data-ins-type="hero"', 'data-ins-preset=', e(__('entries.ins.ready')));
     file_put_contents($dir.'/editor-insert.html', str_replace('</body>', $openDoc->saveHtml($insert).'</body>', $html));
+    // «Kiểm tra trước khi đăng» atop «Bố cục» (board 27): drawn while the builder is open, in a pane its own
+    // script shows; the same way, so axe reads its items and the count on the tab.
+    $preflight = $openDoc->querySelector('.pb-pf');
+    $badge = $openDoc->querySelector('.pb-pf-badge');
+    expect($preflight)->not->toBeNull()
+        ->and($badge)->not->toBeNull()
+        ->and($openDoc->saveHtml($preflight))->toContain('data-pf-item=');
+    file_put_contents($dir.'/editor-preflight.html', str_replace('</body>', '<div class="w-[340px] p-3">'.$openDoc->saveHtml($preflight).'<p>'.$openDoc->saveHtml($badge).'</p></div></body>', $html));
 
     // Khách liên hệ: the inbox and one quote lead, whose answers sit under the form's labels and
     // whose ticked consent box shows the sentence stored with the lead.
@@ -872,6 +881,35 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $tplPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
     expect($tplPage)->toContain(e(__('admin.mt_n_pwchanged')))->toContain(e(__('admin.mt_b_edited')));
     file_put_contents($dir.'/email-tpl.html', $tplPage);
+    // the same tab on a website in two languages with AI on, words left and used up: the chip and «Dịch N mẫu còn thiếu»
+    $tplDb = DB::connection('pgsql_admin');
+    $tplPlans = [$tplDb->table('tenants')->where('id', 1)->value('plan_id'), $tplDb->table('sites')->where('tenant_id', 1)->pluck('plan_id', 'id')->all()];
+    $tplKey = config('ai.providers.anthropic.key');
+    $tplEnglish = $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->doesntExist();
+    try {
+        if ($tplEnglish) {
+            $tplDb->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
+        config(['ai.providers.anthropic.key' => 'preview-not-a-key']);
+        foreach (['email-tpl-ai' => 20000, 'email-tpl-ai-out' => 0] as $shot => $words) {
+            aiWordsPlan($words);
+            $aiPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
+            expect($aiPage)->toContain(e(__($words > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => number_format($words, 0, ',', '.')])))->toContain('data-mt-ai');
+            file_put_contents($dir.'/'.$shot.'.html', $aiPage);
+        }
+    } finally {
+        config(['ai.providers.anthropic.key' => $tplKey]);
+        $tplDb->table('tenants')->where('id', 1)->update(['plan_id' => $tplPlans[0]]);
+        foreach ($tplPlans[1] as $siteId => $planId) {
+            $tplDb->table('sites')->where('id', $siteId)->update(['plan_id' => $planId]);
+        }
+        $tplDb->table('plans')->where('name', 'like', 'AI words %')->delete();
+        if ($tplEnglish) {
+            $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->delete();
+        }
+        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
+    }
     foreach (['email-tpl-edit' => 'pwchanged', 'email-tpl-system' => 'ntf_contact'] as $shot => $key) {
         $lw = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(EmailTemplates::class, ['fromName' => 'Công ty Demo', 'fromAddress' => 'hop@congtydemo.vn'])
             ->call('open', $key)->assertSet('editing', $key));
@@ -1994,20 +2032,37 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($invitations)->toContain('tam.ngo@', __('admin.members.inv_resend_note', ['days' => InviteMember::VALID_DAYS]));
     file_put_contents($dir.'/members-invitations.html', $invitations);
 
-    // The same address on a website whose plan has no members: the locked card, then the website's own back.
-    $sites = DB::connection('pgsql_admin')->table('sites')->where('id', 1);
-    $module = DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->where('module_key', 'users');
-    $type = (clone $sites)->value('site_type_id');
-    (clone $sites)->update(['site_type_id' => null]);
-    (clone $module)->update(['enabled' => false]);
-    app()->forgetInstance(Entitlement::class);   // it remembers its answer for one request, and the test is one process
-    $this->flushSession();
-    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/users')->assertOk()->getContent();
-    (clone $sites)->update(['site_type_id' => $type]);
-    (clone $module)->update(['enabled' => true]);
-    app()->forgetInstance(Entitlement::class);
-    expect($html)->toContain('data-state="plan"');
+    // The same address, and the roles screen, on a website whose plan has everything but that one module: the
+    // locked card in the usual menu. The website's own modules come back whatever happens in between.
+    $without = function (string $module, string $path) use ($owner): string {
+        $db = DB::connection('pgsql_admin');
+        $site = $db->table('sites')->where('id', 1);
+        $modules = $db->table('site_modules')->where('site_id', 1);
+        $type = (clone $site)->value('site_type_id');
+        $own = (clone $modules)->get()->map(fn (object $row): array => (array) $row)->all();
+        try {
+            // a website type grants all of its modules, so every other one is switched on by itself instead
+            (clone $site)->update(['site_type_id' => null]);
+            (clone $modules)->delete();
+            (clone $modules)->insert(array_map(fn (string $key): array => ['site_id' => 1, 'module_key' => $key, 'enabled' => $key !== $module, 'created_at' => now(), 'updated_at' => now()],
+                ModuleCatalog::modulesFor('corporate')));
+            app()->forgetInstance(Entitlement::class);   // it remembers its answer for one request, and the test is one process
+            $this->flushSession();
+
+            return (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        } finally {
+            (clone $site)->update(['site_type_id' => $type]);
+            (clone $modules)->delete();
+            (clone $modules)->insert($own);
+            app()->forgetInstance(Entitlement::class);
+        }
+    };
+    $html = $without('users', '/admin/users');
+    expect($html)->toContain('data-state="plan"', route('admin.roles.index'));
     file_put_contents($dir.'/members-plan.html', $html);
+    $html = $without('roles', '/admin/roles');
+    expect($html)->toContain('data-state="plan"', route('admin.users.index'));
+    file_put_contents($dir.'/roles-plan.html', $html);
 
     // The roles screen (board «Nhóm quyền»): the system roles of the team above and one of the website's own,
     // then one role read-only and «Nhóm này làm được gì?» in the side panel.

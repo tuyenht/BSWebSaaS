@@ -50,6 +50,8 @@ final class EdgeCachePurges
         'consent_choice_daily',
         // the contact-button click tally: written by visitors, read by the admin's statistics
         'contact_click_daily',
+        // who has what open in an editor, renewed every half minute: read by the admin's editors
+        'edit_sessions',
         // which pages show which form: written with the page that shows it, read by the admin
         'form_placements',
         // unpublished drafts and past versions: publishing one writes entries / entry_translations
