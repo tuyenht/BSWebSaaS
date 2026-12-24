@@ -323,6 +323,28 @@ final class FloatingContact
         return strlen($digits) === 10 ? substr($digits, 0, 4).' '.substr($digits, 4, 3).' '.substr($digits, 7) : $number;
     }
 
+    /**
+     * The website's call number as its floating contact setting holds it, for a place that offers a call
+     * outside the group (the «Chat» button's panels), also while the group itself is switched off; null
+     * when the call channel is off or holds no number that passes.
+     *
+     * @param  mixed  $raw  the stored value (an array when set)
+     * @return array{href: string, text: string}|null
+     */
+    public static function callNumber(mixed $raw): ?array
+    {
+        foreach (is_array($raw) && is_array($raw['channels'] ?? null) ? $raw['channels'] : [] as $channel) {
+            if (! is_array($channel) || ($channel['key'] ?? null) !== 'phone' || ($channel['on'] ?? false) !== true) {
+                continue;
+            }
+            $number = self::clean('phone', $channel['value'] ?? null);
+
+            return $number === null ? null : ['href' => 'tel:'.$number, 'text' => self::spaced($number)];
+        }
+
+        return null;
+    }
+
     /** The stored value checked and tidied for its type, or null when it does not pass. */
     public static function clean(string $type, mixed $value): ?string
     {

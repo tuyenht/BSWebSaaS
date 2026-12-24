@@ -16,6 +16,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Storefront\Tracking\AdPixels;
+use App\Modules\Storefront\Tracking\ChatWidget;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Storefront\Tracking\TestEvent;
@@ -192,6 +193,10 @@ final class IntegrationsSettings extends Component
     #[Locked]
     public array $needsDomain = [];
 
+    /** @var array<string, 'ready'|'both'> live chat → what its test found, said in its own row */
+    #[Locked]
+    public array $chatFound = [];
+
     /** @var list<string> the measuring and advertising tools saved as on with an id of their own */
     #[Locked]
     public array $liveTools = [];
@@ -230,6 +235,9 @@ final class IntegrationsSettings extends Component
             return;
         }
         $this->on[$provider] = $on;
+        if (in_array($provider, ChatWidget::TOOLS, true)) {
+            $this->chatFound = [];   // only one chat shows, so switching either changes what is true of both
+        }
         // Switching on starts at the recommended choices; off forgets them, as the board does.
         unset($this->strategy[$provider], $this->scope[$provider], $this->sample[$provider]);
         if ($on) {
@@ -305,6 +313,7 @@ final class IntegrationsSettings extends Component
         }
         $name = self::toolName($tool);
         $this->needsDomain = array_values(array_diff($this->needsDomain, [$tool]));
+        unset($this->chatFound[$tool]);
         if (array_intersect($this->unsavedFields(), ['tool.'.$tool, 'secret.'.$tool, 'server_side']) !== []) {
             $this->notify(__('admin.int.test_save_first', ['name' => $name]), 'error');
 
@@ -332,6 +341,18 @@ final class IntegrationsSettings extends Component
         if ($outcome === TestEventOutcome::NeedsOwnDomain) {
             // said under the tool itself, and it stays there: nothing failed, the address has to change
             $this->needsDomain[] = $tool;
+
+            return;
+        }
+        // a saved chat that is not the preferred one is missing from the website only because that one is on
+        $chat = match (true) {
+            ! in_array($tool, ChatWidget::TOOLS, true) => null,
+            $outcome === TestEventOutcome::TagPrinted => 'ready',
+            $outcome === TestEventOutcome::TagMissing && $tool !== ChatWidget::TOOLS[0] => 'both',
+            default => null,
+        };
+        if ($chat !== null) {
+            $this->chatFound[$tool] = $chat;
 
             return;
         }
@@ -615,6 +636,8 @@ final class IntegrationsSettings extends Component
      * Pixel and TikTok Pixel: a page that carries them loads them either way, and they count only there.
      * Without the plan's tools nothing of theirs runs: a connected one is held, and none is summed. A pixel
      * that no visitor gets (AdPixels::waitsFor()) says why and counts neither as data collected nor as weight.
+     * A live chat weighs nothing: it loads only when a visitor presses its button. Of two switched on, the
+     * second says that only one shows.
      *
      * @return array{tools: array<string, array<string, mixed>>, cats: list<string>, kb: int, over: bool, hint: string|null, origins: list<string>, dupGtm: bool, pixelsOff: list<string>, pixelsSent: list<string>, adsSaved: bool}
      */
@@ -690,6 +713,9 @@ final class IntegrationsSettings extends Component
             if ($tool['server'] && ! $pixel) {
                 $serverSavings += $tool['kb'];
             }
+            if (in_array($key, ChatWidget::TOOLS, true)) {
+                continue;
+            }
             $deferrable = ! $tool['heavy'] && TrackingProviders::strategies($key) !== [];
             if ($deferrable && $strategy === 'now') {
                 $heavyNow += (int) round($tool['kb'] * 0.65);
@@ -721,6 +747,16 @@ final class IntegrationsSettings extends Component
             }
             foreach ($tool['csp'] as $host) {
                 $origins[$host] = true;
+            }
+        }
+        $chatOn = false;
+        foreach (ChatWidget::TOOLS as $key) {
+            $connected = $tools[$key]['connected'] ?? false;
+            // what the test found on the website itself comes before what this page would save
+            $tools[$key]['chat'] = $this->chatFound[$key] ?? ($chatOn && $connected ? 'both' : '');
+            if ($connected && ! $chatOn) {
+                $chatOn = true;
+                $origins += array_fill_keys(TrackingProviders::all()[$key]['csp'], true);   // the pages name the hosts of the one that shows
             }
         }
         if ($serverSide) {
@@ -944,8 +980,10 @@ final class IntegrationsSettings extends Component
             $typed = trim((string) ($this->secrets[$tool] ?? ''));
             $secret = $typed !== '' && $this->secretShown($tool) ? $typed : null;
 
+            // a saved way to load that the tool no longer offers is nobody's change
+            $sameStrategy = $row?->load_strategy === $strategy || ($on && $row?->load_strategy !== null && ! in_array($row->load_strategy, TrackingProviders::strategies($tool), true));
             $same = $row instanceof SiteIntegration
-                ? $row->enabled === $on && $row->public_id === $id && $row->load_strategy === $strategy && $row->tag_scope === $scope && $row->sample_rate === $sample
+                ? $row->enabled === $on && $row->public_id === $id && $sameStrategy && $row->tag_scope === $scope && $row->sample_rate === $sample
                 : ! $on && $id === null;
             if ($same && $secret === null) {
                 continue;
@@ -1143,7 +1181,7 @@ final class IntegrationsSettings extends Component
 
     private function load(): void
     {
-        $this->needsDomain = [];
+        $this->needsDomain = $this->chatFound = [];
         ['verification' => $saved, 'tracking' => $storedTracking] = $this->loadSettings();
         foreach (array_keys(SiteVerification::PROVIDERS) as $provider) {
             $row = $saved[$provider] ?? null;
@@ -1168,7 +1206,7 @@ final class IntegrationsSettings extends Component
             }
             if ($on) {
                 $this->recommend($tool);
-                if ($row->load_strategy !== null) {
+                if (in_array($row->load_strategy, TrackingProviders::strategies($tool), true)) {
                     $this->strategy[$tool] = $row->load_strategy;
                 }
                 if ($row->tag_scope !== null) {

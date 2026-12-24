@@ -89,6 +89,7 @@
     </div>
 </footer>
 @endif
+@php($sfChat = app(\App\Modules\Storefront\Tracking\ChatWidget::class)->take())
 @include('theme::partials.floating-contact')
 @include('theme::partials.web-analytics')
 @include('theme::partials.consent')

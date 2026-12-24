@@ -117,7 +117,8 @@ final readonly class TestEvent
         // and none after it: the admin request's tenant transaction, opened by its middleware, stays
         // open during the call, so its pooled connection waits idle in it for at most the client's 5 s
         // timeout, at most 5 tests a minute per member and website (IntegrationsSettings::sendTest()).
-        $tag = GoogleTag::visitorStatus($tool, $this->settings) ?? AdPixels::visitorStatus($tool, $this->settings, AdPixels::runsOnMainAddress(...));
+        $tag = GoogleTag::visitorStatus($tool, $this->settings) ?? AdPixels::visitorStatus($tool, $this->settings, AdPixels::runsOnMainAddress(...))
+            ?? ChatWidget::visitorStatus($tool, $this->settings);
         $credentials = $this->credentials($tool);
         $server = $credentials === null ? null : $this->serverCheck($tool, $credentials);
         if ($server !== null && ! $server['outcome']->passed()) {
