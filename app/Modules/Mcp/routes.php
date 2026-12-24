@@ -4,11 +4,17 @@ use App\Http\Middleware\AddSecurityHeaders;
 use App\Modules\Mcp\Http\Controllers\MetadataController;
 use App\Modules\Mcp\Http\Controllers\RegisterController;
 use App\Modules\Mcp\Http\Controllers\TokenController;
+use App\Modules\Mcp\Http\Middleware\AuthenticateConnection;
 use App\Modules\Mcp\Http\Middleware\NeverStored;
 use App\Modules\Mcp\Http\Middleware\RequireConnectionsOn;
 use App\Modules\Mcp\Providers\McpServiceProvider;
+use App\Modules\Mcp\Server\WebsiteServer;
+use App\Modules\Mcp\Support\ResourceAddress;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\Route;
+use Laravel\Mcp\Facades\Mcp;
+use Laravel\Mcp\Server\Middleware\AddWwwAuthenticateHeader;
+use Laravel\Mcp\Server\Middleware\ValidateOrigin;
 
 /*
  * What an outside application calls by itself, on the platform host only: no session, no cookie, no CSRF
@@ -27,4 +33,16 @@ Route::domain(Cast::string(config('tenancy.platform_host')))
     ->group(function (): void {
         Route::post('/mcp/oauth/register', RegisterController::class)->middleware('throttle:'.McpServiceProvider::REGISTER_LIMITER)->name('mcp.oauth.register');
         Route::post('/mcp/oauth/token', TokenController::class)->middleware('throttle:'.McpServiceProvider::TOKEN_LIMITER)->name('mcp.oauth.token');
+    });
+
+// The MCP server of one website. The library answers GET and DELETE with "method not allowed" and serves POST.
+// Its own 401 header names no error and an address we do not have: AuthenticateConnection writes ours.
+Route::domain(Cast::string(config('tenancy.platform_host')))
+    ->where(['ulid' => ResourceAddress::ULID])
+    ->middleware([AddSecurityHeaders::class, NeverStored::class, RequireConnectionsOn::class, ValidateOrigin::class, 'throttle:'.McpServiceProvider::CALL_LIMITER])
+    ->group(function (): void {
+        Mcp::web('/mcp/sites/{ulid}', WebsiteServer::class)
+            ->middleware(AuthenticateConnection::class)
+            ->withoutMiddleware(AddWwwAuthenticateHeader::class)
+            ->name('mcp.site');
     });

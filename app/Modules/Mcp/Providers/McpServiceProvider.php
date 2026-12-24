@@ -25,6 +25,7 @@ use Laravel\Passport\Console\PurgeCommand;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\CryptKey;
+use League\OAuth2\Server\ResourceServer;
 
 /**
  * Outside applications (Claude MCP clients) connected to one website. Laravel Passport stores their
@@ -40,6 +41,8 @@ final class McpServiceProvider extends ServiceProvider
 
     public const string TOKEN_LIMITER = 'mcp-token';
 
+    public const string CALL_LIMITER = 'mcp-call';
+
     /** How long a one-time code, a token and its renewal last; the renewal's year counts from its last use. */
     private const string CODE_LIFE = 'PT5M';
 
@@ -47,7 +50,7 @@ final class McpServiceProvider extends ServiceProvider
 
     private const string REFRESH_LIFE = 'P365D';
 
-    /** Made per request and only when used: its parts read the current website, and it reads the signing key. */
+    /** Made per request and only when used: its parts read the current website, and it reads a key file. */
     public function register(): void
     {
         $this->app->scoped(AuthorizationServer::class, static function (Application $app): AuthorizationServer {
@@ -70,6 +73,10 @@ final class McpServiceProvider extends ServiceProvider
 
             return $server;
         });
+        $this->app->scoped(ResourceServer::class, static fn (Application $app): ResourceServer => new ResourceServer(
+            $app->make(AccessTokenRepository::class),
+            new CryptKey('file://'.Passport::keyPath('oauth-public.key'), null, false),
+        ));
     }
 
     public function boot(): void
@@ -94,5 +101,6 @@ final class McpServiceProvider extends ServiceProvider
             Limit::perHour(50)->by('mcp-register-hour:'.ClientAddress::current()),
         ]);
         RateLimiter::for(self::TOKEN_LIMITER, static fn (): Limit => Limit::perMinute(60)->by('mcp-token:'.ClientAddress::current()));
+        RateLimiter::for(self::CALL_LIMITER, static fn (): Limit => Limit::perMinute(120)->by('mcp-call:'.ClientAddress::current()));
     }
 }

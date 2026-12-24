@@ -38,8 +38,8 @@ final readonly class ScopeRepository implements ScopeRepositoryInterface
     #[\Override]
     public function finalizeScopes(array $scopes, string $grantType, ClientEntityInterface $clientEntity, ?string $userIdentifier = null, ?string $authCodeId = null): array
     {
-        $grant = $this->connections->live($clientEntity->getIdentifier(), Cast::int($userIdentifier));
-        $kept = array_values(array_filter($scopes, static fn (ScopeEntityInterface $scope): bool => $grant !== null && in_array($scope->getIdentifier(), $grant->scopes, true)));
+        $connection = $this->connections->live($clientEntity->getIdentifier(), Cast::int($userIdentifier));
+        $kept = array_values(array_filter($scopes, static fn (ScopeEntityInterface $scope): bool => $connection !== null && in_array($scope->getIdentifier(), $connection->scopes, true)));
 
         return $kept !== [] ? $kept : throw OAuthServerException::invalidGrant();
     }

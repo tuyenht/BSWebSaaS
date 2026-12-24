@@ -22,8 +22,8 @@ use Laravel\Passport\Passport;
  */
 final readonly class ConsentRules
 {
-    /** What a website may be for an application to be connected to it. */
-    private const array OPEN = ['provisioning', 'active', 'paused'];
+    /** What a website may be for an application to be connected to it, and to call it. */
+    public const array OPEN = ['provisioning', 'active', 'paused'];
 
     public function __construct(private SiteDirectory $sites, private PlatformAccess $platform) {}
 

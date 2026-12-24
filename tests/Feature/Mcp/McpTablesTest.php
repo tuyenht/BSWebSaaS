@@ -565,8 +565,8 @@ it('opens no address of Passport or of the MCP package', function (): void {
         $address = ltrim($route->uri(), '/');
         $name = (string) $route->getName();
         $ours = str_starts_with(ltrim($route->getActionName(), '\\'), 'App\\');
-        // the addresses of App\Modules\Mcp: their names, actions and host are read in RoutesTest
-        if ($ours && str_starts_with($name, 'mcp.')) {
+        // the addresses of App\Modules\Mcp: their names, actions, host and middleware are read in RoutesTest
+        if (($ours && str_starts_with($name, 'mcp.')) || $address === 'mcp/sites/{ulid}') {
             continue;
         }
         // /oauth/… and oauth.… are the website's own sign-in with Google, Facebook… (App controllers only)

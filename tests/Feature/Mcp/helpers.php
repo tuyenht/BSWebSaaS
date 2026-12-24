@@ -191,3 +191,35 @@ function mcpRefreshForm(string $client, string $refresh): array
 {
     return ['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $refresh, 'resource' => mcpUrl('/mcp/sites/'.MCP_SITE_A)];
 }
+
+/**
+ * An access token of $client for the website $ulid, allowed by $user.
+ *
+ * @param  array<string, string|null>  $change  of the consent address
+ */
+function mcpToken(User $user, string $client, string $ulid = MCP_SITE_A, array $change = []): string
+{
+    $resource = mcpUrl('/mcp/sites/'.$ulid);
+    $code = mcpCode($user, $client, [...$change, 'resource' => $resource]);
+
+    return mcpExchange([...mcpCodeForm($client, $code), 'resource' => $resource])->assertOk()->json('access_token');
+}
+
+/**
+ * One call an application makes to the MCP server of the website $ulid.
+ *
+ * @param  array<string, string>  $server  more request headers, as PHP names them
+ */
+function mcpCall(?string $token, string $ulid = MCP_SITE_A, string $method = 'initialize', array $server = []): TestResponse
+{
+    $message = ['jsonrpc' => '2.0', 'id' => 1, 'method' => $method, 'params' => $method !== 'initialize' ? (object) [] : [
+        'protocolVersion' => '2025-06-18', 'capabilities' => (object) [], 'clientInfo' => ['name' => 'claude-code', 'version' => '2.1'],
+    ]];
+
+    return test()->call('POST', mcpUrl('/mcp/sites/'.$ulid), [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_ACCEPT' => 'application/json, text/event-stream',
+        ...($token === null ? [] : ['HTTP_AUTHORIZATION' => 'Bearer '.$token]),
+        ...$server,
+    ], (string) json_encode($message));
+}

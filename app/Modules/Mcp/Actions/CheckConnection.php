@@ -6,6 +6,7 @@ namespace App\Modules\Mcp\Actions;
 
 use App\Modules\Identity\Models\User;
 use App\Modules\Mcp\Models\McpGrant;
+use App\Modules\Mcp\Support\Connection;
 use App\Modules\Rbac\Support\PlatformAccess;
 
 /**
@@ -17,11 +18,13 @@ final readonly class CheckConnection
 {
     public function __construct(private PlatformAccess $platform) {}
 
-    public function live(string $clientId, int $userId): ?McpGrant
+    public function live(string $clientId, int $userId): ?Connection
     {
         $grant = McpGrant::query()->where('oauth_client_id', $clientId)->where('user_id', $userId)->whereNull('revoked_at')->first();
         $user = $grant === null ? null : User::query()->find($userId);
 
-        return $user !== null && $this->platform->isOperator($user) && $user->roles()->exists() ? $grant : null;
+        return $grant !== null && $user !== null && $this->platform->isOperator($user) && $user->roles()->exists()
+            ? new Connection($grant, $user, $grant->scopes)
+            : null;
     }
 }

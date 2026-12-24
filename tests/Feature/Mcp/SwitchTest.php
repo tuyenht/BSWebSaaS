@@ -26,6 +26,9 @@ dataset('mcp addresses', [
     'token' => ['POST', '/mcp/oauth/token'],
     'consent screen' => ['GET', '/mcp/oauth/authorize'],
     'consent choice' => ['POST', '/mcp/oauth/authorize'],
+    'call to a website' => ['POST', '/mcp/sites/'.MCP_SITE_A],
+    'stream of a website' => ['GET', '/mcp/sites/'.MCP_SITE_A],
+    'end of a session' => ['DELETE', '/mcp/sites/'.MCP_SITE_A],
 ]);
 
 it('is off by default', function (): void {

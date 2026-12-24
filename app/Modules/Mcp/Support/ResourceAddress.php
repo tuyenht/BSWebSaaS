@@ -12,7 +12,8 @@ use App\Modules\Shared\Support\Cast;
  */
 final class ResourceAddress
 {
-    private const string ULID = '[0-7][0-9A-HJKMNP-TV-Z]{25}';
+    /** What a website's ulid looks like, as a route pattern too. */
+    public const string ULID = '[0-7][0-9A-HJKMNP-TV-Z]{25}';
 
     /** The authorization server's own name (issuer) and the start of every address of the module. */
     public static function server(): string
