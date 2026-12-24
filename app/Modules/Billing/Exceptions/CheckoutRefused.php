@@ -21,7 +21,8 @@ use Throwable;
  * yet) · site_not_found · open_exists (a checkout for that subscription or website is waiting for payment
  * already, or was opened at the same moment: staff cancel it first) · already_subscribed (the website pays
  * for a plan already: changing it is a plan change) · pending_site_exists (another website of the customer
- * waits for its first plan to be paid: a customer has one such website at a time) · not_cancellable (the checkout is paid already) ·
+ * waits for its first plan to be paid: a customer has one such website at a time) · total_changed (the
+ * amount due is no longer the one the buyer was shown) · not_cancellable (the checkout is paid already) ·
  * checkout_not_found · reference_taken (that transfer already paid another checkout) · underpaid (less
  * was received than is due) · custom_plan_missing (a custom plan is asked for while the catalog holds no
  * custom plan: `billing:fill-catalog-defaults`) · amount_invalid (the amount received is not a whole number
@@ -95,6 +96,9 @@ final class CheckoutRefused extends RuntimeException
 
     /** Another website of the customer waits for its first plan to be paid: one such website at a time. */
     public const string PENDING_SITE_EXISTS = 'pending_site_exists';
+
+    /** The amount due is not the one the buyer was shown: nothing is ordered at another price. */
+    public const string TOTAL_CHANGED = 'total_changed';
 
     public const string NOT_CANCELLABLE = 'not_cancellable';
 
