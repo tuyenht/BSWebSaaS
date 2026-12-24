@@ -5,11 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Console;
 
 use App\Modules\Cms\Models\EntryRevision;
-use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
-use Throwable;
 
 /**
  * Retention for revision history (config cms.revisions): per (entry, language) the newest `keep`
@@ -18,11 +17,8 @@ use Throwable;
  *
  * Site by site inside each site's tenant context; ranked deletes walking the (site_id, entry_id,
  * locale, created_at DESC, id DESC) index in its own order, --batch rows per statement until none is
- * left. Each batch runs in its own savepoint; a failure is reported and the sweep moves on to the
- * next site (batches already removed on that site stay removed). A concurrency error
- * (Shared\Support\ConcurrencyError) is the exception: it leaves the site's transaction aborted, so
- * its batches would be rolled back at COMMIT while counted as removed — it stops the run instead,
- * and the next daily run picks up where it left off.
+ * left. A site is one transaction: a failure (a lock conflict with an editor, say) puts all its batches
+ * back, the sweep goes on to the next site, and the next daily run tries that site again.
  */
 final class PruneEntryRevisions extends Command
 {
@@ -42,9 +38,9 @@ final class PruneEntryRevisions extends Command
         $cutoff = now()->subDays($days);
         $batch = max(1, is_numeric($this->option('batch')) ? (int) $this->option('batch') : 5000);
         $deleted = 0;
-        $failed = 0;
+        $failure = null;
 
-        $sites = $tenancy->eachSite(function (int $siteId) use ($keep, $cutoff, $batch, &$deleted, &$failed): void {
+        $prune = static function (int $siteId) use ($keep, $cutoff, $batch): int {
             $ranked = DB::table('entry_revisions')
                 ->select(['id', 'created_at'])
                 ->selectRaw('row_number() over (partition by entry_id, locale order by created_at desc, id desc) as recency')
@@ -59,24 +55,34 @@ final class PruneEntryRevisions extends Command
 
             // Bounded batches until none is left. Deleting rows ranked past `keep` never changes
             // the rank of the newest `keep`, so re-ranking each round keeps the same rule.
-            try {
-                do {
-                    $removed = DB::transaction(fn (): mixed => EntryRevision::query()->whereIn('id', $expired)->delete());
-                    $removed = is_int($removed) ? $removed : 0;
-                    $deleted += $removed;
-                } while ($removed > 0);
-            } catch (Throwable $e) {
-                if (ConcurrencyError::is($e)) {
-                    throw $e;   // the site's transaction is aborted: nothing more can run in it
-                }
-                report($e);
-                $failed++;
-            }
-        });
+            $gone = 0;
+            do {
+                $removed = EntryRevision::query()->whereIn('id', $expired)->delete();
+                $removed = is_int($removed) ? $removed : 0;
+                $gone += $removed;
+            } while ($removed > 0);
 
+            return $gone;
+        };
+
+        try {
+            $sites = $tenancy->eachSite($prune, kept: static function (int $gone) use (&$deleted): void {
+                $deleted += $gone;
+            });
+        } catch (SitesFailed $failure) {
+            $sites = $failure->done;
+        }
+
+        $failed = $failure === null ? 0 : count($failure->siteIds);
         $this->info("Removed {$deleted} revision(s) beyond the newest {$keep} and older than {$days} days on {$sites} site(s), {$failed} failed.");
 
-        return $failed === 0 ? self::SUCCESS : self::FAILURE;
+        if ($failure !== null) {
+            $this->error($failure->getMessage());
+
+            return self::FAILURE;
+        }
+
+        return self::SUCCESS;
     }
 
     /** An option when given, else the config value, else the default. */

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Notifications\Console;
 
 use App\Modules\Notifications\Models\SiteNotification;
+use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 
@@ -27,12 +28,25 @@ final class PruneSiteNotifications extends Command
         $cutoff = now()->subDays($days);
         $deleted = 0;
 
-        $sites = $tenancy->eachSite(function () use ($cutoff, &$deleted): void {
-            $removed = SiteNotification::query()->where('created_at', '<', $cutoff)->delete();
-            $deleted += is_int($removed) ? $removed : 0;
-        });
+        $failure = null;
+
+        try {
+            $sites = $tenancy->eachSite(
+                static fn (): mixed => SiteNotification::query()->where('created_at', '<', $cutoff)->delete(),
+                kept: static function (mixed $removed) use (&$deleted): void {
+                    $deleted += is_int($removed) ? $removed : 0;
+                },
+            );
+        } catch (SitesFailed $failure) {
+            $sites = $failure->done;
+        }
 
         $this->info("Removed {$deleted} notifications older than {$days} days on {$sites} sites.");
+        if ($failure !== null) {
+            $this->error($failure->getMessage());
+
+            return self::FAILURE;
+        }
 
         return self::SUCCESS;
     }

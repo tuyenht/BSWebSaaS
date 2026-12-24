@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Console;
 
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
+use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 
@@ -25,11 +26,25 @@ final class RebuildTaxonomyPaths extends Command
     public function handle(Tenancy $tenancy, TaxonomyPaths $paths): int
     {
         $written = 0;
-        $sites = $tenancy->eachSite(function () use ($paths, &$written): void {
-            $written += $paths->rebuild();
-        });
+        $failure = null;
+
+        try {
+            $sites = $tenancy->eachSite(
+                static fn (): int => $paths->rebuild(),
+                kept: static function (int $rows) use (&$written): void {
+                    $written += $rows;
+                },
+            );
+        } catch (SitesFailed $failure) {
+            $sites = $failure->done;
+        }
 
         $this->info("Checked {$sites} site(s); {$written} category path(s) written.");
+        if ($failure !== null) {
+            $this->error($failure->getMessage());
+
+            return self::FAILURE;
+        }
 
         return self::SUCCESS;
     }

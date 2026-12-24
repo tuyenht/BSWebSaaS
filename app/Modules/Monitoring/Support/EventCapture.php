@@ -7,6 +7,7 @@ namespace App\Modules\Monitoring\Support;
 use App\Modules\Shared\Support\RequestId;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\ResolvedHost;
+use App\Modules\Tenancy\Context\SiteWorkFailed;
 use Illuminate\Foundation\Application;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
@@ -103,6 +104,8 @@ final readonly class EventCapture
         $host = $request?->attributes->get(ResolvedHost::class);
         $host = $host instanceof ResolvedHost ? $host : null;
         $current = $this->app->make(CurrentSite::class);
+        // a sweep reports a website's fault after leaving its context
+        $siteId ??= $e instanceof SiteWorkFailed ? $e->siteId : null;
 
         return new ErrorEvent(
             fingerprint: $fingerprint,
@@ -118,7 +121,7 @@ final readonly class EventCapture
             command: $command,
             exception: get_debug_type($e),
             location: $location,
-            sqlState: $this->sqlState($e),
+            sqlState: $e instanceof SiteWorkFailed ? $e->sqlState : $this->sqlState($e),
             userId: $this->loadedUserId(),
             requestId: $request !== null ? RequestId::accept($request->headers->get(RequestId::HEADER)) : null,
         );

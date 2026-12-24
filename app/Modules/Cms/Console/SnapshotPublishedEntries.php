@@ -9,6 +9,7 @@ use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
 use Illuminate\Database\Query\Builder;
@@ -26,7 +27,8 @@ use Throwable;
  * keyset in batches. Each row is written in its own savepoint and a failure is reported and
  * counted, so one bad row never rolls back its site or stops the sites after it. A concurrency
  * error (Shared\Support\ConcurrencyError) is the exception: it leaves the site's transaction
- * aborted, so it stops the run; being idempotent, the command is simply run again.
+ * aborted, so the whole site is rolled back and the run goes on to the next one; being idempotent, the
+ * command is simply run again.
  */
 final class SnapshotPublishedEntries extends Command
 {
@@ -43,7 +45,10 @@ final class SnapshotPublishedEntries extends Command
         $written = 0;
         $failed = 0;
 
-        $sites = $tenancy->eachSite(function () use ($revisions, &$written, &$failed): void {
+        $failure = null;
+
+        $snapshot = static function () use ($revisions, &$failed): int {
+            $recorded = 0;
             $after = 0;
 
             do {
@@ -79,8 +84,8 @@ final class SnapshotPublishedEntries extends Command
                     }
 
                     try {
-                        $recorded = DB::transaction(fn (): bool => $revisions->forLocale($entry, $translation, RevisionKind::Baseline, null));
-                        $written += $recorded ? 1 : 0;
+                        $new = DB::transaction(fn (): bool => $revisions->forLocale($entry, $translation, RevisionKind::Baseline, null));
+                        $recorded += $new ? 1 : 0;
                     } catch (Throwable $e) {
                         if (ConcurrencyError::is($e)) {
                             throw $e;   // the site's transaction is aborted: nothing more can run in it
@@ -90,9 +95,24 @@ final class SnapshotPublishedEntries extends Command
                     }
                 }
             } while ($entries->count() === self::BATCH);
-        });
+
+            return $recorded;
+        };
+
+        try {
+            $sites = $tenancy->eachSite($snapshot, kept: static function (int $recorded) use (&$written): void {
+                $written += $recorded;
+            });
+        } catch (SitesFailed $failure) {
+            $sites = $failure->done;
+        }
 
         $this->info("Recorded {$written} baseline revision(s) on {$sites} site(s), {$failed} failed.");
+        if ($failure !== null) {
+            $this->error($failure->getMessage());
+
+            return self::FAILURE;
+        }
 
         return $failed === 0 ? self::SUCCESS : self::FAILURE;
     }

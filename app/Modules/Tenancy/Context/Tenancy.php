@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Tenancy\Context;
 
 use App\Modules\Tenancy\Database\CountsFailedStatements;
+use App\Modules\Tenancy\Database\LostConnection;
+use ArrayObject;
 use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
@@ -14,8 +16,9 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\LazyCollection;
-use RuntimeException;
+use LogicException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use Throwable;
 
 /**
  * The single audited entry point for entering a tenant context. Used by HTTP
@@ -35,15 +38,22 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  * is sent.
  *
  * A request that faults in PHP reaches enter() as a result, not as an exception: the router has already
- * reported the fault and turned it into an error page. So a response that carries an exception and a 5xx
- * status is rolled back the same way, with one info line, and still answered unchanged. So is a plain
- * 419: Livewire answers a TypeError inside a screen with abort(419), and no code of ours aborts with it
- * (an expired page and an ended sign-in carry their own exceptions). A refusal (validation, 403, 404,
+ * turned the fault into an error page. So a response that carries an exception and a 5xx status is rolled
+ * back the same way, with one info line, and still answered unchanged. So is a plain 419: Livewire aborts
+ * with it on a TypeError inside a screen, which it reports, and on a property sent a value of the wrong
+ * type, which it does not. No code of ours aborts with it (an expired page and an ended sign-in carry
+ * their own exceptions). A refusal (validation, 403, 404,
  * 429…) and a 5xx the code answers itself, with no exception, commit: what they wrote first (an audit
  * row, a count of tries) is meant to stay. This costs no query.
  */
 final readonly class Tenancy
 {
+    /** How many failed websites a sweep reports one by one; the rest share one line. */
+    public const int REPORTED_FAULTS = 20;
+
+    /** How many of the rest that line names. */
+    private const int NAMED_IN_LOG = 500;
+
     public function __construct(
         private DatabaseManager $db,
         private CurrentSite $current,
@@ -93,7 +103,7 @@ final readonly class Tenancy
 
             return $result;
         } catch (TenantRequestFaulted $faulted) {
-            // info: the fault itself is already in the log as an error, and counted once
+            // info: the fault itself is in the log as an error, unless Livewire refused a property's value (see the class comment)
             Log::info('The request ended in a fault; the site transaction was rolled back and its after-commit work dropped.', [
                 'site_id' => $siteId,
                 'fault' => $faulted->fault,
@@ -191,21 +201,118 @@ final readonly class Tenancy
     /**
      * Run $callback inside each site's context in turn — the entry point for background work that
      * sweeps every site (retention, cleanup…), so feature modules never walk the site registry
-     * themselves. Sites come from siteIds() (keyset, $chunk at a time); every call gets its own
-     * transaction, exactly like enter(). Returns how many sites were visited.
+     * themselves. Every call gets its own transaction, exactly like enter(); hence never call this
+     * inside a transaction. Returns how many sites were done.
      *
-     * @param  Closure(int):mixed  $callback  receives the site id
+     * A fault in one site's work rolls that site back, is reported once with the site id
+     * (SiteWorkFailed), and the sweep goes on; after the last site it throws SitesFailed. Work the
+     * database undid because it swallowed a failed statement counts as a fault too. Only the first
+     * REPORTED_FAULTS sites are reported one by one, the rest in one log line. Two faults stop the
+     * sweep at once: the isolation assertion and a lost database connection.
+     *
+     * Count what was done in $kept, not in $callback: it runs only once the site's work is committed.
+     *
+     * @template TReturn
+     *
+     * @param  Closure(int):TReturn  $callback  receives the site id
+     * @param  (Closure(TReturn, int):mixed)|null  $kept  receives $callback's result and the site id
+     * @param  iterable<int>|null  $siteIds  the sites to visit; null for every one (siteIds())
+     *
+     * @throws SitesFailed
      */
-    public function eachSite(Closure $callback, int $chunk = 200): int
+    public function eachSite(Closure $callback, int $chunk = 200, ?Closure $kept = null, ?iterable $siteIds = null): int
     {
-        $visited = 0;
-
-        foreach ($this->siteIds($chunk) as $siteId) {
-            $this->enter($siteId, fn (): mixed => $callback($siteId));
-            $visited++;
+        if ($this->db->connection()->transactionLevel() > 0) {
+            throw new LogicException('A sweep gives each website a transaction of its own: call it outside any transaction.');
         }
 
-        return $visited;
+        $done = 0;
+        $failed = [];
+        $first = null;
+
+        try {
+            foreach ($siteIds ?? $this->siteIds($chunk) as $siteId) {
+                $fault = $this->visit($siteId, $callback, $kept);
+                if ($fault === null) {
+                    $done++;
+
+                    continue;
+                }
+
+                $first ??= $fault;
+                $failed[] = $siteId;
+                if (count($failed) <= self::REPORTED_FAULTS) {
+                    report($fault);
+                }
+            }
+        } finally {
+            if (count($failed) > self::REPORTED_FAULTS) {
+                Log::error('A sweep failed on more websites than it reports one by one.', [
+                    'failed' => count($failed),
+                    'not_reported' => count($failed) - self::REPORTED_FAULTS,
+                    'site_ids' => array_slice($failed, self::REPORTED_FAULTS, self::NAMED_IN_LOG),
+                ]);
+            }
+        }
+
+        if ($first !== null) {
+            throw new SitesFailed($failed, $done, $first);
+        }
+
+        return $done;
+    }
+
+    /**
+     * One site of a sweep: null when its work was kept, else its fault; throws a fault that ends the
+     * sweep.
+     *
+     * @template TReturn
+     *
+     * @param  Closure(int):TReturn  $callback
+     * @param  (Closure(TReturn, int):mixed)|null  $kept
+     */
+    private function visit(int $siteId, Closure $callback, ?Closure $kept): ?SiteWorkFailed
+    {
+        /** @var ArrayObject<int, TReturn> $committed the work's result, once its transaction has committed */
+        $committed = new ArrayObject;
+        $fault = null;
+
+        try {
+            $this->enter($siteId, function () use ($siteId, $callback, $committed): mixed {
+                $result = null;
+                // registered before the work's own after-commit callbacks, so a fault in one of those
+                // does not hide that the work was kept
+                $this->db->connection()->afterCommit(static function () use (&$result, $committed): void {
+                    $committed[] = $result;
+                });
+
+                return $result = $callback($siteId);
+            });
+        } catch (Throwable $e) {
+            // a fault before the work began leaves the site set
+            $this->current->clear();
+
+            for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
+                if ($cause instanceof TenantContextMismatch) {
+                    throw $cause;
+                }
+            }
+
+            $fault = new SiteWorkFailed($siteId, $e);
+            if (LostConnection::is($e)) {
+                throw $fault;
+            }
+        }
+
+        if (count($committed) === 0) {
+            return $fault ?? new SiteWorkFailed($siteId);
+        }
+
+        if ($kept !== null) {
+            $kept($committed[0], $siteId);
+        }
+
+        return $fault;
     }
 
     /**
@@ -233,7 +340,7 @@ final readonly class Tenancy
         if ($guc !== (string) $siteId) {
             $shown = is_scalar($guc) ? (string) $guc : 'null';
 
-            throw new RuntimeException("Tenant isolation assertion failed: DB site_id '{$shown}' != resolved '{$siteId}'.");
+            throw new TenantContextMismatch($shown, $siteId);
         }
     }
 }
