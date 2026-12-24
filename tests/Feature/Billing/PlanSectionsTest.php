@@ -1072,12 +1072,8 @@ describe('the posts screens over a section the plan does not give', function ():
 
     it('open in the form to read, never in the builder', function (): void {
         $open = fn (Entry $post) => pscIn(fn () => Livewire::withQueryParams(['builder' => '1'])->actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid]));
-        [$shut, $free] = array_map(fn (Taxonomy $category): Entry => pscIn(function () use ($category): Entry {
-            $post = pscPost($category);
-            $post->translations()->firstOrFail()->update(['body' => ['blocks' => [['type' => 'hero', 'props' => ['title' => 'Chào mừng']]]]]);
-
-            return $post;
-        }), [$this->news, $this->services]);
+        [$shut, $free] = [pscPost($this->news), pscPost($this->services)];
+        pscIn(fn () => array_map(fn (Entry $post): bool => $post->translations()->firstOrFail()->update(['body' => ['blocks' => [['type' => 'hero', 'props' => ['title' => 'Chào mừng']]]]]), [$shut, $free]));
 
         // the browser opens whatever builder the page holds, so a closed section's page holds none
         $form = $open($shut)->assertSet('builderOpen', false)->assertSet('prose', false)->assertDontSeeHtml('data-pb-host');
