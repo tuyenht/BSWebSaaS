@@ -17,7 +17,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
+use Illuminate\Support\Js;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -119,35 +119,10 @@ function maiCalls(): array
         ->map(fn (object $row): string => $row->status.':'.$row->error_code)->all();
 }
 
-/** A lot of $units AI words customer 1 bought, alive for $days more days. */
-function maiLot(int $units, int $days = 30): int
+/** The start $start of the chip's sentence, as the page hands it to the drawer's script. */
+function maiTip(string $start): string
 {
-    $admin = DB::connection('pgsql_admin');
-    $ulid = (string) Str::ulid();
-    $item = (int) $admin->table('billing_items')->insertGetId([
-        'code' => 'mai.'.Str::lower(Str::random(12)), 'kind' => 'ai_pack', 'recurrence' => 'once',
-        'scope' => 'account', 'book' => 'words', 'units' => $units, 'valid_months' => 12,
-    ]);
-    $checkout = $admin->transaction(function () use ($admin, $ulid, $item): int {
-        $id = (int) $admin->table('billing_checkouts')->insertGetId([
-            'ulid' => $ulid, 'code' => Str::upper(Str::random(10)), 'tenant_id' => 1, 'site_id' => null, 'purpose' => 'topup',
-            'net_vnd' => 100_000, 'vat_vnd' => 0, 'amount_vnd' => 100_000, 'pricing_version' => 1,
-            'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(3),
-        ]);
-        $admin->table('billing_checkout_lines')->insert([
-            'checkout_id' => $id, 'item_id' => $item, 'label' => 'Gói AI', 'quantity' => 1, 'unit_price_vnd' => 100_000,
-            'net_vnd' => 100_000, 'tax_code' => 'none', 'vat_rate_bp' => 0,
-        ]);
-
-        return $id;
-    });
-
-    return (int) $admin->table('ai_credit_lots')->insertGetId([
-        'ulid' => $ulid, 'tenant_id' => 1, 'checkout_id' => $checkout, 'book' => 'words',
-        'units_total' => $units, 'units_left' => $units,
-        'expires_at' => now('UTC')->addDays($days)->format('Y-m-d H:i:s.uP'),
-        'created_at' => now('UTC')->subDays(60)->format('Y-m-d H:i:s.uP'),
-    ]);
+    return substr((string) Js::from(['quotaTip' => $start]), strlen("JSON.parse('{"), -strlen('\\u0022}\')'));
 }
 
 it('translates the empty description and title into the form, charges the words sent, and stores nothing before «Lưu»', function (): void {
@@ -441,6 +416,7 @@ it('draws the month\'s words and the button on a website in several languages', 
         maiLanguages('en', 'ja');
         maiOpen($user, $file)->assertSeeHtml('data-ai-translate')->assertSeeHtml('data-ai-quota')->assertSee('Dịch sang 2 ngôn ngữ')->assertSee('Còn 12.345 từ AI')
             ->assertSee('Đây là bản nguồn — viết mô tả chuẩn rồi bấm Dịch để điền sẵn 2 ngôn ngữ còn lại.')
+            ->assertSee(maiTip('Gói AI words 12345 · còn :left từ AI trong tháng'), false)
             ->assertDontSeeHtml('data-ai-locked');
     });
 });
@@ -470,11 +446,13 @@ it('opens to words bought once on a plan without AI words', function (): void {
     $user = maiUser();
     $file = maiFile();
     aiWordsPlan(0);
-    maiLot(100);
+    aiWordsBought(100);
     app(Tenancy::class)->enter(1, function () use ($user, $file): void {
         maiLanguages('en');
         app(UpgradeInvitation::class)->set(true);
-        $page = maiOpen($user, $file)->assertSeeHtml('data-ai-translate')->assertSee('Còn 100 từ AI');
+        // words bought on top carry over: the chip's sentence tells them apart and no longer says «trong tháng»
+        $page = maiOpen($user, $file)->assertSeeHtml('data-ai-translate')->assertSee('Còn 100 từ AI')
+            ->assertSee(maiTip('Gói AI words 0 · còn :left từ AI, trong đó từ mua thêm còn :lots'), false);
         expect(maiFill($page, $file->ulid, 'en')['left'])->toBe(100 - AiWordQuota::words([MAI_ALT, MAI_TITLE]));
     });
 });
@@ -485,7 +463,7 @@ it('names the bought words in what is left when they are too few for the whole r
     $file = maiFile();
     $one = AiWordQuota::words([MAI_ALT, MAI_TITLE]);
     aiWordsPlan(0);
-    maiLot($one + 1);
+    aiWordsBought($one + 1);
     app(Tenancy::class)->enter(1, function () use ($user, $file, $one): void {
         maiLanguages('en', 'ja');
         expect(maiFill(maiOpen($user, $file), $file->ulid, 'en', ['ja'])['message'])

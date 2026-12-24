@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Http\Controllers;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
@@ -619,7 +620,7 @@ final readonly class StorefrontController
         $position = $this->lists->position(request());
         $cards = $this->templates->listShape($listTemplate) === 'cards';
 
-        $query = Product::query()
+        $query = app(CatalogMode::class)->listed(Product::query())
             ->where('status', 'published')
             ->with($cards ? ['translations', 'taxonomies.translations', 'images.media'] : ['translations', 'taxonomies']);
         if ($filtered) {
@@ -633,10 +634,11 @@ final readonly class StorefrontController
 
         $products = [];
         $extra = $chrome;
+        // an empty product list speaks of products on either layout, never of posts
+        $extra['emptyKey'] = 'storefront.no_products';
         if ($cards) {
             $extra['cards'] = $this->lists->productCards($rows, $locale);
             $extra['chips'] = $this->lists->chips($taxonomy, $locale)['chips'];
-            $extra['emptyKey'] = 'storefront.no_products';
             $extra['band'] = $this->listBand($resolved);
         } else {
             foreach ($rows as $product) {
@@ -654,7 +656,8 @@ final readonly class StorefrontController
 
     /**
      * Render a list page: self canonical (with its page or anchor), breadcrumb, the paging links,
-     * and `noindex,follow` on keyset pages (the sitemap lists every item).
+     * and `noindex,follow` on keyset pages (the sitemap lists every item). Every page of the list names
+     * where its view is counted (sf-view.js → RecordPageView); a search's results do not.
      *
      * @param  array{page: int, after: string|null}  $position
      * @param  list<array{title: string, url: string}>  $titles
@@ -678,6 +681,9 @@ final readonly class StorefrontController
             $extra['robots'] = 'noindex,follow';
         } elseif ($position['page'] > 1) {
             $canonical .= '?page='.$position['page'];
+        }
+        if (! $searching) {
+            $extra['viewBeacon'] = RecordPageView::PATH;
         }
         $extra['canonical'] = $canonical;
         $extra['ogType'] = 'website';

@@ -20,6 +20,7 @@ use App\Modules\Shared\Support\BotCheck\TurnstileChallenge;
 use App\Modules\Shared\Support\NoPostWriter;
 use App\Modules\Shared\Support\NoSeoSuggester;
 use App\Modules\Shared\Support\PlainTextMarkdown;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Shared\Support\UntranslatedTextTranslator;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
@@ -65,6 +66,10 @@ final class SharedServiceProvider extends ServiceProvider
         // The house writing guide, read once per request or queued job by the first translation that
         // needs it; scoped, so it never outlives either (a guide set or cleared is seen at the next one).
         $this->app->scoped(CurrentWritingGuide::class);
+
+        // The platform's name, tagline and support channels, read when first asked for and kept for
+        // one request or queued job, for the same reason.
+        $this->app->scoped(PlatformBrand::class);
 
         // The background bot check, by config (`botcheck.driver`); no driver holds any state.
         $this->app->bind(BotChallenge::class, static fn (Application $app): BotChallenge => match (config('botcheck.driver')) {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Middleware;
 
 use App\Modules\Admin\Errors\PausedRefusal;
+use App\Modules\Admin\Support\LivewireUpdate;
 use App\Modules\Admin\Support\SiteReopenedNotice;
 use App\Modules\Billing\Actions\ResumeIdleSite;
 use App\Modules\Billing\Support\ResumeOutcome;
@@ -31,9 +32,15 @@ use Throwable;
  *
  * Everyone else gets the same 403 as before (SiteNotActive) and the website stays paused; so do the owner
  * and an admin when ResumeIdleSite refuses, or fails on a page they opened (reported, its savepoint rolled
- * back; a sent form, a Livewire update and a caller that wants JSON get the fault itself, as any other). The
- * reason goes with the request (PausedRefusal) for the page that says it; platform staff and a support
+ * back; a sent form, a request marked X-Livewire and a caller that wants JSON get the fault itself, as any
+ * other). The reason goes with the request (PausedRefusal) for the page that says it; platform staff and a support
  * session (staff signed in as a member) carry none and get the plain «Website đang tạm ngưng» page.
+ * An update of a page opened earlier (/livewire/update, where Livewire runs this check again) never opens the
+ * website, whoever sends it: it is refused, and what it asked for is not done. An update is no proof that a
+ * person came back: some screens ask again by themselves every few seconds, so a tab left open would undo the
+ * pause at once, and take a place of the customer's trial limit, with nobody there. Its owner or an admin
+ * opens the website by loading any page of its admin; the tab left open then works on as it was.
+ * An open editor's «I am here» (EditPresenceController), sent by a timer, is refused for the same reason.
  * A menu warm-up (KeepFlashOnNavWarm) neither opens nor judges a paused website: it is refused at once, an
  * answer the browser never uses.
  * On an open website it reads nothing: only a request EnsureSiteActive marked paused is looked at.
@@ -59,8 +66,9 @@ final readonly class ResumePausedSite
             return $next($request);
         }
 
-        // resting the pointer on a menu link is no visit: only the page then opened is judged
-        if ($request->headers->get(KeepFlashOnNavWarm::HEADER) === '1') {
+        // neither a tab left open (its updates, an editor's «I am here») nor the pointer resting on a menu link
+        // is a visit: none of them opens the website
+        if (LivewireUpdate::beingServed() || $request->routeIs('admin.edit-presence.*') || $request->headers->get(KeepFlashOnNavWarm::HEADER) === '1') {
             throw new SiteNotActive('paused');
         }
 
@@ -85,7 +93,7 @@ final readonly class ResumePausedSite
     /** Opens the website for its owner or an admin: null once it is open, else why not (false: no reason to say). */
     private function open(Request $request, User $user, int $siteId): PausedRefusal|false|null
     {
-        if (! $this->ownerOrAdmin($user, $siteId)) {
+        if (! self::mayReopen($user, $siteId)) {
             return $this->platform->isOperator($user) ? false : PausedRefusal::Member;
         }
 
@@ -125,8 +133,8 @@ final readonly class ResumePausedSite
             ->exists();
     }
 
-    /** Whether the user holds one of ROLES on the website. */
-    private function ownerOrAdmin(User $user, int $siteId): bool
+    /** Whether the user's sign-in may reopen the website: they hold one of ROLES on it. */
+    public static function mayReopen(User $user, int $siteId): bool
     {
         return DB::table('model_has_roles as m')
             ->join('roles as r', 'r.id', '=', 'm.role_id')

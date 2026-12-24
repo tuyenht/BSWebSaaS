@@ -174,6 +174,8 @@ final class ScreenGuide
         'domains' => ['steps' => ['add' => 'add', 'list' => 'list-head', 'next' => 'row-next', 'more' => 'row-more', 'help' => 'help'], 'faq' => 2, 'list' => ['help']],
         'redirects' => ['steps' => ['add' => 'add', 'tabs' => 'tabs', 'filter' => 'filter-button', 'edit' => 'row-edit', 'more' => 'row-more', 'search' => 'search', 'bulk' => 'row-check'], 'faq' => 1,
             'list' => ['search', 'bulk']],
+        // the platform's own «Thông tin»: its two groups of fields
+        'system-info' => ['steps' => ['name' => 'platform-name', 'support' => 'platform-support'], 'faq' => 2],
     ];
 
     /** @return list<string> the screens with a plain guide */

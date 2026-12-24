@@ -190,6 +190,7 @@ it('lists the documents newest day issued first, with each one\'s facts and stat
         ->and($html)->toContain('sf-legal__state--expired">Hết hiệu lực<')
         ->and($html)->toContain('<link rel="canonical" href="http://mau.platform.test/van-ban">')
         ->and($html)->toContain('"BreadcrumbList"')
+        ->and($html)->toContain('<meta name="sf-view" content="/_view">')
         ->and($html)->not->toContain('noindex')
         ->and(lpLink($html, 'prev'))->toBeNull()
         ->and(lpLink($html, 'next'))->toBeNull();
@@ -212,6 +213,7 @@ it('narrows the list by kind, year, issuer and state, alone and together, and ke
 
     expect(lpNumbers($html))->toBe($numbers)
         ->and($html)->toContain('noindex,follow')
+        ->and($html)->not->toContain('name="sf-view"')
         ->and($html)->toContain('<link rel="canonical" href="http://mau.platform.test/van-ban">');
 })->with([
     'kind' => ['loai=quyet-dinh', ['15/2026/QĐ-TP', '11/2026/QĐ-TP']],

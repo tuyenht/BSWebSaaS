@@ -16,7 +16,7 @@ use App\Modules\Shared\Ai\Writing\PostKind;
 use App\Modules\Shared\Ai\Writing\PostLength;
 use App\Modules\Shared\Ai\Writing\PostLink;
 use App\Modules\Shared\Ai\Writing\PostOutline;
-use App\Modules\Shared\Ai\Writing\PostOutlineRow;
+use App\Modules\Shared\Ai\Writing\PostSteps;
 use App\Modules\Shared\Ai\Writing\PostTone;
 use App\Modules\Shared\Ai\Writing\PostWriterException;
 use App\Modules\Shared\Ai\Writing\StyleRule;
@@ -55,12 +55,10 @@ final class WritePostEval
             $outline = $written->outline;
             $toRead += count($written->toRead);
             $sections = [];
-            // the rows that sum the post up come last, with what they sum up
-            $summing = array_filter($outline->rows, static fn (PostOutlineRow $row): bool => $row->extra?->sumsUp() === true);
-            foreach ([...array_keys(array_diff_key($outline->rows, $summing)), ...array_keys($summing)] as $i) {
+            foreach (PostSteps::order($outline) as $i) {
                 $steps++;
-                $digest = isset($summing[$i]) ? PostDigest::of($outline, $sections, $limits->digest) : '';
-                $previous = isset($sections[$i - 1]) ? $sections[$i - 1]->ending($limits->previous) : '';
+                $digest = PostSteps::digest($outline, $sections, $i, $limits);
+                $previous = PostSteps::previous($sections, $i, $limits);
                 try {
                     $sections[$i] = $writer->section($brief, $outline, $i, $previous, $digest, meter: $meter);
                     $words += $sections[$i]->words();

@@ -37,6 +37,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -77,10 +78,10 @@ use Throwable;
  * permanently deleted. The Trash is a status group (?tab=trash); the old ?trash=1 link opens it too.
  *
  * Filters: Chuyên mục (a category and everything under it, by the product's main category), Bản dịch
- * (only on a site with two or more languages), Nhãn, and — where products are sold — Tồn kho and
- * Khuyến mãi. Values inside one filter are alternatives, the filters together all have to hold. The
+ * (only on a site with two or more languages), Nhãn, Tồn kho where products are sold and Khuyến mãi
+ * where visitors see prices. Values inside one filter are alternatives, the filters together all have to hold. The
  * numbers beside the values are the general ones (not changed by the other filters); a brochure site
- * has no stock or sale filter and refuses their values. Filter values travel in the URL (`cat`, `tr`,
+ * has no stock filter, one that shows no price no sale filter, and each refuses the values it lacks. Filter values travel in the URL (`cat`, `tr`,
  * `tag`, `stock`, `sale`); a visit with none of them applies the member's last choice.
  *
  * What each member chooses to show on the list (Cột on a wide list, Hiện trên thẻ on phone cards) and
@@ -93,10 +94,12 @@ final class Index extends Component
     /** Every status group a member may pick. */
     private const array TABS = ['all', ...ProductListQuery::STATUS_TABS, 'trash'];
 
-    /** Sorts every mode has; the others (price, stock) exist only where products are sold. */
+    /** Sorts every website has; price exists where visitors see prices, stock where products are sold. */
     private const array SORTS_ALWAYS = ['updated', 'name'];
 
-    private const array SORTS_SELLING = ['price_asc', 'price_desc', 'stock_asc'];
+    private const array SORTS_PRICE = ['price_asc', 'price_desc'];
+
+    private const array SORTS_STOCK = ['stock_asc'];
 
     /** Optional columns of a wide list ("Cột"), and the ones on until the member says otherwise. */
     private const array COLS = ['cat', 'price', 'stock', 'badge'];
@@ -209,6 +212,8 @@ final class Index extends Component
     public ?array $undoOp = null;
 
     private ?bool $brochure = null;
+
+    private ?bool $priced = null;
 
     private ?CategoryTree $tree = null;
 
@@ -1166,9 +1171,8 @@ final class Index extends Component
 
     /**
      * Run a bulk change as one unit inside the request's transaction, with the category totals it moves
-     * written once per category at the end. A deadlock or serialization failure rolls the whole unit back
-     * (the transaction is aborted, nothing more could run in it), keeps the selection and asks the member
-     * to try again; any other failure goes on up. Returns whether the unit ran.
+     * written once per category at the end. A deadlock or serialization failure rolls the whole unit back,
+     * keeps the selection and asks the member to try again; any other failure goes on up. Returns whether the unit ran.
      *
      * @param  Closure(): void  $work
      */
@@ -1263,7 +1267,7 @@ final class Index extends Component
         // The plan first, then the permission (as the design orders them): either card, and nothing below is read.
         if (! $this->entitled()) {
             return view('admin::livewire.catalog.plan', [
-                'supportMail' => Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address')),
+                'supportMail' => app(PlatformBrand::class)->supportEmail(),
                 'offer' => app(PlanOffer::class)->for('catalog', __('catalog.title')),
             ]);
         }
@@ -1283,6 +1287,7 @@ final class Index extends Component
         $locale = $siteLocale->default();
         $locales = $siteLocale->enabled();
         $selling = ! $this->brochure();
+        $priced = $this->priced();
         $cap = max(1, Cast::int(config('admin.catalog_list_cap', ProductListQuery::CAP)));
         $sortOn = $this->sorting();
         $canManage = Gate::allows('create', Product::class);
@@ -1290,7 +1295,7 @@ final class Index extends Component
 
         try {
             // a savepoint inside the request's tenancy transaction: a failed read leaves it usable for the page
-            $read = DB::transaction(function () use ($locales, $selling, $cap, $sortOn): array {
+            $read = DB::transaction(function () use ($locales, $selling, $priced, $cap, $sortOn): array {
                 $tree = $this->categoryTree();
                 $this->catF = $tree->known($this->catF);
                 $filter = $this->listFilter($tree);
@@ -1301,7 +1306,7 @@ final class Index extends Component
                     $counts[$tab] = $tally[$tab] ?? 0;
                 }
                 // a website past the cap shows its values with no number: a count per value of a list that large would walk it again and again
-                $facets = $this->facets($tree, ($tally['all'] ?? 0) <= $cap ? $list->valueCounts($locales, $selling) : null, count($locales) >= 2, $selling, $cap);
+                $facets = $this->facets($tree, ($tally['all'] ?? 0) <= $cap ? $list->valueCounts($locales, $selling, $priced) : null, count($locales) >= 2, $selling, $priced, $cap);
                 $page = $this->readPage($list, $sortOn, trim($this->search) === '' && ! $filter->any() ? $counts[$this->tab] : null, $cap);
                 $this->loadRows($page['rows']);
                 $picked = $this->pruneSelection($list);
@@ -1361,9 +1366,11 @@ final class Index extends Component
             'canManage' => $canManage,
             'sortOn' => $sortOn,
             'sortIsDefault' => $sortOn === 'updated',
-            'colOptions' => $selling ? self::COL_OPTIONS : array_values(array_diff(self::COL_OPTIONS, ['price', 'stock'])),
+            'colOptions' => array_values(array_diff(self::COL_OPTIONS, $priced ? [] : ['price'], $selling ? [] : ['stock'])),
             'cardOptions' => count($locales) >= 2 ? self::CARD_OPTIONS : array_values(array_diff(self::CARD_OPTIONS, ['tr'])),
             'selling' => $selling,
+            'priced' => $priced,
+            'button' => app(CatalogMode::class)->buttonWords($locale),
             'locales' => $locales,
             'paths' => app(PathBuilder::class),
             // the website's address with the scheme this screen was opened on: a link without one opens under /admin
@@ -1402,13 +1409,13 @@ final class Index extends Component
     }
 
     /**
-     * The sorts this site offers: price and stock only where products are sold (a brochure site shows neither).
+     * The sorts this site offers: price where visitors see prices, stock where products are sold.
      *
      * @return list<string>
      */
     private function sortKeys(): array
     {
-        return $this->brochure() ? self::SORTS_ALWAYS : [...self::SORTS_ALWAYS, ...self::SORTS_SELLING];
+        return [...self::SORTS_ALWAYS, ...($this->priced() ? self::SORTS_PRICE : []), ...($this->brochure() ? [] : self::SORTS_STOCK)];
     }
 
     /** The website's plan takes no product write (PlanWrites, asked once per request). */
@@ -1423,10 +1430,16 @@ final class Index extends Component
         return $this->readOnlyByPlan() ? ' '.__('catalog.ro_trashed_late') : '';
     }
 
-    /** Whether this site shows no price (read once per request: the sort checks ask for it again and again). */
+    /** Whether this site only presents its products (read once per request: the sort checks ask for it again and again). */
     private function brochure(): bool
     {
         return $this->brochure ??= app(CatalogMode::class)->isBrochure();
+    }
+
+    /** Whether visitors see prices on this site (read once per request, like the mode). */
+    private function priced(): bool
+    {
+        return $this->priced ??= app(CatalogMode::class)->showsPrice();
     }
 
     /** The sort in force. */
@@ -1448,13 +1461,14 @@ final class Index extends Component
         }
 
         // filters: only values this screen knows, once each; the categories are checked against the tree when it is read.
-        // A site with one language has no translation filter, a brochure site no stock or sale filter.
+        // A site with one language has no translation filter, a brochure site no stock filter, a site that
+        // shows no price no sale filter.
         $this->catF = array_values(array_unique(array_filter($this->catF, 'is_string')));
         $this->transF = count(app(SiteLocale::class)->enabled()) >= 2 ? self::known($this->transF, ProductListFilter::TRANS) : [];
         $this->tagF = self::known($this->tagF, ProductListFilter::TAGS);
         $selling = ! $this->brochure();
         $this->stockF = $selling ? self::known($this->stockF, ProductListFilter::STOCK) : [];
-        $this->saleF = $selling && in_array('on', $this->saleF, true) ? ['on'] : [];
+        $this->saleF = $this->priced() && in_array('on', $this->saleF, true) ? ['on'] : [];
         $this->moreF = array_filter(array_intersect_key($this->moreF, self::FILTERS), fn (mixed $open): bool => $open === true);
         $this->qF = array_map(fn (mixed $words): string => mb_substr(Cast::string($words), 0, 100), array_intersect_key($this->qF, self::FILTERS));
     }
@@ -1545,7 +1559,7 @@ final class Index extends Component
      * @param  array{tags: array<string, int>, stock: array<string, int>, trans: array<string, int>, sale: int}|null  $values  null: the website is past the cap, the values carry no number
      * @return array<string, list<array{value: string, label: string, count?: int|string, depth?: int, active: bool}>>
      */
-    private function facets(CategoryTree $tree, ?array $values, bool $multilingual, bool $selling, int $cap): array
+    private function facets(CategoryTree $tree, ?array $values, bool $multilingual, bool $selling, bool $priced, int $cap): array
     {
         $count = fn (int $n): int|string => $n > $cap ? Cast::string(__('catalog.count_over')) : $n;
         $number = fn (int $n): array => $values === null ? [] : ['count' => $count($n)];
@@ -1566,6 +1580,8 @@ final class Index extends Component
             foreach (ProductListFilter::STOCK as $kind) {
                 $facets['stock'][] = ['value' => $kind, 'label' => __('catalog.stock_'.$kind), ...$number($values['stock'][$kind] ?? 0), 'active' => in_array($kind, $this->stockF, true)];
             }
+        }
+        if ($priced) {
             // offered only while some product is on sale, or the filter is on already; past the cap there are no numbers
             // to tell (finding out would walk the list), so it is always offered
             if ($values === null || $values['sale'] > 0 || $this->saleF !== []) {

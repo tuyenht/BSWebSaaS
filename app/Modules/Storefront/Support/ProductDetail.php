@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Support;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Contracts\PageLinks;
@@ -129,8 +130,8 @@ final readonly class ProductDetail
         $first = explode('.', (string) $category->path)[0];
         $rootId = ctype_digit($first) ? (int) $first : $category->id;
 
-        $rows = Product::query()
-            ->select(['products.id', 'products.site_id', 'products.published_at', 'product_taxonomies.taxonomy_id as related_taxonomy_id'])
+        $rows = app(CatalogMode::class)->listed(Product::query())
+            ->select(['products.id', 'products.site_id', 'products.published_at', 'products.price', 'products.sale_price', 'products.sale_starts_at', 'products.sale_ends_at', 'products.stock', 'product_taxonomies.taxonomy_id as related_taxonomy_id'])
             ->join('product_taxonomies', fn (JoinClause $join) => $join->on('product_taxonomies.product_id', '=', 'products.id')
                 ->where('product_taxonomies.position', 0))
             ->whereIn('product_taxonomies.taxonomy_id', Taxonomy::query()
