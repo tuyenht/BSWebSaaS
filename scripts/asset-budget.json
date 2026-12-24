@@ -94,7 +94,7 @@
     },
     "resources/css/sf-consent.css": {
       "js": 0,
-      "css": 1988
+      "css": 2388
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
@@ -193,7 +193,7 @@
       "css": 0
     },
     "resources/js/sf-consent.js": {
-      "js": 4303,
+      "js": 5275,
       "css": 0
     },
     "resources/js/sf-ad-pixels.js": {
@@ -288,6 +288,10 @@
     },
     "resources/js/admin-floating-contact-icon.js": {
       "js": 735,
+      "css": 0
+    },
+    "resources/js/admin-passkey-first.js": {
+      "js": 3389,
       "css": 0
     },
     "_worker_assets/pbkdf2.js": {

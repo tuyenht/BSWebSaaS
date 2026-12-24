@@ -222,9 +222,10 @@ function customPlanSetsUp(): void
 }
 
 /**
- * Takes back the platform's promotions, whose tables hold checkouts and catalog items, on the privileged
- * connection, inside the caller's transaction when it has one. Refused, with nothing taken back, once a
- * promotion was approved or used. billingPromotionsUp() builds them again, empty.
+ * Takes back the platform's promotions, whose tables hold checkouts and catalog items, and what they take off
+ * the lines of a checkout, on the privileged connection, inside the caller's transaction when it has one.
+ * Refused, with nothing taken back, once a promotion was approved or used, or an order discounted.
+ * billingPromotionsUp() builds them again, empty.
  */
 function billingPromotionsDown(): void
 {
@@ -241,8 +242,15 @@ function billingPromotionsRun(string $way): void
     $default = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_admin');
     try {
-        $migration = require database_path('migrations/2140_01_01_000000_create_billing_promotion_tables.php');
-        DB::transactionLevel() > 0 ? $migration->{$way}() : DB::transaction(fn () => $migration->{$way}());
+        // the discount of the checkout lines reads the promotions' uses: built after their tables, taken back before
+        $files = ['2140_01_01_000000_create_billing_promotion_tables', '2141_01_01_000000_add_promotion_discount_to_billing_checkout_lines',
+            '2141_01_01_000100_validate_promotion_discount_of_billing_checkout_lines'];
+        $run = function () use ($files, $way): void {
+            foreach ($way === 'up' ? $files : array_reverse($files) as $file) {
+                (require database_path("migrations/{$file}.php"))->{$way}();
+            }
+        };
+        DB::transactionLevel() > 0 ? $run() : DB::transaction($run);
     } finally {
         DB::setDefaultConnection($default);
     }

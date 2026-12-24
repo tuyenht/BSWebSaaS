@@ -33,6 +33,7 @@ use App\Modules\Admin\Support\Entries\SharedBlockPicker;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\Guide\EditorGuide;
 use App\Modules\Admin\Support\LangBar;
+use App\Modules\Admin\Support\LangName;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
@@ -2585,7 +2586,7 @@ final class Editor extends Component
      */
     private function blocked(PublishBlockedException $blocked): void
     {
-        $shown = array_map(static fn (array $e): string => strtoupper($e['locale']).' · '.$e['text'], array_slice($blocked->errors, 0, 3));
+        $shown = array_map(static fn (array $e): string => LangName::short($e['locale']).' · '.$e['text'], array_slice($blocked->errors, 0, 3));
         $this->refusal = [
             'title' => Cast::string(__('entries.pf.dlg_title')),
             'text' => Cast::string(__('entries.pf.dlg_text', ['n' => count($blocked->errors)]))."\n".implode("\n", $shown)

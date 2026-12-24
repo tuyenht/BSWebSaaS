@@ -188,7 +188,7 @@
                     <div class="flex min-w-0 flex-col">
                         <label for="mdrw-alt-{{ $code }}" class="{{ $label }}">
                             {{ __('media.drw.alt') }}
-                            @if ($multi)<span class="rounded bg-surface-muted px-1.5 text-caption font-semibold uppercase text-text-muted">{{ $code }}</span>@endif
+                            @if ($multi)<span class="rounded bg-surface-muted px-1.5 text-caption font-semibold text-text-muted">{{ \App\Modules\Admin\Support\LangName::short($code) }}</span>@endif
                             <span class="ms-auto text-caption font-medium tabular-nums text-text-muted" x-bind:class="count > near && 'font-semibold text-danger-text'" x-text="count + '/{{ \App\Modules\Media\Models\Media::ALT_MAX_LENGTH }}'"></span>
                         </label>
                         <textarea id="mdrw-alt-{{ $code }}" rows="3" maxlength="{{ \App\Modules\Media\Models\Media::ALT_MAX_LENGTH }}" dir="{{ $dir }}" lang="{{ $code }}"
@@ -207,7 +207,7 @@
                     <div class="flex min-w-0 flex-col">
                         <label for="mdrw-title-{{ $code }}" class="{{ $label }}">
                             {{ __('media.drw.title') }}
-                            @if ($multi)<span class="rounded bg-surface-muted px-1.5 text-caption font-semibold uppercase text-text-muted">{{ $code }}</span>@endif
+                            @if ($multi)<span class="rounded bg-surface-muted px-1.5 text-caption font-semibold text-text-muted">{{ \App\Modules\Admin\Support\LangName::short($code) }}</span>@endif
                         </label>
                         <input id="mdrw-title-{{ $code }}" type="text" maxlength="{{ \App\Modules\Media\Models\Media::TITLE_MAX_LENGTH }}" dir="{{ $dir }}" lang="{{ $code }}"
                                wire:model="detailTitle.{{ $code }}" value="{{ is_string($detailTitle[$code] ?? null) ? $detailTitle[$code] : '' }}" data-ai-box="title" data-ai-lang="{{ $code }}" data-orig="{{ $d['base']['title'][$code] ?? '' }}"

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Builder;
 
+use App\Modules\Admin\Support\LangName;
 use App\Modules\Cms\Queries\PublishChecklist;
 use App\Modules\Shared\Support\Cast;
 
@@ -53,7 +54,7 @@ final class PreflightPanel
 
                 return [
                     'err' => $item['level'] === 'err',
-                    'tag' => Cast::string(__($item['level'] === 'err' ? 'entries.pf.tag_err' : 'entries.pf.tag_warn')).($several ? ' · '.strtoupper($item['locale']) : ''),
+                    'tag' => Cast::string(__($item['level'] === 'err' ? 'entries.pf.tag_err' : 'entries.pf.tag_warn')).($several ? ' · '.LangName::short($item['locale']) : ''),
                     'text' => $item['text'],
                     'pick' => $here ? $item['index'] : null,
                     // the item of the block's list it is about, opened with the block («images.2»)

@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\GridCategoryKey;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -19,6 +20,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -105,22 +107,28 @@ final readonly class EntryGridComponent implements Component
         }
 
         $taxonomyId = $taxonomyTranslation->taxonomy_id;
+        // A category the website's plan hides is drawn as an empty one, without a read of its posts: a list
+        // that never fills would walk every one of them.
+        $closed = app(HiddenSections::class)->hidesCategory($taxonomyId);
 
         if ($variant === 'job') {
-            return $this->jobs($taxonomyId, $locale, $limit, $props);
+            return $closed
+                ? ['props' => $props, 'items' => [], 'variant' => 'job', 'display' => null, 'jobs' => ['count' => '', 'total' => '0', 'chips' => []]]
+                : $this->jobs($taxonomyId, $locale, $limit, $props);
         }
 
         // Tabs: one per published sub-category, drawn only on the card looks and only from two up.
-        $tabs = self::asksForTabs($props)
+        $tabs = ! $closed && self::asksForTabs($props)
             ? $this->tabs($taxonomyId, $locale, $limit, $props, $variant)
             : null;
         if ($tabs !== null) {
             return ['props' => $props, 'items' => [], 'variant' => $variant, 'display' => null, 'tabs' => $tabs];
         }
 
-        $items = Entry::query()
+        $items = $closed ? new EloquentCollection : Entry::query()
             ->where('type', 'post')
             ->where('status', 'published')
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
             ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->whereHas('taxonomies', fn (Builder $query) => $query->whereKey($taxonomyId))
             ->with(['translations', 'routes', 'sectors.translations'])
@@ -186,7 +194,9 @@ final readonly class EntryGridComponent implements Component
         }
         $category = $this->category($props, $locale);
 
-        return $category !== null && $this->tabGroups($category->taxonomy_id, $locale, 1) !== null;
+        return $category !== null
+            && ! app(HiddenSections::class)->hidesCategory($category->taxonomy_id)   // drawn empty, without tabs
+            && $this->tabGroups($category->taxonomy_id, $locale, 1) !== null;
     }
 
     /** @param  array<array-key, mixed>  $props */
@@ -237,6 +247,7 @@ final readonly class EntryGridComponent implements Component
         return TaxonomyTranslation::query()
             ->join('taxonomies', 'taxonomies.id', '=', 'taxonomy_translations.taxonomy_id')
             ->where('taxonomies.parent_id', $taxonomyId)
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
             ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
             ->where('taxonomy_translations.locale', $locale)
             ->orderBy('taxonomies.position')
@@ -260,12 +271,16 @@ final readonly class EntryGridComponent implements Component
         // The branch is the category and its first TAB_CHILDREN_READ (12) sub-categories in their own
         // order, read without the language join: a post under a sub-category that has no name in this
         // language still counts and shows. Only the chips need a name, so only named ones get a chip.
-        $childIds = Taxonomy::query()->where('parent_id', $taxonomyId)->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))->orderBy('position')->orderBy('id')->limit(self::TAB_CHILDREN_READ)->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all();
+        $childIds = Taxonomy::query()->where('parent_id', $taxonomyId)
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
+            ->orderBy('position')->orderBy('id')->limit(self::TAB_CHILDREN_READ)->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all();
         $names = $childIds === [] ? [] : TaxonomyTranslation::query()->where('locale', $locale)->whereIn('taxonomy_id', $childIds)->pluck('name', 'taxonomy_id')->all();
         $ids = [$taxonomyId, ...$childIds];
         $branch = fn (): Builder => Entry::query()
             ->where('type', 'post')
             ->where('status', 'published')
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
             ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->whereHas('taxonomies', fn (Builder $query) => $query->whereIn('taxonomies.id', $ids));
 
@@ -397,6 +412,7 @@ final readonly class EntryGridComponent implements Component
             ->join('entry_taxonomies', 'entry_taxonomies.entry_id', '=', 'entries.id')
             ->where('entries.type', 'post')
             ->where('entries.status', 'published')
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
             ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->whereIn('entry_taxonomies.taxonomy_id', $taxonomyIds)
             ->select(['entries.id as entry_id', 'entry_taxonomies.taxonomy_id'])

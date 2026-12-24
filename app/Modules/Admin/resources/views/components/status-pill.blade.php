@@ -43,9 +43,10 @@
         // the two groups of a record list that are not a status (only ever a count bubble)
         'all' => ['[--c:var(--color-primary-text)]', null],
         'trash' => ['[--c:var(--color-danger-text)]', null],
-        // a customer or a website on the platform: running, paused, still being set up
+        // a customer or a website on the platform: running, stopped by staff, a free trial paused, still being set up
         'active' => ['[--c:var(--color-success-text)]', 'ri-checkbox-circle'],
         'suspended' => ['[--c:var(--color-warning-text)]', 'ri-pause-circle'],
+        'paused' => ['[--c:var(--color-info-text)]', 'ri-zzz'],
         'provisioning' => ['[--c:var(--color-info-text)]', 'ri-loader-4'],
         // a member invitation: waiting for an answer, past its expiry, withdrawn, taken up
         'invite-pending' => ['[--c:var(--color-warning-text)]', 'ri-mail-send'],
