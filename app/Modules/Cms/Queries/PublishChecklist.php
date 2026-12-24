@@ -41,7 +41,8 @@ use Illuminate\Support\Facades\DB;
  * a block only a slot may hold) cannot be in a stored body, so it is not checked again.
  *
  * At most five queries, each only when a block needs it, all inside the site's RLS: picture descriptions,
- * forms, categories, addresses, shared blocks (the errors alone: at most three).
+ * forms, categories, addresses, shared blocks (the errors alone: at most three). The platform's name, which
+ * the sample texts carry, may add one read when its shared copy (PlatformBrand) has run out.
  *
  * @phpstan-type Item array{level: 'err'|'warn', locale: string, index: int|null, text: string}
  */

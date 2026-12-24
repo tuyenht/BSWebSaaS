@@ -9,14 +9,19 @@ use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Navigation\MenuResolver;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
+use App\Modules\Shared\Contracts\PageLinks;
 use App\Modules\Storefront\Http\Controllers\SearchController;
+use App\Modules\Storefront\Search\SearchSuggestions;
 use App\Modules\Storefront\Search\SearchText;
 use App\Modules\Storefront\Search\SiteSearch;
+use App\Modules\Storefront\Support\SitemapRoutes;
 use App\Modules\Storefront\Support\SlotContext;
+use App\Modules\Storefront\Support\TitleDisambiguator;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\ContentSectionCategory;
@@ -634,6 +639,54 @@ it('leads nowhere in the section while it is off: menu, search, suggestions, blo
         ->and(str_contains(lpGet('/tim-kiem/goi-y?q=quyet+dinh')->assertOk()->getContent(), 'quyet-dinh'))->toBe($on);
 })->with(['on' => [true], 'off' => [false]]);
 
+it('keeps apart what the plan does not give and the documents of a section that is off, wherever posts are listed', function (bool $documents, bool $news): void {
+    config(['tenancy.writes_by_plan' => true]);
+    $ulids = [];
+    $siteId = lpSite(function (Taxonomy $decision, Taxonomy $decree, Taxonomy $all) use (&$ulids): void {
+        $above = StorefrontCards::category('Tài liệu nhà xưởng', 'tai-lieu', listTemplate: 'grid-news');
+        $all->update(['parent_id' => $above->id]);
+        app(TaxonomyPaths::class)->refreshBranch($all->id);
+        $posts = StorefrontCards::category('Tin nhà xưởng', 'tin-nha-xuong', position: 8);
+        ContentSection::query()->updateOrCreate(['key' => 'posts'], ['label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $posts->id]);   // a new website has it already
+        $ulids = [
+            'noi-quy' => lpDoc($decision, '1/2026/QĐ', 'Nội quy nhà xưởng', 'noi-quy')->ulid,
+            'khai-truong' => StorefrontCards::post($posts, 'Khai trương nhà xưởng', 'khai-truong')->ulid,
+            'tham-quan' => StorefrontCards::post($above, 'Tham quan nhà xưởng', 'tham-quan')->ulid,
+        ];
+    });
+    lpSwitch($siteId, $documents);
+    DB::connection('pgsql_admin')->table('site_features')->insert(['site_id' => $siteId, 'feature_key' => 'sections.news', 'value' => $news ? 'true' : 'false', 'created_at' => now(), 'updated_at' => now()]);
+    app()->forgetScopedInstances();
+
+    $shown = ['noi-quy' => $documents, 'khai-truong' => $news, 'tham-quan' => true];
+    $links = app(Tenancy::class)->enter($siteId, fn (): array => app(PageLinks::class)->paths(array_values($ulids), 'vi'));
+    foreach ($shown as $slug => $open) {
+        expect(isset($links[$ulids[$slug]]))->toBe($open, 'a button to '.$slug);
+    }
+    foreach (['/tim-kiem?q=nha+xuong', '/tim-kiem/goi-y?q=nha+xuong', '/llms.txt', '/sitemap.xml'] as $path) {
+        $body = str_replace('\\/', '/', (string) lpGet($path)->assertOk()->getContent());
+        foreach ($shown as $slug => $open) {
+            expect(str_contains($body, '/'.$slug))->toBe($open, $path.' '.$slug);
+        }
+    }
+    $text = (string) lpGet('/llms.txt')->getContent();
+    expect(str_contains($text, '/van-ban)'))->toBe($documents)->and(str_contains($text, '/tin-nha-xuong)'))->toBe($news);
+
+    // the category above the documents counts its whole branch, so it says no number while it holds any it does not list
+    $counts = app(Tenancy::class)->enter($siteId, function (): array {
+        StorefrontCards::category('Dự án nhà xưởng', 'du-an-xuong', listTemplate: 'grid-news', position: 9);   // beside them, it holds none
+        TaxonomyTranslation::query()->whereIn('slug', ['tai-lieu', 'du-an-xuong'])->update(['public_tree_count' => 2]);
+        $read = new ReflectionMethod(SearchSuggestions::class, 'categories');
+        $of = fn (string $slug): array => array_column($read->invoke(app(SearchSuggestions::class), TaxonomyTranslation::query()->where('slug', $slug)->pluck('taxonomy_id')->all(), 'vi'), 'count');
+
+        return [$of('tai-lieu'), $of('du-an-xuong')];
+    });
+    expect($counts)->toBe([[$documents ? 2 : 0], [2]]);
+})->with([
+    'both shown' => [true, true], 'documents off' => [false, true],
+    'news not in the plan' => [true, false], 'neither' => [false, false],
+]);
+
 it('leaves what another section takes below it open while the section is off', function (): void {
     $siteId = lpSite(function (Taxonomy $decision, Taxonomy $decree): void {
         ContentSection::query()->create(['key' => 'handbook', 'label' => 'Sổ tay', 'entry_type' => 'post', 'taxonomy_id' => $decree->id, 'permission_prefix' => 'entries', 'sort_order' => 3]);
@@ -645,6 +698,34 @@ it('leaves what another section takes below it open while the section is off', f
     lpGet('/nghi-dinh')->assertOk();
     lpGet('/nghi-dinh/nha-may-moi')->assertOk();
 });
+
+it('names no search group, page title or left address after a section that is off', function (bool $on): void {
+    $siteId = lpSite(function (Taxonomy $decision, Taxonomy $decree): void {
+        ContentSection::query()->create(['key' => 'handbook', 'label' => 'Sổ tay', 'entry_type' => 'post', 'taxonomy_id' => $decree->id, 'permission_prefix' => 'entries', 'sort_order' => 3]);
+        StorefrontCards::post($decree, 'Nhà máy mới', 'nha-may-moi');
+        $decree->update(['list_template' => 'grid-news']);
+        lpDoc($decision, '1/2026/QĐ', 'Nội quy xưởng', 'noi-quy')->delete();
+    });
+    lpSwitch($siteId, $on);
+
+    // the post another section takes is found either way; its group has the closed section's name only while that is on
+    $found = (string) lpGet('/tim-kiem?q=nha+may')->assertOk()->getContent();
+    $offered = str_replace('\\/', '/', (string) lpGet('/tim-kiem/goi-y?q=nha+may')->assertOk()->getContent());
+    expect($found)->toContain('/nha-may-moi')->and($offered)->toContain('/nha-may-moi')
+        ->and(str_contains($found, 'nhom-van-ban'))->toBe($on)
+        ->and(str_contains($offered, 'c:van-ban'))->toBe($on)
+        // the group's own page holds it only while the group has that name
+        ->and(str_contains((string) lpGet('/tim-kiem?q=nha+may&nhom=van-ban')->assertOk()->getContent(), '/nha-may-moi'))->toBe($on)
+        // the list's own search box still finds it
+        ->and((string) lpGet('/nghi-dinh?q=nha+may')->assertOk()->getContent())->toContain('/nha-may-moi');
+
+    [$title, $gone] = app(Tenancy::class)->enter($siteId, fn (): array => [
+        app(TitleDisambiguator::class)->title('Văn bản', 'Công ty', 'vi', null, null),
+        array_column(app(SitemapRoutes::class)->gone(now()->subMinutes(10)->getTimestamp(), 50), 'path'),
+    ]);
+    expect($title)->toBe($on ? 'Văn bản · Công ty' : 'Văn bản')
+        ->and(in_array('/quyet-dinh/noi-quy', $gone, true))->toBe($on);
+})->with(['on' => [true], 'off' => [false]]);
 
 it('leaves the section\'s own category out of the breadcrumb of what another section takes below it, while it is off', function (bool $on): void {
     $siteId = lpSite(function (Taxonomy $decision, Taxonomy $decree): void {

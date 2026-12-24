@@ -14,7 +14,7 @@ Xuất ngày 30/11/2026 từ bản mẫu canvas (bảng 27 «Trình dựng trang
 | `media.json` | `{"slots":[…]}` — 76 ảnh: `slot`, `file`, `alt.vi`, `decorative`, `license` |
 | `media/` | Tệp ảnh (≈4,7 MB): 57 ảnh minh hoạ tự vẽ (51 .jpg + 6 logo mẫu .png, `decorative: true`, alt để trống), 19 ảnh Pexels (.webp, có alt, giấy phép Pexels — dùng thương mại không cần ghi nguồn) |
 
-**Thương hiệu mẫu = `:brand`** (white-label, CLAUDE.md §0): mẫu không viết cứng tên thương hiệu nào. Khi áp mẫu, thay `:brand` bằng `config('admin.brand.name')` (mặc định «Bảo Sơn», đổi qua `ADMIN_BRAND_NAME`) — trong cả body lẫn các chuỗi của `sample-registry.json` trước khi so khớp, để «Cơ khí Chính xác :brand» vẫn bị chặn đăng tới khi khách đổi.
+**Thương hiệu mẫu = `:brand`** (white-label, CLAUDE.md §0): mẫu không viết cứng tên thương hiệu nào. Khi áp mẫu, thay `:brand` bằng tên nền tảng do `Shared\Support\PlatformBrand` trả về (tên lưu ở «Cài đặt › Thông tin» của trang nền tảng; chưa lưu thì `ADMIN_BRAND_NAME`) — trong cả body lẫn các chuỗi của `sample-registry.json` trước khi so khớp, để «Cơ khí Chính xác :brand» vẫn bị chặn đăng tới khi khách đổi.
 
 Ảnh trong khối ghi `{"media": "<slot>"}`. Khi áp mẫu: chép ảnh vào thư viện ảnh của website **một lần** (trùng tệp thì dùng lại), rồi thay `{"media": slot}` bằng ảnh thư viện theo cách repo đang làm với content-packs.
 

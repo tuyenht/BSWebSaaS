@@ -40,7 +40,7 @@ it('puts the text-size button and its radiogroup on every auth-layout screen', f
     expect($head)->toContain("localStorage.getItem('bs-ui')")
         ->toContain("html.style.setProperty('--auth-zoom'")
         ->toContain("var ZOOM = { md: '1', lg: '1.15', xl: '1.3', xxl: '1.45' };")
-        ->toContain('auth.css?v=22');
+        ->toContain('auth.css?v=24');
 })->with([
     'sign-in' => '/login',
     'forgot password' => '/forgot-password',

@@ -1844,3 +1844,58 @@ label.text-base {
   align-self: center;
   margin-top: 4px;
 }
+
+/* Signing in with a passkey instead of the password: the second button under «Đăng nhập», the line under it
+   while the browser asks, and the button inside the message box. Plain px: the zoom of .auth-main already
+   gives them the picked text size. */
+.auth-passkey {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1.5px solid #2563eb;
+  background: #ffffff;
+  color: #1d4ed8;
+  font: inherit;
+  font-weight: 600;
+  font-size: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  text-align: center;
+}
+.auth-passkey svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.auth-passkey:hover:not(:disabled) {
+  background: #eff6ff;
+}
+.auth-passkey:disabled,
+.auth-passkey[aria-busy="true"] {
+  cursor: wait;
+  background: #eff6ff;
+}
+.auth-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #334155;
+}
+.auth-alert .auth-alert-act {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 10px 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-weight: 600;
+  color: #1d4ed8;
+  text-decoration: underline;
+  cursor: pointer;
+}
