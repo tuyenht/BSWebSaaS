@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Laravel\Passport\Passport;
@@ -11,10 +12,11 @@ require_once __DIR__.'/../Feature/Mcp/helpers.php';
 
 /*
  * Two things that must not both happen, at the same moment: one refresh token or code exchanged twice, a
- * password change beside a consent or an exchange, and a consent beside the end of the person's last role. The rival, a PHP process of its own, does one of them and
- * holds its transaction open just before the commit until Postgres shows ours waiting on it; ours then reads
- * what it committed. A rival nobody waited on fails, so each test also proves the lock. The last test holds
- * the person's row itself and lets a rival run into it.
+ * password change beside a consent or an exchange, a consent beside the end of the person's last role, and
+ * their last two roles taken one each. The rival, a PHP process of its own, does one of them and holds its
+ * transaction open just before the commit until Postgres shows ours waiting on it; ours then reads what it
+ * committed. A rival nobody waited on fails, so each test also proves the lock. The last test holds the
+ * person's row itself and lets a rival run into it.
  */
 
 const MCP_RACE_MARK = 7_204_911;
@@ -242,6 +244,20 @@ it('refuses a consent that comes while the last role is being taken', function (
         ->and($ours->getStatusCode())->toBe(403)
         ->and(mcpGrant($client))->toBeNull()
         ->and(DB::table('oauth_auth_codes')->count())->toBe(0);
+});
+
+it('stops the connections when the last two roles are taken at the same moment, one each', function (): void {
+    $user = mcpStaff(1);
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'author', []));
+    $client = mcpRegistered();
+    mcpExchange(mcpCodeForm($client, mcpCode($user, $client)))->assertOk();
+
+    $rival = mcpRival('last role', ['user' => $user->id, 'owner' => mcpOwner()->id]);
+    mcpTakeRole($user, 'author');
+
+    expect(mcpRivalSaid($rival))->toBe('taken')
+        ->and(mcpGrant($client)?->revoked_at)->not->toBeNull()
+        ->and(mcpLiveTokens($client))->toBe(0);
 });
 
 it('waits for the person before it holds the application', function (string $act): void {
