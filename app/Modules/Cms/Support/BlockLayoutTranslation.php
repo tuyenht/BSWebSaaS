@@ -9,6 +9,7 @@ use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\RichTextSanitizer;
+use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 
@@ -295,7 +296,7 @@ final readonly class BlockLayoutTranslation
     private function withIds(array $sourceBody): array
     {
         $blocks = [];
-        foreach (Cast::arr($sourceBody['blocks'] ?? null) as $block) {
+        foreach (BlockLists::blocks(Cast::arr($sourceBody['blocks'] ?? null)) as $block) {
             if (is_array($block)) {
                 /** @var array<string, mixed> $block */
                 $blocks[] = $block;

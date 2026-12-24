@@ -138,6 +138,10 @@ Schedule::command('billing:roll')->everyFifteenMinutes()->withoutOverlapping(30)
 // 20:45 UTC is 03:45 in Vietnam, after the category re-count.
 Schedule::command('catalog:search-words --recent=500 --rolling=10000')->dailyAt('20:45')->timezone('UTC')->withoutOverlapping(720);
 
+// Tell each website that has used 80 % or 95 % of its storage, once per mark. 21:35 UTC is 04:35 in
+// Vietnam: after the recount of 20:20 has had its hour, so it reads corrected totals.
+Schedule::command('storage:notify-near-limit --minutes=60')->dailyAt('21:35')->timezone('UTC')->withoutOverlapping(720);
+
 // Check the storefront search words of the next 10,000 posts/pages, products and categories of each
 // site after where the previous night stopped, and write again the ones that differ (one warning per
 // site and kind that had any). 21:00 UTC is 04:00 in Vietnam, after the admin product words.

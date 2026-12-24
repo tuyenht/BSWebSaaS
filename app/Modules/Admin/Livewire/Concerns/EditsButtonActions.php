@@ -285,7 +285,7 @@ trait EditsButtonActions
     /** Whether $path names a button link of its block's schema (top level or in a list item). */
     private function buttonPath(string $path): bool
     {
-        if (preg_match('/\A(\d+)\.props\.(\w+)(?:\.(\d+)\.(\w+))?\z/', $path, $m) !== 1) {
+        if (preg_match('/\A(0|[1-9]\d*)\.props\.(\w+)(?:\.(0|[1-9]\d*)\.(\w+))?\z/', $path, $m) !== 1) {
             return false;
         }
         $type = $this->blocks[(int) $m[1]]['type'] ?? null;
