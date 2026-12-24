@@ -23,17 +23,18 @@
                 <span x-show="$wire.pick.length > 0">{{ __('entries.write_ai.pick_clear') }}</span><span x-show="$wire.pick.length === 0" x-cloak>{{ __('entries.write_ai.pick_all') }}</span>
             </x-bs-admin::button>
         @endif
-        <span class="flex min-w-0 flex-[1_1_14rem] flex-col gap-0.5 text-caption text-text-muted">
+        <div class="flex min-w-0 flex-[1_1_14rem] flex-col gap-0.5 text-caption text-text-muted">
             @if ($step === 'draft' && $handed !== null)
-                {{-- the editor answers in a moment; when nothing comes back, that is said, and the button may be pressed again --}}
-                <span data-aw-foot data-aw-handed wire:key="aw-handed-{{ $handed['no'] }}" role="status" x-data="{ lost: false, timer: null, init() { this.timer = setTimeout(() => { this.lost = true; }, 10000); }, destroy() { clearTimeout(this.timer); } }">
+                {{-- the editor answers in a moment; when nothing comes back, that is said, and the button may be pressed again; what came in is read out by the card's line --}}
+                <div data-aw-foot data-aw-handed wire:key="aw-handed-{{ $handed['no'] }}" x-data="{ lost: false, timer: null, init() { this.timer = setTimeout(() => { this.lost = true; }, 10000); }, destroy() { clearTimeout(this.timer); } }">
                     <span x-show="! lost">{{ $main[3] }}</span><span x-show="lost" x-cloak class="font-medium text-warning-text">{{ __('entries.write_ai.insert_lost') }}</span>
-                </span>
+                    <x-bs-admin::sr-live x-text="lost ? {{ \Illuminate\Support\Js::from(__('entries.write_ai.insert_lost')) }} : ''" />
+                </div>
             @else
-                <span data-aw-foot wire:key="aw-foot-said" role="status">{{ $main[3] }}</span>
+                <span data-aw-foot wire:key="aw-foot-said">{{ $main[3] }}</span>
             @endif
             <span class="max-[599.98px]:hidden any-pointer-coarse:hidden">{{ __('entries.write_ai.keys') }}</span>
-        </span>
+        </div>
         {{-- keyed by what it does: a button that turned into another one under the finger is not pressed --}}
         <x-bs-admin::button data-aw-main wire:key="aw-main-{{ $step }}" class="max-[599.98px]:w-full" wire:click="{{ $main[0] }}" wire:loading.attr="disabled" wire:target="start,write,insert,runStep">
             <x-bs-admin::icon :name="$main[1]" class="size-(--icon-sm) shrink-0" wire:loading.remove wire:target="start,write,insert,runStep" />

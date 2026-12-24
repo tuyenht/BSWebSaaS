@@ -275,8 +275,8 @@ it('says that the plan has no writer only on an empty post of a website that sho
 });
 
 it('is off with the reason where the form would refuse the text, and no draft may be started there', function (Closure $lock): void {
-    Queue::fake();
     [$user, $post, $why] = $lock($this->user);
+    Queue::fake();   // the category counted anew by the setting-up is not this test's
     eawOff(eawOpened($user, ['ulid' => $post]), $why);
 
     $brief = new PostBrief(kind: PostKind::Guide, audience: PostAudience::Retail, tone: PostTone::Professional, length: PostLength::Medium, topic: 'Chọn thép làm nhà xưởng', language: 'vi');
@@ -290,13 +290,13 @@ it('is off with the reason where the form would refuse the text, and no draft ma
         [$author, $post] = eawGoverned();
         eawOn(fn () => Livewire::actingAs($author)->test(Editor::class, ['ulid' => $post])->set('title', 'Bản sửa')->call('save')->call('submitChange')->assertHasNoErrors());
 
-        return [$author, $post, __('entries.change_err_change_locked')];
+        return [$author, $post, __('entries.write_ai.err_change_locked')];
     }],
     'a schedule' => [function (User $user): array {
         $post = eawPost();
         DB::connection('pgsql_admin')->table('entries')->where('ulid', $post)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
 
-        return [$user, $post, __('entries.err_scheduled_later')];
+        return [$user, $post, __('entries.write_ai.err_scheduled_later')];
     }],
     'the documents section' => [function (User $user): array {
         $post = eawPost();
@@ -324,7 +324,7 @@ it('helps with a post whose change is open, until that change is sent for review
     eawAnswered($editor, ['title', 'excerpt', 'body']);
     // sent for review in this very page, it takes no more
     eawOn(fn () => $editor->call('save')->call('submitChange')->assertHasNoErrors());
-    expect($editor->viewData('aiWriter')['why'])->toBe(__('entries.change_err_change_locked'));
+    expect($editor->viewData('aiWriter')['why'])->toBe(__('entries.write_ai.err_change_locked'));
     eawAnswered(eawInsert($editor, $draft, EAW_ALL), []);
 });
 
@@ -410,7 +410,7 @@ it('keeps a field somebody typed in since the panel was told of it, and says whi
     ));
     eawAnswered($c, ['excerpt'], ['title', 'body'])->assertSet('title', 'Vừa gõ thêm')->assertSet('bodyHtml', '<p>Vừa gõ</p>')->assertSet('excerpt', 'Mô tả của AI');
     // asked again after the page showed it, the answer counts
-    eawAnswered(eawInsert($c, $draft, EAW_ALL), ['title', 'excerpt', 'body'])->assertSet('title', 'Tựa <i>hai</i>')->assertSet('bodyHtml', EAW_BODY);
+    eawAnswered(eawInsert($c, $draft, EAW_ALL), ['title', 'body'], [], ['excerpt'])->assertSet('title', 'Tựa <i>hai</i>')->assertSet('bodyHtml', EAW_BODY);
 });
 
 it('puts in what the real panel sends for its own draft, in whatever order the browser gives it back', function (): void {

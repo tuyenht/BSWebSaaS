@@ -953,7 +953,7 @@ it('waits longer for a job than a job may run, and lets a job run longer than it
 });
 
 it('has a sentence in every language for every code', function (): void {
-    foreach (['off', 'site', 'plan', 'right', 'legal', 'section', 'room', 'refused', 'one', 'gone', 'changed', 'outline_fixed', 'outline_refused', 'no_row', 'unreadable', 'quota', 'paused', 'busy', 'answer', 'expired', 'fault'] as $code) {
+    foreach (['off', 'site', 'plan', 'right', 'legal', 'change_locked', 'scheduled_later', 'section', 'room', 'refused', 'one', 'gone', 'changed', 'outline_fixed', 'outline_refused', 'no_row', 'unreadable', 'quota', 'paused', 'busy', 'answer', 'expired', 'fault'] as $code) {
         foreach (['vi', 'en', 'zh', 'ja'] as $locale) {
             expect(trans()->hasForLocale('entries.write_ai.err_'.$code, $locale))->toBeTrue("{$locale} {$code}");
         }
@@ -961,7 +961,7 @@ it('has a sentence in every language for every code', function (): void {
 });
 
 it('says what the editor\'s own save says about a locked post or a language that is off', function (): void {
-    foreach (['approved_later' => 'entries.err_approved_later', 'scheduled_later' => 'entries.err_scheduled_later', 'change_locked' => 'entries.change_err_change_locked', 'language' => 'entries.change_err_locale_disabled'] as $code => $key) {
+    foreach (['approved_later' => 'entries.err_approved_later', 'language' => 'entries.change_err_locale_disabled'] as $code => $key) {
         expect(AiPostDrafts::sentence($code))->toBe(__($key))->not->toBe($key);
     }
 });

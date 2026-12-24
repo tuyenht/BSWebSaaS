@@ -78,8 +78,6 @@ final readonly class AiPostDrafts
     /** The codes whose sentence is the one the editor's own save says. */
     private const array SAID_BY_THE_SAVE = [
         'approved_later' => 'entries.err_approved_later',
-        'scheduled_later' => 'entries.err_scheduled_later',
-        'change_locked' => 'entries.change_err_change_locked',
         'language' => 'entries.change_err_locale_disabled',
     ];
 

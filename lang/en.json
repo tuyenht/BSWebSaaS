@@ -13033,6 +13033,8 @@
     "entries.write_ai.err_plan": "This website's plan does not include the writing assistant.",
     "entries.write_ai.err_right": "You can no longer edit this post, or it has been deleted.",
     "entries.write_ai.err_legal": "Posts in the legal documents section must keep their exact wording, so the writing assistant can't be used here.",
+    "entries.write_ai.err_change_locked": "This post has a change waiting for review, so the writing assistant can't be used yet. You can use it again once that change is approved or rejected.",
+    "entries.write_ai.err_scheduled_later": "This post is scheduled and you can't edit scheduled posts, so the writing assistant can't be used yet.",
     "entries.write_ai.err_section": "This website's plan does not include the section this post is in, so it can't be written here. The posts you have are kept.",
     "entries.write_ai.err_room": "This website has used all the pages and posts of its plan, Trash included. Delete some for good from the Trash, or upgrade the plan, then try again.",
     "entries.write_ai.err_refused": "Something in your request needs fixing. Check it and try again.",
