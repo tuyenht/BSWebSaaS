@@ -3433,12 +3433,12 @@ final class Index extends Component
             if ($type === 'page') {
                 $filters[] = ['key' => 'tpl', 'label' => Cast::string(__('entries.filter_template'))];
             } elseif ($catOptions !== [] || $this->catF !== []) {
-                $filters[] = ['key' => 'cat', 'label' => $this->words('entries.col_category')];
+                $filters[] = ['key' => 'cat', 'label' => $this->words('entries.col_category'), 'short' => $documents === null ? null : Cast::string(__('legal_documents.list.b_kinds'))];
             }
             $documentFilters = $documents === null ? [] : ['years' => $documents['years'], 'issuers' => $documents['issuers'], 'validity' => $documents['validity']];
             foreach ($documentFilters as $group => $offered) {
                 if ($offered !== []) {
-                    $filters[] = ['key' => $group, 'label' => Cast::string(__('legal_documents.list.f_'.$group))];
+                    $filters[] = ['key' => $group, 'label' => Cast::string(__('legal_documents.list.f_'.$group)), 'short' => Cast::string(__('legal_documents.list.b_'.$group))];
                 }
             }
             if ($multilingual) {

@@ -154,7 +154,8 @@ it('asks where the documents go when all of a type\'s are in the Trash', functio
             // the choice the dialog now sends goes through
             ->and(ldkAnswer(ldkScreen($user), 'delete', LegalDocumentSection::KEY, $kind->ulid, null, 'reassign', $other->ulid, false)['ok'])->toBeTrue()
             ->and($preview(LegalDocumentSection::KEY, ldkCategory('Chưa dùng', $root)))->toMatchArray(['held' => false, 'inTrash' => false, 'kindRequired' => false])
-            ->and($preview('tin_tuc', $news))->toMatchArray(['held' => false, 'kindRequired' => false]);
+            // posts of another section too, which may also go without a category there
+            ->and($preview('tin_tuc', $news))->toMatchArray(['items' => 0, 'held' => true, 'inTrash' => true, 'kindRequired' => false]);
     });
 });
 

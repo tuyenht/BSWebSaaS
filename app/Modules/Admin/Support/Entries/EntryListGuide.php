@@ -35,7 +35,7 @@ final class EntryListGuide
 {
     /**
      * @param  array{type: string, section?: string|null, title: string, scoped: bool, roleNote: array{role: string, governed: bool, text: string, summary: string}|null,
-     *     multilingual: bool, locales: int, sorts: list<string>, cols: list<string>, filters: list<array{key: string, label: string}>}  $screen
+     *     multilingual: bool, locales: int, sorts: list<string>, cols: list<string>, filters: list<array{key: string, label: string, short?: string|null}>}  $screen
      */
     public static function for(User $user, array $screen, ?Workflow $workflow): Guide
     {
@@ -150,13 +150,15 @@ final class EntryListGuide
         // Part 4 · finding records (part 3, the page tree, is left out: see the class note)
         $phrase = function (array $f) use ($t): string {
             $label = Cast::string($f['label']);
+            // the name the button on the row shows
+            $name = W::label(Cast::string($f['short'] ?? $label));
 
             return match ($f['key']) {
-                'cat' => $t('f_cat', ['name' => W::label($label)]),
-                'tpl' => $t('f_tpl', ['name' => W::label($label)]),
-                'trans' => $t('f_trans', ['name' => W::label($label)]),
-                'creator' => $t('f_creator', ['name' => W::label($label)]),
-                default => $t('f_other', ['name' => W::label($label), 'what' => W::lower($label)]),
+                'cat' => $t('f_cat', ['name' => $name]),
+                'tpl' => $t('f_tpl', ['name' => $name]),
+                'trans' => $t('f_trans', ['name' => $name]),
+                'creator' => $t('f_creator', ['name' => $name]),
+                default => $t('f_other', ['name' => $name, 'what' => W::lower($label)]),
             };
         };
         $filterLabel = Cast::string(__('admin.list.filter'));

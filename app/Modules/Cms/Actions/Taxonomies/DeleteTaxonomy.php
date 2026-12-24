@@ -144,7 +144,9 @@ final readonly class DeleteTaxonomy
             }
 
             $unfinished = $this->documents->unfinishedOnline();
-            $untyped = $this->kinds->deleteLeavesNone($taxonomy, $deleted, $targetId);
+            // asked once, while the section of a category is still remembered: lifting forgets it
+            $isKind = $this->kinds->isKind($taxonomy);
+            $untyped = $isKind && $this->kinds->deleteLeavesNone($deleted, $targetId);
 
             $slugs = TaxonomyTranslation::query()->whereIn('taxonomy_id', $deleted)->orderBy('taxonomy_id')->pluck('slug')->all();
             $retired = SiteRoute::query()->whereIn('taxonomy_id', $deleted)->get(['locale', 'path']);
@@ -208,7 +210,7 @@ final readonly class DeleteTaxonomy
             // the category gone. (Its totals, should refile() have written the same category's, are the
             // meeting CategoryRelinker::refile() describes: one side is rolled back.) Taken before
             // refile(), this would hold a category while waiting for the post of a save that wants it.
-            $untyped = $untyped || $this->kinds->holdsLate($taxonomy, $deleted);
+            $untyped = $untyped || ($isKind && $this->kinds->holdsLate($deleted));
 
             // The category rows go last; their translations, routes and (now empty) pivot rows cascade.
             $count = Cast::int(Taxonomy::query()->whereKey($deleted)->delete());

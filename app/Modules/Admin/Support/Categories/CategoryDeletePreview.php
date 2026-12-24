@@ -35,8 +35,8 @@ use Illuminate\Support\Facades\Gate;
  *  - locked: a section is built on one of them (never deleted); allowed: TaxonomyPolicy delete;
  *    governed: the section runs an approval workflow, so its posts may not leave it;
  *    kindRequired: documents go, and each must keep a type, so they are moved, never detached;
- *    held: a document type whose count is 0 still has documents filed there, which DeleteTaxonomy asks
- *    a place for (has_items): inTrash when some of them are in the Trash, which the count leaves out;
+ *    held: the count is 0 and items are still filed there, which DeleteTaxonomy asks a place for
+ *    (has_items): inTrash when some of them are posts in the Trash, which the count leaves out;
  *  - targets: where the items can go — same vocabulary, outside what goes (for a merge, outside
  *    the whole branch) — each with its refusal reason (workflow_governed,
  *    document_kind_required — for documents, a place that is no document type — outside_category_limits).
@@ -70,7 +70,7 @@ final readonly class CategoryDeletePreview
         $governed = $from !== null && $items > 0 && $this->workflows->forCategory($taxonomy) !== null;
 
         $isKind = $from === LegalDocumentSection::KEY;
-        $held = $isKind && $items === 0 && $this->relinker->hasItems($gone);
+        $held = $items === 0 && $this->relinker->hasItems($gone);
         $inTrash = $held && Entry::onlyTrashed()->whereHas('taxonomies', fn (Builder $filed) => $filed->whereKey($gone))->exists();
         $kindRequired = $isKind && ($items > 0 || $held);
 

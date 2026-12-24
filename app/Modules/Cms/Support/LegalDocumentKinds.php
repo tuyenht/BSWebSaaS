@@ -40,17 +40,14 @@ final readonly class LegalDocumentKinds
     }
 
     /**
-     * Whether deleting the categories $deleted, $deletedFrom the one the person picked, would leave a document
-     * with no type: its posts go to $targetId, else each to the next category it has. Ask before anything is
+     * Whether deleting the document types $deleted (isKind() of the one the person picked) would leave a
+     * document with no type: its posts go to $targetId, else each to the next category it has. Ask before anything is
      * re-filed; what another person files there after that is holdsLate()'s to find.
      *
      * @param  list<int>  $deleted
      */
-    public function deleteLeavesNone(Taxonomy $deletedFrom, array $deleted, ?int $targetId): bool
+    public function deleteLeavesNone(array $deleted, ?int $targetId): bool
     {
-        if (! $this->isKind($deletedFrom)) {
-            return false;
-        }
         $kinds = array_values(array_diff(
             $this->sections->categoriesOf(LegalDocumentSection::KEY),
             [$this->own->taxonomyIdOf(LegalDocumentSection::KEY)],
@@ -84,11 +81,8 @@ final readonly class LegalDocumentKinds
      *
      * @param  list<int>  $deleted
      */
-    public function holdsLate(Taxonomy $deletedFrom, array $deleted): bool
+    public function holdsLate(array $deleted): bool
     {
-        if (! $this->isKind($deletedFrom)) {
-            return false;
-        }
         Taxonomy::query()->whereKey($deleted)->orderBy('id')->lockForUpdate()->pluck('id');
 
         return DB::table('entry_taxonomies')

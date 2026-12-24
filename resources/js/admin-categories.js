@@ -536,7 +536,7 @@ window.Alpine.data('bsCategories', (cfg) => {
         get delMove() {
             return this.del.merge || this.del.items !== 'detach';
         },
-        // documents the count leaves out (in the Trash, or filed here second) still need a place to go
+        // items the count leaves out (in the Trash, or filed here second) still need a place to go
         get delHeld() {
             const p = this.del?.p;
             return !p?.held ? '' : p.inTrash ? fill(t.inTrash, { noun: this.delNoun }) : this.delNoun + ' ' + t.attached;
