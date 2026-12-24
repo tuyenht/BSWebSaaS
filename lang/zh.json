@@ -10970,7 +10970,7 @@
     "guide.overview.figures_t": "主要数据",
     "guide.overview.figures": "每个框显示一个数字及其按状态的划分；按框内的链接即可打开对应的列表。",
     "guide.overview.attention_t": "需要关注",
-    "guide.overview.attention": "[[@]] 汇集了等待指向、出现故障或已停用的域名，以及尚未配置的系统邮件。按每行的按钮即可打开对应的处理位置。无法查看网站的权限组只有在有待处理事项时才会看到这一部分。",
+    "guide.overview.attention": "“需要关注” 汇集了等待指向、出现故障或已停用的域名，以及尚未配置的系统邮件。按每行的按钮即可打开对应的处理位置。无法查看网站的权限组只有在有待处理事项时才会看到这一部分。",
     "guide.customers.purpose": "平台的所有客户、他们使用的套餐及其网站。",
     "guide.customers.none": "查看客户列表",
     "guide.customers.p1": "为客户更换套餐",

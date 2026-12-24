@@ -10970,7 +10970,7 @@
     "guide.overview.figures_t": "Main figures",
     "guide.overview.figures": "Each box is one figure with its split by status; press the link in the box to open the matching list.",
     "guide.overview.attention_t": "Needs attention",
-    "guide.overview.attention": "The [[@]] part gathers domains that are waiting to be pointed, broken or stopped, and the system email when it is not set up. Press the button on a row to open the place where it is handled. A role that cannot see websites sees this part only when there is something to do.",
+    "guide.overview.attention": "The “Needs attention” part gathers domains that are waiting to be pointed, broken or stopped, and the system email when it is not set up. Press the button on a row to open the place where it is handled. A role that cannot see websites sees this part only when there is something to do.",
     "guide.customers.purpose": "Every customer of the platform, the plan they use and their websites.",
     "guide.customers.none": "see the list of customers",
     "guide.customers.p1": "change a customer’s plan",
