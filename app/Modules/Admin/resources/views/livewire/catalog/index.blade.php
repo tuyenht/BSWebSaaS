@@ -169,6 +169,11 @@
         }
     }
 @endphp
+@php
+    $lockMark = \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock" class="size-4" />');
+    // what a held row's menu item says when pressed: told on the spot, the server is not asked
+    $heldToast = fn (string $said): Js => Js::from(['text' => $said, 'icon' => $lockMark, 'stay' => true, 'close' => __('admin.close')]);
+@endphp
 <div class="catalog-index flex flex-col gap-3">
 
     <x-bs-admin::screen-head :title="$title" gap="0.75rem"
@@ -269,8 +274,16 @@
                  get vQty() { return this.$wire.cols.includes('stock'); },
                  get vBadge() { return this.$wire.cols.includes('badge'); },
                  hidden() { const off = {{ Js::from($hiddenAlways) }}; return (this.mode === 'cols' ? ['cat', 'price', 'stock', 'badge'].filter(k => ! this.$wire.cols.includes(k)) : []).concat(off).join(' '); },
+                 rowAt: null,
+                 refocus(row) {
+                     // a row that turned held was drawn anew: a focus it had goes to its name
+                     if (this.rowAt !== row.dataset.rowUlid || (document.activeElement && document.activeElement !== document.body)) return;
+                     ['a.list-name', '[data-guide=row-more]'].map((q) => row.querySelector(q)).find((el) => el && el.getClientRects().length > 0)?.focus();
+                 },
                  copy(url) { (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => window.bsToast({ text: {{ Js::from(__('catalog.copied')) }}.replace(':url', url) }), () => {}); },
              }"
+             x-on:focusin="rowAt = $event.target.closest('[data-row-ulid]')?.dataset.rowUlid ?? null"
+             x-on:pointerdown.window="$event.target.closest('[data-row-ulid]') || (rowAt = null)"
              x-init="size(true); ro = new ResizeObserver(() => size()); ro.observe($el); lowMq = window.matchMedia('(max-height:500px)'); onLow = () => size(true); lowMq.addEventListener('change', onLow); $watch('$wire.cols', () => $nextTick(() => size(true))); $wire.$hook('commit', ({ succeed }) => succeed(() => $nextTick(() => size(true))))">
             <div class="flex flex-col gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4 min-[900px]:pt-3 @min-[40rem]/lt:flex-row @min-[40rem]/lt:items-center">
                 <div class="min-w-0 text-body @min-[40rem]/lt:min-w-45 @min-[40rem]/lt:flex-[0_1_16.25rem]">
@@ -365,13 +378,16 @@
                         // what the labels read: the address without its scheme (the copy and the link keep it)
                         $fullShown = $fullUrl === null ? null : (string) preg_replace('#^https?://#', '', $fullUrl);
                         // the quick edits: name and address of the default language, a live row of a member who manages products
-                        $quickEdit = $canManage && ! $trashed && $t !== null && $held === null;
+                        // a row whose typed text was refused as held keeps its field, so the element it is in too
+                        $typed = $held !== null && $typedUlid === $product->ulid;
+                        $quickEdit = $canManage && ! $trashed && $t !== null && ($held === null || $typed);
+                        $canStart = $quickEdit && $held === null;
                         $slugLeaf = $t?->slug;
                         $slugPrefix = ($path !== null && $slugLeaf) ? \Illuminate\Support\Str::beforeLast($path, $slugLeaf) : '/';
                         // the row keeps its identity (and what is typed in it): x-data names only the product, so a morph
                         // never rebuilds it; the fields start from data-name / data-slug and follow them when not open
                         // a held row is another row to the browser: its quick edits start afresh when it is free again
-                        $rowKey = 'product-'.$product->ulid.($held !== null ? '-held' : '');
+                        $rowKey = 'product-'.$product->ulid.($held !== null && ! $typed ? '-held' : '');
                         $rowX = $quickEdit ? strtr(<<<'JS'
 {
                                 ulid: @ULID@,
@@ -438,7 +454,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                         $expiredText = $trashed || $product->status !== 'archived' || $product->expires_at === null || $product->expires_at->isFuture()
                             ? null : __('catalog.list_expired', ['date' => app(\App\Modules\Tenancy\Context\SiteTime::class)->forDisplay($product->expires_at)?->format('d/m/Y')]);
                     @endphp
-                    <x-bs-admin::list.row wire:key="{{ $rowKey }}" data-row-ulid="{{ $product->ulid }}" :selected="in_array($product->ulid, $picked, true)" :data-name="$quickEdit ? $name : null" :data-slug="$quickEdit ? ($slugLeaf ?? '') : null" x-data="{{ $rowX }}">
+                    <x-bs-admin::list.row wire:key="{{ $rowKey }}" data-row-ulid="{{ $product->ulid }}" :selected="in_array($product->ulid, $picked, true)" :data-name="$quickEdit ? $name : null" :data-slug="$quickEdit ? ($slugLeaf ?? '') : null" x-data="{{ $rowX }}" :x-init="$held !== null ? '$nextTick(() => refocus($el))' : null">
                         @if ($canManage)
                             <x-bs-admin::list.cell col="chk">
                                 <x-bs-admin::list.check :checked="in_array($product->ulid, $picked, true)" :label="__('catalog.bulk_sel_named', ['name' => $name])" wire:click="toggleSelect(['{{ $product->ulid }}'])" data-guide="row-check" />
@@ -456,7 +472,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                 <div class="min-w-0 flex-1">
                                     <div @if ($quickEdit) x-show="! editing" @endif>
                                     <x-bs-admin::list.name data-guide="row-open" :href="$held !== null ? $heldUrl : ($canManage && ! $trashed ? route('admin.catalog.edit', ['ulid' => $product->ulid]) : null)" :external="$held !== null" :act="$canManage && $trashed ? 'trashedNote' : null"
-                                            :quick-edit="$quickEdit ? __('catalog.quick_edit_named', ['name' => $name]) : null">{{ $name }}</x-bs-admin::list.name>
+                                            :quick-edit="$canStart ? __('catalog.quick_edit_named', ['name' => $name]) : null">{{ $name }}</x-bs-admin::list.name>
                                     </div>
                                     @if ($quickEdit)
                                         <input type="text" x-ref="nameInput" x-show="editing" x-cloak x-model="value" class="list-in" maxlength="1000"
@@ -473,7 +489,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                         </span>
                                         @if ($path !== null)
                                             <span class="list-m inline-flex items-center gap-1" data-for="slug" x-show="vSlug{{ $quickEdit ? ' && ! slugEditing' : '' }}">
-                                                @if ($quickEdit)
+                                                @if ($canStart)
                                                     <button type="button" class="list-path list-slug-btn font-mono [overflow-wrap:anywhere]" title="{{ __('catalog.slug_edit_hint', ['url' => $fullShown]) }}"
                                                         x-on:click="from = '.list-slug-btn'; slugEditing = true; cancel = false; slugErr = ''; $nextTick(() => { $refs.slugInput.focus(); $refs.slugInput.select() })">{{ $path }}</button>
                                                 @else
@@ -652,7 +668,13 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                             @elseif ($previewUrl !== null)
                                                 <x-bs-admin::list.menu-item icon="ri-eye" :href="$previewUrl" target="_blank" rel="noopener" x-show="! xvVis">{{ __('catalog.preview_action') }}</x-bs-admin::list.menu-item>
                                             @endif
-                                            @if ($quickEdit && $path !== null)
+                                            {{-- on a held row each change stays where it stands, off, with its reason --}}
+                                            @php
+                                                $whyId = 'why-'.$product->ulid.'-';
+                                            @endphp
+                                            @if ($held !== null && $path !== null)
+                                                <x-bs-admin::list.menu-item icon="ri-link" :why="$held['why']" :aria-describedby="$whyId.'slug'" x-on:click="$bsToast({{ $heldToast($held['said']) }})">{{ __('catalog.slug_edit_action') }}</x-bs-admin::list.menu-item>
+                                            @elseif ($quickEdit && $path !== null)
                                                 <x-bs-admin::list.menu-item icon="ri-link" x-on:click="$dispatch('list-slug-edit')">{{ __('catalog.slug_edit_action') }}</x-bs-admin::list.menu-item>
                                             @endif
                                             @if ($fullUrl !== null)
@@ -666,15 +688,11 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                                 <x-bs-admin::list.menu-sep x-show="{{ $sepShow }}" />
                                             @endif
                                             @if ($held !== null)
-                                                {{-- every change waits for the other person: each item says why --}}
-                                                @if ($path !== null)
-                                                    <x-bs-admin::list.menu-item icon="ri-link" :why="$held['why']">{{ __('catalog.slug_edit_action') }}</x-bs-admin::list.menu-item>
-                                                @endif
-                                                <x-bs-admin::list.menu-item icon="ri-star" :why="$held['why']">{{ __($product->is_featured ? 'catalog.flag_remove_featured' : 'catalog.flag_add_featured') }}</x-bs-admin::list.menu-item>
-                                                <x-bs-admin::list.menu-item icon="ri-fire" :why="$held['why']">{{ __($product->is_bestseller ? 'catalog.flag_remove_best' : 'catalog.flag_add_best') }}</x-bs-admin::list.menu-item>
-                                                <x-bs-admin::list.menu-item icon="ri-folder-transfer" :why="$held['why']">{{ __('catalog.menu_category') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::list.menu-item icon="ri-star" :why="$held['why']" :aria-describedby="$whyId.'featured'" x-on:click="$bsToast({{ $heldToast($held['said']) }})">{{ __($product->is_featured ? 'catalog.flag_remove_featured' : 'catalog.flag_add_featured') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::list.menu-item icon="ri-fire" :why="$held['why']" :aria-describedby="$whyId.'best'" x-on:click="$bsToast({{ $heldToast($held['said']) }})">{{ __($product->is_bestseller ? 'catalog.flag_remove_best' : 'catalog.flag_add_best') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::list.menu-item icon="ri-folder-transfer" :why="$held['why']" :aria-describedby="$whyId.'category'" x-on:click="$bsToast({{ $heldToast($held['said']) }})">{{ __('catalog.menu_category') }}</x-bs-admin::list.menu-item>
                                                 <x-bs-admin::list.menu-sep />
-                                                <x-bs-admin::list.menu-item icon="ri-delete-bin" danger :why="$held['why']">{{ __('catalog.menu_trash') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::list.menu-item icon="ri-delete-bin" danger :why="$held['why']" :aria-describedby="$whyId.'trash'" x-on:click="$bsToast({{ $heldToast($held['said']) }})">{{ __('catalog.menu_trash') }}</x-bs-admin::list.menu-item>
                                             @else
                                             <x-bs-admin::list.menu-item icon="ri-star" wire:click="toggleFlag('{{ $product->ulid }}', 'featured', {{ $product->is_featured ? 'false' : 'true' }})">{{ __($product->is_featured ? 'catalog.flag_remove_featured' : 'catalog.flag_add_featured') }}</x-bs-admin::list.menu-item>
                                             <x-bs-admin::list.menu-item icon="ri-fire" wire:click="toggleFlag('{{ $product->ulid }}', 'best', {{ $product->is_bestseller ? 'false' : 'true' }})">{{ __($product->is_bestseller ? 'catalog.flag_remove_best' : 'catalog.flag_add_best') }}</x-bs-admin::list.menu-item>

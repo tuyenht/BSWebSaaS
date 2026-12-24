@@ -8797,6 +8797,8 @@
     "catalog.held_why": ":name is editing this product",
     "catalog.held_why_many": "{1} :name and :n other person are editing this product|[2,*] :name and :n other people are editing this product",
     "catalog.held_since": ":text · since :time",
+    "catalog.held_refused": ":why.",
+    "catalog.held_unsaved": ":why. Your change was not saved.",
     "catalog.held_view_named": "View “:product” — :held",
     "catalog.held_view_live": ":held — click to view it on the website",
     "catalog.held_view_preview": ":held — click to preview it",

@@ -20,11 +20,11 @@ final readonly class ProductHolds
     public function __construct(private EditPresence $presence, private SiteTime $time) {}
 
     /**
-     * One query for all the ids: `label` on the row, `why` for what is refused, `tip` with the time the
-     * first of them came.
+     * One query for all the ids: `label` on the row, `why` under an item that is off, `said` when an
+     * action is refused, `unsaved` when what was typed is refused, `tip` with the time the first came.
      *
      * @param  list<int>  $productIds
-     * @return array<int, array{label: string, why: string, tip: string}> by product id
+     * @return array<int, array{label: string, why: string, said: string, unsaved: string, tip: string}> by product id
      */
     public function on(array $productIds, User $viewer): array
     {
@@ -48,6 +48,8 @@ final readonly class ProductHolds
             return [
                 'label' => $say('held'),
                 'why' => $why,
+                'said' => __('catalog.held_refused', ['why' => $why]),
+                'unsaved' => __('catalog.held_unsaved', ['why' => $why]),
                 'tip' => __('catalog.held_since', ['text' => $why, 'time' => ($this->time->forDisplay($first['since']) ?? $first['since'])->format('H:i')]),
             ];
         }, $others);

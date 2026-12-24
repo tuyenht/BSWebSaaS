@@ -8797,6 +8797,8 @@
     "catalog.held_why": ":name đang sửa sản phẩm này",
     "catalog.held_why_many": ":name và :n người khác đang sửa sản phẩm này",
     "catalog.held_since": ":text · từ :time",
+    "catalog.held_refused": ":why.",
+    "catalog.held_unsaved": ":why. Thay đổi của bạn chưa được lưu.",
     "catalog.held_view_named": "Xem “:product” — :held",
     "catalog.held_view_live": ":held — bấm để xem trên website",
     "catalog.held_view_preview": ":held — bấm để xem trước",

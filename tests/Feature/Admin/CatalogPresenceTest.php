@@ -97,6 +97,8 @@ it('says who has a product open, and leaves the row only to be read and copied',
             ->assertSee('Anh Nam đang sửa sản phẩm này · từ 10:45')
             ->assertSeeHtml('data-row-held')
             ->assertSeeHtml('aria-disabled="true"')
+            ->assertSeeHtml('aria-describedby="why-'.$product->ulid.'-trash"')
+            ->assertSeeHtml('id="why-'.$product->ulid.'-trash"')
             ->assertDontSee(route('admin.catalog.edit', ['ulid' => $product->ulid]))
             ->assertDontSeeHtml('setStatus(')
             ->assertDontSeeHtml('toggleFlag(')
@@ -146,25 +148,114 @@ it('holds nothing for the viewer\'s own session, one that ended, or another webs
     expect(DB::connection('pgsql_admin')->table('products')->where('id', $product->id)->value('status'))->toBe('published');
 });
 
-it('refuses on the server what a held row does not offer, with the same reason', function (string $method, array $args): void {
+it('refuses on the server what a held row does not offer, with the same reason', function (string $method, array $args, string $key = 'catalog.held_refused'): void {
     [$me, $nam] = [cppMember('Chị Hoa'), cppMember('Anh Nam')];
     $product = cppProduct();
     cppHold($nam, $product);
     $before = cppStored();
 
-    cppIn(function () use ($me, $product, $method, $args): void {
-        cppList($me)->call($method, $product->ulid, ...$args)->assertSet('toastMsg', 'Anh Nam đang sửa sản phẩm này.');
+    cppIn(function () use ($me, $product, $method, $args, $key): void {
+        cppList($me)->call($method, $product->ulid, ...$args)
+            ->assertSet('toastMsg', __($key, ['why' => 'Anh Nam đang sửa sản phẩm này']));
     });
 
     expect(cppStored())->toBe($before);
 })->with([
     'status' => ['setStatus', ['published']],
-    'quick name' => ['saveName', ['Tên khác']],
-    'address' => ['saveSlug', ['dia-chi-khac']],
+    'quick name' => ['saveName', ['Tên khác'], 'catalog.held_unsaved'],
+    'address' => ['saveSlug', ['dia-chi-khac'], 'catalog.held_unsaved'],
     'label' => ['toggleFlag', ['featured', true]],
     'trash' => ['trash', []],
     'category dialog' => ['openCategory', []],
 ]);
+
+it('keeps the field, and says nothing was saved, when typed text is refused', function (string $method, string $typed): void {
+    [$me, $nam] = [cppMember('Chị Hoa'), cppMember('Anh Nam')];
+    $product = cppProduct();
+
+    cppIn(function () use ($me, $nam, $product, $method, $typed): void {
+        $list = cppList($me);
+        app(EditPresence::class)->touch(EditTargetKind::Product, $product->id, $nam);
+        $list->call($method, $product->ulid, $typed)
+            ->assertReturned(fn (array $r): bool => $r['ok'] === false && $r['keep'] === true && str_contains($r['error'], 'chưa được lưu'))
+            ->assertSeeHtml('x-ref="nameInput"')
+            ->assertSeeHtml('wire:key="product-'.$product->ulid.'"')
+            ->assertDontSeeHtml('list-qe-i');
+    });
+})->with([
+    'name' => ['saveName', 'Tên khác'],
+    'address' => ['saveSlug', 'dia-chi-khac'],
+]);
+
+it('does not undo a change while somebody else has the product open', function (string $method, array $args): void {
+    [$me, $nam] = [cppMember('Chị Hoa'), cppMember('Anh Nam')];
+    $product = cppProduct();
+
+    cppIn(function () use ($me, $nam, $product, $method, $args): void {
+        $list = cppList($me);
+        if ($method === 'restore') {
+            $list->call('trash', $product->ulid);
+        }
+        $list->call($method, $product->ulid, ...$args)->assertNotSet('undoOp', null);
+        app(EditPresence::class)->touch(EditTargetKind::Product, $product->id, $nam);
+        $before = cppStored();
+
+        $list->call('undoLast')
+            ->assertSet('toastMsg', __('catalog.held_refused', ['why' => 'Anh Nam đang sửa sản phẩm này']))
+            ->assertSet('undoOp', null);
+        expect(cppStored())->toBe($before);
+    });
+})->with([
+    'restore' => ['restore', []],
+    'status' => ['setStatus', ['published']],
+    'quick name' => ['saveName', ['Tên khác']],
+    'address' => ['saveSlug', ['dia-chi-khac']],
+    'label' => ['toggleFlag', ['featured', true]],
+]);
+
+it('leaves a held product out of a bulk undo, and counts it', function (string $kind): void {
+    [$me, $nam] = [cppMember('Chị Hoa'), cppMember('Anh Nam')];
+    [$held, $free] = [cppProduct('Một'), cppProduct('Hai')];
+    $category = cppIn(fn () => app(CreateTaxonomy::class)->handle('product_cat', null, new TaxonomyData(names: ['vi' => 'Đồ gá'])));
+
+    cppIn(function () use ($me, $nam, $held, $free, $category, $kind): void {
+        $ulids = [$held->ulid, $free->ulid];
+        $list = cppList($me)->call('toggleSelect', $ulids);
+        match ($kind) {
+            'bulk_status' => $list->call('bulkPublish'),
+            'bulk_category' => $list->call('openCategory')->call('changeCategory', $category->ulid),
+            'bulk_retrash' => $list->call('bulkTrash')->set('tab', 'trash')->call('toggleSelect', $ulids)->call('bulkRestore'),
+        };
+        $list->assertSet('undoOp.kind', $kind);
+        app(EditPresence::class)->touch(EditTargetKind::Product, $held->id, $nam);
+        $stored = fn (): string => json_encode([
+            DB::table('products')->where('id', $held->id)->get(['status', 'deleted_at'])->all(),
+            DB::table('product_taxonomies')->where('product_id', $held->id)->get()->all(),
+        ], JSON_THROW_ON_ERROR);
+        $before = $stored();
+
+        $list->call('undoLast')->assertSet('undoOp', null);
+
+        expect($list->get('toastMsg'))->toContain(__('catalog.bulk_held', ['count' => 1]))
+            ->and($stored())->toBe($before);
+    });
+})->with(['bulk_status', 'bulk_category', 'bulk_retrash']);
+
+it('counts a ticked product the category dialog left out', function (): void {
+    [$me, $nam] = [cppMember('Chị Hoa'), cppMember('Anh Nam')];
+    [$held, $free] = [cppProduct('Một'), cppProduct('Hai')];
+    cppHold($nam, $held);
+    $category = cppIn(fn () => app(CreateTaxonomy::class)->handle('product_cat', null, new TaxonomyData(names: ['vi' => 'Đồ gá'])));
+
+    cppIn(function () use ($me, $held, $free, $category): void {
+        $list = cppList($me)->call('toggleSelect', [$held->ulid, $free->ulid])->call('openCategory')
+            ->call('changeCategory', $category->ulid);
+
+        expect($list->get('toastMsg'))->toContain(__('catalog.bulk_held', ['count' => 1]));
+    });
+
+    expect(DB::connection('pgsql_admin')->table('product_taxonomies')->where('product_id', $held->id)->count())->toBe(0);
+});
 
 it('skips a product opened after the category dialog was', function (): void {
     [$me, $nam] = [cppMember('Chị Hoa'), cppMember('Anh Nam')];
@@ -181,17 +272,19 @@ it('skips a product opened after the category dialog was', function (): void {
     expect(DB::connection('pgsql_admin')->table('product_taxonomies')->where('product_id', $product->id)->count())->toBe(0);
 });
 
-it('leaves a held product out of each bulk action, and counts it', function (string $action, string $labelKey): void {
+it('leaves a held product out of each bulk action, and counts it', function (string $action, string $labelKey, ?string $skipLine): void {
     [$me, $nam] = [cppMember('Chị Hoa'), cppMember('Anh Nam')];
     $status = $action === 'bulkArchive' ? 'published' : 'draft';
     [$held, $free, $other] = [cppProduct('Một', $status), cppProduct('Hai', $status), cppProduct('Ba', $status)];
     cppHold($nam, $held);
 
-    cppIn(function () use ($me, $held, $free, $other, $action, $labelKey): void {
+    cppIn(function () use ($me, $held, $free, $other, $action, $labelKey, $skipLine): void {
         cppList($me)
             ->call('toggleSelect', [$held->ulid, $free->ulid, $other->ulid])
             ->assertSee(__('catalog.bulk_label_n', ['label' => __($labelKey), 'count' => 2]))
-            ->assertSee('1 sản phẩm đang có người khác sửa')
+            // the line under the bar names only the first action that leaves rows out; for «take off» that is
+            // «publish» (all three are live), so there the button's own title says it skips one
+            ->assertSee($skipLine ?? __('catalog.bulk_title_skip', ['label' => __($labelKey), 'count' => 2, 'skipped' => 1]))
             ->call($action)
             ->assertSee('Bỏ qua 1 sản phẩm đang có người khác sửa.');
     });
@@ -199,9 +292,9 @@ it('leaves a held product out of each bulk action, and counts it', function (str
     $row = DB::connection('pgsql_admin')->table('products')->where('id', $held->id)->first();
     expect($row?->status)->toBe($status)->and($row?->deleted_at)->toBeNull();
 })->with([
-    'publish' => ['bulkPublish', 'catalog.bulk_publish'],
-    'take off' => ['bulkArchive', 'catalog.bulk_archive'],
-    'trash' => ['bulkTrash', 'catalog.bulk_trash'],
+    'publish' => ['bulkPublish', 'catalog.bulk_publish', '1 sản phẩm đang có người khác sửa'],
+    'take off' => ['bulkArchive', 'catalog.bulk_archive', null],
+    'trash' => ['bulkTrash', 'catalog.bulk_trash', '1 sản phẩm đang có người khác sửa'],
 ]);
 
 it('says why when every ticked product is held', function (): void {

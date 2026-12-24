@@ -188,6 +188,14 @@ final class Index extends Component
     #[Locked]
     public array $catTargets = [];
 
+    /** Ticked products the dialog left out because somebody else had them open. */
+    #[Locked]
+    public int $catHeld = 0;
+
+    /** The row whose typed name or address was refused as held: it keeps its field and what is in it. */
+    #[Locked]
+    public string $typedUlid = '';
+
     /** The message at the bottom of the screen (empty: none). Only the server writes it. */
     #[Locked]
     public string $toastMsg = '';
@@ -527,8 +535,11 @@ final class Index extends Component
         if ($product === null) {
             return ['ok' => false, 'keep' => false, 'name' => '', 'error' => ''];
         }
-        if ($this->refusedAsHeld($product)) {
-            return ['ok' => false, 'keep' => false, 'name' => $this->nameOf($product), 'error' => ''];
+        $this->typedUlid = '';
+        if ($this->refusedAsHeld($product, 'unsaved')) {
+            $this->typedUlid = $ulid;
+
+            return ['ok' => false, 'keep' => true, 'name' => $this->nameOf($product), 'error' => $this->toastMsg];
         }
         $locale = app(SiteLocale::class)->default();
         $before = $this->nameOf($product);
@@ -566,8 +577,15 @@ final class Index extends Component
     {
         $this->guardWrite('update', plan: false);
         $product = $this->live($ulid);
-        if ($product === null || $this->refusedAsHeld($product)) {
+        if ($product === null) {
             return ['ok' => false, 'keep' => false, 'slug' => '', 'error' => ''];
+        }
+        $this->typedUlid = '';
+        if ($this->refusedAsHeld($product, 'unsaved')) {
+            $this->typedUlid = $ulid;
+
+            // no address in the answer: the field keeps what was typed
+            return ['ok' => false, 'keep' => true, 'slug' => '', 'error' => $this->toastMsg];
         }
         $locale = app(SiteLocale::class)->default();
         $value = mb_substr($value, 0, 5000);
@@ -648,6 +666,9 @@ final class Index extends Component
                 $product = $this->live($ulid, quiet: true);
                 if ($product !== null) {
                     $this->guardRow('delete', $product);
+                    if ($this->refusedAsHeld($product)) {
+                        return;
+                    }
                     $status = Cast::string($op['status'] ?? '');
                     abort_unless(in_array($status, ChangeProductStatus::STATUSES, true), 422);
                     $product->forceFill(['status' => $status])->save();
@@ -659,6 +680,9 @@ final class Index extends Component
                 $status = Cast::string($op['status'] ?? '');
                 abort_unless(in_array($status, ChangeProductStatus::STATUSES, true), 422);
                 $product = $this->live($ulid, quiet: true);
+                if ($product !== null && $this->refusedAsHeld($product)) {
+                    return;
+                }
                 try {
                     if ($product !== null) {
                         app(ChangeProductStatus::class)->handle($product, $status);
@@ -677,6 +701,9 @@ final class Index extends Component
             case 'name':
                 $this->guardWrite('update');
                 $product = $this->live($ulid, quiet: true);
+                if ($product !== null && $this->refusedAsHeld($product)) {
+                    return;
+                }
                 try {
                     if ($product !== null) {
                         app(RenameProduct::class)->handle($product, Cast::string($op['name'] ?? ''), app(SiteLocale::class)->default());
@@ -690,6 +717,9 @@ final class Index extends Component
             case 'slug':
                 $this->guardWrite('update');
                 $product = $this->live($ulid, quiet: true);
+                if ($product !== null && $this->refusedAsHeld($product)) {
+                    return;
+                }
                 try {
                     if ($product !== null && Cast::string($op['slug'] ?? '') === '') {
                         throw new ProductEditRefused(__('catalog.undo_slug_taken'));
@@ -710,6 +740,9 @@ final class Index extends Component
                 $product = $this->live($ulid, quiet: true);
                 if ($product !== null) {
                     $this->guardRow('update', $product);
+                    if ($this->refusedAsHeld($product)) {
+                        return;
+                    }
                     app(FlagProduct::class)->handle($product, [$flag => (bool) ($op['was'] ?? false)]);
                 }
                 break;
@@ -917,15 +950,17 @@ final class Index extends Component
         if ($found === []) {
             $this->catOpen = false;
             $this->catTargets = [];
+            $this->catHeld = 0;
             match (true) {
                 $held === [] => $this->staleSelection(),
-                $ulid !== null => $this->say(reset($held)['why'].'.', 'info'),
+                $ulid !== null => $this->say(reset($held)['said'], 'info'),
                 default => $this->sayAllHeld('catalog.bulk_category', count($held)),
             };
 
             return;
         }
         $this->catTargets = Cast::strings($found);
+        $this->catHeld = count($held);
         $this->catOpen = true;
     }
 
@@ -934,6 +969,7 @@ final class Index extends Component
     {
         if (! $this->catOpen) {
             $this->catTargets = [];
+            $this->catHeld = 0;
         }
     }
 
@@ -942,8 +978,10 @@ final class Index extends Component
     {
         $this->guardWrite('update');
         $targets = $this->catTargets;
+        $leftOut = $this->catHeld;
         $this->catOpen = false;
         $this->catTargets = [];
+        $this->catHeld = 0;
         $category = Taxonomy::query()->where('vocabulary', 'product_cat')->where('ulid', $categoryUlid)->with('translations')->first();
         if ($category === null) {
             $this->say(__('catalog.bulk_cat_gone'), 'error');
@@ -959,12 +997,12 @@ final class Index extends Component
         }
 
         $result = null;
-        $busy = 0;
+        $busy = $leftOut;
         if (! $this->atomic(function () use ($targets, $category, &$result, &$busy): void {
             $rows = $this->pickRows($targets, false, 'all');
             // somebody may have opened one since the dialog did
             $held = $this->holds($rows);
-            $busy = count($held);
+            $busy += count($held);
             $rows = $rows->reject(fn (Product $product): bool => isset($held[$product->id]))->values();
             $result = app(ChangeProductMainCategory::class)->handle($rows, $category);
         })) {
@@ -1078,7 +1116,8 @@ final class Index extends Component
 
     /**
      * Put the bulk undo back: the same Actions as the change itself, each product looked up again and
-     * the member's right asked again. A product that is gone, or whose address is now taken, stays as it is.
+     * the member's right asked again. A product that is gone, whose address is now taken, or that somebody
+     * else has open, stays as it is. Undoing a move to the Trash asks no hold: the Trash locks nothing.
      *
      * @param  array<string, mixed>  $op
      */
@@ -1088,13 +1127,21 @@ final class Index extends Component
         $kind = Cast::string($op['kind'] ?? '');
         $back = 0;
         $blocked = 0;
+        $busy = 0;
         $ulids = array_values(array_map(static fn (mixed $ulid): string => Cast::string($ulid), $kind === 'bulk_untrash' ? $items : array_keys($items)));
 
-        if (! $this->atomic(function () use ($kind, $items, $ulids, &$back, &$blocked): void {
+        if (! $this->atomic(function () use ($kind, $items, $ulids, &$back, &$blocked, &$busy): void {
             switch ($kind) {
                 case 'bulk_status':
                     $this->guardWrite('update');
-                    foreach ($this->pickRows($ulids, false, inView: false) as $product) {
+                    $rows = $this->pickRows($ulids, false, inView: false);
+                    $held = $this->holds($rows);
+                    foreach ($rows as $product) {
+                        if (isset($held[$product->id])) {
+                            $busy++;
+
+                            continue;
+                        }
                         $status = Cast::string($items[$product->ulid] ?? '');
                         abort_unless(in_array($status, ChangeProductStatus::STATUSES, true), 422);
                         try {
@@ -1119,8 +1166,15 @@ final class Index extends Component
                     break;
                 case 'bulk_retrash':
                     $this->guardWrite('delete');
-                    foreach ($this->pickRows($ulids, false, inView: false) as $product) {
+                    $rows = $this->pickRows($ulids, false, inView: false);
+                    $held = $this->holds($rows);
+                    foreach ($rows as $product) {
                         $this->guardRow('delete', $product);
+                        if (isset($held[$product->id])) {
+                            $busy++;
+
+                            continue;
+                        }
                         $status = Cast::string($items[$product->ulid] ?? '');
                         abort_unless(in_array($status, ChangeProductStatus::STATUSES, true), 422);
                         $product->forceFill(['status' => $status])->save();
@@ -1130,27 +1184,33 @@ final class Index extends Component
                     break;
                 case 'bulk_category':
                     $this->guardWrite('update');
-                    $this->undoCategories($items, $ulids, $back, $blocked);
+                    $this->undoCategories($items, $ulids, $back, $blocked, $busy);
                     break;
             }
         })) {
             return;
         }
 
+        $skipped = $busy > 0 ? Cast::string(__('catalog.bulk_held', ['count' => $busy])) : '';
         if ($back === 0) {
-            $this->say(__($blocked > 0 ? 'catalog.undo_conflict' : 'catalog.undo_gone'), 'error');
+            if ($busy > 0 && $blocked === 0) {
+                $this->say($skipped, 'info');
+
+                return;
+            }
+            $this->say(trim(__($blocked > 0 ? 'catalog.undo_conflict' : 'catalog.undo_gone').' '.$skipped), 'error');
 
             return;
         }
-        $left = count($ulids) - $back;
-        $this->say($left > 0 ? __('catalog.undo_partial', ['count' => $back, 'left' => $left]) : __('catalog.toast_undone'), 'success');
+        $left = count($ulids) - $back - $busy;
+        $this->say(trim(($left > 0 ? __('catalog.undo_partial', ['count' => $back, 'left' => $left]) : __('catalog.toast_undone')).' '.$skipped), 'success');
     }
 
     /**
      * @param  array<string, mixed>  $items  product ulid → its category ulids, main first
      * @param  list<string>  $ulids
      */
-    private function undoCategories(array $items, array $ulids, int &$back, int &$blocked): void
+    private function undoCategories(array $items, array $ulids, int &$back, int &$blocked, int &$busy): void
     {
         $wanted = [];
         foreach ($items as $list) {
@@ -1159,6 +1219,12 @@ final class Index extends Component
         $taxonomies = $wanted === [] ? collect() : Taxonomy::query()->where('vocabulary', 'product_cat')->whereIn('ulid', array_values(array_unique($wanted)))
             ->with('translations')->get()->keyBy('ulid');
         $rows = $this->pickRows($ulids, false, 'all', inView: false);
+        $held = $this->holds($rows);
+        $busy = count($held);
+        $rows = $rows->reject(fn (Product $product): bool => isset($held[$product->id]))->values();
+        if ($rows->isEmpty()) {
+            return;
+        }
         $action = app(ChangeProductMainCategory::class);
         $routes = $action->routePaths(array_values($rows->modelKeys()));
         $counts = app(CategoryItemCounts::class);
@@ -1266,7 +1332,7 @@ final class Index extends Component
      * The products among $rows somebody else has open in the editor.
      *
      * @param  EloquentCollection<int, Product>  $rows
-     * @return array<int, array{label: string, why: string, tip: string}> by product id
+     * @return array<int, array{label: string, why: string, said: string, unsaved: string, tip: string}> by product id
      */
     private function holds(EloquentCollection $rows): array
     {
@@ -1274,11 +1340,11 @@ final class Index extends Component
     }
 
     /** What a locked row does not offer is refused here too, with the same reason. Ask after the right to do it. */
-    private function refusedAsHeld(Product $product): bool
+    private function refusedAsHeld(Product $product, string $line = 'said'): bool
     {
         $hold = $this->holds(new EloquentCollection([$product]))[$product->id] ?? null;
         if ($hold !== null) {
-            $this->say($hold['why'].'.', 'info');
+            $this->say($line === 'unsaved' ? $hold['unsaved'] : $hold['said'], 'info');
         }
 
         return $hold !== null;
