@@ -423,8 +423,8 @@ final class Index extends Component
             'bandUrl' => route('admin.taxonomies.band', ['ulid' => '__key__', 'slot' => '__slot__']),
             // support staff signed in for a member: everything reads, nothing changes (inSection refuses it too)
             'support' => app(SupportSession::class)->active(),
-            // «Dịch»: on a website in several languages
-            'ai' => $found !== null && count($locales->enabled()) > 1 ? $this->aiFormBar() : null,
+            // «Dịch»: for who may change the categories, on a website in several languages
+            'ai' => $found !== null && count($locales->enabled()) > 1 && Gate::allows('manage', Taxonomy::class) ? $this->aiFormBar() : null,
         ]);
     }
 
