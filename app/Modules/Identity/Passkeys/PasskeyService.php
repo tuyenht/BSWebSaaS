@@ -284,14 +284,29 @@ final readonly class PasskeyService
         return $this->remember(self::PRIMARY, null, $host, $options, $email);
     }
 
-    /** The email the pending primaryOptions() challenge was made with; read it before verifyPrimary() takes it. */
+    /** The email the pending primaryOptions() challenge was made with; read it before takePrimaryChallenge(). */
     public function primaryEmail(): ?string
     {
         return $this->contextOf(self::PRIMARY);
     }
 
     /**
-     * Checks the browser's answer to primaryOptions() and says whose passkey on THIS host signed THIS
+     * Takes the pending primaryOptions() challenge for verifyPrimary(), which needs one. Null when this
+     * session holds none for $host, it ran out, or another request has it: there is nothing to check an
+     * answer against then.
+     *
+     * A challenge is taken once even by requests sent side by side in one session, which could both read
+     * it before one saves the session: the first to mark it in the cache has it.
+     */
+    public function takePrimaryChallenge(string $host): ?PublicKeyCredentialRequestOptions
+    {
+        $options = $this->recall(self::PRIMARY, null, $host, PublicKeyCredentialRequestOptions::class);
+
+        return $options !== null && Cache::add('passkey-primary-used:'.hash('sha256', $options->challenge), 1, self::TTL) ? $options : null;
+    }
+
+    /**
+     * Checks the browser's answer to $options (takePrimaryChallenge()) and says whose passkey on THIS host signed THIS
      * challenge. The member comes from the passkey on record; the answer must also carry their user
      * handle. The caller decides whether that member may sign in here, and with this passkey alone
      * (PasskeyProof::$firstFactor).
@@ -300,17 +315,11 @@ final readonly class PasskeyService
      * sets the mark back before it commits, so it either is seen here or waits, and the member returned
      * then still has the old password. A session signed in as that member ends at its next request,
      * because it keeps a hash of the password it began with (TrackSignedInDevice).
-     *
-     * The challenge is used once even by requests sent side by side in one session, which could both
-     * read it before one saves the session: the first to mark it in the cache has it.
      */
-    public function verifyPrimary(string $host, string $response): PasskeyProof
+    public function verifyPrimary(string $host, PublicKeyCredentialRequestOptions $options, string $response): PasskeyProof
     {
-        $options = $this->recall(self::PRIMARY, null, $host, PublicKeyCredentialRequestOptions::class);
         $credential = $this->credential($response);
-        if ($options === null
-            || ! Cache::add('passkey-primary-used:'.hash('sha256', $options->challenge), 1, self::TTL)
-            || $credential === null || ! $credential->response instanceof AuthenticatorAssertionResponse) {
+        if ($credential === null || ! $credential->response instanceof AuthenticatorAssertionResponse) {
             return new PasskeyProof(PasskeyCheck::Refused);
         }
         $assertion = $credential->response;

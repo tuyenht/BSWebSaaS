@@ -25,6 +25,12 @@ enum PasskeyFirstResult: string
     /** The bot check did not pass; the page gets a fresh one. */
     case BotCheck = 'bot_check';
 
+    /**
+     * The prompt's challenge ran out, was replaced by a newer one or was already used: nothing was checked
+     * or counted, and the page asks for fresh options.
+     */
+    case Expired = 'expired';
+
     /** The one ordinary refusal: it never says why, nor whether an account exists. */
     case Refused = 'refused';
 

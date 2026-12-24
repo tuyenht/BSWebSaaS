@@ -154,10 +154,11 @@ it('reads the mark under a lock that a new password needs too', function (): voi
 
     // the sign-in first: the new password waits, and the member it returns has the old one
     $answer = $key->get($passkeys->primaryOptions(PSR_HOST));
+    $challenge = $passkeys->takePrimaryChallenge(PSR_HOST);
     $elsewhere->beginTransaction();
     try {
         DB::setDefaultConnection('pgsql_admin');
-        $proof = $passkeys->verifyPrimary(PSR_HOST, $answer);
+        $proof = $passkeys->verifyPrimary(PSR_HOST, $challenge, $answer);
         DB::setDefaultConnection($default);
         $waits = psrWaitsIn(fn () => psrNewPassword($user));
         $elsewhere->commit();
@@ -171,15 +172,16 @@ it('reads the mark under a lock that a new password needs too', function (): voi
 
     // the new password first: the sign-in waits, then reads what it left
     $answer = $key->get($passkeys->primaryOptions(PSR_HOST));
+    $challenge = $passkeys->takePrimaryChallenge(PSR_HOST);
     $elsewhere->beginTransaction();
     try {
         psrNewPasswordElsewhere($user);
-        $waits = psrWaitsIn(fn () => $passkeys->verifyPrimary(PSR_HOST, $answer));
+        $waits = psrWaitsIn(fn () => $passkeys->verifyPrimary(PSR_HOST, $challenge, $answer));
         $elsewhere->commit();
     } finally {
         $elsewhere->transactionLevel() > 0 && $elsewhere->rollBack();
     }
-    $proof = $passkeys->verifyPrimary(PSR_HOST, $key->get($passkeys->primaryOptions(PSR_HOST)));
+    $proof = $passkeys->verifyPrimary(PSR_HOST, $challenge, $answer);
     expect($waits)->toMatch('/^select \* from "user_passkeys" where .* for update$/')
         ->and($proof->check)->toBe(PasskeyCheck::Passed)
         ->and($proof->firstFactor)->toBeFalse();
@@ -205,7 +207,7 @@ it('ends a session begun with a passkey alone while the password was being repla
 
     $result = null;
     app(TrackSignedInDevice::class)->handle($request, function () use ($answer, $signIn, &$result): Response {
-        $result = $signIn->attempt($answer, null, new SignInCeilings(null))->result;
+        $result = $signIn->attempt($signIn->takeChallenge(), $answer, null, new SignInCeilings(null))->result;
 
         return new Response;
     });
