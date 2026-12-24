@@ -430,7 +430,9 @@ it('writes a limit in the details with its unit, and a switch as on or off', fun
     foreach (['2.000 MB', '2,000', '2.000', '500 MB'] as $typed) {
         expect($page->set('q', $typed)->viewData('rows')->pluck('ulid')->all())->toBe([$limit->ulid], $typed);
     }
-    expect($page->set('q', '2.001 MB')->viewData('rows')->count())->toBe(0);
+    foreach (['2.001 MB', '2.000 ngôn ngữ'] as $typed) {
+        expect($page->set('q', $typed)->viewData('rows')->count())->toBe(0, $typed);
+    }
 });
 
 it('opens one entry from a link, and ignores a link to nothing', function (): void {

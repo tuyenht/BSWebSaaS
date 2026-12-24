@@ -308,8 +308,8 @@ final readonly class AuditLogFilter
                     $w->orWhereIn(DB::raw("meta->>'feature'"), $features);
                 }
                 if ($amount !== null) {
-                    $w->orWhere(fn (Builder $o) => $o->whereIn(DB::raw("meta->>'feature'"), array_filter(array_keys(FeatureRegistry::listed()), PlanFeatureText::isLimit(...)))
-                        ->where(fn (Builder $n) => $n->where(DB::raw("meta->>'value'"), $amount)->orWhere(DB::raw("meta->>'was'"), $amount)));
+                    $w->orWhere(fn (Builder $o) => $o->whereIn(DB::raw("meta->>'feature'"), $amount['features'])
+                        ->where(fn (Builder $n) => $n->where(DB::raw("meta->>'value'"), $amount['number'])->orWhere(DB::raw("meta->>'was'"), $amount['number'])));
                 }
             });
         }
@@ -353,12 +353,23 @@ final readonly class AuditLogFilter
         });
     }
 
-    /** The number typed as the screen writes a limit («2.000 MB», "2,000"), as its row keeps it; null for anything else. */
-    private static function amount(string $needle): ?string
+    /**
+     * What is typed as the screen writes a limit («2.000 MB», "2,000", «3 ngôn ngữ»): the number as its row
+     * keeps it, and the limits counted in the unit typed (every limit when none is). Null for anything else.
+     *
+     * @return array{number: string, features: list<string>}|null
+     */
+    private static function amount(string $needle): ?array
     {
-        return preg_match('/^(\d{1,3}(?:[.,\s]\d{3})+|\d+(?=\s))(?:\s+[^\d\s][^\d]*)?$/u', $needle, $typed) === 1
-            ? (string) preg_replace('/\D/', '', $typed[1])
-            : null;
+        if (preg_match('/^(\d{1,3}(?:[.,\s]\d{3})+|\d+(?=\s))(?:\s+([^\d\s][^\d]*))?$/u', $needle, $typed) !== 1) {
+            return null;
+        }
+        $unit = $typed[2] ?? '';
+
+        return ['number' => (string) preg_replace('/\D/', '', $typed[1]), 'features' => array_values(array_filter(
+            array_keys(FeatureRegistry::listed()),
+            static fn (string $key): bool => PlanFeatureText::isLimit($key) && str_starts_with(VietnameseFold::text(PlanFeatureText::unit($key)), $unit),
+        ))];
     }
 
     /**
