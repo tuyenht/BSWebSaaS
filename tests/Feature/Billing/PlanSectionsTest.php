@@ -923,10 +923,18 @@ describe('the categories screen', function (): void {
         enableCatalog(1);   // the website has a shop, its plan no longer gives products
         $seller = pscMember(['catalog.view', 'catalog.manage', 'taxonomies.manage']);
         pscIn(function () use ($seller): void {
-            $category = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 0]);
-            $category->translations()->create(['locale' => 'vi', 'name' => 'Đồ gá', 'slug' => 'do-ga']);
-            app(TaxonomyPaths::class)->refreshBranch($category->id);
-            Livewire::withQueryParams(['section' => 'catalog'])->actingAs($seller)->test(CategoriesScreen::class)
+            [$category, $other] = array_map(function (string $slug): Taxonomy {
+                $made = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 0]);
+                $made->translations()->create(['locale' => 'vi', 'name' => 'Đồ gá', 'slug' => $slug]);
+                app(TaxonomyPaths::class)->refreshBranch($made->id);
+
+                return $made;
+            }, ['do-ga', 'do-ga-khac']);
+            $screen = Livewire::withQueryParams(['section' => 'catalog'])->actingAs($seller)->test(CategoriesScreen::class);
+            $places = collect($screen->instance()->moveTargets('catalog', $category->ulid)['groups'])->flatMap(fn (array $group): array => $group['options'])->keyBy('key');
+            expect($places[$other->ulid]['reason'])->toBe('products_read_only')
+                ->and($places[$other->ulid]['message'])->toBe(__('categories.reason_products_read_only'));
+            $screen
                 ->assertViewHas('closed', true)
                 ->assertSee(__('catalog.ro_title'))
                 ->assertSee(__('categories.ui_ro_text_products'))
