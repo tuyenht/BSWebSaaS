@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire;
 use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
 use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\PasskeyFirstSwitch;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Admin\Support\Settings\SettingsStamp;
 use App\Modules\Admin\Support\Settings\SettingsWrite;
@@ -19,6 +20,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\EdgeCachePause;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Storefront\Support\SiteEmbedCode;
 use App\Modules\Storefront\Support\SiteMaintenance;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
@@ -64,6 +66,10 @@ use Livewire\Component;
  * default, saved through SupportAccess::set() (the owner only, recorded only when it changes). Inside
  * a support session it is locked: staff must never switch their own access back on. Switching it off
  * ends an open support session at its next request (EnforceSupportSession).
+ *
+ * And whether members may sign in with a passkey instead of the password (PasskeyFirstSwitch): one
+ * switch, off by default. Switching it on asks first («Cho phép» moves the drafted switch, nothing
+ * is saved yet); it is saved through PasskeyFirstSwitch::setWebsite() and locked like support's.
  *
  * The page edits a draft and saves it in one step (the shared save bar). The reopen time is checked
  * when its fields are left and again on save: both a day and an hour, and not already past (a time
@@ -154,6 +160,17 @@ final class AdvancedSettings extends Component
     #[Locked]
     public bool $supportSavedOn = true;
 
+    /** The passkey switch as drafted; changed only through togglePasskey() and allowPasskey(). */
+    #[Locked]
+    public bool $passkeyOn = false;
+
+    /** The passkey switch as saved: its chip follows it. */
+    #[Locked]
+    public bool $passkeySavedOn = false;
+
+    /** The «Cho phép đăng nhập không mật khẩu?» dialog is open (entangled: closing it sets it back). */
+    public bool $askPasskey = false;
+
     /** Set once at mount: the member may look but not change («Chỉ xem»). */
     #[Locked]
     public bool $readOnly = true;
@@ -221,6 +238,34 @@ final class AdvancedSettings extends Component
         app(SupportSession::class)->forbid();
 
         $this->supportOn = ! $this->supportOn;
+    }
+
+    /** Off at once; on asks first. Never inside a support session: staff would open a way in for themselves. */
+    #[Authorize('settings.manage')]
+    public function togglePasskey(): void
+    {
+        abort_unless(self::mayChange(), 403);
+        app(SupportSession::class)->forbid();
+
+        $this->askPasskey = ! $this->passkeyOn;
+        $this->passkeyOn = false;
+    }
+
+    /** The dialog's «Cho phép»: the drafted switch goes on, for the save bar to save. */
+    #[Authorize('settings.manage')]
+    public function allowPasskey(): void
+    {
+        abort_unless(self::mayChange(), 403);
+        app(SupportSession::class)->forbid();
+
+        $this->passkeyOn = true;
+        $this->askPasskey = false;
+    }
+
+    /** Only the owner opens or closes the passkey dialog (opening it changes nothing by itself). */
+    public function updatedAskPasskey(): void
+    {
+        abort_unless(self::mayChange(), 403);
     }
 
     /** «Thêm địa chỉ»: an empty row, focused by the page. */
@@ -417,7 +462,8 @@ final class AdvancedSettings extends Component
         $codeTouched = array_filter($changed, static fn (string $f): bool => str_starts_with($f, 'code.')) !== [];
         $ipPart = array_filter($changed, static fn (string $f): bool => str_starts_with($f, 'ip.')) !== [];
         $supportPart = array_filter($changed, static fn (string $f): bool => str_starts_with($f, 'support.')) !== [];
-        $mtTouched = array_filter($changed, static fn (string $f): bool => ! str_starts_with($f, 'code.') && ! str_starts_with($f, 'ip.') && ! str_starts_with($f, 'support.')) !== [];
+        $passkeyPart = in_array('passkey.on', $changed, true);
+        $mtTouched = array_filter($changed, static fn (string $f): bool => ! str_starts_with($f, 'code.') && ! str_starts_with($f, 'ip.') && ! str_starts_with($f, 'support.') && ! str_starts_with($f, 'passkey.')) !== [];
 
         $confirmed = $confirmed && $this->codeAsked;
         // asked before the confirm dialog, and again under the lock below
@@ -439,7 +485,7 @@ final class AdvancedSettings extends Component
         try {
             // read what is saved under the lock: another tab's save is neither lost (the words of a
             // language not shown here) nor miscounted (each switch's audit compares with its row)
-            $written = SettingsWrite::run('advanced', function () use ($confirmed, $mtTouched, $codeTouched, $ipPart, $supportPart): array {
+            $written = SettingsWrite::run('advanced', function () use ($confirmed, $mtTouched, $codeTouched, $ipPart, $supportPart, $passkeyPart): array {
                 $repository = app(SettingsRepository::class);
                 // before any part is written: a refused code part saves nothing
                 if ($codeTouched && $this->codeRefused(SiteEmbedCode::shape($repository->get(SiteEmbedCode::GROUP, SiteEmbedCode::KEY)))) {
@@ -485,12 +531,17 @@ final class AdvancedSettings extends Component
                     }
                 }
 
-                // the owner only, never inside a support session; it reads the row under its lock and
+                // the owner only, never inside a support session; each reads its row under its lock and
                 // writes (and records) only a change
-                if ($supportPart) {
+                if ($supportPart || $passkeyPart) {
                     $user = Auth::user();
                     abort_unless($user instanceof User, 403);
-                    app(SupportAccess::class)->set($user, $this->supportOn);
+                    if ($supportPart) {
+                        app(SupportAccess::class)->set($user, $this->supportOn);
+                    }
+                    if ($passkeyPart) {
+                        app(PasskeyFirstSwitch::class)->setWebsite($user, $this->passkeyOn);
+                    }
                 }
 
                 return [
@@ -588,7 +639,7 @@ final class AdvancedSettings extends Component
             'inSupport' => self::inSupport(),
             'ipRows' => $this->ipRows(),
             'ipMax' => AdminAddressLimit::MAX_ENTRIES,
-            'platform' => Cast::string(config('admin.brand.name')),
+            'platform' => app(PlatformBrand::class)->name(),
             // the setting every address of the outside connections asks: off, they answer "not found"
             'appsConnect' => config('mcp.connections.enabled') === true,
         ]);
@@ -1010,12 +1061,17 @@ final class AdvancedSettings extends Component
         $this->supportOn = SupportAccess::enabledIn($rows->first(static fn (SiteSetting $row): bool => $row->group_name === SupportAccess::GROUP && $row->key === SupportAccess::KEY)?->value);
         $this->supportSavedOn = $this->supportOn;
 
+        $this->passkeyOn = PasskeyFirstSwitch::enabledIn($rows->first(static fn (SiteSetting $row): bool => $row->group_name === PasskeyFirstSwitch::SITE_GROUP && $row->key === PasskeyFirstSwitch::KEY)?->value);
+        $this->passkeySavedOn = $this->passkeyOn;
+        $this->askPasskey = false;
+
         $this->stampRows = $rows;
         $this->rememberSaved();
     }
 
     /**
-     * The rows this page edits: maintenance, the embed code, the address limit and support sign-in.
+     * The rows this page edits: maintenance, the embed code, the address limit, support sign-in and the
+     * passkey switch (kept in the address limit's group).
      *
      * @return Builder<SiteSetting>
      */
@@ -1023,7 +1079,7 @@ final class AdvancedSettings extends Component
     {
         return SiteSetting::query()->where(static fn (Builder $q): Builder => $q
             ->where(static fn (Builder $m): Builder => $m->where('group_name', SiteMaintenance::GROUP)->whereIn('key', [SiteMaintenance::KEY, SiteEmbedCode::KEY]))
-            ->orWhere(static fn (Builder $a): Builder => $a->where('group_name', AdminAddressLimit::GROUP)->where('key', AdminAddressLimit::KEY))
+            ->orWhere(static fn (Builder $a): Builder => $a->where('group_name', AdminAddressLimit::GROUP)->whereIn('key', [AdminAddressLimit::KEY, PasskeyFirstSwitch::KEY]))
             ->orWhere(static fn (Builder $s): Builder => $s->where('group_name', SupportAccess::GROUP)->where('key', SupportAccess::KEY)));
     }
 
@@ -1079,6 +1135,7 @@ final class AdvancedSettings extends Component
         $state['ip.on'] = $this->ipOn;
         $state['ip.rows'] = array_map(static fn (array $row): array => [trim($row['address']), trim($row['note'])], $this->ips);
         $state['support.on'] = $this->supportOn;
+        $state['passkey.on'] = $this->passkeyOn;
 
         return $state;
     }

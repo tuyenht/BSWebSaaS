@@ -12,11 +12,11 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex, nofollow">
-    <title>@yield('title') — {{ config('admin.brand.name') }}</title>
+    <title>@yield('title') — {{ app(\App\Modules\Shared\Support\PlatformBrand::class)->name() }}</title>
     <link rel="icon" href="/favicon.ico" sizes="any">
     @yield('head')
     @vite(['resources/css/app.css'])
-    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=22">
+    <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=24">
     <style>
         html{font-size:14px}
         .auth-page [hidden]{display:none!important}
@@ -58,7 +58,7 @@
         </div>
         <main class="auth-main">
             <div class="auth-logo-wrap">
-                <a href="{{ url('/') }}" aria-label="{{ config('admin.brand.name') }}"><img src="{{ asset('assets/images/logo-light.png') }}" alt="{{ config('admin.brand.name') }}" class="auth-logo"></a>
+                <a href="{{ url('/') }}" aria-label="{{ app(\App\Modules\Shared\Support\PlatformBrand::class)->name() }}"><img src="{{ asset('assets/images/logo-light.png') }}" alt="{{ app(\App\Modules\Shared\Support\PlatformBrand::class)->name() }}" class="auth-logo"></a>
             </div>
             <div class="auth-glass">
                 <div class="auth-step">

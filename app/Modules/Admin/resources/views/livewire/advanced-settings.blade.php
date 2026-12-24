@@ -19,6 +19,9 @@
     //
     // The «Cho phép nhân viên hỗ trợ…» card: the chip follows the saved switch. Inside a support
     // session the switch does not move and the lock line replaces its explanation.
+    //
+    // The «Cho phép đăng nhập không mật khẩu» card (partials/passkey-switch, shared with the console's
+    // page): switching it on asks first, switching it off does not; locked in a support session too.
     $glyph = 'size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0';
     $small = 'size-[min(1.5rem,calc(0.75rem+var(--user-text-boost)))] shrink-0';
     $chip = 'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-caption font-semibold';
@@ -37,7 +40,7 @@
             </button>
             <x-bs-admin::modal state="help" close="help = false" :title="__('admin.adv.help.title')" :close-label="__('admin.adv.help.close_aria')">
                 <dl class="m-0 flex flex-col gap-3">
-                    @foreach ([1, 2, 3, 4] as $i)
+                    @foreach ([1, 2, 3, 5, 4] as $i)
                         <div>
                             <dt class="font-semibold text-text-strong">{{ __('admin.adv.help.q'.$i) }}</dt>
                             <dd class="m-0 mt-0.5 text-text">{{ __('admin.adv.help.a'.$i, ['platform' => $platform]) }}</dd>
@@ -329,7 +332,19 @@
                 <p class="m-0 max-w-[46rem] text-text [text-wrap:pretty]" id="adv-sp-d">{{ __('admin.adv.sp.lead', ['platform' => $platform]).($appsConnect ? ' '.__('admin.adv.sp.lead_apps') : '') }}</p>
             @endif
         </section>
+
+        @include('admin::partials.passkey-switch', [
+            'cardClass' => '@container/adv flex min-w-0 flex-col gap-4 rounded-md border border-border bg-surface p-[1.375rem] shadow-card max-md:rounded-none max-md:border-0 max-md:border-t max-md:border-border max-md:bg-transparent max-md:px-0 max-md:pt-5 max-md:pb-5 max-md:shadow-none',
+            'locked' => $readOnly || $inSupport,
+            'lead' => __('admin.adv.pw.lead'),
+            'hint' => __('admin.adv.pw.hint'),
+        ])
     </div>
+
+    @include('admin::partials.passkey-switch-ask', [
+        'lead' => __('admin.adv.pw.ask_lead'),
+        'points' => [__('admin.adv.pw.ask_device'), __('admin.adv.pw.ask_once'), __('admin.adv.pw.ask_off')],
+    ])
 
     {{-- «Bật mã nhúng thêm cho website?»: asked before the first save that turns code on, never after. --}}
     <div x-data="{ ack: false }" wire:key="adv-ask-{{ $askSeq }}">

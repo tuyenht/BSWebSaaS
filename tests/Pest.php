@@ -15,6 +15,7 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Contracts\EdgeCache;
 use App\Modules\Shared\Support\EdgePurgeAnswer;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\SiteSearchWords;
 use App\Modules\Storefront\EdgeCache\EdgeCachePurges;
 use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
@@ -222,9 +223,10 @@ function customPlanSetsUp(): void
 }
 
 /**
- * Takes back the platform's promotions, whose tables hold checkouts and catalog items, on the privileged
- * connection, inside the caller's transaction when it has one. Refused, with nothing taken back, once a
- * promotion was approved or used. billingPromotionsUp() builds them again, empty.
+ * Takes back the platform's promotions, whose tables hold checkouts and catalog items, and what they take off
+ * the lines of a checkout, on the privileged connection, inside the caller's transaction when it has one.
+ * Refused, with nothing taken back, once a promotion was approved or used, or an order discounted.
+ * billingPromotionsUp() builds them again, empty.
  */
 function billingPromotionsDown(): void
 {
@@ -241,8 +243,15 @@ function billingPromotionsRun(string $way): void
     $default = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_admin');
     try {
-        $migration = require database_path('migrations/2140_01_01_000000_create_billing_promotion_tables.php');
-        DB::transactionLevel() > 0 ? $migration->{$way}() : DB::transaction(fn () => $migration->{$way}());
+        // the discount of the checkout lines reads the promotions' uses: built after their tables, taken back before
+        $files = ['2140_01_01_000000_create_billing_promotion_tables', '2141_01_01_000000_add_promotion_discount_to_billing_checkout_lines',
+            '2141_01_01_000100_validate_promotion_discount_of_billing_checkout_lines'];
+        $run = function () use ($files, $way): void {
+            foreach ($way === 'up' ? $files : array_reverse($files) as $file) {
+                (require database_path("migrations/{$file}.php"))->{$way}();
+            }
+        };
+        DB::transactionLevel() > 0 ? $run() : DB::transaction($run);
     } finally {
         DB::setDefaultConnection($default);
     }
@@ -435,6 +444,16 @@ function postLivewire(string $url, string $snapshot, string $method, array $para
     return test()->call('POST', $url, server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_LIVEWIRE' => '1'], content: (string) json_encode([
         'components' => [['snapshot' => $snapshot, 'updates' => [], 'calls' => [['method' => $method, 'params' => $params, 'metadata' => []]]]],
     ]));
+}
+
+/**
+ * Fills the shared copy of the platform's name and support channels, as an earlier request would have
+ * (every test starts with an empty cache), and forgets what this process remembers of it.
+ */
+function warmPlatformBrand(): void
+{
+    app(PlatformBrand::class)->name();
+    app()->forgetInstance(PlatformBrand::class);
 }
 
 /**

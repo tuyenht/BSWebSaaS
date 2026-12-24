@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Sites\SiteWizard;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Signup\Actions\CompleteSignup;
 use App\Modules\Signup\Actions\RetrySignupWebsite;
@@ -197,7 +198,7 @@ final readonly class SignupWebsiteController
             'supportTel' => SafeLink::tel(config('signup.support_phone')),
             'supportUrl' => SignupController::url('signup.support_url'),
             'accountSignInUrl' => SignupController::url('signup.sign_in_url'),
-            'brand' => Cast::string(config('admin.brand.name')),
+            'brand' => app(PlatformBrand::class)->name(),
             'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
             // the header of step 4 has no «Đã có tài khoản? Đăng nhập» (board 4a–4c)
             'signInUrl' => null,

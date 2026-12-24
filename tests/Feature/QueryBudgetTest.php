@@ -676,10 +676,11 @@ it('renders the member\'s own account page within its query budget', function ()
     $this->actingAs($user)->get('http://a.test/admin/account')->assertOk(); // warm the caches a signed-in member has
     $count = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=prefs')->assertOk());
     // «Bảo mật» asks once whether the member is platform staff, who may not turn the app off, and
-    // reads the member's passkeys on this host in one query (measured 18, the prefs tab 16).
+    // reads the member's passkeys on this host in one query (measured 18, the prefs tab 16), and the
+    // website's switch that decides what the passkey card says (+1).
     $security = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=security')->assertOk());
 
-    expect($count)->toBeLessThanOrEqual($budget)->and($security)->toBeLessThanOrEqual($budget + 1);
+    expect($count)->toBeLessThanOrEqual($budget)->and($security)->toBeLessThanOrEqual($budget + 2);
 });
 
 it('reads the account page\'s passkeys in one query, however many there are', function (): void {

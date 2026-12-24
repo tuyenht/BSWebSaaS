@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Navigation;
 
+use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
@@ -282,7 +283,7 @@ final class AdminNav
             if ($section->taxonomy_id !== null && $can('taxonomies.manage')) {
                 $children[] = new NavItem(
                     key: "{$section->key}.taxonomy",
-                    label: __('admin.categories'),
+                    label: SectionWords::text($section->key, 'admin.categories'),
                     url: route('admin.taxonomies.index', ['section' => $section->key]),
                     active: $inTaxonomy,
                     permission: 'taxonomies.manage',

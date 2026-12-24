@@ -49,7 +49,7 @@ final class SoftPasskey
 
     /** The answer to registration options (JSON in, JSON out). */
     /** @param  array<string, mixed>  $clientExtra  more clientDataJSON fields (crossOrigin, topOrigin …) */
-    public function create(string $optionsJson, ?string $origin = null, array $clientExtra = [], string $format = 'none'): string
+    public function create(string $optionsJson, ?string $origin = null, array $clientExtra = [], string $format = 'none', bool $userVerified = true): string
     {
         $options = json_decode($optionsJson, true, flags: JSON_THROW_ON_ERROR);
         $this->userHandle = Base64UrlSafe::decodeNoPadding(rtrim((string) $options['user']['id'], '='));
@@ -64,7 +64,7 @@ final class SoftPasskey
             ->add(NegativeIntegerObject::create(-3), ByteStringObject::create(str_pad($ec['y'], 32, "\0", STR_PAD_LEFT)));
 
         $authData = hash('sha256', (string) $options['rp']['id'], true)
-            .chr(0x45 | $this->backupFlags()) // user present + user verified + attested credential data
+            .chr(($userVerified ? 0x45 : 0x41) | $this->backupFlags()) // user present (+ user verified) + attested credential data
             .pack('N', $this->counter)
             .(string) hex2bin(str_replace('-', '', $this->aaguid))
             .pack('n', strlen($this->rawId)).$this->rawId
