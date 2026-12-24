@@ -224,9 +224,10 @@
 
                 @if ($legalCard !== null)
                     @include('admin::livewire.entries.partials.legal-document-cards')
+                @else
+                    {{-- a document has no «Mô tả ngắn» box (board 07); what was typed before stays stored --}}
+                    <x-bs-admin::seo-fields excerpt="excerpt" part="excerpt" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo" />
                 @endif
-
-                <x-bs-admin::seo-fields excerpt="excerpt" part="excerpt" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo" />
 
                 {{-- The content card (ADR-19, one body / two editors). «Soạn thảo»: the body as one
                      formatted-text document (Jodit), or, when the body is a layout of other blocks, a

@@ -182,7 +182,7 @@ function ldeNews(): Taxonomy
 }
 
 describe('the cards', function (): void {
-    it('draws them for a document in the place of «Chuyên mục» and «Ảnh đại diện», and for no other post', function (): void {
+    it('draws them for a document in the place of «Chuyên mục», «Mô tả ngắn» and «Ảnh đại diện», and for no other post', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
             $user = ldeMember();
 
@@ -190,12 +190,14 @@ describe('the cards', function (): void {
                 ->assertSeeHtml('data-legal-facts')->assertSeeHtml('data-legal-files')
                 ->assertSee('Trích yếu (tên văn bản)')
                 ->assertSet('legalNumber', '15/QĐ')->assertSet('legalIssued', '2026-03-01')->assertSet('legalIssuer', 'Công ty Mẫu')
-                ->assertDontSeeHtml('id="entry-cat-h"')->assertDontSeeHtml('id="entry-cover-h"');
+                ->assertDontSeeHtml('id="entry-cat-h"')->assertDontSeeHtml('id="entry-cover-h"')
+                ->assertDontSeeHtml('id="entry-seo-excerpt"');
 
             ldeOpen($user, ldePost(ldeNews(), 'Khai trương'))
                 ->assertDontSeeHtml('data-legal-facts')->assertDontSeeHtml('data-legal-files')
                 ->assertDontSee('Trích yếu (tên văn bản)')
-                ->assertSeeHtml('id="entry-cat-h"')->assertSeeHtml('id="entry-cover-h"');
+                ->assertSeeHtml('id="entry-cat-h"')->assertSeeHtml('id="entry-cover-h"')
+                ->assertSeeHtml('id="entry-seo-excerpt"');
         });
     });
 
