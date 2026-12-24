@@ -647,6 +647,7 @@ it('keeps the page up when the library figures cannot read, and reads them again
 });
 
 it('reads the same percent, warning and sizes as the library meter, whatever the figures', function (int $usedBytes, int $limitBytes): void {
+    app()->setLocale('vi');   // the library writes its sizes in the language of the page
     $card = MediaStorage::figures($usedBytes, $limitBytes, 'vi');
     $usage = ['used' => $usedBytes, 'trash' => 0, 'limit' => $limitBytes];
 
