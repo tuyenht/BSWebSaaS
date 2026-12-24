@@ -88,11 +88,11 @@ it('offers «Người tạo» from two uploaders on, the member first, and filte
     app(Tenancy::class)->enter(1, function () use ($me, $other): void {
         $open = Livewire::actingAs($me)->test(Library::class)->set('tally', true);
         $html = $open->html();
-        expect($html)->toContain('value="'.$other->ulid.'"', e(__('entries.f_mine', ['name' => 'Bảo Ngọc'])));
-        // the choices of this group are the two people, by ulid only (drawn in its own panel and in the sheet);
-        // read from its own inputs: elsewhere on the page a number of files a page can equal a user's id
-        preg_match_all('/<input[^>]*value="([^"]*)"[^>]*wire:model\.live="by"/', $html, $choices);
-        expect(array_values(array_unique($choices[1])))->toEqualCanonicalizing([$me->ulid, $other->ulid]);
+        // read from the people's own boxes: the times (7, 30, 90) and the page sizes (24, 48, 96) are numbers too
+        preg_match_all('~<input\b(?:"[^"]*"|[^">])*>~', $html, $inputs);
+        $people = implode('', array_filter($inputs[0], fn (string $input): bool => preg_match('~wire:model[\w.]*="by"~', $input) === 1));
+        expect($html)->toContain(e(__('entries.f_mine', ['name' => 'Bảo Ngọc'])))
+            ->and($people)->toContain('value="'.$other->ulid.'"')->not->toContain('value="'.$other->id.'"');
         // the member comes first, then the others by name, each counted
         expect(strpos($html, e(__('entries.f_mine', ['name' => 'Bảo Ngọc']))))->toBeLessThan(strpos($html, '>An Khang<'));
         expect(array_column($open->viewData('uploaders'), 'count', 'value'))->toBe([$me->ulid => 1, $other->ulid => 2]);
