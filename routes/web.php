@@ -61,6 +61,9 @@ use App\Modules\Admin\Livewire\Platform\Notifications as PlatformNotifications;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
+use App\Modules\Admin\Livewire\Platform\Promotions\Edit as PromotionEdit;
+use App\Modules\Admin\Livewire\Platform\Promotions\Index as PromotionsIndex;
+use App\Modules\Admin\Livewire\Platform\Promotions\Show as PromotionShow;
 use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as SiteDetail;
@@ -263,6 +266,12 @@ Route::domain((string) config('tenancy.platform_host'))
         // names per language; seeing it needs platform.billing.manage or platform.tenants.view (read only),
         // changing it platform.billing.manage (checked by the component on every request, actions included).
         Route::get('/pricing', PricingIndex::class)->name('platform.pricing.index');
+        // «Khuyến mại»: the platform's own promotions; seeing and changing them needs platform.billing.manage
+        // (checked by the components on every request, actions included), deciding on one a super admin too.
+        Route::get('/promotions', PromotionsIndex::class)->name('platform.promotions.index');
+        Route::get('/promotions/new', PromotionEdit::class)->name('platform.promotions.create');
+        Route::get('/promotions/{promotion}', PromotionShow::class)->where('promotion', '[0-9A-Za-z]{26}')->name('platform.promotions.show');
+        Route::get('/promotions/{promotion}/edit', PromotionEdit::class)->where('promotion', '[0-9A-Za-z]{26}')->name('platform.promotions.edit');
 
         Route::get('/settings/email', EmailSettings::class)->defaults('scope', 'platform')->name('platform.settings.email');
         // The platform's shared Google/Facebook sign-in apps (super_admin only, checked by the component on every request).

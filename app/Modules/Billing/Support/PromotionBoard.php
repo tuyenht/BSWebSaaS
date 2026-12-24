@@ -128,6 +128,30 @@ final readonly class PromotionBoard
     }
 
     /**
+     * How many promotions are under each tab, whatever is searched. One query.
+     *
+     * @return array{all: int, running: int, pending: int, ended: int}
+     *
+     * @throws AuthorizationException without platform.billing.manage
+     */
+    public function counts(User $actor): array
+    {
+        $this->access->authorize($actor);
+        $columns = ['count(*) as "all"'];
+        $bindings = [];
+        foreach (self::TABS as $tab => $states) {
+            $columns[] = sprintf('count(*) filter (where s.state in (%s)) as %s', implode(',', array_fill(0, count($states), '?')), $tab);
+            array_push($bindings, ...$states);
+        }
+        $row = (array) DB::selectOne(sprintf('select %s from (%s) s', implode(', ', $columns), self::PROMOTIONS), $bindings);
+
+        return [
+            self::ALL => Cast::int($row[self::ALL] ?? null), self::RUNNING => Cast::int($row[self::RUNNING] ?? null),
+            self::PENDING => Cast::int($row[self::PENDING] ?? null), self::ENDED => Cast::int($row[self::ENDED] ?? null),
+        ];
+    }
+
+    /**
      * One promotion: its row of the list, and the record of who did what. Null when there is none.
      *
      * @return PromotionRecord|null
