@@ -1456,11 +1456,12 @@ final class Index extends Component
     {
         $invitation = $issued->invitation;
         $expiresAt = app(SiteTime::class)->forDisplay($invitation->expires_at);
+        $facts = SitePersonName::actorFacts($actor, $invitation->site_id);
 
         $notification = (new MemberInvitationNotification(
             acceptUrl: AdminPlane::accountRoute('invitations.accept', ['token' => $issued->token]),
             siteName: $siteName,
-            inviterName: SitePersonName::actorFacts($actor, $invitation->site_id)['actor'] ?? '',
+            inviterName: $facts['by_platform'] === true ? null : ($facts['actor'] ?? ''),
             roles: $roles,
             personalMessage: $invitation->message,
             expiresOn: $expiresAt?->format('d/m/Y H:i') ?? '',

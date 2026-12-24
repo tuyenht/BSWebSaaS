@@ -153,7 +153,8 @@ it('never stores the name of the platform\'s staff, and says «Nhân viên hỗ 
         expect($notice->summary())->toBe(__('notifications.workflow.published', ['actor' => $words, 'title' => 'Giới thiệu xưởng']))->toContain($words)
             ->and(nanFinds($reader, $words))->toBeTrue($locale);
         foreach (nanPages($reader) as $where => $html) {
-            expect($html)->toContain($words, "{$where} {$locale}")->not->toContain(NAN_STAFF)->not->toContain(NAN_MEMBER);
+            expect(str_contains($html, $words))->toBeTrue("{$where} {$locale}")
+                ->and($html)->not->toContain(NAN_STAFF)->not->toContain(NAN_MEMBER);
         }
     }
     expect(nanFinds($reader, 'phuc ky thuat'))->toBeFalse();
@@ -196,7 +197,8 @@ it('says who acted in the reader\'s language where there is no name to say', fun
         expect($notice->summary())->toBe(__('notifications.workflow.published', ['actor' => $said, 'title' => 'Giới thiệu xưởng']))
             ->and(nanFinds($reader, $said))->toBeTrue($locale);
         foreach (nanPages($reader) as $where => $html) {
-            expect($html)->toContain($said, "{$where} {$locale}")->not->toContain('Hà Đã Nghỉ');
+            expect(str_contains($html, $said))->toBeTrue("{$where} {$locale}")
+                ->and($html)->not->toContain('Hà Đã Nghỉ');
         }
     }
 })->with([
