@@ -887,6 +887,12 @@ describe('several languages of one item', function (): void {
         // one in the Trash is not told apart to a member who may not edit it
         expect(iedSaid($report))->toBe([['failed', __('entries.err_update_forbidden')], ['failed', __('entries.err_update_forbidden')], ['created', null], ['created', null]])
             ->and(iedCodes($report))->toBe(['forbidden', 'forbidden', null, null]);
+
+        // nor is one deleted for good, to a member who may not see the website's pages
+        app(Tenancy::class)->enter(1, fn () => Entry::onlyTrashed()->sole()->forceDelete());
+        $languages = [iedLanguage('en', 'en/a', 'a'), iedLanguage('en', 'en/b', 'b')];
+        expect(iedCodes(iedImport($languages, iedMember(['entries.create']))))->toBe(['forbidden', 'forbidden'])
+            ->and(iedCodes(iedImport($languages, iedMember(['entries.view', 'entries.create']))))->toBe(['forbidden', 'draft_deleted']);
     });
 
     it('find a first language that is switched off now, and do not blame the item for a category its post lost', function (): void {
@@ -1056,6 +1062,11 @@ describe('the code of an answer', function (): void {
             ->and($answers(['entries.create'], trial: true))->toBe([['already_here', 'already_here', 'already_here'], [null, null, null]])
             ->and($answers(['entries.view', 'entries.create', 'entries.delete.any']))->toBe([['already_here', 'draft_in_trash', 'draft_deleted'], [$a, $t, null]])
             ->and($answers(['entries.view', 'entries.create', 'entries.edit.any']))->toBe([['already_here', 'draft_in_trash', 'draft_deleted'], [$a, $t, null]]);
+
+        // a text changed at the source gives no hint either
+        $batch = [iedPage('a', 'A 2'), iedPage('t', 'T 2'), iedPage('d', 'D 2')];
+        $report = iedImport($batch, iedMember(['entries.create']));
+        expect([iedCodes($report), array_column($report->items, 'entryUlid')])->toBe([['source_changed', 'source_changed', 'source_changed'], [null, null, null]]);
     });
 
     it('tells the plan, the member\'s rights, a closed website, a fault and a lost connection apart', function (): void {

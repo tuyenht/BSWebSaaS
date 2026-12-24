@@ -270,7 +270,7 @@ final readonly class ImportEntryDrafts
             );
         }
         if ($item->addsLanguage()) {
-            $entry = $this->otherLanguage($item);
+            $entry = $this->otherLanguage($item, $actor);
             $this->languages->handle($entry, new EntryLanguageDraftData(
                 locale: $item->locale,
                 title: $item->title,
@@ -299,11 +299,14 @@ final readonly class ImportEntryDrafts
     /**
      * What the item this one is another language of became here. One in the Trash is found too: whether
      * the member may be told of it, and that no language is added there, is AddEntryLanguageDraft's to say.
+     * That one was deleted for good is told to who may see the website's pages and posts; anyone else gets
+     * the answer of an entry they may not edit.
      *
      * @throws ImportRefused
+     * @throws AuthorizationException
      * @throws EntryLanguageRejectedException it was deleted here for good
      */
-    private function otherLanguage(ImportedEntry $item): Entry
+    private function otherLanguage(ImportedEntry $item, User $actor): Entry
     {
         $address = SourceAddress::of((string) $item->translationOf);
         if ($address === null) {
@@ -314,8 +317,12 @@ final readonly class ImportEntryDrafts
             throw new ImportRefused((string) __('import.translation_missing'), ImportProblem::TranslationMissing);
         }
 
-        return ($row->entry_id === null ? null : Entry::withTrashed()->whereKey($row->entry_id)->first())
-            ?? throw new EntryLanguageRejectedException('gone');
+        $entry = $row->entry_id === null ? null : Entry::withTrashed()->whereKey($row->entry_id)->first();
+        if ($entry === null && Gate::forUser($actor)->denies('viewAny', Entry::class)) {
+            throw new AuthorizationException(__('entries.err_update_forbidden'));
+        }
+
+        return $entry ?? throw new EntryLanguageRejectedException('gone');
     }
 
     /**
@@ -347,7 +354,7 @@ final readonly class ImportEntryDrafts
     /**
      * An item imported before: nothing is written over it; its row says why it was left alone. What became
      * of a page or post the member may not see (one in the Trash is seen by who may edit or restore it) is
-     * not told: the item was imported before, no more.
+     * not told: the answer is the one of a page or post that is still here.
      */
     private function leaveAlone(int $position, ImportedEntry $item, ImportItem $row, ?int $runId, User $actor): ImportItemResult
     {
@@ -355,9 +362,8 @@ final readonly class ImportEntryDrafts
         $gate = Gate::forUser($actor);
         $seen = $entry?->trashed() === true ? $gate->any(['update', 'restore'], $entry) : $gate->allows('viewAny', Entry::class);
         $code = match (true) {
-            ! $seen && ($entry === null || $entry->trashed()) => ImportProblem::AlreadyHere,
-            $entry === null => ImportProblem::DraftDeleted,
-            $entry->trashed() => ImportProblem::DraftInTrash,
+            $seen && $entry === null => ImportProblem::DraftDeleted,
+            $seen && $entry->trashed() => ImportProblem::DraftInTrash,
             ! ImportLedger::sameText($row, self::textHash($item)) => ImportProblem::SourceChanged,
             default => ImportProblem::AlreadyHere,
         };
@@ -398,7 +404,7 @@ final readonly class ImportEntryDrafts
                     return $this->bring($position, $item, $actor, null);
                 }
             }
-            $sooner = $item->addsLanguage() ? $this->languageTaken($item, $made, $entries) : $this->noRoom($item, $made);
+            $sooner = $item->addsLanguage() ? $this->languageTaken($item, $actor, $made, $entries) : $this->noRoom($item, $made);
             foreach ($first as $one) {
                 $again = $this->bring(0, $one['item'], $actor, null);
                 if ($again->entryUlid !== null) {
@@ -445,17 +451,17 @@ final readonly class ImportEntryDrafts
      * @param  ArrayObject<string, string>  $entries  filled as the items it needs are made again
      * @return (Closure(Throwable|null): (DraftRefusal|null))|null
      */
-    private function languageTaken(ImportedEntry $item, array $made, ArrayObject $entries): ?Closure
+    private function languageTaken(ImportedEntry $item, User $actor, array $made, ArrayObject $entries): ?Closure
     {
         $same = array_column(array_filter($made, static fn (array $one): bool => $one['item']->locale === $item->locale), 'entry');
 
-        return $same === [] ? null : function (?Throwable $refused) use ($item, $same, $entries): ?DraftRefusal {
+        return $same === [] ? null : function (?Throwable $refused) use ($item, $actor, $same, $entries): ?DraftRefusal {
             // asked before the draft is looked at: text that is not UTF-8, the member's right, the language itself
             $text = [$item->title, $item->html, $item->slug, $item->excerpt, $item->seoDescription];
             if ($refused !== null && (! $refused instanceof ValidationException || isset($refused->errors()['locale']) || ! mb_check_encoding($text, 'UTF-8'))) {
                 return null;
             }
-            $entry = $this->otherLanguage($item)->ulid;
+            $entry = $this->otherLanguage($item, $actor)->ulid;
 
             return in_array($entries[$entry] ?? $entry, $same, true) ? DraftRefusal::of(new EntryLanguageRejectedException('language_exists')) : null;
         };
