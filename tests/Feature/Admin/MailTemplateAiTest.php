@@ -622,8 +622,9 @@ it('draws the tab with at most three queries more for the AI, whatever is missin
         expect($one)->toBeLessThanOrEqual($off + 3)
             ->and($draw())->toBe($one)
             ->and($GLOBALS['mt_ai_asked'])->toBe([]);
-        // no word left: whether the member handles the billing is asked once (two queries, and one more
-        // around them; asked twice it is over)
+        // no word left: whether the member handles the billing is asked once. Three queries: super_admin
+        // (remembered afterwards), then the permission through a role and the permission given directly.
+        // Asked twice it is five
         mtAiOn(0);
         expect($draw())->toBeLessThanOrEqual($one + 3);
     });
