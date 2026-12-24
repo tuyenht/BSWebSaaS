@@ -124,6 +124,10 @@ final class SeoSettings extends Component
     #[Locked]
     public array $saved = ['i18n' => [], 'shared' => ['template' => '', 'indexable' => true, 'sitemap' => true, 'robots' => '', 'ai_bots' => true], 'image' => ''];
 
+    /** Opened with `?open=sitemap` («Bật sitemap» on «Tổng quan»): the page starts at that switch. */
+    #[Locked]
+    public bool $openSitemap = false;
+
     /** The address the AI check looks at, read once per request ('' = not read yet). */
     private ?string $aiHost = '';
 
@@ -138,6 +142,7 @@ final class SeoSettings extends Component
     {
         $this->lang = app(SiteLocale::class)->default();
         $this->apply($this->load());
+        $this->openSitemap = request()->query('open') === 'sitemap';
         $this->checkAiCrawlersIfStale();
     }
 
@@ -871,7 +876,7 @@ final class SeoSettings extends Component
         $this->notify($message, $tone);
     }
 
-    /** @return array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, all: bool, n: int, put_away: bool, kept_away: bool}|null */
+    /** @return array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, s_marked: bool, all: bool, n: int, put_away: bool, kept_away: bool}|null */
     protected function googleStepsRead(): ?array
     {
         $google = app(GoogleSteps::class)->read();
