@@ -284,6 +284,7 @@ it('tells the owner of a transaction that it went with the connection, and nobod
     } else {
         $write();
         Exceptions::assertReported(PDOException::class);
+        Exceptions::assertReportedCount(1);
     }
 
     expect($met())->toBeTrue()->and($came)->toBe(! $inside)
