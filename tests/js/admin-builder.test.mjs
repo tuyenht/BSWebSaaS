@@ -2770,6 +2770,34 @@ test('a call refused because the website stopped being open says nothing: the fr
     assert.equal(b.toast.text, 'no right');
 });
 
+test('forms refused because the website stopped being open say nothing, and are asked for again once an update lands', async (t) => {
+    globalThis.window = { bsClosedRefusal: '<h1>closed</h1>' };
+    t.after(() => delete globalThis.window);
+    const told = [];
+    const asked = [];
+    let answer = '<h1>closed</h1>';
+    const keeper = formsKeeper({
+        drawn: () => false,
+        call: (open) => {
+            asked.push(open);
+
+            return Promise.reject({ status: 403, body: answer });
+        },
+        told: (status) => told.push(status),
+    });
+
+    keeper.sync(true);
+    await settle();
+    assert.deepEqual(told, [null]);
+    assert.deepEqual(asked, [true], 'not sent again by itself');
+
+    answer = '<h1>no right</h1>'; // the website is open again: an update landed
+    keeper.redrawn();
+    await settle();
+    assert.deepEqual(asked, [true, true]);
+    assert.deepEqual(told, [null, 403], 'another refusal keeps its words');
+});
+
 // blocks of the frame's page laid out by `at` ([top, height] each, the page scrolled to its top)
 const layOut = (f, at) => {
     Array.from(f.doc.querySelectorAll('[data-pb-i]')).forEach((el, k) => {

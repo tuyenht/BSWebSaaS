@@ -419,23 +419,57 @@ function otClaims(): int
     return (int) DB::connection('pgsql_admin')->table('trial_claims')->count();
 }
 
-it('says «closed» to an owner whom the trial would not let open the website', function (string $why): void {
+it('says «hold» to an owner or an admin whom the trial would not let open the website, as the full page does', function (string $why, string $role, bool $idle): void {
     $owner = otMember('owner');
-    $this->actingAs($owner);
+    $this->actingAs($role === 'owner' ? $owner : otMember($role));
     $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
     otTrial($owner);
     if ($why === 'trial used elsewhere') {
         otOtherCustomer();
         expect(DB::transaction(fn (): bool => app(TrialClaims::class)->claim(TrialClaimKind::Email, $owner->email, 2, true)))->toBeTrue();
     } // else website B, unpaid and open, takes the only place
-    otPauseIdle();
+    $idle ? otPauseIdle() : otStatus('paused'); // its words say nothing of idleness, so the record of the pause is no matter
     $claims = otClaims();
 
-    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'hold');
 
     expect(otStatusNow())->toBe('paused')
         ->and(otClaims())->toBe($claims);
-})->with(['over the limit', 'trial used elsewhere']);
+    $this->get('http://a.test/admin')->assertForbidden()->assertSee('data-te-page="paused-trial"', false);
+})->with(['over the limit', 'trial used elsewhere'])->with(['owner', 'admin'])->with(['left idle' => true, 'no record of why' => false]);
+
+it('tells another member of the same website to ask, and platform staff nothing of its trial', function (): void {
+    $owner = otMember('owner');
+    otTrial($owner); // website B, unpaid and open, takes the only place
+    $editor = otMember('editor');
+    $this->actingAs($editor);
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otPauseIdle();
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'member');
+    $this->get('http://a.test/admin')->assertForbidden()->assertSee('data-te-page="paused-member"', false);
+
+    otStatus('active');
+    $this->actingAs(otStaff('super_admin'));
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otPauseIdle();
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+    $this->get('http://a.test/admin')->assertForbidden()->assertSee('data-te-page="suspended"', false);
+});
+
+it('says «closed» to an owner whose trial cannot be judged', function (): void {
+    $owner = otMember('owner');
+    $this->actingAs($owner);
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otTrial($owner);
+    otOtherCustomer();
+    // a verified trial is on record, and the key to look it up with is missing
+    expect(DB::transaction(fn (): bool => app(TrialClaims::class)->claim(TrialClaimKind::Email, $owner->email, 2, true)))->toBeTrue();
+    config(['billing.trial_claim_keys' => ['current' => ['version' => 1, 'key' => ''], 'previous' => ['version' => 0, 'key' => '']]]);
+    otPauseIdle();
+
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+    $this->get('http://a.test/admin')->assertForbidden()->assertSee('data-te-page="paused-failed"', false);
+});
 
 it('leaves no trial claim behind when it tells an owner that loading a page opens the website', function (): void {
     $owner = otMember('owner');
@@ -473,7 +507,10 @@ it('names no reader on a page load or on another refusal', function (): void {
 it('draws the paused-website box in the admin frame', function (): void {
     $this->actingAs(otMember('owner'));
 
-    expect((string) $this->get('http://a.test/admin')->assertOk()->getContent())
-        ->toContain('x-data="bsSiteClosed"')
-        ->toContain(e(__('errors.stale.line_owner')));
+    $html = (string) $this->get('http://a.test/admin')->assertOk()->getContent();
+
+    expect($html)->toContain('x-data="bsSiteClosed"');
+    foreach (['owner', 'hold', 'member'] as $reader) {
+        expect($html)->toContain(e(__("errors.stale.line_{$reader}")))->toContain(e(__("errors.stale.strip_{$reader}")));
+    }
 });

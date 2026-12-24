@@ -199,36 +199,6 @@ export async function exitWiping({ state, logout }, here) {
     return 'wiped';
 }
 
-function focusables(root) {
-    return Array.from(
-        root.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'),
-    ).filter((el) => el.offsetParent !== null || el === document.activeElement);
-}
-
-// Tab stays inside the dialog at `root`.
-function trapTab(event, root) {
-    if (event.key !== 'Tab' || !root) {
-        return;
-    }
-    const items = focusables(root);
-    if (items.length === 0) {
-        event.preventDefault();
-        return;
-    }
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-    } else if (!root.contains(document.activeElement)) {
-        event.preventDefault();
-        first.focus();
-    }
-}
-
 export function sessionGuard(cfg) {
     return {
         open: false,
@@ -537,9 +507,7 @@ export function sessionGuard(cfg) {
                 } else {
                     this.extend();
                 }
-                return;
             }
-            trapTab(event, this.$refs.dlg);
         },
 
         offline() {
@@ -691,7 +659,8 @@ export function siteClosed() {
         shut: false,
         // the live region holds the strip's sentence only while it is being announced
         speaking: false,
-        _returnFocus: null,
+        // where the focus goes back to, the first that can take it
+        _back: [],
         _saidTimer: null,
 
         init() {
@@ -709,16 +678,16 @@ export function siteClosed() {
             };
         },
 
-        // `from`: what held the focus when the refused request was sent (the wait turns a button off,
-        // which drops its focus).
+        // `from`: what held the focus when the refused request was sent. The wait turns a button off, which
+        // drops its focus; a person who went on to another field meanwhile goes back to that field.
         refused({ reader, person, from }) {
             const first = this.kind === null;
-            const kind = reader === 'owner' || reader === 'member' ? reader : 'closed';
+            const kind = ['owner', 'hold', 'member'].includes(reader) ? reader : 'closed';
             const changed = kind !== this.kind;
             this.kind = kind;
             if (first || (this.shut && person)) {
                 this.shut = false;
-                this._returnFocus = [from, document.activeElement].find((el) => el instanceof HTMLElement && el !== document.body) ?? null;
+                this._back = [document.activeElement, from].filter((el) => el instanceof HTMLElement && el !== document.body);
                 this.focusFirst();
             } else if (changed) {
                 if (this.shut) {
@@ -732,10 +701,11 @@ export function siteClosed() {
         // An update sent after the last refusal went through: the website is open again.
         opened() {
             const boxWasUp = this.kind !== null && !this.shut;
+            const onStrip = document.activeElement?.closest('.te-strip[data-stale-ui]');
             this.kind = null;
             this.shut = false;
-            if (boxWasUp) {
-                this.giveBack();
+            if (boxWasUp || onStrip) {
+                this.giveBack(onStrip ? document.querySelector('h1') : null);
             }
         },
 
@@ -747,10 +717,14 @@ export function siteClosed() {
             this.later(() => this.$refs.dlg?.querySelector('[data-te-first]')?.focus());
         },
 
-        giveBack() {
-            const back = this._returnFocus;
-            this._returnFocus = null;
-            this.later(() => back?.isConnected && back.focus());
+        // `title`: the page's heading, for a strip that goes with the focus when nothing kept can take it
+        giveBack(title) {
+            this.later(() => {
+                if (!this._back.some((el) => (el.focus(), el === document.activeElement)) && title) {
+                    title.tabIndex = -1;
+                    title.focus({ preventScroll: true });
+                }
+            });
         },
 
         close() {
@@ -795,9 +769,7 @@ export function siteClosed() {
                 event.preventDefault();
                 event.stopPropagation(); // a drawer behind must not close on what was typed in it
                 this.close();
-                return;
             }
-            trapTab(event, this.$refs.dlg);
         },
     };
 }

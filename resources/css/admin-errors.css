@@ -400,12 +400,16 @@
     .te-ov {
         position: fixed;
         inset: 0;
-        z-index: 100; /* above the drawers, dialogs and unsaved-changes dialog (90): the session outranks them */
+        z-index: 101; /* above the drawers, dialogs and unsaved-changes dialog (90) and the paused-website box: the session outranks them */
         display: flex;
         align-items: center;
         justify-content: center;
         padding: 1rem;
         background: color-mix(in srgb, var(--color-text-strong) 50%, transparent);
+    }
+
+    .te-ov[data-stale-ui] {
+        z-index: 100;
     }
 
     .te-dlg {

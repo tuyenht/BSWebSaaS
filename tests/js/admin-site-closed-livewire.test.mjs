@@ -29,9 +29,12 @@ const partial = readFileSync(new URL('../../app/Modules/Admin/resources/views/pa
 
 const snapshot = JSON.stringify({ data: {}, memo: { id: 'c1', name: 't', path: 'admin', method: 'GET', children: [], scripts: [], assets: [], errors: [], locale: 'vi' }, checksum: 'x' });
 
+const vi = JSON.parse(readFileSync(new URL('../../lang/vi.json', import.meta.url), 'utf8'));
+
 // a form dialog as components/modal draws one: it holds the focus and closes on Escape
-const html = `<!doctype html><html><head></head><body>
+const html = `<!doctype html><html><head></head><body><h1>Title</h1>
 <div wire:id="c1" wire:name="t" wire:snapshot='${snapshot}' wire:effects="[]">
+  <input id="one"><input id="two">
   <div x-data="{ open: false }" x-on:keydown.escape.window="open = false">
     <button type="button" id="open" x-on:click="open = true">open</button>
     <div id="form" x-show="open" x-trap="open" role="dialog" aria-modal="true">
@@ -73,16 +76,18 @@ async function open(t, { lifetime = 100000 } = {}) {
         return this.isConnected ? [{ width: 1, height: 1 }] : [];
     };
     window.livewireScriptConfig = { csrf: 'x', uri: '/livewire/update', progressBar: 'data-no-progress-bar', nonce: '' };
-    const server = { status: 403 };
+    const server = { status: 403, reader: 'owner', wait: 20 };
     window.fetch = async (uri, init) => {
         if (! String(uri).includes('livewire')) {
             return new Response('', { status: 200 });
         }
         // the wait turns the pressed button off, which drops its focus in a browser
-        document.activeElement?.blur();
-        await sleep(20);
+        if (document.activeElement?.tagName === 'BUTTON') {
+            document.activeElement.blur();
+        }
+        await sleep(server.wait);
         if (server.status !== 200) {
-            return new Response('<h1>closed</h1>', { status: 403, headers: { 'X-Bs-Site-Closed': 'owner' } });
+            return new Response('<h1>closed</h1>', { status: 403, headers: { 'X-Bs-Site-Closed': server.reader } });
         }
         const { components } = JSON.parse(init.body);
 
@@ -100,6 +105,22 @@ async function open(t, { lifetime = 100000 } = {}) {
         document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
         await sleep(60);
     };
+    // a click as a browser moves the focus by it: to what is clicked, else to the nearest thing around it
+    // that can hold it, else to nothing
+    const click = async (el) => {
+        if (el.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true }))) {
+            const holder = el.closest('button, input, [tabindex]');
+            if (holder) {
+                holder.focus();
+            } else {
+                document.activeElement.blur();
+            }
+        }
+        el.click();
+        await sleep(60);
+    };
+    // an update sent by the page itself, as a poll is
+    const send = () => window.Livewire.first().call('save').catch(() => {});
     // the form dialog open with words in it, the focus on its button
     const fill = async () => {
         $('#open').click();
@@ -114,7 +135,15 @@ async function open(t, { lifetime = 100000 } = {}) {
     // which control of a dialog holds the focus: its icon-less words
     const focused = (dialog) => (dialog?.contains(document.activeElement) ? document.activeElement.textContent.trim() : `outside: ${document.activeElement.id || document.activeElement.tagName}`);
 
-    return { window, document, server, problems, $, press, fill, formOpen, box, strip, focused };
+    // what a person can read in `el`
+    const seen = (el) => {
+        const copy = el.cloneNode(true);
+        copy.querySelectorAll('template, [style*="display: none"]').forEach((hidden) => hidden.remove());
+
+        return copy.textContent.replace(/errors\.[a-z_.]+|admin\.[a-z_.]+/g, (key) => vi[key]).replace(/\s+/g, ' ').trim();
+    };
+
+    return { window, document, server, problems, $, press, click, send, fill, formOpen, box, strip, focused, seen };
 }
 
 test('the box takes the focus from a form dialog, keeps Tab, and Escape closes only the box', options, async (t) => {
@@ -203,4 +232,196 @@ test('the session dialog takes the focus from a form dialog too, and Escape leav
     assert.equal(p.formOpen(), true);
     assert.equal(p.$('#field').value, 'typed words');
     assert.equal(p.document.activeElement.id, 'field');
+});
+
+for (const which of ['box', 'session dialog']) {
+    test(`a click on the words of the ${which} keeps the focus inside it: Escape is not the form’s behind`, options, async (t) => {
+        const p = await open(t, which === 'box' ? {} : { lifetime: 121 });
+        await p.fill();
+        const id = which === 'box' ? 'te-s' : 'te-w';
+        const dialog = () => p.$(`[aria-labelledby="${id}-t"]`);
+        if (which === 'box') {
+            p.$('#msave').click();
+        }
+        await until(() => dialog());
+        await sleep(120);
+
+        await p.click(p.$(`#${id}-d`));
+        assert.ok(dialog().contains(p.document.activeElement), 'the focus stays in the dialog');
+        await p.press('Escape');
+        await until(() => ! dialog());
+        await sleep(120);
+        assert.equal(dialog(), null);
+        assert.equal(p.formOpen(), true, 'the form behind stays open');
+        assert.equal(p.$('#field').value, 'typed words');
+        assert.equal(p.document.activeElement.id, 'msave');
+    });
+}
+
+test('the focus goes back to the field the person went on to while the refused update travelled', options, async (t) => {
+    const p = await open(t);
+    p.server.wait = 100;
+    p.$('#one').focus();
+    p.send();
+    await sleep(30);
+    p.$('#two').focus();
+    await until(() => p.box());
+    await sleep(120);
+    assert.equal(p.focused(p.box()), 'errors.reload');
+
+    await p.press('Escape');
+    await sleep(120);
+    assert.equal(p.document.activeElement.id, 'two');
+});
+
+test('the session dialog that comes while the box is up lies over it, and gives the focus back to it', options, async (t) => {
+    const p = await open(t, { lifetime: 121 });
+    await p.fill();
+    p.$('#msave').click();
+    await until(() => p.box());
+    await sleep(120);
+    const dialog = () => p.$('[aria-labelledby="te-w-t"]');
+    await until(() => dialog());
+    await sleep(120);
+
+    // the two are told apart by the one attribute that sets them under each other
+    const css = readFileSync(new URL('../../resources/css/admin-errors.css', import.meta.url), 'utf8');
+    const layer = (selector) => Number(css.split(`\n    ${selector} {`)[1]?.match(/z-index: (\d+)/)?.[1]);
+    assert.ok(p.box().closest('.te-ov').matches('[data-stale-ui]'));
+    assert.ok(! dialog().closest('.te-ov').matches('[data-stale-ui]'));
+    assert.ok(layer('.te-ov') > layer('.te-ov[data-stale-ui]'), 'the session dialog is above the box');
+    assert.ok(layer('.te-ov[data-stale-ui]') > 90, 'the box is above the dialogs of the pages');
+
+    assert.match(p.focused(dialog()), /errors\.warn\.continue/);
+    await p.press('Escape'); // keeps the session
+    await until(() => ! dialog());
+    await sleep(120);
+    assert.ok(p.box(), 'the box is still there');
+    assert.equal(p.focused(p.box()), 'errors.reload');
+});
+
+test('a strip that goes while its button holds the focus gives it back, to the page’s title when nothing else can', options, async (t) => {
+    const p = await open(t);
+    for (const before of ['one', null]) {
+        p.server.status = 403;
+        p.$('#one').focus();
+        if (before === null) {
+            p.document.activeElement.blur();
+        }
+        p.send();
+        await until(() => p.box());
+        await sleep(120);
+        await p.press('Escape');
+        await until(() => p.strip());
+        await sleep(60);
+        p.strip().querySelector('button').focus();
+        p.server.status = 200;
+        // a poll: the button of the strip was not pressed, so it keeps the focus while the answer travels
+        const blur = p.window.HTMLElement.prototype.blur;
+        p.window.HTMLElement.prototype.blur = () => {};
+        p.send();
+        await until(() => ! p.strip());
+        p.window.HTMLElement.prototype.blur = blur;
+        await sleep(120);
+        assert.equal(p.strip(), null);
+        assert.equal(p.document.activeElement.id || p.document.activeElement.tagName, before ?? 'H1');
+    }
+});
+
+// the words and the buttons for each reader the server names
+const CASES = {
+    owner: {
+        line: 'Website dùng thử này tạm ngưng vì lâu không có ai dùng. Tải lại trang là website mở lại, dữ liệu vẫn được giữ nguyên.',
+        keep: 'Phần đang nhập dở chưa được lưu — hãy chép lại trước khi tải lại trang.',
+        buttons: ['Đóng', 'Tải lại trang'],
+        strip: 'Website đang tạm ngưng vì lâu không dùng. Tải lại trang để mở lại.',
+    },
+    hold: {
+        line: 'Website đang tạm dừng. Tải lại trang để xem lý do và cách mở lại; dữ liệu vẫn được giữ nguyên.',
+        keep: 'Phần đang nhập dở chưa được lưu — hãy chép lại trước khi tải lại trang để dán vào sau khi website mở lại.',
+        buttons: ['Đóng', 'Tải lại trang'],
+        strip: 'Website đang tạm dừng. Tải lại trang để xem lý do và cách mở lại.',
+    },
+    member: {
+        line: 'Website dùng thử này tạm ngưng vì lâu không có ai dùng. Hãy nhờ chủ website hoặc người có vai trò Quản trị đăng nhập để mở lại hoặc xem cách mở lại; dữ liệu vẫn được giữ nguyên.',
+        keep: 'Phần đang nhập dở chưa được lưu — hãy chép lại để dán vào sau khi website mở lại.',
+        buttons: ['Tải lại trang', 'Đã hiểu'],
+        strip: 'Website đang tạm ngưng. Nhờ chủ website hoặc Quản trị mở lại hoặc xem cách mở lại.',
+    },
+    closed: {
+        line: 'Website này tạm thời không mở được. Dữ liệu vẫn được giữ nguyên — liên hệ hỗ trợ để biết thêm.',
+        keep: 'Phần đang nhập dở chưa được lưu — hãy chép lại để dán vào sau khi website mở lại.',
+        buttons: ['Đã hiểu'], // and the support channel, which this copy of the partial leaves out
+        strip: 'Website đang tạm ngưng — liên hệ hỗ trợ để biết thêm.',
+    },
+};
+for (const [reader, words] of Object.entries(CASES)) {
+    test(`the box and the strip say what «${reader}» is to read and do`, options, async (t) => {
+        const p = await open(t);
+        p.server.reader = reader;
+        await p.fill();
+        p.$('#msave').click();
+        await until(() => p.box());
+        await sleep(120);
+
+        assert.equal(p.seen(p.$('#te-s-t')), 'Website đang tạm ngưng');
+        assert.equal(p.seen(p.$('#te-s-d')), words.line);
+        assert.equal(p.seen(p.$('#te-s-k')), words.keep);
+        const buttons = Array.from(p.box().querySelectorAll('button'));
+        assert.deepEqual(buttons.map(p.seen), words.buttons);
+        assert.equal(p.document.activeElement, buttons.at(-1));
+
+        await p.press('Escape');
+        assert.equal(p.seen(p.strip()), `${words.strip} Tải lại trang`);
+        assert.equal(p.seen(p.$('[data-stale-live]')), words.strip);
+    });
+}
+
+test('the page builder ends above the strip: its height is on the page while it stands there, and only then', options, async (t) => {
+    const p = await open(t);
+    const watched = [];
+    p.window.ResizeObserver = class {
+        constructor(told) {
+            this.told = told;
+        }
+
+        observe(el) {
+            watched.push({ el, told: this.told });
+        }
+    };
+    const height = () => p.document.documentElement.style.getPropertyValue('--stale-strip-h');
+    await p.fill();
+    p.$('#msave').click();
+    await until(() => p.box());
+    await sleep(120);
+    assert.equal(height(), '');
+    await p.press('Escape');
+
+    assert.equal(watched.length, 1);
+    assert.equal(watched[0].el, p.strip());
+    Object.defineProperty(p.strip(), 'offsetHeight', { value: 84, configurable: true });
+    watched[0].told();
+    assert.equal(height(), '84px');
+
+    p.server.status = 200;
+    p.send();
+    await until(() => ! p.strip());
+    watched[0].told(); // as a browser tells of a watched element taken out of the page
+    assert.equal(height(), '');
+});
+
+test('in the page builder the strip lies along the bottom edge, over the builder, and what is fixed there ends above it', () => {
+    const read = (file) => readFileSync(new URL(`../../resources/css/${file}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const strip = read('admin-errors.css').split('html.pb-lock .te-strip[data-stale-ui] {')[1]?.split('}')[0] ?? '';
+    assert.match(strip, /position: fixed;/);
+    assert.match(strip, /inset: auto 0 0;/);
+    const layer = (rule) => Number(rule.match(/z-index: (\d+)/)?.[1]);
+    const rules = read('admin-builder.css').match(/[^{}]+\{[^{}]*\}/g);
+    const builder = rules.find((rule) => /^\s*\.pb-ov \{/.test(rule));
+    assert.ok(layer(strip) > layer(builder) && layer(strip) < 90, 'over the builder, under the pickers it opens');
+
+    const fixed = rules.filter((rule) => rule.includes('position: fixed'));
+    assert.ok(fixed.length >= 5);
+    fixed.forEach((rule) => assert.match(rule, /(?:inset: 0 0|bottom:) var\(--stale-strip-h, 0px\)/));
+    assert.match(rules.find((rule) => rule.includes('.pb-ov [data-toast-spot]')) ?? '', /margin-bottom: var\(--stale-strip-h, 0px\)/);
 });

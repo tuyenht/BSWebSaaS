@@ -96,9 +96,12 @@ final readonly class ResumePausedSite
 
     /**
      * Who reads the refusal of an update from a tab left open on a paused website, as a fixed word for the
-     * page's script: `owner` (loading a page opens it for them: the owner-or-admin rule of handle(), and the
-     * trial's judgement refuses nothing), `member` (any other member), `closed` (platform staff, a support
-     * session, a pause not on record as left idle, or any doubt). It reads only: the website stays paused.
+     * page's script, by the rules a page load goes by (open()): `owner` (loading a page opens it for them: they
+     * are its owner or an admin, and the trial's judgement refuses nothing), `hold` (an owner or admin whom that
+     * judgement refuses, over the limit or the trial used: a page load says why and what to do), `member` (any
+     * other member), `closed` (platform staff, a support session, or any doubt). The words for `owner` and
+     * `member` say the website was left idle, so a pause not on record as that reads `closed` for them. It reads
+     * only: the website stays paused.
      */
     public function openTabReader(Request $request): string
     {
@@ -109,14 +112,17 @@ final readonly class ResumePausedSite
         $siteId = $this->current->id();
         try {
             return DB::transaction(function () use ($user, $siteId): string {
-                if ($this->pauses->idleDays($siteId) === null) {
-                    return 'closed';
-                }
                 if ($this->ownerOrAdmin($user, $siteId)) {
-                    return $this->resume->refusal($siteId) === null ? 'owner' : 'closed';
+                    $refusal = $this->resume->refusal($siteId);
+                    if ($refusal !== null) {
+                        return in_array($refusal, [ResumeOutcome::OverLimit, ResumeOutcome::TrialUsed], true) ? 'hold' : 'closed';
+                    }
+                    $reader = 'owner';
+                } else {
+                    $reader = ! $this->platform->isOperator($user) && $this->members->admits($user) ? 'member' : 'closed';
                 }
 
-                return ! $this->platform->isOperator($user) && $this->members->admits($user) ? 'member' : 'closed';
+                return $this->pauses->idleDays($siteId) === null ? 'closed' : $reader;
             });
         } catch (Throwable $e) {
             report($e);
