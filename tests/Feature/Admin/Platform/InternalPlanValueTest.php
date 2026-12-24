@@ -5,6 +5,7 @@ use App\Modules\Admin\Livewire\Platform\Plans\Edit;
 use App\Modules\Admin\Support\AuditEntryView;
 use App\Modules\Admin\Support\Customers\PlanChangePreview;
 use App\Modules\Admin\Support\Plans\PlanCatalog;
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Admin\Support\PlatformPlans;
 use App\Modules\Admin\Support\SiteFeatures;
 use App\Modules\Admin\Support\Sites\SiteFeatureRows;
@@ -172,7 +173,7 @@ it('never names the switch in the audit log, nor finds a row by its name', funct
     $rows = AuditLog::query()->orderBy('id')->get();
 
     expect((new AuditEntryView([], 'BS'))->target($rows[0]))->toBe('')
-        ->and((new AuditEntryView([], 'BS'))->target($rows[1]))->toBe(FeatureRegistry::all()['locales.max']['name']);
+        ->and((new AuditEntryView([], 'BS'))->target($rows[1]))->toBe(PlanFeatureText::name('locales.max'));
 
     $page = Livewire::actingAs(ipvStaff('support'))->test(AuditIndex::class)
         ->assertDontSee($name)->assertDontSee($key)

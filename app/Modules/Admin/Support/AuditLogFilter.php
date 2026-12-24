@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Audit\AuditService;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Audit\Models\SiteActivity;
@@ -282,8 +283,8 @@ final readonly class AuditLogFilter
         } elseif ($needle !== '') {
             $like = VietnameseFold::like($needle);
             $codes = $catalog->codesMatching($needle);
-            // plan features are stored by key and shown by name: search the name (of those staff may see)
-            $features = array_keys(array_filter(FeatureRegistry::listed(), fn (array $f): bool => str_contains(VietnameseFold::text($f['name']), $needle)));
+            $features = self::featuresNamed($needle, registry: true);
+            $amount = self::amount($needle);
             // every matching person and website, as subqueries: a common name ("nguyễn") may match many;
             // trigram indexes on these exact expressions serve them (2039_01_01_000100), so keep them as written
             $users = fn () => User::query()->select('id')
@@ -291,7 +292,7 @@ final readonly class AuditLogFilter
             $sites = Site::query()->select('id')->whereRaw(VietnameseFold::sql('name').' LIKE ?', [$like]);
             $raw = trim($this->q);
 
-            $query->where(function (Builder $w) use ($like, $codes, $features, $users, $sites, $raw): void {
+            $query->where(function (Builder $w) use ($like, $codes, $features, $amount, $users, $sites, $raw): void {
                 $w->whereRaw(VietnameseFold::sql("coalesce(actor_label, '')").' LIKE ?', [$like])
                     ->orWhereRaw(VietnameseFold::sql("coalesce(impersonator_label, '')").' LIKE ?', [$like])
                     ->orWhereRaw("ip_address LIKE ? ESCAPE '\\'", [addcslashes($raw, '\\%_').'%'])
@@ -305,6 +306,10 @@ final readonly class AuditLogFilter
                 }
                 if ($features !== []) {
                     $w->orWhereIn(DB::raw("meta->>'feature'"), $features);
+                }
+                if ($amount !== null) {
+                    $w->orWhere(fn (Builder $o) => $o->whereIn(DB::raw("meta->>'feature'"), $amount['features'])
+                        ->where(fn (Builder $n) => $n->where(DB::raw("meta->>'value'"), $amount['number'])->orWhere(DB::raw("meta->>'was'"), $amount['number'])));
                 }
             });
         }
@@ -325,8 +330,9 @@ final readonly class AuditLogFilter
         $named = fn () => User::query()->select('id')->whereRaw(VietnameseFold::sql('name').' LIKE ?', [$like]);
         $address = addcslashes(trim($this->q), '\\%_').'%';
         $codes = array_values(array_intersect($catalog->codesMatching($needle, onSite: true), array_keys(AuditCatalog::SITE_VISIBLE)));
+        $features = self::featuresNamed($needle);
 
-        $query->where(function (Builder $w) use ($like, $named, $address, $codes): void {
+        $query->where(function (Builder $w) use ($like, $named, $address, $codes, $features): void {
             $w->whereIn('actor_id', $named())->orWhereIn('impersonator_id', $named())
                 ->orWhereRaw("ip_address LIKE ? ESCAPE '\\'", [$address])
                 ->orWhereIn('action', $codes);
@@ -340,7 +346,46 @@ final readonly class AuditLogFilter
                 $w->orWhere(fn (Builder $o) => $o->whereIn('action', AuditCatalog::siteCodesShowing($key))
                     ->whereRaw(VietnameseFold::sql('coalesce('.$value.", '')").' LIKE ?', [$like]));
             }
+            if ($features !== []) {
+                $w->orWhere(fn (Builder $o) => $o->whereIn('action', AuditCatalog::siteCodesShowing('feature'))
+                    ->whereIn(DB::raw("meta->>'feature'"), $features));
+            }
         });
+    }
+
+    /**
+     * What is typed as the screen writes a limit («2.000 MB», "2,000", «3 ngôn ngữ»): the number as its row
+     * keeps it, and the limits counted in the unit typed (every limit when none is). Null for anything else.
+     *
+     * @return array{number: string, features: list<string>}|null
+     */
+    private static function amount(string $needle): ?array
+    {
+        if (preg_match('/^(\d{1,3}(?:[.,\s]\d{3})+|\d+(?=\s))(?:\s+([^\d\s][^\d]*))?$/u', $needle, $typed) !== 1) {
+            return null;
+        }
+        $unit = $typed[2] ?? '';
+
+        return ['number' => (string) preg_replace('/\D/', '', $typed[1]), 'features' => array_values(array_filter(
+            array_keys(FeatureRegistry::listed()),
+            static fn (string $key): bool => PlanFeatureText::isLimit($key) && str_starts_with(VietnameseFold::text(PlanFeatureText::unit($key)), $unit),
+        ))];
+    }
+
+    /**
+     * The keys of the plan features whose name holds $needle: a row keeps the key and shows the name
+     * (AuditEntryView::target()), in the reader's language, and never names an internal plan value. With
+     * $registry also by the registry's own name, which other console screens show for the same feature.
+     *
+     * @return list<string>
+     */
+    private static function featuresNamed(string $needle, bool $registry = false): array
+    {
+        $listed = FeatureRegistry::listed();
+
+        return array_values(array_filter(array_keys($listed),
+            static fn (string $key): bool => str_contains(VietnameseFold::text(PlanFeatureText::name($key)), $needle)
+                || ($registry && str_contains(VietnameseFold::text($listed[$key]['name']), $needle))));
     }
 
     /**

@@ -138,6 +138,7 @@ final class Account extends Component
         'system.storage_near_limit' => ['settings.manage', 'media.view'],
         'system.domain_problem' => ['domains.manage'],
         'member.access_requested' => ['users.manage'],
+        'member.upgrade_requested' => ['billing.manage'],
         'member.role_changed' => null,
     ];
 
@@ -157,7 +158,7 @@ final class Account extends Component
     ];
 
     /** Kinds whose sender also mails (the only ones with an e-mail switch). */
-    private const array MAILED = ['system.domain_problem', 'system.storage_near_limit'];
+    private const array MAILED = ['system.domain_problem', 'system.storage_near_limit', 'member.upgrade_requested'];
 
     #[Url(except: 'profile')]
     public string $tab = 'profile';
