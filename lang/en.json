@@ -9163,7 +9163,7 @@
     "admin.account.pk_add_hint": "Up to :max passkeys per address · :count more can be added. You will type your password again.",
     "admin.account.pk_why_ro": "Not possible while support staff are signed in as the member.",
     "admin.account.pk_why_unsupported": "This browser does not support passkeys yet.",
-    "admin.account.pk_why_no_password": "This account has no password yet (it signs in with Google/Facebook). Set a password in the \"Change password\" card first.",
+    "admin.account.pk_why_no_password": "This account has no password yet (it signs in with Google/Facebook), so this cannot be done yet. Sign out, press \"Forgot password\" on the sign-in page to set one, then come back here.",
     "admin.account.pk_why_full": "This address already has :max passkeys. Remove an old one to add a new one.",
     "admin.account.pk_plat_rule": "Platform staff must still keep the authenticator app. If you lose the device with your passkey, use the 6-digit code in the app or a recovery code.",
     "admin.account.dlg_pk_add_ask": "Step 1/3 · Type your password again to confirm it is you. Then the browser asks for your device's fingerprint, face or PIN.",

@@ -538,6 +538,9 @@ final class Account extends Component
         if ($this->dialog !== 'enable' || $user->two_factor_confirmed_at !== null) {
             return;
         }
+        if ($this->refusedWithoutPassword($user, 'confirmPassword')) {
+            return;
+        }
         if (! $this->passwordMatches($user, $this->confirmPassword, 'confirmPassword', __('admin.account.dlg_pw_wrong'))) {
             return;
         }
@@ -643,6 +646,11 @@ final class Account extends Component
 
             return;
         }
+        if ($this->refusedWithoutPassword($user)) {
+            $this->mvStep = 0;
+
+            return;
+        }
 
         $this->mvStep = 1;
         $this->focus('ac-mv-pw');
@@ -660,6 +668,11 @@ final class Account extends Component
         $this->resetErrorBag(['mvPassword', 'mvOld']);
         $user = $this->member();
         if ($this->mvStep !== 1 || $user->two_factor_confirmed_at === null) {
+            return;
+        }
+        if ($this->refusedWithoutPassword($user, 'mvPassword')) {
+            $this->focus('ac-mv-pw');
+
             return;
         }
 
@@ -879,7 +892,7 @@ final class Account extends Component
             'unlink' => $user->socialIdentities()->where('provider', $provider)->exists(),
             default => false,
         };
-        if (! $allowed) {
+        if (! $allowed || (in_array($kind, ['enable', 'regen', 'disable'], true) && $this->refusedWithoutPassword($user))) {
             return;
         }
 
@@ -913,6 +926,9 @@ final class Account extends Component
         if ($this->dialog !== 'regen' || $user->two_factor_confirmed_at === null) {
             return;
         }
+        if ($this->refusedWithoutPassword($user, 'confirmPassword')) {
+            return;
+        }
         if (! $this->passwordMatches($user, $this->confirmPassword, 'confirmPassword', __('admin.account.dlg_pw_wrong'))) {
             return;
         }
@@ -934,6 +950,9 @@ final class Account extends Component
         abort_if($this->keepsAuthenticator($user), 403);
         $this->resetErrorBag('confirmPassword');
         if ($this->dialog !== 'disable' || $user->two_factor_confirmed_at === null) {
+            return;
+        }
+        if ($this->refusedWithoutPassword($user, 'confirmPassword')) {
             return;
         }
         if (! $this->passwordMatches($user, $this->confirmPassword, 'confirmPassword', __('admin.account.dlg_pw_wrong'))) {
@@ -1599,6 +1618,8 @@ final class Account extends Component
             'siteName' => ! $platform && app(CurrentSite::class)->hasId() ? app(SiteDirectory::class)->nameOfCurrent(app(CurrentSite::class)) : '',
             'twoFactorOn' => $twoFactorOn,
             'needTwoFactor' => $platform && ! $twoFactorOn,
+            // a support session has its own reason, which comes first
+            'noPassword' => ! $readOnly && $this->lacksPassword($user),
             // only the «Bảo mật» tab shows it: other tabs ask nothing more of the database
             'keepsAuthenticator' => $this->tab === 'security' && $this->keepsAuthenticator($user),
             'twoFactorSince' => $twoFactorSince,
@@ -2308,6 +2329,27 @@ final class Account extends Component
             IdentityCheck::Missing => __('admin.account.dlg_pw_required'),
             default => __('admin.account.dlg_pw_wrong'),
         };
+    }
+
+    /**
+     * A change to two-step sign-in asks for the password again, so an account that has none (it signs
+     * in by a provider only) is refused with the sentence the page shows by the buttons: on $field
+     * where a dialog or step is open, in the toast where one was asked to open.
+     */
+    private function refusedWithoutPassword(User $user, ?string $field = null): bool
+    {
+        if (! $this->lacksPassword($user)) {
+            return false;
+        }
+
+        $why = self::accountText('pk_why_no_password');
+        if ($field === null) {
+            $this->notify($why, 'info');
+        } else {
+            $this->addError($field, $why);
+        }
+
+        return true;
     }
 
     private function lacksPassword(User $user): bool

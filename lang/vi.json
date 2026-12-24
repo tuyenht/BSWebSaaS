@@ -9163,7 +9163,7 @@
     "admin.account.pk_add_hint": "Mỗi địa chỉ tối đa :max khóa · còn thêm được :count. Cần nhập lại mật khẩu.",
     "admin.account.pk_why_ro": "Không làm được khi nhân viên hỗ trợ đang đăng nhập thay thành viên.",
     "admin.account.pk_why_unsupported": "Trình duyệt này chưa hỗ trợ khóa truy cập.",
-    "admin.account.pk_why_no_password": "Tài khoản chưa có mật khẩu (đăng nhập bằng Google/Facebook). Đặt mật khẩu ở thẻ «Đổi mật khẩu» trước.",
+    "admin.account.pk_why_no_password": "Tài khoản này chưa có mật khẩu (đăng nhập bằng Google/Facebook) nên chưa làm được việc này. Đăng xuất, bấm \"Quên mật khẩu\" ở trang đăng nhập để đặt mật khẩu, rồi quay lại đây.",
     "admin.account.pk_why_full": "Đã đủ :max khóa cho địa chỉ này. Xóa một khóa cũ để thêm khóa mới.",
     "admin.account.pk_plat_rule": "Nhân sự nền tảng vẫn phải giữ ứng dụng xác thực. Mất máy có khóa thì dùng mã 6 số trên ứng dụng hoặc một mã khôi phục.",
     "admin.account.dlg_pk_add_ask": "Bước 1/3 · Nhập lại mật khẩu để xác nhận là bạn. Sau đó trình duyệt hỏi vân tay, khuôn mặt hoặc mã PIN của máy.",

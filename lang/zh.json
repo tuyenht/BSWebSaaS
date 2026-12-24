@@ -9163,7 +9163,7 @@
     "admin.account.pk_add_hint": "每个地址最多 :max 个 · 还可添加 :count 个。需要再次输入密码。",
     "admin.account.pk_why_ro": "支持人员以成员身份登录时无法操作。",
     "admin.account.pk_why_unsupported": "此浏览器尚不支持通行密钥。",
-    "admin.account.pk_why_no_password": "此账户还没有密码（通过 Google/Facebook 登录）。请先在「修改密码」卡片中设置密码。",
+    "admin.account.pk_why_no_password": "此账户还没有密码（通过 Google/Facebook 登录），因此暂时无法进行此操作。请退出登录，在登录页点击“忘记密码”设置密码，然后回到这里。",
     "admin.account.pk_why_full": "此地址的通行密钥已达 :max 个。请删除一个旧的再添加新的。",
     "admin.account.pk_plat_rule": "平台人员仍须保留身份验证器应用。丢失存有通行密钥的设备时，请使用应用中的 6 位验证码或恢复码。",
     "admin.account.dlg_pk_add_ask": "第 1/3 步 · 再次输入密码以确认是您本人。随后浏览器会要求设备的指纹、面容或 PIN。",
