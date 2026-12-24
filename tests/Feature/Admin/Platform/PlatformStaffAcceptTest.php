@@ -97,7 +97,7 @@ it('signs the account out of every other place once it joins the staff', functio
     $user = User::factory()->create(['email' => 'nhung@example.test']);
     $devices = app(SignedInDevices::class);
     $handler = app('session.store')->getHandler();
-    $older = str_repeat('a', 40);
+    $older = Str::random(40);   // an ended session stays marked: a fixed id would be ended in the next test too
     $here = session()->getId();
     foreach ([$older, $here] as $sid) {
         $handler->write($sid, 'x');

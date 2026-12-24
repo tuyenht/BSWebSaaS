@@ -18,6 +18,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Spatie\Permission\PermissionRegistrar;
 
 beforeEach(function (): void {
@@ -232,8 +233,7 @@ it('ends the sessions of a removed person at once', function (): void {
     $devices = app(SignedInDevices::class);
     $handler = app('session.store')->getHandler();
     $keys = [];
-    foreach (['a', 'b'] as $c) {
-        $sid = str_repeat($c, 40);
+    foreach ([Str::random(40), Str::random(40)] as $sid) {
         $handler->write($sid, 'x');
         $keys[$sid] = $devices->record($person, $sid, 'Mozilla Windows Chrome/1', null);
     }
