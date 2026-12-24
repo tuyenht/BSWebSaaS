@@ -494,6 +494,14 @@ it('takes a signed-in member to the first page when the page before was a sign-i
     'the console\'s second step' => ['platform.bswebsaas.test', '/two-factor/challenge', '/tenants'],
 ]);
 
+it('takes a member who came in through Google to the first page, not back to the step that works once', function (): void {
+    // No Referer: the page before is the one the session kept.
+    $this->actingAs(accountMember())
+        ->withSession(['_previous' => ['url' => 'http://a.test/admin/oauth/finish?token=spent']])
+        ->get('http://a.test/admin/locale?set=ja')
+        ->assertRedirect('http://a.test/admin');
+});
+
 it('returns to the page the language was picked on, with its filter', function (): void {
     $this->actingAs(accountMember())
         ->get('http://a.test/admin/locale?set=ja', ['Referer' => 'http://a.test/admin/posts?status=draft'])

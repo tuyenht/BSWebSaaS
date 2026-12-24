@@ -156,7 +156,9 @@ it('names the reader’s language on every mail sent to a bare address', functio
                     }
                 }
             }
-            if ($notices === 0) {   // the notice was made in another file: this send must name the language itself
+            // No notice made in this file: the send must name the language itself. (A file that makes one notice and
+            // sends another one built elsewhere is not told apart; no send does that.)
+            if ($notices === 0) {
                 $silent[] = $file->getFilename().': no language named';
             }
         }
