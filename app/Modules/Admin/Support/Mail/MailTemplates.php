@@ -107,7 +107,7 @@ final class MailTemplates
         $marks = [];
         foreach (Cast::arr($value['ai'] ?? null) as $key => $codes) {
             $codes = array_values(array_filter(Cast::arr($codes), is_string(...)));
-            if (is_string($key) && $codes !== []) {
+            if ($codes !== []) {
                 $marks[$key] = $codes;
             }
         }
