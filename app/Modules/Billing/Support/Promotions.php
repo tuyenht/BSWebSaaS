@@ -43,6 +43,15 @@ final class Promotions
     }
 
     /**
+     * Moves the updated_at of a promotion (locked) whose list of customers changed: the list belongs to what
+     * unchanged() compares, so nobody submits a promotion for customers they have not seen.
+     */
+    public static function listChanged(int $promotionId): void
+    {
+        DB::table('billing_promotions')->where('id', $promotionId)->update(['updated_at' => Catalog::at(Catalog::now())]);
+    }
+
+    /**
      * Whether a promotion, of any state, names the item: such an item cannot be deleted. The caller holds
      * the item FOR UPDATE, so a benefit being saved for it is committed, or waits.
      */

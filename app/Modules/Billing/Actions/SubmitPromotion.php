@@ -28,8 +28,8 @@ use Illuminate\Support\Facades\DB;
  * customer at least when it is for a list, and no plan that is not on sale (the custom plan, never «on
  * sale» itself, may be named).
  *
- * $asRead is the promotion's updated_at as the person submitting it read it: terms someone replaced meanwhile
- * are refused, so nobody submits what they have not seen.
+ * $asRead is the promotion's updated_at as the person submitting it read it: terms someone replaced meanwhile,
+ * or a list of customers someone changed, are refused, so nobody submits what they have not seen.
  *
  * Locks: the promotion, then the items its benefits name (shared), so none is taken off sale meanwhile.
  */

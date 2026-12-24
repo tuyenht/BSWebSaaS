@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * Take a customer off a promotion's list, while it is a draft or once it is approved. A customer who has
  * used it stays on the list, unless every use of theirs was released (its order was cancelled). A removed
- * customer can be taken off too.
+ * customer can be taken off too. A change of the list is a change of the promotion (Promotions::listChanged()).
  */
 final readonly class RemovePromotionAccount
 {
@@ -56,6 +56,7 @@ final readonly class RemovePromotionAccount
                 throw new PromotionRefused(PromotionRefused::CUSTOMER_HAS_USED);
             }
             $row->delete();
+            Promotions::listChanged($promotion->id);
             Catalog::audit($actor, 'billing.promotion.account_removed', ['promotion' => $promotion->ulid, 'name' => $promotion->name, 'customer' => $customer]);
 
             return true;

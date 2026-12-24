@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * Put customers on the list of a promotion that is for a list of customers, while it is a draft or once it
  * is approved. All or none: one customer unknown (or removed) and nobody is added. One already on the list
- * stays as it is.
+ * stays as it is. A change of the list is a change of the promotion (Promotions::listChanged()).
  */
 final readonly class AddPromotionAccounts
 {
@@ -63,6 +63,7 @@ final readonly class AddPromotionAccounts
             DB::table('billing_promotion_accounts')->insert(array_map(static fn (int $tenantId): array => [
                 'promotion_id' => $promotion->id, 'tenant_id' => $tenantId, 'added_by' => Promotions::id($actor),
             ], array_keys($new)));
+            Promotions::listChanged($promotion->id);
             Catalog::audit($actor, 'billing.promotion.accounts_added', [
                 'promotion' => $promotion->ulid, 'name' => $promotion->name, 'customers' => array_values($new),
             ]);

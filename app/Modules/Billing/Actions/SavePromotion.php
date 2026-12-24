@@ -70,7 +70,7 @@ final readonly class SavePromotion
                 } else {
                     $changed = array_filter($to, static fn (mixed $value, string $term): bool => $value !== $from[$term], ARRAY_FILTER_USE_BOTH);
                     Catalog::audit($actor, 'billing.promotion.updated', [
-                        'promotion' => $ulid, 'name' => $terms->name, 'was' => $promotion->status,
+                        'promotion' => $ulid, 'name' => $terms->name, 'was_status' => $promotion->status,
                         'from' => array_intersect_key($from, $changed), 'to' => $changed,
                     ]);
                 }

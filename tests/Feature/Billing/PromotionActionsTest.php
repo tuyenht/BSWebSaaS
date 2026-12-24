@@ -1,7 +1,10 @@
 <?php
 
+use App\Modules\Admin\Livewire\Platform\Audit\Index as AuditIndex;
+use App\Modules\Admin\Support\AuditEntryView;
 use App\Modules\Admin\Support\Plans\PlanCatalog;
 use App\Modules\Admin\Support\PlatformPlans;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\AddPromotionAccounts;
 use App\Modules\Billing\Actions\DecidePromotion;
 use App\Modules\Billing\Actions\RemovePromotionAccount;
@@ -20,8 +23,10 @@ use App\Modules\Tenancy\Models\Plan;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Livewire\Livewire;
 
 /*
  * Staff prepare, change and stop the platform's promotions, and keep the list of customers of one: each
@@ -384,7 +389,7 @@ it('writes what a save changed, from what to what, and nothing it left alone', f
     $lines = DB::table('audit_logs')->where('action', 'billing.promotion.updated')->orderBy('id')->pluck('meta')->map(fn (mixed $m): array => json_decode((string) $m, true))->all();
 
     expect($lines[0])->toEqual([
-        'promotion' => $ulid, 'name' => 'Chào hè', 'was' => 'draft',
+        'promotion' => $ulid, 'name' => 'Chào hè', 'was_status' => 'draft',
         'from' => ['code' => 'CHAOHE', 'budget_vnd' => 1_000_000], 'to' => ['code' => 'CHAODONG', 'budget_vnd' => 2_000_000],
     ])
         ->and($lines[1]['from'])->toEqual(['benefits' => [['item' => null, 'percent_bp' => 1_000, 'amount_vnd' => null], ['item' => 'plan.biz', 'percent_bp' => null, 'amount_vnd' => 50_000]]])
@@ -406,6 +411,92 @@ it('refuses to save or submit a promotion someone saved after it was opened, and
         ->and(praAudits())->toBe(['billing.promotion.created', 'billing.promotion.updated'])
         ->and(praSubmit($staff, $ulid))->toBe('approved');
 });
+
+it('refuses to submit a promotion whose list of customers changed after it was read, and takes it once read again', function (string $change): void {
+    [$staff, $second] = [praStaff(), praStaff()];
+    [$a, $b] = ['TENANT0000000000000000001', praCustomer('Khách B')];
+    $ulid = praSave($staff, audience: Promotion::ACCOUNTS);
+    $add = app(AddPromotionAccounts::class);
+    $add->handle($staff, $ulid, [$a]);
+    $read = praRow($ulid)->updated_at;
+    if ($change === 'added') {
+        $add->handle($second, $ulid, [$b]);
+    } else {
+        app(RemovePromotionAccount::class)->handle($second, $ulid, $a);
+    }
+    $submit = app(SubmitPromotion::class);
+
+    expect(praRefusal(fn () => $submit->handle($staff, $ulid, $read)))->toBe('changed_since')
+        ->and(praRow($ulid)->status)->toBe('draft');
+
+    if ($change === 'removed') {
+        $add->handle($staff, $ulid, [$b]);
+    }
+    $read = praRow($ulid)->updated_at;
+    $add->handle($second, $ulid, [$b]);                                                                 // on the list already: nothing changed
+    expect($submit->handle($staff, $ulid, $read))->toBe('approved');
+})->with(['added', 'removed']);
+
+it('counts a change of the list of an approved promotion as a change of it, and of nothing else on its row', function (): void {
+    $staff = praStaff();
+    [$a, $b] = ['TENANT0000000000000000001', praCustomer('Khách B')];
+    $ulid = praSave($staff, audience: Promotion::ACCOUNTS);
+    app(AddPromotionAccounts::class)->handle($staff, $ulid, [$a]);
+    praSubmit($staff, $ulid);
+    $row = fn (): array => Arr::except((array) DB::table('billing_promotions')->where('ulid', $ulid)->first(), 'updated_at');
+    [$before, $at] = [$row(), praRow($ulid)->updated_at];
+
+    app(AddPromotionAccounts::class)->handle($staff, $ulid, [$b]);
+    $added = praRow($ulid)->updated_at;
+    app(RemovePromotionAccount::class)->handle($staff, $ulid, $a);
+
+    expect($added->greaterThan($at))->toBeTrue()
+        ->and(praRow($ulid)->updated_at->greaterThan($added))->toBeTrue()
+        ->and($row())->toBe($before);
+});
+
+it('keeps the list a decision is read with: it cannot change while it waits, and a submission after a change is a new one', function (): void {
+    [$staff, $super] = [praStaff(), praStaff('super_admin')];
+    [$a, $b] = ['TENANT0000000000000000001', praCustomer('Khách B')];
+    $ulid = praSave($staff, audience: Promotion::ACCOUNTS, budgetVnd: null);
+    $add = app(AddPromotionAccounts::class);
+    $add->handle($staff, $ulid, [$a]);
+    praSubmit($staff, $ulid);
+    $read = praRow($ulid)->submitted_at;
+    $decide = app(DecidePromotion::class);
+    expect(praRefusal(fn () => $add->handle($staff, $ulid, [$b])))->toBe('list_fixed');
+
+    praSave($staff, $ulid, audience: Promotion::ACCOUNTS, budgetVnd: null);                             // back to a draft
+    $add->handle($staff, $ulid, [$b]);
+    praSubmit($staff, $ulid);
+    expect(praRefusal(fn () => $decide->approve($super, $ulid, $read)))->toBe('submitted_again')
+        ->and(praRefusal(fn () => $decide->approve($super, $ulid, praRow($ulid)->submitted_at)))->toBeNull()
+        ->and(praRow($ulid)->status)->toBe('approved');
+});
+
+it('says in words on the audit screen what state a promotion was in before a save', function (string $locale, string $was, string $label, string $words): void {
+    [$staff, $super] = [praStaff(), praStaff('super_admin')];
+    $ulid = praSave($staff, budgetVnd: null);
+    if ($was !== 'draft') {
+        praSubmit($staff, $ulid);
+    }
+    if ($was === 'rejected') {
+        app(DecidePromotion::class)->reject($super, $ulid, praRow($ulid)->submitted_at, 'Chưa phù hợp');
+    }
+    praSave($staff, $ulid, budgetVnd: null, code: 'MAMOI');
+    app()->setLocale($locale);
+    $line = AuditLog::query()->where('action', 'billing.promotion.updated')->sole();
+    $page = Livewire::actingAs($super)->test(AuditIndex::class)->call('openDetail', $line->ulid)->assertSeeInOrder([$label, $words]);
+    $text = preg_replace('/\s+/u', ' ', strip_tags(preg_replace('/<(script|style)\b.*?<\/\1>/su', '', $page->html())));
+
+    expect($line->meta['was_status'])->toBe($was)
+        ->and((new AuditEntryView([], 'BS'))->details($line))->toBe([['label' => $label, 'value' => $words]])
+        ->and($text)->toContain($words)
+        ->not->toContain('was_status')->not->toContain('admin.audit.')->not->toContain('billing.promotion')->not->toMatch('/\b(pending|rejected|budget_vnd)\b/');
+})->with([
+    ['vi', 'draft', 'Trước', 'Bản nháp'], ['vi', 'pending', 'Trước', 'Chờ duyệt'], ['vi', 'rejected', 'Trước', 'Bị từ chối'],
+    ['en', 'pending', 'Before', 'Waiting for approval'], ['ja', 'pending', '変更前', '承認待ち'], ['zh', 'pending', '之前', '待审批'],
+]);
 
 it('keeps a plan copy that a promotion names when its copy is undone, and says so', function (): void {
     $staff = praStaff();
