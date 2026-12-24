@@ -234,7 +234,7 @@ it('draws every on/off switch of the admin with the one shared switch', function
         expect($source)->not->toMatch('/rounded-full[^"]*\bbg-white shadow\b/', $file->getFilename());
     }
     // workflow 1 (in its row loop), domains 1, the look panel 2 (one in a loop), the floating
-    // contact page 5 (the main switch, the dial on the bar, the raised call, one per channel row, the buy button), the general settings
+    // contact page 6 (the main switch, the dial on the bar, the raised call, one per channel row, the buy button, counting taps), the general settings
     // page 1 (the Bộ Công Thương notice), the search settings page 1 (in its field loop: Google, sitemap),
     // the menus screen 3 (auto-add, the large panel, one per display option in a loop), the
     // the product settings page 1 (the phone menu's products tab), the
@@ -249,7 +249,7 @@ it('draws every on/off switch of the admin with the one shared switch', function
     // the editor's switch, and its locked one for a «Bắt buộc» mail), «Giá & bán hàng» 4 (Sắp có, one per feature
     // row in a loop; Gợi ý chọn and Đang bán of the plan being built; Đang bán, one per add-on row in a loop),
     // the rich editor's «Chèn video» 1 (one per player option in a loop)
-    expect($found)->toBe(45);
+    expect($found)->toBe(46);
 });
 
 it('sizes the image picker and theme panel buttons by the shared control tokens', function (string $view, string $marker, string $size): void {

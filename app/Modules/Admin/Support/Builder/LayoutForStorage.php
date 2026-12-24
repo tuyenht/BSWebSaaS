@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Cms\Validation\ValidPageJson;
+use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\SlideButtons;
 use Illuminate\Validation\ValidationException;
 
@@ -19,7 +20,8 @@ use Illuminate\Validation\ValidationException;
  * shows exactly what a save would store. An article grid that names its category by key keeps no
  * old slug beside it (the key wins on the page; the slug would only mislead). Each block keeps its
  * block id and source id (BlockIds) when well-formed and loses a malformed one; with $ids, a block
- * with none (or one an earlier block holds) gets a new one. Holds no state.
+ * with none (or one an earlier block holds) gets a new one. The items of a block are always a list
+ * (BlockLists). Holds no state.
  */
 final readonly class LayoutForStorage
 {
@@ -39,6 +41,7 @@ final readonly class LayoutForStorage
             return $blocks;
         }
 
+        $blocks = BlockLists::blocks($blocks);
         $prose = app(EntryProseBody::class);
         $foreign = 0;
         foreach ($blocks as $index => $block) {

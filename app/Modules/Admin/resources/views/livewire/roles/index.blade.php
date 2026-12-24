@@ -391,9 +391,13 @@
                         <x-bs-admin::list.cell col="f1">{{ $r['pos'] }}</x-bs-admin::list.cell>
                         <x-bs-admin::list.cell col="f2">
                             <span class="flex flex-col items-start gap-0.5">
+                                @if ($membersOn)
                                 <a href="{{ route('admin.users.index', ['nhom' => [$r['key']]]) }}" wire:navigate @if ($first) data-guide="members" @endif
                                     aria-label="{{ __('admin.roles.members_aria', ['members' => $r['membersText'], 'role' => $r['name']]) }}"
                                     class="inline-flex min-h-control items-center text-primary-text hover:underline any-pointer-coarse:min-h-hit">{{ trans_choice('admin.members.x_members', $r['members'], ['n' => $num($r['members'])]) }}</a>
+                                @else
+                                <span class="inline-flex min-h-control items-center any-pointer-coarse:min-h-hit">{{ trans_choice('admin.members.x_members', $r['members'], ['n' => $num($r['members'])]) }}</span>
+                                @endif
                                 @if ($r['invites'] > 0)
                                     <span class="text-caption text-text-muted [overflow-wrap:anywhere]">{{ trans_choice('admin.roles.invites_waiting', $r['invites'], ['n' => $num($r['invites'])]) }}</span>
                                 @endif
