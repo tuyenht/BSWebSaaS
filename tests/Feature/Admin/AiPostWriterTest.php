@@ -381,6 +381,9 @@ it('keeps the brief typed here when a draft was begun in another tab meanwhile',
     awpOutlined($this->user);
 
     awpOn(fn () => $here->call('open')->assertSet('asks', true)->call('startOver')->assertSet('step', 'brief')->assertSet('form.topic', 'Chủ đề gõ ở đây'));
+
+    // the brief of a draft that was open here is not taken for a new post
+    awpOn(fn () => $here->call('resumeDraft')->assertSet('step', 'outline')->call('startOver')->assertSet('form.topic', 'Chọn thép làm nhà xưởng'));
 });
 
 it('drops no written draft by the keyboard shortcut of the brief, only by its button', function (): void {

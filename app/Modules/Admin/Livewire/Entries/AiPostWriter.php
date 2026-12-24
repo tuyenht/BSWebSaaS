@@ -86,10 +86,6 @@ class AiPostWriter extends Component
     #[Locked]
     public bool $asks = false;
 
-    /** The brief on screen was typed before the draft that is asked about was known here. */
-    #[Locked]
-    public bool $typedBefore = false;
-
     /** @var array{ulid: string, run: int, status: string, words_charged: int}|null */
     #[Locked]
     public ?array $seen = null;
@@ -137,7 +133,6 @@ class AiPostWriter extends Component
         $view = $this->drafts()->open($user, $this->entryId(), $this->locale);
         if ($view !== null) {
             $this->refusal = '';
-            $this->typedBefore = $this->seen === null || ($this->asks && $this->typedBefore);
             // the draft the person left open a moment ago goes on; one from another time is asked about first
             $this->asks = $this->seen === null || $this->asks || $this->seen['ulid'] !== $view['ulid'];
             if ($this->asks) {
@@ -169,17 +164,17 @@ class AiPostWriter extends Component
     }
 
     /**
-     * «Bắt đầu bài mới»: an empty brief, or the one typed here before the draft was known. The draft there is cleared
-     * only by start(), under its lock.
+     * «Bắt đầu bài mới»: an empty brief, or the one the person was at when a draft from elsewhere came up. The draft
+     * there is cleared only by start(), under its lock.
      */
     public function startOver(): void
     {
         $this->say('');
         $this->asks = false;
-        $this->step = 'brief';
-        if (! $this->typedBefore) {
+        if ($this->step !== 'brief') {
             $this->form = AiPostBriefForm::blank();
         }
+        $this->step = 'brief';
         $this->refused($this->user());
         $this->seedTopic();
     }

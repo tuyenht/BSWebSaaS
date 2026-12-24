@@ -76,10 +76,10 @@ trait EditsAiPostBrief
     }
 
     /** Start the topic from the post's title when nothing was typed. */
-    private function seedTopic(bool $always = false): void
+    private function seedTopic(): void
     {
         $form = AiPostBriefForm::read($this->form);
-        if ($always || trim($form['topic']) === '') {
+        if (trim($form['topic']) === '') {
             $this->form = [...$form, 'topic' => trim($this->title)];
         }
     }

@@ -22,18 +22,21 @@
      this moment, as a copy (an answer still on its way changes $wire.seen in place); every press that spends words
      sends it along. aim(): a press on a button names the state shown as it goes down: a pointer and Space click as
      they come up, a held Enter goes on clicking. release(): a while after that same press came up, once it has
-     clicked, the next one looks for itself. A key pressed with Ctrl or ⌘ is not kept: on a Mac nothing says it came up. --}}
+     clicked, the next one looks for itself. A key is not kept with Ctrl or ⌘ down: on a Mac
+     nothing says it came up. --}}
 <div x-data="{
          wide: false, rules: false, opening: false,
          aimed: {},
          state() { return JSON.parse(JSON.stringify($wire.seen ?? null)); },
          aim(event) {
              const by = event.type === 'pointerdown' ? 'pointer' : event.key;
+             if (by === 'Meta') this.letKeysGo();
              if (event.repeat || ! ['pointer', ' ', 'Enter'].includes(by)) return;
              delete this.aimed[by];
-             if (event.button || event.ctrlKey || event.metaKey || ! event.target.closest?.('button')) return;
+             if (event.button || (by !== 'pointer' && (event.ctrlKey || event.metaKey)) || ! event.target.closest?.('button')) return;
              this.aimed[by] = { at: this.state() };
          },
+         letKeysGo() { this.aimed = this.aimed.pointer ? { pointer: this.aimed.pointer } : {}; },
          release(by) {
              const press = this.aimed[by];
              if (press) setTimeout(() => { if (this.aimed[by] === press) delete this.aimed[by]; }, 400);
@@ -61,7 +64,7 @@
      }" data-ai-writer
      x-init="$wire.$hook('morphed', () => $nextTick(() => { refocus(); land(); }))"
      x-on:ai-writer-open.window="opening = true" x-on:focusin="land()"
-     x-on:pointerdown.window.capture="aim($event)" x-on:keydown.window.capture="aim($event)" x-on:pointercancel.window.capture="delete aimed.pointer" x-on:blur.window="aimed = aimed.pointer ? { pointer: aimed.pointer } : {}"
+     x-on:pointerdown.window.capture="aim($event)" x-on:keydown.window.capture="aim($event)" x-on:pointercancel.window.capture="delete aimed.pointer" x-on:blur.window="letKeysGo()"
      x-on:pointerup.window.capture="release('pointer')" x-on:keyup.window.capture="release($event.key)"
      x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules && $wire.ask === '') { $event.preventDefault(); $wire.runStep(drawn()); }">
     <x-bs-admin::modal work model="shown" dismiss="shut" hold="leaving()" :title="__('entries.write_ai.title')"

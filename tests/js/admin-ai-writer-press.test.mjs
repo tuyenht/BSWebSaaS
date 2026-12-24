@@ -20,12 +20,12 @@ const key = (name, extra = {}) => on({ type: 'keydown', key: name, repeat: false
 test('the page hands every press and release to the rule', () => {
     for (const wired of ['x-on:pointerdown.window.capture="aim($event)"', 'x-on:keydown.window.capture="aim($event)"',
         `x-on:pointerup.window.capture="release('pointer')"`, 'x-on:keyup.window.capture="release($event.key)"',
-        'x-on:pointercancel.window.capture="delete aimed.pointer"', 'x-on:blur.window="aimed = aimed.pointer ? { pointer: aimed.pointer } : {}"']) {
+        'x-on:pointercancel.window.capture="delete aimed.pointer"', 'x-on:blur.window="letKeysGo()"']) {
         assert.ok(root.includes(wired), wired);
     }
 });
 
-for (const [name, press, by] of [['a pointer', down, 'pointer'], ['Space', key(' '), ' '], ['a held Enter', key('Enter'), 'Enter']]) {
+for (const [name, press, by] of [['a pointer', down, 'pointer'], ['a pointer with Ctrl down', { ...down, ctrlKey: true }, 'pointer'], ['Space', key(' '), ' '], ['a held Enter', key('Enter'), 'Enter']]) {
     test(`${name} names the state shown as it goes down, until that same press has come up`, (t) => {
         t.mock.timers.enable({ apis: ['setTimeout'] });
         const { $wire, data } = panel();
@@ -72,6 +72,18 @@ test('a shortcut, a right click, a press beside the buttons and a click without 
         $wire.seen = { run: 2 };
         assert.equal(data.drawn().run, 2);
     }
+});
+
+test('⌘ pressed while a key is held, whose coming up is then not told, leaves no copy behind; a held pointer stays', () => {
+    const { $wire, data } = panel();
+    data.aim(key('Enter'));
+    data.aim(key('Meta', { metaKey: true }));
+    $wire.seen = { run: 2 };
+    assert.equal(data.drawn().run, 2);
+    data.aim(down);
+    data.aim(key('Meta', { metaKey: true }));
+    $wire.seen = { run: 3 };
+    assert.equal(data.drawn().run, 2);
 });
 
 test('no draft yet is a state too', () => {
