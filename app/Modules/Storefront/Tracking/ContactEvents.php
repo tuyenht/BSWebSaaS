@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Tracking;
 
 use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
-use App\Modules\Tenancy\Context\ResolvedHost;
 use App\Modules\Theme\Theming\StorefrontSettings;
 
 /**
@@ -27,33 +26,29 @@ final readonly class ContactEvents
     public function __construct(private StorefrontSettings $settings, private ConsentNotices $notices) {}
 
     /**
-     * The names of the tools the pages of the website in context really tell, by the rules those pages are
-     * printed with: switched on with an accepted id, on a plan with `tracking.integrations`
-     * (ConsentNotices::switchedOn(), one query, skipped where the «Tích hợp» screen was never saved; the
-     * website's main address costs none when the request came to it), and the pixels only where the website asks
-     * for consent, on its own domain.
+     * The website's saved tools (switched on with an accepted id) by name: `runs`, those its pages really
+     * tell, by the rules they are printed with, and `held`, those they do not. A plan without
+     * `tracking.integrations` holds all (one query, skipped where the «Tích hợp» screen was never saved); the
+     * pixels are also held unless the website asks for consent on its own domain (AdPixels::waitsFor(); its
+     * main address costs no query when the request came to it).
      *
-     * @return list<string>
+     * @return array{runs: list<string>, held: list<string>}
      */
-    public function toolNames(): array
+    public function tools(): array
     {
         $tracking = $this->settings->get(GoogleTag::SETTINGS_GROUP, GoogleTag::SETTINGS_KEY);
         if (! is_array($tracking)) {
-            return [];
+            return ['runs' => [], 'held' => []];
         }
-        $on = $this->notices->switchedOn();
-        if (AdPixels::config($on) !== [] && AdPixels::waitsFor($tracking['consent_mode'] ?? null, fn (): bool => AdPixels::runsOnMainAddress($this->here())) !== null) {
+        $saved = $this->notices->saved();
+        $on = $saved['allowed'] ? $saved['on'] : [];
+        if (AdPixels::config($on) !== [] && AdPixels::waitsFor($tracking['consent_mode'] ?? null, fn (): bool => AdPixels::runsOnMainAddress()) !== null) {
             $on = array_diff_key($on, array_flip(AdPixels::TOOLS));
         }
 
-        return array_values(array_intersect_key(self::NAMES, $on));
-    }
-
-    /** What the host of this request resolved to (none in a job or a command). */
-    private function here(): ?ResolvedHost
-    {
-        $resolved = request()->attributes->get(ResolvedHost::class);
-
-        return $resolved instanceof ResolvedHost ? $resolved : null;
+        return [
+            'runs' => array_values(array_intersect_key(self::NAMES, $on)),
+            'held' => array_values(array_intersect_key(self::NAMES, array_diff_key($saved['on'], $on))),
+        ];
     }
 }
