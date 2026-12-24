@@ -1,0 +1,319 @@
+<?php
+
+use App\Modules\Admin\Http\Middleware\ResumePausedSite;
+use App\Modules\Admin\Livewire\AcceptInvitation;
+use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Livewire\AdvancedSettings;
+use App\Modules\Admin\Livewire\Dashboard;
+use App\Modules\Admin\Livewire\ForgotPassword;
+use App\Modules\Admin\Livewire\Login;
+use App\Modules\Admin\Livewire\NotMe;
+use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Admin\Support\SupportSignIn;
+use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Role;
+use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
+use App\Modules\Tenancy\Models\Site;
+use App\Modules\Tenancy\Models\SiteSetting;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Testing\TestResponse;
+use Livewire\Livewire;
+use Livewire\Mechanisms\HandleComponents\CorruptComponentPayloadException;
+
+/*
+ * A page of a website's admin opened while the website was open, and used after it stopped being open:
+ * the update it sends (/livewire/update, over HTTP as its script does) is answered by the same rule as
+ * opening that page, and what it asked for is not done. The pages that stay open on such a website keep
+ * their updates; the platform console has no website to ask about.
+ */
+
+const OT_UA = 'Mozilla/5.0 (support desk)';
+
+beforeEach(function (): void {
+    config(['tenancy.assert' => 'strict']);
+    truncateRbac();
+    seedTenancy();
+    DB::connection('pgsql_admin')->statement('truncate site_notifications, users, site_settings, platform_settings, audit_logs restart identity cascade');
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
+    Cache::flush();
+    app()->setLocale('vi');
+    Notification::fake();
+    Mail::fake();
+});
+
+afterEach(function (): void {
+    Livewire::flushState();
+    DB::connection('pgsql_admin')->statement('truncate site_settings restart identity cascade');
+    seedTenancy();
+});
+
+/** A fresh user holding the built-in role $name on website 1. */
+function otMember(string $name): User
+{
+    $tpl = PermissionRegistry::tenantRoleTemplates('corporate')[$name];
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, function () use ($name, $tpl, $user): void {
+        $role = Role::findOrCreate($name, PermissionRegistry::GUARD);
+        $role->forceFill(['level' => $tpl['level'], 'is_system' => true])->save();
+        $role->syncPermissions($tpl['permissions'] === '*' ? PermissionRegistry::TENANT_PERMISSIONS : $tpl['permissions']);
+        $user->assignRole($role);
+    });
+    app(TeamContext::class)->forget();
+
+    return $user;
+}
+
+/** A platform operator holding $role, with the authenticator app the console asks for. */
+function otStaff(string $role): User
+{
+    $user = User::factory()->create(['name' => 'Staff '.$role, 'two_factor_confirmed_at' => now()]);
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user;
+}
+
+function otStatus(string $status): void
+{
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => $status]);
+}
+
+function otStatusNow(): string
+{
+    return (string) DB::connection('pgsql_admin')->table('sites')->where('id', 1)->value('status');
+}
+
+/**
+ * Open the page at $url and keep the snapshot of its $component, as an open tab does.
+ *
+ * @param  class-string  $component
+ */
+function otOpen(object $test, string $url, string $component): string
+{
+    Livewire::flushState(); // each request of a worker starts so (Octane's PrepareLivewireForNextOperation)
+    $html = (string) $test->get($url)->assertOk()->getContent();
+    preg_match_all('/wire:snapshot="([^"]*)"/', $html, $found);
+    foreach ($found[1] as $raw) {
+        $snapshot = html_entity_decode($raw, ENT_QUOTES);
+        if (json_decode($snapshot, true)['memo']['name'] === app('livewire.finder')->normalizeName($component)) {
+            return $snapshot;
+        }
+    }
+
+    throw new RuntimeException("No {$component} on {$url}");
+}
+
+/**
+ * The update an open tab sends: $methods called on the component of each snapshot.
+ *
+ * @param  list<string>  $snapshots
+ * @param  list<string>  $methods
+ */
+function otSend(object $test, array $snapshots, array $methods = ['$refresh'], string $host = 'a.test'): TestResponse
+{
+    Livewire::flushState();
+
+    return $test->postJson("http://{$host}/livewire/update", ['components' => array_map(fn (string $snapshot): array => [
+        'snapshot' => $snapshot, 'updates' => [],
+        'calls' => array_map(fn (string $method): array => ['method' => $method, 'params' => [], 'metadata' => []], $methods),
+    ], $snapshots)], ['X-Livewire' => '1']);
+}
+
+function otSavedSettings(): int
+{
+    return app(Tenancy::class)->enter(1, fn (): int => SiteSetting::query()->where('group_name', 'admin_access')->count());
+}
+
+/** @return list<string> the statements $do runs that read a website's status */
+function otStatusReads(Closure $do): array
+{
+    $reads = [];
+    $on = true;
+    DB::listen(function ($query) use (&$reads, &$on): void {
+        if ($on && str_starts_with($query->sql, 'select "status" from "sites"')) {
+            $reads[] = $query->sql;
+        }
+    });
+    $do();
+    $on = false;
+
+    return $reads;
+}
+
+// ── a website that is not open ───────────────────────────────────────────────────────────────
+
+it('answers an open tab as opening its page would once the website is not open, and does nothing it asked', function (string $status): void {
+    $this->actingAs(otMember('owner'));
+    $tab = otOpen($this, 'http://a.test/admin/settings/advanced', AdvancedSettings::class);
+    otStatus($status);
+
+    $page = (string) $this->get('http://a.test/admin/settings/advanced')->assertForbidden()->getContent();
+    $update = (string) otSend($this, [$tab], ['toggleIp', 'save'])->assertForbidden()->getContent();
+
+    expect($page)->toContain('data-te-page="'.$status.'"')
+        ->and($update)->toContain('data-te-page="'.$status.'"')
+        ->and(otSavedSettings())->toBe(0)
+        ->and(otStatusNow())->toBe($status);
+
+    // the same update goes through once the website is open again: only its status held it
+    otStatus('active');
+    otSend($this, [$tab], ['toggleIp', 'save'])->assertOk();
+    expect(otSavedSettings())->toBe(1);
+})->with(['provisioning', 'suspended', 'archived']);
+
+it('refuses an open tab of a paused trial and leaves it paused, until a page load of its owner or an admin opens it', function (string $role, bool $opens): void {
+    $this->actingAs(otMember($role));
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otStatus('paused');
+
+    expect((string) otSend($this, [$tab])->assertForbidden()->getContent())->toContain('data-te-page="suspended"')
+        ->and(otStatusNow())->toBe('paused')
+        ->and(session()->has('admin.site_reopened'))->toBeFalse()
+        ->and(AuditLog::query()->where('action', 'billing.site.resumed')->count())->toBe(0);
+
+    $this->get('http://a.test/admin')->assertStatus($opens ? 200 : 403);
+    expect(otStatusNow())->toBe($opens ? 'active' : 'paused');
+    otSend($this, [$tab])->assertStatus($opens ? 200 : 403);
+})->with(['owner' => ['owner', true], 'admin' => ['admin', true], 'editor' => ['editor', false]]);
+
+it('refuses an open tab of platform staff on a paused trial', function (): void {
+    $this->actingAs(otStaff('super_admin'));
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otSend($this, [$tab])->assertOk();
+    otStatus('paused');
+
+    otSend($this, [$tab])->assertForbidden();
+    expect(otStatusNow())->toBe('paused');
+});
+
+it('ends a support session whose open tab sends an update once the trial is paused', function (): void {
+    $owner = otMember('owner');
+    $token = app(SupportSignIn::class)->issue(otStaff('support'), Site::query()->findOrFail(1), $owner, 'Khách nhờ sửa trang chủ', 30, OT_UA);
+    $this->withHeader('User-Agent', OT_UA)->get("http://a.test/admin/support/enter?token={$token}")->assertStatus(303);
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otSend($this, [$tab])->assertOk();
+    otStatus('paused');
+
+    otSend($this, [$tab])->assertForbidden();
+
+    $this->assertGuest();
+    expect(otStatusNow())->toBe('paused')
+        ->and(AuditLog::query()->where('action', 'support.session.ended')->sole()->meta)->toBe(['why' => 'site_inactive']);
+});
+
+// ── the pages that stay open ─────────────────────────────────────────────────────────────────
+
+it('keeps the sign-in pages working on a paused trial, and on no other website that is not open', function (string $path, string $component): void {
+    otStatus('paused');
+    $tab = otOpen($this, 'http://a.test'.$path, $component);
+    otSend($this, [$tab])->assertOk();
+    expect(otStatusNow())->toBe('paused');
+
+    foreach (['provisioning', 'suspended', 'archived'] as $status) {
+        otStatus($status);
+        otSend($this, [$tab])->assertForbidden();
+    }
+})->with([
+    'sign in' => ['/admin/login', Login::class],
+    'forgotten password' => ['/admin/forgot-password', ForgotPassword::class],
+]);
+
+it('keeps the account recovery pages working whatever the website\'s status', function (string $path, string $component): void {
+    $tab = otOpen($this, 'http://a.test'.$path, $component);
+
+    foreach (['paused', 'provisioning', 'suspended', 'archived'] as $status) {
+        otStatus($status);
+        otSend($this, [$tab])->assertOk();
+    }
+})->with([
+    '«Không phải tôi»' => ['/admin/email/not-me', NotMe::class],
+    '«Đặt mật khẩu mới»' => ['/admin/reset-password', ResetPassword::class],
+]);
+
+it('shuts the invitation page on a paused trial too, as opening it does', function (): void {
+    $url = 'http://a.test/admin/invitations/'.str_repeat('x', 64);
+    $tab = otOpen($this, $url, AcceptInvitation::class);
+    otSend($this, [$tab])->assertOk();
+    otStatus('paused');
+
+    $this->get($url)->assertForbidden();
+    otSend($this, [$tab])->assertForbidden();
+});
+
+it('leaves the platform console alone', function (): void {
+    $host = (string) config('tenancy.platform_host');
+    otStatus('suspended');
+
+    $guest = otOpen($this, "http://{$host}/login", Login::class);
+    expect(otStatusReads(fn () => otSend($this, [$guest], host: $host)->assertOk()))->toBe([]);
+
+    $this->actingAs(otStaff('super_admin'));
+    $tab = otOpen($this, "http://{$host}/account", Account::class);
+    expect(otStatusReads(fn () => otSend($this, [$tab], host: $host)->assertOk()))->toBe([]);
+});
+
+// ── which page an update belongs to ──────────────────────────────────────────────────────────
+
+it('refuses a tab that names a page without the check as its own', function (): void {
+    config(['app.debug' => false]); // Livewire answers a broken checksum with its own status, as in production
+    $recovery = json_decode(otOpen($this, 'http://a.test/admin/email/not-me', NotMe::class), true);
+    $this->actingAs(otMember('owner'));
+    $tab = json_decode(otOpen($this, 'http://a.test/admin/settings/advanced', AdvancedSettings::class), true);
+    otStatus('suspended');
+    foreach (['path', 'method', 'route'] as $key) {
+        $tab['memo'][$key] = $recovery['memo'][$key];
+    }
+
+    $answer = otSend($this, [(string) json_encode($tab)], ['toggleIp', 'save']);
+
+    expect($answer->exception)->toBeInstanceOf(CorruptComponentPayloadException::class)
+        ->and($answer->status())->toBe(419)
+        ->and(otSavedSettings())->toBe(0);
+});
+
+it('judges each component of an update by its own page, in any order', function (): void {
+    $recovery = otOpen($this, 'http://a.test/admin/email/not-me', NotMe::class);
+    $this->actingAs(otMember('owner'));
+    $tab = otOpen($this, 'http://a.test/admin/settings/advanced', AdvancedSettings::class);
+    otStatus('suspended');
+
+    otSend($this, [$tab, $recovery])->assertForbidden();
+    otSend($this, [$recovery, $tab])->assertForbidden();
+    otSend($this, [$recovery])->assertOk();
+    expect(otSavedSettings())->toBe(0);
+});
+
+// ── the query budget ─────────────────────────────────────────────────────────────────────────
+
+it('costs an update one lookup of the website by its key, however many components it carries', function (): void {
+    $this->actingAs(otMember('owner'));
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    $send = fn (int $components): Closure => fn () => otSend($this, array_fill(0, $components, $tab))->assertOk();
+    $send(1)(); // the caches fill
+    $send(1)();
+
+    $with = countQueries($send(1));
+    $reads = [count(otStatusReads($send(1))), count(otStatusReads($send(3)))];
+
+    $kept = Livewire::getPersistentMiddleware();
+    try {
+        Livewire::setPersistentMiddleware(array_values(array_diff($kept, [EnsureSiteActive::class, ResumePausedSite::class])));
+        $without = countQueries($send(1));
+        $before = [count(otStatusReads($send(1))), count(otStatusReads($send(3)))];
+    } finally {
+        Livewire::setPersistentMiddleware($kept);
+    }
+
+    expect($with)->toBe($without + 1)
+        ->and($reads)->toBe([$before[0] + 1, $before[1] + 1]);
+});
