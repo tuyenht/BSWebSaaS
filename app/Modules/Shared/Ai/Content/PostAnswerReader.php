@@ -157,7 +157,7 @@ final class PostAnswerReader
         array_push($problems, ...self::said($brief, $texts, $prose, $material));
 
         return $problems === []
-            ? new PostReading(new WrittenSection($blocks, $figures = PostFigures::unsupported($material, $texts, $outline->unsureNumbers())), [], $figures)
+            ? new PostReading(new WrittenSection($blocks, $figures = PostFigures::unsupported($material, $texts)), [], $figures)
             : PostReading::refused($problems);
     }
 
@@ -191,7 +191,7 @@ final class PostAnswerReader
         array_push($problems, ...self::said($brief, $texts, $texts, $material));
 
         return $problems === []
-            ? new PostReading(new WrittenFinish($titles, $excerpt, $figures = PostFigures::unsupported($material, $texts, $outline->unsureNumbers())), [], $figures)
+            ? new PostReading(new WrittenFinish($titles, $excerpt, $figures = PostFigures::unsupported($material, $texts)), [], $figures)
             : PostReading::refused($problems);
     }
 

@@ -20,16 +20,6 @@ final readonly class PostReading
     public function __construct(public ?object $value, public array $problems = [], public array $figures = []) {}
 
     /**
-     * The figures worth a repair: those that are certainly not the customer's, no doubtful one.
-     *
-     * @return list<PostFigure>
-     */
-    public function invented(): array
-    {
-        return array_values(array_filter($this->figures, static fn (PostFigure $figure): bool => $figure->doubt === FigureDoubt::Invented));
-    }
-
-    /**
      * An answer that cannot be taken.
      *
      * @param  list<string>  $problems

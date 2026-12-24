@@ -76,8 +76,7 @@ final readonly class PostOutline
      * heading, question or point that stands nowhere in $written, the outline as the AI answered it (always
      * that one, however often it was edited since). Out of such a text the figures, counts and number words
      * that $written holds are blanked, so an invented «30%» never becomes the customer's by a word added
-     * beside it; the numbers among them that may be the customer's all the same are kept as unsure. A row
-     * moved, or left as it was, has no own words.
+     * beside it. A row moved, or left as it was, has no own words.
      */
     public static function edited(self $written, self $now): self
     {
@@ -86,13 +85,12 @@ final readonly class PostOutline
         $rows = [];
         foreach ($now->rows as $row) {
             $own = [];
-            $unsure = [];
             foreach ($row->texts() as $text) {
                 if (! in_array(PostText::clean($text), $answered, true)) {
-                    $own[] = PostFigures::blanked($text, $material, $unsure);
+                    $own[] = PostFigures::blanked($text, $material);
                 }
             }
-            $rows[] = $row->withOwn($own, array_values(array_unique($unsure)));
+            $rows[] = $row->withOwn($own);
         }
 
         return new self($rows);
@@ -111,7 +109,7 @@ final readonly class PostOutline
     /**
      * The outline as it is stored.
      *
-     * @return array{rows: list<array{heading: string, question: string, points: list<string>, words: int, extra: string|null, own: list<string>, unsure: list<string>}>}
+     * @return array{rows: list<array{heading: string, question: string, points: list<string>, words: int, extra: string|null, own: list<string>}>}
      */
     public function toStorage(): array
     {
@@ -132,16 +130,6 @@ final readonly class PostOutline
     public function ownText(): string
     {
         return implode("\n", array_merge(...array_map(static fn (PostOutlineRow $row): array => $row->own, $this->rows)));
-    }
-
-    /**
-     * The numbers in the customer's own texts that the AI wrote too (PostOutlineRow::$unsure).
-     *
-     * @return list<string>
-     */
-    public function unsureNumbers(): array
-    {
-        return array_merge(...array_map(static fn (PostOutlineRow $row): array => $row->unsure, $this->rows));
     }
 
     private static function bounded(int $words): int

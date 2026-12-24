@@ -1,6 +1,5 @@
 <?php
 
-use App\Modules\Shared\Ai\Content\FigureDoubt;
 use App\Modules\Shared\Ai\Content\FigureKind;
 use App\Modules\Shared\Ai\Content\PostFigure;
 use App\Modules\Shared\Ai\Writing\PostAudience;
@@ -167,12 +166,12 @@ it('marks as the customer\'s own what stands nowhere in the outline the AI wrote
 it('gives back what it stored, after a trip through JSON', function (): void {
     $brief = pbBrief(['keyword' => 'thép', 'furtherKeywords' => ['inox'], 'extras' => [PostExtra::Summary], 'rules' => [StyleRule::NoHype], 'notes' => "Dòng 1\nDòng 2",
         'links' => [new PostLink('https://example.com/a', 'Bài')], 'references' => ['Tài liệu'], 'brand' => 'Bảo Sơn', 'about' => ['Xưởng']]);
-    $outline = new PostOutline([new PostOutlineRow('Mục', 'Vì sao?', ['Ý'], 100, PostExtra::Summary, ['Mục'], ['5'])]);
+    $outline = new PostOutline([new PostOutlineRow('Mục', 'Vì sao?', ['Ý'], 100, PostExtra::Summary, ['Mục'])]);
     $section = new WrittenSection([
         new PostBlock(PostBlockKind::Heading, text: 'Mục nhỏ'), new PostBlock(PostBlockKind::List, items: ['a', 'b']),
         new PostBlock(PostBlockKind::Table, head: ['A', 'B'], rows: [['1', '']]), new PostBlock(PostBlockKind::Questions, pairs: [['question' => 'Vì sao?', 'answer' => 'Bền']]),
         new PostBlock(PostBlockKind::Sources, links: [new PostLink('https://example.com', 'Nguồn')]),
-    ], [new PostFigure(FigureKind::Percentage, '30%', 1), new PostFigure(FigureKind::Standard, 'ISO 9001', 2, FigureDoubt::ToCheck)]);
+    ], [new PostFigure(FigureKind::Percentage, '30%', 1), new PostFigure(FigureKind::Standard, 'ISO 9001', 2)]);
     $finish = new WrittenFinish(['Một', 'Hai', 'Ba'], 'Mô tả', [new PostFigure(FigureKind::Year, '1998', 3)]);
 
     foreach ([$brief, pbBrief(), $outline, $section, $finish] as $value) {
@@ -197,12 +196,12 @@ it('refuses a stored value of another shape instead of filling it in', function 
         'a number for a text' => [PostBrief::class, [...$brief, 'topic' => 5]],
         'the outline as it is sent' => [PostOutline::class, pbOutline([100])->payload()],
         'a row with no own words said' => [PostOutline::class, ['rows' => [array_diff_key($row, ['own' => 1])]]],
-        'a row stored before it had unsure numbers' => [PostOutline::class, ['rows' => [array_diff_key($row, ['unsure' => 1])]]],
+        'a row with a field more' => [PostOutline::class, ['rows' => [[...$row, 'unsure' => []]]]],
         'words as a text' => [PostOutline::class, ['rows' => [[...$row, 'words' => '100']]]],
         'a block with the field of another' => [PostBlock::class, ['kind' => 'paragraph', 'items' => ['a']]],
         'a block of null' => [PostBlock::class, ['kind' => 'paragraph', 'text' => null]],
         'a table with a cell missing' => [PostBlock::class, ['kind' => 'table', 'head' => ['A', 'B'], 'rows' => [['1']]]],
-        'a figure that does not say why it is marked' => [PostFigure::class, ['kind' => 'price', 'words' => '5 đồng', 'place' => 0]],
+        'a figure with a field more' => [PostFigure::class, ['kind' => 'price', 'words' => '5 đồng', 'place' => 0, 'doubt' => 'invented']],
         'a section with no list of figures' => [WrittenSection::class, ['blocks' => []]],
     ];
 });

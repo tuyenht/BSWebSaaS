@@ -140,21 +140,16 @@ Mỗi lần gọi đi đúng một đường:
 - **Bật**: cần cả khoá của nhà cung cấp và `AI_WRITE_POST_ENABLED=true` (`config/bs-ai.php`, `write_post`; giới hạn độ dài
   từng ô nằm ở `limits`, vượt thì từ chối kèm tên ô và con số, không tự cắt).
 - **Kiểm câu trả lời** (`Shared\Ai\Content\PostAnswerReader`): sai khuôn, có HTML / Markdown, địa chỉ web khách không
-  đưa, sai ngôn ngữ, nhắc tên dịch vụ AI (trừ khi khách viết về nó), nguồn không phải của khách → sửa một lần rồi báo lỗi, không đưa ra. Con số, giá, năm, tiêu chuẩn,
-  chứng nhận, số điện thoại không có trong dữ liệu của khách (`PostFigures`) → sửa một lần; còn sót thì trả kèm đúng cụm
-  từ ở `toRead` để người đọc lại. Phần kiểm này chỉ giúp người đọc, không biết hết mọi cách viết; những gì chưa đọc được
-  ghi ở đầu lớp `PostFigures`.
-- **Hai loại dấu** (`PostFigure::$doubt`): `Invented` chỉ dành cho thứ chắc chắn không phải của khách, vì mỗi dấu này gọi
-  AI sửa một lần (tốn tiền) và bảo AI bỏ nó đi; mọi trường hợp phân vân là `ToCheck`: chỉ đánh dấu cho người đọc, không gọi
-  sửa, không nói với AI.
-- **Chứng nhận và tiêu chuẩn luôn có dấu**. Là `ToCheck` khi dữ liệu của khách có tên đó (so theo chữ và số, bỏ qua dấu
-  cách, dấu câu); với tiêu chuẩn có số thì có số đó và có nhắc đến họ tiêu chuẩn là đủ («ISO 9001 và 14001»); câu «đạt
-  chứng nhận» không nêu tên thì có chứng nhận hay tiêu chuẩn nào đó là đủ. Còn lại là `Invented`. CO và CQ đứng cạnh nhau là
-  một tên, viết cách nào cũng vậy.
+  đưa, sai ngôn ngữ, nhắc tên dịch vụ AI (trừ khi khách viết về nó), nguồn không phải của khách → sửa một lần rồi báo lỗi, không đưa ra.
+- **Con số chỉ được đánh dấu, không bao giờ gọi sửa** (`PostFigures`): con số, giá, năm, số điện thoại không có trong dữ liệu
+  của khách, và **mọi** chứng nhận, tiêu chuẩn (dù khách có nhắc hay không), được trả kèm đúng cụm từ ở `toRead` để người
+  đọc xem lại. Dấu này không gọi AI thêm lần nào, không nói với AI, không dùng để chọn giữa hai câu trả lời. Không có dấu
+  chỉ khi dữ liệu của khách có đúng giá trị **và** đúng đơn vị theo một cách đọc chắc chắn («1,5 triệu» = «1.500.000 đồng»,
+  «8h30» = «8 giờ 30 phút»); còn phân vân thì đánh dấu, nên có lúc dấu nằm ở con số đúng của khách. Phần kiểm này chỉ giúp
+  người đọc, không biết hết mọi cách viết; những gì chưa đọc được ghi ở đầu lớp `PostFigures`.
 - **Khách sửa dàn ý**: gọi `PostOutline::edited(dàn ý AI trả về, dàn ý khách để lại)`; chỉ chữ khách tự viết (`own` của
-  từng mục) làm chứng cho con số, chữ AI viết thì không. Câu khách sửa được giữ nguyên, trừ con số, số đếm và tên chứng
-  nhận AI đã viết: chỗ đó thành «…». Số không có đơn vị bị xoá như vậy được giữ ở `unsure` của mục (lưu cùng dàn ý; bản lưu
-  thiếu ô này bị từ chối): bài viết nhắc lại thì là `ToCheck`.
+  từng mục) làm chứng cho con số, chữ AI viết thì không. Câu khách sửa được giữ nguyên, trừ con số và số đếm AI đã viết:
+  chỗ đó thành «…», nên bài viết nhắc lại con số ấy thì có dấu.
 - **Lưu để chạy tiếp**: `toStorage()` / `fromStorage()` của đề bài, dàn ý, mục đã viết và phần kết; sai khuôn thì ném
   `PostStorageException`. `payload()` là phần gửi cho AI, không dùng để lưu.
 - **Mỗi bước một slot**: khoá của slot giữ tối đa 265 giây, từ giữ tối đa 385 giây (với `timeout` 90, `budget` 150), nên

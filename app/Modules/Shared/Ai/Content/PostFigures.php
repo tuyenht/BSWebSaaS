@@ -7,24 +7,19 @@ namespace App\Modules\Shared\Ai\Content;
 use App\Modules\Shared\Support\Cast;
 use IntlChar;
 use Normalizer;
+use RuntimeException;
 
 /**
- * Finds what a written text says that a person has to read again: a figure the customer's own texts do not
- * hold, and every certificate or standard. Deterministic, no AI. Pure and stateless.
+ * Finds what a written text says that a person has to read again: every certificate or standard, and every
+ * figure that the customer's own texts do not hold. Deterministic, no AI. Pure and stateless.
  *
- * Invented costs a paid call that tells the AI to drop the figure, so it is only for what is certainly not
- * the customer's. Every doubt is ToCheck: a mark for the reader and nothing else. It is a help for the reader
- * and does not know every spelling.
+ * A mark is a help for the reader and nothing else: it refuses no answer and starts no call. So a figure
+ * goes unmarked only when the material holds its value and its unit in a reading there is no doubt about; a
+ * spelling not known here, or one that may mean two things, is marked. A text that cannot be read is marked
+ * from its start.
  *
  * A certificate or standard is never passed over: whether the customer has it, wants it or lost it is for a
- * person to say, not for the words around it. It is ToCheck when the material holds its name by letters and
- * digits alone; a numbered standard also when the material holds its numbers and any mention of its family
- * («ISO 9001 và 14001»); a claim with no name («đạt chứng nhận») when the material holds any certificate or
- * standard. Only names on the lists below are known.
- *
- * ToCheck too: a number that the material holds only inside a standard or product code; one the caller is not
- * sure of; a price that it holds with no currency («giá 1,5 triệu một bộ»); an address that stands in it
- * behind another one, a mailbox or a hyphen.
+ * person to say. Only names on the lists below are known.
  *
  * What else is a figure: a price, a percentage, a fraction («1/3», «½», «hai phần ba»), a number with a unit
  * (time and «lần» included), a date, a time of day, a phone number, an e-mail address or website name, a
@@ -36,20 +31,22 @@ use Normalizer;
  * the start of a line, a small number in words with no unit («ba cách») and a few names (B2B, 3D, CO2).
  *
  * How it is compared: by value, however it is written: «1.500.000 đồng» and «1,5 triệu» are one price, «8h»
- * and «8:00» one time of day. A number with a unit needs the same unit in the material, or a bare number of a
- * price list («Giá: 500.000»); a percentage needs a percentage; a number with no unit only its value. A date
- * is one value, the day before the month; a whole date vouches for its own day and month, month or year. No
- * unit is converted («24 tháng», «2 năm»).
+ * and «8:00» one time of day. A unit needs the same unit; none is converted («24 tháng», «2 năm»). A number
+ * with no unit needs another with none («5 nhà máy» is not held by «5 năm»), whatever word follows. A price of
+ * 1.000 đồng or more may stand without its currency in a price list («Giá: 500.000») or before what it buys
+ * («2 triệu một bộ»). A date is one value, the day before the month; a whole date vouches for its own day and
+ * month, month or year. Two numbers beside a slash are a month and year only behind «tháng» or «quý»; with a
+ * unit or word behind they are two figures when no fraction is written so («12/24V», not «3/4 inch»).
  *
  * Not read: Japanese, Chinese and Korean numerals, numbers in words of other languages, «nửa», «gấp đôi»,
  * «vạn», "dozen", «hàng trăm», a month by its name alone, a website name whose ending is also a file's (.ai).
- * The 2 of «3 triệu 2» and the «200 nghìn» of «1 triệu 200 nghìn» are read as figures of their own; the 24 of
- * «năm 24» as a year only before a mark, the line's end or a place («năm 24 tại Huế»).
- * Not told apart: «ngày 3/5» and «3/5 khách hàng», the year 2024 and «2024 khách hàng», «8h» as a time or a
+ * A number partly in digits and partly in words is one only after «trăm» («3 trăm năm mươi nghìn»); the 24 of
+ * «năm 24» is a year only before a mark or the line's end; the «3/5» of «3/5 tại Huế» is a share and no day.
+ * Not told apart: «500 khách» and «500 cửa hàng», the year 2024 and «2024 khách hàng», «8h» as a time or a
  * length of time, a figure the material denies («không giảm 30%»).
  *
- * @phpstan-type Figure array{kind: FigureKind, start: int, length: int, parts: list<array{string, string}>, pattern: string|null, counted: bool, also: list<array{string, string}>, near: list<string>}
- * @phpstan-type Known array{values: array<array-key, array<string, true>>, words: string, certified: bool}
+ * @phpstan-type Figure array{kind: FigureKind, start: int, length: int, parts: list<array{string, string}>, pattern: string|null, counted: bool, also: list<array{string, string}>}
+ * @phpstan-type Known array{values: array<array-key, array<string, true>>, words: string, read: bool}
  */
 final class PostFigures
 {
@@ -179,20 +176,15 @@ final class PostFigures
 
     private const string FAMILY = '(?:TCVN|QCVN|QCĐP|TCXDVN|TCXD|TCCS|ISO|IEC|IATF|EN|DIN|JIS|ASTM|ASME|AISI|SAE|ANSI|API|NFPA|GOST|IEEE)';
 
-    private const string STANDARD = '/(?<![\p{Latin}\d])(?:'.self::FAMILY.'[\s\/\-]*){1,4}(?:[A-Z]{1,2}[\s\-]?)?\d+(?:[.:\/\-]\d+)*(?:\/B[A-ZĐ]{1,8})?(?![\p{Latin}\d])/u';
+    private const string STANDARD = '/(?<![\p{Latin}\d])(?:'.self::FAMILY.'[\s\/\-]*){1,4}(?:[A-Z]{1,2}[\s\-]?)?\d{1,8}+(?:[.:\/\-]\d{1,8}+){0,7}(?:\/B[A-ZĐ]{1,8})?(?![\p{Latin}\d])/u';
 
     /** What stands between CO and CQ, the papers of origin and quality that go together: «CO, CQ», «CO/CQ», «CO và CQ». */
     private const string BESIDE = '(?:\s*[,\/&+\-–]\s*|\s+(?:(?:và|and)\s+)?)';
 
-    /** «CQ» by itself: no other word is written so, while «CO» may be a company. */
-    private const string QUALITY = '/(?<![\p{L}\d])C\/?Q(?![\p{L}\d])/iu';
-
     /** Certificates by name; those that are a word of their own in another case ("reach us") are held to their case. */
     private const string CERTIFICATE = '/(?<![\p{Latin}\d])(?:(?-i:CE|UL|REACH|SOC(?:\s?[123])?)|HACCP|c?GMP|FDA|RoHS|ROHS|VietGAP|VIETGAP|Global\s?G\.?A\.?P|GLOBALGAP|OCOP|FSSC(?:\s?22000)?|BRCGS|BRC|BSCI|SMETA|Sedex|SEDEX|FSC|PEFC|OEKO-?TEX|Oeko-?Tex|GOTS|GRS|Halal|HALAL|Kosher|KOSHER|LEED|SGS|TÜV|Energy Star|C\/?O'.self::BESIDE.'C\/?Q|C\/?Q'.self::BESIDE.'C\/?O|PCI[\s\-]DSS|ISO|IATF)(?![\p{Latin}\d])/u';
 
-    private const array CASED_NAMES = ['CE', 'UL', 'REACH', 'SOC'];
-
-    /** Any word of a certificate, whichever it is, with the words that claim it. */
+    /** A claim of a certificate, whichever it is. */
     private const string CERTIFIED = '/(?<![\p{L}])(?:(?:được|đã|đạt|có|sở hữu)\s+)?(?:cấp\s+)?(?:giấy\s+)?(?:chứng nhận|chứng chỉ)(?![\p{L}])|(?<![\p{L}])(?:(?:is|are|been|fully)\s+)?certif(?:ied|y|ies|icates?|ications?)(?![\p{L}])|認証|认证|認證/iu';
 
     private const string EMAIL = '/(?<![\p{L}\d._%+\-])[\p{L}\d._%+\-]+@[\p{L}\d\-]+(?:\.[\p{L}\d\-]+)+/u';
@@ -222,10 +214,9 @@ final class PostFigures
         ['my', '~(?<![\p{L}])tháng\s+(\d{1,2})(?:\s+năm\s+|\s*/\s*)'.self::SHORT_YEAR.'~iu'],
         ['qy', '~(?<![\p{L}])quý\s+(\d)(?:\s+năm\s+|\s*/\s*)'.self::SHORT_YEAR.'~iu'],
         ['my', '~(?<![\d/])(0?[1-9]|1[0-2])/'.self::YEAR.'~u'],
-        ['my', '~(?<![\p{L}\d/.\-]|\d,)(0?[1-9]|1[0-2])/(1[3-9]|2\d|3[0-4])(?![\d/]|[.,]\d)~u'],
         ['dm', '~(?<![\p{L}])ngày\s+(\d{1,2})(?:\s+tháng\s+|/)(\d{1,2})(?![\d/])~iu'],
         ['y', '~(?<![\p{L}])năm\s+'.self::YEAR.'~iu'],
-        ['y', '~(?<![\p{L}])(?<!mỗi\s|một\s|hàng\s|hằng\s|\d\s)năm\s+(\d{2})(?=\s*(?:$|[;:!?)]|[.,](?!\d))|\s+(?:tại|ở|đến)\s)~imu'],
+        ['y', '~(?<![\p{L}])(?<!mỗi\s|một\s|hàng\s|hằng\s|\d\s)năm\h+(\d{2})(?=\h*(?:$|[;:!?)]|[.,](?!\d)))~imu'],
         ['ymd', '~((?:19|20)\d{2})年(\d{1,2})月(\d{1,2})日~u'],
         ['ym', '~((?:19|20)\d{2})年(\d{1,2})月~u'],
         ['y', '~((?:19|20)\d{2})年~u'],
@@ -238,8 +229,8 @@ final class PostFigures
         ['dn', '~(?<![\d.,])(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?'.self::MONTH.'~u'],
     ];
 
-    /** «3/4» or «15/3»: a fraction or a day and month, one value either way. */
-    private const string PAIR = '~(?<![\p{L}\d/]|\d[.,])(0?[1-9]|[12]\d|3[01])/(0?[1-9]|1[0-2])(?![\d/]|[.,]\d)~u';
+    /** «3/4», «15/3», «24/7», «12/24»: a fraction, a day and month or two sizes, by what stands behind it. */
+    private const string PAIR = '(?<![\p{L}\d\/]|\d[.,])(?<first>\d{1,3})\/(?<second>\d{1,3})(?![\d\/]|[.,]\d)';
 
     /** A share in words, by its two numbers; «phần trăm» is a percentage and no share. */
     private const string SHARE = '/(?<![\p{L}])(?:(một|hai|ba|bốn|năm|sáu|bảy|tám|chín)\s+phần\s+(hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười)(?![\p{L}\p{M}])|(one|two|three|four|five|six|seven|eight|nine|an?(?=\s\p{L}+\sof(?![\p{L}])))[\s\-](half|third|quarter|fourth|fifth|sixth|eighth|tenth)s?(?![\p{L}]))/iu';
@@ -249,50 +240,57 @@ final class PostFigures
     /** A phone number: 0 or an international prefix with 8 digits or more, or a 1800/1900 line. */
     private const string PHONE = '/(?<![\d.,])(?:\+\d{1,3}|\(?0)[\s.\-]?\d(?:[\s.\-()]{0,2}\d){7,10}(?!\d)|(?<!\d)1[89]00[\s.\-]?(?!(?:19|20)\d{2}(?!\d))\d(?:[\s.\-]?\d){3,5}(?!\d)/u';
 
-    private const string CLOCK = '/(?<![\d:.,])([01]?\d|2[0-4])(?:\s?h\s?|:|\s?giờ\s)([0-5]\d)(?![\d:]|\s?(?:phút|giây))/iu';
+    private const string CLOCK = '/(?<![\d:.,])([01]?\d|2[0-4])(?:\s?h\s?|:|\s?giờ\s)([0-5]\d)(?:\s?phút(?![\p{L}\p{M}]))?(?![\d:]|\s?(?:phút|giây))/iu';
 
     private const string CODE = '/(?<![\p{L}\d])(?!(?:US|USD|EUR|VND)\d|(?:[mck]?m|dm)[23](?![\p{L}\d]))[A-Za-z]{1,8}-?\d+[A-Za-z]{0,3}(?![\p{L}])/u';
 
     /** Names that hold a digit and state no figure. */
     private const string NAMES = '/(?<![\p{L}\d])(?:B2B|B2C|C2C|D2C|O2O|2D|3D|4D|5S|4G|5G|4K|8K|4P|7P|5W1H|CO2|SO2|NO2|H2O|H2|O2|N2|A3|A4|A5|MP3|MP4|(?<!\d\s)(?:[mck]?m|dm)[23])(?![\p{L}\d])/u';
 
-    /** A number a list or table shows alone: it vouches for any unit. */
+    /** A number with no word behind it, as a price list has it. */
     private const string ALONE = '';
+
+    /** A number bound to a word that is no unit («4 người»). */
+    private const string BOUND = '~';
+
+    /** A number before one of what it buys («2 triệu một bộ»), or before the end of its range. */
+    private const string EACH = '/';
+
+    /** A day and month, or a year. */
+    private const string DATE = 'date';
 
     /** Hours written «8h» or «8 giờ»: a length of time, or the time of day 8:00. */
     private const string HOURS = 'h';
 
-    /** A number bound to a word that is no unit («4 người»): it vouches for its value only. */
-    private const string BOUND = '~';
-
-    /** A number that may be the customer's or not: it vouches for nothing, and what says it is ToCheck. */
-    private const string UNSURE = '?';
-
     /**
      * What a person has to read again in $texts, whose own material is $material: each once per text, in the
-     * order they stand. $unsure are the numbers blanked() gave.
+     * order they stand.
      *
      * @param  list<string>  $texts
-     * @param  list<string>  $unsure
      * @return list<PostFigure>
      */
-    public static function unsupported(string $material, array $texts, array $unsure = []): array
+    public static function unsupported(string $material, array $texts): array
     {
         $known = self::known($material);
-        foreach ($unsure as $value) {
-            $known['values'][$value][self::UNSURE] = true;
-        }
         $found = [];
         foreach ($texts as $place => $text) {
             $text = self::composed($text);
             $chars = mb_str_split($text);
+            $figures = self::figures($text);
+            if ($figures === null) {
+                $found[] = new PostFigure(FigureKind::Number, trim(implode('', array_slice($chars, 0, self::WORDS_MAX))), $place);
+
+                continue;
+            }
             $seen = [];
-            foreach (self::figures($text) as $figure) {
-                $why = $figure['counted'] ? null : self::doubt($figure, $known);
-                $words = $why === null ? '' : trim(implode('', array_slice($chars, $figure['start'], min($figure['length'], self::WORDS_MAX))));
-                if ($why !== null && ! isset($seen[$words])) {
+            foreach ($figures as $figure) {
+                if ($figure['counted'] || self::holds($figure, $known)) {
+                    continue;
+                }
+                $words = trim(implode('', array_slice($chars, $figure['start'], min($figure['length'], self::WORDS_MAX))));
+                if (! isset($seen[$words])) {
                     $seen[$words] = true;
-                    $found[] = new PostFigure($figure['kind'], $words, $place, $why);
+                    $found[] = new PostFigure($figure['kind'], $words, $place);
                 }
             }
         }
@@ -302,109 +300,82 @@ final class PostFigures
 
     /**
      * $text with every figure, count and number word blanked that $written holds: what is left of a text the
-     * customer changed is the customer's own. An address with a path stays: an answer has none but the customer's.
-     * $unsure gets the values of the blanked numbers with no unit: «5» may be the AI's «5 lý do» or a «5 nhà
-     * máy» of the customer's own.
-     *
-     * @param  list<string>  $unsure
-     *
-     * @param-out list<string> $unsure
+     * customer changed is the customer's own. An address with a path stays: an answer has none but the
+     * customer's. So does a certificate, which vouches for nothing.
      */
-    public static function blanked(string $text, string $written, array &$unsure = []): string
+    public static function blanked(string $text, string $written): string
     {
         $text = self::composed($text);
         $chars = mb_str_split($text);
         $known = self::known($written);
+        $figures = self::figures($text);
+        if ($figures === null || ! $known['read']) {
+            return self::BLANK;
+        }
         $kept = '';
         $from = 0;
-        foreach (self::figures($text) as $figure) {
+        foreach ($figures as $figure) {
             $end = $figure['start'] + $figure['length'];
             if (! self::holds($figure, $known) || ($figure['kind'] === FigureKind::Contact && preg_match('~\A[/?#:][\p{L}\d]~u', implode('', array_slice($chars, $end, 2))) === 1)) {
                 continue;
             }
             $kept .= implode('', array_slice($chars, $from, $figure['start'] - $from)).self::BLANK;
             $from = $end;
-            foreach ($figure['parts'] as [$value, $unit]) {
-                if (in_array($unit, [self::ALONE, self::BOUND], true) && is_numeric($value)) {
-                    $unsure[] = $value;
-                }
-            }
         }
 
         return $kept.implode('', array_slice($chars, $from));
     }
 
     /**
-     * What a material holds: its values, each with the units it stands with, its words, and whether it speaks
-     * of any certificate or standard.
+     * What a material holds: its values, each with the units it stands with, and its words; and whether it could be read.
      *
      * @return Known
      */
     private static function known(string $material): array
     {
         $material = self::composed($material);
+        $figures = self::figures($material);
         $values = [];
-        foreach (self::figures($material) as $figure) {
+        foreach ($figures ?? [] as $figure) {
             foreach ([...$figure['parts'], ...$figure['also']] as [$value, $unit]) {
                 $values[$value][$unit] = true;
             }
         }
-        $words = self::read($material)[0];
 
-        return ['values' => $values, 'words' => $words, 'certified' => preg_match(self::CERTIFIED, $words) === 1 || preg_match(self::CERTIFICATE.'i', $words) === 1 || preg_match(self::STANDARD.'i', $words) === 1];
+        return ['values' => $values, 'words' => self::read($material)[0], 'read' => $figures !== null];
     }
 
     /**
-     * Why a figure is to be read again beside what is known, null when that holds it.
+     * Whether what is known holds a figure, by its name or every value of it with its unit. Nothing holds a
+     * certificate or standard: it has neither.
      *
      * @param  Figure  $figure
      * @param  Known  $known
      */
-    private static function doubt(array $figure, array $known): ?FigureDoubt
-    {
-        $held = self::holds($figure, $known);
-        if ($held && ! in_array($figure['kind'], [FigureKind::Certificate, FigureKind::Standard], true)) {
-            return null;
-        }
-        $near = match ($figure['pattern']) {
-            null => self::holds($figure, $known, true),
-            self::CERTIFIED => $known['certified'],
-            default => $figure['near'] !== [] && array_filter($figure['near'], static fn (string $pattern): bool => preg_match($pattern, $known['words']) !== 1) === [],
-        };
-
-        return $held || $near ? FigureDoubt::ToCheck : FigureDoubt::Invented;
-    }
-
-    /**
-     * Whether what is known holds a figure, by its name or every value of it; with $unsure an UNSURE number
-     * counts too, and for a price from 1.000 up one bound to another word.
-     *
-     * @param  Figure  $figure
-     * @param  Known  $known
-     */
-    private static function holds(array $figure, array $known, bool $unsure = false): bool
+    private static function holds(array $figure, array $known): bool
     {
         if ($figure['pattern'] !== null) {
-            return preg_match($figure['pattern'], $known['words']) === 1;
+            // a name too long for a pattern is held by nothing
+            return @preg_match($figure['pattern'], $known['words']) === 1;
         }
         foreach ($figure['parts'] as [$value, $unit]) {
             $units = $known['values'][$value] ?? [];
-            if (! $unsure) {
-                unset($units[self::UNSURE]);
-            }
-            $holds = match (true) {
-                $unit === '%', $unit === '‰' => isset($units[$unit]),
-                $unit === self::ALONE, $unit === self::BOUND => $units !== [],
-                $unit === self::HOURS => isset($units[self::HOURS]) || isset($units['hour']) || isset($units[self::ALONE]),
-                $unsure && isset($units[self::BOUND]) && (float) $value >= 1_000 && in_array($unit, self::CURRENCIES, true) => true,
-                default => isset($units[$unit]) || isset($units[self::ALONE]),
+            $large = (float) $value >= 1_000;
+            $holds = isset($units[$unit]) || match ($unit) {
+                self::ALONE, self::BOUND, self::EACH => isset($units[self::ALONE]) || isset($units[self::BOUND]) || isset($units[self::EACH])
+                    // «từ 2015» is a year, «3/5» by itself a day; a word behind «3/5» makes it a share
+                    || (isset($units[self::DATE]) && ($unit !== self::BOUND || ctype_digit($value)))
+                    || ($unit !== self::BOUND && $large && isset($units['vnd'])),
+                self::HOURS => isset($units['hour']),
+                'vnd' => $large && isset($units[self::ALONE]),
+                default => false,
             };
             if (! $holds) {
                 return false;
             }
         }
 
-        return true;
+        return $figure['parts'] !== [];
     }
 
     /** A text in whole letters: one pasted from a Mac may hold its accents apart from them. */
@@ -443,26 +414,33 @@ final class PostFigures
     /**
      * Every figure of a text, in order: what it is, where (in characters), its values with their units,
      * or the pattern that finds the same name in the material. Each kind takes its part of the text away
-     * from the ones after it, so a phone number is never read as an amount.
+     * from the ones after it, so a phone number is never read as an amount. Null when a pattern gave up.
      *
-     * @return list<Figure>
+     * @return list<Figure>|null
      */
-    private static function figures(string $text): array
+    private static function figures(string $text): ?array
+    {
+        try {
+            return self::inOrder($text);
+        } catch (RuntimeException) {
+            return null;
+        }
+    }
+
+    /** @return list<Figure> */
+    private static function inOrder(string $text): array
     {
         [$text, $places] = self::read($text);
         $left = $text;
         $found = [];
-        $add = static function (FigureKind $kind, int $offset, string $words, array $parts, ?string $pattern = null, bool $counted = false, array $also = [], array $near = []) use (&$found, $places): void {
+        $add = static function (FigureKind $kind, int $offset, string $words, array $parts, ?string $pattern = null, bool $counted = false, array $also = []) use (&$found, $places): void {
             /**
              * @var list<array{string, string}> $parts
              * @var list<array{string, string}> $also
-             * @var list<string> $near
              */
             $start = $places[$offset];
-            $found[$offset] = ['kind' => $kind, 'start' => $start, 'length' => $places[$offset + strlen($words) - 1] + 1 - $start, 'parts' => $parts, 'pattern' => $pattern, 'counted' => $counted, 'also' => $also, 'near' => $near];
+            $found[$offset] = ['kind' => $kind, 'start' => $start, 'length' => $places[$offset + strlen($words) - 1] + 1 - $start, 'parts' => $parts, 'pattern' => $pattern, 'counted' => $counted, 'also' => $also];
         };
-        // «SUS304», «ISO 14001»: the number of a name may be meant without it
-        $numbers = static fn (string $name): array => array_map(static fn (string $number): array => [$number, self::UNSURE], preg_match_all('/\d+/', $name, $m) > 0 ? $m[0] : []);
         $unit = self::unitPattern();
 
         foreach ([self::EMAIL, self::DOMAIN] as $pattern) {
@@ -470,29 +448,23 @@ final class PostFigures
                 $name = preg_replace('/\Awww\./i', '', $m[0]) ?? $m[0];
                 $name = preg_quote($name, '~').'(?![\p{L}\d\-@]|[._][\p{L}\d])~iu';
                 // a mailbox behind a slash is one of two, a website may be a page of the one before it
-                $add(FigureKind::Contact, $offset, $m[0], [], '~(?:'.($pattern === self::EMAIL ? '(?<=/)|' : '').PostText::ADDRESS_BEGINS.')'.$name, near: ['~(?<![\p{L}\d])'.$name]);
+                $add(FigureKind::Contact, $offset, $m[0], [], '~(?:'.($pattern === self::EMAIL ? '(?<=/)|' : '').PostText::ADDRESS_BEGINS.')'.$name);
             }
         }
         foreach (self::DATES as [$order, $pattern]) {
             foreach (self::take($left, $pattern) as [$offset, $m]) {
-                [$value, $within] = self::date($order, $m);
-                $add(FigureKind::Year, $offset, $m[0], [[$value, self::BOUND]], null, false, array_map(static fn (string $part): array => [$part, self::BOUND], $within));
+                $dates = self::date($order, $m);
+                $add(FigureKind::Year, $offset, $m[0], array_slice($dates, 0, 1), also: $dates);
             }
         }
         foreach (self::take($left, self::PHONE) as [$offset, $m]) {
             $digits = (string) preg_replace('/\D+/', '', $m[0]);
             $add(FigureKind::Phone, $offset, $m[0], [['phone '.(preg_replace('/\A(?:84|0)(?=\d{8})/', '', $digits) ?? $digits), self::BOUND]]);
         }
-        foreach (self::take($left, self::STANDARD) as [$offset, $m]) {
-            preg_match_all('/'.self::FAMILY.'/u', $m[0], $families);
-            $near = array_map(static fn (array $number): string => '/(?<!\d)'.$number[0].'(?!\d)/', $numbers($m[0]));
-            $add(FigureKind::Standard, $offset, $m[0], [], self::sameCertificate($m[0]), also: $numbers($m[0]), near: ['/(?<!\p{L})(?:'.implode('|', $families[0]).')(?!\p{L})/iu', ...$near]);
-        }
-        foreach (self::take($left, self::CERTIFICATE) as [$offset, $m]) {
-            $add(FigureKind::Certificate, $offset, $m[0], [], preg_match(self::QUALITY, $m[0]) === 1 ? self::QUALITY : self::sameCertificate($m[0]));
-        }
-        foreach (self::take($left, self::CERTIFIED) as [$offset, $m]) {
-            $add(FigureKind::Certificate, $offset, $m[0], [], self::CERTIFIED);
+        foreach ([self::STANDARD, self::CERTIFICATE, self::CERTIFIED] as $pattern) {
+            foreach (self::take($left, $pattern) as [$offset, $m]) {
+                $add($pattern === self::STANDARD ? FigureKind::Standard : FigureKind::Certificate, $offset, $m[0], []);
+            }
         }
         self::take($left, self::NAMES);
         foreach (self::take($left, self::CLOCK) as [$offset, $m]) {
@@ -507,10 +479,18 @@ final class PostFigures
             .'|^\s*\d{1,2}[.)](?=\s)/imu');
         // «tháng 5» the month; «mỗi tháng 5 khách» and «24 tháng 12 ngày» are not
         foreach (self::take($left, '/(?<!mỗi\s)(?<!một\s)(?<!hàng\s)(?<!hằng\s)(?<!\d\s)(?<![\p{L}])tháng\s+(0?[1-9]|1[0-2])(?![%\/\d]|\s%|[.,]\d)(?!'.self::SCALED.'|'.self::COUNTED.'|'.$unit.')/iu') as [$offset, $m]) {
-            $add(FigureKind::Year, $offset, $m[0], [[self::date('m', $m)[0], self::BOUND]]);
+            $add(FigureKind::Year, $offset, $m[0], self::date('m', $m));
         }
-        foreach (self::take($left, self::PAIR) as [$offset, $m]) {
-            $add(FigureKind::Number, $offset, $m[0], [[(int) $m[1].'/'.(int) $m[2], self::BOUND]]);
+        $pairs = $left;
+        foreach (self::take($left, '/'.self::PAIR.'(?:'.$unit.')?/iu') as [$offset, $m]) {
+            [$first, $second] = [(int) $m['first'], (int) $m['second']];
+            $own = self::unitName($m['unit'] ?? '') ?? self::noUnit($pairs, $offset + strlen($m[0]));
+            // a word makes «3/5» a share; «20/11 tại Huế» and «3/5 đến 5/5» are none and stay days
+            $own = $own === self::EACH || ($own === self::BOUND && $first >= $second) ? self::ALONE : $own;
+            // no share is written «12/24»: two figures, where something is measured or counted
+            $two = $own !== self::ALONE && $first > 1 && $second > $first && $second % $first === 0;
+            $add($own === self::ALONE || $own === self::BOUND ? FigureKind::Number : FigureKind::Amount, $offset, $m[0], $two ? [[(string) $first, $own], [(string) $second, $own]] : [["{$first}/{$second}", $own]],
+                also: $own === self::ALONE ? [["{$first}/{$second}", self::DATE]] : []);
         }
         foreach (self::take($left, '/(?:(?<![\d.,])\d{1,3}\s?)?[\x{BC}-\x{BE}\x{2150}-\x{215E}]/u') as [$offset, $m]) {
             $whole = (string) preg_replace('/\D+/u', '', $m[0]);
@@ -523,7 +503,7 @@ final class PostFigures
         }
         foreach (self::take($left, self::CODE) as [$offset, $m]) {
             // «m2», «24h» and the like start with their number: a unit alone is no code
-            $add(FigureKind::Number, $offset, $m[0], [], self::sameName($m[0]), also: $numbers($m[0]));
+            $add(FigureKind::Number, $offset, $m[0], [], self::sameName($m[0]));
         }
         self::digits($left, $unit, $add);
         self::words($left, $unit, $add);
@@ -533,11 +513,10 @@ final class PostFigures
     }
 
     /**
-     * A date as the one value it is compared by, and the dates it holds: a whole one its day and month, its
-     * month and its year.
+     * The dates that a date holds, itself first: a whole one its day and month, its month and its year too.
      *
      * @param  array<array-key, string>  $groups  the match of a pattern of DATES
-     * @return array{string, list<string>}
+     * @return list<array{string, string}>
      */
     private static function date(string $order, array $groups): array
     {
@@ -556,22 +535,14 @@ final class PostFigures
         if ($month > 12 && $day <= 12) {
             [$day, $month] = [$month, $day];
         }
-        $of = [];
-        if ($day > 0) {
-            $of[] = $year > 0 ? "{$day}/{$month}/{$year}" : '';
-            $of[] = "{$day}/{$month}";
-        }
-        if ($quarter > 0) {
-            $of[] = "quarter {$quarter}/{$year}";
-        }
-        if ($month > 0) {
-            $of[] = $year > 0 ? "month {$month}/{$year}" : '';
-            $of[] = "month {$month}";
-        }
-        $of[] = $year > 0 ? (string) $year : '';
-        $of = array_values(array_filter($of, static fn (string $value): bool => $value !== ''));
+        $behind = $year > 0 ? "/{$year}" : '';
 
-        return [$of[0] ?? '', array_slice($of, 1)];
+        return array_map(static fn (string $date): array => [$date, self::DATE], array_values(array_unique([
+            ...($day > 0 ? ["{$day}/{$month}{$behind}", "{$day}/{$month}"] : []),
+            ...($quarter > 0 ? ["quarter {$quarter}{$behind}"] : []),
+            ...($month > 0 ? ["month {$month}{$behind}", "month {$month}"] : []),
+            ...($year > 0 ? [(string) $year] : []),
+        ])));
     }
 
     /**
@@ -598,18 +569,22 @@ final class PostFigures
     }
 
     /**
-     * Numbers in digits, with the currency before them, the second number of a range, what multiplies them
-     * («3 trăm nghìn tỷ», «3tr5», «1 triệu rưỡi», "2 and a half million", "$3M") and the unit.
+     * Numbers in digits, with the currency before them, the second number of a range or the others of a
+     * measure («120 x 60 cm»), what multiplies them or follows as a part of them («3 trăm nghìn tỷ», «3tr5»,
+     * «3 triệu 4», «1 triệu 200 nghìn», «1 triệu rưỡi», "2 and a half million", "$3M") and the unit.
      *
      * @param  callable(FigureKind, int, string, list<array{string, string}>, string|null, bool, list<array{string, string}>=): void  $add
      */
     private static function digits(string &$left, string $unit, callable $add): void
     {
         $word = '(?:k|nghìn|ngàn|triệu|tr|tỷ|tỉ|thousand|million|billion)(?![\p{L}\d])|[千万億亿]';
-        $scale = '(?<scale>'.$word.'|(?(<before>)[mb]n?(?![\p{L}\d])|(?!))|(?:triệu|tr|tỷ|tỉ)(?=\d{1,3}(?![\p{L}\d])))(?<rest>(?<=triệu|tr|tỷ|tỉ)\d{1,3})?(?:\s?(?<over>'.$word.'))?';
+        $scale = '(?<scale>'.$word.'|(?(<before>)[mb]n?(?![\p{L}\d])|(?!))|(?:triệu|tr|tỷ|tỉ)(?=\d{1,3}(?![\p{L}\d])))'
+            // a number apart from its scale belongs to it only where nothing else can be counted by it
+            .'(?<rest>(?<=triệu|tr|tỷ|tỉ)\d{1,3}|(?<=triệu|tỷ|tỉ|nghìn|ngàn)\s\d{1,3}(?=\h*(?:\R|\z|[;:!?)]|[.,](?!\d))|\s(?:một|mỗi)\s))?'
+            .'(?<smaller>(?:(?<=tỷ|tỉ)\s\d{1,3}\s?triệu(?![\p{L}\d]))?(?:(?<=triệu|tr|tỷ|tỉ)\s\d{1,3}(?:\străm)?\s?(?:nghìn|ngàn|k)(?![\p{L}\d]))?)(?:\s?(?<over>'.$word.'))?';
         $pattern = '/(?:(?<before>US\$|[$€£¥₫]|(?<![\p{L}])(?:USD|EUR|VNĐ|VND))\s?)?(?<!\d)(?<!\d[.,])(?<first>'.self::NUMBER.')'
-            .'(?:\s?(?:-|–|—|~|〜|(?<=\s)(?:đến|tới|to)(?=\s))\s?(?<second>'.self::NUMBER.'))?'
-            .'(?<and>'.self::HALF.')?(?:\s?(?<tens>trăm|chục|hundred)(?![\p{L}\p{M}\d])(?<fifty>'.self::HALF.')?)?(?:\s?'.$scale.')?(?<half>'.self::HALF.')?(?:'.$unit.')?(?<more>'.self::HALF.')?/iu';
+            .'(?<others>\s?(?:-|–|—|~|〜|(?<=\s)(?:đến|tới|to)(?=\s))\s?'.self::NUMBER.'|(?:\s?[x×]\s?'.self::NUMBER.'){1,3})?'
+            .'(?<and>'.self::HALF.')?(?:\s?(?<tens>trăm|chục|hundred)(?![\p{L}\p{M}\d])(?:(?<fifty>'.self::HALF.')|(?<spoken>(?<=trăm)\s'.SpokenNumbers::BELOW_HUNDRED.'))?)?(?:\s?'.$scale.')?(?<half>'.self::HALF.')?(?:'.$unit.')?(?<more>'.self::HALF.')?/iu';
         $text = $left;
         foreach (self::take($left, $pattern) as [$offset, $m]) {
             $after = $offset + strlen($m[0]);
@@ -619,10 +594,14 @@ final class PostFigures
             $over = self::SCALES[mb_strtolower($m['over'] ?? '')] ?? 1;
             $last = $over > 1 ? $over : $scale;
             $scale *= $over;
-            $rest = $m['rest'] ?? '';
-            $more = (($m['and'] ?? '').($m['fifty'] ?? '') === '' ? 0 : $tens * $scale / 2) + (($m['half'] ?? '').($m['more'] ?? '') === '' ? 0 : $last / 2) + (int) $rest * $scale / 10 ** strlen($rest);
+            $rest = trim($m['rest'] ?? '');
+            preg_match_all('/(\d+)(\străm)?\s?(\p{L}+)/iu', $m['smaller'] ?? '', $smaller, PREG_SET_ORDER);
+            $more = (($m['and'] ?? '').($m['fifty'] ?? '') === '' ? 0 : $tens * $scale / 2) + (($m['half'] ?? '').($m['more'] ?? '') === '' ? 0 : $last / 2) + (int) $rest * $scale / 10 ** strlen($rest)
+                + array_sum(array_map(static fn (array $part): int => (int) $part[1] * ($part[2] === '' ? 1 : 100) * (self::SCALES[mb_strtolower($part[3])] ?? 0), $smaller))
+                + (SpokenNumbers::value(explode(' ', trim(mb_strtolower($m['spoken'] ?? '')))) ?? 0) * $scale;
             $name = self::unitName($m['unit'] ?? '') ?? self::unitName($m['before'] ?? '');
-            $numbers = array_values(array_filter([$m['first'], $m['second'] ?? ''], static fn (string $n): bool => $n !== ''));
+            preg_match_all('/'.self::NUMBER.'/u', $m['others'] ?? '', $others);
+            $numbers = [$m['first'], ...$others[0]];
             $own = $name ?? self::noUnit($text, $after);
             $values = array_map(static fn (string $n): string => self::value($n, $tens * $scale), $numbers);
             if ($more > 0) {
@@ -633,13 +612,10 @@ final class PostFigures
                 [$own, $also] = self::hours($values, $m['unit'] ?? '');
             }
             $parts = array_map(static fn (string $value): array => [$value, $own], $values);
-            // «10 500» may be one number or two, unless something measures or multiplies it: a material holds both readings
-            foreach ($name === null && $tens * $scale === 1 ? $numbers : [] as $number) {
-                foreach (str_contains($number, ' ') ? explode(' ', $number) : [] as $piece) {
-                    $also[] = [self::value($piece), self::ALONE];
-                }
-            }
             $isYear = $tens * $scale === 1 && $name === null && array_filter($numbers, static fn (string $n): bool => preg_match('/\A(?:19|20)\d{2}\z/', $n) !== 1) === [];
+            if ($isYear) {
+                $also = array_map(static fn (string $value): array => [$value, self::DATE], $values);
+            }
             $kind = match (true) {
                 $name === '%', $name === '‰' => FigureKind::Percentage,
                 in_array($name, self::CURRENCIES, true) => FigureKind::Price,
@@ -699,11 +675,11 @@ final class PostFigures
         }
     }
 
-    /** ALONE, or BOUND when a word follows the number that ends at $end. */
+    /** ALONE, EACH before one of what a price buys or the end of a range («2 triệu đến 3 triệu đồng»), or BOUND to another word that follows the number that ends at $end. */
     private static function noUnit(string $text, int $end): string
     {
-        // «120 x 60 cm»: a measure, not a word the number belongs to; what was taken out was a word («10 chứng nhận»)
-        return preg_match('/\G\s?(?![x×]\s?\d)[\p{L}\x01'.self::BLANK.']/iu', $text, offset: $end) === 1 ? self::BOUND : self::ALONE;
+        // what was taken out was a word («1.500 chứng nhận»)
+        return preg_match('/\G\s?(?:(?<each>(?:một|mỗi|per|each|an?)\s|(?:đến|tới|to)\s\d)|[\p{L}\x01])/iu', $text, $m, 0, $end) !== 1 ? self::ALONE : (isset($m['each']) ? self::EACH : self::BOUND);
     }
 
     /** A unit after a number, by its name in the pattern `unit`: letters end at a letter or digit, signs and Japanese or Chinese ones anywhere. */
@@ -740,14 +716,6 @@ final class PostFigures
         return null;
     }
 
-    /** The pattern that finds the same standard or certificate in a text, by its letters and digits alone; «ISO 9001» stands in «ISO 9001:2015» and «ISO» in «ISO9001», not the other way. */
-    private static function sameCertificate(string $name): string
-    {
-        preg_match_all('/\p{L}|\d+/u', $name, $parts);
-
-        return '/(?<![\p{Latin}\d])'.implode('[^\p{L}\d]{0,3}', $parts[0]).(preg_match('/\d\z/', $name) === 1 ? '(?!\d)' : '(?!\p{Latin})').'/u'.(in_array($name, self::CASED_NAMES, true) ? '' : 'i');
-    }
-
     /** The pattern that finds the same code in a text, spaces, hyphens and case aside. */
     private static function sameName(string $name): string
     {
@@ -780,13 +748,16 @@ final class PostFigures
      * Every match of $pattern, with its place in bytes, taken out of $left: a filler of the same length
      * stays, so the places of what is left do not move.
      *
+     *
      * @return list<array{int, array<array-key, string>}>
+     *
+     * @throws RuntimeException when the pattern gives up on the text
      */
     private static function take(string &$left, string $pattern): array
     {
         $taken = [];
         if (preg_match_all($pattern, $left, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) === false) {
-            return [];
+            throw new RuntimeException(preg_last_error_msg());
         }
         $kept = '';
         $from = 0;

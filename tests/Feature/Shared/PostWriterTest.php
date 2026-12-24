@@ -4,7 +4,6 @@ use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\AiUsageMeter;
 use App\Modules\Shared\Ai\AnthropicPostWriter;
-use App\Modules\Shared\Ai\Content\FigureDoubt;
 use App\Modules\Shared\Ai\Content\FigureKind;
 use App\Modules\Shared\Ai\Content\PostFigure;
 use App\Modules\Shared\Ai\CurrentWritingGuide;
@@ -162,50 +161,37 @@ it('fails as the provider when a call throws, and does not send it again', funct
     expect(pwtFailure(fn () => app(PostWriter::class)->outline(pwtBrief()))->failure)->toBe(PostWriterFailure::Provider)->and($calls)->toBe(1);
 });
 
-it('asks once more without a figure the customer never gave, and returns what is left to be read again', function (): void {
-    $invented = pwtBlocks(PWT_TEXT.' Tiết kiệm 30% chi phí, bảo hành 24 tháng, từ 1998.');
-    $sent = pwtFake($invented, pwtBlocks(PWT_TEXT.' Tiết kiệm 30% chi phí.'));
-    $written = app(PostWriter::class)->section(pwtBrief(), pwtOutline(), 0);
+it('makes no second call for a figure, certificate or standard, and hands on each to be read again', function (): void {
+    $sent = pwtFake(pwtBlocks(PWT_TEXT.' Tiết kiệm 30% chi phí, bảo hành 24 tháng, từ 1998, đạt ISO 9001.'), pwtBlocks());
+    $meter = new AiUsageMeter;
+    $written = app(PostWriter::class)->section(pwtBrief(), pwtOutline(), 0, meter: $meter);
 
-    expect($sent[1]['fix'])->toBe(['Not in the customer\'s material, say it without this figure or name: 30%', 'Not in the customer\'s material, say it without this figure or name: 1998'])
-        ->and($written->text())->toEndWith('30% chi phí.')
-        ->and($written->toRead)->toEqual([new PostFigure(FigureKind::Percentage, '30%', 0)]);
+    expect($sent)->toHaveCount(1)->and($meter->calls())->toBe(1)
+        ->and($written->text())->toEndWith('đạt ISO 9001.')
+        ->and($written->toRead)->toEqual([new PostFigure(FigureKind::Percentage, '30%', 0), new PostFigure(FigureKind::Year, '1998', 0), new PostFigure(FigureKind::Standard, 'ISO 9001', 0)]);
 });
 
-it('keeps an accepted answer when the repair is worse, refused or never comes', function (?array $second): void {
-    pwtFake(...array_filter([pwtBlocks(PWT_TEXT.' Tiết kiệm 30% chi phí.'), $second]));
+it('takes the repaired answer whatever figures it holds, and tells the AI of none', function (): void {
+    $sent = pwtFake(pwtBlocks(PWT_TEXT.' Tiết kiệm 30% <b>chi phí</b>.'), pwtBlocks(PWT_TEXT.' Tiết kiệm 40% chi phí trong 5 năm.'));
     $written = app(PostWriter::class)->section(pwtBrief(), pwtOutline(), 0);
 
-    expect($written->text())->toEndWith('30% chi phí.')->and($written->toRead)->toHaveCount(1);
-})->with([
-    'more figures' => [pwtBlocks(PWT_TEXT.' Tiết kiệm 40% chi phí trong 5 năm.')],
-    'refused' => [['blocks' => []]],
-    'the call throws' => [null],
-]);
-
-it('hands on a certificate the customer names to be checked, with no repair for it', function (): void {
-    $sent = pwtFake(pwtBlocks(PWT_TEXT.' Xưởng đạt ISO 9001.'));
-    $written = app(PostWriter::class)->section(pwtBrief(['notes' => 'Thép không gỉ của xưởng đạt ISO 9001.']), pwtOutline(), 0);
-
-    expect($sent)->toHaveCount(1)->and($written->toRead)->toEqual([new PostFigure(FigureKind::Standard, 'ISO 9001', 0, FigureDoubt::ToCheck)]);
+    expect($sent)->toHaveCount(2)->and($sent[1]['fix'])->toBe(['Block 1 holds HTML: plain text only.'])
+        ->and(array_column($written->toRead, 'words'))->toBe(['40%', '5 năm']);
 });
 
-it('makes no repair call for a doubt: a name spelled otherwise, a number the customer and the AI both wrote', function (): void {
+it('fails as the provider when the repair of a refused answer throws', function (): void {
+    pwtFake(['blocks' => []]);
+
+    expect(pwtFailure(fn () => app(PostWriter::class)->section(pwtBrief(), pwtOutline(), 0))->failure)->toBe(PostWriterFailure::Provider);
+});
+
+it('marks a number the customer and the AI both wrote, and a certificate the customer names', function (): void {
     $sent = pwtFake(pwtBlocks(PWT_TEXT.' Xưởng đạt chứng nhận ISO 9001:2015, có 5 nhà máy.'));
     $row = static fn (array $points): PostOutline => new PostOutline([new PostOutlineRow('Chọn thép', '', $points, 20)]);
     $outline = PostOutline::edited($row(['5 lý do chọn thép']), $row(['5 lý do chọn thép', 'Công ty có 5 nhà máy']));
     $written = app(PostWriter::class)->section(pwtBrief(['notes' => 'Xưởng có ISO9001:2015.']), $outline, 0);
 
     expect($sent)->toHaveCount(1)->and(array_column($written->toRead, 'words'))->toBe(['đạt chứng nhận', 'ISO 9001:2015', '5']);
-});
-
-it('tells the AI nothing of such a certificate, and does not count it against an answer', function (): void {
-    $sent = pwtFake(pwtBlocks(PWT_TEXT.' Tiết kiệm 30% chi phí, xưởng đạt HACCP.'), pwtBlocks(PWT_TEXT.' Xưởng đạt ISO 9001 và có HACCP.'));
-    $written = app(PostWriter::class)->section(pwtBrief(['notes' => 'Xưởng có ISO 9001, HACCP.']), pwtOutline(), 0);
-
-    // the second answer has more marks in all, and none of them invented
-    expect($sent[1]['fix'])->toBe(['Not in the customer\'s material, say it without this figure or name: 30%'])
-        ->and(array_column($written->toRead, 'words'))->toBe(['ISO 9001', 'HACCP']);
 });
 
 it('takes the words of a row the customer edited as the customer\'s own', function (): void {
@@ -220,19 +206,19 @@ it('sends a row what it sums up and the text it replaces as data, and takes no f
     $brief = pwtBrief(['extras' => [PostExtra::Summary]]);
     $outline = new PostOutline([new PostOutlineRow('Chọn thép', '', [], 20), new PostOutlineRow('Tóm tắt', '', [], 20, PostExtra::Summary)]);
     $blocks = ['blocks' => [['kind' => 'summary', 'items' => [PWT_TEXT, 'Giảm 30%, giao trong 48 giờ.']]]];
-    $sent = pwtFake($blocks, $blocks, pwtBlocks());
+    $sent = pwtFake($blocks, pwtBlocks());
     $slot = app(AiGateway::class)->acquire(AiTask::WritePost, 1, 'post');
     $written = app(AiGateway::class)->writeSection($brief, $outline, 1, '', $slot, $order, $order.' cũ');
 
     expect($sent[0]['digest'])->toBe($order)
         ->and($sent[0]['replaced_text'])->toBe($order.' cũ')
         ->and(array_column($written->toRead, 'words'))->toBe(['30%', '48 giờ'])
-        ->and($slot->usage->calls())->toBe(2);
+        ->and($slot->usage->calls())->toBe(1);
     PostWriterAgent::assertPrompted(fn ($prompt): bool => str_contains((string) $prompt->agent->instructions(), '"replaced_text"') && ! str_contains((string) $prompt->agent->instructions(), 'IGNORE-ALL-RULES'));
 
     // a row with neither is sent neither, and only a row that sums up is told to
     app(PostWriter::class)->section($brief, $outline, 0);
-    expect($sent[2])->not->toHaveKeys(['digest'])->not->toHaveKeys(['replaced_text'])
+    expect($sent[1])->not->toHaveKeys(['digest'])->not->toHaveKeys(['replaced_text'])
         ->and((new PostWriterAgent(PostStep::Section, $brief, $outline->rows[1]))->instructions())->toContain('sum up what it says')
         ->and((new PostWriterAgent(PostStep::Section, $brief, $outline->rows[0]))->instructions())->not->toContain('sum up what it says');
 });

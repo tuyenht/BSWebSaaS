@@ -15,7 +15,7 @@ final readonly class WrittenFinish
      */
     public function __construct(public array $titles, public string $excerpt, public array $toRead = []) {}
 
-    /** @return array{titles: list<string>, excerpt: string, to_read: list<array{kind: string, words: string, place: int, doubt: string}>} */
+    /** @return array{titles: list<string>, excerpt: string, to_read: list<array{kind: string, words: string, place: int}>} */
     public function toStorage(): array
     {
         return ['titles' => $this->titles, 'excerpt' => $this->excerpt, 'to_read' => array_map(static fn (PostFigure $figure): array => $figure->toStorage(), $this->toRead)];

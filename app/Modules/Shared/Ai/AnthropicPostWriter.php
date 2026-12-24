@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai;
 
 use App\Modules\Shared\Ai\Content\PostAnswerReader;
-use App\Modules\Shared\Ai\Content\PostFigure;
 use App\Modules\Shared\Ai\Content\PostReading;
 use App\Modules\Shared\Ai\Writing\PostBrief;
 use App\Modules\Shared\Ai\Writing\PostBriefFault;
@@ -27,13 +26,11 @@ use Throwable;
 /**
  * The PostWriter through the Laravel AI SDK (laravel/ai → Anthropic, config/bs-ai.php `write_post`).
  * What is sent is held to PostBriefLimits first: a brief over a limit is refused before any call. A step
- * is one call (PostWriterAgent), its answer read by PostAnswerReader. An answer that is refused, or holds
- * a figure the customer's texts do not, gets ONE repair call naming what to fix, inside the time left in
- * the budget. Then: an accepted answer is returned, of two the one with fewer such figures, those that
- * are left beside it; with none accepted the step fails (Unusable). A certificate the customer names is
- * handed on to be checked and starts no repair (FigureDoubt). A call that throws is not sent again:
- * the step fails (Provider), unless an accepted answer is already there. Every call that answered goes to
- * the caller's AiUsageMeter. Logs hold counts and the provider's error, never the texts. Holds no state.
+ * is one call (PostWriterAgent), its answer read by PostAnswerReader. The first answer that is accepted is
+ * returned, with the figures, certificates and standards a person has to read again beside it: none of them
+ * starts another call. An answer that is refused gets ONE repair call naming what to fix, inside the time
+ * left in the budget; refused again, the step fails (Unusable). A call that throws is not sent again: the
+ * step fails (Provider). Every call that answered goes to the caller's AiUsageMeter. Logs hold counts and the provider's error, never the texts. Holds no state.
  */
 final readonly class AnthropicPostWriter implements PostWriter
 {
@@ -127,7 +124,6 @@ final readonly class AnthropicPostWriter implements PostWriter
         $timeout = min($budget, max(1, Cast::int(config('bs-ai.write_post.timeout'), 90)));
         $repair = $this->repair ?? config('bs-ai.write_post.repair', true) !== false;
         $started = microtime(true);
-        $best = null;
         $failure = PostWriterFailure::Unusable;
         for ($call = 1; $call <= 2; $call++) {
             $left = (int) floor($budget - (microtime(true) - $started));
@@ -144,18 +140,14 @@ final readonly class AnthropicPostWriter implements PostWriter
             }
             $reading = $read($answer);
             Log::info('AI post writing checked', ['task' => 'write_post', 'step' => $step->value, 'call' => $call, 'problems' => count($reading->problems), 'figures' => count($reading->figures)]);
-            $invented = $reading->invented();
-            if ($reading->value !== null && ($best === null || count($invented) <= count($best->invented()))) {
-                $best = $reading;
-            }
-            if ($reading->value !== null && $invented === []) {
-                break;
+            if ($reading->value !== null) {
+                return $reading->value;
             }
             $payload['earlier_answer'] = $answer;
-            $payload['fix'] = $reading->value === null ? $reading->problems : self::figuresToFix($invented);
+            $payload['fix'] = $reading->problems;
         }
 
-        return $best->value ?? throw new PostWriterException($failure);
+        throw new PostWriterException($failure);
     }
 
     /**
@@ -175,17 +167,6 @@ final readonly class AnthropicPostWriter implements PostWriter
         $meter?->add($response->usage->inputTokens, $response->usage->outputTokens, $response->usage->cacheReadInputTokens ?? 0, $response->usage->cacheWriteInputTokens ?? 0);
 
         return Cast::arr($response->structured ?? null);
-    }
-
-    /**
-     * @param  list<PostFigure>  $figures
-     * @return list<string>
-     */
-    private static function figuresToFix(array $figures): array
-    {
-        $words = array_values(array_unique(array_map(static fn (PostFigure $figure): string => $figure->words, $figures)));
-
-        return array_map(static fn (string $figure): string => 'Not in the customer\'s material, say it without this figure or name: '.$figure, $words);
     }
 
     private static function guide(): ?WritingGuide

@@ -1,6 +1,5 @@
 <?php
 
-use App\Modules\Shared\Ai\Content\FigureDoubt;
 use App\Modules\Shared\Ai\Content\FigureKind;
 use App\Modules\Shared\Ai\Content\PostFigure;
 use App\Modules\Shared\Ai\Content\PostFigures;
@@ -11,10 +10,10 @@ use App\Modules\Shared\Ai\Content\PostText;
  * count, and when two ways of writing are one figure.
  */
 
-/** @return list<string> the exact words found, each with why */
-function pfDoubts(string $material, string $text): array
+/** @return list<string> the exact words marked */
+function pfMarked(string $material, string $text): array
 {
-    return array_map(static fn (PostFigure $figure): string => $figure->doubt->value.': '.$figure->words, PostFigures::unsupported($material, [$text]));
+    return array_column(PostFigures::unsupported($material, [$text]), 'words');
 }
 
 /** @return list<string> the exact words found, each with its kind */
@@ -187,7 +186,7 @@ it('knows one figure however it is written, and a different one for what it is',
     'a squared unit, the same' => ['Kho 10 m2', 'Kho 10㎡', true],
     'a unit apart from its number' => ['Kho 10 m2', 'Có 10 năm kinh nghiệm', false],
     'the pieces of a price' => ['Giá 1 500 000 đồng', 'Kho 500 tấn', false],
-    'the pieces of two numbers' => ['Mã 10 500', 'Kho 500 tấn', true],
+    'the pieces of two numbers' => ['Mã 10 500', 'Kho 500 tấn', false],
     'an address with more behind it' => ['Website cuahang.com.vn', 'Xem tại cuahang.com', false],
     'an address with another before it' => ['Website thep.vn.example.com', 'Xem tại thep.vn', false],
     'an address with an ending of its own' => ['Website cuahang.com', 'Xem tại cuahang.com.ng', false],
@@ -234,7 +233,7 @@ it('knows one figure however it is written, and a different one for what it is',
     'a quarter with a short year' => ['3 thợ, 24 máy', 'Ra mắt quý 3/24', false],
     'a short year alone' => ['Bảo hành 24 tháng', 'Thành lập năm 24.', false],
     'short years, the same' => ['tháng 5/24, quý 3 năm 24', 'Tháng 5/2024, quý 3/2024, năm 2024', true],
-    'a short year for a whole one' => ['Khai trương 05/2024', 'Khai trương tháng 5/24, tức 5/24, năm 24', true],
+    'a short year for a whole one' => ['Khai trương 05/2024', 'Khai trương tháng 5/24, năm 24', true],
     'a number each year is no year' => ['Mỗi năm 24 lô', 'Giao 24 lô mỗi năm', true],
     'round the clock' => ['Phục vụ 24/7', 'Phục vụ 24/7', true],
     'half past eight' => ['Mở cửa 8:30', 'Mở cửa từ 8 giờ rưỡi, tám giờ rưỡi, 8h30', true],
@@ -242,70 +241,118 @@ it('knows one figure however it is written, and a different one for what it is',
     'eight is not half past' => ['Mở cửa 8:00', 'Mở cửa từ 8 giờ rưỡi', false],
     'a second mailbox behind a slash' => ['Email info@thep.vn/sales@thep.vn', 'Gửi về sales@thep.vn', true],
     'an address in Markdown' => ['Web: _thep.vn_', 'Xem thep.vn', true],
+    'one of two voltages' => ['Đèn LED 12/24V', 'Dùng điện 24V, 12 V', true],
+    'one of two lengths of time' => ['Bảo hành 12/24 tháng', 'Bảo hành 12 tháng hoặc 24 tháng', true],
+    'one of two sizes and crowds' => ['Dày 10/20 mm, đội 10/20 người, 8/24 giờ', 'Dày 20 mm, đội 20 người, trong 8 giờ', true],
+    'two voltages, the same' => ['Dùng điện 12V và 24V', 'Đèn LED 12/24V', true],
+    'a bare pair, the same' => ['Ren 5/24', 'Ren 5/24', true],
+    'a day and month by itself' => ['Khai trương: 3/5', 'Khai trương ngày 3 tháng 5', true],
+    'a day and month of a date by itself' => ['Khai trương 03/05/2024', 'Khai trương 3/5.', true],
+    'a day before a word' => ['Khai trương 20/11 tại Huế', 'Khai trương ngày 20/11', true],
+    'days of a range' => ['Giảm giá 3/5 đến 5/6', 'Giảm giá từ ngày 3/5 đến ngày 5/6', true],
+    'the ends of a price range' => ['Giá từ 2 đến 3 triệu đồng', 'Giá từ 2 triệu đến 3 triệu đồng', true],
+    'a price in two scales, hundreds of the smaller' => ['Giá 1,2 triệu đồng', 'Giá 1 triệu 2 trăm nghìn đồng', true],
+    'a year with no word before it' => ['Từ 2015 đến nay', 'Thành lập năm 2015', true],
+    'a year with its word' => ['Thành lập năm 2015', 'Từ 2015 đến nay', true],
+    'minutes with their word' => ['Mở cửa 8h30', 'Mở cửa từ 8 giờ 30 phút', true],
+    'minutes with no word' => ['Mở cửa 8 giờ 30 phút', 'Mở cửa 8h30, tức 8:30', true],
+    'a hundred and five' => ['Có 105 đại lý', 'Có một trăm linh năm đại lý, một trăm lẻ năm đại lý', true],
+    'two thousand and five' => ['Có 2.005 khách', 'Có hai nghìn không trăm linh năm khách', true],
+    'a hundred and five years' => ['Có 105 năm lịch sử', 'Có một trăm linh năm năm lịch sử', true],
+    'forty-one in the way few say it' => ['Có 41 đại lý', 'Có bốn mươi một đại lý', true],
+    'a tenth behind the scale' => ['Giá 3 triệu 4', 'Giá 3,4 triệu đồng', true],
+    'a tenth behind the scale, the other way round' => ['Giá 3,4 triệu đồng', 'Giá 3 triệu 4, tức 3 triệu 400 một bộ', true],
+    'a tenth behind the scale in words' => ['Giá 3,4 triệu đồng, 1,2 tỷ đồng, 320.000 đồng', 'Giá ba triệu tư, một tỷ hai, ba trăm hai nghìn đồng', true],
+    'a price in two scales' => ['Giá 1.200.000 đồng', 'Giá 1 triệu 200 nghìn đồng', true],
+    'a price in two scales by the customer' => ['Giá 1 triệu 200 nghìn đồng', 'Giá 1.200.000 đồng, 1,2 triệu đồng', true],
+    'a price in three scales' => ['Vốn 1 tỷ 200 triệu 500 nghìn đồng', 'Vốn 1.200.500.000 đồng', true],
+    'hundreds in digits, the rest in words' => ['Giá 350.000 đồng, 305.000 đồng', 'Giá 3 trăm năm mươi nghìn đồng, 3 trăm linh năm nghìn đồng', true],
+    'hundreds in digits by the customer' => ['Giá 3 trăm năm mươi nghìn đồng', 'Giá 350.000 đồng', true],
+    'hundreds of years' => ['Có 300 năm lịch sử', 'Có 3 trăm năm lịch sử', true],
+    'three measures' => ['Hộp 120 x 60 x 40 cm', 'Hộp cao 40 cm, rộng 60 cm, dài 120 cm', true],
     'measure' => ['Bàn 120 x 60 cm', 'Bàn rộng 60 cm, dài 120 cm', true],
     'product code' => ['Inox SUS 304', 'Inox SUS304', true],
     'fullwidth' => ['30%', '３０％', true],
     'accents apart from their letters' => [Normalizer::normalize('Bảo hành 24 tháng', Normalizer::FORM_D), 'Bảo hành 24 tháng', true],
 ]);
 
-it('marks every certificate and standard: invented when the material names it nowhere, else to be checked', function (string $material, string $text, array $found): void {
-    expect(pfDoubts($material, $text))->toBe($found);
+it('marks every certificate and standard, whether the material names it or not', function (string $material, string $text, array $found): void {
+    expect(pfMarked($material, $text))->toBe($found);
 })->with([
-    'named nowhere' => ['Xưởng cơ khí', 'Đạt ISO 9001', ['invented: ISO 9001']],
-    'a denial of what is named nowhere' => ['Xưởng cơ khí', 'Xưởng chưa có ISO 9001', ['invented: ISO 9001']],
-    'another number' => ['Có ISO 9001', 'Đạt ISO 14001', ['invented: ISO 14001']],
-    'a year added' => ['Có ISO 9001', 'Đạt ISO 9001:2015', ['invented: ISO 9001:2015']],
-    'its year left out' => ['ISO 9001:2015', 'Đạt ISO 9001', ['to_check: ISO 9001']],
-    'a standard with a hyphen' => ['TCVN 5847', 'Theo TCVN-5847', ['to_check: TCVN-5847']],
-    'held' => ['Xưởng có ISO 9001', 'Xưởng có ISO 9001', ['to_check: ISO 9001']],
-    'in small letters' => ['xưởng có iso 9001', 'Đạt chứng nhận ISO 9001', ['to_check: Đạt chứng nhận', 'to_check: ISO 9001']],
-    'against Japanese letters' => ['ISO 9001を取得', 'ISO9001認証を取得', ['to_check: ISO9001', 'to_check: 認証']],
-    'in full-width letters' => ['Xưởng cơ khí', 'ＨＡＣＣＰ', ['invented: ＨＡＣＣＰ']],
-    'one of two' => ['Chưa có HACCP, đã có ISO 9001', 'Đạt HACCP và FSC', ['to_check: HACCP', 'invented: FSC']],
-    'a claim with no name' => ['Xưởng cơ khí', 'Đã được chứng nhận quốc tế', ['invented: được chứng nhận']],
-    'a claim beside one' => ['Có giấy chứng nhận hợp quy', 'Sản phẩm được chứng nhận', ['to_check: được chứng nhận']],
-    'a claim beside a name' => ['Có HACCP', 'Sản phẩm được chứng nhận', ['to_check: được chứng nhận']],
-    'a claim beside a standard' => ['Thép JIS G3101', 'Sản phẩm được chứng nhận', ['to_check: được chứng nhận']],
-    'glued to its number' => ['Xưởng có ISO9001:2015', 'Xưởng đạt chứng nhận ISO 9001:2015', ['to_check: đạt chứng nhận', 'to_check: ISO 9001:2015']],
-    'another one glued' => ['Đạt IATF16949', 'Đạt chứng nhận IATF 16949', ['to_check: Đạt chứng nhận', 'to_check: IATF 16949']],
-    'its family alone' => ['Xưởng có ISO9001', 'Xưởng đạt chuẩn ISO', ['to_check: ISO']],
-    'its year behind a hyphen' => ['ISO 9001-2015', 'Đạt ISO 9001:2015', ['to_check: ISO 9001:2015']],
-    'two under one name in the answer' => ['ISO 9001 và ISO 14001', 'Đạt ISO 9001/14001', ['to_check: ISO 9001/14001']],
-    'two under one name in the material' => ['ISO 9001 và 14001', 'Đạt ISO 9001 và ISO 14001', ['to_check: ISO 9001', 'to_check: ISO 14001']],
-    'the second by its number alone' => ['ISO 9001/14001', 'Đạt ISO 9001 và 14001', ['to_check: ISO 9001', 'to_check: 14001']],
-    'the number of another family' => ['Có HACCP, 14001 khách', 'Đạt ISO 14001', ['invented: ISO 14001']],
-    'dots between the letters' => ['Nông trại GlobalGAP', 'Đạt GlobalG.A.P', ['to_check: GlobalG.A.P']],
-    'CO and CQ named nowhere' => ['Công ty XYZ Co., Ltd', 'Có CO, CQ. Đủ CO CQ. Giấy CO và CQ. Có CO-CQ, CQ/CO', ['invented: CO, CQ', 'invented: CO CQ', 'invented: CO và CQ', 'invented: CO-CQ', 'invented: CQ/CO']],
-    'CO and CQ side by side' => ['Hàng đầy đủ CO, CQ', 'Hàng có CO/CQ, chứng nhận CO và CQ', ['to_check: CO/CQ', 'to_check: chứng nhận', 'to_check: CO và CQ']],
-    'CO and CQ apart' => ['Có CO form E và CQ của nhà máy', 'Hàng có CO/CQ', ['to_check: CO/CQ']],
+    'named nowhere' => ['Xưởng cơ khí', 'Đạt ISO 9001', ['ISO 9001']],
+    'a denial of what is named nowhere' => ['Xưởng cơ khí', 'Xưởng chưa có ISO 9001', ['ISO 9001']],
+    'another number' => ['Có ISO 9001', 'Đạt ISO 14001', ['ISO 14001']],
+    'a year added' => ['Có ISO 9001', 'Đạt ISO 9001:2015', ['ISO 9001:2015']],
+    'its year left out' => ['ISO 9001:2015', 'Đạt ISO 9001', ['ISO 9001']],
+    'a standard with a hyphen' => ['TCVN 5847', 'Theo TCVN-5847', ['TCVN-5847']],
+    'held' => ['Xưởng có ISO 9001', 'Xưởng có ISO 9001', ['ISO 9001']],
+    'in small letters' => ['xưởng có iso 9001', 'Đạt chứng nhận ISO 9001', ['Đạt chứng nhận', 'ISO 9001']],
+    'against Japanese letters' => ['ISO 9001を取得', 'ISO9001認証を取得', ['ISO9001', '認証']],
+    'in full-width letters' => ['Xưởng cơ khí', 'ＨＡＣＣＰ', ['ＨＡＣＣＰ']],
+    'one of two' => ['Chưa có HACCP, đã có ISO 9001', 'Đạt HACCP và FSC', ['HACCP', 'FSC']],
+    'a claim with no name' => ['Xưởng cơ khí', 'Đã được chứng nhận quốc tế', ['được chứng nhận']],
+    'a claim beside one' => ['Có giấy chứng nhận hợp quy', 'Sản phẩm được chứng nhận', ['được chứng nhận']],
+    'a claim beside a name' => ['Có HACCP', 'Sản phẩm được chứng nhận', ['được chứng nhận']],
+    'a claim beside a standard' => ['Thép JIS G3101', 'Sản phẩm được chứng nhận', ['được chứng nhận']],
+    'glued to its number' => ['Xưởng có ISO9001:2015', 'Xưởng đạt chứng nhận ISO 9001:2015', ['đạt chứng nhận', 'ISO 9001:2015']],
+    'another one glued' => ['Đạt IATF16949', 'Đạt chứng nhận IATF 16949', ['Đạt chứng nhận', 'IATF 16949']],
+    'its family alone' => ['Xưởng có ISO9001', 'Xưởng đạt chuẩn ISO', ['ISO']],
+    'its year behind a hyphen' => ['ISO 9001-2015', 'Đạt ISO 9001:2015', ['ISO 9001:2015']],
+    'two under one name in the answer' => ['ISO 9001 và ISO 14001', 'Đạt ISO 9001/14001', ['ISO 9001/14001']],
+    'two under one name in the material' => ['ISO 9001 và 14001', 'Đạt ISO 9001 và ISO 14001', ['ISO 9001', 'ISO 14001']],
+    'the second by its number alone' => ['ISO 9001/14001', 'Đạt ISO 9001 và 14001', ['ISO 9001', '14001']],
+    'the number of another family' => ['Có HACCP, 14001 khách', 'Đạt ISO 14001', ['ISO 14001']],
+    'dots between the letters' => ['Nông trại GlobalGAP', 'Đạt GlobalG.A.P', ['GlobalG.A.P']],
+    'CO and CQ named nowhere' => ['Công ty XYZ Co., Ltd', 'Có CO, CQ. Đủ CO CQ. Giấy CO và CQ. Có CO-CQ, CQ/CO', ['CO, CQ', 'CO CQ', 'CO và CQ', 'CO-CQ', 'CQ/CO']],
+    'CO and CQ side by side' => ['Hàng đầy đủ CO, CQ', 'Hàng có CO/CQ, chứng nhận CO và CQ', ['CO/CQ', 'chứng nhận', 'CO và CQ']],
+    'CO and CQ apart' => ['Có CO form E và CQ của nhà máy', 'Hàng có CO/CQ', ['CO/CQ']],
     'a company and a gas' => ['Xưởng cơ khí', 'Thép XYZ Co., Ltd giảm CO2, áo CO giãn', []],
-    'a verb is no certificate' => ['Reach us when you may', 'The product is certified', ['invented: is certified']],
-    'a claim denied' => ['Chúng tôi chưa có chứng nhận nào.', 'Xưởng chưa có chứng nhận', ['to_check: có chứng nhận']],
+    'a verb is no certificate' => ['Reach us when you may', 'The product is certified', ['is certified']],
+    'a claim denied' => ['Chúng tôi chưa có chứng nhận nào.', 'Xưởng chưa có chứng nhận', ['có chứng nhận']],
 ]);
 
-it('calls a figure invented only when it is certainly not the customer\'s', function (string $material, string $text, array $found): void {
-    expect(pfDoubts($material, $text))->toBe($found);
+it('marks a figure the material holds under no certain reading', function (string $material, string $text, array $found): void {
+    expect(pfMarked($material, $text))->toBe($found);
 })->with([
-    'the number of a product code' => ['Inox SUS304', 'Dùng thép 304', ['to_check: 304']],
-    'a price with no currency' => ['Giá 1,5 triệu một bộ', 'Giá 1.500.000 đồng', ['to_check: 1.500.000 đồng']],
-    'a count is no price' => ['Có 5 nhà máy', 'Giá 5 đồng', ['invented: 5 đồng']],
-    'a count is no weight' => ['Có 1.500 khách', 'Nặng 1.500 kg', ['invented: 1.500 kg']],
-    'an address behind another' => ['Web: thep.vn/thepxanh.vn', 'Xem thepxanh.vn', ['to_check: thepxanh.vn']],
-    'the host of a mailbox' => ['Email info@thep.vn', 'Xem thep.vn', ['to_check: thep.vn']],
-    'the beginning of an address' => ['Xem thep.com.vn', 'Xem thep.com', ['invented: thep.com']],
-    'another mailbox' => ['Email an@thep.vn', 'Gửi về info@thep.vn', ['invented: info@thep.vn']],
+    'the number of a product code' => ['Inox SUS304', 'Dùng thép 304', ['304']],
+    'a price with no currency' => ['Giá 1,5 triệu một bộ', 'Giá 1.500.000 đồng', ['1.500.000 đồng']],
+    'a count is no price' => ['Có 5 nhà máy', 'Giá 5 đồng', ['5 đồng']],
+    'a count is no weight' => ['Có 1.500 khách', 'Nặng 1.500 kg', ['1.500 kg']],
+    'an address behind another' => ['Web: thep.vn/thepxanh.vn', 'Xem thepxanh.vn', ['thepxanh.vn']],
+    'the host of a mailbox' => ['Email info@thep.vn', 'Xem thep.vn', ['thep.vn']],
+    'the beginning of an address' => ['Xem thep.com.vn', 'Xem thep.com', ['thep.com']],
+    'another mailbox' => ['Email an@thep.vn', 'Gửi về info@thep.vn', ['info@thep.vn']],
+    'a pair of voltages is no month and year' => ['Đèn LED 12/24V', 'Khai trương tháng 12, ra đời năm 2024', ['tháng 12', 'năm 2024']],
+    'a pair of months is no month and year' => ['Bảo hành 12/24 tháng', 'Khai trương tháng 12, năm 2024', ['tháng 12', 'năm 2024']],
+    'a size is no year' => ['Ống 3/16 inch, ren 1/14', 'Hoạt động từ năm 2016, trước đó 2014', ['năm 2016', '2014']],
+    'a bare pair is no month and year' => ['Khai trương 05/2024', 'Khai trương 5/24', ['5/24']],
+    'a bare pair vouches for no month or year' => ['Khai trương 5/24', 'Khai trương tháng 5, năm 2024', ['tháng 5', 'năm 2024']],
+    'a fraction of a unit is no two sizes' => ['Ống 3/4 inch', 'Ống 4 inch, dài 3/4 mm', ['4 inch', '3/4 mm']],
+    'a share of customers is no day' => ['Chiếm 3/5 khách hàng', 'Khai trương ngày 3 tháng 5', ['ngày 3 tháng 5']],
+    'a day is no share' => ['Khai trương ngày 3/5', 'Chiếm 3/5 khách hàng', ['3/5']],
+    'years are no factories' => ['Có 5 năm kinh nghiệm, giảm 30%', 'Có 5 nhà máy, 30 xe', ['5', '30']],
+    'a bare number has no unit' => ['Số nhà máy: 5', 'Bảo hành 5 năm, giá 5 đồng', ['5 năm', '5 đồng']],
+    'money is no crowd' => ['Revenue of $3 million', '3 million customers', ['3 million']],
+    'a price list is in đồng' => ['Giá: 1.500', 'Giá $1,500', ['$1,500']],
+    'dollars are no đồng' => ['Giá $1,500', 'Giá 1.500 một bộ', ['1.500']],
+    'đồng are no crowd' => ['Giá 1.500 đồng, vé 30 đồng', 'Có 1.500 khách. Số xe: 30', ['1.500', '30']],
+    'a bare pair is no two figures' => ['Phục vụ 12/24', 'Có 12 kho', ['12']],
+    'round the clock is no length of time' => ['Hỗ trợ 24/24 giờ', 'Giao trong 24 giờ', ['24 giờ']],
+    'a standard of too many parts' => ['', 'ISO 1.1.1.1.1.1.1.1.45', ['ISO 1.1.1.1.1.1.1.1', '45']],
+    'papers are no price' => ['Có 1.500 chứng nhận', 'Giá 1.500 đồng', ['1.500 đồng']],
+    'a clock is none of its parts' => ['Mở cửa 8 giờ 30 phút', 'Sau 30 phút, 8 giờ', ['30 phút', '8 giờ']],
+    'the first part of a price' => ['Giá 1 triệu 200 nghìn, sau đó 3 triệu 4', 'Giá 1 triệu đồng, 200 nghìn đồng, 3 triệu đồng', ['1 triệu đồng', '200 nghìn đồng', '3 triệu đồng']],
+    'a price for so many people' => ['Giá 3,4 triệu đồng', 'Giá 3 triệu 4 người', ['3 triệu', '4']],
+    'twenty-one in the way few say it' => ['Có 20 xe, 1 kho', 'Có hai mươi một nhà máy', ['hai mươi một']],
+    'years before a line break' => ['Mở năm 2024', "Kinh nghiệm nhiều năm\n24, 25 kỹ sư", ['24', '25']],
+    'a number each year' => ['Mỗi năm 24, một năm 25, hàng năm 26, hằng năm 27; trong 5 năm 28.', 'Mở năm 2024, 2025, 2026, 2027, 2028', ['năm 2024', '2025', '2026', '2027', '2028']],
+    'a year before a place' => ['Bảo hành 24 tháng', 'Mở năm 24 tại Huế', ['24']],
 ]);
-
-it('marks a number the caller is not sure of, without a unit only', function (): void {
-    $doubts = array_map(static fn (PostFigure $figure): string => $figure->doubt->value.': '.$figure->words, PostFigures::unsupported('Xưởng cơ khí', ['Có 5 nhà máy, bảo hành 5 năm, 6 kho'], ['5']));
-
-    expect($doubts)->toBe(['to_check: 5', 'invented: 5 năm', 'invented: 6']);
-});
 
 it('leaves it to a person whether the customer has the certificate the material names', function (string $material, string $text): void {
-    $doubts = array_map(static fn (PostFigure $figure): FigureDoubt => $figure->doubt, PostFigures::unsupported($material, [$text]));
+    $kinds = array_column(PostFigures::unsupported($material, [$text]), 'kind');
 
-    expect($doubts)->not->toBe([])->and(array_unique($doubts, SORT_REGULAR))->toBe([FigureDoubt::ToCheck]);
+    expect($kinds)->not->toBe([])->and(array_diff(array_column($kinds, 'value'), ['certificate', 'standard']))->toBe([]);
 })->with(function (): array {
     $held = [
         ['Thép không gỉ của xưởng đạt ISO 9001', 'Thép không gỉ đạt ISO 9001'], ['Ống thép không gỉ có chứng nhận CO/CQ', 'Hàng có chứng nhận CO/CQ'],
@@ -334,22 +381,12 @@ it('blanks what the AI wrote out of a text the customer changed', function (stri
     'a count' => ['15 sai lầm hay gặp', '15 sai lầm', '… sai lầm hay gặp'],
     'a number word' => ['Mười nhà máy khắp cả nước', 'Mười nhà máy trên cả nước', '… nhà máy khắp cả nước'],
     'a small number word' => ['Ba chi nhánh lớn nhất', 'Ba chi nhánh lớn', '… chi nhánh lớn nhất'],
-    'a certificate' => ['Xưởng đạt ISO 9001 và HACCP', 'Đạt ISO 9001', 'Xưởng đạt … và HACCP'],
+    'no certificate, which vouches for nothing' => ['Đạt ISO 9001 và HACCP, được chứng nhận hợp quy', 'Đạt ISO 9001', 'Đạt ISO 9001 và HACCP, được chứng nhận hợp quy'],
+    'not the same number of something else' => ['Bảo hành 5 năm, 5 kho', '5 lý do', 'Bảo hành 5 năm, … kho'],
     'an address with a new path' => ['Xem vidu.vn/bao-gia', 'Xem vidu.vn', 'Xem vidu.vn/bao-gia'],
     'a character read as two' => ['Kho 10㎡, 30% và 5 xe', 'Giảm 30%', 'Kho 10㎡, … và 5 xe'],
     'nothing of it' => ['Giao trong 48 giờ', 'Tiết kiệm 30%', 'Giao trong 48 giờ'],
 ]);
-
-it('keeps the claim of a certificate the customer added beside a standard of the AI', function (): void {
-    expect(PostFigures::blanked('Theo JIS G3101, được chứng nhận hợp quy', 'Theo JIS G3101'))->toBe('Theo …, được chứng nhận hợp quy');
-});
-
-it('gives the numbers with no unit it blanked', function (): void {
-    $unsure = ['7'];
-    PostFigures::blanked('Mười nhà máy, 5 kho, 30%, 8 kg, từ 3/5/2024', '10 lý do, 30%, 8 kg, 3/5/2024', $unsure);
-
-    expect($unsure)->toBe(['7', '10']);
-});
 
 it('says which text holds each figure, and keeps the words as they were written', function (): void {
     $found = PostFigures::unsupported('', ['Không có gì', "Giá\u{00A0}２０\u{00A0}triệu", 'Từ 1998']);
@@ -368,6 +405,38 @@ it('reads broken and empty text without failing', function (): void {
         // more than a whole number of the machine holds
         ->and(pfFound('', '3 trăm tỷ tỷ đồng'))->toBe(['price: 3 trăm tỷ tỷ đồng']);
 });
+
+it('marks a text it could not read, and lets one vouch for nothing', function (): void {
+    // enough for the words of these texts, not for the pattern of their numbers
+    $limit = ini_set('pcre.backtrack_limit', '8');
+    try {
+        $found = pfMarked('Khổ 1.500 x 2.400 mm', 'Khổ 1.500 x 2.400 mm');
+        $left = [PostFigures::blanked('Khổ 1.500 x 2.400 mm', 'Thép'), PostFigures::blanked('Thép', 'Khổ 1.500 x 2.400 mm')];
+        ini_set('pcre.backtrack_limit', '2');
+        $left[] = PostFigures::blanked('Thép', 'Thép');
+    } finally {
+        ini_set('pcre.backtrack_limit', (string) $limit);
+    }
+
+    expect($found)->toBe(['Khổ 1.500 x 2.400 mm'])->and($left)->toBe(['…', '…', '…']);
+});
+
+it('reads a runaway standard or name without failing', function (string $text): void {
+    // a warning is an exception in the application
+    $level = error_reporting(E_ALL);
+    set_error_handler(static fn (int $level, string $message): bool => (error_reporting() & $level) !== 0 && throw new ErrorException($message));
+    try {
+        $found = PostFigures::unsupported($text, [$text]);
+    } finally {
+        restore_error_handler();
+        error_reporting($level);
+    }
+
+    expect($found)->not->toBe([]);
+})->with([
+    'parts' => ['Đạt ISO '.str_repeat('1.', 8_000).'1'],
+    'a mailbox' => [str_repeat('ệ-', 30_000).'x@thep.vn'],
+]);
 
 it('reads the longest texts in a fraction of a second, whatever they repeat', function (string $unit): void {
     $text = mb_substr(str_repeat($unit, 16_000), 0, 16_000);

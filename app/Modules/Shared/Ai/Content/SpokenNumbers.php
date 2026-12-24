@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai\Content;
 
+use RuntimeException;
+
 /** Finds the numbers written in Vietnamese and English words, and what they are worth. Pure and stateless. */
 final class SpokenNumbers
 {
@@ -11,6 +13,9 @@ final class SpokenNumbers
     private const array VI_DIGITS = ['không' => 0, 'một' => 1, 'mốt' => 1, 'hai' => 2, 'ba' => 3, 'bốn' => 4, 'tư' => 4, 'năm' => 5, 'lăm' => 5, 'sáu' => 6, 'bảy' => 7, 'bẩy' => 7, 'tám' => 8, 'chín' => 9];
 
     private const array VI_SCALES = ['nghìn' => 1_000, 'ngàn' => 1_000, 'triệu' => 1_000_000, 'tỷ' => 1_000_000_000, 'tỉ' => 1_000_000_000];
+
+    /** What follows «trăm» up to the next hundred («năm mươi», «linh năm», «mười hai»); a «năm» behind «mươi» is the year. */
+    public const string BELOW_HUNDRED = '(?:(?:linh|lẻ)\s(?:một|hai|ba|bốn|tư|năm|sáu|bảy|bẩy|tám|chín)|(?:(?:hai|ba|bốn|năm|sáu|bảy|bẩy|tám|chín)\smươi|mười)(?:\s(?:một|mốt|hai|ba|bốn|tư|lăm|sáu|bảy|bẩy|tám|chín))?)(?![\p{L}\p{M}])';
 
     private const array EN_DIGITS = [
         'one' => 1, 'two' => 2, 'three' => 3, 'four' => 4, 'five' => 5, 'six' => 6, 'seven' => 7, 'eight' => 8, 'nine' => 9, 'ten' => 10,
@@ -28,6 +33,8 @@ final class SpokenNumbers
      * the year. A run may hold no number («hàng trăm»): value() tells.
      *
      * @return list<array{words: list<string>, start: int, end: int, years: bool}>
+     *
+     * @throws RuntimeException when the text cannot be read
      */
     public static function in(string $text): array
     {
@@ -36,7 +43,9 @@ final class SpokenNumbers
         $en = implode('|', [...array_keys(self::EN_DIGITS), $large]);
         // «thứ ba», «tháng hai» name a day and a month; the «trăm» of «phần trăm» is the unit's
         $runs = '/(?<![\p{L}\d])(?<!thứ )(?<!tháng )(?<!quý )(?<!phần )(?:(?:'.$vi.')(?![\p{L}\p{M}])(?:\s+(?:'.$vi.')(?![\p{L}\p{M}]))*+|(?:(?:half\s+)?an?\s+(?=(?:'.$large.')(?![\p{L}\p{M}])))?(?:'.$en.')(?![\p{L}\p{M}])(?:'.self::EN_HALF.'|(?:\s+and\s+|[\s\-]+)(?:'.$en.')(?![\p{L}\p{M}]))*+)/iu';
-        preg_match_all($runs, $text, $matches, PREG_OFFSET_CAPTURE);
+        if (preg_match_all($runs, $text, $matches, PREG_OFFSET_CAPTURE) === false) {
+            throw new RuntimeException(preg_last_error_msg());
+        }
         $found = [];
         foreach ($matches[0] as [$run, $start]) {
             preg_match_all('/[\p{L}\p{M}]+/u', $run, $tokens, PREG_OFFSET_CAPTURE);
@@ -52,7 +61,8 @@ final class SpokenNumbers
 
     /**
      * The value of number words, null when they hold no digit («trăm», «triệu» alone); «triệu rưỡi» is one
-     * and a half. A scale behind a smaller one multiplies all before it («năm nghìn hai trăm tỷ»).
+     * and a half. A scale behind a smaller one multiplies all before it («năm nghìn hai trăm tỷ»). A last digit
+     * with no «linh» counts the tenths of what stands before it («ba triệu tư», «trăm hai nghìn»).
      *
      * @param  list<string>  $words
      */
@@ -92,7 +102,11 @@ final class SpokenNumbers
                 $digit = $i === 0 ? 1 : $digit;
                 $said = true;
             } elseif (isset(self::VI_DIGITS[$word])) {
-                $digit = self::VI_DIGITS[$word];
+                $scales = array_keys(self::VI_SCALES);
+                $before = $words[$i - 1] ?? null;
+                $next = $words[$i + 1] ?? null;
+                $tenths = $before === 'trăm' ? $next === null || in_array($next, $scales, true) : $next === null && in_array($before, $scales, true);
+                $digit = self::VI_DIGITS[$word] * ($tenths ? intdiv($last, 10) : 1);
                 $said = true;
             } elseif (isset(self::EN_DIGITS[$word])) {
                 $digit = ($digit ?? 0) >= 20 && self::EN_DIGITS[$word] < 10 ? $digit + self::EN_DIGITS[$word] : self::EN_DIGITS[$word];
@@ -105,7 +119,7 @@ final class SpokenNumbers
 
     /**
      * A run of number words cut where «năm» means a year: after a number («hai mươi năm», five in that place
-     * is «lăm»), unless a word that multiplies follows («hai trăm năm mươi»). A «năm» before another number
+     * is «lăm») but «linh», unless a word that multiplies follows («hai trăm năm mươi»). A «năm» before another number
      * («mỗi năm hai lần») is a year too, and stands for nothing here. The «một» of «hai triệu một bộ» is a
      * number of its own.
      *
@@ -119,7 +133,7 @@ final class SpokenNumbers
         $segment = [];
         foreach ($words as $i => $word) {
             $next = $words[$i + 1][0] ?? null;
-            if ($word[0] === 'năm' && ! in_array($next, $multiplies, true) && ($segment !== [] || $next !== null)) {
+            if ($word[0] === 'năm' && ! in_array($next, $multiplies, true) && ! in_array($words[$i - 1][0] ?? null, ['linh', 'lẻ'], true) && ($segment !== [] || $next !== null)) {
                 if ($segment !== []) {
                     $segments[] = [$segment, true];
                 }
@@ -131,7 +145,7 @@ final class SpokenNumbers
 
                 continue;
             }
-            if ($word[0] === 'một' && $next === null && in_array($words[$i - 1][0] ?? null, ['rưỡi', ...$multiplies], true) && $segment !== []) {
+            if ($word[0] === 'một' && $next === null && in_array($words[$i - 1][0] ?? null, ['rưỡi', ...array_diff($multiplies, ['mươi'])], true) && $segment !== []) {
                 $segments[] = [$segment, false];
                 $segment = [];
             }

@@ -249,6 +249,8 @@ it('refuses a text that names an AI service or speaks as one, unless the custome
     ['Với tư cách là một trợ lý AI, chúng tôi trả lời khách ngay', 'Minh Trí là một trợ lý AI cho cửa hàng', false], ['As an AI assistant for shops, we answer at night', 'Our product is an AI assistant', false],
     ['We are an AI and data company in Hanoi', '', false], ['We are an AI, cloud and data company', '', false], ['We are an AI chatbot company', '', false], ['We are an AI model and data company', '', false],
     ['We are an AI and we cannot say', '', true], ['We are an AI, and cannot say', '', true], ["We're an AI, our knowledge ends here", '', true], ['We are an AI.', '', true], ['We are an AI language model', '', true], ['We are an AI assistant, we cannot tell your company', '', true],
+    ['We are an AI, so we cannot tell prices', '', true], ['We are an AI and therefore cannot tell prices', '', true], ['We are an AI and do not know prices', '', true], ["We are an AI and don't know prices", '', true],
+    ["We are an AI and can't tell prices", '', true], ['We are an AI and will not tell prices', '', true], ['We are an AI language model trained by a team in Hanoi', '', true], ['We are an AI language model and data company', '', false], ['We are a large language model company', '', false],
     ['As an AI company, we help shops', '', false], ['As an AI chatbot company, we help shops', '', false], ['Là một công ty AI, chúng tôi giúp cửa hàng', '', false], ['Đây là một trợ lý AI, chúng tôi dùng nó mỗi ngày', '', false],
     ['Tôi là một trợ lý AI của cửa hàng', 'Minh Trí là một trợ lý AI cho cửa hàng', false], ['Tôi là ChatGPT', 'Minh Trí là một trợ lý AI', true],
 ]);
@@ -361,26 +363,24 @@ it('lets no count of the AI\'s outline vouch when the customer adds words to it'
     ['Mười nhà máy trên cả nước', 'Mười nhà máy khắp cả nước', 'Công ty có 10 nhà máy.', '10'],
 ]);
 
-it('is not sure of a number both the AI and the customer wrote, and asks for no repair of it', function (): void {
+it('marks a number both the AI and the customer wrote', function (): void {
     $row = static fn (array $points): PostOutline => new PostOutline([new PostOutlineRow('Vì sao chọn thép', '', $points, 20), new PostOutlineRow('Cắt thép', '', [], 20)]);
     $edited = PostOutline::edited($row(['5 lý do chọn thép']), $row(['5 lý do chọn thép', 'Công ty có 5 nhà máy']));
     // it is still known after the outline was stored
     $outline = PostOutline::fromStorage(json_decode((string) json_encode($edited->toStorage()), true));
-    $doubts = static fn (array $figures): array => array_map(static fn ($figure): string => $figure->doubt->value.': '.$figure->words, $figures);
     $section = PostAnswerReader::section(parBrief(), $outline, 1, ['blocks' => [['kind' => 'paragraph', 'text' => PAR_TEXT.' Công ty có 5 nhà máy, bảo hành 5 năm.']]]);
     $finish = PostAnswerReader::finish(parBrief(), $outline, ['titles' => ['Chọn thép cho chi tiết máy', 'Cách chọn thép bền cho xưởng', 'Công ty có 5 nhà máy thép'], 'excerpt' => PAR_TEXT]);
 
-    expect($doubts($section->figures))->toBe(['to_check: 5', 'invented: 5 năm'])
-        ->and($doubts($finish->figures))->toBe(['to_check: 5'])->and($finish->invented())->toBe([]);
+    expect(array_column($section->figures, 'words'))->toBe(['5', '5 năm'])
+        ->and(array_column($finish->figures, 'words'))->toBe(['5']);
 });
 
-it('asks a person about a certificate the customer wrote into the outline, and calls one of the AI\'s invented', function (string $written, string $now, array $doubts): void {
+it('marks a certificate of the outline, whoever wrote it', function (string $written, string $now): void {
     $row = static fn (string $point): PostOutline => new PostOutline([new PostOutlineRow('Vì sao chọn thép', '', [$point], 20)]);
     $reading = PostAnswerReader::section(parBrief(), PostOutline::edited($row($written), $row($now)), 0, ['blocks' => [['kind' => 'paragraph', 'text' => PAR_TEXT.' Xưởng đạt chứng nhận ISO 9001.']]]);
 
-    expect(array_map(static fn ($figure): string => $figure->doubt->value.': '.$figure->words, $reading->figures))->toBe($doubts)
-        ->and($reading->invented())->toBe($doubts[0] === 'to_check: đạt chứng nhận' ? [] : $reading->figures);
+    expect(array_column($reading->figures, 'words'))->toBe(['đạt chứng nhận', 'ISO 9001']);
 })->with([
-    'written by the customer' => ['Tiết kiệm 30% chi phí', 'Tiết kiệm 30% chi phí, chưa có chứng nhận ISO 9001', ['to_check: đạt chứng nhận', 'to_check: ISO 9001']],
-    'written by the AI' => ['Xưởng đạt chứng nhận ISO 9001', 'Xưởng mình đạt chứng nhận ISO 9001', ['invented: đạt chứng nhận', 'invented: ISO 9001']],
+    'written by the customer' => ['Tiết kiệm 30% chi phí', 'Tiết kiệm 30% chi phí, chưa có chứng nhận ISO 9001'],
+    'written by the AI' => ['Xưởng đạt chứng nhận ISO 9001', 'Xưởng mình đạt chứng nhận ISO 9001'],
 ]);

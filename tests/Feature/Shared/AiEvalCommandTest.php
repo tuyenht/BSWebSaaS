@@ -190,8 +190,8 @@ it('goes on after a row that fails, names it, and counts the repair and the figu
     aieFakePosts(trim(str_repeat('knead the dough well ', 10)).' for 12 minutes', 'Part 2 of baking');
     [$code, $out] = aieWritePost();
 
-    // the outline and the titles once, each of the three rows twice
-    expect($code)->toBe(0)->and($out)->toMatch('/\|\s*86 \/ 150\s*\|\s*8\s*\|\s*3\s*\|[^\n]*\|\s*2\s*\|\s*row 2 unusable\s*\|/');
+    // each step once, the row that is refused twice
+    expect($code)->toBe(0)->and($out)->toMatch('/\|\s*86 \/ 150\s*\|\s*6\s*\|\s*1\s*\|[^\n]*\|\s*2\s*\|\s*row 2 unusable\s*\|/');
 });
 
 it('asks before it pays for posts, and starts nothing on a no or where nobody can answer', function (): void {

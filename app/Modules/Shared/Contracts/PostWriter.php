@@ -20,9 +20,9 @@ use App\Modules\Shared\Ai\Writing\WrittenSection;
  *
  * Every step is one provider call and at most one repair. What comes back is plain text in the language
  * asked, in the shape its type says; a figure the customer's own texts do not hold, and any certificate or
- * standard, is listed beside it (`toRead`, the exact words and why), for a person to check. A step that
- * writes nothing throws, with the reason. $meter, when given, is told every provider call that answered and the tokens it used,
- * whether the step succeeded or threw.
+ * standard, is listed beside it (`toRead`, the exact words) for a person to check, and starts no repair. A
+ * step that writes nothing throws, with the reason. $meter, when given, is told every provider call that
+ * answered and the tokens it used, whether the step succeeded or threw.
  */
 interface PostWriter
 {
