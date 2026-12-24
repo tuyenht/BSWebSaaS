@@ -6,10 +6,12 @@ namespace App\Modules\Storefront\Http\Controllers;
 
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\EntryViewCounter;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Storefront\Support\BotAgent;
 use App\Modules\Storefront\Support\PageViewCounter;
 use App\Modules\Storefront\Support\VisitorLimit;
 use App\Modules\Tenancy\Context\CurrentSite;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -46,6 +48,8 @@ final readonly class RecordEntryView
             ->select(['id', 'site_id'])
             ->where('ulid', strtoupper($entry))
             ->where('status', 'published')
+            // one the website's plan does not show has no page, so no view
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
             ->first();
 
         if ($row !== null) {

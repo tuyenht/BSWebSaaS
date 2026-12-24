@@ -10,6 +10,8 @@ use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Queries\PublishChecklist;
+use App\Modules\Cms\Support\EntryViewCounter;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -803,19 +805,71 @@ it('asks nothing and draws the same page while the switch is off, and reads the 
     [$given, $same] = $visit();
     phwPlan(PHW_NO_NEWS);
     [$closed] = $visit();
+    phwIn(function () use ($at): void {   // five levels more, and more beside them, under the closed section
+        $above = $at['newsChild'];
+        foreach (range(1, 5) as $level) {
+            $above = phwCategory("Tầng {$level}", "tang-{$level}", parent: $above);
+            phwCategory("Bên {$level}", "ben-{$level}", parent: $above);
+        }
+    });
+    [$deep] = $visit();
+    phwPlan(['module.catalog' => false] + PHW_NO_NEWS);
+    [$bare] = $visit();
 
     expect($plain)->toContain(PHW_MARK)
         // the lines that differ, so a failure names them
         ->and(array_values(array_diff(explode("\n", $plain), explode("\n", $same))))->toBe([])
         ->and($same === $plain)->toBeTrue()
         ->and($given - $off)->toBe(1)
-        // the plan's one read, then the closed sections' categories: what they cover, the tree below it (one
-        // read a level) and which section takes each
-        ->and($closed - $off)->toBeLessThanOrEqual(PHW_EXTRA);
-})->with(['/trang-khoi', '/dich-vu-mo', '/bai-mo', '/tim-kiem?q=gamma', '/tim-kiem/goi-y?q=gamma', '/sitemap.xml']);
+        ->and($closed - $off)->toBeLessThanOrEqual(PHW_EXTRA)
+        ->and($deep - $off)->toBeLessThanOrEqual(PHW_EXTRA)
+        // without products: their categories, one read more
+        ->and($bare - $off)->toBeLessThanOrEqual(PHW_EXTRA + 1);
+})->with(['/trang-khoi', '/trang-thuong', '/dich-vu-mo', '/bai-mo', '/do-ga-mot-thuong', '/the/nhan-chung', '/khong-co-trang-nay', '/tim-kiem?q=gamma', '/tim-kiem/goi-y?q=gamma', '/sitemap.xml', '/llms.txt']);
 
-/** The most reads a page of a website with a closed section adds: the plan (1) and the closed categories (7). */
-const PHW_EXTRA = 8;
+/** The most reads a page of a website with closed sections adds, however deep their trees: the plan (1) and the closed categories (1). */
+const PHW_EXTRA = 2;
+
+it('counts no view of a post the plan does not show, and counts it again with the plan', function (): void {
+    phwPlan(PHW_ALL);
+    $at = phwSite('news');
+    $views = app(EntryViewCounter::class);
+    $views->drain(1);
+    $visit = function () use ($at, $views): array {
+        phwFresh();
+        foreach (['first', 'open', 'page'] as $name) {
+            test()->post('http://a.test/_view/'.$at[$name]->ulid)->assertNoContent();
+        }
+
+        return $views->drain(1);
+    };
+    $all = [$at['first']->id => 1, $at['open']->id => 1, $at['page']->id => 1];
+
+    expect($visit())->toEqual($all);
+    phwPlan(PHW_NO_NEWS);
+    expect($visit())->toEqual([$at['open']->id => 1, $at['page']->id => 1]);
+    phwPlan(PHW_ALL);
+    expect($visit())->toEqual($all);
+});
+
+it('tells the member before publishing of a link to a page the plan does not show', function (string $part, array $without, array $hidden): void {
+    phwPlan(PHW_ALL);
+    phwSite($part);
+    $dead = static fn (): array => phwIn(function () use ($hidden): array {
+        $blocks = array_map(static fn (string $path): array => ['type' => 'cta', 'props' => ['heading' => 'Xem', 'button_label' => 'Xem', 'button_url' => $path]],
+            [...$hidden, '/bai-mo', '/dich-vu-mo', '/trang-thuong', '/khong-co-trang-nay']);
+
+        return array_column(array_filter(app(PublishChecklist::class)->check(['vi' => $blocks]), static fn (array $item): bool => $item['level'] === 'warn'), 'index');
+    });
+    $unknown = count($hidden) + 3;
+
+    expect($dead())->toBe([$unknown]);
+    phwPlan($without);
+    expect($dead())->toBe([...array_keys($hidden), $unknown]);
+})->with([
+    'news and jobs' => ['news', PHW_NO_NEWS, ['/tin-kinzz', '/bai-mot-kinzz', '/bai-hai-kinzz', '/tuyen-kinzz']],
+    'products' => ['products', PHW_NO_PRODUCTS, ['/hang-kinzz', '/nhom-kinzz', '/do-ga-mot-kinzz']],
+]);
 
 it('empties the page cache when the plan or a value of the website changes', function (): void {
     $plan = phwPlan(PHW_NO_NEWS);

@@ -157,3 +157,44 @@ it('reads a loaded, agreeing category without another query, and a changed one f
         expect($dirtyQueries)->toBeGreaterThan($trusted);
     });
 });
+
+it('finds the categories of several sections in one query, each the section its posts resolve to', function (): void {
+    $other = app(Tenancy::class)->enter(2, function (): int {
+        $root = srTaxonomy();
+        ContentSection::query()->create(['key' => 'posts', 'label' => 'Tin', 'entry_type' => 'post', 'taxonomy_id' => $root->id]);
+
+        return $root->id;
+    });
+    app(Tenancy::class)->enter(1, function () use ($other): void {
+        $news = srTaxonomy();
+        $child = srTaxonomy($news->id);
+        $open = srTaxonomy($child->id);          // another section nested in the first
+        $openChild = srTaxonomy($open->id);
+        $again = srTaxonomy($openChild->id);     // a section asked for, nested in the one that is not
+        $deep = srTaxonomy($again->id);
+        srTaxonomy();                            // of no section
+        foreach (['posts' => $news, 'projects' => $open, 'careers' => $again] as $key => $category) {
+            ContentSection::query()->create(['key' => $key, 'label' => $key, 'entry_type' => 'post', 'taxonomy_id' => $category->id]);
+        }
+        $resolver = app(SectionResolver::class);
+
+        $found = [];
+        $queries = countQueries(function () use ($resolver, &$found): void {
+            $found = $resolver->categoriesIn(['posts', 'careers', 'services']);
+        });
+
+        expect($queries)->toBe(1)
+            ->and($found)->toBe([$news->id => 'posts', $child->id => 'posts', $again->id => 'careers', $deep->id => 'careers'])
+            ->and($found)->not->toHaveKey($other)
+            ->and($resolver->categoriesOf('projects'))->toBe([$open->id, $openChild->id])
+            ->and($resolver->categoriesOf('services'))->toBe([]);
+        foreach (Taxonomy::query()->get() as $category) {   // the same answer as asking each category
+            $section = $resolver->forCategory($category)['key'] ?? null;
+            expect($found[$category->id] ?? null)->toBe(in_array($section, ['posts', 'careers'], true) ? $section : null);
+        }
+
+        // a loop in the data ends
+        srRaw($news->id, ['parent_id' => $child->id]);
+        expect($resolver->categoriesOf('posts'))->toBe([$news->id, $child->id]);
+    });
+});

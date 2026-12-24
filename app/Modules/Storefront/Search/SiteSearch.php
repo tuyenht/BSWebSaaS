@@ -330,11 +330,13 @@ final class SiteSearch
             $matched .= " and exists (select 1 from taxonomy_search_words o where o.site_id = ? and o.locale = ? and o.taxonomy_id = w.taxonomy_id and {$also})";
             $catBindings = [...$catBindings, $site, $locale, ...$more];
         }
-        // one the website's plan hides matches nothing, and nothing is found through it
+        // one the website's plan hides, or one of a section it may not show, matches nothing: it takes no place
+        // among the CATEGORY_MAX, and nothing is found through it
         [$named, $namedBindings] = app(HiddenSections::class)->categoriesSql('w.taxonomy_id');
         [$listed, $listedBindings] = app(HiddenSections::class)->categoriesSql('s.id');
-        $matched .= $named.' group by w.taxonomy_id limit ?';
-        $catBindings = [...$catBindings, ...$namedBindings, self::CATEGORY_MAX];
+        [$openNamed, $openNamedBindings] = $this->documents->openCategory('w.taxonomy_id');
+        $matched .= "{$named} and {$openNamed} group by w.taxonomy_id limit ?";
+        $catBindings = [...$catBindings, ...$namedBindings, ...$openNamedBindings, self::CATEGORY_MAX];
         // with every category under them (by the ltree path; one whose path was never written is still itself)
         // (nor one of a section the website may not show: its posts would take the places of the others among the ones gathered)
         [$open, $openBindings] = $this->documents->openCategory('s.id');

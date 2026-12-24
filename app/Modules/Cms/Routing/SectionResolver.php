@@ -6,7 +6,6 @@ namespace App\Modules\Cms\Routing;
 
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
-use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -213,10 +212,9 @@ final class SectionResolver
 
     /**
      * The other way round: every category whose posts belong to the section with $key, that is the ones
-     * it covers and what lies under them, less what a section nested there takes. resolveMany() judges
-     * each, read fresh and not from the memo, so a category or a section written earlier in this
-     * transaction counts. Empty, after one query, when the site has no such section or it covers nothing;
-     * else one query per level of the tree and three more, however many categories there are.
+     * it covers and what lies under them, less what a section nested there takes. Read fresh and not from
+     * the memo, so a category or a section written earlier in this transaction counts. Empty when the site
+     * has no such section or it covers nothing. One query, however deep the tree and many the categories.
      *
      * @return list<int>
      */
@@ -226,32 +224,39 @@ final class SectionResolver
     }
 
     /**
-     * categoriesOf() for several sections together, in the queries one takes: category id => the key of its
-     * section, for every category whose posts belong to one of them.
+     * categoriesOf() for several sections together, in one query: category id => the key of its section, for
+     * every category whose posts belong to one of them.
+     *
+     * The walk goes down parent_id from the covered categories and stops at every category a section covers
+     * itself (that one starts its own walk when its section is asked for), so a category is reached from its
+     * nearest covered ancestor alone, the one forCategory() finds going up. A loop in the
+     * data ends: it can only lead back to a covered category, where the walk stops.
      *
      * @param  non-empty-list<string>  $keys
      * @return array<int, string>
      */
     public function categoriesIn(array $keys): array
     {
-        $covered = DB::table('content_section_categories as csc')
-            ->join('content_sections as cs', static fn (JoinClause $join) => $join->on('cs.id', '=', 'csc.content_section_id')->on('cs.site_id', '=', 'csc.site_id'))
-            ->where('csc.site_id', $this->current->id())
-            ->whereIn('cs.key', $keys)
-            ->orderBy('csc.taxonomy_id')
-            ->distinct()
-            ->pluck('csc.taxonomy_id')
-            ->all();
-        if ($covered === []) {
-            return [];
-        }
-        $candidates = array_keys(TaxonomyTree::branchesOf(array_map(Cast::int(...), array_values($covered))));
+        $site = $this->current->id();
+        $rows = DB::select(<<<'SQL'
+            with recursive held(id, section) as (
+                select csc.taxonomy_id, cs.key
+                from content_section_categories as csc
+                join content_sections as cs on cs.id = csc.content_section_id and cs.site_id = csc.site_id
+                where csc.site_id = ? and cs.key::text in (select jsonb_array_elements_text(?::jsonb))
+                union all
+                select below.id, held.section
+                from held
+                join taxonomies as below on below.parent_id = held.id and below.site_id = ?
+                where not exists (select 1 from content_section_categories as own where own.site_id = ? and own.taxonomy_id = below.id)
+            )
+            select id, section from held order by id
+            SQL, [$site, json_encode($keys, JSON_THROW_ON_ERROR), $site, $site]);
 
         $found = [];
-        foreach ($this->resolveMany($candidates) as $id => $section) {
-            if ($section !== null && in_array($section['key'], $keys, true)) {
-                $found[$id] = $section['key'];
-            }
+        foreach ($rows as $row) {
+            $row = (array) $row;
+            $found[Cast::int($row['id'] ?? null)] = Cast::string($row['section'] ?? null);
         }
 
         return $found;

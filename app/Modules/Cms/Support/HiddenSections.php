@@ -26,7 +26,10 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  * Every public reader asks here; the admin and the previews of one item do not, and read everything. There is
  * no global scope for that reason. While nothing is hidden (the plans decide nothing, or give everything) no
  * query runs, and a query it is asked to narrow is left as it is. The categories are read once per website for
- * one request or job. A SCOPED binding, so a class kept between Octane requests (a controller and what it
+ * one request or job, in one query however deep the tree (SectionResolver::categoriesIn()), plus one for the
+ * product categories of a website without products: about 0.5 ms for forty categories, 13 ms for four
+ * thousand. Nothing is kept between requests for that reason: a kept list would have to be emptied by every
+ * change of a category, a section or a plan, and a stale one shows what the plan hides. A SCOPED binding, so a class kept between Octane requests (a controller and what it
  * holds) asks the container for it at each use, never in its constructor.
  */
 final class HiddenSections
@@ -95,10 +98,10 @@ final class HiddenSections
     }
 
     /**
-     * postsSql() for a bounded read of a table that only names the entry (a category pivot, the search words):
+     * postsSql() for a read of a table that only names the entry (a category pivot, the search words, an address):
      * a row of a hidden post takes no place in it; empty while no post is hidden.
      *
-     * @param  'c.entry_id'|'p.entry_id'|'w.entry_id'  $entry  that table's column
+     * @param  'c.entry_id'|'p.entry_id'|'w.entry_id'|'routes.entry_id'  $entry  that table's column
      * @return array{0: literal-string, 1: list<int|string>}
      */
     public function filedSql(string $entry): array

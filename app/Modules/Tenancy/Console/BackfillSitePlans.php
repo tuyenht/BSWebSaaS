@@ -154,16 +154,20 @@ final class BackfillSitePlans extends Command
         foreach ($this->batches() as [$from, $to]) {
             $resynced += DB::transaction(static function () use ($from, $to): int {
                 self::lockCustomers($from, $to);
-                // the websites too, before reading which stand apart: a payment holding one (SetSitePlan) commits first
-                DB::select('select id from sites where id between ? and ? order by id for no key update', [$from, $to]);
+                // the websites too, before reading which stand apart: a payment holding one (SetSitePlan) commits first.
+                // Only these are written: one that appears after this read has the plan it was made with
+                $held = array_map(
+                    static fn (mixed $row): int => Cast::int(((array) $row)['id'] ?? null),
+                    array_values(DB::select('select id from sites where id between ? and ? order by id for no key update', [$from, $to])),
+                );
                 $apart = self::apartBetween($from, $to);
 
                 return self::announced(DB::select(
                     'update sites s set plan_id = t.plan_id from tenants t, sites was
-                     where t.id = s.tenant_id and was.id = s.id and s.plan_id is distinct from t.plan_id and s.id between ? and ?
+                     where t.id = s.tenant_id and was.id = s.id and s.plan_id is distinct from t.plan_id and s.id = any(?::bigint[])
                        and s.id <> all(?::bigint[])
                      returning s.id, s.deleted_at, was.plan_id as had_plan',
-                    [$from, $to, self::pgArray([...$apart['paid'], ...$apart['free']])],
+                    [self::pgArray($held), self::pgArray([...$apart['paid'], ...$apart['free']])],
                 ));
             });
         }

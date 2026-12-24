@@ -988,3 +988,15 @@ it('reads a list and a document in a fixed number of queries, however many docum
         ->and($few[1])->toBeLessThanOrEqual(40)
         ->and($few[2])->toBeLessThanOrEqual(45);
 });
+
+it('finds the posts of an open category behind more categories of the closed section than one search takes', function (): void {
+    $siteId = lpSite(function (Taxonomy $decision, Taxonomy $decree, Taxonomy $all): void {
+        foreach (range(1, SiteSearch::CATEGORY_MAX) as $i) {
+            StorefrontCards::category("Cẩm nang {$i}", "cam-nang-{$i}", $all, position: 10 + $i);
+        }
+        StorefrontCards::post(StorefrontCards::category('Cẩm nang xưởng', 'cam-nang-xuong', position: 9), 'Chọn dao phay', 'chon-dao-phay');
+    });
+    lpSwitch($siteId, false);
+
+    expect(lpGet('/tim-kiem?q=cam+nang')->assertOk()->getContent())->toContain('/chon-dao-phay');
+});

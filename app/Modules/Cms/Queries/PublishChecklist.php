@@ -12,12 +12,15 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\GridCategoryKey;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\TemplateSamples;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Components\ComponentRegistry;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -41,7 +44,8 @@ use Illuminate\Support\Facades\DB;
  * a block only a slot may hold) cannot be in a stored body, so it is not checked again.
  *
  * At most five queries, each only when a block needs it, all inside the site's RLS: picture descriptions,
- * forms, categories, addresses, shared blocks (the errors alone: at most three).
+ * forms, categories, addresses, shared blocks (the errors alone: at most three). While the plans decide what
+ * a website shows, the addresses ask that too (HiddenSections: at most three more).
  *
  * @phpstan-type Item array{level: 'err'|'warn', locale: string, index: int|null, text: string}
  */
@@ -533,17 +537,24 @@ final readonly class PublishChecklist
     }
 
     /**
-     * Which of these addresses the website answers, one query: a post or category of the «Văn bản»
-     * section its plan leaves out is a missing page (RouteResolver).
+     * Which of these addresses the website answers, one query: a post, a category or a product its plan does
+     * not show is a missing page (RouteResolver).
      *
      * @param  list<string>  $paths
      * @return array<string, true>
      */
     private function openPaths(array $paths): array
     {
+        // both by the context at each use: this class may be kept while the website changes
+        $hidden = app(HiddenSections::class);
+        [$shown, $bindings] = $hidden->filedSql('routes.entry_id');
         $open = SiteRoute::query()->whereIn('path', $paths)
             ->whereRaw(...$this->documents->openEntry('routes.entry_id'))
-            ->where(fn ($query) => $query->whereNull('routes.taxonomy_id')->orWhereRaw(...$this->documents->openCategory('routes.taxonomy_id')))
+            ->when($shown !== '', static fn (Builder $query) => $query->whereRaw("(routes.entry_id is null or (true{$shown}))", $bindings))
+            ->where(fn (Builder $query) => $query->whereNull('routes.taxonomy_id')->orWhere(fn (Builder $category) => $category
+                ->whereRaw(...$this->documents->openCategory('routes.taxonomy_id'))
+                ->tap(static fn (Builder $visible) => $hidden->exceptCategories($visible, 'routes.taxonomy_id'))))
+            ->when(! app(PlanWrites::class)->productsShown(), static fn (Builder $query) => $query->whereNull('routes.product_id'))
             ->distinct()->pluck('path')->map(Cast::string(...))->all();
 
         return array_fill_keys($open, true);
