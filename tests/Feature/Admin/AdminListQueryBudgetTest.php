@@ -432,6 +432,7 @@ it('lists admin members on a flat query budget (no N+1 across rows)', function (
 });
 
 it('lists the roles on a flat query budget, whatever the number of roles and members', function (): void {
+    enableRoles();
     $owner = User::factory()->create();
     $seed = function (int $from, int $to): void {
         app(Tenancy::class)->enter(1, function () use ($from, $to): void {

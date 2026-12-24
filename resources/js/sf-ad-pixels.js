@@ -1,15 +1,18 @@
-// Meta Pixel and TikTok Pixel, loaded by sf-consent.js only once the visitor allows ads: each platform's
-// own queue, set up as its base code does, then its script. One page view each and nothing else: a lead is
-// sent from the server. Everything the platforms' code lets a page switch off is off: clicks and forms
-// picked up by themselves (`autoConfig`), and a page view on each change of the address
-// (`disablePushState`, `historyObserver`); matching form fields to accounts is a switch in the website's
-// ad account that no page can turn off. Meta's `<noscript>` image is left out: it would load without consent.
+// Meta Pixel and TikTok Pixel, loaded by sf-consent.js only once the visitor allows ads: each platform's own queue,
+// set up as its base code does, then its script. One page view each and, where the website sends taps on its contact
+// buttons to its tools, their standard event `Contact` with the channel's name alone, for the saved id only; nothing
+// else: a lead is sent from the server. Everything the platforms' code lets a page switch off is off: clicks and
+// forms picked up by themselves (`autoConfig`), and a page view on each change of the address (`disablePushState`,
+// `historyObserver`); matching form fields to accounts is a switch in the website's ad account that no page can turn
+// off. Meta's `<noscript>` image is left out: it would load without consent.
 //
 // sf-consent.js calls it through window.sfAdPixels: this file is a Vite entry, and the build drops an entry's
-// exports. Each function returns how to stop what it started, or null when the page already runs that platform's
-// code: the website pasted its own tag (its extra embed code), which counts the view by itself, for the id it
-// names. Ours stands aside whatever that id is, so a pasted tag with another id than the one saved here
-// leaves the saved one without page views from the browser; leads sent from the server still use it.
+// exports. Each function returns how to `stop` what it started and how to tell it of a tap (`contact`; how it is sent
+// is left to the platform's script, so one not sent before an app link leaves the page is lost), or null when the
+// page already runs that platform's code: the website pasted its own tag (its extra embed code), which counts the
+// view by itself, for the id it names. Ours stands aside whatever that id is, so a pasted tag with another id than
+// the one saved here leaves the saved one without page views from the browser; leads sent from the server still use
+// it.
 const add = (w, src) => {
     const script = w.document.createElement('script');
     script.async = true;
@@ -33,7 +36,10 @@ function meta(w, id) {
     fbq('init', id);
     fbq('track', 'PageView');
     add(w, 'https://connect.facebook.net/en_US/fbevents.js');
-    return () => w.fbq('consent', 'revoke');
+    return {
+        stop: () => w.fbq('consent', 'revoke'),
+        contact: (channel) => w.fbq('trackSingle', id, 'Contact', { channel }),
+    };
 }
 
 function tiktok(w, id) {
@@ -60,7 +66,10 @@ function tiktok(w, id) {
     ttq.page();
     add(w, `${src}?sdkid=${encodeURIComponent(id)}&lib=ttq`);
     // never disableCookie(): it writes a refusal on the parent domain, where other websites' pixels read it
-    return () => w.ttq.revokeConsent();
+    return {
+        stop: () => w.ttq.revokeConsent(),
+        contact: (channel) => w.ttq.instance(id).track('Contact', { channel }),
+    };
 }
 
 export const adPixels = { meta, tiktok };

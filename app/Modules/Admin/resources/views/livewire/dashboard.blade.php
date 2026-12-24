@@ -156,7 +156,7 @@
             $roomWord = $room['full'] ? 'full' : 'near';
             // Who runs the website but is offered no plan now is told only what they can do themselves.
             $roomWay = $roomManage && ! ($roomOffer && $help['mailto'] !== '') ? '_own' : '';
-            $roomLabels = ['entries' => __('dash.tr_entries'), 'products' => __('dash.m_prod'), 'storage' => __('dash.tr_storage')];
+            $roomLabels = ['entries' => __('dash.tr_entries'), 'products' => __('dash.m_prod'), 'storage' => __('dash.st_label')];
             $roomBar = ['ok' => 'bg-primary', 'warn' => 'bg-warning', 'full' => 'bg-danger'];
         @endphp
         <section class="{{ $card }}" aria-labelledby="tq-h-tr" data-state="trial-room" data-k="{{ $roomWord }}">
@@ -276,7 +276,7 @@
     @endif
 
     {{-- Thẻ số liệu (board 02's figure row): «Trang», «Bài viết», «Sản phẩm», «Khách liên hệ · 7 ngày»
-         for whoever may open their lists, then «Dung lượng thư viện» for whoever runs the website's
+         for whoever may open their lists, then «Dung lượng đã dùng» for whoever runs the website's
          settings. A card is locked while the website lacks its module; a failed read shows «Thử lại».
          The columns follow the number of cards, as the board's `tq-stats[data-n]` does. --}}
     @php

@@ -360,7 +360,7 @@ final class AdminErrorPages
     /** @return array<string, mixed> */
     private function locked(string $module): array
     {
-        // The module's name as the catalog labels it (vi/en/ja; other languages read the English one).
+        // The module's name as the catalog labels it (an unknown language reads the English one).
         $name = null;
         foreach (ModuleCatalog::all() as $entry) {
             if ($entry['key'] === $module) {

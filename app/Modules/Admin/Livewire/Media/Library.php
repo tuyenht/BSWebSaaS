@@ -1452,7 +1452,7 @@ final class Library extends Component
             'used' => $room['used'],
             'limit' => $room['limit'],
             'status' => $room['over'] ? __('media.lib.st_used_all', ['limit' => $room['limit']])
-                : __($level === 'warn' ? 'media.lib.st_warn' : 'media.lib.st_left', ['left' => $room['left']]),
+                : __($level === 'warn' ? 'media.lib.st_warn' : 'media.lib.st_left', ['left' => $room['left'], 'mark' => MediaStorage::markReached($usage['used'], $usage['limit'])]),
             'trash' => Bytes::ofPlan(max(0, $usage['trash']), max(0, $usage['limit'])),
         ];
     }
