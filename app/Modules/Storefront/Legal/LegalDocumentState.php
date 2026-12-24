@@ -6,7 +6,6 @@ namespace App\Modules\Storefront\Legal;
 
 use App\Modules\Cms\Enums\LegalDocumentValidity;
 use App\Modules\Cms\Models\LegalDocumentDetail;
-use Illuminate\Contracts\Database\Query\Builder;
 
 /**
  * The state of an official document as a visitor reads it («Hiệu lực»): the one staff chose, and, for a
@@ -30,15 +29,19 @@ enum LegalDocumentState: string
         };
     }
 
-    /** The same rule as a condition on legal_document_details. */
-    public function narrow(Builder $query, string $today): void
+    /**
+     * The same rule as a condition on the facts `d` of a document, and its bindings.
+     *
+     * @return array{0: literal-string, 1: list<string>}
+     */
+    public function condition(string $today): array
     {
-        $from = 'coalesce(legal_document_details.effective_on, legal_document_details.issued_on)';
-        $query->where('legal_document_details.validity', $this === self::NotYet ? LegalDocumentValidity::InForce->value : $this->value);
-        match ($this) {
-            self::NotYet => $query->whereRaw("{$from} > ?::date", [$today]),
-            self::InForce => $query->whereRaw("{$from} <= ?::date", [$today]),
-            default => null,
+        $chosen = $this === self::NotYet ? LegalDocumentValidity::InForce->value : $this->value;
+
+        return match ($this) {
+            self::NotYet => ['d.validity = ? and (d.effective_on > ?::date or (d.effective_on is null and d.issued_on > ?::date))', [$chosen, $today, $today]],
+            self::InForce => ['d.validity = ? and coalesce(d.effective_on, d.issued_on) <= ?::date', [$chosen, $today]],
+            default => ['d.validity = ?', [$chosen]],
         };
     }
 

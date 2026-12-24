@@ -142,6 +142,26 @@ function lpLink(string $html, string $rel): ?string
         ? str_replace('http://mau.platform.test', '', html_entity_decode($found[1])) : null;
 }
 
+/**
+ * $count published documents of the current website, number 1 the newest, one day apart every ten: «alpha»
+ * is a word of the first 5005 and «beta» of those after the first 5000; the last three are of $rare and
+ * the last one has expired. Written by one statement a table.
+ */
+function lpMany(int $siteId, int $count, Taxonomy $common, Taxonomy $rare): void
+{
+    $of = "from generate_series(1, {$count}) n join entries e on e.ulid = '01'||lpad(n::text, 24, '0') and e.site_id = {$siteId}";
+    foreach ([
+        "insert into entries (site_id, ulid, type, status, published_at, meta, created_at, updated_at) select {$siteId}, '01'||lpad(n::text, 24, '0'), 'post', 'published', now() - interval '1 day', '{}', now(), now() from generate_series(1, {$count}) n order by n",
+        "insert into entry_translations (site_id, entry_id, locale, title, slug, status, body, created_at, updated_at) select {$siteId}, e.id, 'vi', 'Văn bản số '||n, 'vb-'||n, 'published', '{}', now(), now() {$of}",
+        "insert into routes (site_id, entry_id, locale, path, created_at, updated_at) select {$siteId}, e.id, 'vi', 'quyet-dinh/vb-'||n, now(), now() {$of}",
+        "insert into entry_taxonomies (site_id, entry_id, taxonomy_id, position) select {$siteId}, e.id, case when n > {$count} - 3 then {$rare->id} else {$common->id} end, 0 {$of}",
+        "insert into legal_document_details (site_id, entry_id, doc_number, issued_on, issuer, validity, created_at, updated_at) select {$siteId}, e.id, n||'/QĐ', date '2026-12-01' - n / 10, 'Giám đốc công ty', case when n = {$count} then 'expired' else 'in_force' end, now(), now() {$of}",
+        "insert into entry_search_words (site_id, locale, word, entry_id, weight) select {$siteId}, 'vi', w.word, e.id, 1 {$of} cross join lateral (select 'alpha' as word where n <= 5005 union all select 'beta' where n > 5000) w",
+    ] as $sql) {
+        DB::statement($sql);
+    }
+}
+
 it('lists the documents newest day issued first, with each one\'s facts and state, for visitors and search engines', function (): void {
     lpFour();
     $html = lpGet('/van-ban')->assertOk()->getContent();
@@ -350,6 +370,74 @@ it('keeps a document in the lists of a language its kind has no name in', functi
         ->and(substr_count($html, '<option value=""'))->toBe(4);
 });
 
+it('lets the shared cache keep the plain list and its pages, and never an address with a filter', function (): void {
+    $siteId = lpFour();
+    $real = app(Tenancy::class)->enter($siteId, fn () => LegalDocumentDetail::query()->where('doc_number', '15/2026/QĐ-TP')->firstOrFail()->entry->ulid);
+
+    foreach (['/van-ban', '/nghi-dinh', '/van-ban?sau='.$real] as $path) {
+        expect(lpGet($path)->assertOk()->headers->get('Cache-Control'))->toContain('public')->toContain('s-maxage')->not->toContain('no-store', $path);
+    }
+    foreach (['q=15', 'loai=nghi-dinh', 'nam=2026', 'co_quan=Ch%C3%ADnh+ph%E1%BB%A7', 'hieu_luc=expired', 'nam=2026&sau='.$real] as $query) {
+        expect(lpGet('/van-ban?'.$query)->assertOk()->headers->get('Cache-Control'))->toContain('no-store')->not->toContain('public');
+    }
+});
+
+it('answers a page asked for by a number as missing, before it looks for any document', function (string $query, bool $found): void {
+    lpFour();
+    app()->forgetScopedInstances();
+    DB::enableQueryLog();
+    $response = lpGet('/van-ban?'.$query);
+    $documents = array_filter(array_column(DB::getQueryLog(), 'query'), fn (string $sql): bool => str_contains($sql, 'legal_document_details'));
+    DB::disableQueryLog();
+
+    $response->assertStatus($found ? 200 : 404);
+    expect($documents !== [])->toBe($found);
+})->with([
+    'a later page' => ['page=7', false],
+    'page zero' => ['page=0', false],
+    'a page before the first' => ['page=-1', false],
+    'a later page of a filter' => ['nam=2026&page=2', false],
+    'the first page' => ['page=1', true],
+    'not a number' => ['page=abc', true],
+    'empty' => ['page=', true],
+]);
+
+it('keeps the year, the issuer and the words asked for on a page that goes on after no document', function (): void {
+    lpFour();
+    foreach (['01ARZ3NDEKTSV4RRFFQ69G5FAV', 'zzz'] as $after) {
+        $html = lpGet('/van-ban?q=15&nam=2025&co_quan='.rawurlencode('Chính phủ').'&loai=nghi-dinh&hieu_luc=partial&sau='.$after)->assertNotFound()->getContent();
+        foreach (['2025', 'Chính phủ', 'nghi-dinh', 'partial'] as $value) {
+            expect($html)->toMatch('#<option value="'.$value.'" selected>#u');
+        }
+        expect($html)->toContain('value="15"')->toContain('Không thấy văn bản');
+    }
+});
+
+it('finds the rare documents of a website with thousands, wherever they are, and pages on past those it looked at', function (): void {
+    $siteId = lpSite();
+    app(Tenancy::class)->enter($siteId, function () use ($siteId): void {
+        $kind = fn (string $slug): Taxonomy => Taxonomy::query()->whereHas('translations', fn ($t) => $t->where('slug', $slug))->firstOrFail();
+        lpMany($siteId, 10_020, $kind('quyet-dinh'), $kind('nghi-dinh'));
+    });
+    $numbers = fn (int ...$n): array => array_map(fn (int $i): string => $i.'/QĐ', $n);
+
+    $first = lpGet('/van-ban')->assertOk()->getContent();
+    expect(lpNumbers($first))->toBe($numbers(...range(1, 20)))
+        ->and(lpNumbers(lpGet(lpLink($first, 'next'))->getContent()))->toBe($numbers(...range(21, 40)))
+        // a kind, a state and a year that only the oldest have
+        ->and(lpNumbers(lpGet('/nghi-dinh')->getContent()))->toBe($numbers(10_018, 10_019, 10_020))
+        ->and(lpNumbers(lpGet('/van-ban?hieu_luc=expired')->getContent()))->toBe($numbers(10_020))
+        ->and(lpNumbers(lpGet('/van-ban?loai=nghi-dinh&q=beta')->getContent()))->toBe($numbers(10_018, 10_019, 10_020))
+        ->and(lpNumbers(lpGet('/van-ban?q=khongco')->getContent()))->toBe([]);
+
+    // two common words that only five documents share, all of them past the newest 5000: an empty page that goes on
+    $none = lpGet('/van-ban?q=alpha+beta')->assertOk()->getContent();
+    $next = lpLink($none, 'next');
+    expect(lpNumbers($none))->toBe([])
+        ->and($next)->not->toBeNull()
+        ->and(lpNumbers(lpGet((string) $next)->assertOk()->getContent()))->toBe($numbers(...range(5001, 5005)));
+});
+
 it('counts every address with a filter, not only a search, against the limit of a visitor', function (): void {
     lpFour();
     for ($i = 0; $i < SearchController::MAX_PER_MINUTE; $i++) {
@@ -497,6 +585,43 @@ it('finds the other posts past any number of newer documents while the section i
         ->and(lpGet('/tim-kiem/goi-y?q=quy+trinh')->assertOk()->getContent())->toContain('quy-trinh-do')->not->toContain('Quy trình chung');
 });
 
+it('finds a news post by the name of a kind it is also filed under only while the section is on', function (bool $on): void {
+    $siteId = lpSite(function (Taxonomy $decision): void {
+        $post = StorefrontCards::post(StorefrontCards::news(), 'Tham quan nhà xưởng', 'tham-quan');
+        DB::table('entry_taxonomies')->insert(['site_id' => $post->site_id, 'entry_id' => $post->id, 'taxonomy_id' => $decision->id, 'position' => 1]);
+    });
+    lpSwitch($siteId, $on);
+
+    expect(str_contains(lpGet('/tim-kiem?q=quyet+dinh')->assertOk()->getContent(), 'href="/tin-tuc/tham-quan"'))->toBe($on)
+        ->and(lpGet('/tin-tuc/tham-quan')->assertOk()->getContent())->toContain('Tham quan nhà xưởng');
+})->with(['on' => [true], 'off' => [false]]);
+
+it('names no kind of the section in a grid\'s tabs or on its job cards while it is off, even for a post also filed under it', function (bool $on): void {
+    $siteId = lpSite(function (Taxonomy $decision, Taxonomy $decree, Taxonomy $all): void {
+        $above = StorefrontCards::category('Tài liệu', 'tai-lieu');
+        $drawings = StorefrontCards::category('Bản vẽ', 'ban-ve', $above, position: 1);
+        $all->update(['parent_id' => $above->id]);
+        app(TaxonomyPaths::class)->refreshBranch($all->id);
+        $post = StorefrontCards::post($drawings, 'Bản vẽ khuôn', 'ban-ve-khuon');
+        DB::table('entry_taxonomies')->insert(['site_id' => $post->site_id, 'entry_id' => $post->id, 'taxonomy_id' => $all->id, 'position' => 1]);
+        StorefrontCards::post(StorefrontCards::category('Hướng dẫn', 'huong-dan', $above, position: 2), 'Cách đo', 'cach-do');
+    });
+    lpSwitch($siteId, $on);
+    app()->forgetScopedInstances();
+
+    [$tabs, $jobs] = app(Tenancy::class)->enter($siteId, fn (): array => [
+        app(EntryGridComponent::class)->data(['locale' => 'vi', 'taxonomy_slug' => 'tai-lieu', 'variant' => 'news-cards', 'tabs' => 'auto'])['tabs'] ?? [],
+        app(EntryGridComponent::class)->data(['locale' => 'vi', 'taxonomy_slug' => 'tai-lieu', 'variant' => 'job', 'tabs' => 'filter', 'count_label' => '{n} tin']),
+    ]);
+
+    $names = $on ? ['Văn bản', 'Bản vẽ', 'Hướng dẫn'] : ['Bản vẽ', 'Hướng dẫn'];
+    expect(array_column($tabs, 'name'))->toBe($names)
+        ->and(array_column($jobs['items'], 'title'))->toEqualCanonicalizing(['Bản vẽ khuôn', 'Cách đo'])
+        ->and(str_contains((string) json_encode($jobs, JSON_UNESCAPED_UNICODE), 'Văn bản'))->toBe($on)
+        // a card is under the first of its categories: the drawing under the section while that shows
+        ->and(array_column($jobs['jobs']['chips'], 'name'))->toBe([$names[0], 'Hướng dẫn']);
+})->with(['on' => [true], 'off' => [false]]);
+
 it('keeps the section out of a side column\'s categories and of a grid\'s tabs and job cards while it is off', function (bool $on): void {
     $siteId = lpSite();
     $above = app(Tenancy::class)->enter($siteId, function (): Taxonomy {
@@ -584,6 +709,17 @@ it('shows a document\'s heading, facts, state and the others of its kind', funct
         ->and($html)->not->toContain('NĐ-CP')
         ->and($html)->toContain('"BreadcrumbList"')
         ->and($html)->toContain('<link rel="canonical" href="http://mau.platform.test/quyet-dinh/qd-15">');
+});
+
+it('describes a document to search engines as a page, not as a news article with an author and the day it was posted', function (): void {
+    $siteId = lpFour();
+    app(Tenancy::class)->enter($siteId, fn () => StorefrontCards::post(StorefrontCards::news(), 'Tham quan', 'tham-quan'));
+
+    expect(lpGet('/quyet-dinh/qd-15')->assertOk()->getContent())
+        ->toContain('"WebPage"')->toContain('"BreadcrumbList"')
+        ->not->toContain('"Article"')->not->toContain('"NewsArticle"')->not->toContain('"author"')
+        ->not->toContain('article:published_time')->not->toContain('datePublished')
+        ->and(lpGet('/tin-tuc/tham-quan')->assertOk()->getContent())->toContain('"Article"')->toContain('datePublished');
 });
 
 it('prints the band after a post inside the page\'s main landmark, on a document as on any post', function (): void {

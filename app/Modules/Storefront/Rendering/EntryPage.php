@@ -140,7 +140,8 @@ final readonly class EntryPage
                 if ($job['ld'] !== null) {
                     $extra['jobLd'] = $job['ld'];
                 }
-            } else {
+            } elseif ($legal === null) {
+                // An official document is no news article and its dates are its own: its page keeps WebPage and the breadcrumb.
                 $extra['articleLd'] = ArticleData::ld(
                     $entry, $content->translation, $canonical, url($this->paths->publicUrl('/', $locale)), $locale,
                     is_string($extra['ogImage'] ?? null) ? $extra['ogImage'] : null, is_array($brand) ? $brand : null,

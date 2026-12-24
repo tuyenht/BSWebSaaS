@@ -1,18 +1,23 @@
 <?php
 
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Storefront\EdgeCache\PurgeEdgeHosts;
 use App\Modules\Storefront\EdgeCache\PurgePlanEdgeCache;
 use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
+use App\Modules\Tenancy\Actions\AddPlanFeatures;
 use App\Modules\Tenancy\Actions\AttachDomain;
 use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
 use App\Modules\Tenancy\Actions\CheckDomain;
 use App\Modules\Tenancy\Actions\ChooseRunningSpelling;
+use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Actions\RemoveDomain;
 use App\Modules\Tenancy\Actions\SavePlan;
 use App\Modules\Tenancy\Actions\SetPlanFeatures;
 use App\Modules\Tenancy\Actions\SetPrimaryDomain;
+use App\Modules\Tenancy\Actions\SetSitePlan;
+use App\Modules\Tenancy\Actions\SyncSiteFeatures;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\OwnershipProof;
@@ -180,6 +185,44 @@ it('purges a website carrying the plan whose grants change, and one whose custom
     (new PurgePlanEdgeCache($plan->id))->handle(app(SiteDirectory::class));
 
     expect(Bus::dispatched(PurgeEdgeHosts::class)->map(fn (PurgeEdgeHosts $job): array => $job->hosts)->all())->toBe([['a.test', 'c.test']]);
+});
+
+it('purges the website whose own switch of a section is set, changed or taken away, once that commits', function (Closure $change): void {
+    DB::connection('pgsql_admin')->table('site_features')->insert(['site_id' => 1, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => 'true', 'reason' => 'Mua kèm', 'created_at' => now(), 'updated_at' => now()]);
+    app(Tenancy::class)->enter(1, function () use ($change): void {
+        $change();
+        expect(sitePurgesQueued())->toBe([]);
+    });
+
+    expect(sitePurgesQueued())->toBe([[1, []]]);
+})->with([
+    'switched off' => [fn () => app(OverrideSiteFeature::class)->handle(LegalDocumentSection::FEATURE, false, null, 'Khách tạm dừng')],
+    'back to what the plan gives' => [fn () => app(OverrideSiteFeature::class)->handle(LegalDocumentSection::FEATURE, null)],
+    'changed by what is paid for' => [fn () => app(SyncSiteFeatures::class)->handle(['sections.news' => true], 'Mua kèm')],
+]);
+
+it('purges a website moved to a plan of its own and back to its customer\'s, and only that one', function (): void {
+    $plan = app(SavePlan::class)->handle(null, 'Gói Cơ bản', true);
+    app(SetSitePlan::class)->handle(1, $plan->id, 'Khách mua gói');
+    expect(sitePurgesQueued())->toBe([[1, []]]);
+
+    app(SetSitePlan::class)->handle(1, $plan->id, 'Bấm lại lần nữa'); // already on it
+    expect(sitePurgesQueued())->toBe([[1, []]]);
+
+    Cache::flushLocks(); // the purge queued above has run: another may queue
+    app(SetSitePlan::class)->backToCustomer(1, 'Hết gói riêng');
+    expect(sitePurgesQueued())->toBe([[1, []], [1, []]]);
+});
+
+it('purges the websites of a plan a section is added to, and nothing when the plan had it', function (): void {
+    $plan = app(SavePlan::class)->handle(null, 'Gói Cơ bản', true);
+    app(AddPlanFeatures::class)->handle($plan->id, [LegalDocumentSection::FEATURE => true]);
+    Bus::assertDispatchedTimes(PurgePlanEdgeCache::class, 1);
+    Bus::assertDispatched(PurgePlanEdgeCache::class, fn (PurgePlanEdgeCache $job): bool => $job->planId === $plan->id);
+
+    Cache::flushLocks(); // the purge queued above has run: another could queue
+    app(AddPlanFeatures::class)->handle($plan->id, [LegalDocumentSection::FEATURE => true]);
+    Bus::assertDispatchedTimes(PurgePlanEdgeCache::class, 1);
 });
 
 it('purges a new website once it opens', function (): void {

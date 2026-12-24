@@ -200,6 +200,7 @@ final readonly class EntryGridComponent implements Component
         return TaxonomyTranslation::query()
             ->join('taxonomies', 'taxonomies.id', '=', 'taxonomy_translations.taxonomy_id')
             ->where('taxonomies.parent_id', $taxonomyId)
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
             ->where('taxonomy_translations.locale', $locale)
             ->orderBy('taxonomies.position')
             ->orderBy('taxonomies.id')
@@ -222,7 +223,7 @@ final readonly class EntryGridComponent implements Component
         // The branch is the category and its first TAB_CHILDREN_READ (12) sub-categories in their own
         // order, read without the language join: a post under a sub-category that has no name in this
         // language still counts and shows. Only the chips need a name, so only named ones get a chip.
-        $childIds = Taxonomy::query()->where('parent_id', $taxonomyId)->orderBy('position')->orderBy('id')->limit(self::TAB_CHILDREN_READ)->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all();
+        $childIds = Taxonomy::query()->where('parent_id', $taxonomyId)->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))->orderBy('position')->orderBy('id')->limit(self::TAB_CHILDREN_READ)->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all();
         $names = $childIds === [] ? [] : TaxonomyTranslation::query()->where('locale', $locale)->whereIn('taxonomy_id', $childIds)->pluck('name', 'taxonomy_id')->all();
         $ids = [$taxonomyId, ...$childIds];
         $branch = fn (): Builder => Entry::query()

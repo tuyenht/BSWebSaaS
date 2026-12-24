@@ -13,7 +13,8 @@ use Illuminate\Http\Request;
  * of document by its address (`loai`), the year issued (`nam`), the issuer (`co_quan`), the state
  * (`hieu_luc`) and the document the page goes on after (`sau`, a ulid). An empty value, which the plain
  * form sends for every field left alone, asks for nothing. A value that is no such thing (`invalid`)
- * matches no document; it is never shown again on the page. An address that names a filter, set or empty,
+ * matches no document; it is never shown again on the page. The pages have no numbers: an address that asks
+ * for another than the first by one (`numbered`) is none of theirs. An address that names a filter, set or empty,
  * asks the whole section, on whichever of its pages it is opened.
  */
 final readonly class LegalDocumentFilters
@@ -25,6 +26,7 @@ final readonly class LegalDocumentFilters
      * @param  string|null  $after  the document the page goes on after, as the address gives it (nothing says yet that there is one)
      * @param  bool  $asked  the address names a filter, set or empty: it is not the plain list's own address
      * @param  bool  $placed  the address names a document to go on after, real or not
+     * @param  bool  $numbered  the address asks for a page other than the first by its number (`page`, read as ListPage::position() does)
      */
     private function __construct(
         public string $text,
@@ -35,6 +37,7 @@ final readonly class LegalDocumentFilters
         public ?string $after,
         public bool $asked,
         public bool $placed,
+        public bool $numbered,
         public bool $invalid,
     ) {}
 
@@ -60,11 +63,16 @@ final readonly class LegalDocumentFilters
             $invalid = $invalid || ($raw[$key] !== '' && $read === null);
         }
 
+        $placed = ! in_array($request->query('sau'), [null, ''], true);
+        $page = $request->query('page');
+        $number = is_string($page) ? filter_var($page, FILTER_VALIDATE_INT) : false;
+
         return new self(
             str_replace("\0", '', SearchText::from($raw['q'])->text),
             $kind, $year, $issuer, $state, $after,
             array_intersect(self::KEYS, array_map('strval', array_keys($request->query->all()))) !== [],
-            ! in_array($request->query('sau'), [null, ''], true),
+            $placed,
+            ! $placed && $number !== false && $number !== 1,
             $invalid,
         );
     }

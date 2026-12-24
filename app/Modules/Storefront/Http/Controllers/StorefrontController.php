@@ -466,7 +466,8 @@ final readonly class StorefrontController
      * The list of official documents (LegalDocumentListPage), on the list page every category has: the
      * same canonical, breadcrumb and slots. A filter or a search makes it `noindex,follow` with the plain
      * list as canonical; an address that goes on after no document of the list, or names no such filter
-     * value, shows the empty page with a 404.
+     * value, shows the empty page with a 404. The pages follow each other by cursor alone: an address that
+     * asks for one by number is a missing page, as a number past the last is on the other lists.
      *
      * @param  array<string, mixed>  $chrome  page chrome (menu, lang, hreflang)
      */
@@ -474,6 +475,7 @@ final readonly class StorefrontController
     {
         $request = request();
         $filters = LegalDocumentFilters::from($request);
+        abort_if($filters->numbered, 404);
         // no cache keeps an address with a filter, nor a page not found: one count with the search page, as a news list's own search
         $wait = fn (): int => VisitorLimit::wait($request, 'site-search:'.$resolved->taxonomy->site_id.'|', SearchController::MAX_PER_MINUTE);
         $busy = fn (int $seconds): Response => app(SearchBusyPage::class)->respond($chrome, $this->paths->publicUrl($path, $locale), $seconds);

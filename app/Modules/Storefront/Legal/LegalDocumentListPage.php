@@ -89,7 +89,8 @@ final readonly class LegalDocumentListPage
 
     /**
      * The four selects: the parameter each sends, its name (also its first, empty choice) and its choices,
-     * those of the whole section.
+     * those of the whole section. With $within empty a year or an issuer asked for is still its one choice, so
+     * sending the form again does not lose it.
      *
      * @param  array<int, LegalDocumentKind>  $kinds
      * @param  list<int>  $within  the categories whose documents give the years and the issuers (none: no such choice)
@@ -107,13 +108,15 @@ final readonly class LegalDocumentListPage
             }
         }
         $issuer = $filters->issuer === null ? null : mb_strtolower($filters->issuer);
+        $years = $within === [] ? ($filters->year === null ? [] : [$filters->year]) : $this->reader->years($locale, $within);
+        $issuers = $within === [] ? ($filters->issuer === null ? [] : [$filters->issuer]) : $this->reader->issuers($locale, $within);
 
         return [
             ['name' => 'loai', 'label' => __('storefront.legal_documents.kind'), 'options' => $named],
             ['name' => 'nam', 'label' => __('storefront.legal_documents.year'), 'options' => array_map(
-                static fn (int $year): array => $option((string) $year, (string) $year, $year === $filters->year), $within === [] ? [] : $this->reader->years($locale, $within))],
+                static fn (int $year): array => $option((string) $year, (string) $year, $year === $filters->year), $years)],
             ['name' => 'co_quan', 'label' => __('storefront.legal_documents.issuer'), 'options' => array_map(
-                static fn (string $name): array => $option($name, $name, mb_strtolower($name) === $issuer), $within === [] ? [] : $this->reader->issuers($locale, $within))],
+                static fn (string $name): array => $option($name, $name, mb_strtolower($name) === $issuer), $issuers)],
             ['name' => 'hieu_luc', 'label' => __('storefront.legal_documents.validity'), 'options' => array_map(
                 static fn (LegalDocumentState $state): array => $option($state->value, $state->label(), $state === $filters->state), LegalDocumentState::cases())],
         ];
