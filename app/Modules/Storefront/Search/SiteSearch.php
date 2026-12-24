@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Search;
 
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Catalog\Support\ProductSearchWords;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentSection;
@@ -288,7 +289,7 @@ final class SiteSearch
         } else {
             $sql = 'select 1 from products p join product_translations t on t.product_id = p.id and t.site_id = ? and t.locale = ?'
                 ." where p.site_id = ? and p.id = any (array({$source})) and p.deleted_at is null and p.status = 'published'"
-                .' and (p.published_at is null or p.published_at <= now())';
+                .' and (p.published_at is null or p.published_at <= now())'.app(CatalogMode::class)->listedSql();
             $b = [$site, $locale, $site, ...$sb];
         }
 
@@ -599,7 +600,8 @@ final class SiteSearch
         }
         $sql .= ' from products p join product_translations t on t.product_id = p.id and t.site_id = ? and t.locale = ?'
             ." where p.site_id = ? and p.id = any (array(select id from c)) and p.deleted_at is null and p.status = 'published'"
-            .' and (p.published_at is null or p.published_at <= now())'.$keyset.')';
+            // the stock rule is asked of the candidates, not inside the walk: its window stays bounded and pages go on
+            .' and (p.published_at is null or p.published_at <= now())'.app(CatalogMode::class)->listedSql().$keyset.')';
         $b = [...$b, $site, $locale, $site, ...$keysetBindings];
 
         [$weight, $accent, $accentBindings] = $this->scores($q);
