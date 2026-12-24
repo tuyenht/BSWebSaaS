@@ -43,7 +43,10 @@ use RuntimeException;
  * A number partly in digits and partly in words is one only after «trăm» («3 trăm năm mươi nghìn»); the 24 of
  * «năm 24» is a year only before a mark or the line's end; the «3/5» of «3/5 tại Huế» is a share and no day.
  * Not told apart: «500 khách» and «500 cửa hàng», the year 2024 and «2024 khách hàng», «8h» as a time or a
- * length of time, a figure the material denies («không giảm 30%»).
+ * length of time, a figure the material denies («không giảm 30%»), a count or year at the end of a line and a
+ * price («Đã phục vụ: 10.000» holds «10.000 đồng»). Out of a text the customer changed, blanked() does not know
+ * a figure of the AI again when its value reads otherwise there: «24 tháng» made «2 năm», «tháng 5/2024» made
+ * «5/24», «SUS304» made «inox 304».
  *
  * @phpstan-type Figure array{kind: FigureKind, start: int, length: int, parts: list<array{string, string}>, pattern: string|null, counted: bool, also: list<array{string, string}>}
  * @phpstan-type Known array{values: array<array-key, array<string, true>>, words: string, read: bool}
@@ -299,9 +302,10 @@ final class PostFigures
     }
 
     /**
-     * $text with every figure, count and number word blanked that $written holds: what is left of a text the
-     * customer changed is the customer's own. An address with a path stays: an answer has none but the
-     * customer's. So does a certificate, which vouches for nothing.
+     * $text with every figure, count and number word blanked whose value $written has, whatever unit or word
+     * stands behind either: «1,5 triệu đồng» of the AI is not the customer's own once «đồng» is gone. What is
+     * left of a text the customer changed is the customer's own. An address with a path stays: an answer has
+     * none but the customer's. So does a certificate, which vouches for nothing.
      */
     public static function blanked(string $text, string $written): string
     {
@@ -316,7 +320,7 @@ final class PostFigures
         $from = 0;
         foreach ($figures as $figure) {
             $end = $figure['start'] + $figure['length'];
-            if (! self::holds($figure, $known) || ($figure['kind'] === FigureKind::Contact && preg_match('~\A[/?#:][\p{L}\d]~u', implode('', array_slice($chars, $end, 2))) === 1)) {
+            if (! self::hasValue($figure, $known) || ($figure['kind'] === FigureKind::Contact && preg_match('~\A[/?#:][\p{L}\d]~u', implode('', array_slice($chars, $end, 2))) === 1)) {
                 continue;
             }
             $kept .= implode('', array_slice($chars, $from, $figure['start'] - $from)).self::BLANK;
@@ -343,6 +347,23 @@ final class PostFigures
         }
 
         return ['values' => $values, 'words' => self::read($material)[0], 'read' => $figures !== null];
+    }
+
+    /**
+     * Whether what is known has a figure's name or a value of it, with any unit («20-30%» for «30%»).
+     *
+     * @param  Figure  $figure
+     * @param  Known  $known
+     */
+    private static function hasValue(array $figure, array $known): bool
+    {
+        foreach ($figure['parts'] as [$value]) {
+            if (isset($known['values'][$value])) {
+                return true;
+            }
+        }
+
+        return self::holds($figure, $known);
     }
 
     /**
