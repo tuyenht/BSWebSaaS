@@ -29,6 +29,7 @@ use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
 use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\ResolveLivewireContext;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
+use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Listeners\EndOlderSessionsOfNewStaff;
 use App\Modules\Admin\Listeners\EndRemovedStaffSessions;
@@ -132,6 +133,7 @@ use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Events\DomainMadePrimary;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
+use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use Illuminate\Auth\Events\CurrentDeviceLogout;
@@ -492,5 +494,23 @@ final class AdminServiceProvider extends ServiceProvider
         // The address limit and those checks of the sign-in let the account recovery pages through (AccountRecoveryPages).
         Livewire::setUpdateRoute(fn (array $handle) => Route::post('/livewire/update', $handle)
             ->middleware([AddServerTiming::class, 'web', ResolveLivewireContext::class, EnforceSupportSession::class, RestrictAdminAddress::class, AuthenticateUpdateSession::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class]));
+
+        // A website that stops being open (paused, suspended, archived, being set up) also stops the tabs opened
+        // before: for each component of an update Livewire runs these two again, when the route of the page it was
+        // drawn on has them and with that route's own parameters, before the component is rebuilt or any action
+        // runs. So no list of screens is kept here: the sign-in pages let a paused website through, the account
+        // recovery pages and the console have neither check.
+        // The page is the one the server wrote into the component's snapshot (memo: path, method, host, route) when
+        // it drew it. The browser sends the snapshot back, but the checksum over it (all but its list of child
+        // components, keyed with the app key) is verified first, so naming another page is refused as corrupt. A real
+        // snapshot of a page without the checks can be sent at any time, and then runs that page's own component
+        // and nothing else; beside one of another page, each is judged by its own. Another host's is not found.
+        // Livewire skips the checks for a component drawn on the same page as the one before it, and keeps that
+        // page in the worker's memory: Octane's PrepareLivewireForNextOperation (config/octane.php) clears it for
+        // each request.
+        // Livewire's upload and preview addresses stay outside: they are signed and run out, are given out only by
+        // a page or an update, and hold a temporary file of the sender. No website's data is read or changed there,
+        // and only an update, which passes here, can put the file to use.
+        Livewire::addPersistentMiddleware([EnsureSiteActive::class, ResumePausedSite::class]);
     }
 }
