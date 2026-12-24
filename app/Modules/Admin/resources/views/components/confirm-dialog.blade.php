@@ -60,19 +60,19 @@
     // resets is drawn outside the dialog). The next time the server opens it, `shut` is dropped; a cancel
     // that fails (lost connection, a refused guard) shows the dialog again, as the server still has it open.
     $cancelCall = $alpine ? $cancel : 'dismiss()';
-    $release = \App\Modules\Admin\Support\DialogLock::RELEASE;
+    $release = \App\Modules\Admin\Support\DialogLock::RELEASE.', '.\App\Modules\Admin\Support\DialogLock::TRAP;
     $data = $alpine
         ? '{ get open() { return !!('.$state.'); }, '.$release.' }'
         : "{ flag: \$wire.entangle('".$model."').live, shut: false, get open() { return !! this.flag && ! this.shut; },"
             ." init() { this.\$watch('flag', (v) => { if (v) { this.shut = false; } }); }, dismiss() { this.shut = true; this.\$wire.".$cancel.'().catch(() => { this.shut = false; }); }, '.$release.' }';
 @endphp
 <div x-data="{{ $data }}" data-bs-modal
-     x-effect="if (open) { document.body.style.overflow = 'hidden'; } else { unlock(); }"
+     x-effect="trapSet(open); if (open) { document.body.style.overflow = 'hidden'; } else { unlock(); }"
      @keydown.escape.window="open && {{ $cancelCall }}">
     <div x-show="open" x-cloak class="fixed inset-0 z-90 flex items-end justify-center min-[600px]:items-center min-[600px]:p-4">
         <div x-show="open" x-transition.opacity @click="{{ $cancelCall }}" class="absolute inset-0 bg-gray-900/45"></div>
 
-        <div x-show="open" x-transition x-trap="open"
+        <div x-show="open" x-transition x-trap="trapOn"
              role="alertdialog" aria-modal="true" aria-labelledby="{{ $tid }}" aria-describedby="{{ $did }}"
              @class(['relative flex max-h-[92dvh] w-full flex-col rounded-t-xl bg-surface shadow-lg min-[600px]:max-h-[calc(100dvh-2rem)] min-[600px]:rounded-md', $wide ? 'min-[600px]:max-w-130' : 'min-[600px]:max-w-120'])>
             <div class="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto px-5.5 pt-5 pb-4">

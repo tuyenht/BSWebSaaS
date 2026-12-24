@@ -58,9 +58,26 @@ it('lets the page behind scroll again when the host takes an open dialog out of 
     foreach ([$form, $question] as $html) {
         expect($html)->toContain(DialogLock::RELEASE)
             ->toContain('data-bs-modal')
-            ->toContain("x-effect=\"if (open) { document.body.style.overflow = 'hidden'; } else { unlock(); }\"")
+            ->toContain("x-effect=\"trapSet(open); if (open) { document.body.style.overflow = 'hidden'; } else { unlock(); }\"")
             ->and(substr_count($html, 'document.body.style.overflow'))->toBe(2);
     }
+});
+
+it('takes the focus into a dialog only once its box is drawn', function (): void {
+    $form = html_entity_decode(Blade::render('<x-bs-admin::modal model="editOpen" title="Sửa"><p>Nội dung</p></x-bs-admin::modal>'), ENT_QUOTES | ENT_HTML5);
+    $question = html_entity_decode(Blade::render('<x-bs-admin::confirm-dialog state="ask" confirm="askOk()" cancel="askNo()"><p>Một dòng</p></x-bs-admin::confirm-dialog>'), ENT_QUOTES | ENT_HTML5);
+
+    foreach ([$form, $question] as $html) {
+        expect($html)->toContain(DialogLock::TRAP, 'x-trap="trapOn"', 'x-effect="trapSet(open); ')
+            ->not->toContain('x-trap="open"');
+    }
+});
+
+it('lets the page scroll after a drawer goes only when no dialog is open', function (): void {
+    $html = html_entity_decode(Blade::render('<x-bs-admin::drawer title="Chi tiết" close="closeDrawer"><p>Nội dung</p></x-bs-admin::drawer>'), ENT_QUOTES | ENT_HTML5);
+
+    expect($html)->toContain('destroy() { '.DialogLock::FREE)
+        ->not->toContain("document.body.style.overflow = '';");
 });
 
 it('hides a question in the browser before its cancel reaches the server, and shows it again when the server asks again', function (): void {
@@ -69,7 +86,7 @@ it('hides a question in the browser before its cancel reaches the server, and sh
     expect($html)->toContain("flag: \$wire.entangle('asking').live, shut: false, get open() { return !! this.flag && ! this.shut; }")
         ->toContain("this.\$watch('flag', (v) => { if (v) { this.shut = false; } })")
         ->toContain('dismiss() { this.shut = true; this.$wire.cancelAsk().catch(() => { this.shut = false; }); }')
-        ->toContain('x-show="open"', 'x-trap="open"', '@keydown.escape.window="open && dismiss()"', '@click="dismiss()"', 'x-on:click="dismiss()"')
+        ->toContain('x-show="open"', 'x-trap="trapOn"', '@keydown.escape.window="open && dismiss()"', '@click="dismiss()"', 'x-on:click="dismiss()"')
         ->not->toContain('wire:click="cancelAsk"');
 });
 

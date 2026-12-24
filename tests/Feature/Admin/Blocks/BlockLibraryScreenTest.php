@@ -432,16 +432,16 @@ it('takes the focus into each «Khối dùng chung» dialog, keeps it there and 
 
         // «Thêm khối»: the name field takes the focus
         $form = libraryDialogBox($page->call('openAdd')->assertSet('formOpen', true)->html(), __('blocks.form_title_new'));
-        expect($form)->toContain('x-trap="open"', 'aria-modal="true"')
+        expect($form)->toContain('x-trap="trapOn"', 'aria-modal="true"')
             ->and($form)->toMatch('/<input[^>]*id="block-name"[^>]*autofocus/');
 
         // «N nơi»: the first control of the dialog (its ✕) takes it
         $usage = libraryDialogBox($page->call('closeForm')->call('showUsage', $block->ulid)->assertSet('usageOpen', true)->html(), __('blocks.usage_title'));
-        expect($usage)->toContain('x-trap="open"', 'aria-modal="true"');
+        expect($usage)->toContain('x-trap="trapOn"', 'aria-modal="true"');
 
         // «Xóa»: «Ở lại» takes it, so Enter never deletes by accident
         $ask = libraryDialogBox($page->call('closeUsage')->call('askDelete', $block->ulid)->assertSet('confirmOpen', true)->html(), __('blocks.del_title'));
-        expect($ask)->toContain('x-trap="open"', 'role="alertdialog"')
+        expect($ask)->toContain('x-trap="trapOn"', 'role="alertdialog"')
             ->and($ask)->toMatch('/<button[^>]*autofocus[^>]*>\s*'.preg_quote(__('blocks.del_stay'), '/').'/');
     });
 

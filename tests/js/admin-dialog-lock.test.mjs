@@ -1,11 +1,13 @@
-// When the page behind a dialog scrolls again (App\\Modules\\Admin\\Support\\DialogLock, printed into the shared
-// modal and the shared question). `node --test tests/js/admin-dialog-lock.test.mjs`.
+// When the page behind a dialog scrolls again, and when its focus trap starts (App\\Modules\\Admin\\Support\\DialogLock,
+// printed into the shared modal, the shared question and the drawer). `node --test tests/js/admin-dialog-lock.test.mjs`.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const php = readFileSync(new URL('../../app/Modules/Admin/Support/DialogLock.php', import.meta.url), 'utf8');
-const release = Array.from(php.split('const string RELEASE =')[1].split(';\n')[0].matchAll(/'([^']*)'/g), (m) => m[1]).join('');
+const constant = (name) => Array.from(php.split(`const string ${name} =`)[1].split(';\n')[0].matchAll(/'([^']*)'|self::(\w+)/g), (m) => (m[2] ? constant(m[2]) : m[1])).join('');
+const release = constant('RELEASE');
+const view = (name) => readFileSync(new URL(`../../app/Modules/Admin/resources/views/components/${name}.blade.php`, import.meta.url), 'utf8');
 
 // the dialogs on the page: their Alpine data, the page's scrolling, the frames asked for
 function page(t) {
@@ -63,4 +65,51 @@ test('a closed dialog taken away touches nothing', (t) => {
     document.body.style.overflow = 'hidden';
     p.remove(closed);
     assert.equal(p.after(), 'hidden');
+});
+
+test('the trap flag waits two frames after a dialog opens, and drops at once when it closes', (t) => {
+    const p = page(t);
+    const d = new Function(`return { open: false, ${constant('TRAP')} }`)();
+    const turn = (open) => {
+        d.open = open;
+        d.trapSet(open);
+    };
+    turn(true);
+    assert.equal(d.trapOn, false);
+    p.after();
+    assert.equal(d.trapOn, false, 'one frame: the box may not be drawn yet');
+    p.after();
+    assert.equal(d.trapOn, true);
+    turn(false);
+    assert.equal(d.trapOn, false);
+
+    // closed before the frames came: it stays off
+    turn(true);
+    turn(false);
+    p.after();
+    p.after();
+    assert.equal(d.trapOn, false);
+});
+
+test('the focus trap of the shared dialogs follows that flag', () => {
+    for (const name of ['modal', 'confirm-dialog']) {
+        assert.match(view(name), /x-trap="trapOn"/, name);
+        assert.match(view(name), /x-effect="trapSet\(open\); if \(open\)/, name);
+        assert.match(view(name), /DialogLock::TRAP/, name);
+    }
+});
+
+test('a drawer taken away lets the page scroll only when no dialog is open over it', (t) => {
+    const p = page(t);
+    // the drawer's own destroy(), with the shared constant printed in and no focus to give back
+    const body = view('drawer').match(/destroy\(\) \{ (.*) \},\n/)[1]
+        .replace('{!! \\App\\Modules\\Admin\\Support\\DialogLock::FREE !!}', constant('FREE'))
+        .replace('{!! $giveBack !!}', '');
+    const destroy = new Function(body);
+    const modal = p.add({ flag: true });
+    destroy();
+    assert.equal(p.after(), 'hidden');
+    modal.flag = false;
+    destroy();
+    assert.equal(p.after(), '');
 });
