@@ -234,6 +234,32 @@ it('counts each password try before the password is checked, so tries sent side 
     Hash::swap($real);
 });
 
+it('keeps the session on the password it signed in with while the authenticator app is turned on', function (): void {
+    Notification::fake();
+    $user = accountMember();
+    $signedInWith = $user->getAuthPassword();
+    $replaced = Hash::make('another-password-456');
+    $done = false;
+    // the password is replaced just after the app was stored
+    DB::listen(function ($query) use ($user, $replaced, &$done): void {
+        if (! $done && str_starts_with($query->sql, 'update "users"') && str_contains($query->sql, '"two_factor_confirmed_at"')) {
+            $done = true;
+            DB::table('users')->where('id', $user->id)->update(['password' => $replaced]);
+        }
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $page = accountPage($user)->set('tab', 'security')->call('openDialog', 'enable')
+            ->set('confirmPassword', 'old-password-123')->call('startTwoFactor')->call('twoFactorNext');
+        $page->set('tfaCode', (new Google2FA)->getCurrentOtp((string) session('account.tfa_secret')))->call('confirmTwoFactor')
+            ->assertHasNoErrors()->assertCount('recoveryCodes', 8);
+    });
+
+    expect($done)->toBeTrue()
+        ->and($user->fresh()->getAuthPassword())->toBe($replaced)
+        ->and(auth()->user()?->getAuthPassword())->toBe($signedInWith);
+});
+
 it('turns two-step sign-in on in three steps, on record, warns the member and shows the codes once', function (): void {
     Notification::fake();
     $user = accountMember();
@@ -264,6 +290,7 @@ it('turns two-step sign-in on in three steps, on record, warns the member and sh
         $row = $notice->toSiteDatabase($user);
 
         return $row['kind'] === 'security.two_factor_disabled' && ($row['data']['sentence'] ?? null) === 'enabled'
+            && $notice->locale === app()->getLocale() // the worker writes it in the language of this screen
             && $notice->toMail($user)->subject === 'Xác thực 2 lớp đã được bật';
     });
 });
@@ -381,8 +408,9 @@ it('turns two-step sign-in off only with the password, on record, and warns the 
 
     expect($user->fresh()->two_factor_confirmed_at)->toBeNull()
         ->and($user->fresh()->two_factor_secret)->toBeNull()
+        ->and($user->fresh()->two_factor_secret_set_at)->toBeNull()
         ->and(auditCount('auth.2fa.disabled', $user))->toBe(1);
-    Notification::assertSentTo($user, TwoFactorDisabledNotification::class);
+    Notification::assertSentTo($user, TwoFactorDisabledNotification::class, fn (TwoFactorDisabledNotification $notice): bool => $notice->locale === app()->getLocale());
 });
 
 it('opens no two-step dialog that does not fit whether two-step sign-in is on', function (): void {
@@ -443,9 +471,89 @@ it('saves the member\'s language and uses it when the session has none', functio
     $this->actingAs($user->fresh())->get('http://a.test/admin/account')->assertOk()->assertSee('My account');
 });
 
-it('lets the top-bar language link change this session only, never the saved language', function (): void {
-    // A plain GET link can be fired from another site (an <img>), so it must not write the account:
-    // the saved language changes only from the Tùy chọn tab.
+it('saves the language picked in the top bar as the member\'s own', function (): void {
+    $user = accountMember();
+    $bar = $this->actingAs($user)->get('http://a.test/admin/account')->assertOk()->getContent();
+    expect($bar)->toMatch('#<a wire:navigate href="[^"]*/admin/locale\?set=ja"#');
+
+    $this->actingAs($user)->get('http://a.test/admin/locale?set=ja', ['X-Livewire-Navigate' => '1'])
+        ->assertRedirect()->assertSessionHas('locale', 'ja');
+
+    expect($user->fresh()->preferences['locale'] ?? null)->toBe('ja')
+        ->and($user->fresh()->preferredLocale())->toBe('ja');
+
+    $this->actingAs($user)->get('http://a.test/admin/locale?set=xx', ['X-Livewire-Navigate' => '1'])->assertRedirect();
+    expect($user->fresh()->preferences['locale'])->toBe('ja');
+});
+
+it('saves the language picked on the platform console too, and ignores a value that is no text', function (): void {
+    $user = accountMember();
+
+    $this->actingAs($user)->get('http://platform.bswebsaas.test/locale?set=zh', ['X-Livewire-Navigate' => '1'])->assertRedirect();
+    $this->actingAs($user)->get('http://platform.bswebsaas.test/locale?set[]=ja', ['X-Livewire-Navigate' => '1'])->assertRedirect();
+
+    expect($user->fresh()->preferences['locale'] ?? null)->toBe('zh')
+        ->and(session('locale'))->toBe('zh');
+});
+
+it('does not save a language for a session opened under a password the member no longer has', function (string $address): void {
+    $user = accountMember();
+    $old = $user->getAuthPassword();
+    $user->forceFill(['password' => 'A-new-password-261224'])->save();
+
+    $this->actingAs($user->fresh())->withSession(['password_hash_web' => $old])
+        ->get($address, ['X-Livewire-Navigate' => '1'])->assertRedirect();
+
+    expect($user->fresh()->preferences['locale'] ?? null)->toBeNull();
+    $this->assertGuest();
+})->with(['http://a.test/admin/locale?set=ja', 'http://platform.bswebsaas.test/locale?set=ja']);
+
+it('takes a signed-in member to the first page when the page before was a sign-in page', function (string $host, string $from, string $home): void {
+    // A session that ended is sent to sign in again and comes back to this address: its page before is the sign-in.
+    $this->actingAs(accountMember())
+        ->get("http://{$host}/".($host === 'a.test' ? 'admin/' : '').'locale?set=ja', ['Referer' => "http://{$host}{$from}"])
+        ->assertRedirect("http://{$host}{$home}");
+})->with([
+    'the second step' => ['a.test', '/admin/two-factor/challenge', '/admin'],
+    'the emailed code' => ['a.test', '/admin/otp/challenge', '/admin'],
+    'the sign-in form' => ['a.test', '/admin/login', '/admin'],
+    'this address itself' => ['a.test', '/admin/locale?set=en', '/admin'],
+    'the console\'s second step' => ['platform.bswebsaas.test', '/two-factor/challenge', '/tenants'],
+]);
+
+it('takes a member who came in through Google to the first page, not back to the step that works once', function (): void {
+    // No Referer: the page before is the one the session kept.
+    $this->actingAs(accountMember())
+        ->withSession(['_previous' => ['url' => 'http://a.test/admin/oauth/finish?token=spent']])
+        ->get('http://a.test/admin/locale?set=ja')
+        ->assertRedirect('http://a.test/admin');
+});
+
+it('returns to the page the language was picked on, with its filter', function (): void {
+    $this->actingAs(accountMember())
+        ->get('http://a.test/admin/locale?set=ja', ['Referer' => 'http://a.test/admin/posts?status=draft'])
+        ->assertRedirect('http://a.test/admin/posts?status=draft');
+});
+
+it('keeps a guest on the sign-in page the language was picked on', function (): void {
+    $this->get('http://a.test/admin/locale?set=ja', ['Referer' => 'http://a.test/admin/login'])
+        ->assertRedirect('http://a.test/admin/login')->assertSessionHas('locale', 'ja');
+});
+
+it('never returns to a page of another host, a guest or a member', function (bool $member, string $home): void {
+    if ($member) {
+        $this->actingAs(accountMember());
+    }
+
+    $this->get('http://a.test/admin/locale?set=ja', ['Referer' => 'http://elsewhere.example/admin/posts'])
+        ->assertRedirect($home)->assertSessionHas('locale', 'ja');
+})->with([
+    'a guest' => [false, 'http://a.test/admin/login'],
+    'a member' => [true, 'http://a.test/admin'],
+]);
+
+it('changes this session only when the language address is opened without the admin\'s own link', function (): void {
+    // A plain GET can be fired from another site (an <img>), so it must not write the account.
     $user = accountMember(attributes: ['preferences' => ['locale' => 'en']]);
 
     $this->actingAs($user)->get('http://a.test/admin/locale?set=ja')->assertRedirect()->assertSessionHas('locale', 'ja');

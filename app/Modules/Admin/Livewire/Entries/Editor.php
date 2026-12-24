@@ -79,6 +79,7 @@ use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryCoverWords;
+use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
@@ -811,7 +812,7 @@ final class Editor extends Component
         }
 
         $this->loadCover($entry->cover_media_id);
-        $this->loadShare($this->sharedShareId($entry, $translation));
+        $shareStored = $this->openShare($entry, $translation);
         if ($this->type === 'post') {
             $this->templateKey = TemplateCatalog::variant($entry->template_override) ?? '';
             $this->displayDate = $this->storedDisplayDate = DisplayDate::of($entry->meta);
@@ -837,7 +838,7 @@ final class Editor extends Component
         $change = $this->pendingChange($entry);
         $this->changeSeen = null;
         $liveCategories = $this->categoryIds;
-        if ($change !== null && ($primary = $this->openPendingChange($change)) !== null && $primary !== $category?->id) {
+        if ($change !== null && ($primary = $this->openPendingChange($entry, $change)) !== null && $primary !== $category?->id) {
             $category = $filed?->firstWhere('id', $primary) ?? Taxonomy::query()->find($primary);
         }
         $this->address = $this->previewAddress($entry, $category);
@@ -847,7 +848,7 @@ final class Editor extends Component
         // carries when it was last saved.
         $this->savedAt = self::iso($translation?->updated_at);
         // what visitors see, also while the form edits a pending change: the overwrite check compares the website
-        $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $liveCategories, $entry->template_override, $entry->page_kind);
+        $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $liveCategories, $entry->template_override, $entry->page_kind, $shareStored);
         $this->loadedAt = self::iso(CarbonImmutable::now());
         $this->mayPublish = $this->user()->can('publish', $entry);
         $this->frameRights($entry);
@@ -1814,6 +1815,7 @@ final class Editor extends Component
         $this->aiBar = $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar, $entry);
         // the month's words read for the bar serve the Google card too (readSeoAi); none read, it keeps its own
         $this->seoAiLeft = $this->aiBar['left'] ?? $this->seoAiLeft;
+        $this->seoAiQuotaTip = $this->aiBar['quotaTip'] ?? $this->seoAiQuotaTip;
     }
 
     /**
@@ -3230,18 +3232,32 @@ final class Editor extends Component
     }
 
     /**
-     * The share picture the form opens on: the default language's; another language shows its own when it
-     * names one (as the storefront reads it), else the default language's (one more read, that language only).
+     * The form opens on the share picture this language's readers get (EntryShareImage): its own while the file
+     * is in the library, else the one another version holds. Returns what the language stands on (shareHeld),
+     * from the same read.
      */
-    private function sharedShareId(Entry $entry, ?EntryTranslation $translation): mixed
+    private function openShare(Entry $entry, ?EntryTranslation $translation): mixed
     {
-        $default = app(SiteLocale::class)->default();
         $own = $translation?->og_image_id;
-        if ($this->locale === $default || $own !== null) {
+        $this->loadShare($own);
+        if ($this->shareRow !== null) {
             return $own;
         }
+        $inherited = EntryShareImage::inheritedId($entry, $this->locale);
+        $this->loadShare($inherited);
 
-        return $entry->translationFor($default)?->og_image_id;
+        return $own !== null || $this->sharedLocked() ? $own : $inherited;
+    }
+
+    /**
+     * The share picture this language stands on as stored: its own, else, in the default language (the one
+     * that sets it), the one another version holds. A save compares it to see another member's change.
+     */
+    private function shareHeld(Entry $entry, ?EntryTranslation $translation): mixed
+    {
+        $own = $translation?->og_image_id;
+
+        return $own !== null || $this->sharedLocked() ? $own : EntryShareImage::inheritedId($entry, $this->locale);
     }
 
     /** The form takes a stored share picture by its ulid, or '' when it names none of this site's live library. */
@@ -3516,7 +3532,7 @@ final class Editor extends Component
         $this->saveFailed = false;
         // A language with no saved version yet loads nothing back: start from an empty form.
         $preset = $this->ulid === null ? $this->parentLoaded : null;
-        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'openBlock',
+        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'openBlock',
             'transitionNote', 'assignTo', 'showImagePicker', 'blockImagePickerPath', 'coverToast', 'coverUndo', 'stale', 'overwrite',
             'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'kindHome', 'pageKind', 'pageKindLoaded', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
         $this->mount($this->ulid, $this->sectionKey, $this->locale, $preset);
@@ -3648,14 +3664,15 @@ final class Editor extends Component
      * another save that ticked or unticked one is a change too). The cover comes from the
      * locked entry row.
      *
-     * @return array{print: array<string, string>, translation: EntryTranslation|null}
+     * @return array{print: array<string, string>, translation: EntryTranslation|null, share: mixed}
      */
     private function storedNow(Entry $entry): array
     {
         // The whole row: the save writes through this same model, so the check costs no extra read.
         $translation = $entry->translations()->where('locale', $this->locale)->first();
+        $share = $this->shareHeld($entry, $translation);
 
-        return ['print' => self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->storedCategories($entry) : [], $entry->template_override, $entry->page_kind), 'translation' => $translation];
+        return ['print' => self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->storedCategories($entry) : [], $entry->template_override, $entry->page_kind, $share), 'translation' => $translation, 'share' => $share];
     }
 
     /**
@@ -3665,7 +3682,7 @@ final class Editor extends Component
      * @param  list<int>  $categoryIds  a post's categories, the main one first (none for a page)
      * @return array<string, string>
      */
-    private static function printOf(?EntryTranslation $translation, string $cover, mixed $meta, array $categoryIds, ?string $template, ?PageKind $kind = null): array
+    private static function printOf(?EntryTranslation $translation, string $cover, mixed $meta, array $categoryIds, ?string $template, ?PageKind $kind = null, mixed $share = null): array
     {
         return [
             'title' => md5((string) $translation?->title),
@@ -3689,7 +3706,7 @@ final class Editor extends Component
             // after them, as a later field: a form opened before it holds a print without it (see save())
             'focus_keyword' => md5((string) $translation?->focus_keyword),
             // after it, as a later field: a form opened before «Ảnh chia sẻ» holds a print without it (see save())
-            'share' => md5((string) $translation?->og_image_id),
+            'share' => md5((string) MediaRefs::id($share)),
             // after it, as a later field: a form opened before «Loại trang» holds a print without it (see save());
             // a plain page as none, whichever way it is stored
             'kind' => md5((string) PageKind::stored($kind)?->value),
@@ -3815,7 +3832,7 @@ final class Editor extends Component
             'seo_description' => [__('admin.seo.description_label'), $this->seoDescription, (string) $translation?->seo_description],
             'cover' => [__('entries.ed.card_cover'), $this->coverName($this->coverKey()), $this->coverName($cover)],
             'cover_alt' => [__('entries.ed.cover_alt_label'), $this->coverAlt, (string) $translation?->cover_alt],
-            'share' => [__('entries.ed.share.label'), $this->shareMedia() !== null ? $this->shareLabel($this->shareMedia()) : '', $this->shareNameOf($translation?->og_image_id)],
+            'share' => [__('entries.ed.share.label'), $this->shareMedia() !== null ? $this->shareLabel($this->shareMedia()) : '', $this->shareNameOf($this->shareHeld($entry, $translation))],
             'category' => [__('entries.ed.card_category'), $categoryNames($this->categoryIds), $categoryNames($theirIds)],
             // a page's layout follows its kind: the kind is the row
             'template' => $this->type === 'page' ? null : [__('entries.rev.f_tpl'), $this->templateName($this->formTemplate($entry->template_override)), $this->templateName($entry->template_override)],
@@ -5171,6 +5188,10 @@ final class Editor extends Component
                 $proseBody = $this->proseBlocks();
                 $this->blocks = $proseBody;
             } else {
+                // the band's buttons go onto the slides first, so what is checked is what is stored
+                /** @var list<array<string, mixed>> $moved only a slider's props change */
+                $moved = SlideButtons::moveAll($this->blocks)['blocks'];
+                $this->blocks = $moved;
                 $layoutBody = $this->layoutForStorage();
             }
             // «Đăng» puts a scheduled entry up now: its end time is judged against now, not the old schedule
@@ -5506,6 +5527,8 @@ final class Editor extends Component
             'focus_keyword' => $this->focusKeyword !== '' ? $this->focusKeyword : null,
             'status' => $this->translationStatus($entry, $translation),
         ] + $share)->save();
+        // the share picture set or removed (only the default language writes it): the other versions drop their own
+        $shareDropped = array_key_exists('og_image_id', $share) && EntryShareImage::clearOthers($entry, $this->locale);
         if ($coverChanged) {
             // the picture is every language's: the other languages' words described the one it replaced
             EntryCoverWords::clearOthers($entry, $this->locale);
@@ -5539,7 +5562,7 @@ final class Editor extends Component
         // A changed cover is shared by every language's page, so then every language is recorded.
         if ($entry->status === 'published') {
             $revisions = app(RecordEntryRevision::class);
-            if ($sharedChanged) {
+            if ($sharedChanged || $shareDropped) {
                 $revisions->forAllLocales($entry, RevisionKind::Edit, $this->user());
             } else {
                 $revisions->forLocale($entry, $translation, RevisionKind::Edit, $this->user());
@@ -5555,8 +5578,10 @@ final class Editor extends Component
         $this->savedAt = self::iso(CarbonImmutable::now());
         $this->loadedAt = $this->savedAt;
         // What this save stored is what the next one compares against (the written model holds it).
-        // The main category just written is the form's own value, so it needs no second read.
-        $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->categoryIds : [], $entry->template_override, $entry->page_kind);
+        // The main category just written is the form's own value, so it needs no second read; nor does the share
+        // picture: the one written (the other versions dropped theirs), else the one stored before, under the lock.
+        $shareStored = array_key_exists('og_image_id', $share) ? $share['og_image_id'] : ($stored['share'] ?? null);
+        $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->categoryIds : [], $entry->template_override, $entry->page_kind, $shareStored);
         $this->coverTouched = false;
         $this->shareTouched = false;
         $this->jobSaved($entry->meta);
@@ -6475,7 +6500,10 @@ final class Editor extends Component
         $this->readLangBar($this->aiEntry);
     }
 
-    /** Posts and pages draw no plan lock: a plan with no AI words shows «Hết từ AI» (board 07). */
+    /**
+     * Posts and pages draw no plan lock (board 07): the bar says «Hết từ AI tháng này» once neither the plan
+     * nor a paid lot has a word left, and «Còn N từ AI» while paid words are left, whatever the plan gives.
+     */
     private function aiLockable(): bool
     {
         return false;

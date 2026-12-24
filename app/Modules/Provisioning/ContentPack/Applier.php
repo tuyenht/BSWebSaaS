@@ -561,6 +561,11 @@ final class Applier
         } else {
             $entry = Entry::withTrashed()->findOrFail($planned->recordId);
             if ($entry->trashed()) {
+                if ($isPost) {
+                    // the plan is asked about the section the pack puts the post in, not the one it was trashed from
+                    $entry->assignCategories(array_map($this->id(...), Cast::strings($desired['categories'] ?? [])));
+                    $entry->unsetRelation('taxonomies');
+                }
                 $entry->restore();   // a forced re-create of an item staff put in the trash
             }
             $this->recordRevisions($entry);
