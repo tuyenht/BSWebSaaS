@@ -1224,7 +1224,7 @@
     "admin.mt_ai_stopping_said": "停止しています — 翻訳中の部分を待っています。",
     "admin.mt_ai_ed_run": "このテンプレートを翻訳中… :total言語中:done言語が完了。「停止」を押すと完了した分が保存されます。",
     "admin.mt_ai_ed_stopping": "停止しています… 翻訳中の部分を待っています（:total言語中:done言語が完了）",
-    "admin.mt_ai_ed_done": "このテンプレートを:count言語に翻訳しました — :wordsAI語を使用、残り:left語。送信されるメールにはすぐに翻訳が使われるので、内容を確認してください。",
+    "admin.mt_ai_ed_done": "このテンプレートを:count言語に翻訳しました — :wordsAI語を使用、残り:left語。送信メールには翻訳がすぐに使われます。内容をご確認ください。",
     "admin.mt_ai_mark_row_tip": "AIが翻訳し、まだ誰も保存していない版があります。該当する版をそれぞれ保存すると印は消えます。",
     "admin.mt_ai_res_done": ":count件のテンプレートを翻訳しました — AI語数を:words語使用。送信メールには翻訳がすぐに使われます。内容をご確認ください。",
     "admin.mt_ai_res_half": "今回は「:name」の:langs版を翻訳しました — AI語数を:words語使用。送信メールには翻訳がすぐに使われます。内容をご確認ください。",

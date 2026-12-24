@@ -338,6 +338,29 @@ test('the panel stops saying that a language is missing once it was saved, and k
     assert.match(view, /x-on:email-tpl-stored\.window="aiStored\(\$event\.detail\)"/);
 });
 
+test('a version saved by hand while the run goes on is not called missing at its end', async () => {
+    let c;
+    let toasts;
+    const during = (detail) => async () => { c.aiStored(detail); c.aiStopPress(); return saved(); };
+    const stopped = async (detail) => {
+        ({ c, toasts } = build({ plan: planOf(one), part: during(detail) }));
+        await c.aiRun(null, null);
+
+        return c.aiRes ? c.aiRes.title : toasts.at(-1).text;
+    };
+    assert.equal(await stopped({ key: 'contact', lang: 'ja' }), 'HAS Contact (English) SPENT 5');
+    assert.equal(await stopped({ key: 'contact', lang: null }), 'HAS Contact (English) SPENT 5');
+    assert.equal(await stopped({ key: 'team_invite', lang: 'ja' }), 'HALF Contact (English/Japanese) 5');
+
+    // a refused template that was typed by hand meanwhile has its translation; the next run starts clean
+    ({ c, toasts } = build({ plan: planOf([{ key: 'team_invite', lang: 'en' }]), part: async () => { c.aiStored({ key: 'team_invite', lang: 'en' }); return refused('REFUSED'); } }));
+    await c.aiRun(null, null);
+    assert.deepEqual([c.aiRes.title, c.aiRes.lines], ['', ['REFUSED']]);
+    const next = c.aiRun(null, null);
+    assert.deepEqual(c.aiMade, []);
+    await next;
+});
+
 test('«Dừng» once every part is answered changes nothing, and a run is over before another may start', async () => {
     let c;
     let toasts;

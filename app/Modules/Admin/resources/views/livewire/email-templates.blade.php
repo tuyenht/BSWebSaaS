@@ -38,7 +38,7 @@
      One run at a time owns this state (aiSeq): an older one that comes back changes nothing. --}}
 <div class="flex flex-col gap-3.5" x-data="{
     aiBusy: false, aiStop: false, aiDone: 0, aiTotal: 0, aiRes: null,
-    aiKey: null, aiNote: null, aiParts: 0, aiKept: 0, aiSeq: 0, aiEnd: false,
+    aiKey: null, aiNote: null, aiParts: 0, aiKept: 0, aiSeq: 0, aiEnd: false, aiMade: [],
     aiTexts: {{ \Illuminate\Support\Js::from([
         'failed' => __('entries.ai.err_failed'), 'lost' => __('admin.mt_ai_no_reply'), 'done' => __('admin.mt_ai_done'), 'unsaved' => __('entries.ai.err_unsaved'),
         'busy' => __('entries.ai.busy'), 'run' => __('admin.mt_ai_run'),
@@ -74,8 +74,10 @@
         return [...out.lines, here ? this.aiTexts.again : next.buttons, this.aiTexts.read];
     },
     {{-- a template was saved in a language (`lang`) or put back (null; '*': all of them). The panel that calls that very
-         version missing, or that template translated in part, drops the sentence and keeps the reasons of the others --}}
+         version missing, or that template translated in part, drops the sentence and keeps the reasons of the others. While
+         a run goes on it is remembered, so its outcome calls no such version missing --}}
     aiStored({ key, lang }) {
+        if (this.aiBusy) { this.aiMade.push({ key, lang }); return }
         const next = this.aiRes?.next;
         if (! next || (key !== '*' && (key !== next.key || (lang !== null && ! next.rest.includes(lang))))) return;
         this.aiRes = this.aiRes.lines.length ? { ...this.aiRes, title: '', next: null } : null;
@@ -102,8 +104,10 @@
     {{-- a template with no translate button takes the keyboard to its way back --}}
     aiBack() { this.aiFocus('[data-mt-ai]', '[data-mt-back]') },
     aiClose() { this.aiBack(); this.aiRes = null },
+    {{-- a member saved this version, or put it back, while the run went on --}}
+    aiByHand(key, lang) { return this.aiMade.some((made) => ['*', key].includes(made.key) && [null, lang].includes(made.lang)) },
     {{-- the languages of the plan a template still lacks --}}
-    aiRest(key, kept, plan) { return plan.jobs.filter((job) => job.key === key && ! kept[key].includes(job.lang)).map((job) => job.lang) },
+    aiRest(key, kept, plan) { return plan.jobs.filter((job) => job.key === key && ! kept[key].includes(job.lang) && ! this.aiByHand(key, job.lang)).map((job) => job.lang) },
     {{-- what was kept: how many templates are done, and each one kept in part (`open`: the templates that miss a part)
          with its languages. A stop names what the first of them has and lacks; one somebody else wrote meanwhile
          (`changed`) is only said to have what this run kept. Words stand beside the templates they were used for
@@ -138,7 +142,7 @@
         if (this.aiBusy) return;
         if (this.aiDirty()) { this.aiToast(this.aiTexts.unsaved, true); return }
         const seq = ++this.aiSeq;
-        Object.assign(this, { aiBusy: true, aiStop: false, aiDone: 0, aiTotal: 0, aiRes: null, aiNote: null, aiKey: key, aiParts: 0, aiKept: 0, aiEnd: false });
+        Object.assign(this, { aiBusy: true, aiStop: false, aiDone: 0, aiTotal: 0, aiRes: null, aiNote: null, aiKey: key, aiParts: 0, aiKept: 0, aiEnd: false, aiMade: [] });
         this.aiFocus(this.aiHere() ? '[data-mt-ai-ed-stop]' : '[data-mt-ai-stop]');
         const at = $wire.lang, filled = [], kept = {}, used = {}, missed = new Set(), changed = new Set(), lines = [];
         let words = 0, left = 0, plan = null, lost = false, ended = false, i = 0;
@@ -169,7 +173,7 @@
         this.aiEnd = true;
         const stopped = this.aiStop && ! ended && i < jobs.length;
         const open = new Set([...missed, ...jobs.slice(i).map((job) => job.key)]);
-        const half = stopped ? Object.keys(kept).find((k) => open.has(k) && ! changed.has(k)) : undefined;
+        const half = stopped ? Object.keys(kept).find((k) => open.has(k) && ! changed.has(k) && this.aiRest(k, kept, plan).length) : undefined;
         {{-- a stop that left languages out keeps the source open: the button there translates them --}}
         const show = half === undefined && key !== null && $wire.editing === key && $wire.lang === at && filled.length && ! filled.includes(at) ? filled[0] : null;
         try { await (this.aiDirty() ? $wire.$refresh() : $wire.aiShow(show)) } catch (e) {}
@@ -189,7 +193,7 @@
             out = { kind: 'err', title: this.aiTold('lost', kept, open, used, plan, changed), lines: [...lines, this.aiTexts.lost] };
         } else if (missed.size || next) {
             {{-- counted as without a translation: nothing of it kept, and nobody else wrote it meanwhile --}}
-            const none = [...missed].filter((k) => ! kept[k] && ! changed.has(k)).length;
+            const none = [...missed].filter((k) => ! kept[k] && ! changed.has(k) && jobs.some((job) => job.key === k && ! this.aiByHand(k, job.lang))).length;
             out = { kind: 'warn', title: [this.aiTold(stopped ? 'stopped' : 'ended', kept, open, used, plan, changed), none ? this.aiFill(this.aiTexts.resMissing, { count: none }) : ''].filter(Boolean).join(' '), lines, next };
         } else if (stopped) {
             this.aiToast(this.aiTold('stopped', kept, open, used, plan, changed), false);

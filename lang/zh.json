@@ -1224,7 +1224,7 @@
     "admin.mt_ai_stopping_said": "正在停止 — 等待正在翻译的部分返回。",
     "admin.mt_ai_ed_run": "正在翻译此模板… 已完成 :done / :total 种语言。点击“停止”可保留已完成的版本。",
     "admin.mt_ai_ed_stopping": "正在停止… 等待正在翻译的部分返回（已完成 :done / :total 种语言）",
-    "admin.mt_ai_ed_done": "此模板已翻译为 :count 种语言 — 使用了 :words 个 AI 字数，剩余 :left。发出的邮件会立即使用译文，请过目。",
+    "admin.mt_ai_ed_done": "此模板已翻译为 :count 种语言 — 使用了 :words 个 AI 字数，剩余 :left。发出的邮件会立即使用译文，请您检查一遍。",
     "admin.mt_ai_mark_row_tip": "有 AI 翻译且尚无人保存过的版本。逐一保存这些版本后标记会消失。",
     "admin.mt_ai_res_done": "已翻译 :count 个模板 — 消耗 :words 个 AI 字数。发出的邮件会立即使用译文，请您检查一遍。",
     "admin.mt_ai_res_half": "本次翻译了“:name”的:langs版本 — 消耗 :words 个 AI 字数。发出的邮件会立即使用译文，请您检查一遍。",
