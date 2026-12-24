@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
 use App\Modules\Admin\Livewire\Entries\ReviewInbox;
+use App\Modules\Cms\Actions\AddEntryLanguageDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
@@ -25,6 +26,7 @@ use App\Modules\Cms\Actions\Taxonomies\SetCategoryLayoutBlocks;
 use App\Modules\Cms\Actions\Taxonomies\UpdateTaxonomy;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\Data\EntryDraftData;
+use App\Modules\Cms\Data\EntryLanguageDraftData;
 use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Enums\CategoryItemsOnDelete;
 use App\Modules\Cms\Enums\EntryStatus;
@@ -54,6 +56,7 @@ use App\Modules\Tenancy\Registry\FeatureRegistry;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Models\WorkflowLog;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -218,8 +221,13 @@ function pscWrites(): array
         'Google fields' => fn (Entry $post, User $who) => app(SaveEntrySeo::class)->handle($post, $who, 'vi', 'Tiêu đề', 'Mô tả', SaveEntrySeo::print($post->translationFor('vi'))),
         'copy' => fn (Entry $post, User $who) => app(DuplicateEntry::class)->handle($post, $who),
         'new draft' => fn (Entry $post, User $who, Taxonomy $news) => app(CreateEntryDraft::class)->handle(new EntryDraftData(type: 'post', locale: 'vi', title: 'Bài từ nơi khác', categoryUlid: $news->ulid), $who),
+        'one more language' => function (Entry $post, User $who): void {
+            SiteLocale::query()->firstOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+            app(AddEntryLanguageDraft::class)->handle($post, new EntryLanguageDraftData(locale: 'en', title: 'News from elsewhere'), $who);
+        },
         'back from the Trash' => function (Entry $post): void {
             $post->delete();
+            $post->forceFill(['deleted_at' => now()->subMinutes(PlanWrites::UNDO_MINUTES + 1)])->saveQuietly();
             $post->restore();
         },
         'an older version' => function (Entry $post, User $who): void {
@@ -251,6 +259,16 @@ describe('what decides', function (): void {
                 ->and(app(SectionWrites::class)->closedAt($this->news))->toBeFalse()
                 ->and($asked)->toBe(0);
         });
+    });
+
+    it('tells a member who may not edit the post nothing of its section when they add a language', function (): void {
+        $post = pscPost($this->news);
+        $reader = pscMember(['entries.view']);
+        $before = pscStored();
+
+        expect(fn () => pscIn(fn () => pscWrites()['one more language']($post, $reader)))
+            ->toThrow(AuthorizationException::class, __('entries.err_update_forbidden'))
+            ->and(pscStored())->toBe($before);
     });
 
     it('reads the plan once for a request, in one statement with its other answers, never another website\'s', function (): void {
@@ -709,6 +727,7 @@ describe('the list', function (): void {
     it('brings nothing back from the Trash there, and still deletes for good', function (): void {
         $gone = pscPost($this->news);
         pscIn(fn () => $gone->delete());
+        $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
         pscIn(function () use ($gone): void {
             $list = Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])
                 ->call('restore', $gone->ulid)->assertDispatched('bs-toast', text: pscWords())
@@ -720,7 +739,21 @@ describe('the list', function (): void {
         });
     });
 
-    it('undoes a move to the Trash for the posts the plan takes back, and says how many with why the others stay', function (): void {
+    it('takes a slip back: a post moved to the Trash a moment ago returns to the closed section as it was', function (): void {
+        $post = pscPost($this->news, 'published');
+        pscIn(function () use ($post): void {
+            $list = Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts']);
+            $list->call('trash', $post->ulid)->assertSet('trashUndo', [$post->ulid])->call('undoTrash')
+                ->assertSet('toastMsg', __('entries.undo_trash_done', ['count' => 1, 'noun' => __('entries.noun_post')]));
+            expect(Entry::query()->whereKey($post->id)->value('status'))->toBe('published');
+
+            // from the Trash too, once the message is gone
+            $list->call('trash', $post->ulid)->call('restore', $post->ulid);
+            expect(Entry::query()->whereKey($post->id)->value('status'))->toBe('published');
+        });
+    });
+
+    it('undoes a late move to the Trash for the posts the plan takes back, and says how many with why the others stay', function (): void {
         $stays = pscPost($this->news);
         $back = pscPost($this->news);
         $last = pscPost($this->news);
@@ -730,11 +763,14 @@ describe('the list', function (): void {
             // one of them goes to a section the plan gives before «Hoàn tác»
             DB::table('entry_taxonomies')->where('entry_id', $back->id)->update(['taxonomy_id' => $this->services->id]);
             $done = __('entries.undo_trash_done', ['count' => 1, 'noun' => __('entries.noun_post')]);
+            $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
             $list->call('undoTrash')->assertDispatched('bs-toast', text: $done.' · '.pscWords())->assertSet('trashUndo', null);
             expect(Entry::query()->whereKey([$stays->id, $back->id])->pluck('id')->all())->toBe([$back->id]);
 
             // nothing came back: only why
-            $list->call('trash', $last->ulid)->call('undoTrash')->assertDispatched('bs-toast', text: pscWords());
+            $list->call('trash', $last->ulid);
+            $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
+            $list->call('undoTrash')->assertDispatched('bs-toast', text: pscWords());
         });
     });
 

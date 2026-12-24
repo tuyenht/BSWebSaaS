@@ -275,6 +275,9 @@
 @if (isset($sfLost[$field['key']]))
                         <p class="lead-form__field-error lead-form__field-error--lost" id="{{ $sfId }}--lost"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg><span>{{ __('forms.file_choose_again') }}</span></p>
 @endif
+                        @if (($field['keep_months'] ?? null) !== null)
+                            <input type="hidden" name="{{ \App\Modules\Forms\Support\CvKeepingPeriod::POSTED }}[{{ $field['key'] }}]" value="{{ $field['keep_months'] }}">
+                        @endif
                     @elseif ($field['type'] === 'select')
                         {{-- The empty pick comes first: it is the answer an optional select leaves, and what a
                              required one asks to change. It reads the field's own example, else the general one.

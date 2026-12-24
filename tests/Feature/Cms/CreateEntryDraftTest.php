@@ -17,6 +17,7 @@ use App\Modules\Cms\Support\EntryProseBody;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -132,6 +133,18 @@ function cedPage(string $slug, ?Entry $parent = null, string $type = 'page'): En
 
         return $page;
     });
+}
+
+/** A picture in website $site's library. */
+function cedPicture(string $slug, int $site = 1): Media
+{
+    return app(Tenancy::class)->enter($site, fn (): Media => StorefrontCards::media($slug));
+}
+
+/** The address the editor shows a library picture at. */
+function cedAddress(Media $media): string
+{
+    return app(EntryProseBody::class)->editorUrl($media->storage_key);
 }
 
 /** A draft saved with the editor's «Lưu nháp» on website 1, the form filled from $data; its ulid. */
@@ -299,6 +312,93 @@ describe('parity with the editor', function (): void {
             ->and($html)->not->toContain('color:red')
             ->and($html)->not->toContain('onclick')
             ->and($html)->not->toContain('javascript:');
+    });
+});
+
+describe('the cover and the Google title', function (): void {
+    beforeEach(fn () => StorefrontCards::pinMediaConfig());
+
+    it('stores the cover, its words and the Google title the editor would store', function (): void {
+        $writer = cedMember(['entries.view', 'entries.create', 'entries.edit.any', 'media.view']);
+        $news = cedCategory('Tin tức', 'tin-tuc');
+        cedSection($news);
+        $cover = cedPicture('xuong-moi');
+
+        $byEditor = app(Tenancy::class)->enter(1, fn (): string => (string) Livewire::actingAs($writer)->test(EntryEditor::class, ['section' => 'posts'])
+            ->set('title', 'Xưởng mới')->set('categoryId', $news->id)->set('seoTitle', "Xưởng mới\n| An Vinh")
+            ->call('openCoverPicker')->call('togglePickerItem', $cover->id)->call('insertPicked')->assertSet('coverUlid', $cover->ulid)
+            ->set('coverAlt', "Thợ  đứng\tmáy")
+            ->call('save')->assertHasNoErrors()->get('ulid'));
+        $byAction = cedCreate(new EntryDraftData(
+            type: 'post', locale: 'vi', title: 'Xưởng mới', categoryUlid: $news->ulid,
+            seoTitle: "Xưởng mới\n| An Vinh", coverUrl: cedAddress($cover), coverAlt: "Thợ  đứng\tmáy",
+        ), $writer);
+
+        $row = cedRow($byAction->ulid);
+        expect($row)->toBe(cedRow($byEditor))
+            ->and($row['cover_media_id'])->toBe($cover->id)
+            ->and($row['cover_alt'])->toBe('Thợ đứng máy')
+            ->and($row['seo_title'])->toBe('Xưởng mới | An Vinh')
+            ->and($row['mediables'])->toBe(1);
+    });
+
+    it('takes a cover in a language that is not the website\'s default, for the draft has no other', function (): void {
+        $writer = cedMember(['entries.view', 'entries.create', 'entries.edit.any', 'media.view']);
+        DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+        $cover = cedPicture('workshop');
+        $held = 0;
+        DB::listen(function ($query) use (&$held): void {
+            $held += preg_match('/^select .*from "media".*for key share$/s', $query->sql);
+        });
+
+        expect(cedCreate(new EntryDraftData(type: 'page', locale: 'en', title: 'Workshop', coverUrl: cedAddress($cover)), $writer)->cover_media_id)->toBe($cover->id)
+            // the picture's row is held, so a purge of the file waits for the draft
+            ->and($held)->toBe(1);
+    });
+
+    it('refuses a cover that is not a picture of this website\'s library, writing nothing', function (): void {
+        $writer = cedMember(['entries.view', 'entries.create', 'entries.edit.any', 'media.view']);
+        $foreign = cedPicture('anh-b', site: 2);
+        $trashed = cedPicture('da-xoa');
+        $file = cedPicture('bang-gia');
+        app(Tenancy::class)->enter(1, function () use ($trashed, $file): void {
+            $trashed->delete();
+            $file->forceFill(['mime' => 'application/pdf'])->save();
+        });
+        $refused = ['cover' => [__('entries.err_cover_foreign')]];
+
+        foreach ([cedAddress($foreign), cedAddress($trashed), cedAddress($file), 'https://example.org/a.png', (string) $foreign->id, "\0", 'https://files.test/a/'."\0".'b.png'] as $address) {
+            $errors = cedErrors(fn () => cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang', coverUrl: $address), $writer));
+            // an address of control characters alone names no cover at all
+            expect($errors)->toBe($address === "\0" ? null : $refused);
+        }
+
+        expect(app(Tenancy::class)->enter(1, fn (): int => Entry::withTrashed()->count()))->toBe(1);
+    });
+
+    it('asks for the right to look into the library for a cover, as the editor\'s picker does', function (): void {
+        $writer = cedMember();
+        $cover = cedPicture('xuong-moi');
+
+        expect(cedRefusal(fn () => cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang', coverUrl: cedAddress($cover)), $writer)))
+            ->toBe(AuthorizationException::class.':'.__('entries.err_cover_forbidden'))
+            ->and(app(Tenancy::class)->enter(1, fn (): int => Entry::withTrashed()->count()))->toBe(0)
+            ->and(cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang'), $writer)->cover_media_id)->toBeNull();
+    });
+
+    it('holds the cover\'s words and the Google title to the editor\'s limits, and keeps no words without a cover', function (): void {
+        $writer = cedMember();
+        $page = fn (string $alt = '', string $seo = ''): EntryDraftData => new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang', seoTitle: $seo, coverAlt: $alt);
+
+        expect(cedErrors(fn () => cedCreate($page(alt: str_repeat('a', 251)), $writer)))->toBe(['cover_alt' => [__('entries.ed.cover_alt_too_long', ['max' => 250])]])
+            ->and(cedErrors(fn () => cedCreate($page(alt: 'Thợ <b>đứng</b> máy'), $writer)))->toBe(['cover_alt' => [__('entries.ed.cover_alt_markup')]])
+            ->and(cedErrors(fn () => cedCreate($page(seo: str_repeat('a', 256)), $writer)))->toBe(['seo_title' => [__('entries.seo_title_too_long', ['max' => 255])]])
+            ->and(cedErrors(fn () => cedCreate(new EntryDraftData(type: 'page', locale: 'vi', title: 'Trang', seoTitle: "\xC3\x28", coverUrl: "\xC3\x28", coverAlt: "\xC3\x28"), $writer)))
+            ->toBe(array_fill_keys(['seo_title', 'cover', 'cover_alt'], [__('entries.err_not_utf8')]));
+
+        $made = cedCreate($page(alt: 'Thợ đứng máy'), $writer);
+
+        expect(cedRow($made->ulid)['cover_alt'])->toBeNull();
     });
 });
 

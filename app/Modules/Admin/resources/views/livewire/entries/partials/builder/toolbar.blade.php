@@ -20,9 +20,12 @@
         <button type="button" class="pb-ib" x-ref="shrink" x-on:click="shrink()" x-bind:disabled="busy">
             <x-bs-admin::icon name="ri-fullscreen-exit" :class="$tbGlyph" />{{ __('entries.pb.shrink') }}
         </button>
-        <x-bs-admin::button size="sm" x-on:click="saveShrink()" x-bind:disabled="busy" x-bind:aria-busy="busy ? 'true' : 'false'">
-            <x-bs-admin::icon name="ri-save-3" :class="$tbGlyph" /> {{ __('entries.pb.save_shrink') }}
-        </x-bs-admin::button>
+        {{-- no save on an entry locked for this member: it would be refused --}}
+        @if ($builder['save'] !== null)
+            <x-bs-admin::button size="sm" x-on:click="saveShrink()" x-bind:disabled="busy" x-bind:aria-busy="busy ? 'true' : 'false'">
+                <x-bs-admin::icon name="ri-save-3" :class="$tbGlyph" /> {{ __('entries.pb.save_shrink') }}
+            </x-bs-admin::button>
+        @endif
     </span>
 </div>
 

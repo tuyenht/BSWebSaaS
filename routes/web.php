@@ -3,6 +3,7 @@
 use App\Modules\Admin\Http\Controllers\AccessRequestController;
 use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
+use App\Modules\Admin\Http\Controllers\EditPresenceController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\HintPreferenceController;
 use App\Modules\Admin\Http\Controllers\LeadExportController;
@@ -293,7 +294,7 @@ Route::domain((string) config('tenancy.platform_host'))
     });
 
 // ── Customer sign-up — its own host (SIGNUP_HOST), NO tenant context, registered only when a host is
-//    set. GuardSignupHost (first in the web group) answers "not found" for every address on the host
+//    set. GuardSignupHost (ahead of the web group's session) answers "not found" for every address on the host
 //    while sign-up is switched off (SIGNUP_ENABLED) and for any route not named signup.…, and gives
 //    the host __Host- session and XSRF cookies. Plain server-drawn pages and form posts (no Livewire:
 //    the host keeps the strict storefront CSP, and its guard serves no route but these). ──
@@ -519,6 +520,13 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::post('/content/{ulid}/builder-preview', BuilderPreviewController::class)
             ->middleware('throttle:'.BuilderPreviewController::LIMITER)
             ->name(BuilderPreviewController::ROUTE);
+
+        // An open editor's sign of life and its goodbye (EditPresence): the item by kind and ulid in the
+        // body. The controller asks for the right to change that item itself, on every beat.
+        Route::middleware('throttle:'.EditPresenceController::LIMITER)->group(function (): void {
+            Route::post('/edit-presence', [EditPresenceController::class, 'beat'])->name('admin.edit-presence.beat');
+            Route::post('/edit-presence/leave', [EditPresenceController::class, 'leave'])->name('admin.edit-presence.leave');
+        });
 
         // Chuyên mục (?section=…): the component re-checks taxonomies.manage on every request (boot) and per method.
         Route::get('/taxonomies', CategoriesIndex::class)->middleware('can:taxonomies.manage')->name('admin.taxonomies.index');

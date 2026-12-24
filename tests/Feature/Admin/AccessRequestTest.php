@@ -11,6 +11,7 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Entitlement\Entitlement;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
@@ -184,6 +185,32 @@ it('offers no request when nobody else runs the website, and sends none', functi
     expect($html)->not->toContain('name="screen"')
         ->and(app(Tenancy::class)->enter(1, fn () => SiteNotification::query()->count()))->toBe(0)
         ->and(app(Tenancy::class)->enter(1, fn (): string => app(AccessRequests::class)->state($member, 'admin.settings.general')))->toBe('ready');
+});
+
+it('offers no request and sends none while the website\'s plan has no members screen, where nobody could give it', function (): void {
+    $owner = askMember('owner', 90, '*');
+    $member = askMember('media-only', 10, ['media.view']);
+    DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->where('module_key', 'users')->update(['enabled' => false]);
+
+    $html = $this->actingAs($member)->get('http://a.test/admin/settings/general')->assertForbidden()->getContent();
+    $this->actingAs($member)->post('http://a.test/admin/access-requests', askFor('admin.settings.general'))->assertStatus(422);
+
+    expect($html)->not->toContain('name="screen"')->not->toContain(__('errors.noperm.request'))
+        ->toContain(__('errors.back_dashboard'))
+        ->and(askNotices($owner))->toBe([]);
+});
+
+it('keeps an earlier request in the bell without a link once the plan has no members screen', function (): void {
+    $owner = askMember('owner', 90, '*');
+    $member = askMember('media-only', 10, ['media.view']);
+    $this->actingAs($member)->post('http://a.test/admin/access-requests', askFor('admin.settings.general'))->assertStatus(303);
+    $link = fn (): ?array => app(Tenancy::class)->enter(1, fn (): ?array => NotificationLink::for(SiteNotification::query()->where('user_id', $owner->id)->sole()));
+    expect($link())->not->toBeNull();
+
+    DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->where('module_key', 'users')->update(['enabled' => false]);
+    app()->forgetInstance(Entitlement::class);
+
+    expect($link())->toBeNull();
 });
 
 it('turns to the owner when the managers above turned the notice off', function (): void {
@@ -388,4 +415,24 @@ it('opens the member named by ?mo= from the bell, through the panel\'s own check
     $page($stranger->ulid)->assertSet('panelFor', '')->assertSet('toast', __('admin.member_not_found'));
     $page(strtoupper((string) Str::ulid()))->assertSet('panelFor', '')->assertSet('toast', __('admin.member_not_found'));
     $page('not-a-ulid')->assertSet('panelFor', '')->assertSet('toast', __('admin.member_not_found'));
+});
+
+it('offers to ask again when the request that asked is rolled back', function (): void {
+    askMember('owner', 90, '*');
+    $member = askMember('media-only', 10, ['media.view']);
+    $requests = app(AccessRequests::class);
+
+    $state = null;
+    try {
+        app(Tenancy::class)->enter(1, function () use ($requests, $member, &$state): void {
+            $state = $requests->ask($member, 'admin.settings.general', 'settings.manage', 'Cài đặt');
+            throw new RuntimeException('broken');
+        });
+    } catch (RuntimeException) {
+        // the request failed after the ask
+    }
+
+    expect($state)->toBe('sent')
+        ->and(RateLimiter::attempts('access-request:1:'.$member->id))->toBe(0)
+        ->and(app(Tenancy::class)->enter(1, fn (): string => $requests->state($member, 'admin.settings.general')))->toBe('ready');
 });

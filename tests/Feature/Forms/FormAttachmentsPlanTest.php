@@ -11,8 +11,8 @@ use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\FormTemplates;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Storefront\EdgeCache\PurgePlanEdgeCache;
-use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
 use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
 use App\Modules\Tenancy\Actions\SetPlanFeatures;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -85,7 +85,7 @@ function fapForm(string $kind = 'cad'): Form
         $form->fields()->createMany([
             ['key' => 'name', 'type' => 'text', 'label' => ['vi' => 'Họ tên'], 'is_required' => true, 'sort_order' => 1],
             ['key' => 'drawing', 'type' => 'file', 'label' => ['vi' => 'Tệp kèm theo'], 'is_required' => false, 'sort_order' => 2,
-                'options' => ['accept' => $kind], 'validation' => ['max_files' => 2]],
+                'options' => ['accept' => $kind], 'validation' => ['max_files' => 2, ...($kind === 'cv' ? ['keep_months' => 3] : [])]],
         ]);
 
         return $form;
@@ -98,7 +98,8 @@ function fapSend(UploadedFile $file): array
     app()->forgetScopedInstances(); // a new request: the plan is read again
     $drawn = array_column(app(Tenancy::class)->enter(1, fn () => app(FormComponent::class)->data(['form_key' => 'quote']))['fields'], 'key');
     Cache::flush();
-    test()->from('http://a.test/bao-gia')->post('http://a.test/forms/quote', ['name' => 'Bình', 'drawing' => [$file]])->assertSessionHasNoErrors();
+    $takesCv = app(Tenancy::class)->enter(1, fn (): bool => FormFieldTypes::fileKind(FormField::query()->where('key', 'drawing')->firstOrFail()) === 'cv');
+    test()->from('http://a.test/bao-gia')->post('http://a.test/forms/quote', ['name' => 'Bình', 'drawing' => [$file], ...($takesCv ? ['_cv_months' => ['drawing' => '3']] : [])])->assertSessionHasNoErrors();
 
     return app(Tenancy::class)->enter(1, fn (): array => [
         $drawn,
@@ -367,14 +368,15 @@ it('keeps the file type on a kept field\'s own type list while no kind may be ad
 
 it('drops the websites\' cached pages when the plan they are on starts or stops taking drawings', function (): void {
     edgeCacheRecorder();
-    Bus::fake([PurgeSiteEdgeCache::class, PurgePlanEdgeCache::class]);
+    Bus::fake([PurgeEdgeLine::class, PurgePlanEdgeCache::class]);
     $without = fapComposedPlan(['users.max' => 10]);   // customer 1 and its websites on it
+    countEdgeLine();
     // a plan staff set by hand that takes them
     $with = (int) DB::connection('pgsql_admin')->table('plans')->insertGetId(['key' => 'fap-hand', 'name' => 'Gói tay', 'is_active' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
     DB::connection('pgsql_admin')->table('plan_features')->insert(['plan_id' => $with, 'feature_key' => 'forms.attachments', 'value' => 'true']);
 
     app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), Plan::query()->findOrFail($with), 'Khách mua gói kèm tệp');
-    expect(Bus::dispatched(PurgeSiteEdgeCache::class)->map(fn (PurgeSiteEdgeCache $job): int => $job->siteId)->sort()->values()->all())->toBe([1, 2]);
+    expect(edgeLineSites())->toBe([1, 2])->and(edgeLineAnnounced())->toBe(2);
 
     // staff take the switch off the plan
     app(SetPlanFeatures::class)->handle($with, []);

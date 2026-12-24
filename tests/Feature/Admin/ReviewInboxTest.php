@@ -959,6 +959,21 @@ it('opens on «Giao cho tôi», with that tab before «Hàng chờ duyệt», an
     });
 });
 
+it('opens «Giao cho tôi» for a tab it does not know, in the address or from the page', function (): void {
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($reviewer): void {
+        grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
+
+        Livewire::withQueryParams(['tab' => 'khac'])->actingAs($reviewer->fresh())->test(ReviewInbox::class)
+            ->assertSet('tab', 'mine')
+            ->assertSee(__('admin.inbox.empty_mine'))
+            ->assertDontSee('admin.inbox.')
+            ->set('tab', 'queue')->assertSee(__('admin.inbox.empty_queue'))
+            ->set('tab', 'khac')->assertSet('tab', 'mine')->assertDontSee('admin.inbox.');
+    });
+});
+
 it('never cuts a long title with an ellipsis in the list or the reader', function (): void {
     $author = User::factory()->create();
     $reviewer = User::factory()->create();
