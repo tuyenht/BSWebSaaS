@@ -7,5 +7,3 @@ overrides:
   # GHSA-ph9p-34f9-6g65 (high) + GHSA-52f5-9888-hmc6 (low), via @lhci/cli and inquirer > external-editor.
   # Callers use only fileSync({postfix}) / tmpNameSync(), unchanged in 0.2.x; 0.2.7 is already in the tree (selenium-webdriver).
   'tmp@<0.2.6': 0.2.7
-  # GHSA-26pv-57r2-4g6r (medium), via @axe-core/cli > chromedriver, which asks for ^1.19.0; without the pin updates stay at 1.21.1.
-  'axios@>=1.0.0 <1.22.0': 1.22.0
