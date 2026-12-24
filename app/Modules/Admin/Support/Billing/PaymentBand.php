@@ -14,7 +14,7 @@ use Illuminate\Support\HtmlString;
 
 /**
  * The words of the payment band under the top bar (FirstPayment::forPage()): how the payment of the website's
- * plan stands, in the days of the website's time zone, for a member who may pay; for any other, and in a
+ * plan stands, in days of Vietnam's clock as on the order's own page, for a member who may pay; for any other, and in a
  * support session, only that the website waits to be paid. Null when no sentence is true of the state:
  *
  *  - once money sent late no longer counts (lateUntil()), though the nightly pass has not ended the order yet;
@@ -23,7 +23,7 @@ use Illuminate\Support\HtmlString;
  *
  * What is said of the free plan is left out for a website that is on another one.
  *
- * @phpstan-type Order array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, on_trial: bool, zone: string}
+ * @phpstan-type Order array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, on_trial: bool}
  * @phpstan-type Band array{kind: string, tone: string, icon: string, text: HtmlString, code: string|null, pay: bool, mark: string|null}
  */
 final class PaymentBand
@@ -75,7 +75,7 @@ final class PaymentBand
      */
     private static function waiting(FirstPaymentState $state, array $order): array
     {
-        $date = self::day($order['expires_at'], $order['zone']);
+        $date = self::day($order['expires_at']);
         $parts = [[self::t('wait', ['amount' => OrderText::vnd($order['amount_vnd'])]), true], [' '.self::t('vat'), false]];
         if ($order['content'] !== null) {
             $parts[] = [self::t('content').' ', false];
@@ -90,7 +90,7 @@ final class PaymentBand
             return self::band('today', 'warning', 'ri-alarm-warning', [
                 ...$parts,
                 [' ', false], [self::t('today', ['date' => $date]), true],
-                [' '.($hour ? Cast::string(__('admin.bl.today_text', ['time' => self::hour($order['expires_at'], $order['zone'])])) : self::t('today_text')), false],
+                [' '.($hour ? Cast::string(__('admin.bl.today_text', ['time' => self::hour($order['expires_at'])])) : self::t('today_text')), false],
             ], $order['code'], true);
         }
 
@@ -112,24 +112,24 @@ final class PaymentBand
 
     /**
      * Past its time to pay: until when money sent late still counts, by the hour when its last day does not
-     * count whole (a plan given up during it, or a website in another time zone).
+     * count whole (a plan given up during it).
      *
      * @param  Order  $order
      * @return Band|null
      */
     private static function late(array $order): ?array
     {
-        $until = $order['late_until']->setTimezone($order['zone']);
+        $until = $order['late_until']->setTimezone(SiteTime::DEFAULT_ZONE);
         if (! $until->isFuture()) {
             return null;
         }
-        $day = self::day($until, $order['zone']);
+        $day = self::day($until);
         $counts = $until->equalTo($until->endOfDay())
-            ? self::t('late_text', ['days' => (int) $order['expires_at']->setTimezone($order['zone'])->startOfDay()->diffInDays($until->startOfDay()), 'date' => $day])
-            : self::t('late_until', ['time' => self::hour($until, $order['zone']), 'date' => $day]);
+            ? self::t('late_text', ['days' => (int) $order['expires_at']->setTimezone(SiteTime::DEFAULT_ZONE)->startOfDay()->diffInDays($until->startOfDay()), 'date' => $day])
+            : self::t('late_until', ['time' => self::hour($until), 'date' => $day]);
 
         return self::band('late', 'warning', 'ri-time', [
-            [self::t('late', ['code' => $order['code'], 'date' => self::day($order['expires_at'], $order['zone'])]), true],
+            [self::t('late', ['code' => $order['code'], 'date' => self::day($order['expires_at'])]), true],
             [' '.$counts, false],
             [' '.self::t('late_stop'), false],
         ], $order['code']);
@@ -146,7 +146,7 @@ final class PaymentBand
                 [self::t('paid'), true], [' '.self::t('over_paid', ['amount' => OrderText::vnd($order['overpaid_vnd'])]), false],
             ], $order['code'], false, $mark);
         }
-        $end = $order['period_end'] === null ? '' : self::day($order['period_end'], $order['zone']);
+        $end = $order['period_end'] === null ? '' : self::day($order['period_end']);
 
         return self::band('paid', 'success', 'ri-checkbox-circle-line', [
             [self::t('paid'), true],
@@ -167,14 +167,14 @@ final class PaymentBand
         return ['kind' => $kind, 'tone' => $tone, 'icon' => $icon, 'text' => new HtmlString($html), 'code' => $code, 'pay' => $pay, 'mark' => $mark];
     }
 
-    private static function day(CarbonImmutable $at, string $zone): string
+    private static function day(CarbonImmutable $at): string
     {
-        return SiteTime::formatDay($at->setTimezone($zone), 'dmy', app()->getLocale());
+        return SiteTime::formatDay($at->setTimezone(SiteTime::DEFAULT_ZONE), 'dmy', app()->getLocale());
     }
 
-    private static function hour(CarbonImmutable $at, string $zone): string
+    private static function hour(CarbonImmutable $at): string
     {
-        return $at->setTimezone($zone)->format('H:i');
+        return $at->setTimezone(SiteTime::DEFAULT_ZONE)->format('H:i');
     }
 
     /** @param  array<string, string|int>  $with */

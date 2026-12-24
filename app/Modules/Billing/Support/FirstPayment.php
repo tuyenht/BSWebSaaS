@@ -46,7 +46,7 @@ use stdClass;
  * told after that, while staff confirm what came in time: ExpireBilling gives them their days, then ends the
  * subscription and leaves the website on the free plan, or paused (TrialSiteGuard). The time to pay told here
  * and in CustomerBilling (payment(), orders(), order()) is deadline(). Today and tomorrow are days of the
- * website's own time zone (SiteTime).
+ * clock an order's time to pay is counted on, Vietnam's, as on the order's own page (OrderStanding).
  */
 final readonly class FirstPayment
 {
@@ -67,7 +67,7 @@ final readonly class FirstPayment
      * state() with no order. $seen is the mark (`received`) of the paid order they have put away: nothing
      * more is told of it.
      *
-     * @return array{state: FirstPaymentState, received: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, on_trial: bool, zone: string}|null}
+     * @return array{state: FirstPaymentState, received: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, on_trial: bool}|null}
      */
     public function forPage(User $actor, ?string $seen = null): array
     {
@@ -91,10 +91,10 @@ final readonly class FirstPayment
      *    it is over what was due, until staff have settled it;
      *  - content is what the transfer must say, null while no transfer can be told of (no receiving account
      *    set, or an order of another gateway);
-     *  - on_trial: the website is open on the free plan now; zone is its time zone.
+     *  - on_trial: the website is open on the free plan now.
      * Times are UTC, as CustomerBilling's.
      *
-     * @return array{state: FirstPaymentState, received: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, on_trial: bool, zone: string}|null}
+     * @return array{state: FirstPaymentState, received: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, on_trial: bool}|null}
      *
      * @throws AuthorizationException without billing.manage on the current website, or with no website context
      */
@@ -111,7 +111,7 @@ final readonly class FirstPayment
     /**
      * What figures() answers for $row; the caller has authorized its reader.
      *
-     * @return array{state: FirstPaymentState, received: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, on_trial: bool, zone: string}|null}
+     * @return array{state: FirstPaymentState, received: string|null, order: array{ulid: string, code: string, amount_vnd: int, expires_at: CarbonImmutable, late_until: CarbonImmutable, period_end: CarbonImmutable|null, received_vnd: int|null, overpaid_vnd: int|null, plan: string|null, content: string|null, on_trial: bool}|null}
      */
     private static function withOrder(?stdClass $row): array
     {
@@ -134,7 +134,6 @@ final readonly class FirstPayment
             'plan' => $paid && ! (bool) $row->is_composition && is_string($row->plan_name) ? $row->plan_name : null,
             'content' => $row->gateway === SelfGateway::KEY ? TransferAccount::read($row->account)?->contentFor($code) : null,
             'on_trial' => (bool) $row->free && $row->site_status === 'active',
-            'zone' => self::zone($row),
         ]];
     }
 
@@ -177,8 +176,7 @@ final readonly class FirstPayment
                 ." c.status = 'cancelled' and (c.attention is not null or exists (select 1 from billing_attention_items a where a.checkout_id = c.id"
                 ." and a.kind = 'transfer' and coalesce(a.resolution, '') not in ('moved', 'dismissed'))) as money_came,"
                 ." i.is_composition, case when c.status = 'paid' then ".QuoteCatalog::LABEL_SQL.' end as plan_name,'
-                .' (select p.value from platform_settings p where p.group_name = ? and p.key = ?) as account,'
-                ." (select z.value from site_settings z where z.site_id = s.id and z.group_name = 'general' and z.key = 'timezone') as zone"
+                .' (select p.value from platform_settings p where p.group_name = ? and p.key = ?) as account'
                 .' from sites s'
                 .' join billing_checkouts c on c.site_id = s.id and c.tenant_id = s.tenant_id'
                 .' join subscriptions sub on sub.id = c.subscription_id and sub.site_id = c.site_id and sub.tenant_id = c.tenant_id'
@@ -243,9 +241,8 @@ final readonly class FirstPayment
 
     private static function due(stdClass $row): FirstPaymentState
     {
-        $zone = self::zone($row);
-        $now = CarbonImmutable::now($zone);
-        $deadline = self::deadline($row->expires_at, $row->plan_made)->setTimezone($zone);
+        $now = CarbonImmutable::now(SiteTime::DEFAULT_ZONE);
+        $deadline = self::deadline($row->expires_at, $row->plan_made)->setTimezone(SiteTime::DEFAULT_ZONE);
 
         return match (true) {
             $now->greaterThan(self::lateUntil($row->expires_at, $row->plan_made)) => FirstPaymentState::None,
@@ -254,10 +251,5 @@ final readonly class FirstPayment
             $deadline->toDateString() === $now->addDay()->toDateString() => FirstPaymentState::DueTomorrow,
             default => FirstPaymentState::Waiting,
         };
-    }
-
-    private static function zone(stdClass $row): string
-    {
-        return SiteTime::zoneFrom(is_string($row->zone) ? json_decode($row->zone, true) : null);
     }
 }

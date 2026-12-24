@@ -163,20 +163,18 @@ it('says how a first plan waits for its money, by the minute', function (string 
     ];
 });
 
-it('counts the days and prints the dates in the website\'s own time zone', function (): void {
+it('counts the days and prints the dates as the order\'s own page does, whatever the website\'s time zone', function (): void {
     pbdOrder(['created_at' => '2027-03-03 23:30:00+07', 'expires_at' => '2027-03-10 23:30:00+07']);
     DB::connection('pgsql_admin')->table('site_settings')->insert(['site_id' => 1, 'group_name' => 'general', 'key' => 'timezone', 'value' => '{"tz":"Asia/Tokyo"}', 'created_at' => now(), 'updated_at' => now()]);
     $owner = blockLibraryUser(1, 'owner');
-    $this->travelTo(CarbonImmutable::parse('2027-03-10 21:00:00+07'));   // 23:00 on the 10th in Tokyo; due 01:30 on the 11th
+    $this->travelTo(CarbonImmutable::parse('2027-03-09 23:00:00+07'));   // already the 10th in Tokyo, where it is due on the 11th
 
     expect(pbdBand($owner)[0])->toBe('tomorrow')
-        ->and(pbdBand($owner)[1])->toContain('Hạn cuối là ngày mai, 11/03/2027.');
-    $this->travelTo(CarbonImmutable::parse('2027-03-10 22:00:00+07'));
+        ->and(pbdBand($owner)[1])->toContain('Hạn cuối là ngày mai, 10/03/2027.');
+    $this->travelTo(CarbonImmutable::parse('2027-03-10 21:00:00+07'));
     expect(pbdBand($owner)[0])->toBe('today');
-
-    // the last day late money counts ends at midnight in Vietnam: 02:00 in Tokyo
     $this->travelTo(CarbonImmutable::parse('2027-03-12 09:00:00+07'));
-    expect(pbdBand($owner)[1])->toContain('đã quá hạn ngày 11/03/2027.', 'nhận tiền về muộn và xác nhận đến 01:59 ngày 18/03/2027.');
+    expect(pbdBand($owner)[1])->toContain('đã quá hạn ngày 10/03/2027.', 'đến hết 17/03/2027');
 });
 
 it('gives the hour late money stops when the plan is given up during its last day', function (): void {
