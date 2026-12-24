@@ -430,6 +430,16 @@ it('puts nothing into the post at a main key pressed at an outline that was writ
     awpOn(fn () => $panel->call('runStep', $panel->get('seen'))->assertDispatched('ai-writer-insert'));
 });
 
+it('does nothing at a second press of the main key while the first one is being answered', function (): void {
+    $panel = awpOutlined($this->user);
+    $pressed = $panel->get('seen');
+    awpOn(fn () => $panel->call('runStep', $pressed)->assertSet('step', 'draft'));
+    $run = awpRow()->run;
+
+    awpOn(fn () => $panel->call('runStep', $pressed)->assertSet('notice', '')->assertNotDispatched('ai-writer-insert'));
+    expect(awpRow()->run)->toBe($run);
+});
+
 it('says another draft is being written, not that it ended, while the old one still is', function (): void {
     $panel = awpOutlined($this->user);
     awpOn(fn () => $panel->call('write', $panel->get('seen')));

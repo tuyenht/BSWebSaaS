@@ -20,12 +20,17 @@
      that took the focused button away, or turned it off, leaves the focus in the panel. land(): the focus that comes
      into the panel as it opens goes on to the topic, where there is one. drawn(): the state of the draft shown at
      this moment, as a copy (an answer still on its way changes $wire.seen in place); every press that spends words
-     sends it along. aim(): a pointer's press names the state shown as the button goes down, not as it comes up. --}}
+     sends it along. aim(): a press of a pointer or of Space, which clicks as it comes up, names the state shown as
+     it goes down; release(): a while after it came up, once it has clicked, the next press looks for itself. --}}
 <div x-data="{
          wide: false, rules: false, opening: false,
          aimed: null,
          state() { return JSON.parse(JSON.stringify($wire.seen ?? null)); },
-         aim(event) { this.aimed = event.target.closest('button') ? { at: this.state() } : null; },
+         aim(event) {
+             if (event.repeat || (event.type === 'keydown' && event.key !== ' ' && event.key !== 'Enter')) return;
+             this.aimed = event.key !== 'Enter' && ! event.button && event.target.closest?.('button') ? { at: this.state() } : null;
+         },
+         release() { const aim = this.aimed; setTimeout(() => { if (this.aimed === aim) this.aimed = null; }, 400); },
          drawn() { return this.aimed === null ? this.state() : this.aimed.at; },
          land() {
              if (! this.opening || ! document.activeElement?.closest('[aria-modal=true]') || ! this.$root.querySelector('[aria-current=step]')) return;
@@ -46,8 +51,8 @@
      }" data-ai-writer
      x-init="$wire.$hook('morphed', () => $nextTick(() => { refocus(); land(); }))"
      x-on:ai-writer-open.window="opening = true" x-on:focusin="land()"
-     x-on:pointerdown.capture="aim($event)" x-on:pointercancel.window="aimed = null" x-on:keydown.window.capture="aimed = null"
-     x-on:pointerup.window="const aim = aimed; setTimeout(() => { if (aimed === aim) aimed = null; }, 400)"
+     x-on:pointerdown.window.capture="aim($event)" x-on:keydown.window.capture="aim($event)" x-on:pointercancel.window="aimed = null" x-on:blur.window="aimed = null"
+     x-on:pointerup.window="release()" x-on:keyup.window="release()"
      x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules && $wire.ask === '') { $event.preventDefault(); $wire.runStep(drawn()); }">
     <x-bs-admin::modal work model="shown" dismiss="shut" hold="leaving()" :title="__('entries.write_ai.title')"
                        :subtitle="__('entries.write_ai.context', ['title' => trim($title) !== '' ? $title : __('entries.write_ai.new_post')])"

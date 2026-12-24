@@ -26,7 +26,8 @@
             <span data-aw-foot>{{ $main[3] }}</span>
             <span class="max-[599.98px]:hidden any-pointer-coarse:hidden">{{ __('entries.write_ai.keys') }}</span>
         </span>
-        <x-bs-admin::button data-aw-main class="max-[599.98px]:w-full" wire:click="{{ $main[0] }}" wire:loading.attr="disabled" wire:target="start,write,insert,runStep">
+        {{-- keyed by what it does: a button that turned into another one under the finger is not pressed --}}
+        <x-bs-admin::button data-aw-main wire:key="aw-main-{{ $step }}" class="max-[599.98px]:w-full" wire:click="{{ $main[0] }}" wire:loading.attr="disabled" wire:target="start,write,insert,runStep">
             <x-bs-admin::icon :name="$main[1]" class="size-(--icon-sm) shrink-0" wire:loading.remove wire:target="start,write,insert,runStep" />
             <x-bs-admin::icon name="ri-loader-4" class="size-(--icon-sm) shrink-0 animate-spin motion-reduce:animate-none" wire:loading wire:target="start,write,insert,runStep" />{{ $main[2] }}
         </x-bs-admin::button>
