@@ -610,9 +610,9 @@ it('leaves a place on the sign-in for the one-time «text cleared» notice, read
 });
 
 it('shows a step\'s confirmation in that box over the «text cleared» notice when both arrive', function (): void {
-    // a password reset finished in this tab after «Xoá và thoát»: the box says the reset worked (the
-    // flag is still read and dropped, so the cleared-text words do not come back later)
-    $done = __('auth.reset_done');
+    // an e-mail address confirmed in this tab after «Xoá và thoát»: the box says the address is confirmed
+    // (the flag is still read and dropped, so the cleared-text words do not come back later)
+    $done = __('auth.email_verified');
     $this->withSession(['status' => $done])->get('http://a.test/admin/login')->assertOk()
         ->assertSee('style="margin-bottom:14px" x-data="bsWiped" x-show="on || true" wire:ignore.self>'.e($done).'</div>', false)
         ->assertDontSee(e(__('errors.warn.wiped')), false);
