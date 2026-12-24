@@ -159,8 +159,8 @@ html :is(.site-header, .sf-header--sticky) {
         pointer-events: auto;
     }
 
-    /* a finger is the main pointer (phone, tablet): always shown. A laptop with a touch screen has a mouse */
-    @media (pointer: coarse) {
+    /* nothing to hover with (phone, tablet): always shown. A laptop with a touch screen has a mouse */
+    @media (hover: none) {
         opacity: 1;
         pointer-events: auto;
     }
