@@ -13,6 +13,7 @@ use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
 use App\Modules\Provisioning\Support\StaffSiteProvisioner;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Shared\Contracts\SiteProvisioner;
 use App\Modules\Shared\Sites\NewSite;
 use App\Modules\Shared\Sites\SiteRefused;
@@ -572,6 +573,23 @@ it('says a customer of the same name made during the run exists', function (): v
     expect(Site::query()->count())->toBe(0);
 });
 
+it('says the owner\'s email is a staff account, makes nothing, and goes on with another email', function (): void {
+    scwPlan('basic', 'Cơ bản');
+    $admin = scwStaff('super_admin');
+    $staff = User::factory()->create(['email' => 'chu@tamduc.vn']);
+    app(PlatformStaffRoster::class)->setRole($staff, 'billing');
+
+    $wizard = scwFilledNew($admin)->call('createSite')
+        ->assertSet('stopped.done', 0)->assertSet('stopped.message', __('provisioning.owner_is_staff'))
+        ->assertSee(__('provisioning.owner_is_staff'))
+        ->assertSet('createdCustomer', '');
+    expect(Site::query()->count())->toBe(0)
+        ->and(Tenant::query()->count())->toBe(1);
+
+    $wizard->call('edit', 5)->set('email', 'khac@tamduc.vn')->call('next')->call('createSite')
+        ->assertSet('stopped', null)->assertSet('done.host', 'nha-khoa-tam-duc.platform.test');
+});
+
 it('turns the refusals a person can act on into SiteRefused', function (): void {
     scwSite($this->customer, 'first.platform.test'); // no plan: one website allowed
     $old = scwPlan('old', 'Cũ', 1, false);
@@ -585,8 +603,8 @@ it('turns the refusals a person can act on into SiteRefused', function (): void 
 
         throw new RuntimeException('not refused');
     };
-    $new = fn (string $host, string $name = 'Fresh', ?int $plan = null): NewSite => new NewSite(
-        siteName: 'Fresh', hostname: $host, locale: 'vi', ownerEmail: 'owner@fresh.vn', ownerName: 'Owner',
+    $new = fn (string $host, string $name = 'Fresh', ?int $plan = null, string $owner = 'owner@fresh.vn'): NewSite => new NewSite(
+        siteName: 'Fresh', hostname: $host, locale: 'vi', ownerEmail: $owner, ownerName: 'Owner',
         newTenantName: $name, newTenantPlanId: $plan, actorUserId: $staff->id,
     );
 
@@ -597,6 +615,7 @@ it('turns the refusals a person can act on into SiteRefused', function (): void 
         ->and($refused($new('first.platform.test'))->reason)->toBe(SiteRefused::ADDRESS)
         ->and($refused($new('fresh.platform.test', 'công ty an vinh'))->reason)->toBe(SiteRefused::NAME)
         ->and($refused($new('fresh.platform.test', 'Fresh', $old->id))->reason)->toBe(SiteRefused::PLAN)
+        ->and($refused($new('fresh.platform.test', owner: $staff->email))->reason)->toBe(SiteRefused::OWNER)
         ->and(Site::query()->count())->toBe(1)
         ->and(Tenant::query()->count())->toBe(1);
 });

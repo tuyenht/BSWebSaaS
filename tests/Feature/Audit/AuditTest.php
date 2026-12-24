@@ -3,10 +3,12 @@
 use App\Modules\Audit\AuditService;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\File;
@@ -30,6 +32,25 @@ it('records an audit entry with action + context', function (): void {
         ->and($log->ulid)->toBeString()->toHaveLength(26)
         ->and($log->meta)->toBe(['role' => 'super_admin']);
 });
+
+it('says on the row that the platform did it: staff signed in on the console, acting on a website', function (string $host, ?int $site, bool $asThemselves, bool $said, string $action = 'cms.menu.saved', array $more = []): void {
+    seedTenancy();
+    $user = User::factory()->create();
+    auth()->login($user);
+    app()->instance('request', Request::create('http://'.($host === 'console' ? config('tenancy.platform_host') : $host).'/'));
+    Audit::record($action, $more + ['site_id' => $site, 'actor_id' => $asThemselves ? $user->id : $user->id + 1]);
+
+    expect(array_key_exists(AuditService::BY_PLATFORM, AuditLog::sole()->meta))->toBe($said);
+})->with([
+    'on a website, from the console' => ['console', 1, true, true],
+    'on the platform itself' => ['console', null, true, false],
+    'on the website’s own host' => ['a.test', 1, true, false],
+    'written for someone else' => ['console', 1, false, false],
+    'a support session, which names the person' => ['console', 1, true, false, 'support.session.issued'],
+    'claimed in the details, on the website’s own host' => ['a.test', 1, true, false, 'cms.menu.saved', ['meta' => [AuditService::BY_PLATFORM => true]]],
+    'said by a command that acts for staff' => ['a.test', 1, true, true, 'cms.menu.saved', [AuditService::BY_PLATFORM => true]],
+    'said by a command, on the platform itself' => ['a.test', null, true, false, 'cms.menu.saved', [AuditService::BY_PLATFORM => true]],
+]);
 
 it('never throws and writes nothing when the entry is invalid (best-effort)', function (): void {
     // action exceeds varchar(255) → DB error → swallowed (no exception bubbles here),

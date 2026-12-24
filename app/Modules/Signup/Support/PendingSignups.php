@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Signup\Support;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Signup\Data\GoogleAccount;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Tenancy\Support\ContactPhone;
 use App\Modules\Tenancy\Support\EmailAddress;
@@ -14,6 +15,7 @@ use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Notification;
+use LogicException;
 use SensitiveParameter;
 use Throwable;
 
@@ -30,6 +32,9 @@ use Throwable;
  * claims it with one atomic add, and any other check, parallel or later, finds it used. Changing the
  * email (changeEmail()) ends a sign-up by the same claim and goes on as a new one, so of a right code
  * and a change of email at the same moment only one passes, and of two changes only one mails a code.
+ *
+ * A sign-up made with Google holds that Google account in place of a password. When Google runs its
+ * mailbox, the account proves it and no code is mailed (proveByGoogle()); any other address needs its code.
  *
  * The limits are the signed rules of the sign-up board, counted per person (EmailAddress::identity,
  * so an+1@… and an+2@… share them) and never per sign-up, so starting over resets nothing:
@@ -79,19 +84,27 @@ final class PendingSignups
     /**
      * Starts a sign-up and returns its token, without sending a code (sendCode()). The values are
      * expected to have passed the form's checks; the email and phone are normalised here again.
+     *
+     * It holds a password or the Google account it was made with, one of them: a sign-up with neither
+     * would make an account nobody can sign in to.
      */
     public function start(
         string $name,
         string $email,
         ?string $phone,
-        #[SensitiveParameter] string $password,
+        #[SensitiveParameter] ?string $password,
         ?string $plan,
         ?string $cycle,
         string $termsVersion,
         bool $marketingOptIn,
         string $ip,
         ?string $session = null,
+        ?GoogleAccount $google = null,
     ): string|SignupRefusal {
+        if (($password === null || $password === '') === ($google === null)) {
+            throw new LogicException('A sign-up holds a password or a Google account, one of them.');
+        }
+
         $address = EmailAddress::normalize($email);
         $identity = EmailAddress::identity($email);
         if ($address === null || $identity === null) {
@@ -117,7 +130,8 @@ final class PendingSignups
             'email' => $address,
             'identity' => $identity,
             'phone' => $e164,
-            'password' => Crypt::encryptString($password),
+            'password' => $password === null || $password === '' ? null : Crypt::encryptString($password),
+            'google' => $google?->toArray(),
             'plan' => $plan,
             'cycle' => $cycle,
             'terms_version' => $termsVersion,
@@ -390,6 +404,24 @@ final class PendingSignups
     }
 
     /**
+     * Passes step 2 without a code, for a sign-up made with Google: only when Google runs the mailbox itself
+     * and it is still the address the sign-up goes on with. The proof is handed to $session at once. False
+     * leaves the sign-up as it was: it needs a code like any other.
+     */
+    public function proveByGoogle(string $token, string $session): bool
+    {
+        $record = $this->record($token);
+        $google = GoogleAccount::fromArray($record['google'] ?? null);
+        if ($record === null || $google === null || ! $google->vouched
+            || EmailAddress::normalize($google->email) !== $record['email']) {
+            return false;
+        }
+
+        // the claim a right code makes too (verify())
+        return $this->store()->add($this->usedKey($token), $this->sessionKey($session), now()->addMinutes(self::PENDING_MINUTES));
+    }
+
+    /**
      * A sign-up whose code was proved and that is still kept (the step that makes the account has not
      * forgotten it yet); null otherwise.
      */
@@ -567,11 +599,12 @@ final class PendingSignups
             email: Cast::string($record['email']),
             emailIdentity: Cast::string($record['identity']),
             phone: is_string($record['phone'] ?? null) ? $record['phone'] : null,
-            encryptedPassword: Cast::string($record['password']),
+            encryptedPassword: is_string($record['password'] ?? null) ? $record['password'] : null,
             plan: is_string($record['plan'] ?? null) ? $record['plan'] : null,
             cycle: is_string($record['cycle'] ?? null) ? $record['cycle'] : null,
             termsVersion: Cast::string($record['terms_version']),
             marketingOptIn: ($record['marketing_opt_in'] ?? false) === true,
+            google: GoogleAccount::fromArray($record['google'] ?? null),
         );
     }
 

@@ -251,12 +251,9 @@
                                             <div id="{{ $infoId }}" role="note" x-show="info === '{{ $infoId }}'" x-cloak class="{{ $infoBox }}">{{ $hint }}</div>
                                         @endif
                                     </div>
-                                    <button type="button" id="{{ $fid }}" class="switch hit-area" role="switch" aria-checked="{{ $on ? 'true' : 'false' }}" aria-labelledby="{{ $fid }}-l"
-                                            @if ($locked) aria-disabled="true" disabled
-                                            @else
-                                                @if ($forcedOff) aria-disabled="true" aria-describedby="{{ $lockId }}" @endif
-                                                wire:click="{{ match ($key) { 'indexable' => 'toggleIndexable', 'ai_bots' => 'toggleAiBots', default => 'toggleSitemap' } }}"
-                                            @endif></button>
+                                    <x-bs-admin::switch id="{{ $fid }}" :checked="$on" aria-labelledby="{{ $fid }}-l" :disabled="$locked"
+                                        :aria-disabled="! $locked && $forcedOff ? 'true' : null" :aria-describedby="! $locked && $forcedOff ? $lockId : null"
+                                        :wire:click="match ($key) { 'indexable' => 'toggleIndexable', 'ai_bots' => 'toggleAiBots', default => 'toggleSitemap' }" />
                                 </div>
                                 @continue
                             @endif
