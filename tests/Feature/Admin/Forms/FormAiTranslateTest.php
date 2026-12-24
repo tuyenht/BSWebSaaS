@@ -719,7 +719,8 @@ it('writes nothing and charges nothing when no text sent is still missing, or th
 })->with([
     'a colleague translated it' => [fn (Form $form) => $form->update(['name' => ['vi' => 'Gọi lại cho tôi', 'en' => 'Call me back']]), 'entries.ai.err_filled'],
     'the main language changed' => [fn (Form $form) => $form->update(['name' => ['vi' => 'Gọi cho tôi']]), 'entries.ai.err_changed'],
-    'the form was deleted' => [fn (Form $form) => Form::query()->whereKey($form->id)->delete(), 'entries.ai.err_changed'],
+    'the form was deleted' => [fn (Form $form) => Form::query()->whereKey($form->id)->delete(), 'admin.ai_form.gone'],
+    'the form is being deleted, its leads first' => [fn (Form $form) => Form::query()->whereKey($form->id)->update(['status' => Form::DELETING]), 'admin.ai_form.gone'],
 ]);
 
 it('charges nothing when the AI fails, and only for what came back when some texts did not', function (): void {

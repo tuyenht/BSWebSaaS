@@ -174,7 +174,9 @@ final readonly class FormAiItem implements AiFillsMissing
 
     public function writeRefusal(array $codes): ?string
     {
-        return null; // a form is never scheduled
+        // a form is never scheduled; one deleted while the AI worked, or whose leads are being deleted before
+        // it (hidden from this query), takes no version
+        return Form::query()->whereKey($this->form->id)->exists() ? null : Cast::string(__('admin.ai_form.gone'));
     }
 
     public function replaceRefusal(string $to): string
@@ -193,7 +195,7 @@ final readonly class FormAiItem implements AiFillsMissing
     {
         // the form as stored now, under its row lock: what the version holds is kept, an answer fills what
         // it misses, and each choice keeps its place beside the choice it names
-        $form = $this->stored() ?? throw new AiWriteRefused(Cast::string(__('entries.ai.err_changed')));
+        $form = $this->stored() ?? throw new AiWriteRefused(Cast::string(__('admin.ai_form.gone')));
         $cut = 0;
         $text = static function (string $id, string $held, int $max) use ($byId, &$cut): string {
             if ($held !== '' || ! isset($byId[$id])) {
