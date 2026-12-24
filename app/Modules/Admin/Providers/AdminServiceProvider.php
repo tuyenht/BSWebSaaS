@@ -7,6 +7,7 @@ use App\Modules\Admin\Console\EnsureAiUsageMonths;
 use App\Modules\Admin\Console\EnsureMailMonths;
 use App\Modules\Admin\Console\FillPdfPages;
 use App\Modules\Admin\Console\MediaRefsById;
+use App\Modules\Admin\Console\NotifyStorageNearLimit;
 use App\Modules\Admin\Console\PruneAiUsage;
 use App\Modules\Admin\Console\PruneEmailChangeReversals;
 use App\Modules\Admin\Console\PruneMailLogs;
@@ -119,6 +120,7 @@ use App\Modules\Tenancy\Events\DomainMadePrimary;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Rendering\LayoutSlots;
+use Illuminate\Auth\Events\CurrentDeviceLogout;
 use Illuminate\Auth\Events\Login as SignedIn;
 use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -195,7 +197,7 @@ final class AdminServiceProvider extends ServiceProvider
         View::addNamespace('admin', $this->app->basePath('app/Modules/Admin/resources/views'));
 
         if ($this->app->runningInConsole()) {
-            $this->commands([CheckSocialApps::class, FillPdfPages::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class]);
+            $this->commands([CheckSocialApps::class, FillPdfPages::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class, NotifyStorageNearLimit::class]);
         }
 
         // Meta's data-deletion callback and its status page: per IP, a burst Meta never needs.
@@ -407,6 +409,8 @@ final class AdminServiceProvider extends ServiceProvider
         // When and on which host each session signed in: an ended session the index may have forgotten is
         // told apart by the time, and a session holds on its own host only (SessionHost).
         Event::listen(SignedIn::class, TrackSignedInDevice::signedIn(...));
+        // A sign-in taken back with its request's transaction leaves no entry in the index.
+        Event::listen(CurrentDeviceLogout::class, TrackSignedInDevice::signedOutHere(...));
 
         // The dynamic menu (content_sections ∩ permissions) for every admin layout render.
         View::composer('admin::layouts.app', function (ViewContract $view): void {

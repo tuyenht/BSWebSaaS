@@ -12,12 +12,14 @@ use App\Modules\Rbac\Support\MembershipLock;
 use App\Modules\Rbac\Support\RoleHierarchyGuard;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LimiterGiveBack;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route as Routes;
 use Throwable;
@@ -132,15 +134,19 @@ final readonly class AccessRequests
      */
     public function ask(User $user, string $screen, string $permission): string
     {
+        // read once here: a rollback runs its callback when the website of the request is already cleared
+        $dayKey = $this->dayKey($user);
+        $screenKey = $this->screenKey($user, $screen);
+
         // the screen's key first, added atomically: two presses at once send one request
-        if (RateLimiter::tooManyAttempts($this->dayKey($user), self::PER_DAY)) {
+        if (RateLimiter::tooManyAttempts($dayKey, self::PER_DAY)) {
             return $this->state($user, $screen);
         }
-        if (! Cache::add($this->screenKey($user, $screen), 1, self::WINDOW)) {
+        if (! Cache::add($screenKey, 1, self::WINDOW)) {
             return 'sent';
         }
-        if (RateLimiter::hit($this->dayKey($user), self::WINDOW) > self::PER_DAY) {
-            $this->unask($user, $screen); // lost the race for the last request: its count goes back too
+        if (RateLimiter::hit($dayKey, self::WINDOW) > self::PER_DAY) {
+            self::giveBack($dayKey, $screenKey); // lost the race for the last request: its count goes back too
 
             return 'limited';
         }
@@ -152,24 +158,26 @@ final readonly class AccessRequests
                 $told = $this->tell($user, $this->ownerRoles($user), $facts);
             }
         } catch (Throwable $e) {
-            $this->unask($user, $screen);
+            self::giveBack($dayKey, $screenKey);
 
             throw $e;
         }
         if ($told === 0) { // nobody left to tell since the page was drawn: nothing was sent
-            $this->unask($user, $screen);
+            self::giveBack($dayKey, $screenKey);
 
             return 'ready';
         }
+        // the notices go with the request's transaction, so the mark that they were sent does too
+        DB::afterRollBack(static fn () => rescue(static fn () => self::giveBack($dayKey, $screenKey)));
 
         return 'sent';
     }
 
     /** Gives back the screen and the day's count when nothing went out (the insert failed, or nobody to tell). */
-    private function unask(User $user, string $screen): void
+    private static function giveBack(string $dayKey, string $screenKey): void
     {
-        Cache::forget($this->screenKey($user, $screen));
-        RateLimiter::decrement($this->dayKey($user), self::WINDOW);
+        Cache::forget($screenKey);
+        LimiterGiveBack::apply($dayKey, 1);
     }
 
     /**

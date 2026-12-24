@@ -189,10 +189,11 @@ final readonly class AccountPasskeys
 
     private function tell(User $user, bool $added, string $host): void
     {
-        $user->notify((new TwoFactorDisabledNotification(
+        (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             passkeyAdded: $added,
             host: $host,
-        ))->forCurrentSite()->locale(app()->getLocale()));
+            // after the commit: nobody is told of a passkey change that was rolled back
+        ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
     }
 }
