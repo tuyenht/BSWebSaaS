@@ -308,7 +308,7 @@
                         </button>
                     </div>
                     @if ($policyNote !== null)
-                        <div class="{{ $warnBox }} mb-2.5 flex-wrap gap-x-2.5" role="status" data-int-policy-note>
+                        <x-bs-admin::alert color="warning" role="status" class="mb-2.5 border border-warning-text/25 !px-3 !py-2 !text-caption !leading-normal" data-int-policy-note><div class="flex flex-wrap items-start gap-x-2.5 gap-y-2">
                             <span class="flex min-w-0 flex-[1_1_14rem] items-start gap-2.5">
                                 <x-bs-admin::icon name="ri-file-warning" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
                                 <span class="min-w-0 flex-1 wrap-anywhere">{{ __($policyNote['url'] === null ? 'admin.int.policy_ask' : 'admin.int.policy_fix', [
@@ -321,7 +321,7 @@
                                     <x-bs-admin::icon name="ri-edit" class="{{ $chipIcon }}" />{{ __('admin.int.policy_button') }}
                                 </x-bs-admin::button>
                             @endif
-                        </div>
+                        </div></x-bs-admin::alert>
                     @endif
                     <div x-show="info === me" x-cloak class="{{ $callout }} mb-2.5">{{ __('admin.int.consent_about') }}</div>
                     <fieldset class="flex flex-col gap-2">
