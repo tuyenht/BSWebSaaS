@@ -262,3 +262,21 @@ it('gives a refused file no false reason once the CV before it is gone', functio
         lcdOpen($member, $lead)->assertSee('anh.exe')->assertSee(__('leads.file_bad'))->assertDontSee(__('leads.file_refused'));
     });
 });
+
+it('gives a file refused as a CV no false reason after its field takes drawings, nor after the field is deleted', function (): void {
+    $lead = lcdLead('Trần Văn Bình', []);
+    $member = lcdMember();
+    app(Tenancy::class)->enter(1, function () use ($member, $lead): void {
+        app(StoreLeadFile::class)->refuse($lead, 'cv', UploadedFile::fake()->createWithContent('thu.pdf', "%PDF-1.4\n"));
+        $field = Form::query()->where('key', 'ung-tuyen')->firstOrFail()->fields()->where('key', 'cv')->firstOrFail();
+
+        $field->update(['options' => ['accept' => 'cad']]);
+        lcdOpen($member, $lead)->assertSee('thu.pdf')->assertSee(__('leads.file_refused'))->assertDontSee(__('leads.file_bad'));
+
+        $field->update(['options' => ['accept' => 'img']]);
+        lcdOpen($member, $lead)->assertSee(__('leads.file_bad'));
+
+        $field->delete();
+        lcdOpen($member, $lead)->assertSee('thu.pdf')->assertSee(__('leads.file_refused'))->assertDontSee(__('leads.file_bad'));
+    });
+});

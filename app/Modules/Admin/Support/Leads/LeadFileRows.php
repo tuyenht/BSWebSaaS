@@ -21,11 +21,11 @@ use Illuminate\Support\Collection;
  * kind of file it is and its size («Bản vẽ 3D (STEP) · 2,4 MB»), its icon, and for a file that was
  * not kept why, as far as its row tells: over the field's number of files (the files past it), larger
  * than the limit, else not of the kind the field takes (a wrong or disguised file, or one the
- * browser could not send whole). The reasons are read against today's limits (the field's number of
- * files, the size limit): a row keeps no reason of its own. In a field that takes CVs a file can leave
- * alone, so the places move up: a file of a kind the field takes then only says it was not kept. A kept file with a keeping period (a CV)
- * also gives the day it goes, on the website's calendar, and its months, both from its own row: a form
- * changed since says nothing about it.
+ * browser could not send whole). A row keeps no reason of its own, so they are read against today's
+ * field and limits. A CV leaves its lead before the other files do, and a field may have been changed
+ * or deleted since: where a file may have been refused as a CV, or its field is gone, the row only
+ * says it was not kept. A kept file with a keeping period (a CV) also gives the day it goes, on the
+ * website's calendar, and its months, both from its own row: a form changed since says nothing about it.
  */
 final class LeadFileRows
 {
@@ -61,7 +61,7 @@ final class LeadFileRows
                 'reason' => ! $bad ? '' : Cast::string(match (true) {
                     $field !== null && $field->type === FormFieldTypes::FILE && $n > FormFieldTypes::maxFiles($field) => __('leads.file_over', ['n' => FormFieldTypes::maxFiles($field)]),
                     $file->size_bytes > LeadFileStorage::maxBytes() => __('leads.file_too_big', ['mb' => intdiv(LeadFileStorage::maxBytes(), 1024 * 1024)]),
-                    $field !== null && self::mayBeCv($field, $extension) => __('leads.file_refused'),
+                    $field === null || self::mayBeCv($field, $extension) => __('leads.file_refused'),
                     default => __('leads.file_bad'),
                 }),
                 'purge' => $ends?->format('d/m/Y') ?? '',
@@ -78,11 +78,13 @@ final class LeadFileRows
         return Bytes::size($bytes, $locale);
     }
 
-    /** Whether $field takes CVs and $extension is one a CV may have. */
+    /** Whether $extension is one a CV may have and one $field takes now: it may have been sent, and refused, as a CV. */
     private static function mayBeCv(FormField $field, ?string $extension): bool
     {
-        return (Cast::arr($field->options)['accept'] ?? null) === CvKeepingPeriod::KIND
-            && in_array($extension, LeadFileKinds::KINDS[CvKeepingPeriod::KIND], true);
+        $kind = Cast::string(Cast::arr($field->options)['accept'] ?? '');
+
+        return in_array($extension, LeadFileKinds::KINDS[CvKeepingPeriod::KIND], true)
+            && in_array($extension, LeadFileKinds::KINDS[$kind] ?? [], true);
     }
 
     private static function type(?string $extension): string
