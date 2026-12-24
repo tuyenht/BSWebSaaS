@@ -5,7 +5,9 @@ use App\Modules\Admin\Models\MailTemplate;
 use App\Modules\Admin\Support\Ai\MailTemplateAiRun;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\Mail\MailTemplateDefaults;
+use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
+use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\AiGateway;
@@ -620,5 +622,222 @@ it('draws the tab with at most three queries more for the AI, whatever is missin
         expect($one)->toBeLessThanOrEqual($off + 3)
             ->and($draw())->toBe($one)
             ->and($GLOBALS['mt_ai_asked'])->toBe([]);
+    });
+});
+
+/** The marks as stored for the website: template => languages an AI wrote that nobody saved since. */
+function mtAiMarks(): array
+{
+    return app(SettingsRepository::class)->get('email', 'templates')['ai'] ?? [];
+}
+
+const MT_AI_MARK = 'data-mt-ai-mark';
+
+it('marks a version the AI wrote, on its row and in the editor on that language, until someone saves it', function (): void {
+    mtAiOn();
+    $member = mtAiMember();
+    mtAiOpen(function (Testable $c): void {
+        mtAiPut();
+        $c->call('$refresh')->assertDontSeeHtml(MT_AI_MARK)->assertSee(__('admin.mt_b_edited'));
+        expect(mtAiReturned($c->call('aiPart', 'contact', 'en'))['ok'])->toBeTrue();
+    }, $member);
+
+    // another request: the mark is stored with the templates' own setting, and stands before «Đã sửa»
+    mtAiOpen(function (Testable $c): void {
+        expect(mtAiMarks())->toBe(['contact' => ['en']]);
+        $c->assertSeeHtml(MT_AI_MARK)->assertSee(__('admin.lb.k_ai'))->assertDontSee(__('admin.mt_b_edited'));
+        $c->call('open', 'contact')->assertDontSeeHtml(MT_AI_MARK)
+            ->call('pickLang', 'ja')->assertDontSeeHtml(MT_AI_MARK)
+            ->call('pickLang', 'en')->assertSeeHtml(MT_AI_MARK)
+            ->assertSee(__('admin.mt_ai_mark_tip', ['lang' => Locales::label('en')]));
+        // refused: nothing was saved, so nobody has checked it
+        $c->call('save', '', '')->assertHasErrors('tplSubject')->assertSeeHtml(MT_AI_MARK);
+        // another language of the template saved: this one is still the AI's
+        $c->call('pickLang', 'vi')->call('save', 'Lời khác {customer_name}', MT_AI_BODY)->assertHasNoErrors();
+        expect(mtAiMarks())->toBe(['contact' => ['en']]);
+        $c->call('pickLang', 'en')->call('save', 'Thank you {customer_name}', '<p>Hello {customer_name}</p>')->assertHasNoErrors()->assertDontSeeHtml(MT_AI_MARK);
+        expect(mtAiMarks())->toBe([]);
+        $c->call('close')->assertDontSeeHtml(MT_AI_MARK)->assertSee(__('admin.mt_b_edited'));
+    }, $member);
+});
+
+it('does not mark a version worded by the code alone, nor one the AI did not get to write', function (): void {
+    mtAiOn(answer: fn (array $t): array => ['Thank you', mtAiAnswer($t[1])]);
+    mtAiOpen(function (Testable $c): void {
+        $invite = app(MailTemplateDefaults::class)->for('team_invite', 'vi');
+        mtAiPut('team_invite', 'vi', $invite['subject'], $invite['body']);
+        expect(mtAiReturned($c->call('aiPart', 'team_invite', 'en')))->toMatchArray(['ok' => true, 'words' => 0])->and(mtAiMarks())->toBe([]);
+        mtAiPut();
+        expect(mtAiReturned($c->call('aiPart', 'contact', 'en'))['ok'])->toBeFalse()->and(mtAiMarks())->toBe([]);
+    });
+});
+
+it('leaves no mark on words that are gone: put back, or no copy behind the mark', function (Closure $reset, array $left): void {
+    mtAiOn();
+    mtAiOpen(function (Testable $c) use ($reset, $left): void {
+        mtAiPut();
+        app(MailTemplateStore::class)->add('contact', 'en', 'Thank you', '<p>Hello</p>', true);
+        app(MailTemplateStore::class)->add('welcome', 'en', 'Welcome', '<p>Hello</p>', true);
+        expect(mtAiMarks())->toBe(['contact' => ['en'], 'welcome' => ['en']]);
+        $reset($c);
+        expect(mtAiMarks())->toBe($left);
+        // worded again by someone: not the AI's
+        mtAiPut('contact', 'en', 'By hand', '<p>By hand</p>');
+        $c->call('open', 'contact')->call('pickLang', 'en')->assertDontSeeHtml(MT_AI_MARK);
+    });
+})->with([
+    'one template' => [fn (Testable $c) => $c->call('askReset', 'contact')->call('doReset'), ['welcome' => ['en']]],
+    'all of them' => [fn (Testable $c) => $c->call('askReset', '*')->call('doReset'), []],
+]);
+
+it('shows no mark whose copy is gone or whose language is not one of the website\'s, and reads a setting without marks', function (): void {
+    mtAiOpen(function (Testable $c): void {
+        mtAiPut('welcome', 'zh', '欢迎', '<p>欢迎</p>');
+        app(SettingsRepository::class)->put('email', 'templates', ['off' => [], 'ai' => ['contact' => ['en'], 'nope' => 'x', 'welcome' => ['zh', 7]]]);
+        app(MailTemplates::class)->forgetFlags();
+        $c->call('$refresh')->assertDontSeeHtml(MT_AI_MARK);
+
+        app(SettingsRepository::class)->put('email', 'templates', ['off' => ['contact']]);
+        app(MailTemplates::class)->forgetFlags();
+        $c->call('$refresh')->assertDontSeeHtml(MT_AI_MARK);
+        expect(app(MailTemplates::class)->unchecked())->toBe([])->and(app(MailTemplates::class)->isOff('contact'))->toBeTrue();
+    });
+});
+
+it('keeps the marks when a mail is switched, and the switches when a version is marked or saved', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $store = app(MailTemplateStore::class);
+        $store->setOff('contact', true);
+        $store->add('contact', 'en', 'Thank you', '<p>Hello</p>', true);
+        $store->add('contact', 'ja', 'ありがとう', '<p>こんにちは</p>', true);
+        expect(app(MailTemplates::class)->isOff('contact'))->toBeTrue()->and(mtAiMarks())->toBe(['contact' => ['en', 'ja']]);
+        $store->setOff('contact', false);
+        expect(app(MailTemplates::class)->isOff('contact'))->toBeFalse()->and(mtAiMarks())->toBe(['contact' => ['en', 'ja']]);
+        $store->setOff('contact', true);
+        $store->put('contact', 'en', 'Thanks', '<p>Hello</p>');
+        expect(app(MailTemplates::class)->isOff('contact'))->toBeTrue()->and(mtAiMarks())->toBe(['contact' => ['ja']]);
+    });
+});
+
+it('mails the same words with the mark or without it, and never another website\'s mark', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        app(MailTemplateStore::class)->add('contact', 'en', 'Thank you', '<p>Hello</p>', true);
+        $marked = app(MailTemplates::class)->stored('contact', 'en');
+        app(MailTemplateStore::class)->put('contact', 'en', 'Thank you', '<p>Hello</p>');
+        expect(app(MailTemplates::class)->stored('contact', 'en'))->toBe($marked)->and($marked['subject'] ?? null)->toBe('Thank you');
+        app(MailTemplateStore::class)->forget('contact');
+        app(MailTemplateStore::class)->add('contact', 'en', 'Thank you', '<p>Hello</p>', true);
+    });
+    app(Tenancy::class)->enter(2, fn () => expect(app(MailTemplates::class)->unchecked())->toBe([]));
+});
+
+it('takes the mark back with the copy when the request rolls back', function (): void {
+    mtAiOn();
+    $member = mtAiMember();
+    mtAiOpen(fn () => mtAiPut(), $member);
+    try {
+        mtAiOpen(function (Testable $c): void {
+            expect(mtAiReturned($c->call('aiPart', 'contact', 'en'))['ok'])->toBeTrue()->and(mtAiMarks())->toBe(['contact' => ['en']]);
+
+            throw new RuntimeException('the request failed after the part');
+        }, $member);
+    } catch (RuntimeException $e) {
+        expect($e->getMessage())->toBe('the request failed after the part');
+    }
+    app(Tenancy::class)->enter(1, fn () => expect(mtAiMarks())->toBe([]));
+});
+
+it('puts the reason under a button that is off, which stays pressable and sends nothing', function (?int $words, string $line, bool $inEditor): void {
+    $words === null ? config(['ai.providers.anthropic.key' => null]) : mtAiOn($words);
+    mtAiOpen(function (Testable $c) use ($line, $inEditor): void {
+        mtAiPut();
+        $c->call('$refresh');
+        $button = function (string $html): string {
+            expect(preg_match('/<button\b(?:[^>"]|"[^"]*")*data-mt-ai(?=[\s=])(?:[^>"]|"[^"]*")*>/', $html, $found))->toBe(1);
+
+            return $found[0];
+        };
+        $shown = '/<span id="mt-ai-tip" x-show="[^"]*" class="(?![^"]*sr-only)[^"]*">'.preg_quote(e($line), '/').'/';
+        expect($button($c->html()))->toContain('aria-disabled="true"')->toContain('aria-describedby="mt-ai-tip mt-ai-pv"')->toContain('x-on:click="aiToast(')
+            ->not->toContain('aiRun(')->not->toMatch('/\sdisabled(?=[\s=>])/')
+            ->and($c->html())->toMatch($shown);
+
+        // in the editor the note under the languages says that the words are used up: not told twice
+        $c->call('open', 'contact');
+        expect($button($c->html()))->toContain('aria-disabled="true"')->not->toContain('aiRun(')
+            ->and(preg_match('/<span id="mt-ai-tip" x-show/', $c->html()))->toBe($inEditor ? 1 : 0);
+        $inEditor ? $c->assertDontSee(__('admin.int.cn.ai_out')) : $c->assertSee(__('admin.int.cn.ai_out'));
+    });
+})->with([
+    'AI is off' => [null, 'Dịch bằng AI chưa được bật cho hệ thống — liên hệ bộ phận hỗ trợ.', true],
+    'no words left' => [0, 'Hết từ AI tháng này — mua thêm từ AI hoặc nâng gói để tiếp tục.', false],
+    'too few words' => [2, 'Cần khoảng', true],
+]);
+
+it('shows no reason under a button with nothing left to fill, and runs from one that may', function (): void {
+    mtAiOn();
+    mtAiOpen(function (Testable $c): void {
+        $c->assertSee('Mọi mẫu đã có bản dịch')->assertSeeHtml('<span id="mt-ai-tip" class="sr-only">');
+        mtAiPut();
+        $c->call('$refresh')->assertSeeHtml('x-on:click="aiRun(null, null)"')->assertSeeHtml('<span id="mt-ai-tip" class="sr-only">');
+        $plan = mtAiReturned($c->call('aiPlan'));
+        expect($plan['names'])->toBe(['contact' => __('admin.mt_n_contact')])
+            ->and($plan['langs'])->toBe(['en' => Locales::label('en'), 'ja' => Locales::label('ja')])
+            ->and(mtAiReturned($c->call('aiPlan', 'nope')))->toMatchArray(['ok' => false, 'names' => [], 'langs' => []]);
+    });
+});
+
+it('draws the note under the editor\'s languages: how far the open one is, else the month\'s words', function (): void {
+    mtAiOn(100000);
+    $member = mtAiMember();
+    mtAiOpen(function (Testable $c): void {
+        [$en, $ja] = [Locales::label('en'), Locales::label('ja')];
+        mtAiPut();
+        mtAiPut('team_invite', 'vi', 'Mời bạn', '<p><a href="{accept_url}">Nhận</a></p>');
+        mtAiPut('contact', 'en', 'Thanks', '<p>Thanks</p>');
+        $c->call('open', 'contact')->assertSee(__('admin.mt_ln_src', ['code' => 'VI', 'count' => 2]).__('admin.mt_ln_src_miss', ['count' => 2]))
+            ->call('pickLang', 'en')->assertSee(__('admin.mt_ln_partial', ['count' => 1, 'lang' => $en]))
+            ->call('pickLang', 'ja')->assertSee(__('admin.mt_ln_empty', ['lang' => $ja, 'source' => Locales::label('vi')]));
+        mtAiPut('team_invite', 'en', 'Join', '<p><a href="{accept_url}">Accept</a></p>');
+        $c->call('pickLang', 'en')->assertSee(__('admin.mt_ln_ok', ['lang' => $en]));
+
+        // a mail only the website's own people get has one language: no note
+        $c->call('open', 'ntf_contact')->assertDontSeeHtml('data-mt-lang-note');
+    }, $member);
+    config(['ai.providers.anthropic.key' => null]);
+    mtAiOpen(function (Testable $c): void {
+        // while AI is off no line says to press the button
+        $c->call('open', 'contact')->assertDontSeeHtml('data-mt-lang-note')
+            ->call('pickLang', 'ja')->assertDontSeeHtml('data-mt-lang-note')
+            ->call('pickLang', 'en')->assertSee(__('admin.mt_ln_ok', ['lang' => Locales::label('en')]));
+    }, $member);
+});
+
+it('says that few words are left before how far the open language is', function (): void {
+    mtAiOn();
+    $member = mtAiMember();
+    $words = 0;
+    mtAiOpen(function (Testable $c) use (&$words): void {
+        mtAiPut();
+        $words = mtAiReturned($c->call('aiPlan', 'contact', 'en'))['words'];
+    }, $member);
+    aiWordsPlan($words + 1);
+    mtAiOpen(fn (Testable $c) => expect(mtAiReturned($c->call('aiPart', 'contact', 'en')))->toMatchArray(['ok' => true, 'left' => 1]), $member);
+    mtAiOpen(fn (Testable $c) => $c->call('open', 'contact')->assertSee(__('admin.mt_ln_low', ['left' => 1]))->assertDontSee(__('admin.mt_ln_src', ['code' => 'VI', 'count' => 2])), $member);
+});
+
+it('reads the marks with the switches: no query more for them', function (): void {
+    $member = mtAiMember();
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $draw = fn (): int => countQueries(fn () => Livewire::actingAs($member)->test(EmailTemplates::class));
+        mtAiPut();
+        mtAiPut('contact', 'en', 'Thanks', '<p>Thanks</p>');
+        $draw();
+        $plain = $draw();
+        foreach (['welcome', 'pwchanged', 'team_invite'] as $key) {
+            app(MailTemplateStore::class)->add($key, 'en', 'Thanks', '<p>Thanks</p>', true);
+        }
+        app(MailTemplates::class)->forgetFlags();
+        expect($draw())->toBeLessThanOrEqual($plain);
     });
 });
