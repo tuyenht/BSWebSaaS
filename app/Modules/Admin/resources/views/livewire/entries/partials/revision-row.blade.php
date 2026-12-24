@@ -25,7 +25,8 @@
         <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="viewRevision('{{ $row['ulid'] }}')" aria-label="{{ __('entries.rev.view_aria', ['at' => $row['at']]) }}">
             <x-bs-admin::icon name="ri-eye" :class="$rowGlyph" />{{ __('entries.rev.view') }}
         </x-bs-admin::button>
-        @if (! $latest)
+        {{-- in a section the plan does not give an old version is read, not brought back --}}
+        @if (! $latest && $closed === null)
             <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="askRestore('{{ $row['ulid'] }}')" aria-label="{{ __('entries.rev.restore_aria', ['at' => $row['at']]) }}">
                 <x-bs-admin::icon name="ri-history" :class="$rowGlyph" />{{ __('entries.rev.restore') }}
             </x-bs-admin::button>

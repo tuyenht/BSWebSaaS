@@ -1764,7 +1764,9 @@ final class Editor extends Component
             static fn (string $code): string => route('admin.entries.edit', ['ulid' => $entry->ulid] + ($code !== $default ? ['locale' => $code] : [])),
             array_keys($this->aiMarks),
         );
-        $this->aiBar = $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar, $entry);
+        // in a section the plan does not give, nothing the AI writes could be kept: the languages stay, its button goes
+        $this->aiBar = $this->type === 'post' && app(SectionWrites::class)->closedNameOf($entry) !== null
+            ? [] : $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar, $entry);
         // the month's words read for the bar serve the Google card too (readSeoAi); none read, it keeps its own
         $this->seoAiLeft = $this->aiBar['left'] ?? $this->seoAiLeft;
         $this->seoAiQuotaTip = $this->aiBar['quotaTip'] ?? $this->seoAiQuotaTip;
@@ -3473,7 +3475,7 @@ final class Editor extends Component
             'schedule' => $this->schedulePanel($workflow),
             'expiry' => $this->expiryPanel(),
             'pdLine' => $this->type === 'post' ? $this->pdLine() : null,
-            'statusPanel' => $this->statusPanel($closed !== null),
+            'statusPanel' => $this->statusPanel($closed),
             'scheduleBand' => $this->scheduleBand($workflow, $scheduled, $locked),
             'changeBand' => $band,
             'revisions' => $this->revisionPanel(),
@@ -5865,7 +5867,7 @@ final class Editor extends Component
      *
      * @return list<array{key: string, short: string, sub: string, why: string}>|null
      */
-    private function statusOptions(bool $closed = false): ?array
+    private function statusOptions(?string $closed = null): ?array
     {
         if ($this->governingWorkflow() !== null) {
             return null;
@@ -5891,7 +5893,7 @@ final class Editor extends Component
             : null;
 
         // in a section the plan does not give, only leaving the website is offered; the strip above says why
-        $strip = $closed ? Cast::string(__('entries.err_plan_section_read_only', ['section' => (string) $this->closedSection()])) : null;
+        $strip = $closed !== null ? Cast::string(__('entries.err_plan_section_read_only', ['section' => $closed])) : null;
 
         return array_map(function (array $option) use ($saved, $homeLive, $shared, $strip): array {
             $why = $option['key'] === $saved ? '' : $option['why'];
@@ -6052,7 +6054,7 @@ final class Editor extends Component
      *
      * @return array{label: string, options: list<array{key: string, short: string, sub: string, why: string}>, current: string, currentShort: string, pending: string|null, vis: array{icon: string, text: string}, homeWhy: string|null}|null
      */
-    private function statusPanel(bool $closed): ?array
+    private function statusPanel(?string $closed): ?array
     {
         $options = $this->statusOptions($closed);
         if ($options === null) {

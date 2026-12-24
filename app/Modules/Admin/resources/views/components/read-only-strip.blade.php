@@ -2,14 +2,14 @@
     // what is read only and why, as two sentences of the screen's own
     'title',
     'text',
-    // where the button leads: null = the platform's support mailbox (where a website asks for a higher plan
-    // today, as every plan lock does), a string = that address, false = no button
+    // where the button leads: null = the platform's support mailbox, and only while the platform invites to a
+    // higher plan (UpgradeInvitation, as every plan lock); a string = that address; false = no button
     'href' => null,
 ])
 @php
     // The «chỉ xem» strip over a screen the website's plan lets the member read but not write. It draws only
     // what it is told: the plan is the screen's question, and the server refuses the writes on its own.
-    $to = $href === null ? \App\Modules\Admin\Errors\SupportChannels::all()['mailto'] : $href;
+    $to = $href ?? (app(\App\Modules\Admin\Support\UpgradeInvitation::class)->isOn() ? \App\Modules\Admin\Errors\SupportChannels::all()['mailto'] : false);
 @endphp
 <div {{ $attributes->class('flex flex-wrap items-start gap-x-3 gap-y-2 rounded-md border border-l-4 border-border border-l-warning-base bg-surface-muted px-3.5 py-2.5 text-[calc(0.875rem+var(--user-text-boost))] leading-normal text-text') }} role="status" data-read-only-strip>
     <x-bs-admin::icon name="ri-eye" class="mt-0.5 size-[calc(1.125rem+var(--user-text-boost))] shrink-0 text-warning-text" />

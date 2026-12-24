@@ -476,6 +476,9 @@
                         $slugLeaf = $t?->slug;
                         $slugPrefix = ($path !== null && $slugLeaf) ? \Illuminate\Support\Str::beforeLast($path, $slugLeaf) : '/';
                         $quickEdit = $closed === null && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
+                        // in a section the plan does not give, the name still opens the editor (read only): it is where a
+                        // post is read in full, moved to another section or taken off its schedule
+                        $readOnlyEdit = $closed !== null && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
                         $may = $rowCan[$entry->ulid];
                         // outside the member's limits: «🔒 Xem» and the reason instead of «Sửa», its items locked
                         $out = $trashed ? null : $may['out'];
@@ -532,7 +535,7 @@
                                     $nameHtml = $chain === [] ? e($title) : '<span><span class="list-anc">'.e(implode(' › ', $chain)).' › </span>'.e($title).'</span>';
                                 @endphp
                                 <div x-show="! editing">
-                                    <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed ? null : $path)" :external="! $quickEdit"
+                                    <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit || $readOnlyEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed ? null : $path)" :external="! $quickEdit && ! $readOnlyEdit"
                                         :quick-edit="$quickEdit ? __('entries.quick_edit_named', ['title' => $title]) : null" :grip="$grip">{!! $nameHtml !!}<x-slot:tag>@if ($homeChip)<span class="list-home"><x-bs-admin::icon name="ri-home-4" class="list-home-i" />{{ __('entries.kind_home') }}</span>@endif</x-slot:tag></x-bs-admin::list.name>
                                 </div>
                                 @if ($quickEdit)

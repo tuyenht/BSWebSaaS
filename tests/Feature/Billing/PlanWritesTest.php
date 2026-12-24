@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
 use App\Modules\Admin\Livewire\Catalog\Index as ProductIndex;
 use App\Modules\Admin\Livewire\Entries\Editor as EntryEditor;
 use App\Modules\Admin\Livewire\Entries\Index as EntryIndex;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Catalog\Actions\ChangeProductExpiry;
@@ -505,8 +506,12 @@ describe('products in a plan without them', function (): void {
         plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class)
             ->assertSet('screen', 'ronew')
             ->assertSee(__('catalog.ro_title'))
-            ->assertSee(__('admin.ro_strip.cta'))
+            ->assertDontSee(__('admin.ro_strip.cta'))
             ->assertDontSeeHtml('id="catalog-name"'));
+
+        // the way to a higher plan is shown only while the platform invites to one
+        app(UpgradeInvitation::class)->set(true);
+        plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class)->assertSee(__('admin.ro_strip.cta')));
     });
 
     it('shows the list to read: the strip, no control that writes, the move to the Trash kept', function (): void {

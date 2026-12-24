@@ -3146,7 +3146,7 @@ final class Index extends Component
         $addLock = $type === 'page' && $canCreate && $scopes->isLimited($user)
             ? EntryRefusal::scopeWhy('page', $scopeRefusal ?? $scopes->refusal($user)) : null;
         $childLock = $addLock === null ? null : (preg_replace('/[.。]$/u', '', $addLock) ?? $addLock);
-        // the plan's number of pages is reached: the add button locked with the plan's words, no «Thêm trang con»
+        // the plan's number of pages is reached: the add button locked with the plan's words, no «Thêm trang con», no copy
         $pagesFull = $type === 'page' && $canCreate ? app(PageCap::class)->reached() : null;
         if ($pagesFull !== null) {
             $addLock = Cast::string(__('entries.err_pages_full', ['max' => $pagesFull, 'legal' => PageCap::LEGAL_FREE]));
@@ -3175,7 +3175,7 @@ final class Index extends Component
                 'publish' => $publish,
                 'send' => $closed === null && $edit && ! $publish && $entry->status === EntryStatus::Draft->value && $user->can('submit', $entry),
                 'delete' => $user->can('delete', $entry),
-                'duplicate' => $canCreate && $covered,
+                'duplicate' => $canCreate && $covered && $pagesFull === null,
                 'out' => ! $covered && ($editAny || ($editOwn && $own))
                     ? EntryRefusal::scopeWhy($type, $scopeRefusal) : null,
                 // a locked Thùng rác is shown on such a row only to a role that could otherwise remove it
@@ -3311,7 +3311,7 @@ final class Index extends Component
         $roleNote = $roleShows ? PostRoleNote::with($user, $workflow, $postSection->localizedLabel(), $scoped) : null;
 
         $canDelete = $deleteAny || $deleteOwn;
-        $bulk = $this->bulkPlan($user, $locale, $type, $flow);
+        $bulk = $this->bulkPlan($user, $locale, $type, $flow, $pagesFull === null);
         [$sortKey, $sortDir] = $this->sorting();
         $sorts = array_values(array_filter(array_keys(self::SORTS), fn (string $key): bool => $this->sortsHere($key)));
 
@@ -3446,7 +3446,7 @@ final class Index extends Component
      *
      * @return array{actions: list<array{key: string, label: string, name: string, icon: string, color: string, call: string, arg: ?string, ok: int, title: string, none: ?string, confirm: ?array{title: string, text: string, ok: string, icon: string, cancel: string}}>, skip: ?string}
      */
-    private function bulkPlan(User $user, string $locale, string $type, ?Workflow $flow = null): array
+    private function bulkPlan(User $user, string $locale, string $type, ?Workflow $flow = null, bool $copies = true): array
     {
         if ($this->selected === []) {
             return ['actions' => [], 'skip' => null];
@@ -3505,7 +3505,7 @@ final class Index extends Component
             } elseif ($user->can('entries.submit')) {
                 $specs[] = ['send', 'entries.ed.submit', 'ri-inbox-unarchive', 'primary', 'bulkPublish', fn (Entry $e): ?string => $this->whyNotPublish($e, $user, $locale)];
             }
-            if ($user->can('entries.create')) {
+            if ($copies && $user->can('entries.create')) {
                 $specs[] = ['duplicate', 'entries.action_duplicate', 'ri-file-copy', 'primary', 'bulkDuplicate', fn (Entry $e): ?string => $this->whyNotDuplicate($e, $user)];
             }
             if ($deleter) {

@@ -77,11 +77,15 @@ final readonly class SectionWrites
      */
     public function allowsMove(Entry $entry, Workflow $workflow, string $transitionKey, bool $ofChange = false): bool
     {
-        $to = $workflow->states()
+        return $this->allowsMoveTo($entry, $workflow->states()
             ->whereIn('key', $workflow->transitions()->where('key', $transitionKey)->pluck('to_state')->all())
-            ->first();
+            ->first(), $ofChange);
+    }
 
-        return ! $to instanceof WorkflowState
+    /** allowsMove() for a screen that has the workflow's stages already: $to is the stage the move leads to. */
+    public function allowsMoveTo(Entry $entry, ?WorkflowState $to, bool $ofChange = false): bool
+    {
+        return $to === null
             || (! $to->is_published && ($to->is_initial || (! $ofChange && in_array($entry->status, ['published', 'scheduled'], true))));
     }
 

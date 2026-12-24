@@ -5,6 +5,7 @@ use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
 use App\Modules\Admin\Livewire\Entries\ReviewInbox;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Cms\Actions\AddEntryLanguageDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
@@ -895,6 +896,8 @@ describe('the categories screen', function (): void {
             Livewire::withQueryParams(['section' => 'catalog'])->actingAs($seller)->test(CategoriesScreen::class)
                 ->assertViewHas('closed', true)
                 ->assertSee(__('catalog.ro_title'))
+                ->assertSee(__('categories.ui_ro_text_products'))
+                ->assertSee(__('categories.reason_products_read_only'))
                 ->assertSeeHtml('openDel(');
         });
 
@@ -919,7 +922,8 @@ describe('the posts screens over a section the plan does not give', function ():
                 ->assertViewHas('canCreate', false)
                 ->assertViewHas('rowCan', fn (array $rows): bool => collect($rows)->every(fn (array $can): bool => ! $can['duplicate'] && ! $can['send'] && $can['delete']))
                 ->assertSee(__('entries.ro_title', ['section' => 'Tin tức']))
-                ->assertDontSeeHtml(route('admin.entries.edit', ['ulid' => $draft->ulid]))
+                ->assertSeeHtml(route('admin.entries.edit', ['ulid' => $draft->ulid]))   // its name: the way to the read-only form
+                ->assertDontSeeHtml('data-guide="row-edit"')
                 ->assertDontSeeHtml('data-guide="add"')
                 ->set('selected', [$live->ulid, $draft->ulid])
                 ->assertViewHas('bulk', fn (array $bulk): bool => array_column($bulk, 'key') === ['unpublish', 'trash']);
@@ -973,6 +977,60 @@ describe('the posts screens over a section the plan does not give', function ():
         });
     });
 
+    it('take nothing off the website by that way where the member or the section does not allow it', function (): void {
+        $live = pscPost($this->news, 'published');
+        $open = pscPost($this->services, 'published');
+        $writer = pscMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.submit']);
+        pscIn(fn () => SiteLocale::query()->firstOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]));
+
+        pscIn(function () use ($live, $open, $writer): void {
+            Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $live->ulid])->call('takeOffline');
+            Livewire::withQueryParams(['locale' => 'en'])->actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid])->call('takeOffline');
+            Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid])->call('takeOffline');
+            expect($live->fresh()->status)->toBe('published')->and($open->fresh()->status)->toBe('published');
+        });
+    });
+
+    it('offer neither the AI nor an older version in the read-only form, and still show the languages', function (): void {
+        $draft = pscPost($this->news);
+        $open = pscPost($this->services);
+        pscIn(function () use ($draft, $open): void {
+            SiteLocale::query()->firstOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+            foreach ([$draft, $open] as $post) {
+                foreach (['Bản một', 'Bản hai'] as $title) {
+                    $post->translationFor('vi')->update(['title' => $title]);
+                    app(RecordEntryRevision::class)->forLocale($post, $post->translationFor('vi')->fresh(), RevisionKind::Edit, $this->member);
+                }
+            }
+
+            $closed = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $draft->ulid]);
+            expect($closed->get('aiBar'))->toBe([])->and($closed->get('langBar'))->toHaveCount(2);
+            $closed->assertSeeHtml('viewRevision(')->assertDontSeeHtml('askRestore(');
+
+            $free = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid]);
+            expect($free->get('aiBar'))->not->toBe([]);
+            $free->assertSeeHtml('askRestore(');
+        });
+    });
+
+    it('cost no more queries for more posts', function (): void {
+        $list = fn (): int => pscIn(fn (): int => countQueries(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])));
+        pscPost($this->news);
+        $list();   // what a first run alone reads
+        $one = $list();
+        foreach (range(1, 5) as $n) {
+            pscPost($this->news, $n % 2 === 0 ? 'published' : 'draft');
+        }
+        expect($list())->toBeLessThanOrEqual($one);
+    });
+
+    it('lead to a higher plan only while the platform invites to one', function (): void {
+        $list = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts']));
+        $list()->assertSeeHtml('data-read-only-strip')->assertDontSee(__('admin.ro_strip.cta'));
+        app(UpgradeInvitation::class)->set(true);
+        $list()->assertSee(__('admin.ro_strip.cta'));
+    });
+
     it('keep approving for publishing out of the inbox, and keep giving a post back', function (): void {
         pscIn(fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true));
         $post = pscPost($this->news, 'pending', ['workflow_state' => 'pending']);
@@ -1003,10 +1061,15 @@ it('locks the add button of the pages list at the plan\'s number of pages, and o
         ->assertViewHas('closed', null)
         ->assertSee(__('entries.ro_pages_title', ['max' => 1]))
         ->assertSee(__('entries.err_pages_full', ['max' => 1, 'legal' => 10]))
-        ->assertViewHas('rowCan', fn (array $rows): bool => $rows[$page->ulid]['child'] === null)
+        ->assertViewHas('rowCan', fn (array $rows): bool => $rows[$page->ulid]['child'] === null && ! $rows[$page->ulid]['duplicate'])
+        ->set('selected', [$page->ulid])
+        ->assertViewHas('bulk', fn (array $bulk): bool => ! in_array('duplicate', array_column($bulk, 'key'), true))
         ->assertSeeHtml(route('admin.entries.edit', ['ulid' => $page->ulid])));
 
     config(['tenancy.writes_by_plan' => false]);
     pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class)
-        ->assertViewHas('pagesFull', null)->assertDontSeeHtml('data-read-only-strip'));
+        ->assertViewHas('pagesFull', null)->assertDontSeeHtml('data-read-only-strip')
+        ->assertViewHas('rowCan', fn (array $rows): bool => $rows[$page->ulid]['duplicate'])
+        ->set('selected', [$page->ulid])
+        ->assertViewHas('bulk', fn (array $bulk): bool => in_array('duplicate', array_column($bulk, 'key'), true)));
 });

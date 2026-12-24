@@ -37,7 +37,7 @@
                     <x-bs-admin::button color="primary" wire:click="restore" wire:loading.attr="disabled" wire:target="restore,undoLast">
                         <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('catalog.restore_action') }}
                     </x-bs-admin::button>
-                @elseif ($screen === 'ronew' && $supportMail !== '')
+                @elseif ($screen === 'ronew' && $supportMail !== '' && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->isOn())
                     <x-bs-admin::button variant="outline" color="secondary" :href="'mailto:'.$supportMail">
                         <span>{{ __('admin.ro_strip.cta') }}</span><x-bs-admin::icon name="ri-arrow-right-up" class="size-4" />
                     </x-bs-admin::button>

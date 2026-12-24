@@ -167,7 +167,7 @@
 
         <div class="flex min-w-0 flex-wrap items-start gap-5">
             <div class="flex min-w-0 flex-[999_1_520px] flex-col gap-4">
-                <fieldset class="contents" @disabled($closed !== null)>
+                <fieldset class="contents" @if ($closed !== null) disabled aria-describedby="entry-ro" @endif>
                 <section class="{{ $card }} px-5 py-4" aria-label="{{ $isPage ? __('entries.ed.title_page') : __('entries.ed.title_post') }}" x-data="bsSeoFields({{ Js::from($headingConfig) }})">
                     <div class="mb-1.5 flex flex-wrap items-center gap-2">
                         <label for="entry-title" class="{{ $label }}">
@@ -226,8 +226,8 @@
                         .', confirm: '.Js::from(__('entries.ed.block_remove'))
                         .', cancel: '.Js::from(__('admin.cancel')).' })';
                 @endphp
-                @if ($closed !== null && $prose)
-                    <div class="sr-only">{{ trim(html_entity_decode(strip_tags(str_replace('<', ' <', $bodyHtml)))) }}</div>
+                @if ($closed !== null)
+                    <div class="sr-only">{{ $prose ? trim(html_entity_decode(strip_tags(str_replace('<', ' <', $bodyHtml)))) : app(\App\Modules\Admin\Support\Entries\EntryBodyLines::class)->plain($blocks) }}</div>
                 @endif
                 <section @if ($closed !== null) inert @endif class="{{ $card }} overflow-hidden" aria-labelledby="entry-body-h" x-data="{ tab: 'text', openBlock: $wire.entangle('openBlock') }"
                          @unless ($isPage) x-on:bs-rich-editors-remount.document="tab = 'text'" @endunless>
@@ -415,7 +415,7 @@
                                 {{-- An active workflow governs this post: its steps and moves replace "Đăng". --}}
                                 <div>@include('admin::livewire.entries.partials.workflow-status')</div>
                             @endif
-                            <fieldset class="contents" @disabled($closed !== null)>
+                            <fieldset class="contents" @if ($closed !== null) disabled aria-describedby="entry-ro" @endif>
                             @include('admin::livewire.entries.partials.publish-dates')
                             </fieldset>
                             @if ($revisions !== null)
@@ -428,7 +428,7 @@
                     @endif
                 </section>
 
-                <fieldset class="contents" @disabled($closed !== null)>
+                <fieldset class="contents" @if ($closed !== null) disabled aria-describedby="entry-ro" @endif>
                 @if ($categoryCard !== null)
                     {{-- «Chuyên mục» (board 07): a box per category — the post's section first, then the other sections' with
                          their name beside them — in menu order and indented; the search ignores diacritics and case and shows

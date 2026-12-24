@@ -1288,7 +1288,7 @@ final class ReviewInbox extends Component
         $actions = [];
         $closed = $this->closedSectionOf($entry);
         foreach (app(WorkflowEngine::class)->allowedTransitions($workflow, $fromState, $actor) as $transition) {
-            if ($closed !== null && ! app(SectionWrites::class)->allowsMove($entry, $workflow, $transition->key)) {
+            if ($closed !== null && ! app(SectionWrites::class)->allowsMoveTo($entry, $states->firstWhere('key', $transition->to_state))) {
                 continue;   // only the moves back to the writer and off the website stay
             }
             if (! $resolver->mayApply($transition, $entry, $actor)) {

@@ -9,7 +9,7 @@
     $u = fn (string $key, array $r = []): string => __('categories.ui_'.$key, $r);
     $supWhy = __('categories.reason_support_session');
     // the plan does not give the section: the reason its locked controls carry
-    $closedWhy = $closed ? __('categories.reason_section_read_only') : null;
+    $closedWhy = $closed ? __($products ? 'categories.reason_products_read_only' : 'categories.reason_section_read_only') : null;
     $j = fn (string $text): string => \Illuminate\Support\Js::from($text)->toHtml();
     $noun = $products ? $u('noun_products') : $u('noun_posts');
     $layoutName = fn (?string $name): string => $name === null ? $u('tpl_default') : (\Illuminate\Support\Facades\Lang::has('categories.ui_layout_'.$name) ? $u('layout_'.$name) : $name);
@@ -98,7 +98,7 @@
         </x-bs-admin::screen-head>
 
         @if ($closed)
-            <x-bs-admin::read-only-strip :title="$products ? __('catalog.ro_title') : __('categories.ui_ro_title', ['section' => $label])" :text="__('categories.ui_ro_text')" />
+            <x-bs-admin::read-only-strip :title="$products ? __('catalog.ro_title') : __('categories.ui_ro_title', ['section' => $label])" :text="$products ? __('categories.ui_ro_text_products') : __('categories.ui_ro_text')" />
         @endif
 
         {{-- shown until the screen's part has started (one more download for this screen only); the
@@ -276,7 +276,7 @@
                                             <span>{{ $count }}</span>
                                         @endif
                                     </span>
-                                    <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="openEdit({{ $j($n['key']) }})" aria-label="{{ $u('edit_of', ['name' => $n['name']]) }}" aria-disabled="{{ $closed ? 'true' : null }}" :title="$closedWhy" data-guide="row-edit" class="@max-[20.6rem]:hidden">
+                                    <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="openEdit({{ $j($n['key']) }})" aria-label="{{ $u('edit_of', ['name' => $n['name']]) }}" :aria-disabled="$closed ? 'true' : null" :title="$closedWhy" data-guide="row-edit" class="@max-[20.6rem]:hidden">
                                         <x-bs-admin::icon name="ri-pencil" class="size-4" /> {{ $u('edit') }}
                                     </x-bs-admin::button>
                                     @if ($r['level'] < $depth)
