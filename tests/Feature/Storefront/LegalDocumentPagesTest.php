@@ -12,6 +12,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Navigation\MenuResolver;
 use App\Modules\Cms\Routing\RouteSync;
+use App\Modules\Cms\Support\EntryViewCounter;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Shared\Contracts\PageLinks;
@@ -991,7 +992,7 @@ it('reads a list and a document in a fixed number of queries, however many docum
 
 it('finds the posts of an open category behind more categories of the closed section than one search takes', function (): void {
     $siteId = lpSite(function (Taxonomy $decision, Taxonomy $decree, Taxonomy $all): void {
-        foreach (range(1, SiteSearch::CATEGORY_MAX) as $i) {
+        foreach (range(1, 6 * SiteSearch::CATEGORY_MAX) as $i) {
             StorefrontCards::category("Cẩm nang {$i}", "cam-nang-{$i}", $all, position: 10 + $i);
         }
         StorefrontCards::post(StorefrontCards::category('Cẩm nang xưởng', 'cam-nang-xuong', position: 9), 'Chọn dao phay', 'chon-dao-phay');
@@ -999,4 +1000,23 @@ it('finds the posts of an open category behind more categories of the closed sec
     lpSwitch($siteId, false);
 
     expect(lpGet('/tim-kiem?q=cam+nang')->assertOk()->getContent())->toContain('/chon-dao-phay');
+});
+
+it('counts no view of a document while the plan leaves the section out', function (): void {
+    $ulid = '';
+    $siteId = lpSite(function (Taxonomy $decision) use (&$ulid): void {
+        $ulid = lpDoc($decision, '15/2026/QĐ-TP', 'Nội quy an toàn', 'noi-quy')->ulid;
+    });
+    $views = app(EntryViewCounter::class);
+    $views->drain($siteId);
+    $view = static function () use ($siteId, $ulid, $views): int {
+        test()->post('http://mau.platform.test/_view/'.$ulid)->assertNoContent();
+
+        return array_sum($views->drain($siteId));
+    };
+
+    expect($view())->toBe(1);
+    lpSwitch($siteId, false);
+    app()->forgetScopedInstances();
+    expect($view())->toBe(0);
 });

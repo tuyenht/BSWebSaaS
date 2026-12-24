@@ -184,7 +184,7 @@ it('finds the categories of several sections in one query, each the section its 
         });
 
         expect($queries)->toBe(1)
-            ->and($found)->toBe([$news->id => 'posts', $child->id => 'posts', $again->id => 'careers', $deep->id => 'careers'])
+            ->and($found)->toBe([$news->id => 'posts', $again->id => 'careers', $child->id => 'posts', $deep->id => 'careers'])
             ->and($found)->not->toHaveKey($other)
             ->and($resolver->categoriesOf('projects'))->toBe([$open->id, $openChild->id])
             ->and($resolver->categoriesOf('services'))->toBe([]);
@@ -193,6 +193,17 @@ it('finds the categories of several sections in one query, each the section its 
             expect($found[$category->id] ?? null)->toBe(in_array($section, ['posts', 'careers'], true) ? $section : null);
         }
 
+        // a stored path that is missing or behind parent_id changes nothing
+        srRaw($child->id, ['path' => null]);
+        srRaw($openChild->id, ['path' => $news->id.'.'.$open->id.'.'.$openChild->id]);
+        srRaw($deep->id, ['path' => $open->id.'.'.$again->id.'.'.$deep->id]);
+        expect($resolver->categoriesIn(['posts', 'careers', 'services']))->toBe($found);
+
+        // the covered category first, though one below it is older
+        $late = srTaxonomy();
+        srRaw($open->id, ['parent_id' => $late->id]);
+        DB::table('content_section_categories')->where('taxonomy_id', $open->id)->update(['taxonomy_id' => $late->id]);
+        expect($resolver->categoriesOf('projects'))->toBe([$late->id, $open->id, $openChild->id]);
         // a loop in the data ends
         srRaw($news->id, ['parent_id' => $child->id]);
         expect($resolver->categoriesOf('posts'))->toBe([$news->id, $child->id]);

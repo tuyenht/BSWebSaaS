@@ -434,8 +434,8 @@ final readonly class PublishChecklist
     }
 
     /**
-     * What the rules need from the database, read once for every language and block: at most five
-     * queries (three for the errors alone), each only when a block asks.
+     * What the rules need from the database, read once for every language and block, each only when a
+     * block asks (the class says how many queries at most).
      *
      * @param  array<string, list<array<array-key, mixed>>>  $bodies
      * @return array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>}

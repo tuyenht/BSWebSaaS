@@ -213,7 +213,8 @@ final class SectionResolver
     /**
      * The other way round: every category whose posts belong to the section with $key, that is the ones
      * it covers and what lies under them, less what a section nested there takes. Read fresh and not from
-     * the memo, so a category or a section written earlier in this transaction counts. Empty when the site
+     * the memo, so a category or a section written earlier in this transaction counts. The covered ones come
+     * first, then level by level. Empty when the site
      * has no such section or it covers nothing. One query, however deep the tree and many the categories.
      *
      * @return list<int>
@@ -229,8 +230,11 @@ final class SectionResolver
      *
      * The walk goes down parent_id from the covered categories and stops at every category a section covers
      * itself (that one starts its own walk when its section is asked for), so a category is reached from its
-     * nearest covered ancestor alone, the one forCategory() finds going up. A loop in the
-     * data ends: it can only lead back to a covered category, where the walk stops.
+     * nearest covered ancestor alone. forCategory() goes up by the stored path and gives the same answer while
+     * the paths follow parent_id (TaxonomyPaths); parent_id, read here, is the source. A loop in the data ends:
+     * it can only lead back to a covered category, where the walk stops. The website's tree is read once and
+     * joined from there: joined to the table itself, each category with a child may cost a read of all the
+     * website's categories.
      *
      * @param  non-empty-list<string>  $keys
      * @return array<int, string>
@@ -239,19 +243,22 @@ final class SectionResolver
     {
         $site = $this->current->id();
         $rows = DB::select(<<<'SQL'
-            with recursive held(id, section) as (
-                select csc.taxonomy_id, cs.key
+            with recursive tree as materialized (
+                select id, parent_id from taxonomies where site_id = ? and parent_id is not null
+            ),
+            held(id, section, level) as (
+                select csc.taxonomy_id, cs.key, 0
                 from content_section_categories as csc
                 join content_sections as cs on cs.id = csc.content_section_id and cs.site_id = csc.site_id
                 where csc.site_id = ? and cs.key::text in (select jsonb_array_elements_text(?::jsonb))
                 union all
-                select below.id, held.section
+                select below.id, held.section, held.level + 1
                 from held
-                join taxonomies as below on below.parent_id = held.id and below.site_id = ?
+                join tree as below on below.parent_id = held.id
                 where not exists (select 1 from content_section_categories as own where own.site_id = ? and own.taxonomy_id = below.id)
             )
-            select id, section from held order by id
-            SQL, [$site, json_encode($keys, JSON_THROW_ON_ERROR), $site, $site]);
+            select id, section from held order by level, id
+            SQL, [$site, $site, json_encode($keys, JSON_THROW_ON_ERROR), $site]);
 
         $found = [];
         foreach ($rows as $row) {

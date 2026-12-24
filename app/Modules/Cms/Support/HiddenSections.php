@@ -27,9 +27,10 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  * no global scope for that reason. While nothing is hidden (the plans decide nothing, or give everything) no
  * query runs, and a query it is asked to narrow is left as it is. The categories are read once per website for
  * one request or job, in one query however deep the tree (SectionResolver::categoriesIn()), plus one for the
- * product categories of a website without products: about 0.5 ms for forty categories, 13 ms for four
- * thousand. Nothing is kept between requests for that reason: a kept list would have to be emptied by every
- * change of a category, a section or a plan, and a stale one shows what the plan hides. A SCOPED binding, so a class kept between Octane requests (a controller and what it
+ * product categories of a website without products, only when a category is asked about: under 1 ms for forty
+ * categories, 12 to 20 ms for four thousand. Nothing is kept between requests for that reason: a kept list
+ * would have to be emptied by every change of a category, a section or a plan, and a stale one shows what the
+ * plan hides. A SCOPED binding, so a class kept between Octane requests (a controller and what it
  * holds) asks the container for it at each use, never in its constructor.
  */
 final class HiddenSections
@@ -39,8 +40,11 @@ final class HiddenSections
 
     private const string PRODUCT_VOCABULARY = 'product_cat';
 
-    /** @var array<int, array{posts: list<int>, all: list<int>}> hidden category ids per website id, for this request only */
-    private array $ids = [];
+    /** @var array<int, array<int, string>> per website id, for this request only: hidden category id => its section */
+    private array $held = [];
+
+    /** @var array<int, list<int>> per website id, for this request only: the product categories, while products are not shown */
+    private array $products = [];
 
     public function __construct(
         private readonly PlanWrites $plan,
@@ -55,7 +59,17 @@ final class HiddenSections
      */
     public function categories(): array
     {
-        return $this->read()['all'];
+        $ids = array_keys($this->held());
+        if (! $this->current->hasId() || $this->plan->productsShown()) {
+            return $ids;
+        }
+        // a product category stands under the products section, or (a website without that section) nowhere
+        $products = $this->products[$this->current->id()] ??= array_map(
+            Cast::int(...),
+            array_values(Taxonomy::query()->where('vocabulary', self::PRODUCT_VOCABULARY)->pluck('id')->all()),
+        );
+
+        return array_values(array_unique([...$ids, ...$products]));
     }
 
     public function hidesCategory(int $id): bool
@@ -66,7 +80,7 @@ final class HiddenSections
     /** Whether the posts whose main category is this one are hidden (a product category hides none). */
     public function hidesPostsOf(int $categoryId): bool
     {
-        return in_array($categoryId, $this->read()['posts'], true);
+        return in_array($categoryId, $this->postCategories(), true);
     }
 
     /**
@@ -78,7 +92,7 @@ final class HiddenSections
      */
     public function exceptPosts(Builder|QueryBuilder $entries): void
     {
-        $ids = $this->read()['posts'];
+        $ids = $this->postCategories();
         if ($ids !== []) {
             $entries->whereRaw(self::notHidden('entries'), [$this->current->id(), self::pgInts($ids)]);
         }
@@ -92,7 +106,7 @@ final class HiddenSections
      */
     public function postsSql(): array
     {
-        $ids = $this->read()['posts'];
+        $ids = $this->postCategories();
 
         return $ids === [] ? ['', []] : [' and '.self::notHidden('e'), [$this->current->id(), self::pgInts($ids)]];
     }
@@ -157,31 +171,25 @@ final class HiddenSections
         return $this->plan->productsShown() ? $this->plan->closedSections() : [...$this->plan->closedSections(), self::PRODUCTS];
     }
 
-    /** @return array{posts: list<int>, all: list<int>} */
-    private function read(): array
+    /**
+     * The categories whose posts are hidden; nothing is read for them while every section of posts is given.
+     *
+     * @return list<int>
+     */
+    private function postCategories(): array
     {
-        if (! $this->current->hasId() || ($closed = $this->closed()) === []) {
-            return ['posts' => [], 'all' => []];
-        }
-
-        return $this->ids[$this->current->id()] ??= $this->idsOf($closed);
+        return $this->plan->closedSections() === [] ? []
+            : array_keys(array_filter($this->held(), static fn (string $section): bool => $section !== self::PRODUCTS));
     }
 
-    /**
-     * @param  non-empty-list<string>  $closed
-     * @return array{posts: list<int>, all: list<int>}
-     */
-    private function idsOf(array $closed): array
+    /** @return array<int, string> the categories of the closed sections => the section of each */
+    private function held(): array
     {
-        $sections = $this->sections->categoriesIn($closed);
-        $posts = array_keys(array_filter($sections, static fn (string $key): bool => $key !== self::PRODUCTS));
-        // a product category stands under the products section, or (a website without that section) nowhere
-        $products = $this->plan->productsShown() ? [] : array_map(
-            Cast::int(...),
-            array_values(Taxonomy::query()->where('vocabulary', self::PRODUCT_VOCABULARY)->pluck('id')->all()),
-        );
+        if (! $this->current->hasId() || ($closed = $this->closed()) === []) {
+            return [];
+        }
 
-        return ['posts' => $posts, 'all' => array_values(array_unique([...array_keys($sections), ...$products]))];
+        return $this->held[$this->current->id()] ??= $this->sections->categoriesIn($closed);
     }
 
     /**

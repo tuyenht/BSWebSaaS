@@ -850,6 +850,20 @@ it('counts no view of a post the plan does not show, and counts it again with th
     expect($visit())->toEqual([$at['open']->id => 1, $at['page']->id => 1]);
     phwPlan(PHW_ALL);
     expect($visit())->toEqual($all);
+
+    // the plan's one read, then the closed sections' categories; without products alone, the plan's read only
+    $reads = static function () use ($at): int {
+        phwFresh();
+
+        return countQueries(fn () => test()->post('http://a.test/_view/'.$at['open']->ulid)->assertNoContent());
+    };
+    config(['tenancy.writes_by_plan' => false]);
+    $off = $reads();
+    config(['tenancy.writes_by_plan' => true]);
+    phwPlan(['module.catalog' => false] + PHW_NO_NEWS);
+    expect($reads() - $off)->toBe(2);
+    phwPlan(PHW_NO_PRODUCTS);
+    expect($reads() - $off)->toBe(1);
 });
 
 it('tells the member before publishing of a link to a page the plan does not show', function (string $part, array $without, array $hidden): void {

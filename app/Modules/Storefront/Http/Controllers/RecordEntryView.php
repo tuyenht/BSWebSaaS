@@ -7,6 +7,7 @@ namespace App\Modules\Storefront\Http\Controllers;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\EntryViewCounter;
 use App\Modules\Cms\Support\HiddenSections;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Storefront\Support\BotAgent;
 use App\Modules\Storefront\Support\PageViewCounter;
 use App\Modules\Storefront\Support\VisitorLimit;
@@ -48,8 +49,9 @@ final readonly class RecordEntryView
             ->select(['id', 'site_id'])
             ->where('ulid', strtoupper($entry))
             ->where('status', 'published')
-            // one the website's plan does not show has no page, so no view
+            // one the website's plan does not show, or of a «Văn bản» section it leaves out, has no page, so no view
             ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->first();
 
         if ($row !== null) {
