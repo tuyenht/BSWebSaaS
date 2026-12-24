@@ -168,13 +168,18 @@ final class HiddenSections
     }
 
     /**
+     * The category is compared as an expression (`+ 0`), never searched in the index of (entry, category): with
+     * thousands of hidden categories each post examined would set the whole list up again for its own search,
+     * while a filter reads the post's few rows and looks each up in one hash of the list (40,000 hidden posts
+     * passed over, 2,000 hidden categories: 0.12 s against 1.9 s).
+     *
      * @param  'entries'|'e'  $entries  the entries table's name in the statement
      * @return literal-string
      */
     private static function notHidden(string $entries): string
     {
         return "not exists (select 1 from entry_taxonomies as main_cat where main_cat.site_id = ? and main_cat.entry_id = {$entries}.id"
-            ." and main_cat.position = 0 and main_cat.taxonomy_id = any (?::bigint[]) and {$entries}.type = 'post')";
+            ." and main_cat.position = 0 and main_cat.taxonomy_id + 0 = any (?::bigint[]) and {$entries}.type = 'post')";
     }
 
     /** @param  list<int>  $ids */

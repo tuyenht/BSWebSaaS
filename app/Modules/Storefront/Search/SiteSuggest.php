@@ -138,13 +138,17 @@ final readonly class SiteSuggest
         $site = $this->current->id();
         $rarest = (int) array_search(min($counts), $counts, true);
         $b = [];
-        if ($counts[$rarest] > SiteSearch::GATHER) {
+        // a post the website's plan hides is left out before the walk's limit: it never takes the place of an open one
+        [$shown, $shownBindings] = app(HiddenSections::class)->postsSql();
+        $walk = $counts[$rarest] > SiteSearch::GATHER;
+        if ($walk) {
             // the newest visible posts and pages, as ONE stream in one order (the posts list index read backwards)
             $streams = [];
             foreach (['post', 'page'] as $type) {
+                [$open, $openBindings] = $type === 'post' ? [$shown, $shownBindings] : ['', []];
                 $streams[] = "(select e.id, e.published_at from entries e where e.site_id = ? and e.type = '{$type}' and e.deleted_at is null and e.status = 'published'"
-                    .' and e.published_at <= now() order by e.published_at desc nulls last, e.id desc limit ?)';
-                $b = [...$b, $site, SiteSearch::EXAMINE];
+                    ." and e.published_at <= now(){$open} order by e.published_at desc nulls last, e.id desc limit ?)";
+                $b = [...$b, $site, ...$openBindings, SiteSearch::EXAMINE];
             }
             $source = '(select s.id, s.published_at from ('.implode(' union all ', $streams).') as s order by s.published_at desc nulls last, s.id desc limit ?) as c';
             $b[] = SiteSearch::EXAMINE;
@@ -156,12 +160,12 @@ final readonly class SiteSuggest
             $order = 'e.published_at desc nulls last, e.id desc';
         }
 
-        [$shown, $shownBindings] = app(HiddenSections::class)->postsSql();
+        [$open, $openBindings] = $walk ? ['', []] : [$shown, $shownBindings];
         $inner = 'select e.id, e.type, e.published_at, '.EntryCover::valueSql('e')." as image, e.meta->>'display_date' as shown_day, t.title from {$source} join entries e on e.site_id = ? and e.id = c.id"
             ." join entry_translations t on t.entry_id = e.id and t.site_id = ? and t.locale = ? and t.status = 'published'"
             ." where e.deleted_at is null and e.status = 'published' and e.type in ('page', 'post')"
-            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])'.$shown;
-        $b = [...$b, $site, $site, $locale, self::pgTexts($this->thankYou->all()), ...$shownBindings];
+            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])'.$open;
+        $b = [...$b, $site, $site, $locale, self::pgTexts($this->thankYou->all()), ...$openBindings];
         foreach (array_keys($q->words) as $i) {
             [$cond, $values] = self::match('x.word', $q, $i);
             $inner .= " and exists (select 1 from entry_search_words x where x.site_id = ? and x.locale = ? and x.entry_id = e.id and x.weight = 1 and {$cond})";

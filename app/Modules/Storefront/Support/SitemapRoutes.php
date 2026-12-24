@@ -221,9 +221,14 @@ final readonly class SitemapRoutes
     /** @return list<array{path: string, title: string, ends: string|null}> read along the index of the news lists */
     private function newestPosts(string $locale, int $limit): array
     {
-        $candidates = $this->openEntries()->whereRaw("entries.type = 'post'")
+        // without the posts the website's plan hides, before each limit: they never take the place of an open one
+        $open = fn (): Builder => $this->openEntries()->whereRaw("entries.type = 'post'")->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query));
+        $written = $this->writtenIn(EntryTranslation::query(), 'entry_id', $locale)
+            ->when(app(HiddenSections::class)->postsSql()[0] !== '', fn (Builder $words) => $words
+                ->whereExists(Entry::query()->whereColumn('entries.id', 'entry_translations.entry_id')->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))->toBase()));
+        $candidates = $open()
             ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')->limit(self::EXAMINE)->select(['entries.id', 'entries.published_at', 'entries.expires_at'])->toBase()
-            ->union($this->openEntries()->whereRaw("entries.type = 'post'")->whereIn('entries.id', $this->writtenIn(EntryTranslation::query(), 'entry_id', $locale))
+            ->union($open()->whereIn('entries.id', $written)
                 ->select(['entries.id', 'entries.published_at', 'entries.expires_at'])->toBase());
 
         return $this->titled($candidates, $this->entryIn($locale), 'candidates.published_at DESC NULLS LAST, candidates.id DESC', $limit);
@@ -232,6 +237,9 @@ final readonly class SitemapRoutes
     /** @return list<array{path: string, title: string, ends: string|null}> read along the index of the product lists */
     private function newestProducts(string $locale, int $limit): array
     {
+        if (! app(PlanWrites::class)->productsShown()) {
+            return [];
+        }
         $open = Product::query()
             ->where('products.status', 'published')
             ->where(fn (Builder $query) => $query->whereNull('products.expires_at')->orWhere('products.expires_at', '>', now()))
@@ -251,6 +259,7 @@ final readonly class SitemapRoutes
     {
         // the two kinds of category by name, so the index leaves the tags (there may be very many) unread
         $candidates = Taxonomy::query()->whereIn('taxonomies.vocabulary', CategoryScopes::AXES)
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
             ->orderByRaw('nlevel(taxonomies.path), taxonomies.position, taxonomies.id')->limit(self::EXAMINE)
             ->select(['taxonomies.id', 'taxonomies.position'])->selectRaw('nlevel(taxonomies.path) as level, null::timestamptz as expires_at')->toBase();
 

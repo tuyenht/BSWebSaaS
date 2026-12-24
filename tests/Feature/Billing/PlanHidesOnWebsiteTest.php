@@ -2,10 +2,12 @@
 
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
+use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
+use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
@@ -23,6 +25,8 @@ use App\Modules\Storefront\Support\PostDetail;
 use App\Modules\Storefront\Support\ProductDetail;
 use App\Modules\Storefront\Support\SitemapRoutes;
 use App\Modules\Storefront\Support\SlotContext;
+use App\Modules\Storefront\Support\TitleDisambiguator;
+use App\Modules\Tenancy\Actions\ChangeDefaultSiteLocale;
 use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Actions\SetSitePlan;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -31,7 +35,9 @@ use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
+use Carbon\CarbonInterface;
 use Illuminate\Bus\UniqueLock;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -219,6 +225,34 @@ function phwSite(string $part, int $site = 1): array
     }, $site);
 }
 
+/**
+ * $count published posts of website 1 whose main category is $main (also filed under $also), one second apart
+ * from $newest back, with the words $words in language $locale: rows only, no address. Written on their own,
+ * after the categories, and the tables analyzed: a category saved together with them has its posts counted
+ * again before the database knows how many there are, and picks a plan that takes minutes.
+ *
+ * @param  list<string>  $words
+ */
+function phwCrowd(int $count, Taxonomy $main, string $title, array $words, CarbonInterface $newest, ?Taxonomy $also = null, string $locale = 'vi'): void
+{
+    phwIn(function () use ($count, $main, $title, $words, $newest, $also, $locale): void {
+        $from = (int) DB::table('entries')->max('id');
+        DB::insert("insert into entries (site_id, ulid, type, status, meta, published_at, created_at, updated_at)
+            select 1, lpad((?::bigint + n)::text, 26, '0'), 'post', 'published', '{}', ?::timestamptz - n * interval '1 second', now(), now() from generate_series(1, ?::int) n order by n", [$from, $newest->toAtomString(), $count]);
+        foreach ([$main, $also] as $position => $category) {
+            if ($category !== null) {
+                DB::insert('insert into entry_taxonomies (site_id, entry_id, taxonomy_id, position, created_at, updated_at) select site_id, id, ?, ?, now(), now() from entries where id > ?', [$category->id, $position, $from]);
+            }
+        }
+        DB::insert("insert into entry_translations (site_id, entry_id, locale, title, slug, status, body, created_at, updated_at)
+            select site_id, id, ?, ?||' '||id, 'dong-'||id, 'published', '{}', now(), now() from entries where id > ?", [$locale, $title, $from]);
+        DB::insert('insert into entry_search_words (site_id, locale, word, entry_id, weight) select site_id, ?, w, id, 1 from entries, unnest(?::text[]) w where id > ?', [$locale, '{'.implode(',', $words).'}', $from]);
+    });
+    foreach (['entries', 'entry_taxonomies', 'entry_translations', 'entry_search_words'] as $table) {
+        DB::connection('pgsql_admin')->statement('analyze '.$table);
+    }
+}
+
 /** A menu naming one item of each kind, without words of its own. @param  array<string, mixed>  $at */
 function phwMenu(array $at, int $site = 1): void
 {
@@ -295,8 +329,14 @@ dataset('roads', [
     'the category lists of the slots' => ['news', fn (array $at): string => phwAsk(fn (): array => app(SlotContext::class)->context(
         ['x' => [['type' => 'category_list', 'props' => ['source' => 'categories', 'counts' => 'show']], ['type' => 'category_list', 'props' => ['source' => 'posts']]]], $at['news'], 'vi', null))],
     'the chips of a list' => ['news', fn (array $at): string => phwAsk(fn (): array => app(ListPage::class)->chips($at['services'], 'vi'))],
+    'the text for AI tools' => ['news', fn (array $at): string => phwGet('/llms.txt')],
+    'the text for AI tools, another language' => ['news', fn (array $at): string => phwGet('/en/llms.txt')],
+    'an open list read as Markdown' => ['news', fn (array $at): string => phwGet('/dich-vu-mo?format=markdown')],
+    'the links of a tag that open posts carry too' => ['news', fn (array $at): string => phwGet('/the/nhan-chung?format=llms')],
     'the breadcrumb of a nested category' => ['news', fn (array $at): string => phwAsk(fn (): array => app(Breadcrumbs::class)->category($at['inner'], 'vi'))],
 
+    'the text for AI tools: products' => ['products', fn (array $at): string => phwGet('/llms.txt')],
+    'the page of blocks read as Markdown: product grids' => ['products', fn (array $at): string => phwGet('/trang-khoi?format=markdown')],
     'the page of blocks: product grids' => ['products', fn (array $at): string => phwGet('/trang-khoi')],
     'the menu: products' => ['products', function (array $at): string {
         phwMenu($at);
@@ -359,6 +399,59 @@ it('answers the address of a hidden item with the website\'s own 404, in every l
     'no products' => ['products', ['/do-ga-mot-kinzz', '/en/do-ga-mot-kinzz-en', '/hang-kinzz', '/nhom-kinzz', '/en/nhom-kinzz-en']],
 ]);
 
+it('gives no Markdown reading of a hidden item, by either spelling, and gives it again with the plan', function (string $part, string $path): void {
+    phwPlan(PHW_ALL);
+    phwSite($part);
+    $asked = function () use ($path): array {
+        $answers = [];
+        foreach (['?format=markdown', '?format=llms', '.md'] as $reading) {
+            phwFresh();
+            $response = test()->get('http://a.test'.$path.$reading);
+            $answers[$reading] = [$response->getStatusCode(), str_starts_with((string) $response->headers->get('Content-Type'), 'text/markdown')];
+            if ($response->getStatusCode() === 404) {
+                // the address asked for is all the answer may repeat
+                expect(mb_strtolower(strip_tags((string) $response->getContent())))->not->toContain(PHW_MARK);
+            }
+        }
+
+        return $answers;
+    };
+    $open = ['?format=markdown' => [200, true], '?format=llms' => [200, true], '.md' => [301, false]];
+    expect($asked())->toBe($open);
+
+    phwPlan($part === 'news' ? PHW_NO_NEWS : PHW_NO_PRODUCTS);
+    expect($asked())->toBe(['?format=markdown' => [404, false], '?format=llms' => [404, false], '.md' => [404, false]]);
+
+    phwPlan(PHW_ALL);
+    expect($asked())->toBe($open);
+})->with([
+    'a post' => ['news', '/bai-mot-kinzz'],
+    'a category' => ['news', '/tin-kinzz'],
+    'a product' => ['products', '/do-ga-mot-kinzz'],
+    'a product category' => ['products', '/nhom-kinzz'],
+]);
+
+it('lists the open posts in llms.txt behind more newer hidden ones than one read takes, in every language', function (): void {
+    phwPlan(PHW_NO_NEWS);
+    [$news, $services] = phwIn(function (): array {
+        SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+
+        return [phwCategory('Tin kinzz', 'tin-kinzz', section: 'posts'), phwCategory('Dịch vụ mở', 'dich-vu-mo', section: 'services')];
+    });
+    phwCrowd(1100, $news, 'Tin kinzz', [], now()->subMinute());
+    phwCrowd(1100, $news, 'News kinzz', [], now()->subMinute(), locale: 'en');
+    // more open posts than one read takes, in neither language: the older ones are found by their words
+    phwCrowd(1100, $services, 'Bài không địa chỉ', [], now()->subMinutes(30), locale: 'ja');
+    phwIn(function () use ($services): void {
+        phwPost('Bài mở', 'bai-mo', [$services]);
+        $old = phwPost('Bài mở cũ', 'bai-mo-cu', [$services]);
+        DB::table('entries')->where('id', $old->id)->update(['published_at' => now()->subYear()]);
+    });
+
+    expect(phwGet('/llms.txt'))->toContain('/bai-mo-cu)')->toContain('/bai-mo)')->not->toContain(PHW_MARK)
+        ->and(phwGet('/en/llms.txt'))->toContain('/en/bai-mo-cu-en)')->toContain('/en/bai-mo-en)')->not->toContain(PHW_MARK);
+});
+
 it('keeps every post of an open section, of none and of one made by hand, and every page', function (): void {
     phwPlan(['module.catalog' => false, 'sections.news' => false, 'sections.jobs' => false] + PHW_ALL);
     phwSite('news');
@@ -394,6 +487,137 @@ it('counts for «Xem tất cả» only what the search page lists', function ():
     // the open one, the nested open one, the one of no category, the one of the section made by hand
     expect($counted['count'])->toBe(4)->and($listed)->toBe(4);
 });
+
+it('finds the open posts and pages behind more newer hidden posts than one search walks', function (): void {
+    phwPlan(PHW_NO_NEWS);
+    [$news, $services] = phwIn(function (): array {
+        $news = phwCategory('Tin kinzz', 'tin-kinzz', section: 'posts');
+        $services = phwCategory('Dịch vụ mở', 'dich-vu-mo', section: 'services');
+        foreach (range(1, 5) as $n) {
+            phwPost("Bài gamma mở {$n}", "bai-mo-{$n}", [$services]);
+        }
+        phwPost('Trang gamma', 'trang-gamma', type: 'page');
+
+        return [$news, 'c'.$services->id];
+    });
+    phwCrowd(SiteSearch::EXAMINE + 100, $news, 'Gamma kinzz', ['gamma'], now()->subMinute());
+
+    $groups = phwIn(fn (): array => app(SiteSearch::class)->overview(SearchText::from('gamma'), 'vi')->groups);
+    $found = array_combine(array_map(fn ($group): string => $group->key, $groups), $groups);
+    expect(array_map(fn ($group): array => [$group->count, count($group->hits), $group->more], $found))
+        ->toBe([$services => [5, 3, true], SiteSearch::OTHER => [1, 1, false]]);
+    // «Xem thêm» goes on to the two older ones and ends there
+    $next = phwIn(fn (): array => app(SiteSearch::class)->more(SearchText::from('gamma'), 'vi', $services, $found[$services]->hits[2]->ulid)->groups);
+    expect([count($next[0]->hits), $next[0]->more])->toBe([2, false])
+        ->and(phwIn(fn (): int => app(SiteSearch::class)->countUpTo(SearchText::from('gamma'), 'vi', 51)['count']))->toBe(6);
+
+    foreach (['/tim-kiem?q=gamma', '/tim-kiem/goi-y?q=gamma'] as $path) {
+        expect(phwGet($path))->toContain('/bai-mo-5"')->not->toContain(PHW_MARK);
+    }
+    expect(phwGet('/tim-kiem?q=gamma'))->toContain('/trang-gamma"')
+        // the five newest are the page and four of the posts
+        ->and(phwGet('/tim-kiem/goi-y?q=gamma'))->toContain('/trang-gamma"');
+});
+
+it('finds the open posts of a matched category behind more hidden ones filed there too', function (): void {
+    phwPlan(PHW_NO_NEWS);
+    [$news, $services] = phwIn(function (): array {
+        $news = phwCategory('Tin kinzz', 'tin-kinzz', section: 'posts');
+        $services = phwCategory('Dịch vụ mở', 'dich-vu-mo', section: 'services');
+        phwPost('Bài gamma mở', 'bai-mo', [$services]);
+
+        return [$news, $services];
+    });
+    phwCrowd(SiteSearch::GATHER + 100, $news, 'Gamma kinzz', ['gamma'], now()->subMinute(), $services);
+
+    $groups = phwIn(fn (): array => app(SiteSearch::class)->overview(SearchText::from('dich vu'), 'vi')->groups);
+    expect(array_map(fn ($group): int => $group->count, $groups))->toBe([1])
+        ->and(phwIn(fn (): int => app(SiteSearch::class)->countUpTo(SearchText::from('dich vu'), 'vi', 51)['count']))->toBe(1);
+});
+
+it('draws a block built on a hidden category as one on an empty category, without a read of its posts', function (array $props): void {
+    phwPlan(PHW_NO_NEWS);
+    $at = phwSite('news');
+    $empty = phwIn(function () use ($at): Taxonomy {
+        // two open categories with posts below the hidden one: enough for tabs, were it open
+        phwPost('Bài gamma riêng', 'bai-rieng', [phwCategory('Mục riêng', 'muc-rieng', parent: $at['news'], section: 'muc-rieng')]);
+
+        return phwCategory('Trống', 'trong');
+    });
+    $props += ['heading' => 'Khối', 'limit' => 6, 'locale' => 'vi', 'layout' => 'grid', 'count_label' => '{n} việc'];
+    $draw = fn (Taxonomy $category): array => phwIn(fn (): array => Arr::except(app(EntryGridComponent::class)->data(['taxonomy_key' => $category->ulid] + $props), 'props'));
+    $expected = $draw($empty);
+
+    $read = [];
+    DB::listen(function ($query) use (&$read): void {
+        $read[] = $query->sql;
+    });
+    $drawn = $draw($at['news']);
+
+    expect(json_encode($drawn))->toBe(json_encode($expected))
+        ->and(array_values(array_filter($read, fn (string $sql): bool => preg_match('/(?:from|join) "?entr(?:ies|y_taxonomies)\b/', $sql) === 1)))->toBe([]);
+})->with([
+    'the list' => [['variant' => 'list']],
+    'news cards' => [['variant' => 'news-cards']],
+    'news cards in tabs' => [['variant' => 'news-cards', 'tabs' => 'auto']],
+    'rows' => [['variant' => 'zigzag']],
+    'jobs' => [['variant' => 'job', 'tabs' => 'filter']],
+]);
+
+it('tells a search engine nothing of a hidden post that was moved or put in the trash', function (): void {
+    phwPlan(PHW_ALL);
+    $at = phwSite('news');
+    phwIn(function () use ($at): void {
+        foreach ([['/bai-cu-kinzz', '/bai-hai-kinzz'], ['/bai-cu-mo', '/du-an-gamma']] as [$from, $to]) {
+            Redirect::query()->create(['locale' => 'vi', 'from_path' => $from, 'to_path' => $to, 'status_code' => 301, 'source' => Redirect::SOURCE_AUTO]);
+        }
+        $at['first']->delete();
+        $at['open']->delete();
+    });
+    $gone = fn (): array => array_column(phwIn(fn (): array => app(SitemapRoutes::class)->gone(now()->subMinutes(10)->getTimestamp(), 50)), 'path');
+    expect($gone())->toContain('/bai-cu-kinzz', '/bai-mot-kinzz', '/bai-cu-mo', '/bai-mo');
+
+    phwPlan(PHW_NO_NEWS);
+    expect($gone())->toContain('/bai-cu-mo', '/bai-mo')->not->toContain('/bai-cu-kinzz')->not->toContain('/bai-mot-kinzz');
+});
+
+it('keeps the plain title of a page whose name only a hidden category shares', function (): void {
+    phwPlan(PHW_ALL);
+    phwSite('news');
+    $title = fn (): string => phwIn(fn (): string => app(TitleDisambiguator::class)->title('Tin kinzz', 'Công ty', 'vi', null, null));
+    expect($title())->toBe('Tin kinzz · Công ty');
+
+    phwPlan(PHW_NO_NEWS);
+    expect($title())->toBe('Tin kinzz');
+});
+
+it('leads the former default language\'s address of a hidden post to a 404, never in a circle', function (string $asked): void {
+    phwPlan(PHW_ALL);
+    phwSite('news');
+    phwIn(function (): void {
+        Redirect::query()->create(['locale' => 'vi', 'from_path' => '/bai-cu-kinzz', 'to_path' => '/bai-mot-kinzz', 'status_code' => 301]);
+        app(ChangeDefaultSiteLocale::class)->handle('en');
+    });
+    $follow = function () use ($asked): array {
+        $seen = [];
+        $path = $asked;
+        do {
+            phwFresh();
+            $response = test()->get('http://a.test'.$path);
+            $again = in_array($path, $seen, true);
+            $seen[] = $path;
+            $path = (string) parse_url((string) $response->headers->get('Location'), PHP_URL_PATH);
+        } while (! $again && $response->isRedirect() && count($seen) < 10);
+
+        return [$response->getStatusCode(), $seen];
+    };
+    [$status, $seen] = $follow();
+    expect([$status, end($seen)])->toBe([200, '/vi/bai-mot-kinzz'])->and(count($seen))->toBeGreaterThan(1);
+
+    phwPlan(PHW_NO_NEWS);
+    [$status, $seen] = $follow();
+    expect($status)->toBe(404)->and($seen)->toBe(array_unique($seen));
+})->with(['its own address' => '/bai-mot-kinzz', 'an older one, stored' => '/bai-cu-kinzz']);
 
 it('gives no number beside a category in the suggestions when part of what it counts is hidden', function (): void {
     phwPlan(PHW_ALL);
@@ -516,20 +740,23 @@ it('empties the page cache when the plan or a value of the website changes', fun
     expect(phwStatus('/bai-mot-kinzz'))->toBe(200);
 });
 
-it('tells the storefront of every website the plan backfill changes, and of no other', function (): void {
+it('tells the storefront of the websites whose plan a resync changes, and of none the backfill fills', function (): void {
     $plan = phwPlan(PHW_NO_NEWS);
-    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => $plan]);   // website 1 is on it already
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $plan]);   // website 1 is on it already
+    $plans = fn (): array => $admin->table('sites')->whereIn('id', [1, 2])->orderBy('id')->pluck('plan_id')->all();
 
+    // website 2 had none of its own: it was on its customer's plan before, and shows the same after
     Event::fake([PublicSiteChanged::class]);
     $this->artisan('tenancy:backfill-site-plans', ['--dry-run' => true])->assertSuccessful();
-    Event::assertNotDispatched(PublicSiteChanged::class);
     $this->artisan('tenancy:backfill-site-plans')->assertSuccessful();
-    Event::assertDispatchedTimes(PublicSiteChanged::class, 1);
-    Event::assertDispatched(PublicSiteChanged::class, fn (PublicSiteChanged $event): bool => $event->siteId === 2);
+    Event::assertNotDispatched(PublicSiteChanged::class);
+    expect($plans())->toBe([$plan, $plan]);
 
     phwPlan(PHW_ALL);
-    Event::fake([PublicSiteChanged::class]);
+    $admin->table('sites')->where('id', 2)->update(['plan_id' => null]);
     $this->artisan('tenancy:backfill-site-plans', ['--resync' => true])->assertSuccessful();
+    expect($plans())->toBe([$plan, $plan]);
     Event::assertDispatchedTimes(PublicSiteChanged::class, 1);
     Event::assertDispatched(PublicSiteChanged::class, fn (PublicSiteChanged $event): bool => $event->siteId === 1);
 });

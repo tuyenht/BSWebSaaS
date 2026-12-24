@@ -19,6 +19,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -118,20 +119,25 @@ final readonly class EntryGridComponent implements Component
         }
 
         $taxonomyId = $taxonomyTranslation->taxonomy_id;
+        // A category the website's plan hides is drawn as an empty one, without a read of its posts: a list
+        // that never fills would walk every one of them.
+        $closed = app(HiddenSections::class)->hidesCategory($taxonomyId);
 
         if ($variant === 'job') {
-            return $this->jobs($taxonomyId, $locale, $limit, $props);
+            return $closed
+                ? ['props' => $props, 'items' => [], 'variant' => 'job', 'display' => null, 'jobs' => ['count' => '', 'total' => '0', 'chips' => []]]
+                : $this->jobs($taxonomyId, $locale, $limit, $props);
         }
 
         // Tabs: one per published sub-category, drawn only on the card looks and only from two up.
-        $tabs = SectionProps::choice($props, 'tabs', SectionProps::ENTRY_GRID_TABS) !== 'off' && in_array($variant, SectionProps::TAB_VARIANTS, true)
+        $tabs = ! $closed && SectionProps::choice($props, 'tabs', SectionProps::ENTRY_GRID_TABS) !== 'off' && in_array($variant, SectionProps::TAB_VARIANTS, true)
             ? $this->tabs($taxonomyId, $locale, $limit, $props, $variant)
             : null;
         if ($tabs !== null) {
             return ['props' => $props, 'items' => [], 'variant' => $variant, 'display' => null, 'tabs' => $tabs];
         }
 
-        $items = Entry::query()
+        $items = $closed ? new EloquentCollection : Entry::query()
             ->where('type', 'post')
             ->where('status', 'published')
             ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))

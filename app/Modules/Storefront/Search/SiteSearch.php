@@ -221,14 +221,17 @@ final class SiteSearch
             : ['product_site_words', 'product_id', 'product_taxonomies', 'p'];
 
         // the candidates: the rarest word's items and the matched categories' items, or the newest walked
+        // (nothing the website's plan hides takes a place in a bounded read, as in entries())
+        [$shown, $shownBindings] = $entries ? app(HiddenSections::class)->postsSql() : ['', []];
         $sb = [];
         if ($walk) {
             if ($entries) {
                 $streams = [];
                 foreach (['post', 'page'] as $type) {
+                    [$open, $openBindings] = $type === 'post' ? [$shown, $shownBindings] : ['', []];
                     $streams[] = "(select e.id, e.published_at from entries e where e.site_id = ? and e.type = '{$type}' and e.deleted_at is null and e.status = 'published'"
-                        .' and e.published_at <= now() order by e.published_at desc nulls last, e.id desc limit ?)';
-                    $sb = [...$sb, $site, self::EXAMINE];
+                        ." and e.published_at <= now(){$open} order by e.published_at desc nulls last, e.id desc limit ?)";
+                    $sb = [...$sb, $site, ...$openBindings, self::EXAMINE];
                 }
                 $source = 'select s.id from ('.implode(' union all ', $streams).') as s order by s.published_at desc nulls last, s.id desc limit ?';
             } else {
@@ -245,8 +248,9 @@ final class SiteSearch
                 $sb = [...$sb, $site, $locale, ...$values];
             }
             if ($cats !== []) {
-                $parts[] = "(select c.{$own} as id from {$pivot} c where c.site_id = ? and c.taxonomy_id = any (?::bigint[]) order by c.{$own} desc limit ?)";
-                $sb = [...$sb, $site, self::pgInts($cats), self::GATHER];
+                [$open, $openBindings] = $this->filedOpen('c.entry_id', $shown, $shownBindings);
+                $parts[] = "(select c.{$own} as id from {$pivot} c where c.site_id = ? and c.taxonomy_id = any (?::bigint[]){$open} order by c.{$own} desc limit ?)";
+                $sb = [...$sb, $site, self::pgInts($cats), ...$openBindings, self::GATHER];
             }
             $source = 'select u.id from ('.implode(' union ', $parts).') as u';
         }
@@ -268,11 +272,11 @@ final class SiteSearch
         }
 
         if ($entries) {
-            [$shown, $shownBindings] = app(HiddenSections::class)->postsSql();
+            [$open, $openBindings] = $walk ? ['', []] : [$shown, $shownBindings];   // a walk's streams hold none of them
             $sql = "select 1 from entries e join entry_translations t on t.entry_id = e.id and t.site_id = ? and t.locale = ? and t.status = 'published'"
                 ." where e.site_id = ? and e.id = any (array({$source})) and e.deleted_at is null and e.status = 'published' and e.type in ('page', 'post')"
-                .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])'.$shown;
-            $b = [$site, $locale, $site, ...$sb, self::pgTexts($this->thankYou->all()), ...$shownBindings];
+                .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])'.$open;
+            $b = [$site, $locale, $site, ...$sb, self::pgTexts($this->thankYou->all()), ...$openBindings];
         } else {
             $sql = 'select 1 from products p join product_translations t on t.product_id = p.id and t.site_id = ? and t.locale = ?'
                 ." where p.site_id = ? and p.id = any (array({$source})) and p.deleted_at is null and p.status = 'published'"
@@ -370,13 +374,17 @@ final class SiteSearch
 
         // the candidates: the rarest word's items and the matched categories' items, or, walking, the newest
         // posts and pages as ONE stream in one order (a matched category's items are judged inside it too:
-        // a candidate from outside the stream would move the cursor past items it never examined)
+        // a candidate from outside the stream would move the cursor past items it never examined).
+        // A post the website's plan hides is left out inside each bounded read, before its limit: however many
+        // of the newest are hidden, a window is EXAMINE items a visitor may open, and so is what its cursor passes
+        [$shown, $shownBindings] = app(HiddenSections::class)->postsSql();
         if ($walk) {
             $streams = [];
             foreach (['post', 'page'] as $type) {
+                [$open, $openBindings] = $type === 'post' ? [$shown, $shownBindings] : ['', []];
                 $streams[] = "(select e.id, e.published_at from entries e where e.site_id = ? and e.type = '{$type}' and e.deleted_at is null and e.status = 'published'"
-                    ." and e.published_at <= now(){$keyset} order by e.published_at desc nulls last, e.id desc limit ?)";   // nulls last: a backward walk of the posts list index
-                $b = [...$b, $site, ...$keysetBindings, self::EXAMINE];
+                    ." and e.published_at <= now(){$keyset}{$open} order by e.published_at desc nulls last, e.id desc limit ?)";   // nulls last: a backward walk of the posts list index
+                $b = [...$b, $site, ...$keysetBindings, ...$openBindings, self::EXAMINE];
             }
             // merged in order (a merge of the two ordered reads), the newest EXAMINE of both together
             $sql = 'with c as (select s.id, s.published_at from ('.implode(' union all ', $streams).') as s order by s.published_at desc nulls last, s.id desc limit ?)';
@@ -390,15 +398,14 @@ final class SiteSearch
             }
             if ($cats !== []) {
                 // the newest-made first, so the same rows are gathered on every page (no repeat, no skip)
-                $parts[] = '(select p.entry_id as id from entry_taxonomies p where p.site_id = ? and p.taxonomy_id = any (?::bigint[]) order by p.entry_id desc limit ?)';
-                $b = [...$b, $site, self::pgInts($cats), self::GATHER];
+                [$open, $openBindings] = $this->filedOpen('p.entry_id', $shown, $shownBindings);
+                $parts[] = "(select p.entry_id as id from entry_taxonomies p where p.site_id = ? and p.taxonomy_id = any (?::bigint[]){$open} order by p.entry_id desc limit ?)";
+                $b = [...$b, $site, self::pgInts($cats), ...$openBindings, self::GATHER];
             }
             $sql = 'with c as ('.implode(' union ', $parts).')';
         }
 
-        // The visible ones (a post the website's plan hides is judged here, after the walk's window: however many
-        // of the newest are hidden, the walk examines EXAMINE rows and goes on by its cursor),
-        // with each word's best weight and the main category (materialized: the filter, the
+        // The visible ones, with each word's best weight and the main category (materialized: the filter, the
         // weight and the sort each read the weights, which an inlined CTE would compute again each time)
         $sql .= ', v as materialized (select e.id, e.ulid, e.published_at, t.title';
         foreach (array_keys($q->words) as $i) {
@@ -416,12 +423,12 @@ final class SiteSearch
         } else {
             $sql .= ', false as in_cat';
         }
-        [$shown, $shownBindings] = app(HiddenSections::class)->postsSql();
+        [$open, $openBindings] = $walk ? ['', []] : [$shown, $shownBindings];   // a walk's streams hold no hidden post
         $sql .= ', (select p.taxonomy_id from entry_taxonomies p where p.site_id = ? and p.entry_id = e.id and p.position = 0 order by p.id limit 1) as primary_id'
             .' from entries e join entry_translations t on t.entry_id = e.id and t.site_id = ? and t.locale = ? and t.status = \'published\''
             ." where e.site_id = ? and e.id = any (array(select id from c)) and e.deleted_at is null and e.status = 'published' and e.type in ('page', 'post')"
-            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])'.$shown.$keyset.')';
-        $b = [...$b, $site, $site, $locale, $site, self::pgTexts($this->thankYou->all()), ...$shownBindings, ...$keysetBindings];
+            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])'.$open.$keyset.')';
+        $b = [...$b, $site, $site, $locale, $site, self::pgTexts($this->thankYou->all()), ...$openBindings, ...$keysetBindings];
 
         // the rows that match, their weight, accents and group (the main category's level-1 post category)
         [$weight, $accent, $accentBindings] = $this->scores($q);
@@ -560,6 +567,19 @@ final class SiteSearch
         }
 
         return $this->groups(DB::select($sql, $b), $walk, $overview, fn (int $rootId): string => self::PRODUCTS, $overview ? null : self::PRODUCTS);
+    }
+
+    /**
+     * The condition that keeps the hidden posts out of a bounded read of a category pivot, from the one on the
+     * entries table ($shown, HiddenSections::postsSql()); empty while no post is hidden.
+     *
+     * @param  'c.entry_id'|'p.entry_id'  $entry  the pivot's column
+     * @param  list<int|string>  $bindings
+     * @return array{0: string, 1: list<int|string>}
+     */
+    private function filedOpen(string $entry, string $shown, array $bindings): array
+    {
+        return $shown === '' ? ['', []] : [" and exists (select 1 from entries e where e.site_id = ? and e.id = {$entry}{$shown})", [$this->current->id(), ...$bindings]];
     }
 
     /**
