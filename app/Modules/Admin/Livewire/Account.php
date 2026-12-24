@@ -641,7 +641,9 @@ final class Account extends Component
             turnedOn: true,
         ))->forCurrentSite());
 
-        $this->recoveryCodes = $user->refresh()->recoveryCodes();
+        // read from what enable() has just stored on $user: never read again, or this session would take over
+        // the hash of a password replaced in between and stay signed in
+        $this->recoveryCodes = $user->recoveryCodes();
         $this->tfaStep = 3;
         $this->reset('tfaCode');
         $this->securityChanged($user);
