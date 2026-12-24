@@ -26,6 +26,7 @@ use App\Modules\Provisioning\Exceptions\TenantSelectionException;
 use App\Modules\Rbac\Models\Permission;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Tenancy\Context\SiteLocale as CurrentLocales;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DomainName;
@@ -258,6 +259,7 @@ final readonly class ProvisionSite
                     ['is_default' => $locale === $data->defaultLocale, 'enabled' => true],
                 );
             }
+            app(CurrentLocales::class)->forget(); // a run that adds a language to a website: the rest of it sees the new list
 
             SiteProfile::query()->firstOrCreate([], $data->profile);
 

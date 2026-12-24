@@ -13,6 +13,7 @@ use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaLibraryUrls;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SchemaImages;
@@ -73,6 +74,20 @@ trait EditsBlockList
             $this->layoutVersion++;
         }
         $this->layoutPrintIn = null;
+    }
+
+    /**
+     * What the browser sends for the blocks enters as lists: the block list and every list prop keep
+     * the keys 0..n-1 (BlockLists), whatever keys were sent. Runs after every field of the request is
+     * set and before the host's own updatedBlocks().
+     */
+    public function updatedEditsBlockList(string $name): void
+    {
+        if ($name === 'blocks' || str_starts_with($name, 'blocks.')) {
+            /** @var list<array<string, mixed>> $blocks only the keys of lists change */
+            $blocks = BlockLists::blocks($this->blocks);
+            $this->blocks = $blocks;
+        }
     }
 
     /** The blocks, and a written body where the screen has one: what one step of the history holds. */
@@ -330,11 +345,12 @@ trait EditsBlockList
 
         $path = $this->blockImagePickerPath;
         $this->blockImagePickerPath = '';
-        if ($path === '' || ! str_starts_with($media->mime, 'image/')) {
+        // the item the picture was chosen for may be gone by now: nothing takes its place
+        if (! $this->isBlockFieldPath($path) || ! str_starts_with($media->mime, 'image/')) {
             return;
         }
         $this->setBlockProp($path, $media->id);
-        if (preg_match('/^(\d+)\.props\.bg_image$/', $path, $match) === 1 && $this->takesLookPhoto((int) $match[1])) {
+        if (preg_match('/\A(0|[1-9]\d*)\.props\.bg_image\z/', $path, $match) === 1 && $this->takesLookPhoto((int) $match[1])) {
             $this->setBlockProp("{$match[1]}.props.bg", 'image');
         }
     }
@@ -712,6 +728,7 @@ trait EditsBlockList
 
     /**
      * The stored blocks in the editor's form: each its type and props (numbers pulled into range), and
+     * its lists renumbered (BlockLists: a body stored with other keys opens as 0..n-1), and
      * its block id and source id when well-formed (BlockIds; a malformed one is dropped here and a host
      * that keeps ids gives a new one when the layout opens).
      *
@@ -723,11 +740,13 @@ trait EditsBlockList
             return [];
         }
 
+        $registry = app(ComponentRegistry::class);
         $normalized = [];
         foreach ($blocks as $block) {
             if (is_array($block) && isset($block['type']) && is_string($block['type'])) {
+                $clamped = $this->clampNumbers($block['type'], is_array($block['props'] ?? null) ? $block['props'] : []);
                 /** @var array<string, mixed> $props block props are keyed by prop name (a stored body is JSON objects) */
-                $props = $this->clampNumbers($block['type'], is_array($block['props'] ?? null) ? $block['props'] : []);
+                $props = $registry->has($block['type']) ? BlockLists::props($clamped, $registry->schemaFor($block['type'])) : $clamped;
                 $normalized[] = BlockIds::keysOf($block) + ['type' => $block['type'], 'props' => $props];
             }
         }
@@ -743,12 +762,15 @@ trait EditsBlockList
      */
     private function settleAnchor(mixed $value, ?string $key): void
     {
-        if ($key === null || preg_match('/^(\d+)\.props\.anchor_id$/', $key, $match) !== 1) {
+        if ($key === null || preg_match('/\A(0|[1-9]\d*)\.props\.anchor_id\z/', $key, $match) !== 1) {
             return;
         }
 
         $index = (int) $match[1];
-        if (BlockReference::is($this->blocks[$index] ?? null)) {
+        if (! array_key_exists($index, $this->blocks)) {
+            return; // no such block: nothing is written at that place
+        }
+        if (BlockReference::is($this->blocks[$index])) {
             return; // a shared block's place holds only the block's ulid (its own blocks keep their anchors)
         }
         $field = "blocks.{$index}.props.anchor_id";
