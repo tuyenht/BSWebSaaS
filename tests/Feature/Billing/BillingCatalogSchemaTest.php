@@ -331,6 +331,6 @@ it('rolls back and builds again', function (): void {
         $run('2180_01_01_000000_add_unpaid_end_to_subscriptions', 'up');
     }
 
-    expect($tables())->toBe(14)                                                                      // the nine catalog tables, the price tiers, billing_accounts, the two checkout tables and the attention items
+    expect($tables())->toBe(20)                                                                      // the nine catalog tables, the price tiers, billing_accounts, the two checkout tables, the attention items and the six promotion tables
         ->and(bcFailure(fn () => DB::update('update billing_item_prices set price_vnd = 1')))->toBe('42501');
 });

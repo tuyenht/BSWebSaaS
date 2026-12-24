@@ -918,7 +918,8 @@ final class Account extends Component
             'regen' => $twoFactorOn,
             // Platform staff cannot turn the authenticator app off, on the console or on a website.
             'disable' => $twoFactorOn && ! $this->keepsAuthenticator($user),
-            'link' => $this->linkable($user, $provider),
+            // the dialog asks for the password: nothing to open for a member who has none
+            'link' => ! $this->lacksPassword($user) && $this->linkable($user, $provider),
             'unlink' => $user->socialIdentities()->where('provider', $provider)->exists(),
             default => false,
         };
@@ -2468,7 +2469,7 @@ final class Account extends Component
      * The sign-in providers a member can link: those that support linking and are switched on
      * for this site, plus any the member already linked (so a link can always be removed).
      *
-     * @return list<array{key: string, label: string, linked: bool, email: ?string, since: ?string, lastWay: bool}>
+     * @return list<array{key: string, label: string, linked: bool, email: ?string, since: ?string, lastWay: bool, noPassword: bool}>
      */
     private function providerRows(User $user): array
     {
@@ -2498,6 +2499,8 @@ final class Account extends Component
                 'email' => $link !== null ? Cast::string($link->getAttribute('email')) : null,
                 'since' => $created instanceof DateTimeInterface ? $time->forDisplay($created)?->format('m/Y') : null,
                 'lastWay' => $link !== null && $noPassword && $links->count() === 1,
+                // linking asks for the password first: without one «Liên kết» is off (linkProvider refuses it too)
+                'noPassword' => $link === null && $noPassword,
             ];
         }
 
