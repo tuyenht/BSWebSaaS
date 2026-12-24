@@ -18,7 +18,7 @@
     @include('admin::partials.brand-tokens')
     @livewireStyles
 </head>
-<body class="admin-shell min-h-full bg-bg font-sans text-base text-text antialiased">
+<body class="admin-shell min-h-full bg-bg font-sans text-body text-text antialiased">
 @php
     $hasNav = ! empty($platformNav);
     // The current page's row: white ink, the active fill and an inset bar on the left — told
