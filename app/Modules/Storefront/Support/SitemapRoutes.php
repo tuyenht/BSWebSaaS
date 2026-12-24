@@ -371,6 +371,7 @@ final readonly class SitemapRoutes
                 // EXISTS by id, one probe a route: an IN list tied to the route's language is read again for each
                 ->whereExists(Entry::onlyTrashed()->whereColumn('entries.id', 'routes.entry_id')->where('status', 'published')->where('deleted_at', '>', $after)
                     ->whereNotIn('entries.ulid', $this->thankYou->all())
+                    ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
                     ->tap(static fn (Builder $visible) => app(HiddenSections::class)->exceptPosts($visible))
                     ->whereHas('translations', fn (Builder $translation) => $translation
                         ->whereColumn('entry_translations.locale', 'routes.locale')->where('entry_translations.status', 'published'))->toBase())

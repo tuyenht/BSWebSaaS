@@ -8,6 +8,7 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\HiddenSections;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Support\ListPage;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -232,9 +233,10 @@ final readonly class SearchPage
             ->join('taxonomies as t', fn (JoinClause $join) => $join->on('t.id', '=', 'tt.taxonomy_id')->where('t.site_id', '=', $site))
             ->where('tt.site_id', $site)->where('tt.locale', $locale)->where('tt.slug', $group)
             ->where('t.vocabulary', 'post_cat')->whereNull('t.parent_id')
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('t.id'))
             ->value('t.id');
 
-        // one the website's plan hides is no group either
+        // one the website's plan hides, or of a documents section that is off, is no group either
         return is_numeric($id) && ! app(HiddenSections::class)->hidesCategory((int) $id) ? 'c'.$id : null;
     }
 

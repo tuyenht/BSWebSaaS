@@ -430,12 +430,12 @@ it('gives no Markdown reading of a hidden item, by either spelling, and gives it
     'a product category' => ['products', '/nhom-kinzz'],
 ]);
 
-it('lists the open posts in llms.txt behind more newer hidden ones than one read takes, in every language', function (): void {
-    phwPlan(PHW_NO_NEWS);
-    [$news, $services] = phwIn(function (): array {
+it('lists the open posts in llms.txt behind more newer hidden ones than one read takes, in every language', function (string $section, array $grants): void {
+    phwPlan($grants);
+    [$news, $services] = phwIn(function () use ($section): array {
         SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
 
-        return [phwCategory('Tin kinzz', 'tin-kinzz', section: 'posts'), phwCategory('Dịch vụ mở', 'dich-vu-mo', section: 'services')];
+        return [phwCategory('Tin kinzz', 'tin-kinzz', section: $section), phwCategory('Dịch vụ mở', 'dich-vu-mo', section: 'services')];
     });
     phwCrowd(1100, $news, 'Tin kinzz', [], now()->subMinute());
     phwCrowd(1100, $news, 'News kinzz', [], now()->subMinute(), locale: 'en');
@@ -449,7 +449,10 @@ it('lists the open posts in llms.txt behind more newer hidden ones than one read
 
     expect(phwGet('/llms.txt'))->toContain('/bai-mo-cu)')->toContain('/bai-mo)')->not->toContain(PHW_MARK)
         ->and(phwGet('/en/llms.txt'))->toContain('/en/bai-mo-cu-en)')->toContain('/en/bai-mo-en)')->not->toContain(PHW_MARK);
-});
+})->with([
+    'news the plan does not give' => ['posts', PHW_NO_NEWS],
+    'documents while their section is off' => ['legal_documents', ['sections.legal_documents' => false] + PHW_ALL],
+]);
 
 it('keeps every post of an open section, of none and of one made by hand, and every page', function (): void {
     phwPlan(['module.catalog' => false, 'sections.news' => false, 'sections.jobs' => false] + PHW_ALL);

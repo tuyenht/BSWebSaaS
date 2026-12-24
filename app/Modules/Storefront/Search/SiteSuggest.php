@@ -189,15 +189,16 @@ final readonly class SiteSuggest
         $b[] = self::ROWS;
 
         // for the few rows found: the address and the level-1 post category of the main category (the group)
-        // (a level-1 category the website's plan hides is no group: the post is in the rest)
+        // (a level-1 category the website's plan hides, or of a documents section that is off, is no group: the post is in the rest)
         [$rootShown, $rootBindings] = app(HiddenSections::class)->categoriesSql('root.id');
+        [$rootOpen, $rootOpenBindings] = $this->documents->openCategory('root.id');
         $sql = 'select x.id, x.type, x.published_at, x.shown_day, x.title, x.image, (select r.path from routes r where r.site_id = ? and r.locale = ? and r.entry_id = x.id order by r.id limit 1) as path,'
             ." coalesce(root.id, 0) as root_id from ({$inner}) as x"
             .' left join lateral (select p.taxonomy_id from entry_taxonomies p where p.site_id = ? and p.entry_id = x.id and p.position = 0 order by p.id limit 1) as main on true'
             .' left join taxonomies pt on pt.site_id = ? and pt.id = main.taxonomy_id'
-            ." left join taxonomies root on root.site_id = ? and root.id = coalesce(nullif(split_part(pt.path::text, '.', 1), '')::bigint, case when pt.parent_id is null then pt.id end) and root.vocabulary = 'post_cat'{$rootShown}"
+            ." left join taxonomies root on root.site_id = ? and root.id = coalesce(nullif(split_part(pt.path::text, '.', 1), '')::bigint, case when pt.parent_id is null then pt.id end) and root.vocabulary = 'post_cat'{$rootShown} and {$rootOpen}"
             .' order by x.published_at desc nulls last, x.id desc';
-        $b = [$site, $locale, ...$b, $site, $site, $site, ...$rootBindings];
+        $b = [$site, $locale, ...$b, $site, $site, $site, ...$rootBindings, ...$rootOpenBindings];
 
         $out = [];
         foreach (DB::select($sql, $b) as $row) {

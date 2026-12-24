@@ -490,15 +490,18 @@ final class SiteSearch
         // the rows that match, their weight, accents and group (the main category's level-1 post category)
         [$weight, $accent, $accentBindings] = $this->scores($q);
         [$rootShown, $rootBindings] = app(HiddenSections::class)->categoriesSql('root.id');
+        [$rootOpen, $rootOpenBindings] = $this->documents->openCategory('root.id');
         $sql .= ", r as (select v.id, v.ulid, v.published_at, v.primary_id, coalesce(root.id, 0) as root_id, {$weight} as weight, {$accent} as accent"
             .' from v left join taxonomies pt on pt.site_id = ? and pt.id = v.primary_id'
             // the level-1 category: the first id of the main category's path (itself when it is top-level and has no path yet)
-            ." left join taxonomies root on root.site_id = ? and root.id = coalesce(nullif(split_part(pt.path::text, '.', 1), '')::bigint, case when pt.parent_id is null then pt.id end) and root.vocabulary = 'post_cat'{$rootShown}"
+            ." left join taxonomies root on root.site_id = ? and root.id = coalesce(nullif(split_part(pt.path::text, '.', 1), '')::bigint, case when pt.parent_id is null then pt.id end) and root.vocabulary = 'post_cat'{$rootShown} and {$rootOpen}"
             .' where ('.$this->allWords($q).' or v.in_cat)';
-        $b = [...$b, ...$accentBindings, $site, $site, ...$rootBindings];
+        $b = [...$b, ...$accentBindings, $site, $site, ...$rootBindings, ...$rootOpenBindings];
         if ($root !== null) {
-            $sql .= ' and coalesce(root.id, 0) = ?';
-            $b[] = $root;
+            // the group asked for is itself the rest when it is of a documents section that is off
+            [$asked, $askedBindings] = $this->documents->openCategory('asked.id');
+            $sql .= " and coalesce(root.id, 0) = coalesce((select case when {$asked} then asked.id else 0 end from taxonomies asked where asked.site_id = ? and asked.id = ?), ?)";
+            $b = [...$b, ...$askedBindings, $site, $root, $root];
         }
         if ($within !== null) {
             $sql .= ' and (pt.id = ? or pt.path <@ (select w.path from taxonomies w where w.site_id = ? and w.id = ?))';
