@@ -257,11 +257,9 @@ it('shows no draft, scheduled, expired or trashed document, in the list or at it
     }
 });
 
-it('answers as a missing page while the section is off: the list, a kind, a document, and none in the sitemap', function (): void {
+it('answers as a missing page while the section is off: the list, a kind and a document', function (): void {
     $siteId = lpFour();
-    expect(lpGet('/sitemap.xml')->getContent())->toContain('/quyet-dinh/qd-15');
     lpSwitch($siteId, false);
-    cache()->flush();
 
     $missing = lpGet('/khong-co')->assertNotFound()->getContent();
     foreach (['/van-ban', '/nghi-dinh', '/quyet-dinh/qd-15', '/van-ban?loai=quyet-dinh'] as $path) {
@@ -270,9 +268,18 @@ it('answers as a missing page while the section is off: the list, a kind, a docu
             ->and(preg_match('#<h1[^>]*>.*?</h1>#s', $html, $own))->toBe(1)
             ->and($missing)->toContain($own[0]);
     }
-    expect(lpGet('/sitemap.xml')->getContent())->not->toContain('qd-15')->not->toContain('/van-ban')->toContain('/tin-tuc');
     lpGet('/tin-tuc')->assertOk();
 });
+
+it('lists the section\'s pages in the sitemap only while the section is on', function (bool $on): void {
+    lpSwitch(lpFour(), $on);
+    $xml = lpGet('/sitemap.xml')->assertOk()->getContent();
+
+    expect($xml)->toContain('/tin-tuc</loc>');
+    foreach (['/van-ban</loc>', '/nghi-dinh</loc>', '/quyet-dinh/qd-15</loc>'] as $address) {
+        expect(str_contains($xml, $address))->toBe($on);
+    }
+})->with(['on' => [true], 'off' => [false]]);
 
 it('keeps each website to its own documents, and refuses a page that goes on after another website\'s', function (): void {
     lpFour();
