@@ -457,8 +457,9 @@
         </section>
     </div>
 
-    {{-- Duyệt bài · Bài của tôi · Nội dung gần đây --}}
-    @if ($review !== null || $mine !== null || $recent !== null)
+    {{-- Duyệt bài · Bài của tôi · Nội dung gần đây · Hoạt động gần đây (no card while the log holds nothing) --}}
+    @php $activityShow = $activity !== null && $activity['data'] !== []; @endphp
+    @if ($review !== null || $mine !== null || $recent !== null || $activityShow)
         <div class="grid grid-cols-1 items-start gap-4 @min-[45rem]/tq:grid-cols-2">
             @if ($review !== null)
                 <section class="{{ $card }}" aria-labelledby="tq-h-rev" data-guide="dash-review" x-data="{ tab: 'queue', keys: ['queue', 'mine', 'sched'], go(d) { const i = (this.keys.indexOf(this.tab) + d + this.keys.length) % this.keys.length; this.tab = this.keys[i]; this.$nextTick(() => document.getElementById('tq-tab-' + this.tab)?.focus()) }, to(i) { this.tab = this.keys[i]; this.$nextTick(() => document.getElementById('tq-tab-' + this.tab)?.focus()) } }">
@@ -615,6 +616,31 @@
                         </div>
                         <div class="{{ $foot }}">
                             <a href="{{ $postsList() }}" wire:navigate class="{{ $ghost }}"><span>{{ __('dash.rec_all') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-ic" /></a>
+                        </div>
+                    @endif
+                </section>
+            @endif
+
+            @if ($activityShow)
+                <section class="{{ $card }}" aria-labelledby="tq-h-act">
+                    <div class="{{ $ch }}"><h2 id="tq-h-act" tabindex="-1" class="{{ $h2 }}">{{ __('dash.act_title') }}</h2></div>
+                    @if (! $activity['ok'])
+                        @include('admin::livewire.dashboard.card-error', ['card' => 'activity', 'label' => __('dash.act_title')])
+                    @else
+                        <ol class="flex list-none flex-col p-4">
+                            @foreach ($activity['data'] as $row)
+                                {{-- the line runs from under one disc to the next; the last row has none --}}
+                                <li class="relative grid grid-cols-[1.75rem_minmax(0,1fr)] gap-2.5 pb-3.5 before:absolute before:bottom-0.5 before:left-[0.8125rem] before:top-7 before:border-l before:border-border before:content-[''] last:pb-0 last:before:hidden">
+                                    <x-bs-admin::avatar :name="$row['by']" quiet aria-hidden="true" />
+                                    <div class="min-w-0">
+                                        <div class="text-body leading-normal text-text [overflow-wrap:anywhere]"><b class="font-semibold text-text-strong">{{ $row['who'] }}</b> {{ $row['what'] }}</div>
+                                        <div class="{{ $ts }}">{{ $stamp($row['at']) }}</div>
+                                    </div>
+                                </li>
+                            @endforeach
+                        </ol>
+                        <div class="{{ $foot }}">
+                            <a href="{{ route('admin.activity.index') }}" wire:navigate class="{{ $ghost }}"><span>{{ __('dash.act_all') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-ic" /></a>
                         </div>
                     @endif
                 </section>

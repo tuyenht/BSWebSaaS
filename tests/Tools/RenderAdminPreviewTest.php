@@ -657,6 +657,11 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         expect($html)->toContain(__($name === 'activity-noperm' ? 'admin.activity.noperm_title' : 'admin.activity.title'));
         file_put_contents($dir.'/'.$name.'.html', $html);
     }
+    // «Tổng quan» with the newest of those rows on its card «Hoạt động gần đây»
+    $this->flushSession();
+    $html = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin')->assertOk()->getContent();
+    expect($html)->toContain('id="tq-h-act"', 'Lê Hoàng Phúc', '«Trình đơn chính»');
+    file_put_contents($dir.'/dashboard-activity.html', $html);
     $this->flushSession();
     app(Tenancy::class)->enter(1, fn () => $reader->removeRole('viewer')); // leaves the plan's places to the people below
 
@@ -2569,5 +2574,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
     // a floor, not the exact number: branches that each add a screen do not all have to edit this line
-    expect(count(glob($dir.'/*.html') ?: []))->toBeGreaterThanOrEqual(254);
+    expect(count(glob($dir.'/*.html') ?: []))->toBeGreaterThanOrEqual(255);
 });
