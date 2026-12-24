@@ -357,6 +357,9 @@ it('refuses at the last step an address another account took meanwhile', functio
 
         $page->set('emailCode', emCode($new))->call('confirmEmailChange')
             ->assertHasErrors(['emailCode' => 'Không đổi được sang địa chỉ này. Nếu đó là tài khoản khác của bạn, hãy nhờ hỗ trợ.']);
+        // the signed-in account keeps nothing of the refused address
+        expect(auth()->user()?->email)->not->toBe($new)
+            ->and(auth()->user()?->isDirty())->toBeFalse();
     });
 
     expect(User::query()->where('email', $new)->count())->toBe(1)
