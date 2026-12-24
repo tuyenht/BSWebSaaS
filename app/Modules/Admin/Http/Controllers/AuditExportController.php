@@ -11,7 +11,9 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\BoundedRead;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -21,7 +23,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
 /**
- * The download behind «Tải về bảng tính (CSV)» on the operator audit log: the rows the screen's
+ * The download behind «Tải về bảng tính (CSV)» on the operator audit log, and (site()) on a website's
+ * own «Nhật ký hoạt động»: the rows the screen's
  * search and filters select, in its order (the same AuditLogFilter, read from the link's query
  * string, cleaned the same way), streamed as AuditCsvExport writes them.
  *
@@ -49,12 +52,22 @@ use Throwable;
  * runs gets the plain «wait» page (429) with one sentence saying why, and writes nothing. The lock
  * lasts AuditCsvExport::MAX_SECONDS plus a minute at most, so a stream that never ran cannot keep
  * it; the file itself stops at MAX_SECONDS with its «unfinished» line.
+ *
+ * A website's file follows the same rules, asked of a member with activity.view: the website is the
+ * request's own (AuditLogFilter::forSite()), its two audit rows have their own codes and carry the
+ * website, so its log shows them, and what is written after the request (the chunks, the closing row)
+ * enters the website again, since the request's transaction has ended by then.
  */
 final class AuditExportController
 {
     public const string EXPORTED = 'audit.exported';
 
     public const string FINISHED = 'audit.export_finished';
+
+    /** The same two rows for a website's own log. */
+    public const string SITE_EXPORTED = 'activity.exported';
+
+    public const string SITE_FINISHED = 'activity.export_finished';
 
     /** How long the one-at-a-time lock lasts at most: the file's own time cap and a minute more. */
     public const int LOCK_SECONDS = AuditCsvExport::MAX_SECONDS + 60;
@@ -65,10 +78,27 @@ final class AuditExportController
         return 'audit-export:'.$user->ulid;
     }
 
-    public function __invoke(Request $request, SupportSession $support, SiteTime $time, AuditCsvExport $export): StreamedResponse
+    public function __invoke(Request $request, SupportSession $support, SiteTime $time, AuditCsvExport $export, Tenancy $tenancy): StreamedResponse
     {
         $user = Auth::user();
         abort_unless($user instanceof User && AuditLogFilter::mayRead($user), 403);
+
+        return $this->file($request, $user, null, $support, $time, $export, $tenancy);
+    }
+
+    /** The file of the website this request is for. */
+    public function site(Request $request, CurrentSite $current, SupportSession $support, SiteTime $time, AuditCsvExport $export, Tenancy $tenancy): StreamedResponse
+    {
+        abort_unless($current->hasId(), 404);
+        $user = Auth::user();
+        abort_unless($user instanceof User && AuditLogFilter::mayReadSite($user), 403);
+
+        return $this->file($request, $user, $current->id(), $support, $time, $export, $tenancy);
+    }
+
+    /** The services come with the request (never kept by the controller, which outlives it in a worker). */
+    private function file(Request $request, User $user, ?int $siteId, SupportSession $support, SiteTime $time, AuditCsvExport $export, Tenancy $tenancy): StreamedResponse
+    {
         $support->forbid();
         // asked from anywhere but the console's own page: refused before anything is written
         // a HEAD request would take the lock and write the opening row, yet never run the stream that
@@ -78,15 +108,18 @@ final class AuditExportController
 
         $lock = Cache::lock(self::lockKey($user), self::LOCK_SECONDS);
         if (! $lock->get()) {
-            throw new ExportAlreadyRunning('admin.audit.export_busy');
+            throw new ExportAlreadyRunning($siteId === null ? 'admin.audit.export_busy' : 'admin.activity.export_busy');
         }
 
         $filter = AuditLogFilter::fromRequest($request);
+        if ($siteId !== null) {
+            $filter = $filter->forSite($siteId);
+        }
         // the file holds the rows written up to this moment, its own audit row left out
         $until = CarbonImmutable::now();
         try {
             // no audit row, no file: a failed insert stops here, before any byte goes out
-            $own = Audit::recordOrFail(self::EXPORTED, ['meta' => [
+            $own = Audit::recordOrFail($siteId === null ? self::EXPORTED : self::SITE_EXPORTED, ['meta' => [
                 'groups' => $filter->groups,
                 'sites' => count($filter->sites),
                 'people' => count($filter->people),
@@ -104,7 +137,9 @@ final class AuditExportController
             throw $e;
         }
 
-        return new StreamedResponse(function () use ($export, $filter, $until, $own, $lock): void {
+        $locale = app()->getLocale();
+
+        return new StreamedResponse(function () use ($export, $tenancy, $filter, $siteId, $until, $own, $lock, $locale): void {
             // A big log takes longer than a page: no time limit while this file is written (the
             // worker's own limit is put back afterwards, since an Octane worker sets it once when it
             // starts), and the writer is not stopped when the browser goes away, so it can see that
@@ -115,6 +150,9 @@ final class AuditExportController
             $out = fopen('php://output', 'wb');
             $written = 0;
             $complete = false;
+            $before = app()->getLocale();
+            // the file is in the language the member reads the screen in
+            app()->setLocale($locale);
             try {
                 if ($out === false) {
                     return;
@@ -134,24 +172,30 @@ final class AuditExportController
                     fclose($out);
                 }
                 try {
-                    Audit::record(self::FINISHED, ['meta' => ['rows' => $written, 'complete' => $complete, 'export' => $own]]);
+                    $meta = ['meta' => ['rows' => $written, 'complete' => $complete, 'export' => $own]];
+                    if ($siteId === null) {
+                        Audit::record(self::FINISHED, $meta);
+                    } else {
+                        $tenancy->enter($siteId, fn () => Audit::record(self::SITE_FINISHED, $meta));
+                    }
                 } finally {
                     $lock->release();
+                    app()->setLocale($before);
                     ignore_user_abort((bool) $ignored);
                     set_time_limit($limit);
                 }
             }
         }, 200, [
             'Content-Type' => 'text/csv; charset=UTF-16LE',
-            'Content-Disposition' => 'attachment; filename="'.AuditCsvExport::fileName($time).'"',
+            'Content-Disposition' => 'attachment; filename="'.AuditCsvExport::fileName($time, $siteId !== null).'"',
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'no-store, private',
         ]);
     }
 
     /**
-     * Whether the console's own page asked: `Sec-Fetch-Site` same-origin or none; with no such
-     * header (an old browser), an Origin, else a Referer, on the console's host.
+     * Whether the log's own page asked: `Sec-Fetch-Site` same-origin or none; with no such
+     * header (an old browser), an Origin, else a Referer, on the same host.
      */
     private static function fromConsole(Request $request): bool
     {

@@ -6,6 +6,7 @@ namespace App\Modules\Forms\Console;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Support\LeadBytes;
 use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Forms\Support\LeadNotices;
 use App\Modules\Forms\Support\LeadRetention;
@@ -162,6 +163,7 @@ final class PurgeOldLeads extends Command
         LeadNotices::deleteFor($rows);
         $ids = array_values(array_map(fn (object $row): int => Cast::int($row->id ?? null), $rows));
         app(LeadCounts::class)->removing($ids);
+        app(LeadBytes::class)->removing($ids);
 
         return FormSubmission::query()->whereIn('id', $ids)->toBase()->delete();
     }

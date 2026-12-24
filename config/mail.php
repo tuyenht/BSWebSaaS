@@ -18,6 +18,8 @@ return [
     |
     */
 
+    // `log` sends nothing. Only where APP_ENV is `local` does it write the mail to the application log;
+    // anywhere else just the mail's kind and the reason are logged (Admin\Support\Mail\UnsentTransport).
     'default' => env('MAIL_MAILER', 'log'),
 
     /*
@@ -106,11 +108,12 @@ return [
             'transport' => 'array',
         ],
 
+        // Never `log` here: it sends nothing, so a mail the server refused would count as sent. The entry
+        // itself stays, since the framework puts its own list (`smtp`, `log`) in place of a missing one.
         'failover' => [
             'transport' => 'failover',
             'mailers' => [
                 'smtp',
-                'log',
             ],
             'retry_after' => 60,
         ],

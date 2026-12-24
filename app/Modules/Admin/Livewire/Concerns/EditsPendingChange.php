@@ -11,6 +11,7 @@ use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
 use App\Modules\Cms\Actions\DiscardEntryDraft;
 use App\Modules\Cms\Actions\SaveEntryDraft;
+use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Models\Entry;
@@ -443,6 +444,10 @@ trait EditsPendingChange
                 $this->changeRefused($refused->reason, $refused->path, $refused->locale);
 
                 return;
+            } catch (EntryCapReachedException $full) {
+                $this->addError('workflow', $full->getMessage());
+
+                return;
             } catch (AuthorizationException) {
                 $this->addError('workflow', Cast::string(__('admin.wfb.err_forbidden')));
 
@@ -584,6 +589,10 @@ trait EditsPendingChange
             return false;
         } catch (InvalidTransitionException) {
             $this->addError('workflow', Cast::string(__('admin.wfb.err_stale')));
+
+            return false;
+        } catch (EntryCapReachedException $full) {
+            $this->addError('workflow', $full->getMessage());
 
             return false;
         } catch (AuthorizationException) {

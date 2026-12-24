@@ -3,11 +3,13 @@
 use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Support\PendingSignup;
 use App\Modules\Signup\Support\PendingSignups;
+use App\Modules\Signup\Support\SignupMailSurge;
 use App\Modules\Signup\Support\SignupRefusal;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 
@@ -539,4 +541,38 @@ it('refuses a sixth check of one code uncompared, and a new code starts with fiv
     expect($signups->sendCode($token, '203.0.113.7'))->toBeNull()
         ->and($signups->triesLeft($token))->toBe(5)
         ->and($signups->verify($token, signupLastCode()))->toBeInstanceOf(PendingSignup::class);
+});
+
+it('reports once when the codes of a one-hour window reach the alert number, whoever asks, and still sends them', function (): void {
+    Exceptions::fake();
+    config(['signup.mail_alert_per_hour' => 2]);
+    $signups = app(PendingSignups::class);
+    $send = fn (string $email, string $ip): ?SignupRefusal => $signups->sendCode(signupStart($email, $ip), $ip);
+
+    expect($send('binh@example.vn', '203.0.113.7'))->toBeNull()
+        // a request that is refused mails nothing and does not count
+        ->and($send('binh@example.vn', '203.0.113.8'))->toBe(SignupRefusal::ResendTooSoon);
+    Exceptions::assertNothingReported();
+
+    foreach (['chi', 'dung', 'em'] as $i => $name) {
+        expect($send("{$name}@example.vn", '203.0.113.'.(9 + $i)))->toBeNull();
+    }
+    Exceptions::assertReportedCount(1);
+    Exceptions::assertReported(fn (SignupMailSurge $e): bool => ! str_contains($e->getMessage(), '@'));
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 4);
+
+    // the next window counts from nothing
+    $this->travel(61)->minutes();
+    expect($send('gia@example.vn', '203.0.113.7'))->toBeNull();
+    Exceptions::assertReportedCount(1);
+    expect($send('hoa@example.vn', '203.0.113.8'))->toBeNull();
+    Exceptions::assertReportedCount(2);
+});
+
+it('never reports the number of codes when the alert number is 0', function (): void {
+    Exceptions::fake();
+    config(['signup.mail_alert_per_hour' => 0]);
+
+    expect(app(PendingSignups::class)->sendCode(signupStart(), '203.0.113.7'))->toBeNull();
+    Exceptions::assertNothingReported();
 });

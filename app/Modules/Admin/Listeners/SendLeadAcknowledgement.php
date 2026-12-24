@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Listeners;
 use App\Modules\Admin\Notifications\LeadAcknowledgementNotification;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\LimiterGiveBack;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
@@ -19,7 +20,8 @@ use Throwable;
  * A website's form can be made to mail any address, so the mail is kept useless to a spammer:
  *  - SubmitForm fires the event only for a lead that passed the honeypot and Turnstile;
  *  - one mailbox (lower case, `+tag` and Gmail dots ignored) gets at most one per website every 10
- *    minutes, and three an hour and six a day from the whole platform;
+ *    minutes, and three an hour and six a day from the whole platform (a lead whose save rolls back
+ *    gives its counts back, so the retry is confirmed);
  *  - the worker sends it only for a website with the contacts module and the template switched on,
  *    and through the shared outbox no more a day than the website's daily mail limit
  *    (LeadAcknowledgementNotification::shouldSend);
@@ -58,10 +60,16 @@ final class SendLeadAcknowledgement
         // three an hour and six a day.
         $mailbox = hash('sha256', self::mailbox($event->email));
         $siteId = $current->id();
-        if (RateLimiter::hit('lead-ack:'.$siteId.':'.$mailbox, self::EVERY_SECONDS) > 1
-            || RateLimiter::hit('lead-ack:any:'.$mailbox, 3600) > self::PLATFORM_PER_HOUR
-            || RateLimiter::hit('lead-ack:any-day:'.$mailbox, 86_400) > self::PLATFORM_PER_DAY) {
-            return;
+        foreach ([
+            ['lead-ack:'.$siteId.':'.$mailbox, self::EVERY_SECONDS, 1],
+            ['lead-ack:any:'.$mailbox, 3600, self::PLATFORM_PER_HOUR],
+            ['lead-ack:any-day:'.$mailbox, 86_400, self::PLATFORM_PER_DAY],
+        ] as [$key, $seconds, $max]) {
+            $sent = RateLimiter::hit($key, $seconds);
+            LimiterGiveBack::onRollBack($key, LimiterGiveBack::endsBy($seconds));
+            if ($sent > $max) {
+                return;
+            }
         }
 
         $notice = (new LeadAcknowledgementNotification(self::name($event->submission->name, $event->locale)))->forCurrentSite();
