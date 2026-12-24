@@ -100,7 +100,7 @@ it('says no day on a file without a period nor on a refused one, and offers no �
     $lead = lcdLead('Trần Văn Bình', ['ban-ve.pdf' => null]);
     $member = lcdMember();
     app(Tenancy::class)->enter(1, function () use ($member, $lead): void {
-        app(StoreLeadFile::class)->refuse($lead, 'cv', UploadedFile::fake()->createWithContent('gia.pdf', 'MZ'));
+        app(StoreLeadFile::class)->refuse($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent('gia.pdf', 'MZ'), 6);
         lcdOpen($member, $lead)->assertSee('ban-ve.pdf')->assertSee('gia.pdf')
             ->assertDontSee('Tự xoá ngày')->assertDontSee(__('leads.file_delete_ask'))->assertDontSee('deleteFile(', false);
     });
@@ -250,8 +250,8 @@ it('gives a refused file no false reason once the CV before it is gone', functio
     $member = lcdMember();
     app(Tenancy::class)->enter(1, function () use ($member, $lead): void {
         Form::query()->where('key', 'ung-tuyen')->firstOrFail()->fields()->where('key', 'cv')->update(['validation' => json_encode(['max_files' => 1, 'keep_months' => 6])]);
-        app(StoreLeadFile::class)->refuse($lead, 'cv', UploadedFile::fake()->createWithContent('thu.pdf', "%PDF-1.4\n"));
-        app(StoreLeadFile::class)->refuse($lead, 'cv', UploadedFile::fake()->createWithContent('anh.exe', 'MZ'));
+        app(StoreLeadFile::class)->refuse($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent('thu.pdf', "%PDF-1.4\n"), 6);
+        app(StoreLeadFile::class)->refuse($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent('anh.exe', 'MZ'), 6);
 
         lcdOpen($member, $lead)->assertSee(__('leads.file_over', ['n' => 1]))->assertDontSee(__('leads.file_refused'))
             ->call('deleteFile', lcdFile($lead, 'cv-binh.pdf'))
@@ -267,7 +267,7 @@ it('gives a file refused as a CV no false reason after its field takes drawings,
     $lead = lcdLead('Trần Văn Bình', []);
     $member = lcdMember();
     app(Tenancy::class)->enter(1, function () use ($member, $lead): void {
-        app(StoreLeadFile::class)->refuse($lead, 'cv', UploadedFile::fake()->createWithContent('thu.pdf', "%PDF-1.4\n"));
+        app(StoreLeadFile::class)->refuse($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent('thu.pdf', "%PDF-1.4\n"), 6);
         $field = Form::query()->where('key', 'ung-tuyen')->firstOrFail()->fields()->where('key', 'cv')->firstOrFail();
 
         $field->update(['options' => ['accept' => 'cad']]);

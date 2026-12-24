@@ -1,12 +1,14 @@
 <?php
 
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SitesFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
 use App\Modules\Tenancy\Models\TenantProbe;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Tests\Fixtures\MarkAfterCommitJob;
@@ -207,23 +209,26 @@ it('drops a WithinSite job\'s after-commit work when the job swallowed a failure
     abortedTxExpectWarning(1);
 });
 
-it('an eachSite loop that catches a row\'s failure rolls back that site only', function (): void {
+it('an eachSite loop that catches a row\'s failure rolls back that site only, and fails at the end', function (): void {
     Log::spy();
+    Exceptions::fake();
     $committed = [];
 
-    $visited = app(Tenancy::class)->eachSite(function (int $siteId) use (&$committed): void {
-        TenantProbe::create(['value' => 'site '.$siteId]);
-        DB::afterCommit(function () use (&$committed, $siteId): void {
-            $committed[] = $siteId;
+    $sweep = function () use (&$committed): void {
+        app(Tenancy::class)->eachSite(function (int $siteId) use (&$committed): void {
+            TenantProbe::create(['value' => 'site '.$siteId]);
+            DB::afterCommit(function () use (&$committed, $siteId): void {
+                $committed[] = $siteId;
+            });
+
+            if ($siteId === 1) {
+                abortedTxSwallowFailure();
+            }
         });
+    };
 
-        if ($siteId === 1) {
-            abortedTxSwallowFailure();
-        }
-    });
-
-    expect($visited)->toBe(2)
-        ->and($committed)->toBe([2])
+    expect($sweep)->toThrow(SitesFailed::class, '1 of 2 website(s): 1');
+    expect($committed)->toBe([2])
         ->and(abortedTxStoredProbes())->toBe(['site 2']);
     abortedTxExpectWarning(1);
 });
