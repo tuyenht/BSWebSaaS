@@ -154,28 +154,18 @@ it('makes a new password wait for a step two already past its check, then takes 
 it('names a passkey made without a check of the person as raised for one of two steps two only', function (): void {
     [$user, $key] = psrStaff(asked: false);
     $passkeys = app(PasskeyService::class);
-    $answer = fn (): string => $key->get((string) $passkeys->assertionOptions($user, PSR_HOST));
-    $default = DB::getDefaultConnection();
-    $elsewhere = DB::connection('pgsql_admin');
-    $first = $answer();
-    $elsewhere->beginTransaction();
-    try {
-        DB::setDefaultConnection('pgsql_admin');
-        $one = $passkeys->verify(User::query()->findOrFail($user->id), PSR_HOST, $first);
-        DB::setDefaultConnection($default);
-        $second = $answer();
-        // it cannot read the passkey as it was before the first
-        $waits = psrWaitsIn(fn () => $passkeys->verify($user, PSR_HOST, $second));
-        $elsewhere->commit();
-    } finally {
-        DB::setDefaultConnection($default);
-        $elsewhere->transactionLevel() > 0 && $elsewhere->rollBack();
-    }
-    $other = $passkeys->verify($user, PSR_HOST, $answer());
+    $answer = fn (int $counter): string => $key->get((string) $passkeys->assertionOptions($user, PSR_HOST), counter: $counter);
+    $late = $answer(9);
+    $first = null;
+    // the other one comes and is over between this one's challenge and its lock
+    $came = justBeforeMemberLock(function () use ($user, $passkeys, $answer, &$first): void {
+        $first = $passkeys->verify($user, PSR_HOST, $answer(5));
+    });
+    $second = $passkeys->verify($user, PSR_HOST, $late);
 
-    expect($one->check)->toBe(PasskeyCheck::Passed)->and($one->raised)->not->toBeNull()
-        ->and($waits)->toMatch('/^select \* from "users" where .* for update$/')
-        ->and($other->check)->toBe(PasskeyCheck::Passed)->and($other->raised)->toBeNull();
+    expect($came())->toBeTrue()
+        ->and($first?->check)->toBe(PasskeyCheck::Passed)->and($first?->raised)->not->toBeNull()
+        ->and($second->check)->toBe(PasskeyCheck::Passed)->and($second->raised)->toBeNull();
 });
 
 it('reads the mark under a lock that a new password needs too', function (): void {
