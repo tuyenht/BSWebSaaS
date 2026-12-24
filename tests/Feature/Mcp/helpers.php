@@ -1,15 +1,15 @@
 <?php
 
 use App\Modules\Admin\Support\AdminAddressLimit;
+use App\Modules\Admin\Support\SupportAccess;
 use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\User;
 use App\Modules\Mcp\Actions\RegisterApplication;
 use App\Modules\Mcp\Models\McpGrant;
-use App\Modules\Rbac\Actions\RevokeRole;
+use App\Modules\Rbac\Actions\ManagePlatformStaff;
 use App\Modules\Rbac\Context\TeamContext;
-use App\Modules\Rbac\Models\Role;
-use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\Cache;
@@ -95,41 +95,38 @@ function mcpRegister(array $change = []): TestResponse
     return test()->postJson(mcpUrl('/mcp/oauth/register'), $metadata);
 }
 
-/** A member of the platform's staff with the authenticator app on, holding a role on each of $sites. */
-function mcpStaff(int ...$sites): User
+/**
+ * One of the platform's staff with the authenticator app on, in the group $role, with no role on any website:
+ * nobody holds both kinds. Only super_admin may manage websites among the groups the product ships.
+ */
+function mcpStaff(string $role = 'super_admin'): User
 {
     $user = User::factory()->create(['name' => 'Nguyễn Thu Hà', 'two_factor_confirmed_at' => now()]);
-    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('support'));
-    app(PlatformAccess::class)->forgetMemo();
-    foreach ($sites as $site) {
-        app(Tenancy::class)->enter($site, fn () => grantRole($user, 'editor', []));
-    }
+    mcpStaffRole($user, $role);
 
     return $user->fresh();
 }
 
-/** An owner of website A. */
-function mcpOwner(): User
+/** Puts $user in the group $role, or in none, as an accepted invitation or the staff screen leaves them; announces nothing. */
+function mcpStaffRole(User $user, ?string $role): void
 {
-    return app(Tenancy::class)->enter(1, function (): User {
-        $owner = User::factory()->create();
-        $top = Role::findOrCreate('owner', PermissionRegistry::GUARD);
-        $top->forceFill(['level' => 90])->save();
-        $top->syncPermissions(PermissionRegistry::TENANT_PERMISSIONS);
-        $owner->assignRole($top);
-
-        return $owner->fresh();
-    });
+    $roster = app(PlatformStaffRoster::class);
+    $roster->alone(fn () => $roster->setRole($user, $role));
 }
 
-/** An owner of website A takes a role of $user there, on the admin's own path. */
-function mcpTakeRole(User $user, string $role = 'editor'): User
+/** Another super admin takes $user off the platform's staff, on the staff screen's own path. */
+function mcpOffStaff(User $user): void
 {
-    $owner = mcpOwner();
-    test()->actingAs($owner);
-    app(Tenancy::class)->enter(1, fn () => app(RevokeRole::class)->handle($owner, $user->fresh(), Role::findByName($role, PermissionRegistry::GUARD)));
+    $person = $user->fresh();
+    app(ManagePlatformStaff::class)->remove(mcpStaff(), $person, app(PlatformStaffRoster::class)->roleOf($person));
+}
 
-    return $owner;
+/** The website's owner lets the platform's support staff in, or stops doing so, as its settings screen stores it. */
+function mcpSupportAccess(bool $on, int $site = 1): void
+{
+    app(Tenancy::class)->enter($site, fn () => SiteSetting::query()->updateOrCreate(
+        ['group_name' => SupportAccess::GROUP, 'key' => SupportAccess::KEY], ['value' => ['enabled' => $on]],
+    ));
 }
 
 function mcpRegistered(): string

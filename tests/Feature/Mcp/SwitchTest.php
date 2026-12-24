@@ -57,7 +57,7 @@ it('answers not found while the signing keys are missing, and says so once an ho
 
 it('turns away a choice without the form\'s own token as every page does, on or off, and saves nothing', function (bool $on): void {
     mcpOn();
-    $key = mcpKeyOn($this->actingAs(mcpStaff(1))->get(mcpConsentUrl(mcpRegistered())));
+    $key = mcpKeyOn($this->actingAs(mcpStaff())->get(mcpConsentUrl(mcpRegistered())));
     config(['mcp.connections.enabled' => $on]);
     // the framework leaves this check out while tests run
     app()->bind(PreventRequestForgery::class, fn ($app) => new class($app, $app['encrypter']) extends PreventRequestForgery

@@ -23,7 +23,7 @@ use Lcobucci\JWT\Signer\Rsa\Sha256;
 require_once __DIR__.'/helpers.php';
 
 /*
- * Each call of a connected application: checked from the token to the person's role on the website, answered
+ * Each call of a connected application: checked from the token to the person's right to work in the website, answered
  * the same whatever is wrong, and left with no website's context open.
  */
 
@@ -32,7 +32,7 @@ const MCP_NO_SITE = '01JZZZZZZZZZZZZZZZZZZZZZZC';
 beforeEach(function (): void {
     mcpWebsites();
     mcpOn();
-    $this->user = mcpStaff(1);
+    $this->user = mcpStaff();
     $this->mcp = mcpRegistered();
     $this->token = mcpToken($this->user, $this->mcp);
     Event::listen(RequestHandled::class, function (RequestHandled $handled): void {
@@ -133,11 +133,7 @@ it('answers everything that is not a live connection of the website with the sam
 
         return [$this->token, MCP_SITE_A];
     }],
-    'another website the person works in' => [function (): array {
-        app(Tenancy::class)->enter(2, fn () => grantRole($this->user, 'editor', []));
-
-        return [$this->token, MCP_SITE_B];
-    }],
+    'another website the person may work in' => [fn (): array => [$this->token, MCP_SITE_B]],
     'a website that does not exist' => [fn (): array => [$this->token, MCP_NO_SITE]],
     'a website in the trash' => [function (): array {
         DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['deleted_at' => now()]);
@@ -150,17 +146,22 @@ it('answers everything that is not a live connection of the website with the sam
         return [$this->token, MCP_SITE_A];
     }],
     'a connection of somebody else' => [function (): array {
-        DB::connection('pgsql_admin')->table('oauth_access_tokens')->where('id', mcpTokenOf($this->token))->update(['user_id' => mcpStaff(1)->id]);
+        DB::connection('pgsql_admin')->table('oauth_access_tokens')->where('id', mcpTokenOf($this->token))->update(['user_id' => mcpStaff()->id]);
 
         return [$this->token, MCP_SITE_A];
     }],
-    'a person who is no longer a member' => [function (): array {
-        app(Tenancy::class)->enter(1, fn () => $this->user->roles()->detach());
+    'a person moved to a group without the right' => [function (): array {
+        mcpStaffRole($this->user, 'support');
 
         return [$this->token, MCP_SITE_A];
     }],
     'a person who is no longer staff' => [function (): array {
-        app(PlatformAccess::class)->onPlatform(fn () => $this->user->roles()->detach());
+        mcpStaffRole($this->user, null);
+
+        return [$this->token, MCP_SITE_A];
+    }],
+    'a website whose owner lets no support staff in' => [function (): array {
+        mcpSupportAccess(false);
 
         return [$this->token, MCP_SITE_A];
     }],
@@ -172,7 +173,7 @@ it('answers everything that is not a live connection of the website with the sam
     'a closed website without a live connection' => [function (): array {
         mcpSiteStatus('suspended');
 
-        return [mcpToken(mcpStaff(2), mcpRegistered(), MCP_SITE_B), MCP_SITE_A];
+        return [mcpToken(mcpStaff(), mcpRegistered(), MCP_SITE_B), MCP_SITE_A];
     }],
 ]);
 

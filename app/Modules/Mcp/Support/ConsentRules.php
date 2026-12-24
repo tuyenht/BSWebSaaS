@@ -8,7 +8,6 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Mcp\Enums\StopScreen;
 use App\Modules\Mcp\Models\McpGrant;
 use App\Modules\Mcp\OAuth\LoopbackRedirect;
-use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\AdminAddressRule;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use Illuminate\Database\Eloquent\Builder;
@@ -18,16 +17,16 @@ use Laravel\Passport\Passport;
 
 /**
  * Whether this person may let this application work in this website now. Asked when the screen is drawn and
- * again when they choose, both times inside the website's own context: the person must be platform staff and
- * hold a role on the website itself (a super admin too), and an application belongs to one website and one
- * person for good. A website that limits where its admin may be opened from is connected to only from there.
+ * again when they choose, both times inside the website's own context: the person must be staff who may manage
+ * websites and the website's owner must let support staff in (StaffAccess), and an application belongs to one
+ * website and one person for good. A website that limits where its admin may be opened from is connected to only from there.
  */
 final readonly class ConsentRules
 {
     /** What a website may be for an application to be connected to it, and to call it. */
     public const array OPEN = ['provisioning', 'active', 'paused'];
 
-    public function __construct(private SiteDirectory $sites, private PlatformAccess $platform, private AdminAddressRule $addresses) {}
+    public function __construct(private SiteDirectory $sites, private StaffAccess $staff, private AdminAddressRule $addresses) {}
 
     /** @param  bool  $lock  holds the application's row until the transaction ends, against a stop or a second choice */
     public function refusal(ConsentRequest $asked, int $siteId, User $user, Request $request, bool $lock = false): ?StopScreen
@@ -38,8 +37,8 @@ final readonly class ConsentRules
             return StopScreen::Expired;
         }
 
-        if (! $this->platform->isOperator($user) || ! $user->roles()->exists() || ! $this->addresses->admits($request)) {
-            return StopScreen::NotMember;
+        if (! $this->staff->allows($user) || ! $this->addresses->admits($request)) {
+            return StopScreen::NotAllowed;
         }
 
         $grant = McpGrant::query()->where('oauth_client_id', $application->id)->first(['user_id', 'revoked_at']);

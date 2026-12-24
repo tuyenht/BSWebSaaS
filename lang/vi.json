@@ -12551,7 +12551,7 @@
     "mcp.consent.deny": "Từ chối",
     "mcp.consent.note": "Nhân viên quản lý website thu hồi được kết nối này bất cứ lúc nào. Khi thu hồi, Claude Code mất quyền ngay.",
     "mcp.stop.not_member.title": "Bạn chưa kết nối được",
-    "mcp.stop.not_member.text": "Tài khoản này không phải nhân viên của website :website nên không cho Claude Code truy cập được. Nhờ quản trị website thêm bạn làm thành viên, rồi kết nối lại từ Claude Code.",
+    "mcp.stop.not_member.text": "Tài khoản này chưa kết nối được Claude Code với website :website. Bạn cần có quyền quản lý website trên nền tảng, chủ website phải đang cho phép nhân viên hỗ trợ đăng nhập, và mạng bạn đang dùng phải vào được trang quản trị của website. Hãy hỏi quản trị nền tảng, rồi kết nối lại từ Claude Code.",
     "mcp.stop.not_member.hint": "Claude Code không nhận được quyền nào.",
     "mcp.stop.other_website.title": "Yêu cầu dành cho website khác",
     "mcp.stop.other_website.text": "Mỗi kết nối chỉ dùng cho một website. Trong Claude Code, kết nối lại và chọn đúng địa chỉ :host.",

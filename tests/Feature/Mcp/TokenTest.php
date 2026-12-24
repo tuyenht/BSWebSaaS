@@ -5,7 +5,6 @@ declare(strict_types=1);
 use App\Modules\Identity\Models\User;
 use App\Modules\Mcp\Models\McpGrant;
 use App\Modules\Mcp\OAuth\ScopeRepository;
-use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Defuse\Crypto\Crypto;
 use Illuminate\Contracts\Encryption\Encrypter;
@@ -31,7 +30,7 @@ beforeEach(function (): void {
     mcpWebsites();
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
     mcpOn();
-    $this->user = mcpStaff(1);
+    $this->user = mcpStaff();
     $this->mcp = mcpRegistered();
 });
 
@@ -314,7 +313,7 @@ it('ends nothing when another application shows a used refresh token', function 
         ->and(mcpReuseLines())->toBe(0);
 });
 
-it('names nobody as the one who used a code again, only whose connection it is', function (): void {
+it('names nobody in the line about a reuse, and says the platform\'s staff stand behind the connection', function (): void {
     $form = mcpCodeForm($this->mcp, mcpCode($this->user, $this->mcp));
     // the application sends this by itself: nobody is signed in
     app('auth')->forgetGuards();
@@ -324,7 +323,7 @@ it('names nobody as the one who used a code again, only whose connection it is',
     $grant = mcpGrant($this->mcp);
 
     expect($line->actor_id)->toBeNull()->and($line->actor_label)->toBeNull()
-        ->and(json_decode($line->meta, true))->toEqual(['connection' => $grant->ulid, 'member' => 'Nguyễn Thu Hà'])
+        ->and(json_decode($line->meta, true))->toEqual(['connection' => $grant->ulid, 'by_platform' => true])
         ->and($line->auditable_id)->toBe($grant->id);
 });
 
@@ -365,13 +364,13 @@ it('gives no token once what was allowed no longer holds', function (string $kin
     $form = $kind === 'code' ? mcpCodeForm($this->mcp, $code) : mcpRefreshForm($this->mcp, mcpExchange(mcpCodeForm($this->mcp, $code))->json('refresh_token'));
     $before = mcpLive($this->mcp);
     $change($this->user, $this->mcp);
-    app(PlatformAccess::class)->forgetMemo();
 
     mcpRefused(mcpExchange($form), $error, $status);
     expect(mcpLive($this->mcp))->toBe($before);
 })->with(['code', 'refresh token'])->with([
-    'no longer a member' => [fn (User $user) => app(Tenancy::class)->enter(1, fn () => $user->roles()->detach())],
-    'no longer staff' => [fn (User $user) => app(PlatformAccess::class)->onPlatform(fn () => $user->roles()->detach())],
+    'moved to a group without the right' => [fn (User $user) => mcpStaffRole($user, 'billing')],
+    'no longer staff' => [fn (User $user) => mcpStaffRole($user, null)],
+    'the website\'s owner lets no support staff in' => [fn () => mcpSupportAccess(false)],
     'authenticator app turned off' => [fn (User $user) => $user->forceFill(['two_factor_confirmed_at' => null])->save()],
     'connection stopped' => [fn (User $user, string $client) => app(Tenancy::class)->enter(1, fn () => DB::table('mcp_grants')->where('oauth_client_id', $client)->update(['revoked_at' => now()]))],
     'application stopped' => [fn (User $user, string $client) => DB::table('oauth_clients')->where('id', $client)->update(['revoked' => true]), 'invalid_client', 401],

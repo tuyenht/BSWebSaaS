@@ -186,7 +186,7 @@ Rollback: the old code ignores the table; `down()` drops it and no source data i
 
 ### MCP connections: on, off, withdraw, clear up
 
-Claude Code reads a website's content through `/mcp/sites/{ulid}` on the console host, for platform staff who also hold a role on that website. Off unless `MCP_CONNECTIONS_ENABLED=true` **and** the two signing keys exist (`storage/oauth-private.key`, `storage/oauth-public.key`); otherwise every address of it answers 404.
+Claude Code reads a website's content through `/mcp/sites/{ulid}` on the console host, for platform staff who may manage websites (`platform.sites.manage`; among the shipped groups only super admin), while the website's owner leaves «Cho nhân viên hỗ trợ đăng nhập» on. A role on the website itself plays no part. Off unless `MCP_CONNECTIONS_ENABLED=true` **and** the two signing keys exist (`storage/oauth-private.key`, `storage/oauth-public.key`); otherwise every address of it answers 404.
 
 - **Turn on** (owner's step, once the whole path, from adding the address in Claude Code to a call, was tried on dev with the same commands). `passport:keys` refuses to overwrite keys that exist, and the rest of the line then does not run:
   ```bash
@@ -199,7 +199,7 @@ Claude Code reads a website's content through `/mcp/sites/{ulid}` on the console
   docker exec -it bsweb_prod_app php artisan mcp:revoke <site> <connection>      # one, asks first
   docker exec -it bsweb_prod_app php artisan mcp:revoke <site> --user=<email>    # all of one person on that website
   ```
-  A connection also ends when its person loses their last role on the website, or changes their password (on every website at once). Taking their staff role away, or turning their authenticator app off, refuses each call and renewal but ends nothing: with the role or the app back, the connection works again.
+  Changing their password, or being taken off the platform's staff, ends all connections of a person on every website at once; invited back, they allow the application again. Three things only refuse each call and renewal and end nothing, so the connection works again once they are undone: the person is moved to a group that may not manage websites, the website's owner switches the support access off, the person's authenticator app is off. Should ending the connections of someone taken off the staff fail, the error is in the app log and their calls are still refused: withdraw them with `--user` on each website before inviting them back.
 - **Clear up** applications that registered and were never allowed anywhere. By hand, on the admin database role (the app's own role may not delete them and could not tell which are in use), so never from the scheduler:
   ```bash
   docker compose --profile ops run --rm --no-deps migrate php artisan mcp:prune-applications --dry-run   # then without --dry-run

@@ -12551,7 +12551,7 @@
     "mcp.consent.deny": "拒绝",
     "mcp.consent.note": "管理网站的员工可以随时撤销此连接。撤销后,Claude Code 立即失去权限。",
     "mcp.stop.not_member.title": "您暂时无法连接",
-    "mcp.stop.not_member.text": "此账号不是网站“:website”的员工,因此无法允许 Claude Code 访问。请网站管理员将您添加为成员,然后从 Claude Code 重新连接。",
+    "mcp.stop.not_member.text": "此账户暂时无法将 Claude Code 连接到网站 :website。您需要拥有在平台上管理网站的权限，网站所有者须允许支持人员登录，并且您所用的网络须能打开该网站的管理后台。请咨询平台管理员，然后从 Claude Code 重新连接。",
     "mcp.stop.not_member.hint": "Claude Code 没有获得任何权限。",
     "mcp.stop.other_website.title": "此请求属于另一个网站",
     "mcp.stop.other_website.text": "每个连接只能用于一个网站。请在 Claude Code 中重新连接,并选择正确的地址 :host。",

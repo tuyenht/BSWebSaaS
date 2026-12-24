@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Mcp\Actions;
 
+use App\Modules\Audit\AuditService;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Mcp\Enums\StopReason;
@@ -45,6 +46,7 @@ final readonly class StopConnection
 
         Audit::recordOrFail('mcp.connection.stopped', [
             'site_id' => $grant->site_id,
+            AuditService::BY_PLATFORM => true,   // only the platform's own command stops one
             ...($by === null ? [] : ['actor_id' => $by->id, 'actor_label' => $by->email]),
             'auditable_type' => McpGrant::class,
             'auditable_id' => $grant->id,

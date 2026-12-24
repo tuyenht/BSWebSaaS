@@ -12551,7 +12551,7 @@
     "mcp.consent.deny": "拒否する",
     "mcp.consent.note": "ウェブサイトを管理するスタッフは、この接続をいつでも取り消せます。取り消すと、Claude Code はすぐにアクセスできなくなります。",
     "mcp.stop.not_member.title": "まだ接続できません",
-    "mcp.stop.not_member.text": "このアカウントはウェブサイト「:website」のスタッフではないため、Claude Code にアクセスを許可できません。ウェブサイトの管理者にメンバーとして追加してもらい、Claude Code からもう一度接続してください。",
+    "mcp.stop.not_member.text": "このアカウントでは、まだ Claude Code をウェブサイト :website に接続できません。プラットフォームでウェブサイトを管理する権限があること、サイトオーナーがサポート担当者のサインインを許可していること、お使いのネットワークからサイトの管理画面を開けることが必要です。プラットフォームの管理者に確認してから、Claude Code でもう一度接続してください。",
     "mcp.stop.not_member.hint": "Claude Code には何の権限も与えられていません。",
     "mcp.stop.other_website.title": "別のウェブサイト向けのリクエストです",
     "mcp.stop.other_website.text": "1つの接続は1つのウェブサイトだけに使えます。Claude Code でもう一度接続し、正しいアドレス :host を選んでください。",

@@ -12551,7 +12551,7 @@
     "mcp.consent.deny": "Refuse",
     "mcp.consent.note": "Staff who manage the website can withdraw this connection at any time. Once withdrawn, Claude Code loses access immediately.",
     "mcp.stop.not_member.title": "You cannot connect yet",
-    "mcp.stop.not_member.text": "This account is not a staff member of the website :website, so it cannot give Claude Code access. Ask the website’s administrator to add you as a member, then connect again from Claude Code.",
+    "mcp.stop.not_member.text": "This account cannot connect Claude Code to the website :website yet. You need the right to manage websites on the platform, the website owner must be allowing support staff to sign in, and the network you are on must be able to open the website’s admin. Ask the platform’s administrator, then connect again from Claude Code.",
     "mcp.stop.not_member.hint": "Claude Code did not receive any permission.",
     "mcp.stop.other_website.title": "This request is for another website",
     "mcp.stop.other_website.text": "Each connection works for one website only. In Claude Code, connect again and choose the right address :host.",

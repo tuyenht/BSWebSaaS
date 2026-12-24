@@ -7,8 +7,11 @@ namespace App\Modules\Mcp\Enums;
 /** Why a person cannot allow an application now: a screen that explains and closes. Its words are mcp.stop.<value>.*. */
 enum StopScreen: string
 {
-    /** Not a member of the website (or no longer platform staff), or its admin is closed to this network address. */
-    case NotMember = 'not_member';
+    /**
+     * The person may not manage websites, the website's owner lets no support staff in, or its admin is closed
+     * to this network address; the screen does not say which.
+     */
+    case NotAllowed = 'not_member';
 
     /** The application already belongs to another website, which is not named. */
     case OtherWebsite = 'other_website';
@@ -23,13 +26,13 @@ enum StopScreen: string
 
     public function tone(): string
     {
-        return $this === self::NotMember ? 'info' : 'error';
+        return $this === self::NotAllowed ? 'info' : 'error';
     }
 
     public function icon(): string
     {
         return match ($this) {
-            self::NotMember => 'information',
+            self::NotAllowed => 'information',
             self::OtherWebsite => 'error-warning',
             self::Expired => 'time',
         };

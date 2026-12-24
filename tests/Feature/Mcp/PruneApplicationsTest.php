@@ -39,7 +39,7 @@ function mcpRegisteredAgo(int $days): string
 }
 
 it('deletes only applications nobody allowed, once they are old enough', function (): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $used = mcpRegisteredAgo(90);
     mcpToken($user, $used);
     $waiting = mcpRegisteredAgo(80);
@@ -63,7 +63,7 @@ it('deletes only applications nobody allowed, once they are old enough', functio
 it('keeps an application that a website allowed while it was being looked at', function (): void {
     $raced = mcpRegisteredAgo(40);
     $unused = mcpRegisteredAgo(35);
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $saved = false;
     // the connection is committed just after the first statement read the list
     DB::listen(function (QueryExecuted $query) use (&$saved, $raced, $user): void {
@@ -118,7 +118,7 @@ it('clears ended tokens every day, never by whether they were revoked', function
 });
 
 it('clears a token a week after its end, and keeps what a renewal still needs', function (): void {
-    $user = mcpStaff(1);
+    $user = mcpStaff();
     $live = mcpRegistered();
     mcpToken($user, $live);
     $over = mcpRegistered();

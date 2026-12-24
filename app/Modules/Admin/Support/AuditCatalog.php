@@ -221,7 +221,7 @@ final class AuditCatalog
         'cms.redirect.external_purged' => ['name', 'was'],
         'mcp.connection.allowed' => [],
         'mcp.connection.scopes_changed' => [],
-        'mcp.connection.token_reused' => ['member'],
+        'mcp.connection.token_reused' => [],
         'mcp.connection.stopped' => [],
     ];
 

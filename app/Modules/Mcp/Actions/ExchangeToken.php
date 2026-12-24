@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Mcp\Actions;
 
+use App\Modules\Audit\AuditService;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
-use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Mcp\Exceptions\OAuthRefusal;
 use App\Modules\Mcp\Exceptions\TokenReused;
 use App\Modules\Mcp\Models\McpGrant;
@@ -158,13 +158,14 @@ final readonly class ExchangeToken
             return;
         }
 
-        // nobody signed in to send this, so the line names no actor: only whose connection it is
-        $person = User::query()->whereKey($grant->user_id)->first(['id', 'name']);
+        // nobody signed in to send this, so the line names no actor; the website is told only that the platform's
+        // staff stand behind the connection, as in every line about it
         Audit::recordOrFail('mcp.connection.token_reused', [
             'site_id' => $siteId,
+            AuditService::BY_PLATFORM => true,
             'auditable_type' => McpGrant::class,
             'auditable_id' => $grant->id,
-            'meta' => ['connection' => $grant->ulid, ...($person === null ? [] : ['member' => SupportSession::staffLabel($person)])],
+            'meta' => ['connection' => $grant->ulid],
         ]);
     }
 
