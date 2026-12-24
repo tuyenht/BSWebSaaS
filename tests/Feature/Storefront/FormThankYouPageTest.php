@@ -165,7 +165,8 @@ it('sends to a form with a thank-you page within its query budget', function ():
     // the lead's search words are one more statement (LeadSearchTerms::write); the lead's day on
     // «Khách liên hệ · 7 ngày» adds three: the website's time zone (SiteTime, read once per request),
     // the tenant-context check with the lock-wait bound in one statement at the commit, and the
-    // upsert of the day's row (SiteCounters::addAtCommit); the thank-you page's kind check is one more
-    expect($count)->toBe(14);
+    // upsert of the day's row (SiteCounters::addAtCommit); the thank-you page's kind check is one more;
+    // what the lead takes of the website's storage (LeadBytes) is one more upsert at the commit
+    expect($count)->toBe(15);
     Queue::assertPushed(SendLeadWebhook::class, 1);
 });

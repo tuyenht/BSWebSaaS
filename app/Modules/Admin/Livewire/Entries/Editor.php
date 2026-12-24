@@ -74,10 +74,12 @@ use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\EntryCoverWords;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Validation\DisplayDateNotAfterToday;
@@ -3215,12 +3217,6 @@ final class Editor extends Component
         return app(EntryProseBody::class)->editorUrl($media->storage_key);
     }
 
-    /** The stored body names only library pictures: a picture taken from a link is always copied in. */
-    protected function editorHotlinks(): bool
-    {
-        return false;
-    }
-
     public function render(): View
     {
         $urls = app(MediaUrlResolver::class);
@@ -5058,8 +5054,8 @@ final class Editor extends Component
                     throw $e;
                 }
             }
-            // the plan's cap on pages and posts (the free trial's): its lock first, held to the request's end
-            $full = app(EntryCap::class)->refusal();
+            // the plan's cap on pages and posts (the free trial's) and on pages: its lock first, held to the request's end
+            $full = app(EntryCap::class)->refusal($this->type, $this->kindChanged() && ! $this->sharedLocked() ? $this->kindPicked() : null);
             if ($full !== null) {
                 if ($filled) {
                     $this->slug = '';
@@ -5140,6 +5136,18 @@ final class Editor extends Component
                 $this->changeRefused('change_stale');
 
                 return null;
+            }
+
+            // a legal text made an ordinary page is one more page of the website's own: refused before anything is
+            // written (a change held back is asked when it is applied, EntryDraftApplier)
+            $full = ! $held && ! $this->sharedLocked() && $this->kindChanged() ? app(PageCap::class)->refusalOfKind($entry, $this->kindPicked()) : null;
+            if ($full !== null) {
+                if ($filled) {
+                    $this->slug = '';
+                }
+                $this->saveFailed = true;
+
+                throw ValidationException::withMessages(['workflow' => $full]);
             }
 
             // Ask before writing over someone else's save. Every writer of these values takes the
@@ -5297,9 +5305,7 @@ final class Editor extends Component
         ] + $share)->save();
         if ($coverChanged) {
             // the picture is every language's: the other languages' words described the one it replaced
-            // (their pages then say the picture's own words, else the title), in this save's transaction
-            EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', '!=', $this->locale)
-                ->whereNotNull('cover_alt')->update(['cover_alt' => null]);
+            EntryCoverWords::clearOthers($entry, $this->locale);
         }
 
         // Materialize block image usage into mediables so it surfaces in "where is this media used".
@@ -6231,6 +6237,12 @@ final class Editor extends Component
     private function aiAuthorize(): void
     {
         $this->authorizeEditing();
+    }
+
+    /** A page or post held can always be changed: the plan limits only new ones. */
+    private function aiClosed(): null
+    {
+        return null;
     }
 
     /** «Dịch bằng AI»: the stored entry, read once per request, for this member («Dịch lại» writes as their save). */
