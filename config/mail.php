@@ -174,12 +174,16 @@ return [
     | platform_daily_cap is the ceiling of all websites together per UTC day (the
     | provider's own limit); a value saved in the platform settings (email / daily_cap) wins.
     | Unset = no platform ceiling.
+    | platform_bulk_percent: mail sent in bulk (MailKinds::PLATFORM_CAPPED) waits for the next day once
+    | that share of the ceiling is used, so the rest stays for every other mail. Blank = 50; anything
+    | else that is not a whole number from 0 to 100 = 0: all bulk mail waits while a ceiling is set.
     |
     */
 
     'quota' => [
         'abuse_multiplier' => 10,
         'platform_daily_cap' => env('MAIL_PLATFORM_DAILY_CAP'),
+        'platform_bulk_percent' => env('MAIL_PLATFORM_BULK_PERCENT', 50),
         // How long a queued mail waits for another mail of its website to finish before taking its
         // place on the day (that mail keeps the day row locked through its SMTP send); past it the
         // attempt fails and the queue tries it again. Well under the worker's 60 s job timeout.

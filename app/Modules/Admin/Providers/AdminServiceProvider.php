@@ -34,6 +34,7 @@ use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Listeners\EndOlderSessionsOfNewStaff;
 use App\Modules\Admin\Listeners\EndRemovedStaffSessions;
+use App\Modules\Admin\Listeners\MailPausedSiteOwners;
 use App\Modules\Admin\Listeners\NoteAutomaticPrimaryDomain;
 use App\Modules\Admin\Listeners\RecordTenantMail;
 use App\Modules\Admin\Listeners\ReserveMailQuota;
@@ -115,6 +116,7 @@ use App\Modules\Admin\Support\Settings\HeadingDecorInput;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Admin\Theme\AdminChromeResolver;
+use App\Modules\Billing\Events\IdleSitesPaused;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
@@ -439,6 +441,7 @@ final class AdminServiceProvider extends ServiceProvider
         Event::listen(DomainMadePrimary::class, NoteAutomaticPrimaryDomain::class);
         // A visitor's form reached the website: their «Xác nhận đã nhận liên hệ» mail (template `contact`).
         Event::listen(LeadReceived::class, SendLeadAcknowledgement::class);
+        Event::listen(IdleSitesPaused::class, MailPausedSiteOwners::class);
 
         // When and on which host each session signed in: an ended session the index may have forgotten is
         // told apart by the time, and a session holds on its own host only (SessionHost).
