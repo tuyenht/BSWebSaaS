@@ -5,6 +5,8 @@
     others wait in «Dùng cách khác», safest first. Livewire\Concerns\PasskeySecondStep holds the ways,
     the passkey and the offer state; the browser's side is admin-passkey.js (lazy part bsPasskeyStep,
     on the empty element at the end, so nothing here waits for its download).
+    A right code gives this browser a new session, and with a reminder to show the page stays: Livewire
+    reads the form token of its next press from data-csrf here (the first one in the document).
     Expects: $email, $planeName, $host, $locked, $pkReady, $pkUnsupported, $pkBusy, $maskedEmail, $way,
     $wayName, $ways, $hasOther, $methodsOpen, $pkFallback, and the component's $phase, $method, $pkMsg,
     $code, $offerKind, $offerCodesLeft, $offerBusy, $offerError (+ $codeSent, $resent, $capText, $codeHeld and $noCode for the email).
@@ -39,7 +41,7 @@
         default => __('auth.step2_sub_app'),
     };
 @endphp
-<div class="auth-glass">
+<div class="auth-glass" data-csrf="{{ csrf_token() }}">
     <div class="auth-step">
         <div class="auth-step-brand">
             <span class="auth-step-ic" aria-hidden="true"><x-bs-admin::icon name="ri-shield-keyhole" /></span>

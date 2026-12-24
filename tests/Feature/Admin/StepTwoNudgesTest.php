@@ -133,6 +133,17 @@ it('reminds a member who came in by the emailed code to turn on the authenticato
         ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
 });
 
+it('hands the reminder that stays on screen the form token of the new session', function (string $by): void {
+    session()->regenerateToken();
+    $before = session()->token();
+    [$user, $secret] = $by === 'app' ? ndAppMember(1) : [ndSiteMember(User::factory()->create()), ''];
+
+    $page = $by === 'app' ? ndPassApp($user, $secret) : ndPassEmail($user);
+
+    $page->assertNoRedirect()->assertSet('phase', 'offer')->assertSeeHtml('class="auth-glass" data-csrf="'.session()->token().'"');
+    expect(session()->token())->toBeString()->not->toBe($before);
+})->with(['app', 'email']);
+
 it('reminds a member with fewer than three recovery codes to make a new set, louder as they run out', function (int $left, string $tone, string $title, string $line): void {
     [$user, $secret] = ndAppMember($left);
     $others = array_values(array_diff(['auth.step2_nudge_rc_line', 'auth.step2_nudge_rc_last_line', 'auth.step2_nudge_rc_none_line'], [$line]));

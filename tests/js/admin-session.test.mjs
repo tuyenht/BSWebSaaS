@@ -4,7 +4,8 @@
 // kept records, opens the sign-in without a page to come back to; clears nothing and stays when the
 // server cannot say, or says nothing within EXIT_WAIT_MS, or still says signed in after the sign-out),
 // a "Tiếp tục làm việc" answered 419 or by a redirect, the end said at 0:00, Esc, the end giving way to newer activity from another tab or another script's request,
-// where the focus goes when kept text goes meanwhile, and the one-time notice the sign-in page reads. `node --test tests/js/admin-session.test.mjs`.
+// where the focus goes when kept text goes meanwhile, the one-time notice the sign-in page reads, and
+// the form token a page that stays takes over from its redrawn component. `node --test tests/js/admin-session.test.mjs`.
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { JSDOM } from 'jsdom';
@@ -19,7 +20,7 @@ globalThis.localStorage = dom.window.localStorage;
 globalThis.sessionStorage = dom.window.sessionStorage;
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
 
-const { sessionGuard, takeWiped, WIPED_KEY, EXIT_WAIT_MS } = await import('../../resources/js/admin-session.js');
+const { sessionGuard, takeFormToken, takeWiped, WIPED_KEY, EXIT_WAIT_MS } = await import('../../resources/js/admin-session.js');
 
 const store = window.localStorage;
 const KEPT = 'bs-entry-kept:m1:e1:vi';
@@ -839,7 +840,7 @@ test('another script\'s request under this session counts as activity (not 401, 
 
 test('a Livewire answer counts only on a page of the signed-in admin, and not when it is 401 or 419', () => {
     let hook = null;
-    window.Livewire = { interceptRequest: (fn) => (hook = fn) };
+    window.Livewire = { interceptRequest: (fn) => (hook = fn), hook() {} };
     document.dispatchEvent(new window.Event('livewire:init'));
     const answer = (status) => hook({ onResponse: (cb) => cb({ response: { status } }), onError: () => {} });
     store.clear();
@@ -907,4 +908,39 @@ test('an activity time ahead of this clock is not trusted, so the countdown stil
     assert.equal(g.ended, true);
     g.secondary();
     assert.equal(g.asking, true);
+});
+
+test('a page that stays takes the form token its redrawn component carries, for Livewire, the scripts and the forms', () => {
+    const head = document.head.innerHTML;
+    const body = document.body.innerHTML;
+    document.head.innerHTML = '<meta name="csrf-token" content="old">';
+    // Livewire's own script tag keeps the token of the full load: it is never the one to take
+    document.body.innerHTML = '<div id="page" data-csrf="old"></div><div id="bell"></div>'
+        + '<form><input type="hidden" name="_token" value="old"></form><form><input type="hidden" name="_token" value="another"></form>'
+        + '<script type="text/plain" data-csrf="old"></script>';
+    const hooks = {};
+    window.Livewire = { interceptRequest() {}, hook: (name, work) => { hooks[name] = work; } };
+    document.dispatchEvent(new window.CustomEvent('livewire:init'));
+    const inPage = () => [document.querySelector('meta[name="csrf-token"]').content, ...[...document.querySelectorAll('input[name="_token"]')].map((input) => input.value)];
+    const page = document.getElementById('page');
+
+    hooks.morphed({ el: page });
+    assert.deepEqual(inPage(), ['old', 'old', 'another']);
+
+    page.setAttribute('data-csrf', 'new');
+    hooks.morphed({ el: page });
+    assert.deepEqual(inPage(), ['new', 'new', 'another']);
+
+    // a component that carries none leaves the page's token alone
+    hooks.morphed({ el: document.getElementById('bell') });
+    assert.deepEqual(inPage(), ['new', 'new', 'another']);
+
+    // a frame without the tag: Livewire reads data-csrf itself
+    document.querySelector('meta[name="csrf-token"]').remove();
+    takeFormToken(page);
+    assert.equal(document.querySelector('meta[name="csrf-token"]'), null);
+
+    delete window.Livewire;
+    document.head.innerHTML = head;
+    document.body.innerHTML = body;
 });

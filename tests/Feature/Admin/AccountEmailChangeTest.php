@@ -775,19 +775,23 @@ it('signs the member\'s other devices out, keeps this one with a new session id,
     session()->setId(Str::random(40));
     session()->start();
     $before = session()->getId();
+    $token = session()->token();
     $other = Str::random(40);
     app('session.store')->getHandler()->write($other, 'a:0:{}');
     app(SignedInDevices::class)->record($user, $other, 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1', 1, null);
     DB::table('password_reset_tokens')->insert(['email' => $old, 'token' => Hash::make('x'), 'created_at' => now()]);
 
-    app(Tenancy::class)->enter(1, fn () => emToLastStep($user, $new)
+    $page = app(Tenancy::class)->enter(1, fn () => emToLastStep($user, $new)
         ->set('emailCode', emCode($new))->call('confirmEmailChange')
         ->assertHasNoErrors()->assertSee('1 thiết bị khác đã tự đăng xuất.'));
 
     expect(app('session.store')->getHandler()->read($other))->toBe('')
         ->and(session()->getId())->not->toBe($before)
+        ->and(session()->token())->toBeString()->not->toBe($token)
         ->and(auth()->id())->toBe($user->id)
         ->and(DB::table('password_reset_tokens')->where('email', $old)->exists())->toBeFalse();
+    // the page stays, so its next press needs the form token of that new session
+    $page->assertNoRedirect()->assertSeeHtml('data-screen="account" data-csrf="'.session()->token().'"');
 });
 
 it('only lets support staff look: the email change is refused during a support session', function (string $method): void {

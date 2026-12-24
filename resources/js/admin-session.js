@@ -29,6 +29,8 @@
 //    - a notice the server left for this page (an unknown address sent here) shows once as a toast.
 // 2. Livewire: a 419 answer (the page's form token expired) opens "Phiên đã hết hạn" instead of
 //    the browser's own "This page has expired" box. "Tiếp tục làm việc" answered 419 does the same.
+//    A page that stays while its session is made new (a new password, a new sign-in email) carries the
+//    new form token in data-csrf on its component; the page takes it over (takeFormToken).
 // 3. Error pages (errors/partials/view): "Tải lại trang", the 429 countdown that keeps "Thử lại" off
 //    until the wait is over, "Sao chép mã" for the fault's reference, and on "Phiên đã hết hạn" the
 //    same «Xoá chữ và thoát» as the dialog when this device keeps unsaved text (expiredExit).
@@ -92,6 +94,25 @@ function markActivity() {
 
 function csrfToken() {
     return document.querySelector('meta[name="csrf-token"]')?.content ?? '';
+}
+
+// The form token `root` (a Livewire component's element, just redrawn) carries in data-csrf becomes the
+// page's. Livewire and every script here read the frame's meta tag, which only a full load writes; the
+// plain forms (sign out) that carried the token before get it too. Nothing happens on a frame without
+// that tag: Livewire reads data-csrf itself there.
+export function takeFormToken(root) {
+    const token = root?.getAttribute?.('data-csrf');
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    if (!token || !meta || meta.content === token) {
+        return;
+    }
+    const before = meta.content;
+    meta.content = token;
+    document.querySelectorAll('input[name="_token"]').forEach((input) => {
+        if (input.value === before) {
+            input.value = token;
+        }
+    });
 }
 
 function returnPath() {
@@ -654,6 +675,7 @@ document.addEventListener('alpine:init', () => {
 // A Livewire answer is a request the server counted; a 419 means the form token expired with the
 // session — open "Phiên đã hết hạn" (which signs in again and comes back) instead of Livewire's box.
 document.addEventListener('livewire:init', () => {
+    window.Livewire.hook('morphed', ({ el }) => takeFormToken(el));
     window.Livewire.interceptRequest(({ onResponse, onError }) => {
         onResponse(({ response }) => {
             if (signedIn && keptAlive(response.status)) {
