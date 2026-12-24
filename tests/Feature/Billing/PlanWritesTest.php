@@ -618,13 +618,22 @@ describe('products in a plan without them', function (): void {
         $list = fn () => plwIn(1, fn () => Livewire::actingAs($member)->test(ProductIndex::class));
         $form = fn () => plwIn(1, fn () => Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid]));
         $preview = route('admin.catalog.preview', ['ulid' => $product->ulid]);
+        // the address in its field: a link as drawn, and as the browser decides again
+        $linked = static function (string $html): bool {
+            expect(preg_match('#<a x-show="open"[^>]*>#', $html, $tag))->toBe(1)
+                ->and($html)->toContain('return this.opens && this.live !== null');
+
+            return ! str_contains($tag[0], 'style="display: none"');
+        };
 
         $list()->assertSeeHtml($preview)->assertDontSee(__('catalog.view_on_site'));
         $form()->assertViewHas('publicUrl', null)->assertDontSee(__('catalog.view_on_site'))->assertSeeHtml('data-opens="0"');
+        expect($linked($form()->html()))->toBeFalse();
 
         config(['tenancy.writes_by_plan' => false]);
         $list()->assertDontSeeHtml($preview)->assertSee(__('catalog.view_on_site'));
         $form()->assertViewHas('publicUrl', fn (?string $url): bool => $url !== null)->assertSee(__('catalog.view_on_site'))->assertSeeHtml('data-opens="1"');
+        expect($linked($form()->html()))->toBeTrue();
     });
 
     it('says in an empty list that the plan takes no new product', function (): void {
