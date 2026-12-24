@@ -822,6 +822,7 @@
     "import.picture_in_trash": "This picture is in the library's Trash. Restore it from the Trash to use it again.",
     "import.picture_same_file": "The library already has this very picture, so that one is used.",
     "import.storage_full": "Storage is full, so the import stopped here. Empty the Trash or get more storage, then import again.",
+    "import.storage_left": "This picture is :size, but the website has only :left of space left, so the import stopped here. Empty the Trash or get more storage, then import again.",
     "import.pictures_forbidden": "You do not have permission to upload pictures to this website.",
     "admin.audit.act.import.run.finished": "Imported content from an old website",
     "entries.unnamed": "(unnamed)",

@@ -26,7 +26,10 @@ final class PictureRefusal
             'not_an_image', 'unsupported_type' => new DraftRefusal(ImportProblem::TypeRefused, (string) __('import.picture_type')),
             'too_large', 'image_too_large' => new DraftRefusal(ImportProblem::TooLarge, (string) __('import.picture_too_large')),
             'url_invalid' => new DraftRefusal(ImportProblem::FieldsInvalid, (string) __('import.picture_address_refused')),
-            'storage_full' => self::storageFull(),
+            // a picture larger than the room left does not mean that nothing is left
+            'storage_full' => ($room = $refused->room()) === null
+                ? self::storageFull()
+                : new DraftRefusal(ImportProblem::StorageFull, (string) __('import.storage_left', $room)),
             'storage_failed' => new DraftRefusal(ImportProblem::Fault, (string) __('import.fault')),
             default => in_array($refused->status(), self::GONE, true)
                 ? new DraftRefusal(ImportProblem::NotFound, (string) __('import.picture_not_found'))

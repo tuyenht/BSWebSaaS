@@ -822,6 +822,7 @@
     "import.picture_in_trash": "Ảnh này đang nằm trong Thùng rác của thư viện. Hãy khôi phục từ Thùng rác để dùng lại.",
     "import.picture_same_file": "Thư viện đã có đúng ảnh này, nên ảnh đó được dùng.",
     "import.storage_full": "Đã hết dung lượng, nên lần nhập dừng tại đây. Hãy dọn Thùng rác hoặc nâng dung lượng rồi nhập lại.",
+    "import.storage_left": "Ảnh nặng :size, website chỉ còn :left dung lượng trống, nên lần nhập dừng tại đây. Hãy dọn Thùng rác hoặc nâng dung lượng rồi nhập lại.",
     "import.pictures_forbidden": "Bạn không có quyền tải ảnh lên website này.",
     "admin.audit.act.import.run.finished": "Nhập nội dung từ website cũ",
     "entries.unnamed": "(không tên)",

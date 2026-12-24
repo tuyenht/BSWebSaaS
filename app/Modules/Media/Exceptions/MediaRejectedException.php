@@ -67,6 +67,19 @@ final class MediaRejectedException extends DomainException
         return is_int($status) ? $status : null;
     }
 
+    /**
+     * The file's size and the space left, as written, when it is refused for space while some is left; else null.
+     *
+     * @return array{size: string, left: string}|null
+     */
+    public function room(): ?array
+    {
+        $size = $this->replace['size'] ?? null;
+        $left = $this->replace['left'] ?? null;
+
+        return $this->reason === 'storage_full' && is_string($size) && is_string($left) ? ['size' => $size, 'left' => $left] : null;
+    }
+
     /** The sentence to show, in the current locale. */
     public function userMessage(): string
     {

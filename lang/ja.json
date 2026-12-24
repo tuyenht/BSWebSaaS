@@ -822,6 +822,7 @@
     "import.picture_in_trash": "この画像はライブラリのゴミ箱にあります。もう一度使うには、ゴミ箱から復元してください。",
     "import.picture_same_file": "ライブラリに同じ画像がすでにあるため、その画像を使います。",
     "import.storage_full": "容量がいっぱいになったため、ここで取り込みを停止しました。ゴミ箱を空にするか容量を増やしてから、もう一度取り込んでください。",
+    "import.storage_left": "画像は :size ですが、サイトの空き容量は :left しかないため、ここで取り込みを停止しました。ゴミ箱を空にするか容量を増やしてから、もう一度取り込んでください。",
     "import.pictures_forbidden": "このウェブサイトに画像をアップロードする権限がありません。",
     "admin.audit.act.import.run.finished": "以前のウェブサイトから内容を取り込み",
     "entries.unnamed": "（名称未設定）",

@@ -16,6 +16,7 @@ use App\Modules\Import\Support\LocalPictures;
 use App\Modules\Media\Jobs\DropFreedObjects;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Support\Bytes;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
@@ -935,7 +936,8 @@ describe('what ends a call', function (): void {
             // more room comes first
             expect($report->goesOn)->toBeFalse()
                 ->and(ipxSaid($report))->toBe(['created', 'failed storage_full', 'not_reached not_reached', 'skipped already_here'])
-                ->and($report->items[1]->problem)->toBe(__('import.storage_full'))
+                // the file is 70 bytes over 1 MB, and a.png took 70 of the 1 MB there is
+                ->and($report->items[1]->problem)->toBe(__('import.storage_left', ['size' => Bytes::size(11 * 104858), 'left' => Bytes::size(1023 * 1024)]))
                 ->and($this->asked)->toBe(['a.png', 'to.png'])
                 ->and(ipxRows('media'))->toHaveCount(1)
                 ->and(ipxStored())->toHaveCount(1);
@@ -945,8 +947,13 @@ describe('what ends a call', function (): void {
     it('downloads nothing for a website that is full already', function (): void {
         ipxOld(['a.png' => ipxPng()]);
 
-        ipxRoom(0, fn () => expect(ipxSaid(ipxImport(['a.png', 'b.png'], ipxMember())))->toBe(['failed storage_full', 'not_reached not_reached'])
-            ->and($this->asked)->toBe([]));
+        ipxRoom(0, function (): void {
+            $report = ipxImport(['a.png', 'b.png'], ipxMember());
+
+            expect(ipxSaid($report))->toBe(['failed storage_full', 'not_reached not_reached'])
+                ->and($report->items[0]->problem)->toBe(__('import.storage_full'))
+                ->and($this->asked)->toBe([]);
+        });
     });
 
     it('begins no picture once the time is up, and still tells which are here', function (): void {

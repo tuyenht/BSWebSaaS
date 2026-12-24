@@ -822,6 +822,7 @@
     "import.picture_in_trash": "这张图片在图片库的回收站中。如需再次使用，请从回收站恢复。",
     "import.picture_same_file": "图片库中已有完全相同的图片，因此使用现有图片。",
     "import.storage_full": "存储空间已满，因此导入在此停止。请清理回收站或升级存储空间后重新导入。",
+    "import.storage_left": "图片大小为 :size，网站仅剩 :left 可用空间，因此导入在此停止。请清理回收站或升级存储空间后重新导入。",
     "import.pictures_forbidden": "您没有权限向此网站上传图片。",
     "admin.audit.act.import.run.finished": "从旧网站导入内容",
     "entries.unnamed": "（未命名）",
