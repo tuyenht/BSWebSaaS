@@ -226,6 +226,7 @@ final class BandEditor extends Component
                 'locale_invalid' => 'band_err_lang_off',
                 'blocks_invalid', 'blocks_too_many' => 'band_err_body',
                 'outside_category_limits' => 'reason_outside_category_limits',
+                'section_read_only' => 'reason_section_read_only',
                 default => 'band_err_generic',
             }), 'error');
 

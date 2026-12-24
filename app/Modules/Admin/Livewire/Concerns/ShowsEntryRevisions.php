@@ -12,6 +12,7 @@ use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\RevisionRestoreRejectedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Queries\EntryRevisions;
@@ -204,7 +205,7 @@ trait ShowsEntryRevisions
             $this->revRefusal = $refused->userMessage();
 
             return false;
-        } catch (EntryCapReachedException $full) {
+        } catch (EntryCapReachedException|SectionReadOnlyException $full) {
             $this->revRefusal = $full->getMessage();
 
             return false;
