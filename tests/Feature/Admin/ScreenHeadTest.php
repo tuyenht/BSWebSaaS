@@ -172,6 +172,7 @@ it('points every guide step at a mark its screen draws, counting a shared part\'
         'pricing' => ['livewire/platform/pricing/index.blade.php'],
         'settings.domains' => ['livewire/settings/domains.blade.php', 'livewire/settings/domains-body.blade.php'],
         'settings.redirects' => ['livewire/settings/redirects.blade.php'],
+        'settings.system-info' => ['livewire/platform/settings/general.blade.php'],
     ];
     $marks = function (string $source): array {
         preg_match_all('/data-guide="([^"]*)"/', $source, $m);

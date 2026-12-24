@@ -138,6 +138,9 @@ final class SettingsMenu
     private static function platform(): array
     {
         return [
+            self::group('platform', [
+                self::item('system-info', 'platform.settings.general', 'admin.system_info', 'ri-information-2'),
+            ]),
             self::group('ops', [
                 self::item('system-email', 'platform.settings.email', 'admin.system_email', 'ri-mail-send'),
                 self::item('system-social', 'platform.settings.social', 'admin.system_social', 'ri-shield-user'),

@@ -46,7 +46,7 @@ it('shows super_admin every console section', function (): void {
         ->assertSee(route('platform.sites.index'))
         ->assertSee(route('platform.audit.index'))
         ->assertSee(route('platform.plans.index'))
-        ->assertSee(route('platform.settings.email')); // super-only
+        ->assertSee(route('platform.settings.general')); // super-only
 });
 
 it('shows support tenants+sites+audit but not the super-only Settings', function (): void {
@@ -58,7 +58,7 @@ it('shows support tenants+sites+audit but not the super-only Settings', function
         ->assertSee(route('platform.sites.index'))
         ->assertSee(route('platform.audit.index'))
         ->assertDontSee(route('platform.plans.index'))
-        ->assertDontSee(route('platform.settings.email'));
+        ->assertDontSee(route('platform.settings.general'));
 });
 
 it('shows billing only the Tenants and Plans sections', function (): void {
@@ -70,7 +70,7 @@ it('shows billing only the Tenants and Plans sections', function (): void {
         ->assertSee(route('platform.plans.index'))
         ->assertDontSee(route('platform.sites.index'))
         ->assertDontSee(route('platform.audit.index'))
-        ->assertDontSee(route('platform.settings.email'));
+        ->assertDontSee(route('platform.settings.general'));
 });
 
 it('forbids a tenant user (no platform role) on the platform host', function (): void {
@@ -99,7 +99,7 @@ it('groups the console nav under headings with an icon per link, in the design o
         ->and(array_map(fn (NavItem $i): ?string => $i->icon, $links))
         ->toBe(['ri-building-2', 'ri-window', 'ri-price-tag-3', 'ri-calendar-schedule', 'ri-file-shield-2', 'ri-login-circle', 'ri-settings-3'])
         ->and(array_map(fn (NavItem $i): ?string => $i->url, $links))
-        ->toBe([route('platform.tenants.index'), route('platform.sites.index'), route('platform.plans.index'), route('platform.pricing.index'), route('platform.audit.index'), route('platform.support.index'), route('platform.settings.email')]);
+        ->toBe([route('platform.tenants.index'), route('platform.sites.index'), route('platform.plans.index'), route('platform.pricing.index'), route('platform.audit.index'), route('platform.support.index'), route('platform.settings.general')]);
 });
 
 it('marks only the current page link active, its detail and sibling pages included', function (string $route, string $active): void {
