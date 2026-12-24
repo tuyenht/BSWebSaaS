@@ -178,7 +178,7 @@ it('counts the Trash, and reads full exactly when the next page or product is re
     dtrPlan();
     dtrRows($model, 9, trashed: 6);
     $member = dtrMember();
-    $refusal = fn (): ?string => app(Tenancy::class)->enter(1, fn (): ?string => app($cap)->refusal());
+    $refusal = fn (): ?string => app(Tenancy::class)->enter(1, fn (): ?string => $cap === EntryCap::class ? app(EntryCap::class)->refusal('page') : app($cap)->refusal());
 
     $card = dtrCard($member);
     expect(dtrStates($card)[$meter])->toBe('warn')

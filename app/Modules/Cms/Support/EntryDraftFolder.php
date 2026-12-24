@@ -22,8 +22,9 @@ use LogicException;
  * Called by the roads that take an entry offline, inside their transaction and after they set the
  * new status — writing while the entry is still published would move live routes. Content that no
  * longer passes the editor's checks (a language whose layout uses a retired block, a category that
- * would leave the approval workflow) is skipped and named in the audit line rather than blocking
- * the entry from going offline. No revision is recorded: nothing new reached visitors.
+ * would leave the approval workflow), and a page's kind the plan's number of pages has no room for, is
+ * skipped and named in the audit line rather than blocking the entry from going offline. No revision
+ * is recorded: nothing new reached visitors.
  *
  * An address is composed from the slug (a post's under its main category), and a fold may change
  * either in any language. The applier moves no route of offline content, and putting the entry back
@@ -68,7 +69,7 @@ final readonly class EntryDraftFolder
             'skipped_locales' => $applied['skipped'],
             'status' => $entry->status,
             'dropped_media' => $applied['dropped_media'],
-        ]);
+        ] + ($applied['skipped_kind'] !== null ? ['skipped_page_kind' => $applied['skipped_kind']] : []));
 
         return true;
     }
