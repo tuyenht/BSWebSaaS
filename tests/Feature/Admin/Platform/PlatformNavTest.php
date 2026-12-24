@@ -95,11 +95,11 @@ it('groups the console nav under headings with an icon per link, in the design o
         ->toBe([__('admin.platform_nav_customers'), __('admin.platform_nav_plans'), __('admin.platform_nav_operations')]);
 
     $links = array_merge(...array_map(fn (NavSection $s): array => $s->items, $sections));
-    expect(array_map(fn (NavItem $i): string => $i->key, $links))->toBe(['tenants', 'sites', 'plans', 'pricing', 'audit', 'support', 'settings'])
+    expect(array_map(fn (NavItem $i): string => $i->key, $links))->toBe(['tenants', 'sites', 'plans', 'pricing', 'staff', 'audit', 'support', 'settings'])
         ->and(array_map(fn (NavItem $i): ?string => $i->icon, $links))
-        ->toBe(['ri-building-2', 'ri-window', 'ri-price-tag-3', 'ri-calendar-schedule', 'ri-file-shield-2', 'ri-login-circle', 'ri-settings-3'])
+        ->toBe(['ri-building-2', 'ri-window', 'ri-price-tag-3', 'ri-calendar-schedule', 'ri-user-star', 'ri-file-shield-2', 'ri-login-circle', 'ri-settings-3'])
         ->and(array_map(fn (NavItem $i): ?string => $i->url, $links))
-        ->toBe([route('platform.tenants.index'), route('platform.sites.index'), route('platform.plans.index'), route('platform.pricing.index'), route('platform.audit.index'), route('platform.support.index'), route('platform.settings.general')]);
+        ->toBe([route('platform.tenants.index'), route('platform.sites.index'), route('platform.plans.index'), route('platform.pricing.index'), route('platform.staff.index'), route('platform.audit.index'), route('platform.support.index'), route('platform.settings.general')]);
 });
 
 it('marks only the current page link active, its detail and sibling pages included', function (string $route, string $active): void {
@@ -113,6 +113,7 @@ it('marks only the current page link active, its detail and sibling pages includ
     'customer detail' => ['platform.tenants.show', 'tenants'],
     'website detail' => ['platform.sites.show', 'sites'],
     'audit log' => ['platform.audit.index', 'audit'],
+    'platform staff' => ['platform.staff.index', 'staff'],
     'support sessions' => ['platform.support.index', 'support'],
     'plan editor' => ['platform.plans.edit', 'plans'],
     'price board' => ['platform.pricing.index', 'pricing'],
@@ -151,7 +152,7 @@ it('renders the sidebar with headings, the current page marked, and no link with
         ->and($html)->toMatch('~<a href="'.preg_quote(route('platform.audit.index'), '~').'"[^>]*aria-current="page"~');
 
     // Screens the design still waits on have no route, so nothing points at them.
-    foreach (['/site-types', '/staff', '/impersonate'] as $path) {
+    foreach (['/site-types', '/impersonate'] as $path) {
         expect($html)->not->toContain('href="http://'.$host.$path);
     }
 });

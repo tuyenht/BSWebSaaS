@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Audit\AuditService;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Audit\Models\SiteActivity;
 use App\Modules\Identity\Models\User;
@@ -176,8 +177,10 @@ final readonly class AuditLogFilter
      * Who did it is settled here too, in SQL, so no filter, search or list can tell more than the screen says:
      *   - what someone did on another website (AuditCatalog::SITE_DONE_ELSEWHERE), and what the platform
      *     wrote as its own work: no person, address, device or support session at all;
-     *   - what the platform's staff did outside a support session: the platform's name, no address and no
-     *     device. A support session's own rows name the staff member, as the website was told it would.
+     *   - what the platform's staff did outside a support session (said on the row when it was written,
+     *     never read off who is on the staff now: they may have been a member here before): the platform's
+     *     name, no address and no device. A support session's own rows name the staff member, as the
+     *     website was told it would.
      *
      * $narrow may add a condition on the person or the support session as stored, for the indexes on
      * them: it only spares reading, so the caller asks for the same thing again on the rows it gets.
@@ -197,21 +200,20 @@ final readonly class AuditLogFilter
         $marks = fn (array $values): string => $values === [] ? 'NULL' : implode(', ', array_fill(0, count($values), '?'));
         $members = DB::table('model_has_roles')->select('model_id')->where('site_id', $siteId)->where('model_type', (new User)->getMorphClass());
 
-        $staff = app(PlatformAccess::class)->operatorIds();
         $nobody = 'action IN ('.$marks(AuditCatalog::SITE_DONE_ELSEWHERE).') OR actor_label IN ('.$marks(AuditEntryView::SYSTEM_LABELS).')';
-        $byStaff = "impersonator_id IS NULL AND action NOT LIKE 'support.%' AND actor_id IN (".$marks($staff).')';
+        $byStaff = "impersonator_id IS NULL AND action NOT LIKE 'support.%' AND meta->>'".AuditService::BY_PLATFORM."' = 'true'";
         $ofNobody = [...AuditCatalog::SITE_DONE_ELSEWHERE, ...AuditEntryView::SYSTEM_LABELS];
 
         // a plain subquery, which PostgreSQL folds into the query around it: the order, the website and the
         // time are still read from the indexes
         $settled = DB::table('site_activity')->select(['id', 'ulid', 'created_at', 'action', 'site_id', 'meta'])
-            ->selectRaw("CASE WHEN {$nobody} OR ({$byStaff}) THEN NULL ELSE actor_id END AS actor_id", [...$ofNobody, ...$staff])
-            ->selectRaw("CASE WHEN {$nobody} THEN NULL WHEN {$byStaff} THEN ? ELSE actor_label END AS actor_label", [...$ofNobody, ...$staff, app(PlatformBrand::class)->name()]);
+            ->selectRaw("CASE WHEN {$nobody} OR ({$byStaff}) THEN NULL ELSE actor_id END AS actor_id", $ofNobody)
+            ->selectRaw("CASE WHEN {$nobody} THEN NULL WHEN {$byStaff} THEN ? ELSE actor_label END AS actor_label", [...$ofNobody, app(PlatformBrand::class)->name()]);
         foreach (['impersonator_id', 'impersonator_label', 'support_session_ulid'] as $column) {
             $settled->selectRaw("CASE WHEN {$nobody} THEN NULL ELSE {$column} END AS {$column}", $ofNobody);
         }
         foreach (['ip_address', 'user_agent'] as $column) {
-            $settled->selectRaw("CASE WHEN {$nobody} OR ({$byStaff}) OR (user_agent = ? AND ip_address = ?) THEN NULL ELSE {$column} END AS {$column}", [...$ofNobody, ...$staff, AuditEntryView::COMMAND_AGENT, AuditEntryView::COMMAND_ADDRESS]);
+            $settled->selectRaw("CASE WHEN {$nobody} OR ({$byStaff}) OR (user_agent = ? AND ip_address = ?) THEN NULL ELSE {$column} END AS {$column}", [...$ofNobody, AuditEntryView::COMMAND_AGENT, AuditEntryView::COMMAND_ADDRESS]);
         }
         $settled->where('site_id', $siteId)
             ->where(fn (TableQuery $w) => $w
