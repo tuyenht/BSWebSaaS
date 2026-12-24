@@ -41,7 +41,6 @@ use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Entitlement\Entitlement;
-use App\Modules\Tenancy\Entitlement\PlanWrites;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
@@ -452,18 +451,7 @@ final class Index extends Component
         }
         $this->guardRow('delete', $product);
         $product->delete();
-        $this->say(__('catalog.toast_trashed', ['name' => $this->nameOf($product)]), 'success', $this->restorable(['kind' => 'untrash', 'ulid' => $ulid]));
-    }
-
-    /**
-     * «Hoàn tác» for a move to the Trash, offered only while the plan lets a product come back.
-     *
-     * @param  array<string, mixed>  $undo
-     * @return array<string, mixed>|null
-     */
-    private function restorable(array $undo): ?array
-    {
-        return app(PlanWrites::class)->productsWritable() ? $undo : null;
+        $this->say(__('catalog.toast_trashed', ['name' => $this->nameOf($product)]), 'success', ['kind' => 'untrash', 'ulid' => $ulid]);
     }
 
     /** Back from the Trash as a draft (the product is not on the website until someone publishes it again). */
@@ -827,7 +815,7 @@ final class Index extends Component
         $this->say(
             $done === 1 && $last !== null ? __('catalog.toast_trashed', ['name' => $this->loadedName($last)]) : __('catalog.bulk_trashed', ['count' => $done]),
             'success',
-            $this->restorable(['kind' => 'bulk_untrash', 'items' => $undo]),
+            ['kind' => 'bulk_untrash', 'items' => $undo],
         );
     }
 
@@ -1785,14 +1773,14 @@ final class Index extends Component
      * A write from the browser: refused unless the plan has the catalog and the policy allows
      * $ability on products at all. Asked before any product is looked up, so the answer (403) is
      * the same for a product that exists and one that does not. Then the plan, in words: with no products
-     * in it nothing is changed or restored; the Trash and deleting for good stay open. $plan false leaves
-     * that to the action, for a write that answers in its own field.
+     * in it nothing is changed; the Trash and deleting for good stay open, and a restore is asked of the
+     * product itself (guardRow()). $plan false leaves that to the action, for a write that answers in its own field.
      */
     private function guardWrite(string $ability, bool $plan = true): void
     {
         abort_unless($this->entitled(), 403);
         Gate::authorize($ability, Product::class);
-        if ($plan && ! in_array($ability, ['viewAny', 'delete', 'forceDelete'], true)) {
+        if ($plan && ! in_array($ability, ['viewAny', 'delete', 'forceDelete', 'restore'], true)) {
             ProductsReadOnlyException::guard();
         }
     }
@@ -1830,10 +1818,16 @@ final class Index extends Component
         return app(CategoryScopes::class)->allowedTaxonomyIds($this->actingUser(), CategoryScopes::PRODUCTS);
     }
 
-    /** A write on one product found by products(): the policy asked about the product itself (its category limits). */
+    /**
+     * A write on one product found by products(): the policy asked about the product itself (its category
+     * limits), then for a restore the plan (one moved to the Trash a moment ago comes back all the same).
+     */
     private function guardRow(string $ability, Product $product): void
     {
         Gate::authorize($ability, $product);
+        if ($ability === 'restore') {
+            ProductsReadOnlyException::guardRestore($product);
+        }
     }
 
     private function actingUser(): User

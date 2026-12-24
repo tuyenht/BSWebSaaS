@@ -576,7 +576,6 @@ final class Editor extends Component
     {
         abort_if($this->ulid === null, 404);
         abort_unless($this->entitled(), 403);
-        ProductsReadOnlyException::guard();
 
         $back = DB::transaction(function () use ($asDraft): ?Product {
             $product = Product::onlyTrashed()->where('ulid', $this->ulid)->lockForUpdate()->first();
@@ -585,6 +584,7 @@ final class Editor extends Component
                 return Product::query()->where('ulid', $this->ulid)->first();
             }
             $this->authorize('restore', $product);
+            ProductsReadOnlyException::guardRestore($product);
             $product->restore();
             if ($asDraft) {
                 $product->forceFill(['status' => 'draft'])->save();
@@ -711,7 +711,7 @@ final class Editor extends Component
         $this->screen = 'trash';
         $this->mayRestore = Gate::allows('restore', $product);
         $this->checked = null;
-        $this->say(Cast::string(__('catalog.toast_trashed', ['name' => $name !== '' ? $name : ($this->name !== '' ? $this->name : __('catalog.untitled'))])), app(PlanWrites::class)->productsWritable() ? 'trash' : null);
+        $this->say(Cast::string(__('catalog.toast_trashed', ['name' => $name !== '' ? $name : ($this->name !== '' ? $this->name : __('catalog.untitled'))])), 'trash');
     }
 
     /**

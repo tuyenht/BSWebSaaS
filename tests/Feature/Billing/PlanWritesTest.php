@@ -322,6 +322,7 @@ describe('products in a plan without them', function (): void {
         $gone = plwProduct('Đồ gá bỏ');
         $binned = plwProduct('Đồ gá trong thùng rác');
         app(Tenancy::class)->enter(1, fn () => $binned->delete());
+        $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();   // no slip any more: the plan decides
         $before = plwStored();
         $words = __('catalog.err_plan_read_only');
         $list = fn () => Livewire::actingAs($member)->test(ProductIndex::class);
@@ -344,11 +345,42 @@ describe('products in a plan without them', function (): void {
         plwIn(1, function () use ($list, $kept, $gone, $binned): void {
             // ticking rows is no write: they may still go to the Trash together
             $list()->call('toggleSelect', [$gone->ulid])->assertSet('selected', [$gone->ulid])
-                ->call('bulkTrash')->assertSet('undoOp', null);   // no «Hoàn tác»: the plan would refuse it
+                ->call('bulkTrash');
             expect(Product::query()->where('ulid', $gone->ulid)->exists())->toBeFalse();
-            $list()->call('trash', $kept->ulid)->assertSet('undoOp', null);
+            $list()->call('trash', $kept->ulid);
             $list()->call('setTab', 'trash')->call('forceDelete', $binned->ulid);
             expect(Product::withTrashed()->where('ulid', $binned->ulid)->exists())->toBeFalse();
+        });
+    });
+
+    it('takes a slip back: a product moved to the Trash a moment ago returns as it was, a later one does not', function (): void {
+        $member = plwMember();
+        [$one, $two, $three] = [plwProduct('Đồ gá một'), plwProduct('Đồ gá hai'), plwProduct('Đồ gá ba')];
+        app(Tenancy::class)->enter(1, fn () => Product::query()->update(['status' => 'published']));
+        $words = __('catalog.err_plan_read_only');
+        $list = fn () => Livewire::actingAs($member)->test(ProductIndex::class);
+        $live = fn (): array => Product::query()->where('status', 'published')->orderBy('id')->pluck('ulid')->all();
+        $all = [$one->ulid, $two->ulid, $three->ulid];
+
+        plwIn(1, function () use ($list, $live, $all, $member): void {
+            $list()->call('trash', $all[0])->call('undoLast');
+            expect($live())->toBe($all);
+            $list()->call('toggleSelect', [$all[1], $all[2]])->call('bulkTrash')->call('undoLast');
+            expect($live())->toBe($all);
+            Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $all[0]])
+                ->call('trash')->assertSet('screen', 'trash')->call('undoLast')->assertSet('screen', 'form');
+            expect($live())->toBe($all);
+        });
+
+        plwIn(1, function () use ($list, $live, $all, $words, $member): void {
+            $row = $list()->call('trash', $all[0]);
+            $rows = $list()->call('toggleSelect', [$all[1]])->call('bulkTrash');
+            $editor = Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $all[2]])->call('trash');
+            $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
+            $row->call('undoLast')->assertSet('toastMsg', $words);
+            $rows->call('undoLast')->assertSet('toastMsg', $words);
+            $editor->call('undoLast')->assertDispatched('bs-toast', text: $words)->assertSet('screen', 'trash');
+            expect($live())->toBe([]);
         });
     });
 
@@ -374,6 +406,7 @@ describe('products in a plan without them', function (): void {
             expect(plwStored())->toBe($before);
 
             $binned = $open()->call('trash')->assertSet('screen', 'trash');
+            $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
             $binned->call('restore')->assertDispatched('bs-toast', text: $words)->assertSet('screen', 'trash');
             expect(Product::onlyTrashed()->where('ulid', $product->ulid)->exists())->toBeTrue();
         });
@@ -769,6 +802,30 @@ describe('a content pack', function (): void {
                 : new PlanItem($planned->item, PlanItem::UPDATE, $planned->current, ['parent' => 'tax:post_cat/tin-tuc'] + $planned->desired, null, $planned->recordId), $plan->items);
             app(Applier::class)->apply(new Plan($plan->pack, $plan->siteUlid, $plan->siteName, $plan->host, $items, [], [], [], $plan->ledger, $plan->media), $planner);
         })))->toThrow(SectionReadOnlyException::class, __('entries.err_plan_section_read_only', ['section' => 'Tin tức']));
+    });
+
+    it('makes a trashed post again where the pack puts it, though it was trashed from a section the plan does not give', function (): void {
+        plwPlan($this->packSite, ['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX] + PLW_SECTIONS);
+        app()->forgetScopedInstances();
+        [$exit, $output] = ContentPacks::load();
+        expect($exit)->toBe(0, $output);
+        $category = fn (string $slug): int => Cast::int(TaxonomyTranslation::query()->where('slug', $slug)->value('taxonomy_id'));
+        $post = plwIn($this->packSite, function () use ($category): Entry {
+            $post = Entry::query()->whereHas('translations', fn ($query) => $query->where('slug', 'thiet-ke-mau'))->firstOrFail();
+            $post->assignCategories([$category('tin-tuc')]);
+            $post->delete();
+            SiteFeature::query()->create(['feature_key' => 'sections.news', 'value' => false]);
+
+            return $post;
+        });
+        $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
+        app()->forgetScopedInstances();
+
+        [$exit, $output] = ContentPacks::load('demo-co', ['post:thiet-ke-mau']);
+
+        expect($exit)->toBe(0, $output);
+        plwIn($this->packSite, fn () => expect($post->fresh()->trashed())->toBeFalse()
+            ->and($post->fresh()->taxonomies()->pluck('taxonomies.id')->all())->toBe([$category('dich-vu')]));
     });
 
     it('loads in a plan that takes them all', function (): void {
