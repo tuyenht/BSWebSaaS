@@ -37,7 +37,6 @@ use Laravel\Passport\Token;
 
 const MCP_OAUTH_MIGRATION = 'migrations/2153_01_01_000000_create_oauth_tables.php';
 const MCP_GRANTS_MIGRATION = 'migrations/2154_01_01_000000_create_mcp_grants_table.php';
-const MCP_TRADED_MIGRATION = 'migrations/2156_01_01_000000_add_code_traded_at_to_mcp_grants.php';
 const MCP_TABLES = ['oauth_clients', 'oauth_auth_codes', 'oauth_access_tokens', 'oauth_refresh_tokens', 'mcp_grants'];
 
 beforeEach(function (): void {
@@ -208,10 +207,9 @@ it('builds mcp_grants as a website table whose rows the app can neither delete n
         ->toBe('CREATE INDEX mcp_grants_site_id_created_at_id_index ON public.mcp_grants USING btree (site_id, created_at DESC, id DESC)');
 });
 
-it('rolls the migrations back and forward on a real database, the website table first', function (): void {
+it('rolls both migrations back and forward on a real database, the website table first', function (): void {
     $oauth = require database_path(MCP_OAUTH_MIGRATION);
     $grants = require database_path(MCP_GRANTS_MIGRATION);
-    $traded = require database_path(MCP_TRADED_MIGRATION);
     $shape = mcpShape();
     $previous = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_admin');
@@ -220,12 +218,7 @@ it('rolls the migrations back and forward on a real database, the website table 
         // the applications cannot go while the website table still names them
         expect(fn () => DB::transaction(fn () => $oauth->down()))->toThrow(QueryException::class, 'mcp_grants_oauth_client_id_foreign');
 
-        DB::transaction(fn () => $traded->down());
-        expect(mcpShape()['mcp_grants']['columns'])->not->toHaveKey('code_traded_at')
-            ->and(mcpShape()['mcp_grants']['updatable'])->toBe(['last_used_at', 'revoked_at', 'revoked_by_id', 'scopes']);
-
         foreach ([1, 2] as $_) {    // twice is harmless
-            DB::transaction(fn () => $traded->down());
             DB::transaction(fn () => $grants->down());
             DB::transaction(fn () => $oauth->down());
         }
@@ -234,13 +227,11 @@ it('rolls the migrations back and forward on a real database, the website table 
         foreach ([1, 2] as $_) {
             DB::transaction(fn () => $oauth->up());
             DB::transaction(fn () => $grants->up());
-            DB::transaction(fn () => $traded->up());
         }
         expect(mcpShape())->toEqual($shape);
     } finally {
         DB::transaction(fn () => $oauth->up());
         DB::transaction(fn () => $grants->up());
-        DB::transaction(fn () => $traded->up());
         DB::setDefaultConnection($previous);
     }
 });
