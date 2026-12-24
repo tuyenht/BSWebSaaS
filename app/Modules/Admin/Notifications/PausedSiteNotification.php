@@ -36,10 +36,10 @@ use Throwable;
  * «Signing in opens it» is said only when that is so now for this person; otherwise the mail says what
  * holds it, or that signing in shows how.
  *
- * Leaves through the platform's outbox only, waits for the next day once the platform's daily ceiling is
- * reached (MailKinds::PLATFORM_CAPPED), is tried again like the account mails, and is encrypted on
- * the queue (it names the person and the website). The names are the customer's own: one that could carry
- * a link or markup is left out.
+ * Leaves through the platform's outbox only, waits for the next day once its share of the platform's
+ * daily ceiling is used (MailKinds::PLATFORM_CAPPED), is tried again like the account mails, and is encrypted on
+ * the queue (it names the person and the website). The names are the customer's own: the subject and the
+ * sentences leave out one that could carry a link or markup.
  */
 final class PausedSiteNotification extends Notification implements ShouldBeEncrypted, ShouldQueue
 {

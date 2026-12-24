@@ -46,9 +46,6 @@ final readonly class MailQuotaGate
 
     private const int NOTICE_TTL_SECONDS = 172_800;
 
-    /** Between two websites' held bulk mails: ten a minute at most. */
-    private const int BULK_SLOT_SECONDS = 6;
-
     /** @throws MailHeld */
     public function reserve(MailSendContext $context): void
     {
@@ -293,19 +290,24 @@ final readonly class MailQuotaGate
         return CarbonImmutable::now('UTC')->addDay()->startOfDay()->addSeconds(random_int(0, 900));
     }
 
-    /** How much of the platform's ceiling bulk mail may see used before it waits; a wrong value: none. */
+    /** How much of the platform's ceiling bulk mail may see used before it waits: blank = 50, a wrong value = none. */
     private static function bulkPercent(): int
     {
-        $percent = filter_var(config('mail.quota.platform_bulk_percent'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 100]]);
+        $set = config('mail.quota.platform_bulk_percent');
+        if ($set === null || (is_string($set) && trim($set) === '')) {
+            return 50;
+        }
+        $percent = filter_var($set, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 100]]);
 
         return $percent === false ? 0 : $percent;
     }
 
-    /** The website's own slot on the next UTC day, so that held bulk mails come due spread over it. */
+    /**
+     * Any time of the next UTC day, drawn again each time a mail is held: held bulk mails come due spread
+     * over it, and no website keeps a place that other mail has filled every day.
+     */
     private function nextBulkSlot(): CarbonImmutable
     {
-        $slot = app(CurrentSite::class)->id() % intdiv(86_400, self::BULK_SLOT_SECONDS);
-
-        return CarbonImmutable::now('UTC')->addDay()->startOfDay()->addSeconds($slot * self::BULK_SLOT_SECONDS);
+        return CarbonImmutable::now('UTC')->addDay()->startOfDay()->addSeconds(random_int(0, 86_399));
     }
 }

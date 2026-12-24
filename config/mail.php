@@ -175,8 +175,8 @@ return [
     | provider's own limit); a value saved in the platform settings (email / daily_cap) wins.
     | Unset = no platform ceiling.
     | platform_bulk_percent: mail sent in bulk (MailKinds::PLATFORM_CAPPED) waits for the next day once
-    | that share of the ceiling is used, so the rest stays for every other mail. Not a whole number
-    | from 0 to 100 = 0: all bulk mail waits while a ceiling is set.
+    | that share of the ceiling is used, so the rest stays for every other mail. Blank = 50; anything
+    | else that is not a whole number from 0 to 100 = 0: all bulk mail waits while a ceiling is set.
     |
     */
 

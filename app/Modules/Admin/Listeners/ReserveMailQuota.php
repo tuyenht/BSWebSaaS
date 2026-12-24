@@ -16,7 +16,8 @@ use Illuminate\Mail\Events\MessageSending;
  * Just before a website's mail leaves, once TenantMailer::apply() has picked the real outbox: a mail
  * of an ordinary kind going through the platform's shared outbox, sent under the MailQuota middleware,
  * takes its place on the website's day or is held back (MailHeld, caught by MailQuota). A bulk mail
- * (MailKinds::PLATFORM_CAPPED) is held by the platform's ceiling alone. Anything else
+ * (MailKinds::PLATFORM_CAPPED) is held once its share of the platform's ceiling is used, whatever the
+ * website's own limit. Anything else
  * passes untouched and is counted when it has left (RecordTenantMail).
  */
 final readonly class ReserveMailQuota

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Admin\Listeners\MailPausedSiteOwners;
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
+use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
@@ -392,7 +393,7 @@ it('sends a later pause its own mail', function (): void {
     expect($this->psmTransport->messages())->toHaveCount(2);
 });
 
-it('leaves a name that could carry a link out of the mail', function (): void {
+it('leaves a name that could carry a link out of the subject and the sentences', function (): void {
     psmOwner()->forceFill(['name' => 'Xem evil.example.com'])->save();
     DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['name' => 'shop.example.com']);
     psmRun(psmPause()[0]);
@@ -457,8 +458,13 @@ it('waits for the next day once the platform\'s daily ceiling is reached, and is
 
     $copies = Queue::pushed(SendQueuedNotifications::class);
     expect($this->psmTransport->messages())->toHaveCount(0)->and($copies)->toHaveCount(2)
-        // website 1's own slot on the next day
-        ->and($copies->last()->delay->format('Y-m-d H:i:s'))->toBe('2027-01-11 00:00:06');
+        ->and($copies->last()->delay->betweenIncluded(CarbonImmutable::parse('2027-01-11 00:00:00', 'UTC'), CarbonImmutable::parse('2027-01-11 23:59:59', 'UTC')))->toBeTrue();
+
+    // held again and again, it is not given the same time each day
+    foreach (range(1, 4) as $again) {
+        psmRun(Queue::pushed(SendQueuedNotifications::class)->last());
+    }
+    expect(Queue::pushed(SendQueuedNotifications::class)->skip(1)->map(fn (SendQueuedNotifications $held): int => $held->delay->getTimestamp())->unique()->count())->toBeGreaterThan(1);
 
     config(['mail.quota.platform_daily_cap' => null]);
     $this->travel(1)->days();
@@ -498,21 +504,31 @@ final class PsmUnlistedMail extends Illuminate\Notifications\Notification implem
 
 it('holds the bulk mail once half of the platform\'s day is used, and no other mail', function (): void {
     $owner = psmOwner();
+    psmTwoIdle();
     config(['mail.quota.platform_daily_cap' => 10]);
-    Cache::put('mail-platform-day:'.now('UTC')->toDateString(), 5, now()->addDay());
-    $job = psmPause()[0];
-    $job->connection = 'database';
-    psmRun($job);
-    expect($this->psmTransport->messages())->toHaveCount(0);
+    Cache::put('mail-platform-day:'.now('UTC')->toDateString(), 4, now()->addDay());
+    [$below, $atHalf] = psmPause(2);
+    $below->connection = $atHalf->connection = 'database';
+    psmRun($below);
+    expect($this->psmTransport->messages())->toHaveCount(1);
+    psmRun($atHalf);
+    expect($this->psmTransport->messages())->toHaveCount(1);
 
-    foreach ([new PsmUnlistedMail, new EmailOtpNotification('123456', 10)] as $mail) {
+    $invitation = new MemberInvitationNotification('https://a.test/moi/abc', 'A', 'Chủ website', [['name' => 'viewer', 'system' => true]], null, '30/11/2027');
+    foreach ([$invitation, new PsmUnlistedMail, new EmailOtpNotification('123456', 10)] as $mail) {
         app(Tenancy::class)->enter(1, fn () => $owner->notify($mail->forCurrentSite()));
-        psmRun(Queue::pushed(SendQueuedNotifications::class)->last());
+        $job = Queue::pushed(SendQueuedNotifications::class)->last();
+        $job->connection = 'database';
+        psmRun($job);
     }
-    expect($this->psmTransport->messages())->toHaveCount(2);
+    expect($this->psmTransport->messages())->toHaveCount(4);
 });
 
-it('takes the bulk share of the ceiling from the config, a wrong value as none', function (mixed $percent, int $sent): void {
+it('ships with half of the ceiling open to bulk mail', function (): void {
+    expect((require config_path('mail.php'))['quota']['platform_bulk_percent'])->toBe(50);
+});
+
+it('takes the bulk share of the ceiling from the config, a blank one as half and a wrong one as none', function (mixed $percent, int $sent): void {
     psmOwner();
     config(['mail.quota.platform_daily_cap' => 10, 'mail.quota.platform_bulk_percent' => $percent]);
     Cache::put('mail-platform-day:'.now('UTC')->toDateString(), 4, now()->addDay());
@@ -522,10 +538,10 @@ it('takes the bulk share of the ceiling from the config, a wrong value as none',
 
     expect($this->psmTransport->messages())->toHaveCount($sent);
 })->with([
-    'default' => [50, 1],
+    'half' => [50, 1],
     'as text' => ['50', 1],
+    'blank' => ['', 1],
     'smaller' => [40, 0],
-    'empty' => ['', 0],
     'not a number' => ['half', 0],
     'over the whole' => [500, 0],
 ]);
