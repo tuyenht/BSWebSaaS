@@ -13,12 +13,10 @@
     $bound = $attributes->has(':aria-checked') || $attributes->has('x-bind:aria-checked');
     $state = new \Illuminate\View\ComponentAttributeBag([
         'aria-checked' => $checked === null && $bound ? null : ($checked ? 'true' : 'false'),
-        'disabled' => (bool) $disabled,
-        'aria-disabled' => $disabled ? 'true' : null,
     ]);
     $rest = $attributes->except(['id', 'class']);
     if ($disabled) {
         $rest = $rest->whereDoesntStartWith('wire:click');
     }
 @endphp
-<button type="button" {{ $attributes->only('id') }} {{ $attributes->only('class')->merge(['class' => $row ? 'switch-row' : 'switch hit-area']) }} role="switch" {{ $state }} {{ $rest }}>{{ $row ? $slot : '' }}</button>
+<button type="button" {{ $attributes->only('id') }} {{ $attributes->only('class')->merge(['class' => $row ? 'switch-row' : 'switch hit-area']) }} role="switch" {{ $state }} @if ($disabled) disabled aria-disabled="true" @endif {{ $rest }}>{{ $row ? $slot : '' }}</button>
