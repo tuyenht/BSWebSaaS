@@ -163,8 +163,8 @@ final readonly class EmailChangeReversals
      *    in with it and makes new ones;
      *  - an invitation to the platform's staff the account sent, or sent again, from that line on and that
      *    nobody has accepted is withdrawn, on record; older ones stay. How many it sent from that line on
-     *    were accepted by now, to the staff and to websites, is on this undo's own record: whoever accepted
-     *    stays, and is for a person to look at;
+     *    were accepted by now, to the staff and to the websites it still has a role on, is on this undo's own
+     *    record: whoever accepted stays, and is for a person to look at;
      *  - a sign-in code, a reset or invitation link and an email change waiting on the account go;
      *  - this request is used, and so are those of the account's LATER changes: their «old» address is
      *    one the account was moved to after this change, and must not take it back again. Requests of
@@ -241,7 +241,8 @@ final readonly class EmailChangeReversals
             // an account that did not get its address back is found by the one it had until now
             $label = $outcome === EmailReversalOutcome::Restored ? $user->email : $previousEmail;
             $this->staffInvitations->handle($user, $label, $since);
-            // after the withdrawal, which waits for an acceptance under way
+            // after the withdrawal, which waits for an acceptance to the staff that is under way; one to a website
+            // not committed yet is not counted
             $staffJoined = $this->quietly(fn (): int => $this->staffInvitations->accepted($user, $since));
             $websitesJoined = $this->quietly(fn (): array => $this->sentInvitations->accepted($user, $since));
 
@@ -262,7 +263,7 @@ final readonly class EmailChangeReversals
                     'social_links_removed' => $links,
                     'authenticator_removed' => $hadApp && ! $keepsApp,
                     'devices_signed_out' => $ended,
-                    // null: could not be read
+                    // null: could not be read; 0 websites: none on those the account still has a role on
                     'staff_invitations_accepted' => $staffJoined,
                     'website_invitations_accepted' => $websitesJoined['count'] ?? null,
                     // the account is on more websites than were read: there may be more
@@ -431,7 +432,14 @@ final readonly class EmailChangeReversals
      */
     private function endSessions(User $user): ?int
     {
-        return $this->quietly(fn (): int => $this->devices->signOutOthers($user, '')['members']);
+        try {
+            // each session has its own savepoint there
+            return $this->devices->signOutOthers($user, '')['members'];
+        } catch (Throwable $e) {
+            report($e);
+
+            return null;
+        }
     }
 
     /**

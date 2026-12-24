@@ -6,8 +6,10 @@ namespace App\Modules\Admin\Support;
 
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use SessionHandlerInterface;
+use Throwable;
 
 /**
  * A member's signed-in devices ("Phiên đăng nhập" on My account): a small index kept next to the
@@ -292,18 +294,30 @@ final readonly class SignedInDevices
      * devices were signed out and how many support sessions ended (kept apart: the member's count
      * never includes a support session).
      *
+     * Each one ends in a savepoint of its own: one that fails stays signed in, the others end all the same,
+     * and the first failure is thrown once all were tried. A caller that carries on after it must not put
+     * the whole call in a savepoint: that would undo the end rows of support sessions that are over.
+     *
      * @return array{members: int, support: int}
      */
     public function signOutOthers(User $user, string $currentSessionId): array
     {
         $currentKey = self::keyOf($currentSessionId);
         $ended = ['members' => 0, 'support' => 0];
+        $failure = null;
         foreach ($this->entries($user, $currentKey, null) as $key => $entry) {
             if ($key === $currentKey) {
                 continue;
             }
-            $this->end($user, $key, $entry);
-            $ended[$entry['kind'] === self::KIND_SUPPORT ? 'support' : 'members']++;
+            try {
+                DB::transaction(fn () => $this->end($user, $key, $entry));
+                $ended[$entry['kind'] === self::KIND_SUPPORT ? 'support' : 'members']++;
+            } catch (Throwable $e) {
+                $failure ??= $e;
+            }
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
 
         return $ended;
@@ -359,9 +373,14 @@ final readonly class SignedInDevices
             }
             if (! hash_equals($entry['fp'], $fingerprint)) {
                 // signed in under a password the member no longer has: out now rather than at its next
-                // request (a support session on record, as any end); the asking one is re-seeded by its own request
+                // request (a support session on record, as any end); the asking one is re-seeded by its own request.
+                // One that fails is reported and left to that next request
                 if ($key !== $currentKey) {
-                    $this->end($user, $key, $entry);
+                    try {
+                        DB::transaction(fn () => $this->end($user, $key, $entry));
+                    } catch (Throwable $e) {
+                        report($e);
+                    }
                 }
 
                 continue;

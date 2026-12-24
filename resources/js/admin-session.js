@@ -99,20 +99,37 @@ function csrfToken() {
 // The form token `root` (a Livewire component's element, just redrawn) carries in data-csrf becomes the
 // page's. Livewire and every script here read the frame's meta tag, which only a full load writes; the
 // plain forms (sign out) that carried the token before get it too. Nothing happens on a frame without
-// that tag: Livewire reads data-csrf itself there.
+// that tag: Livewire reads data-csrf itself there. Going back to a page kept from before brings its old
+// token back with it, so the tokens replaced are remembered and replaced again (takeFormTokenAgain).
+const replacedTokens = new Set();
+let formToken = null;
+
 export function takeFormToken(root) {
     const token = root?.getAttribute?.('data-csrf');
     const meta = document.querySelector('meta[name="csrf-token"]');
     if (!token || !meta || meta.content === token) {
         return;
     }
-    const before = meta.content;
-    meta.content = token;
+    replacedTokens.add(meta.content);
+    replacedTokens.delete(token);
+    formToken = token;
+    putFormToken(meta);
+}
+
+function putFormToken(meta) {
+    meta.content = formToken;
     document.querySelectorAll('input[name="_token"]').forEach((input) => {
-        if (input.value === before) {
-            input.value = token;
+        if (replacedTokens.has(input.value)) {
+            input.value = formToken;
         }
     });
+}
+
+function takeFormTokenAgain() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    if (meta && replacedTokens.has(meta.content)) {
+        putFormToken(meta);
+    }
 }
 
 function returnPath() {
@@ -671,6 +688,8 @@ document.addEventListener('alpine:init', () => {
     window.Alpine.data('bsSupportBar', supportBar);
     window.Alpine.data('bsWiped', wipedNotice);
 });
+
+document.addEventListener('livewire:navigated', takeFormTokenAgain);
 
 // A Livewire answer is a request the server counted; a 419 means the form token expired with the
 // session — open "Phiên đã hết hạn" (which signs in again and comes back) instead of Livewire's box.

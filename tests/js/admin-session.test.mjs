@@ -935,6 +935,15 @@ test('a page that stays takes the form token its redrawn component carries, for 
     hooks.morphed({ el: document.getElementById('bell') });
     assert.deepEqual(inPage(), ['new', 'new', 'another']);
 
+    // back to a page kept from before: its old token is replaced again, a page with a token of its own is left alone
+    const [meta, form] = [document.querySelector('meta[name="csrf-token"]'), document.querySelector('input[name="_token"]')];
+    meta.content = form.value = 'old';
+    document.dispatchEvent(new window.CustomEvent('livewire:navigated'));
+    assert.deepEqual(inPage(), ['new', 'new', 'another']);
+    meta.content = form.value = 'newest';
+    document.dispatchEvent(new window.CustomEvent('livewire:navigated'));
+    assert.deepEqual(inPage(), ['newest', 'newest', 'another']);
+
     // a frame without the tag: Livewire reads data-csrf itself
     document.querySelector('meta[name="csrf-token"]').remove();
     takeFormToken(page);

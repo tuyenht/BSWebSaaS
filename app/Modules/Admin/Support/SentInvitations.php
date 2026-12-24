@@ -151,7 +151,7 @@ final readonly class SentInvitations
 
     /**
      * How many invitations $user sent to websites at $since or later have been accepted, on the SITES websites
-     * read; and whether $user is on more than those. For the record of an account taken back
+     * read (those $user still has a role on: one it was taken off is not asked); and whether $user is on more. For the record of an account taken back
      * (EmailChangeReversals): it asks nothing of this browser's right, and whatever fails is thrown, with
      * the page's own website the current one again.
      *

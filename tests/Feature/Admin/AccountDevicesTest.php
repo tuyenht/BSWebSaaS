@@ -622,6 +622,24 @@ it('changes the password even when signing the other devices out meets a lock co
     Exceptions::assertReported(DeadlockException::class);
 });
 
+it('ends the other devices when one support session meets a lock conflict, and only then says that it failed', function (): void {
+    $user = dvMember();
+    $before = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $over = dvSupportCode($user, 1)], ago: 1);
+    $stuck = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $code = dvSupportCode($user, 1)], ago: 2);
+    $phone = dvOtherDevice($user, DV_IPHONE, ago: 3);
+    $met = lockConflictOnce('insert into "audit_logs"', [SupportSessions::ENDED, $code]);
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        expect(fn () => dvDevices()->signOutOthers($user, ''))->toThrow(DeadlockException::class);
+    });
+
+    // the ended ones stay ended, on record; the one that failed is as it was
+    expect($met())->toBeTrue()
+        ->and(dvAlive($before))->toBeFalse()->and(dvEndRows($over))->toHaveCount(1)
+        ->and(dvAlive($stuck))->toBeTrue()->and(dvEndRows($code))->toBe([])
+        ->and(dvAlive($phone))->toBeFalse();
+});
+
 it('says only that the password changed when no other device was signed in', function (): void {
     $user = dvMember();
     dvThisSession();
