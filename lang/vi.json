@@ -13562,6 +13562,7 @@
     "admin.promo_toast_approved": "Đã duyệt. «:name» chạy từ :date.",
     "admin.promo_toast_approved_over": "Đã duyệt, nhưng «:name» đã qua thời điểm kết thúc nên không chạy.",
     "admin.promo_toast_rejected": "Đã từ chối.",
+    "admin.promo_toast_over_already": "Chương trình đã hết hạn nên không cần dừng nữa.",
     "admin.promo_toast_stopped": "Đã dừng chương trình.",
     "admin.promo_edit_customers": "Sửa danh sách khách",
     "admin.promo_uses": "Lượt đã dùng",

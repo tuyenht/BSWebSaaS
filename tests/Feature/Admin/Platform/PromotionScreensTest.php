@@ -847,7 +847,7 @@ it('leaves a promotion that ended while its page was open as it is', function ()
     $page = Livewire::actingAs(psnStaff())->test(Show::class, ['promotion' => $ulid])->set('stopOpen', true);
     psnForce($ulid, ends_at: now()->subHour());
 
-    $page->call('stop')->assertSet('refused', ['page' => psnWords(PromotionRefused::NOT_APPROVED)])->assertSet('stopOpen', false);
+    $page->call('stop')->assertSet('refused', [])->assertSet('toast', __('admin.promo_toast_over_already'))->assertSet('stopOpen', false);
     expect(psnRow($ulid)->status)->toBe(Promotion::APPROVED);
 });
 

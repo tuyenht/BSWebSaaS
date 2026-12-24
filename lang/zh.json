@@ -13562,6 +13562,7 @@
     "admin.promo_toast_approved": "已批准。“:name”自 :date 起运行。",
     "admin.promo_toast_approved_over": "已批准，但“:name”已过结束时间，因此不会运行。",
     "admin.promo_toast_rejected": "已拒绝。",
+    "admin.promo_toast_over_already": "该活动已结束，无需再停止。",
     "admin.promo_toast_stopped": "活动已停止。",
     "admin.promo_edit_customers": "编辑客户名单",
     "admin.promo_uses": "已使用记录",

@@ -82,12 +82,12 @@
                                         <td class="[overflow-wrap:anywhere]">@include('admin::livewire.platform.promotions.partials.offers')</td>
                                         @foreach ([[PromotionText::uses($row), PromotionText::share($row['used_count'], $row['max_uses'])], [PromotionText::budget($row), PromotionText::share($row['used_vnd'], $row['budget_vnd'])]] as [$words, $share])
                                             <td class="tabular-nums">
-                                                {{ $words }}
+                                                <span class="whitespace-nowrap">{{ $words }}</span>
                                                 <span class="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-track" aria-hidden="true"><span class="block h-1.5 rounded-full bg-primary-text" style="width: {{ $share }}%"></span></span>
                                             </td>
                                         @endforeach
                                         <td class="tabular-nums">{{ PromotionText::period($row) }}</td>
-                                        <td><x-bs-admin::badge :soft="true" :color="PromotionText::tone($row['state'])">{{ PromotionText::state($row['state']) }}</x-bs-admin::badge></td>
+                                        <td><x-bs-admin::badge class="whitespace-nowrap" :soft="true" :color="PromotionText::tone($row['state'])">{{ PromotionText::state($row['state']) }}</x-bs-admin::badge></td>
                                     </tr>
                                 @endforeach
                             </tbody>

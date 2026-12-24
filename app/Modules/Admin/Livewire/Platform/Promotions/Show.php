@@ -160,7 +160,9 @@ final class Show extends Component
         $this->act(function (User $actor): void {
             // over since the page was opened: there is nothing left to stop
             if ((app(PromotionBoard::class)->one($actor, $this->ulid)['state'] ?? '') === 'over') {
-                throw new PromotionRefused(PromotionRefused::NOT_APPROVED);
+                $this->say(PromotionText::say('toast_over_already'), 'info');
+
+                return;
             }
             app(StopPromotion::class)->handle($actor, $this->ulid);
             $this->say(PromotionText::say('toast_stopped'), 'info');

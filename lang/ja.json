@@ -13562,6 +13562,7 @@
     "admin.promo_toast_approved": "承認しました。「:name」は:dateから実施します。",
     "admin.promo_toast_approved_over": "承認しましたが、「:name」は終了日時を過ぎているため実施されません。",
     "admin.promo_toast_rejected": "却下しました。",
+    "admin.promo_toast_over_already": "このキャンペーンはすでに終了しているため、停止する必要はありません。",
     "admin.promo_toast_stopped": "プログラムを停止しました。",
     "admin.promo_edit_customers": "お客様リストを編集",
     "admin.promo_uses": "これまでの利用",
