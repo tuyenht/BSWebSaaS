@@ -864,6 +864,7 @@ it('offers the upgrade on a section outside the plan only while the platform inv
     config(['support.mailbox' => 'help@example.test']);
     app(UpgradeInvitation::class)->set(true);
     $member = errorMember($maySee ? 'manager' : 'editor', $permissions);
+    errorMember('site-boss', ['settings.manage']);
 
     $html = (string) $this->actingAs($member)->get('http://a.test/admin/_fault/shop')->assertForbidden()->getContent();
     app(UpgradeInvitation::class)->set(false);
@@ -872,7 +873,9 @@ it('offers the upgrade on a section outside the plan only while the platform inv
         ->not->toContain(e(__('errors.lock.line')))
         ->and(str_contains($html, e(__('admin.plan_lock.cta'))))->toBe($maySee)
         ->and(str_contains($html, 'href="mailto:help@example.test"'))->toBe($maySee)
-        ->and(str_contains($html, 'data-te-why'))->toBe(! $maySee);
+        ->and(str_contains($html, 'data-te-why'))->toBe(! $maySee)
+        // whoever may not see the plan reads which roles can
+        ->and(str_contains($html, 'site-boss'))->toBe(! $maySee);
 
     $off = (string) $this->actingAs($member)->get('http://a.test/admin/_fault/shop')->assertForbidden()->getContent();
     expect($off)->toContain(e(__('errors.lock.title', ['module' => 'Sản phẩm'])), e(__('errors.lock.line')))

@@ -339,6 +339,16 @@ function applyThemeAttributes(attributes) {
     }
 }
 
+// A choice made while a reset was on its way is newer than the reset's answer: its axis stays.
+function withoutPending(attributes) {
+    const { axes } = themeConfig();
+    const kept = { ...attributes };
+    for (const field of Object.keys(readPendingTheme())) {
+        delete kept[axes[field]?.attr];
+    }
+    return kept;
+}
+
 async function postTheme(url, method, body) {
     const token = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
     const response = await fetch(url, {
@@ -442,8 +452,8 @@ document.addEventListener('alpine:init', () => {
                 if (response.ok) {
                     const { attributes } = await response.json();
                     const size = this.state.sidebar_size;
-                    applyThemeAttributes(attributes);
-                    this.ownTextSize = false;
+                    applyThemeAttributes(withoutPending(attributes));
+                    this.ownTextSize = readPendingTheme().text_size !== undefined;
                     this._read();
                     this._refold(size);
                     window.Livewire?.dispatch('admin-look-saved');
@@ -461,9 +471,12 @@ document.addEventListener('alpine:init', () => {
                 const response = await postTheme(resetUrl, 'DELETE', { axis: 'text_size' });
                 if (response.ok) {
                     const { attributes } = await response.json();
-                    const spec = axes.text_size;
-                    document.documentElement.setAttribute(spec.attr, attributes[spec.attr]);
-                    this.ownTextSize = false;
+                    // a size picked since the press stays
+                    const newer = readPendingTheme().text_size !== undefined;
+                    if (!newer) {
+                        document.documentElement.setAttribute(axes.text_size.attr, attributes[axes.text_size.attr]);
+                    }
+                    this.ownTextSize = newer;
                     this._read();
                     window.Livewire?.dispatch('admin-look-saved');
                 }
@@ -504,6 +517,10 @@ document.addEventListener('alpine:init', () => {
                 writePendingTheme(pending);
 
                 if (response.ok) {
+                    // a saved size is the member's own, also after a reset answered in between
+                    if (fields.text_size !== undefined) {
+                        this.ownTextSize = true;
+                    }
                     // Adopt the server's resolved attributes (heals site-default drift),
                     // except on axes that still have a newer unsaved change.
                     const { attributes } = await response.json();
@@ -518,6 +535,7 @@ document.addEventListener('alpine:init', () => {
                         document.documentElement.toggleAttribute('data-scheme-auto', 'data-scheme-auto' in attributes);
                     }
                     window.__adminSchemeAuto?.();
+                    window.__adminContrastAuto?.();
                     this._read();
                     this._refold(size);
                     window.Livewire?.dispatch('admin-look-saved');
@@ -533,6 +551,10 @@ document.addEventListener('alpine:init', () => {
     });
 
     window.Alpine.store('adminTheme').retryPending();
+
+    // "Theo máy": theme-boot repaints <html> on a device switch (its listener is the earlier one);
+    // the store reads it again, so the top bar's light/dark button shows what the page shows.
+    window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', () => window.Alpine.store('adminTheme')._read());
 });
 
 // Settings fold, kept in step with the page wire:navigate brings in (also fires on the first load).

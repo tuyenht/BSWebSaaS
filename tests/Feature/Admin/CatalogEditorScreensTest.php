@@ -92,6 +92,15 @@ describe('the cards in place of the form', function (): void {
         DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->update(['enabled' => false]);
         app()->forgetInstance(Entitlement::class);
 
+        // with no role that may see the plan, the sentence names the website's manager
+        if (! $maySee) {
+            app(Tenancy::class)->enter(1, function () use ($member): void {
+                app(UpgradeInvitation::class)->set(true);
+                expect(Livewire::actingAs($member)->test(Index::class)->html())->toContain(e(__('errors.lock.ask_manager')));
+            });
+        }
+        cesMember(['settings.manage'], 'site-boss');
+
         app(Tenancy::class)->enter(1, function () use ($member, $maySee): void {
             foreach ([true, false] as $invites) {
                 app(UpgradeInvitation::class)->set($invites);
@@ -104,7 +113,7 @@ describe('the cards in place of the form', function (): void {
                         ->and(str_contains($html, 'data-plan-lock-cta'))->toBe($invites && $maySee)
                         ->and(str_contains($html, e(__('catalog.plan_support'))))->toBe(! $invites);
                     // whoever may not see the plan reads who can
-                    expect(str_contains($html, 'xem được gói'))->toBe($invites && ! $maySee);
+                    expect(str_contains($html, e(__('errors.lock.ask', ['groups' => 'site-boss']))))->toBe($invites && ! $maySee);
                 }
             }
         });

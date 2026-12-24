@@ -32,6 +32,7 @@ final readonly class PlanOffer
 
         $maySee = Gate::allows('settings.manage');
         $mailto = SupportChannels::all()['mailto'];
+        $holders = $maySee ? [] : AdminErrorPages::rolesHolding('settings.manage');
 
         return [
             'title' => Cast::string(__('errors.lock.up_title', ['module' => $name])),
@@ -41,7 +42,11 @@ final readonly class PlanOffer
                 default => 'errors.lock.benefit_any',
             })),
             'href' => $maySee && $mailto !== '' ? $mailto : null,
-            'ask' => $maySee ? null : Cast::string(__('errors.lock.ask', ['groups' => implode(', ', AdminErrorPages::rolesHolding('settings.manage'))])),
+            'ask' => match (true) {
+                $maySee => null,
+                $holders === [] => Cast::string(__('errors.lock.ask_manager')),
+                default => Cast::string(__('errors.lock.ask', ['groups' => implode(', ', $holders)])),
+            },
         ];
     }
 }

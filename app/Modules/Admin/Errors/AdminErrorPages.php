@@ -59,7 +59,8 @@ use Throwable;
  * Tenancy: inside a request whose site is resolved, the page reads only what the admin frame reads
  * already (menu, roles of this site), on "Phiên đã hết hạn" the site's zone and day format, and on a paused
  * website why it was paused and, for its customer's owner, how many websites their plan allows, in the
- * request's own tenant transaction. With no site (the
+ * request's own tenant transaction; on a section outside the plan, the platform's upgrade switch and,
+ * for a member who may not see the plan, the roles of this site that may (PlanOffer). With no site (the
  * platform host, maintenance before any middleware, a 419 before the site is resolved) it reads no
  * tenant table: everything comes from config and the session.
  */

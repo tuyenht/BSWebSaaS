@@ -8564,6 +8564,7 @@
     "errors.lock.benefit_menus": "Tự sắp xếp menu đầu và chân website mà không cần nhờ kỹ thuật.",
     "errors.lock.benefit_any": "Tính năng này có trong gói cao hơn.",
     "errors.lock.ask": "Chỉ :groups xem được gói — nhờ họ nâng gói giúp bạn",
+    "errors.lock.ask_manager": "Chỉ người quản lý website xem được gói — nhờ họ nâng gói giúp bạn",
     "errors.lock.this_item": "Mục này",
     "errors.notfound.title": "Không tìm thấy nội dung này",
     "errors.notfound.line": "Có thể đã chuyển vào Thùng rác, đã xóa hẳn hoặc đường dẫn đã cũ — không phải lỗi của máy bạn.",
