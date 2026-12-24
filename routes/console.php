@@ -176,6 +176,10 @@ Schedule::command('contact:prune-clicks')->daily()->withoutOverlapping(720);
 // record points at any more (consent_records, consent_notices).
 Schedule::command('consent:prune')->dailyAt('03:45')->timezone('UTC')->withoutOverlapping(720);
 
+// Retention: the abuse reports about free-trial websites are kept 12 months (abuse_reports). On one
+// machine a night, should the scheduler ever run on several.
+Schedule::command('abuse-reports:purge')->dailyAt('03:25')->timezone('UTC')->withoutOverlapping(720)->onOneServer();
+
 // Retention: in-app notifications are kept 90 days (site_notifications).
 Schedule::command('notifications:prune')->daily()->withoutOverlapping(720);
 

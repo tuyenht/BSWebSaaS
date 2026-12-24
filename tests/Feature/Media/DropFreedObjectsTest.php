@@ -411,6 +411,7 @@ it('searches every column that can hold a file’s address, or says why not', fu
         'subscriptions' => 'codes and states of what a website pays for',
         'billing_checkouts' => 'codes, states and the payment gateway\'s own pay link for one payment: never a file of the media library',
         'trial_claims' => 'a kind word and a keyed hash of an email or a phone number: never a file of the media library',
+        'abuse_reports' => 'what a visitor wrote to the platform about a website: no page shows it as a picture or a link',
         'legal_document_details' => 'a document\'s number, the name of the body that issued it and a state word: never a file of the media library',
         'import_runs' => 'a record of one import: the old website\'s host, kinds and states: never a file of the media library',
         'import_items' => 'one page or file of an import: its address on the old website, a kind, a state and a problem word; the file it brings becomes a media row',
