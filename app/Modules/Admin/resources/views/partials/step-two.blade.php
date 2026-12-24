@@ -7,7 +7,7 @@
     on the empty element at the end, so nothing here waits for its download).
     Expects: $email, $planeName, $host, $locked, $pkReady, $pkUnsupported, $pkBusy, $maskedEmail, $way,
     $wayName, $ways, $hasOther, $methodsOpen, $pkFallback, and the component's $phase, $method, $pkMsg,
-    $code, $offerKind, $offerCodesLeft, $offerBusy, $offerError (+ $codeSent and $resent for the email).
+    $code, $offerKind, $offerCodesLeft, $offerBusy, $offerError (+ $codeSent, $resent, $capText and $noCode for the email).
 --}}
 @php
     $recovery = $way === 'recovery';
@@ -31,7 +31,8 @@
         $pkRetry => $email ? __('auth.step2_sub_pk_fallback_email') : __('auth.step2_sub_pk_fallback_app'),
         $showPk => __('auth.step2_sub_pk'),
         $recovery => __('auth.step2_sub_recovery'),
-        $email => $pkReady ? __('auth.step2_sub_email_ask', ['email' => $maskedEmail]) : __('auth.step2_sub_email', ['email' => $maskedEmail]),
+        // with no code mailed the line never says one was
+        $email => $pkReady || $noCode ? __('auth.step2_sub_email_ask', ['email' => $maskedEmail]) : __('auth.step2_sub_email', ['email' => $maskedEmail]),
         default => __('auth.step2_sub_app'),
     };
 @endphp
@@ -152,7 +153,9 @@
                     <span>{{ $msg[2] }}</span>
                 </div>
             @endif
-            @if ($email && ($resent ?? '') === 'wait')
+            @if ($email && $capText !== null)
+                <div class="auth-alert auth-alert--error" id="step2-cap" role="alert">{{ $capText }}</div>
+            @elseif ($email && ($resent ?? '') === 'wait')
                 <div class="auth-alert auth-alert--error" role="alert">{{ __('auth.otp_resend_wait') }}</div>
             @endif
 
@@ -166,18 +169,26 @@
                 </div>
             @endif
             @if ($showForm)
+                @php
+                    // no email to look for when none was sent: the field then reads the cap's line above, or,
+                    // once the cap has lifted, that a code has to be asked for
+                    $noMail = $email && ! $recovery && $noCode;
+                    $codeHelp = $codeMsg === '' && $noMail && $capText !== null ? 'step2-cap' : 'step2-code-help';
+                @endphp
                 <form wire:submit="verify" class="auth-step-block" novalidate>
                     <label class="auth-label" for="code">{{ $recovery ? __('auth.recovery_label') : ($email ? __('auth.step2_label_email') : __('auth.step2_label_app')) }}</label>
                     <input id="code" type="text" wire:model="code" @if (! $showPk) autofocus @endif
                            autocomplete="one-time-code" inputmode="{{ $recovery ? 'text' : 'numeric' }}" maxlength="12"
                            placeholder="{{ $recovery ? 'ABCD-2345' : '123 456' }}"
                            class="auth-input auth-input--no-icon-left auth-input--no-action-right auth-input--code"
-                           aria-describedby="step2-code-help"
+                           aria-describedby="{{ $codeHelp }}"
                            @if ($codeMsg !== '') aria-invalid="true" @endif
                            @disabled($locked)>
                     @if ($codeMsg !== '')
                         <p class="auth-step-err" id="step2-code-help"><x-bs-admin::icon name="ri-error-warning" /><span>{{ $codeMsg }}</span></p>
-                    @else
+                    @elseif ($noMail && $capText === null)
+                        <p class="auth-step-hint" id="step2-code-help">{{ __('auth.step2_hint_email_none') }}</p>
+                    @elseif (! $noMail)
                         <p class="auth-step-hint" id="step2-code-help">{{ $recovery ? __('auth.step2_hint_recovery') : ($email ? __('auth.step2_hint_email') : __('auth.step2_hint_app')) }}</p>
                     @endif
                     <button type="submit" class="auth-submit" wire:loading.attr="aria-busy" wire:target="verify"

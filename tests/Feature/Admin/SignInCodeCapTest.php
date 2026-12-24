@@ -1,0 +1,172 @@
+<?php
+
+use App\Modules\Admin\Livewire\EmailOtpChallenge;
+use App\Modules\Admin\Livewire\Login;
+use App\Modules\Admin\Notifications\EmailOtpNotification;
+use App\Modules\Admin\Support\EmailOtp;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Support\ClientAddress;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
+use Livewire\Livewire;
+
+/*
+ * The code screen says a code was mailed only when one was. While an hourly cap holds the code back it
+ * says so, and from when a code can go out again, on arrival and on «Gửi lại mã», in the same words
+ * whichever cap is full.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    DB::connection('pgsql_admin')->statement('truncate site_settings, platform_settings restart identity cascade');
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    Notification::fake();
+    app()->setLocale('vi');
+    $this->travelTo('2026-12-24 03:00:00');
+    ccOnHost();
+});
+
+afterEach(fn () => RateLimiter::clear(ccCapKey('address')));
+
+function ccOnHost(): void
+{
+    app()->instance('request', Request::create('http://a.test/admin/login'));
+}
+
+function ccCapKey(string $cap, ?User $user = null): string
+{
+    return $cap === 'account' ? 'email-otp-send:'.$user?->id : 'email-otp-send-ip:'.sha1(ClientAddress::current());
+}
+
+/** An hourly cap filled up now: it lifts an hour from now. */
+function ccFill(string $cap, User $user): void
+{
+    foreach (range(1, $cap === 'account' ? 6 : 20) as $ignored) {
+        RateLimiter::hit(ccCapKey($cap, $user), 3600);
+    }
+}
+
+function ccMember(): User
+{
+    return User::factory()->create(['password' => Hash::make('mat-khau-dung-2026')]);
+}
+
+function ccPassPassword(User $user, string $password = 'mat-khau-dung-2026'): mixed
+{
+    return Livewire::test(Login::class)->set('email', $user->email)->set('password', $password)->call('login');
+}
+
+function ccText(string $key, string $time, int $minutes): string
+{
+    return __('auth.step2_cap_'.$key, ['time' => $time, 'minutes' => $minutes]);
+}
+
+it('says on arrival that no code went out, and from when one can', function (string $cap): void {
+    $user = ccMember();
+    ccFill($cap, $user);
+    $this->travel(20)->minutes();
+
+    ccPassPassword($user)->assertHasNoErrors();
+    Notification::assertNothingSent();
+
+    $page = Livewire::test(EmailOtpChallenge::class);
+    $page->assertSee(ccText('none', '11:00', 40))
+        ->assertDontSee('Nhập mã 6 số vừa gửi tới')
+        // no mail to look for; the field reads the line that says why
+        ->assertDontSee(__('auth.step2_hint_email'))->assertSeeHtml('aria-describedby="step2-cap"')->assertSeeHtml('id="step2-cap"');
+    // opened again, and after a wrong code, it still says so
+    Livewire::test(EmailOtpChallenge::class)->assertSee(ccText('none', '11:00', 40));
+    $page->set('code', '000000')->call('verify')->assertHasErrors('code')->assertSee(ccText('none', '11:00', 40))
+        ->assertSeeHtml('aria-describedby="step2-code-help"')->assertDontSee(__('auth.step2_hint_email'));
+    // in the language just switched to
+    app()->setLocale('en');
+    Livewire::test(EmailOtpChallenge::class)->assertSee(ccText('none', '11:00', 40))->assertSee('Many codes were sent');
+})->with(['account', 'address']);
+
+it('says it on arrival after a Google sign-in too', function (): void {
+    $user = ccMember();
+    ccFill('account', $user);
+    Cache::put('oauth-login:tok', ['uid' => $user->id, 'account' => $user->signInFingerprint(), 'nonce' => hash('sha256', 'n'), 'provider' => 'google', 'trusted' => false], 120);
+
+    $this->withCookie('oauth_login_nonce', 'n')->get('http://a.test/admin/oauth/finish?token=tok')->assertRedirect('http://a.test/admin/otp/challenge');
+    $this->get('http://a.test/admin/otp/challenge')->assertOk()->assertSee(ccText('none', '11:00', 60));
+    Notification::assertNothingSent();
+});
+
+it('says on «Gửi lại mã» how long the wait is, and that a code already mailed still works', function (string $cap): void {
+    $user = ccMember();
+    ccPassPassword($user);
+    Notification::assertSentToTimes($user, EmailOtpNotification::class, 1);
+    $page = Livewire::test(EmailOtpChallenge::class)->assertSee('Nhập mã 6 số vừa gửi tới')->assertDontSee('trong một giờ qua');
+
+    $this->travel(2)->minutes();
+    RateLimiter::clear(ccCapKey($cap, $user));
+    ccFill($cap, $user);
+    $page->call('resend')->assertSet('resent', 'cap')->assertNotDispatched('bs-toast')
+        ->assertSee(ccText('stands', '11:02', 60))->assertSee('Nhập mã 6 số vừa gửi tới')
+        ->assertSee(__('auth.step2_hint_email'))->assertSeeHtml('aria-describedby="step2-code-help"');
+    Notification::assertSentToTimes($user, EmailOtpNotification::class, 1);
+
+    // that code's ten minutes are over: there is none to type any more
+    $this->travel(9)->minutes();
+    $page->call('resend')->assertSee(ccText('none', '11:02', 51))->assertDontSee('Nhập mã 6 số vừa gửi tới');
+
+    // the hour is over: nothing holds a code back (the send itself is checked below)
+    $this->travel(51)->minutes();
+    expect(app(EmailOtp::class)->opensAt($user))->toBe(0);
+})->with(['account', 'address']);
+
+it('sends again once the cap lifted, and says so', function (): void {
+    $user = ccMember();
+    ccFill('account', $user);
+    $this->travel(50)->minutes();
+    ccPassPassword($user);
+    $page = Livewire::test(EmailOtpChallenge::class)->assertSee(ccText('none', '11:00', 10));
+
+    $this->travel(11)->minutes();
+    $page->call('resend')->assertDispatched('bs-toast')->assertSet('capUntil', 0)
+        ->assertSee('Nhập mã 6 số vừa gửi tới')->assertDontSee('trong một giờ qua');
+    Notification::assertSentToTimes($user, EmailOtpNotification::class, 1);
+    Livewire::test(EmailOtpChallenge::class)->assertDontSee('trong một giờ qua');
+});
+
+it('says that a code has to be asked for once the cap lifted and none went out', function (bool $openedBefore): void {
+    $user = ccMember();
+    ccFill('account', $user);
+    $this->travel(50)->minutes();
+    ccPassPassword($user);
+    $page = Livewire::test(EmailOtpChallenge::class)->assertSee(ccText('none', '11:00', 10));
+
+    $this->travel(11)->minutes();
+    $page = $openedBefore ? $page->call('$refresh') : Livewire::test(EmailOtpChallenge::class)->assertSet('capUntil', 0)->assertSet('resent', '');
+    $page->assertSee(__('auth.step2_hint_email_none'))->assertSeeHtml('aria-describedby="step2-code-help"')->assertSeeHtml('id="step2-code-help"')
+        ->assertDontSee('Nhập mã 6 số vừa gửi tới')->assertDontSee(__('auth.step2_hint_email'))->assertDontSee('trong một giờ qua');
+
+    $page->call('resend')->assertSee('Nhập mã 6 số vừa gửi tới')->assertSee(__('auth.step2_hint_email'))->assertDontSee(__('auth.step2_hint_email_none'));
+    Notification::assertSentToTimes($user, EmailOtpNotification::class, 1);
+})->with(['the page opened before' => [true], 'the page opened now' => [false]]);
+
+it('still answers a resend within the minute with the short wait', function (): void {
+    $user = ccMember();
+    ccPassPassword($user);
+    Livewire::test(EmailOtpChallenge::class)->call('resend')->assertSet('resent', 'wait')->assertSee(__('auth.otp_resend_wait'));
+});
+
+it('answers a wrong password the same whether the account\'s cap is full, free, or there is no account', function (): void {
+    $capped = ccMember();
+    ccFill('account', $capped);
+    $nobody = new User(['email' => 'khong-co@example.test']);
+
+    foreach ([$capped, ccMember(), $nobody] as $who) {
+        ccPassPassword($who, 'sai-mat-khau')->assertHasErrors('email')
+            ->assertSee(__('auth.invalid_credentials'))->assertDontSee('trong một giờ qua');
+        expect(session()->has('2fa'))->toBeFalse();
+    }
+});
