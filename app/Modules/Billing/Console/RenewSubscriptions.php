@@ -83,7 +83,12 @@ final class RenewSubscriptions extends Command
                     $after = [Cast::string($row->current_period_end), Cast::int($row->id)];
                     $ulid = Cast::string($row->ulid);
                     try {
-                        $checkout = $renewals->handle(Cast::int($row->id));
+                        try {
+                            $checkout = $renewals->handle(Cast::int($row->id));
+                        } catch (CheckoutRefused $e) {
+                            // nothing to pay: no order, as for a plan whose renewal is not due
+                            $checkout = $e->reason === CheckoutRefused::ZERO_TOTAL ? null : throw $e;
+                        }
                         if ($checkout !== null) {
                             $opened++;
                             $this->line("Opened renewal order {$checkout->code} of subscription {$ulid}: {$checkout->amountVnd} VND.");
@@ -94,12 +99,8 @@ final class RenewSubscriptions extends Command
                         $held++;
                         $this->heldBack($ulid, $e->reason, $e->text(), $e->getPrevious());
                     } catch (CheckoutRefused $e) {
-                        if ($e->reason !== CheckoutRefused::ZERO_TOTAL) {
-                            $held++;
-                            $this->heldBack($ulid, $e->reason, $e->text(), null);
-                        } elseif (Cast::bool($row->undated)) {
-                            $held += $this->undated(Cast::int($row->id), $ulid);
-                        }
+                        $held++;
+                        $this->heldBack($ulid, $e->reason, $e->text(), null);
                     } catch (Throwable $e) {
                         $failed++;
                         report($e);

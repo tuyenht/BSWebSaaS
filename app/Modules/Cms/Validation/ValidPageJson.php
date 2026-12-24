@@ -10,6 +10,7 @@ use App\Modules\Shared\Support\VideoEmbed;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\SlideButtons;
 use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
 
@@ -159,6 +160,13 @@ final readonly class ValidPageJson implements ValidationRule
 
             if (! is_array($block['props'])) {
                 $fail(__('entries.err_block_props_invalid', ['type' => $type]));
+
+                return;
+            }
+
+            // a slider whose band buttons are too large to put on its slides (SlideButtons::move left them)
+            if ($type === SlideButtons::TYPE && SlideButtons::tooLargeToMove($block['props'])) {
+                $fail(__('entries.err_body_too_large'));
 
                 return;
             }

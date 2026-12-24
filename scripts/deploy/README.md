@@ -30,7 +30,7 @@ before the dump.
 | declare (must be listed in `DECLARED`) | migration | stage each file from TARGET (blob checked) and run it alone while the old code serves; PgBouncer `restart -t 2` after every attempt of a flagged file; retry a lock timeout 3 times; schema delta before/after (new indexes valid, new FKs validated); every page of step 0 (`PAGES` plus `release_pages`) answers as before on the old code; removed or changed snapshot lines must equal `SCHEMA_REMOVED_OK` exactly (lines as the snapshot prints them: `col\|table\|column\|type\|null`, `idx\|table\|index\|valid`, `con\|table\|name\|type\|validated`; a column type keeps its spaces, e.g. `timestamp(0) with time zone`) |
 | | schedule | `schedule:list` before and after: the added and removed jobs must equal `SCHEDULE_ADDED` / `SCHEDULE_REMOVED` |
 | | sanitizer | `cms:resanitize-bodies --dry-run`; it writes only with `RESANITIZE=apply`, then runs `media:reconcile-content-usage` |
-| | permission | `rbac:sync` after the reload, then `octane:reload` once more (each worker keeps the permission list it first loads) |
+| | permission | `rbac:sync` after the reload, then `octane:reload` once more (each worker keeps the permission list it first loads); once per release, and again after a rollback, which syncs the old list back |
 | | composer-lock, npm, data, content-pack, ops-script | listed for review; content packs are reported only, never loaded |
 | | worker (`deploy/media-worker/`) | listed for review only: the media Worker on Cloudflare is deployed apart (`docs/runbooks/media-worker-deploy.md`), never by this engine |
 | stop | migration-edit (edited or deleted migration; an edited one passes only when `MIG_EDIT_OK` pins its exact bytes, see below), server (docker, deploy/ other than deploy/media-worker/, compose, Dockerfile, octane, artisan, any `public/*.php`, `.phtml`, `.phar` or `.htaccess`), unknown (also a name with a tab or newline) | stop |
@@ -73,7 +73,9 @@ in `ENV_DEFAULT_OK`.
 
 One-off commands (`ONEOFFS`) run after the reload. Each one follows preview → `apply <preview count>` →
 preview again (must print 0) → `verify` (the end state; also runs when a resume finds nothing left to apply).
-A mark makes sure a resume never applies twice.
+A mark makes sure a resume never applies twice. A rollback keeps these marks, since it keeps the data: a release
+whose old code undoes such work removes its mark (`oneoff-<name>`) in `release_rollback`, so that going forward
+again applies it again.
 
 `ONEOFFS_PRE` lists one-off commands that must finish before the new code serves its first request (a fill
 the new code reads). They run in step 7 between `optimize` and `octane:reload`: a fresh `artisan` exec there

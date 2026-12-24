@@ -36,6 +36,7 @@ use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentPublication;
 use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Forms\Models\Form;
@@ -369,8 +370,12 @@ final class Applier
         } else {
             $taxonomy = Taxonomy::query()->findOrFail($planned->recordId);
             $taxonomy->update($attributes);
+            if ($taxonomy->wasChanged('parent_id')) {
+                $this->sections->flush();   // an item before this one may have read its section under the old parent
+            }
         }
         $this->ids[$planned->item->key] = $taxonomy->id;
+        app(SectionWrites::class)->guardCategory($taxonomy);
 
         foreach (Cast::arr($desired['translations'] ?? null) as $locale => $row) {
             $row = Cast::arr($row);
@@ -556,6 +561,11 @@ final class Applier
         } else {
             $entry = Entry::withTrashed()->findOrFail($planned->recordId);
             if ($entry->trashed()) {
+                if ($isPost) {
+                    // the plan is asked about the section the pack puts the post in, not the one it was trashed from
+                    $entry->assignCategories(array_map($this->id(...), Cast::strings($desired['categories'] ?? [])));
+                    $entry->unsetRelation('taxonomies');
+                }
                 $entry->restore();   // a forced re-create of an item staff put in the trash
             }
             $this->recordRevisions($entry);
@@ -581,6 +591,8 @@ final class Applier
         if ($isPost) {
             $entry->assignCategories(array_map($this->id(...), Cast::strings($desired['categories'] ?? [])));
             $entry->unsetRelation('taxonomies');
+            // where the pack leaves the post: a section the plan does not give refuses the whole load
+            app(SectionWrites::class)->guard($entry);
         }
 
         foreach (Cast::arr($desired['translations'] ?? null) as $locale => $row) {

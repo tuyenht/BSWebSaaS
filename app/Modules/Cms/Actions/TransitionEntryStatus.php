@@ -15,6 +15,7 @@ use App\Modules\Cms\Support\EntryDraftFolder;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -181,6 +182,7 @@ final readonly class TransitionEntryStatus
         $governed = $this->workflows->forEntry($entry) !== null;
 
         if ($target === EntryStatus::Scheduled) {
+            app(SectionWrites::class)->guard($entry);   // a post taken offline or back to a draft is never asked
             if ($publishAt === null || $publishAt <= now()) {
                 throw new SchedulePastException;
             }

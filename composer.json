@@ -7,6 +7,7 @@
     "license": "proprietary",
     "require": {
         "php": "^8.5",
+        "altcha-org/altcha": "^2.5",
         "bacon/bacon-qr-code": "^3.1",
         "ezyang/htmlpurifier": "^4.19",
         "laravel/ai": "^1.5",
@@ -72,14 +73,14 @@
         ],
         "test": [
             "@php artisan config:clear --ansi",
-            "@php -d memory_limit=1G vendor/bin/pest"
+            "@php -d memory_limit=4G vendor/bin/pest"
         ],
         "qa": [
             "Composer\\Config::disableProcessTimeout",
             "@php vendor/bin/pint --test",
             "@php vendor/bin/phpstan analyse --no-progress --memory-limit=1G",
             "@php artisan lang:check",
-            "@php -d memory_limit=1G vendor/bin/pest"
+            "@php -d memory_limit=4G vendor/bin/pest"
         ],
         "post-autoload-dump": [
             "Illuminate\\Foundation\\ComposerScripts::postAutoloadDump",
