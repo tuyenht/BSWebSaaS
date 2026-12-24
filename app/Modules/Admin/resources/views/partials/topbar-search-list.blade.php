@@ -1,11 +1,11 @@
 {{--
-    The top bar's «Kết quả nhanh» (design board 01), inside bsTopSearch (layouts/app.blade.php):
+    The top bar's «Kết quả nhanh» (design board 01), inside bsTopSearch (partials/topbar-search.blade.php):
     $full = false: the drop-down under the field from 640px (uppercase heading, 30px tiles, the
     «Nhấn Enter để xem tất cả kết quả» foot when the results page exists);
     $full = true: the list of the phone's full-screen search (plain heading, 34px tiles, 52px rows).
     The rows are a listbox the field drives (aria-activedescendant): ↑ ↓ choose, Enter opens; a click
     opens the row's address (Ctrl/⌘/middle click: a new tab). Rows are text from the server (x-text); the
-    tile glyphs and the states' icons are the layout's <symbol>s, drawn once for both lists.
+    tile glyphs and the states' icons are that partial's <symbol>s, drawn once for both lists.
     The board's other states, in place of the rows: the hints with nothing typed (the drop-down's only),
     «Đang tìm…» while the answer is awaited (role=status), and «Chưa tìm được — …» in the danger ink with
     its icon and «Thử lại» when the answer is lost (read out once, by the shared live region below, not by a second alert; the cursor goes back to the field),
@@ -24,7 +24,7 @@
     'font-bold uppercase tracking-[0.04em]' => ! $full,
 ])>{{ __('admin.search_quick') }}</div>
 @unless ($full)
-    <div x-show="status === 'hint'" class="{{ $pad }} pt-1.5 pb-3 text-small/[1.5] text-text-muted">{{ __('admin.search_quick_hint') }}</div>
+    <div x-show="status === 'hint'" class="{{ $pad }} pt-1.5 pb-3 text-small/[1.5] text-text-muted">{{ $hint }}</div>
 @endunless
 <div x-show="status === 'loading'" role="status" aria-live="polite" @class([$pad, 'flex items-center gap-2.5 pt-2.5 pb-3.5 text-small text-text-muted'])>
     <svg class="size-5 size-[1.25em] shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true"><use href="#admin-search-ic-loading"></use></svg>{{ __('admin.search_page.searching') }}

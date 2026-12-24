@@ -327,6 +327,8 @@ it('rolls back and builds again', function (): void {
         $run('2125_01_01_000000_create_billing_attention_items', 'up');
         $run('2126_01_01_000000_add_composition_role_to_billing_items', 'up');
         customPlanSetsUp();
+        // the subscriptions table went with 2121: the columns added to it since come back too
+        $run('2180_01_01_000000_add_unpaid_end_to_subscriptions', 'up');
     }
 
     expect($tables())->toBe(14)                                                                      // the nine catalog tables, the price tiers, billing_accounts, the two checkout tables and the attention items

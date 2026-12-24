@@ -47,6 +47,9 @@ it('gives every foreign key an index that its parent-delete lookup can use', fun
             'consent_notices.published_by',
             // who started an import run
             'import_runs.started_by_id',
+            // who let an outside application work in a website, and who stopped it; whose one-time code it is
+            // (minutes long, purged)
+            'mcp_grants.revoked_by_id', 'mcp_grants.user_id', 'oauth_auth_codes.user_id',
         ],
         // Soft-deleted only.
         'sites' => ['form_fields.site_id', 'form_submission_files.site_id', 'mediables.site_id', 'site_profile_translations.site_id'],
