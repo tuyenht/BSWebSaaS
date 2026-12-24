@@ -103,7 +103,7 @@
                     </x-bs-admin::button>
                 </div>
                 {{ $bar ?? '' }}
-                <div @class(['flex min-h-0 flex-1 flex-col gap-3.5 overflow-auto', 'px-5 py-4' => ! $work, '@container p-4' => $work])>{{ $slot }}</div>
+                <div @class(['flex min-h-0 flex-1 flex-col gap-3.5 overflow-auto', 'px-5 py-4' => ! $work, '@container p-4 *:shrink-0' => $work])>{{ $slot }}</div>
                 @if ($work)
                     {{ $footer ?? '' }}
                 @elseif (isset($footer))
