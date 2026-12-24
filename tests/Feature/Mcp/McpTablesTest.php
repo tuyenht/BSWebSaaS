@@ -31,8 +31,8 @@ use Laravel\Passport\Token;
  * The storage of MCP connections. oauth_clients, oauth_auth_codes, oauth_access_tokens and
  * oauth_refresh_tokens are Laravel Passport's tables: platform-wide, no row security, the app role given
  * only what Passport does at runtime. mcp_grants says which website an application may work in, for whom and
- * how far: a website table, row security forced, one application for one website. Nothing serves them yet:
- * Passport's provider is not loaded and no OAuth or MCP address of either package exists.
+ * how far: a website table, row security forced, one application for one website. The MCP module serves them;
+ * Passport's provider is not loaded and no address of Passport or of the MCP package is open.
  */
 
 const MCP_OAUTH_MIGRATION = 'migrations/2153_01_01_000000_create_oauth_tables.php';
@@ -565,6 +565,10 @@ it('opens no address of Passport or of the MCP package', function (): void {
         $address = ltrim($route->uri(), '/');
         $name = (string) $route->getName();
         $ours = str_starts_with(ltrim($route->getActionName(), '\\'), 'App\\');
+        // the addresses of App\Modules\Mcp: their names, actions and host are read in RoutesTest
+        if ($ours && str_starts_with($name, 'mcp.')) {
+            continue;
+        }
         // /oauth/… and oauth.… are the website's own sign-in with Google, Facebook… (App controllers only)
         if (preg_match('~^(passport|mcp|\.well-known/(oauth|openid))~', $address) === 1
             || preg_match('~^(passport|mcp)\b~', $name) === 1

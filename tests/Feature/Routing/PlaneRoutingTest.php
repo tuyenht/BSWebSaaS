@@ -160,6 +160,10 @@ it('keeps the console host\'s open (no sign-in) routes to an exact list', functi
         ->all();
 
     expect($open)->toBe([
+        // what an application asks before anybody signs in; the consent page itself needs a sign-in
+        'mcp.metadata.resource',
+        'mcp.metadata.server',
+        'mcp.oauth.register',
         'platform.admin-address',
         'platform.admin-unknown',
         'platform.dashboard',
