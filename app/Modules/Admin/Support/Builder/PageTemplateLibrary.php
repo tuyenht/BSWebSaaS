@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Builder;
 
+use App\Modules\Cms\Support\TemplateSamples;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -13,7 +15,7 @@ use RuntimeException;
  * presets in database/page-templates, shared by every website (it is not a content pack: no pack.json,
  * never read by PackReader). A template is a list of blocks in the repository's Page-JSON, written in
  * Vietnamese only, with every picture as `{"media": "<slot>"}` (media.json names the file of each slot)
- * and the brand as `:brand`, which becomes the platform's brand (config admin.brand.name, white-label)
+ * and the brand as `:brand`, which becomes the platform's brand (PlatformBrand, white-label)
  * when a template is read. The files never change while the application runs, so they are read once
  * per process and kept (no request state). The search ignores Vietnamese marks and ranks a template by
  * how well its name matches, as the board does.
@@ -139,35 +141,20 @@ final class PageTemplateLibrary
     }
 
     /**
-     * How many texts in $blocks are still the template's sample content: a whole text that is one of
-     * the sample registry's strings to replace (`err`), or a text holding one of its placeholders
-     * («[Mã số doanh nghiệp]»).
+     * How many texts in $blocks are still the template's sample content (TemplateSamples::count: the
+     * rules the publishing actions refuse a page by).
      *
      * @param  array<array-key, mixed>  $blocks
      */
     public function sampleCount(array $blocks): int
     {
-        $registry = $this->read('sample-registry.json');
-        $brand = self::brand();
-        $err = array_flip(array_map(static fn (mixed $text): string => str_replace(self::BRAND, $brand, Cast::string($text)), is_array($registry['err'] ?? null) ? $registry['err'] : []));
-        $placeholders = array_values(array_filter(Cast::strings(is_array($registry['placeholders'] ?? null) ? $registry['placeholders'] : []), static fn (string $p): bool => $p !== ''));
-        $count = 0;
-        array_walk_recursive($blocks, static function (mixed $value) use ($err, $placeholders, &$count): void {
-            if (! is_string($value) || $value === '') {
-                return;
-            }
-            if (isset($err[$value]) || array_any($placeholders, static fn (string $p): bool => str_contains($value, $p))) {
-                $count++;
-            }
-        });
-
-        return $count;
+        return new TemplateSamples($this->dir)->count($blocks);
     }
 
     /** The brand a template names in place of `:brand`: the platform's own (white-label). */
     public static function brand(): string
     {
-        return Cast::string(config('admin.brand.name'));
+        return TemplateSamples::brand();
     }
 
     /**

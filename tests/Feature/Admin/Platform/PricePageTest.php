@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Http\Controllers\PricePageController;
+use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\PricePage;
 use App\Modules\Billing\Actions\QuoteOrder;
 use App\Modules\Billing\Actions\QuoteSiteComposition;
@@ -11,6 +12,7 @@ use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Billing\Support\PublicPriceList;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\ReleaseStamp;
 use Carbon\CarbonImmutable;
 use Database\Seeders\BillingCatalogSeeder;
@@ -52,6 +54,8 @@ function pricePageReset(): void
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate billing_discount_groups restart identity cascade');
     $admin->table('platform_settings')->where('group_name', 'billing')->whereIn('key', ['ai_costing', 'catalog_version', CheckoutSwitch::KEY])->delete();
+    $admin->table('platform_settings')->where('group_name', PlatformBrand::GROUP)->where('key', PlatformBrand::KEY)->delete();
+    app(PlatformBrand::class)->forget();
 }
 
 function pricePageGet(string $path = '/bang-gia', array $headers = []): TestResponse
@@ -329,6 +333,16 @@ it('is kept as a whole page per language and drawn again after any catalog write
     pricePageGet()->assertDontSee('Gói đổi tên');
 });
 
+it('shows the name and the support contact the platform chose, and a change of them at once', function (): void {
+    $text = pricePageText(pricePageGet()->assertOk());
+    expect($text)->toContain((string) config('admin.brand.name'))->not->toContain('Nền tảng Mới');
+
+    app(PlatformSettings::class)->put(PlatformBrand::GROUP, PlatformBrand::KEY, ['name' => 'Nền tảng Mới', 'support_email' => 'cham-soc@nen-tang.test']);
+    $page = pricePageGet()->assertOk()->assertSee('cham-soc@nen-tang.test', false)->assertDontSee('support@platform.test', false);
+    expect(pricePageText($page))->toContain('Nền tảng Mới')
+        ->and((string) $page->getContent())->toMatch('~<title>[^<]*Nền tảng Mới[^<]*</title>~u');
+});
+
 it('is drawn again by a release that changes its words or its code', function (): void {
     pricePageGet()->assertOk();
     expect(countQueries(fn () => pricePageGet()))->toBe(1);
@@ -366,6 +380,7 @@ it('is drawn by one visitor while the others wait for it', function (): void {
 });
 
 it('costs one query when kept and a fixed number when not', function (): void {
+    warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
     expect(countQueries(fn () => pricePageGet()->assertOk()))->toBeLessThanOrEqual(22)
         ->and(countQueries(fn () => pricePageGet()->assertOk()))->toBe(1);
 });

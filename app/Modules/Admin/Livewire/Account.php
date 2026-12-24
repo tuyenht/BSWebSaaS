@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\DisplayName;
 use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\PasskeyFirstSwitch;
 use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Admin\Support\SecurityReminder;
 use App\Modules\Admin\Support\SignedInDevices;
@@ -33,6 +34,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -49,6 +51,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\View\View;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Throwable;
@@ -68,7 +71,7 @@ use Throwable;
  * The same page serves both planes: a website's admin (/admin/account, its layout) and the
  * platform console (/account, the console's layout, operators only). On the console it reads no
  * website: no site chip, no site defaults, and the notification choices give way to a note (the
- * console has no notification store yet).
+ * console's notices offer no choice per kind yet).
  */
 final class Account extends Component
 {
@@ -116,7 +119,7 @@ final class Account extends Component
 
     /**
      * Kinds shown in the notification table and who receives each (a permission, `owner` for the
-     * site owner role, null for everyone). Kinds the platform does not send yet stay out.
+     * site owner role, null for everyone; any of them, or all of those NEEDS_ALL names). Kinds the platform does not send yet stay out.
      */
     private const array NOTICE_AUDIENCE = [
         'workflow.pending_review' => ['entries.review', 'entries.approve'],
@@ -128,10 +131,14 @@ final class Account extends Component
         'security.two_factor_disabled' => null,
         'security.support_sign_in' => 'owner',
         'security.domain_taken_over' => ['domains.manage'],
+        'system.storage_near_limit' => ['settings.manage', 'media.view'],
         'system.domain_problem' => ['domains.manage'],
         'member.access_requested' => ['users.manage'],
         'member.role_changed' => null,
     ];
+
+    /** Kinds sent only to a member who holds every right of their audience. */
+    private const array NEEDS_ALL = ['system.storage_near_limit'];
 
     /** The icon of each kind of device (board 23). */
     private const array DEVICE_ICONS = [
@@ -146,7 +153,7 @@ final class Account extends Component
     ];
 
     /** Kinds whose sender also mails (the only ones with an e-mail switch). */
-    private const array MAILED = ['system.domain_problem'];
+    private const array MAILED = ['system.domain_problem', 'system.storage_near_limit'];
 
     #[Url(except: 'profile')]
     public string $tab = 'profile';
@@ -418,6 +425,8 @@ final class Account extends Component
      * are slow on purpose). Under the lock the account must still have the password that was checked:
      * when something else replaced it meanwhile (a reset, or an email change taken back), the one typed
      * here is no longer the account's, and it is refused as any wrong one.
+     *
+     * No passkey of the member replaces the new password until it has passed step two under it.
      */
     public function changePassword(): void
     {
@@ -453,6 +462,7 @@ final class Account extends Component
                 // Counted while the index still knows the old password; then the new one is saved.
                 $others = $this->signOutOthersQuietly($user);
                 $user->forceFill(['password' => $hash])->save();
+                app(PasskeyService::class)->requirePasswordFirst($user);
 
                 return $others;
             });
@@ -637,10 +647,10 @@ final class Account extends Component
         // A new sign-in factor is a security event too: the member hears of it in the bell and by
         // mail (the same locked notice as turning it off), so it cannot be added quietly.
         Audit::record('auth.2fa.enabled', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
-        $user->notify((new TwoFactorDisabledNotification(
+        (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             turnedOn: true,
-        ))->forCurrentSite()->locale(app()->getLocale()));
+        ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
 
         // read from what enable() has just stored on $user: never read again, or this session would take over
         // the hash of a password replaced in between and stay signed in
@@ -866,10 +876,10 @@ final class Account extends Component
             'actor_label' => $user->email,
             'meta' => ['factor' => $move['recovery'] === null ? 'totp' : 'recovery'],
         ]);
-        $user->notify((new TwoFactorDisabledNotification(
+        (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             moved: true,
-        ))->forCurrentSite()->locale(app()->getLocale()));
+        ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
 
         $this->reset('mvPassword', 'mvOld', 'mvNew');
         $this->mvStep = 4;
@@ -996,9 +1006,9 @@ final class Account extends Component
         // Weakening sign-in is a security event: on record, and the member is told in the bell
         // and by mail (a locked notice), so a hijacked session cannot do it quietly.
         Audit::record('auth.2fa.disabled', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
-        $user->notify((new TwoFactorDisabledNotification(
+        (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
-        ))->forCurrentSite()->locale(app()->getLocale()));
+        ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
 
         $this->closeDialog();
         $this->tfaStep = 0;
@@ -1189,7 +1199,8 @@ final class Account extends Component
     /**
      * The browser made a passkey (its JSON answer): kept under its suggested name, the member told
      * in the bell and by mail (AccountPasskeys), then step 3 names it. A refused answer (the
-     * challenge ran out, another add filled the ten) reads as a prompt that ended too late.
+     * challenge ran out, the password or address changed since, another add filled the ten) reads as a
+     * prompt that ended too late.
      */
     public function passkeyCreated(string $response): void
     {
@@ -1422,7 +1433,11 @@ final class Account extends Component
         $recovery = $this->emailUseRecovery && $this->emailFactor === EmailChange::FACTOR_APP;
         $code = $recovery ? trim($this->emailFactorCode) : (string) preg_replace('/\s+/', '', $this->emailFactorCode);
         if ($recovery ? $code === '' : preg_match('/^\d{6}$/', $code) !== 1) {
-            $this->addError('emailFactorCode', $recovery ? __('admin.account.em_recovery_wrong') : __('admin.account.tfa_code_format'));
+            $this->addError('emailFactorCode', match (true) {
+                $recovery => __('admin.account.em_recovery_wrong'),
+                $this->emailNoCode() => __('admin.account.em_no_code'),
+                default => __('admin.account.tfa_code_format'),
+            });
             $this->focus('ac-em-f');
 
             return;
@@ -1499,7 +1514,7 @@ final class Account extends Component
 
         $code = (string) preg_replace('/\s+/', '', $this->emailCode);
         if (preg_match('/^\d{6}$/', $code) !== 1) {
-            $this->addError('emailCode', __('admin.account.tfa_code_format'));
+            $this->addError('emailCode', __($this->emailNoCode() ? 'admin.account.em_no_code' : 'admin.account.tfa_code_format'));
             $this->focus('ac-em-code');
 
             return;
@@ -1669,9 +1684,11 @@ final class Account extends Component
         $twoFactorSince = $twoFactorOn ? app(SiteTime::class)->forDisplay($user->two_factor_confirmed_at)?->format('d/m/Y') : null;
 
         $view = view('admin::livewire.account', [
+            // where the switch of this website, or of the console, is on, the passkey card says a passkey signs in alone
+            'passkeyAlone' => $this->tab === 'security' && app(PasskeyFirstSwitch::class)->on(),
             'user' => $user,
             'platform' => $platform,
-            'platformName' => $platform ? Cast::string(config('admin.brand.name')) : '',
+            'platformName' => $platform ? app(PlatformBrand::class)->name() : '',
             'readOnly' => $readOnly,
             'initials' => self::initials($user->name),
             'roleLabel' => RoleLabel::topOf($user),
@@ -1685,6 +1702,7 @@ final class Account extends Component
             'emailCapText' => $this->emailCapText(),
             // with no code mailed in this step the step line never says one was, not even once the hour is over
             'emailNotSent' => $this->emailCap === 'entry' || $this->emailCapHolds(),
+            'emailNoCode' => $this->emailNoCode(),
             'tfaQr' => $secret !== null ? app(TwoFactorService::class)->qrSvg($user, $secret) : null,
             'tfaKey' => $secret !== null ? implode(' ', str_split($secret, 4)) : null,
             'tfaRawKey' => $secret,
@@ -2270,6 +2288,12 @@ final class Account extends Component
         ]);
     }
 
+    /** No code was mailed in this step, and one can be again now: there is nothing to type yet. */
+    private function emailNoCode(): bool
+    {
+        return $this->emailCap === 'entry' && ! $this->emailCapHolds();
+    }
+
     /** Whether the hourly caps that refused the last code mail are still full, as far as the dialog was told. */
     private function emailCapHolds(): bool
     {
@@ -2295,7 +2319,7 @@ final class Account extends Component
             EmailChange::LOCKED => $this->addError($field, $app
                 ? __('admin.account.throttled', ['seconds' => app(EmailChange::class)->retryIn($user)])
                 : $capped ?? __('admin.account.em_locked')),
-            EmailChange::EXPIRED => $this->addError($field, $capped ?? __('admin.account.em_code_expired')),
+            EmailChange::EXPIRED => $this->addError($field, $capped ?? __(! $app && $this->emailNoCode() ? 'admin.account.em_no_code' : 'admin.account.em_code_expired')),
             default => $this->emailChangeGone(),
         };
         if ($this->emailStep !== 1) {
@@ -2416,18 +2440,23 @@ final class Account extends Component
         }
     }
 
+    /** The look panel saved a choice: draw «Giao diện» again from the same stored preferences. */
+    #[On('admin-look-saved')]
+    public function lookSaved(): void {}
+
     /** Repaint <html> at once with the member's new appearance (app.js `admin-chrome-changed`). */
     private function repaint(): void
     {
         $user = $this->member();
         UserPreferences::reload($user);
-        $this->dispatch('admin-chrome-changed', attributes: app(AdminChromeResolver::class)->attributes($user));
+        $this->dispatch('admin-chrome-changed', attributes: app(AdminChromeResolver::class)->attributes($user),
+            ownTextSize: $this->preferenceState($user)['ownTextSize']);
         $this->savedNote = 'ui';
     }
 
     private function receives(User $user, string $kind): bool
     {
-        // The console has no notification store yet: nothing there to choose.
+        // The console's notices (PlatformNotificationKinds) offer no choice per kind yet.
         if (AdminPlane::isPlatform() || ! array_key_exists($kind, self::NOTICE_AUDIENCE)) {
             return false;
         }
@@ -2440,13 +2469,9 @@ final class Account extends Component
             return $user->hasRole('owner');
         }
 
-        foreach ($audience as $permission) {
-            if ($user->can($permission)) {
-                return true;
-            }
-        }
-
-        return false;
+        return in_array($kind, self::NEEDS_ALL, true)
+            ? array_all($audience, fn (string $permission): bool => $user->can($permission))
+            : array_any($audience, fn (string $permission): bool => $user->can($permission));
     }
 
     /** Whether «Liên kết» shows for this provider: offered here and not linked yet. */

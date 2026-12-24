@@ -16,6 +16,7 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SchemaImages;
@@ -33,8 +34,9 @@ use Illuminate\Support\Facades\Validator;
  *
  * Three steps, called in order: read() checks a snapshot can be written today, withoutMissingMedia()
  * drops references to media that has left the library, write() stores it. A snapshot taken earlier
- * (a revision) first passes withoutMissingBlocks(), which drops the places of shared blocks deleted since. The status is never
- * touched and no revision is recorded: which revision kind (and for which languages) is the caller's
+ * (a revision) first passes withoutMissingBlocks(), which drops the places of shared blocks deleted since. The entry's status is
+ * never touched, a language's only where its text changes off the website (TranslationStatus), and no
+ * revision is recorded: which revision kind (and for which languages) is the caller's
  * decision, made from what write() returns. write() runs in the caller's transaction and takes no
  * lock of its own.
  *
@@ -44,9 +46,6 @@ final readonly class EntryContentWriter
 {
     /** Length of the varchar columns a snapshot's optional strings are written into. */
     private const int COLUMN_LIMIT = 255;
-
-    /** entry_translations_status_check. */
-    private const array TRANSLATION_STATES = ['draft', 'pending', 'published', 'archived'];
 
     public function __construct(
         private EntryContentRules $rules,
@@ -78,6 +77,8 @@ final readonly class EntryContentWriter
     {
         $body = $snapshot['body'] ?? null;
         $blocks = is_array($body) ? ($body['blocks'] ?? []) : null;
+        // an older version may keep other keys: checked and written as the editor reads it
+        $blocks = is_array($blocks) ? BlockLists::blocks($blocks) : null;
         $meta = $snapshot['meta'] ?? [];
         $title = $snapshot['title'] ?? null;
         $slug = $snapshot['slug'] ?? null;
@@ -413,11 +414,9 @@ final readonly class EntryContentWriter
             + (array_key_exists('cover_alt', $content) ? ['cover_alt' => $content['cover_alt']] : ($coverChanged ? ['cover_alt' => null] : []))
             // the focus keyword: the content's own; a version saved before it existed keeps this language's
             + (array_key_exists('focus_keyword', $content) ? ['focus_keyword' => $content['focus_keyword']] : []));
-        if (! $translation->exists) {
-            // A language the entry lost since: it comes back in the entry's status, as an editor save
-            // creates it — within the states a translation can hold (no scheduled/private there).
-            $translation->status = in_array($entry->status, self::TRANSLATION_STATES, true) ? $entry->status : 'draft';
-        }
+        // A language the entry lost since comes back in the entry's status, as an editor save creates it;
+        // new text on an offline entry no longer counts as the text that was on the website.
+        TranslationStatus::beforeSave($entry, $translation);
         $shareChanged = $setsShare && ($translation->exists ? $translation->isDirty('og_image_id') : $content['og_image_id'] !== null);
         $translation->save();
         if ($shareChanged && ! $shareGone && EntryShareImage::clearOthers($entry, $locale)) {

@@ -15,6 +15,7 @@ use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\TextTranslationAgent;
@@ -27,6 +28,7 @@ use App\Modules\Workflow\Models\Workflow;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -206,6 +208,28 @@ it('offers «Dịch lại bản X» on a version that holds text and, once confi
     });
 });
 
+it('takes a version translated again off the website out of the ones that come back with the page', function (string $status, string $after): void {
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member, $status, $after): void {
+        artEnglish();
+        $page = artPage($member);
+        $page->translations()->update(['status' => 'published']);
+        $page->update(['status' => $status, 'published_at' => now()->subDay()]);
+
+        $result = artReturned(artConfirm(artOpen($member, $page)));
+        expect($result['ok'])->toBeTrue()
+            ->and(artEn($page)->title)->toBe('EN: Giới thiệu công ty')
+            ->and(artEn($page)->status)->toBe($after)
+            // the language it was read from is still the text that was on the website
+            ->and($page->fresh()->translationFor('vi')?->status)->toBe('published');
+    });
+})->with([
+    'taken off the website' => ['draft', 'draft'],
+    'archived' => ['archived', 'archived'],
+    'on the website' => ['published', 'published'],
+]);
+
 it('never writes over a version without the confirmation, calling nothing and charging nothing', function (): void {
     $member = artMember();
 
@@ -307,6 +331,28 @@ it('keeps the text it replaced and the new one in the history of a live page, as
         expect($newest->created_by)->toBe($member->id);
     });
 });
+
+it('judges a live version translated again on the new text alone: nothing written or charged when that holds an error', function (string $heading, bool $written): void {
+    config(['cms.publish_check.enforce' => true]);
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member, $heading, $written): void {
+        artEnglish();
+        $page = artPage($member, $member);
+        EntryTranslation::query()->where('entry_id', $page->id)->update(['status' => 'published']);
+        EntryTranslation::query()->where('entry_id', $page->id)->where('locale', 'vi')
+            ->update(['body' => json_encode(['blocks' => [['type' => 'cta', 'props' => ['heading' => $heading]]]])]);
+
+        artConfirm(artOpen($member, $page->refresh()));
+
+        expect(artEn($page)->title)->toBe($written ? 'EN: Giới thiệu công ty' : 'About us')
+            ->and(artUsed() > 0)->toBe($written);
+    });
+})->with([
+    // a template's sample text left in Vietnamese: its translation is not that text, and is written
+    'the error stays in the other language' => ['08:30 — Đón khách', true],
+    'the new text holds the placeholder too' => ['MST [Mã số doanh nghiệp]', false],
+]);
 
 it('says visitors see the new text at once when the version translated again is on the website', function (): void {
     $member = artMember();
@@ -637,6 +683,34 @@ it('writes no first version of a page scheduled while the AI was working, for a 
     });
 });
 
+it('asks again once it holds the job, so a page scheduled just before the AI is called is neither sent nor charged', function (): void {
+    $writer = artMember(['entries.view', 'entries.create', 'entries.edit.own']);
+
+    app(Tenancy::class)->enter(1, function () use ($writer): void {
+        artEnglish();
+        $page = artPage($writer);
+        $page->translations()->where('locale', 'en')->delete();
+        $calls = artCounted();
+        $c = artOpen($writer, $page);
+        // the pause is read after the first check and before the job is taken
+        $scheduled = false;
+        RateLimiter::partialMock()->shouldReceive('tooManyAttempts')->andReturnUsing(function () use ($page, &$scheduled): bool {
+            Entry::query()->whereKey($page->id)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
+            $scheduled = true;
+
+            return false;
+        });
+
+        $c->call('aiTranslate', 'en');
+        expect($scheduled)->toBeTrue()
+            ->and(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe(__('entries.err_scheduled_later'))
+            ->and($calls->n)->toBe(0)
+            ->and($page->translations()->where('locale', 'en')->exists())->toBeFalse()
+            ->and(artUsed())->toBe(0);
+    });
+});
+
 it('makes no first version of a page above a scheduled one the member may not publish, whose address it would change', function (string $when): void {
     $writer = artMember(['entries.view', 'entries.create', 'entries.edit.own']);
 
@@ -675,6 +749,38 @@ it('makes no first version of a page above a scheduled one the member may not pu
             ->and(artUsed())->toBe(0);
     });
 })->with(['before the AI is called', 'while the AI was working']);
+
+it('writes a first version of a live page in place, so it is refused above a scheduled page the member may not publish', function (): void {
+    $writer = artMember(['entries.view', 'entries.create', 'entries.edit.own']);
+    $publisher = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($writer, $publisher): void {
+        artEnglish();
+        SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'pages'], ['value' => ['pattern' => 'nested']]);
+        $page = artPage($writer, $publisher);
+        $page->translations()->where('locale', 'en')->delete();
+        $sub = Entry::query()->create(['type' => 'page', 'status' => 'scheduled', 'published_at' => now()->addDay(), 'author_id' => $writer->id, 'parent_id' => $page->id, 'meta' => []]);
+        $sub->translations()->create(['locale' => 'vi', 'title' => 'Đội ngũ', 'slug' => 'doi-ngu', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        $sub->translations()->create(['locale' => 'en', 'title' => 'Our team', 'slug' => 'our-team', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        artCounted();
+        $address = fn (): string => app(PathBuilder::class)->forEntry($sub->fresh(), 'en', 'our-team');
+        $before = $address();
+
+        expect(app(SaveEntryDraft::class)->holdsBack($page->fresh(), $writer))->toBeTrue();
+        $c = artOpen($writer, $page)->call('aiTranslate', 'en');
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe('«Đội ngũ»: '.__('entries.err_scheduled_later'))
+            ->and($address())->toBe($before);
+
+        // no longer scheduled: the version is stored on the page itself, no pending change, and the address below it moves
+        $sub->update(['status' => 'draft', 'published_at' => null]);
+        $c = artOpen($writer, $page)->call('aiTranslate', 'en');
+        expect(artReturned($c)['ok'])->toBeTrue()
+            ->and(artEn($page)->title)->toBe('EN: Giới thiệu công ty')
+            ->and(EntryDraft::query()->where('entry_id', $page->id)->exists())->toBeFalse()
+            ->and($address())->not->toBe($before);
+    });
+});
 
 it('fills an empty language of scheduled content for a member who may publish it', function (): void {
     $member = artMember();

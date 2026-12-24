@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Actions;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RevisionRestoreRejectedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
@@ -35,7 +37,8 @@ use Illuminate\Support\Facades\Gate;
  * EntryContentWriter: the same title/slug/block rules, the route moved with a 301 when a live
  * entry's slug changes, and the block image usage index rebuilt.
  *
- * The status is never touched: restoring content is not publishing. On live content it lands
+ * The entry's status is never touched: restoring content is not publishing, and a language restored
+ * while the entry is off the website goes back on it only by being published (TranslationStatus). On live content it lands
  * where an editor save of the same member lands (SaveEntryDraft::holdsBack, judged under the row
  * lock): straight on the website for a member who may publish an entry no approval workflow
  * governs, otherwise in the entry's pending change — visitors keep the live version until the
@@ -140,6 +143,14 @@ final readonly class RestoreEntryRevision
                     throw new RevisionRestoreRejectedException('subpage_scheduled', title: $below);
                 }
 
+                // written straight onto the website: a version still holding an error of «Kiểm tra trước khi
+                // đăng» (a template's sample text, a placeholder, a reference gone since) is refused, as
+                // «Cập nhật» is; a language still a draft keeps its status (EntryContentWriter) and is
+                // restored as it is, one the page lost comes back live
+                $restored = $entry->translationFor($revision->locale);
+                if ($restored === null || $restored->status === EntryStatus::Published->value) {
+                    PublishBlockedException::guardLive($entry, $revision->locale, $content['blocks']);
+                }
                 $content['meta'] = JobFacts::restored($entry->meta, $content['meta'], $revision->locale, $this->locales->default());
                 // a legal text the version makes an ordinary page again is one more page of the website's own
                 if (array_key_exists('page_kind', $content)) {

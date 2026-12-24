@@ -23,7 +23,11 @@ beforeEach(function (): void {
     BotCheckBrowser::light();
     Cache::flush();
     $this->counts = app(BotCheckCounts::class);
-    Redis::del('botcheck:'.$this->counts->day(), 'botcheck:'.$this->counts->day().':all');
+    // every day a test here reads: a file that ran before, on a date of its own, may have counted posts on one of them
+    foreach (range(0, BotCheckCounts::KEEP_DAYS - 1) as $ago) {
+        $day = 'botcheck:'.$this->counts->day($ago);
+        Redis::del($day, $day.':all');
+    }
 });
 
 it('counts each outcome with its solving time by kind of device, and keeps nothing else', function (): void {

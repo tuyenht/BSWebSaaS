@@ -24,6 +24,7 @@ w vite.config.js "export default { plugins: [laravel({ input: ['resources/css/st
 w resources/css/storefront.css 'a{}'
 w resources/js/app.js 'x()'
 w config/app.php "<?php return ['name' => env('APP_NAME', 'x')];"
+w config/octane.php '<?php return ["listeners" => ["one"]];'
 w .env.example 'APP_NAME=x'
 w routes/console.php "<?php
 Schedule::command('audit:months')->daily();"
@@ -147,6 +148,11 @@ return new class extends Migration {
 };"
 git -C "$SRC" add -A && gitc -m edit; EDIT=$(git -C "$SRC" rev-parse HEAD)
 EDIT_SHA=$(git -C "$SRC" show "$EDIT:database/migrations/0001_01_01_000000_base.php" | sha256sum | cut -d' ' -f1)
+branch t-octane; w config/octane.php '<?php return ["listeners" => ["one", "two"]];'; git -C "$SRC" add -A && gitc -m octane; OCT=$(git -C "$SRC" rev-parse HEAD)
+OCT_SHA=$(git -C "$SRC" show "$OCT:config/octane.php" | sha256sum | cut -d' ' -f1)
+w docker-compose.prod.yml 'services: {}'; git -C "$SRC" add -A && gitc -m octcompose; OCTC=$(git -C "$SRC" rev-parse HEAD)
+OCTC_SHA=$(git -C "$SRC" show "$OCTC:docker-compose.prod.yml" | sha256sum | cut -d' ' -f1)
+branch t-octdel; git -C "$SRC" rm -q config/octane.php; gitc -m octdel; OCTDEL=$(git -C "$SRC" rev-parse HEAD)
 branch t-editdel; git -C "$SRC" rm -q database/migrations/0002_01_01_000000_more.php; gitc -m editdel; EDITDEL=$(git -C "$SRC" rev-parse HEAD)
 # outside a transaction: a column change and a CONCURRENTLY index in one file
 branch t-colconc; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
@@ -297,6 +303,7 @@ fresh() { # fresh <target>: a new fake prod at OLD, its fake DB files, profile a
     echo 'col|sites|extra|text|null' > "$FAKE/catalog-add-2100_01_01_000000_add_col"
     echo 'idx|sites|sites_extra_idx|valid' > "$FAKE/catalog-add-2100_01_01_000100_add_idx"
     echo 1 > "$FAKE/oneoff-count"; echo 2 > "$FAKE/pre-count"
+    mkdir -p "$PROD/storage/framework/views"; echo old > "$PROD/storage/framework/views/page.php"   # a view the serving workers compiled
     mkdir -p "$PROD/storage/logs"   # an old line of each kind: from before the run, never counted
     printf '[2026-01-01 00:00:00] production.ERROR: cached plan must not change result type\n[2026-01-01 00:00:00] production.CRITICAL: The superuser database password is loaded\n' > "$PROD/storage/logs/laravel.log"
     printf '/bai-1\n/bai-2\n' > "$FAKE/pages"; echo 404 > "$FAKE/code_bai-1"   # release_pages keeps the first that opens
@@ -367,7 +374,7 @@ composer-lock M composer.lock
 npm M package.json
 assets M resources/js/app.js
 routes M routes/web.php
-server A config/octane.php
+server M config/octane.php
 server A docker-compose.prod.yml
 server A deploy/Caddyfile
 worker A deploy/media-worker/src/index.js
@@ -432,7 +439,7 @@ ok '[ ! -s "$FAKE/calls.log" ]' "plan called no docker, gh or pnpm"
 ok 'grep -q "2100_01_01_000000_add_col: \[table\] PgBouncer: restart" "$PLAN"' "add_col flagged table only (down() and comments ignored), restart"
 ok 'grep -q "add_idx: \[raw nonadd table concurrent\] PgBouncer: no-restart (PGB_SKIP: index only)" "$PLAN"' "add_idx raw + concurrent, restart narrowed"
 ok 'grep -qF "launch $ECOMMIT $EBLOB $REL $(sha256sum "$REL" | cut -d" " -f1)" "$PLAN"' "the owner line carries commit, engine blob and release sha256"
-ok 'grep -q "một lần trước khi nạp lại.*: early" "$PLAN" && grep -q "optimize (trừ view), một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): early, octane:reload, view:clear" "$PLAN"' "the plan names the pre-reload one-off between optimize and octane:reload"
+ok 'grep -q "một lần trước khi nạp lại.*: early" "$PLAN" && grep -q "optimize (trừ view), một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): early, view:clear, octane:reload, view:clear" "$PLAN"' "the plan names the pre-reload one-off between optimize and octane:reload"
 release 'unset "MIG_OK[2100_01_01_000100_add_idx]"'
 ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$PLAN" 2>&1; RC=$?
 ok '[ "$RC" = 1 ] && grep -q "MIG_OK" "$PLAN"' "raw SQL migration without a reviewed reason stops"
@@ -517,7 +524,8 @@ ok '[ -n "$O" ] && [ -n "$V2" ] && [ -n "$V3" ] && [ -n "$C" ] && [ "$(calls "ar
 L=$(line_of "artisan octane:reload"); E=$(line_of "artisan storefront:purge-edge --all")
 ok '[ -n "$E" ] && [ "$L" -lt "$E" ] && [ "$(calls "artisan storefront:purge-edge --all")" = 1 ]' "the edge purge is queued once, after the reload ($L < $E)"
 S1=$(line_of "docker stop fake_deploy_scheduler"); V1=$(line_of "artisan view:clear"); O=$(line_of "artisan optimize --except=views"); L=$(line_of "artisan octane:reload"); R=$(line_of "docker restart fake_deploy_horizon fake_deploy_scheduler")
-ok '[ -n "$S1" ] && [ -n "$R" ] && [ "$S1" -lt "$V1" ] && [ "$V1" -lt "$O" ] && [ "$O" -lt "$L" ] && [ "$L" -lt "$R" ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 0 ]' "the scheduler is stopped before the caches are cleared and started by the restart after the reload ($S1 < $V1 < $O < $L < $R)"
+ok '[ -n "$S1" ] && [ -n "$R" ] && [ "$S1" -lt "$V1" ] && [ "$S1" -lt "$O" ] && [ "$O" -lt "$V1" ] && [ "$V1" -lt "$L" ] && [ "$L" -lt "$R" ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 0 ]' "the scheduler is stopped before the caches are cleared and started by the restart after the reload; the views the old workers draw go only right before it ($S1 < $O < $V1 < $L < $R)"
+ok '[ "$(calls "VIEWS held")" = 1 ]' "the compiled views of the serving code are kept in use when the new files land"
 ok '! says "Bỏ qua xoá trang lưu ở Cloudflare"' "a long command list (the writer cut off by an early reader) does not make the purge look missing"
 ok '[ -s "$PROD/public/build/assets/served-before.css" ] && [ -s "$PROD/public/build/assets/storefront.css-${FULL:0:7}" ]' "the previous build's files stay beside the new build"
 ok '[ ! -e "$PROD/public/build/assets/kept-from-older.css" ]' "a file the serving manifest does not name is not carried into the next build"
@@ -544,6 +552,7 @@ touch "$FAKE/no-purge-command"; release; launch rollback
 ok 'says "Bỏ qua xoá trang lưu ở Cloudflare: bản code này chưa có storefront:purge-edge" && [ "$(calls "artisan storefront:purge-edge --all")" = 1 ]' "a rollback to code without the purge command skips it and goes on"
 rm -f "$FAKE/no-purge-command"
 ok '[ "$RC" = 0 ] && head_is "$OLD"' "rollback puts the code back on OLD"
+ok '[ "$(calls "VIEWS held")" = 2 ]' "a rollback keeps the compiled views of the outgoing code in use too"
 ok '[ "$(calls "MIGRATED")" = 2 ]' "rollback ran no migration"
 ok '[ "$(calls "artisan fake:pre")" = 1 ] && [ "$(calls "artisan octane:reload")" = 2 ]' "rollback reloads without the pre-reload one-off"
 B=$PROD/public/build/assets
@@ -612,6 +621,40 @@ FL=$(for i in $(seq 1 30); do bash "$HERE/../deploy.sh" flags "$SRC" "$BIG" | aw
 ok '[ "$FL" = "raw nonadd table concurrent;" ]' "a 200 KB migration gets the same flags on 30 runs (no flag lost to an early grep exit)"
 fresh "$BIG"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "MIG_NOTX_OK"' "the 200 KB file outside a transaction stops without its reason"
+echo "== a stop between view:clear and the reload, then a rollback: views compiled in between are not kept"
+fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch
+ok '[ "$RC" = 1 ] && [ -e "$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared" ]' "the stop leaves the mark that the old workers compile the new views"
+rm "$PROD/storage/framework/views/page.php"; echo mixed > "$PROD/storage/framework/views/mixed.php"; launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD" && [ ! -e "$PROD/storage/framework/views/mixed.php" ] && [ ! -e "$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared" ]' "the rollback drops them once the files are back, and its reload takes the mark away"
+fresh "$FULL"; rm -r "$PROD/storage/framework/views"; launch
+ok '[ "$RC" = 0 ] && says "không giữ được giao diện đã dịch sẵn"' "a missing folder of compiled views is said and stops nothing"
+echo "== the mark of mixed views goes with the views it names, and is set only while other code serves"
+V=storage/framework/views
+fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch; M=$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared; H=$(calls "VIEWS held")
+touch "$FAKE/fail-build-once"; launch rollback
+ok '[ "$RC" = 1 ] && head_is "$OLD" && [ ! -e "$PROD/$V/page.php" ] && [ ! -e "$M" ]' "a rollback that stops in its build has dropped the mixed views and their mark"
+echo old > "$PROD/$V/page.php"; launch 5
+ok '[ "$RC" = 0 ] && head_is "$FULL" && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "going forward again holds the views the old workers compiled since"
+fresh "$FULL"; M=$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared; touch "$FAKE/fail-build-once"; launch
+touch "$FAKE/fail-reload-once"; launch rollback
+ok '[ "$RC" = 1 ] && head_is "$OLD" && [ ! -e "$M" ]' "a rollback before any reload leaves no mark when its own reload fails: the old workers draw their own views"
+H=$(calls "VIEWS held"); launch 5
+ok '[ "$RC" = 0 ] && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "going forward again after that holds them"
+touch "$FAKE/fail-reload-once"; launch rollback
+ok '[ "$RC" = 1 ] && head_is "$OLD" && [ -e "$M" ]' "with the new code in service a rollback whose reload fails leaves the mark"
+touch "$FAKE/fail-build-once"; launch 5
+ok '[ "$RC" = 1 ] && head_is "$FULL" && [ ! -e "$PROD/$V/page.php" ] && [ ! -e "$M" ]' "going forward from there drops the mixed views and the mark"
+echo new > "$PROD/$V/page.php"; H=$(calls "VIEWS held"); launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD" && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "a rollback after that holds the views of the code in service"
+echo "== a mark left behind (a reload by hand, a run killed right after its reload) costs one compile, no more"
+fresh "$FULL"; M=$RUNS/${OLD:0:7}-${FULL:0:8}/views-cleared; launch; : > "$M"; H=$(calls "VIEWS held"); launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD" && [ ! -e "$PROD/$V/page.php" ] && [ ! -e "$M" ] && [ "$(calls "VIEWS held")" = "$H" ]' "the rollback finishes, with the views dropped instead of held and the mark gone"
+echo old > "$PROD/$V/page.php"; launch 5
+ok '[ "$RC" = 0 ] && head_is "$FULL" && [ "$(calls "VIEWS held")" = $((H + 1)) ]' "the next move of the files holds the views again"
+: > "$M"; launch 7
+ok '[ "$RC" = 0 ] && [ ! -e "$M" ]' "a resume at 7 takes it away too"
+git -C "$PROD" reset -q --hard "$OLD"; : > "$M"; rm -r "$PROD/$V"; launch 5
+ok '[ "$RC" = 0 ] && head_is "$FULL" && says "không giữ được giao diện đã dịch sẵn" && [ ! -e "$M" ]' "step 5 with the mark and no folder of compiled views says so and goes on"
 echo "== pre-reload one-off: a stop at the reload, then resume at 7"
 fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan fake:pre")" = 1 ]' "octane:reload fails after the pre-reload one-off applied"
@@ -831,6 +874,31 @@ LOGF=$(ls "$RUNS"/*-run-*.log | head -1)
 ok 'grep -qF "lý do: down() hardened, up() unchanged" "$LOGF" && grep -qF "| +<?php /** down() hardened */" "$LOGF"' "the run log records the reason and the diff"
 fresh "$EDIT"; release "${ED_REL[@]}" "${PIN/$EDIT_SHA/$ZERO}"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "có sha256 $EDIT_SHA" && head_is "$OLD" && [ "$(calls "pg_dump")" = 0 ]' "a wrong sha stops the run in step 1, before any dump or write"
+
+echo "== config/octane.php passes only with its exact bytes at TARGET pinned in SERVER_OK; no other server file does"
+OPIN="declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA · listeners only\")"
+fresh "$OCT"; release "$OPIN"; plan_out
+ok '[ "$RC" = 0 ] && says "config/octane.php sửa đúng tệp đã duyệt (SERVER_OK): listeners only" && says "+<?php return [\"listeners\" => [\"one\", \"two\"]];"' "plan: the right sha passes and prints its reason and its diff"
+release; plan_out
+ok '[ "$RC" = 1 ] && says "config/octane.php  ← không có trong SERVER_OK"' "an unlisted octane.php stops"
+release "${OPIN/$OCT_SHA/$ZERO}"; plan_out
+ok '[ "$RC" = 1 ] && says "SERVER_OK ghi sha256 $ZERO, tệp ở ${OCT:0:8} có sha256 $OCT_SHA"' "a wrong sha stops and names the expected and the actual sha"
+release "declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA ·  \")"; plan_out
+ok '[ "$RC" = 1 ] && says "SERVER_OK[config/octane.php] thiếu lý do"' "an empty reason stops"
+release "declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA\")"; plan_out
+ok '[ "$RC" = 1 ] && says "SERVER_OK[config/octane.php] không theo dạng"' "a value without its \"· reason\" part stops"
+fresh "$OCTC"; release "declare -gA SERVER_OK=([config/octane.php]=\"$OCT_SHA · r\" [docker-compose.prod.yml]=\"$OCTC_SHA · r\")"; plan_out
+ok '[ "$RC" = 1 ] && says "docker-compose.prod.yml  ← SERVER_OK không nhận tệp này"' "another server file stops even when pinned"
+release "$OPIN"; plan_out
+ok '[ "$RC" = 1 ] && says "DỪNG  server" && says "docker-compose.prod.yml"' "a pinned octane.php does not let the server file beside it through"
+fresh "$OCTDEL"; release "$OPIN"; plan_out
+ok '[ "$RC" = 1 ] && says "config/octane.php"' "a deleted octane.php stops even when pinned"
+fresh "$FULL"; release "$OPIN"; plan_out
+ok '[ "$RC" = 1 ] && says "SERVER_OK nêu tệp không được sửa trong bản này: config/octane.php"' "a pin for a file the release leaves alone stops"
+fresh "$OCT"; release "$OPIN"; launch
+ok '[ "$RC" = 0 ] && says "===== XONG" && head_is "$OCT" && [ "$(calls "artisan octane:reload")" = 1 ]' "a run with it pinned ends XONG with one reload (rc $RC)"
+fresh "$OCT"; release "${OPIN/$OCT_SHA/$ZERO}"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && head_is "$OLD" && [ "$(calls "pg_dump")" = 0 ]' "a wrong sha stops the run in step 1, before any dump or write"
 
 echo "== step 0 guards"
 fresh "$FULL"; echo '[{"event":"pull_request","status":"completed","conclusion":"success"}]' > "$FAKE/ci.json"; launch

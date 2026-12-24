@@ -179,7 +179,7 @@ final class Dashboard extends Component
         // showing (a brand-new website finds «Gắn tên miền riêng» there first): two reads, none before.
         $google = $user->can('settings.manage') && ! $startShow ? ['data' => app(GoogleSteps::class)->read(), 'domains' => GoogleSteps::domainsLink()] : null;
 
-        // Dung lượng thư viện — for whoever runs the website's settings, locked while the website has
+        // Dung lượng đã dùng — for whoever runs the website's settings, locked while the website has
         // no media library; one statement (the library meter's running totals and the plan's limit).
         // A link to the library only for those who may open it.
         $storage = $user->can('settings.manage') ? $this->storage(in_array('media', $modules, true), $user->can('media.view')) : null;
@@ -286,7 +286,7 @@ final class Dashboard extends Component
     }
 
     /**
-     * The «Dung lượng thư viện» card: the library meter's own figures (MediaStorage::figures()) when the
+     * The «Dung lượng đã dùng» card: the library meter's own figures (MediaStorage::figures()) when the
      * media module is on, read in a savepoint like every card; else locked, with the plans offered only
      * while the platform invites upgrades (read in a savepoint too: when it cannot be read the lock
      * offers nothing).
@@ -406,7 +406,10 @@ final class Dashboard extends Component
         };
         if ($cards[$card]['ok'] !== true) {
             // the focus stays on "Thử lại", which is still there
-            $this->say(__('dash.retry_failed', ['card' => $label]), tone: 'error');
+            // the sentence that names the help card only while that card lists a way to reach support
+            $this->say(SupportChannels::any(SupportChannels::all())
+                ? __('dash.retry_failed', ['card' => $label])
+                : __('dash.card_error'), tone: 'error');
 
             return;
         }

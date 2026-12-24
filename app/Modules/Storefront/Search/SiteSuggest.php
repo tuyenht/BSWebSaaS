@@ -6,10 +6,13 @@ namespace App\Modules\Storefront\Search;
 
 use App\Modules\Catalog\Support\ProductSearchWords;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\HiddenSections;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Storefront\Support\ThankYouPages;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -27,7 +30,8 @@ use Illuminate\Support\Facades\DB;
  * - A product whose code starts with what was typed (its letters and digits run together, as the code's
  *   words were stored) comes before the other products; a walk orders the newest ones it saw that way.
  *
- * Four statements at most (the word counts with the categories, the posts and pages, the products), each
+ * Four statements at most (the word counts with the categories, the posts and pages, the products), one
+ * more while the plan hides posts and every word is over SiteSearch::GATHER, each
  * naming the site (`site_id = ?`) besides RLS, each bounded; a row brings its title, its stored address
  * and the storage key of its picture (a post's or page's cover, a product's first photo: read with the
  * few rows found, never a query of its own), never an id that leaves the server.
@@ -40,6 +44,7 @@ final readonly class SiteSuggest
     public function __construct(
         private CurrentSite $current,
         private ThankYouPages $thankYou,
+        private LegalDocumentSection $documents,
     ) {}
 
     /**
@@ -54,7 +59,7 @@ final readonly class SiteSuggest
 
         return [
             'categories' => $plan['categories'],
-            'entries' => $this->entries($q, $locale, $plan['entries']),
+            'entries' => $this->entries($q, $locale, $plan['entries'], $plan['hidden']),
             'products' => $this->products($q, $locale, $plan['products']),
         ];
     }
@@ -72,9 +77,10 @@ final readonly class SiteSuggest
 
     /**
      * How many rows each word has in each table (up to GATHER + 1, any weight: an upper bound of its
-     * title rows, read from the primary key alone), and the categories matched, in one statement.
+     * title rows, read from the primary key alone), and the categories matched, in one statement; `hidden`:
+     * the website has a section of posts it may not show now (LegalDocumentSection).
      *
-     * @return array{entries: list<int>, products: list<int>, categories: list<int>}
+     * @return array{entries: list<int>, products: list<int>, categories: list<int>, hidden: bool}
      */
     private function plan(SearchText $q, string $locale): array
     {
@@ -93,10 +99,12 @@ final readonly class SiteSuggest
 
         // the post and product categories whose own words hold every word typed (driven by the first), with a page in the language
         [$first, $values] = self::match('w.word', $q, 0);
+        // none the website's plan hides
+        [$named, $namedBindings] = app(HiddenSections::class)->categoriesSql('w.taxonomy_id');
         $cats = 'array(select w.taxonomy_id from taxonomy_search_words w'
             ." join taxonomies t on t.site_id = ? and t.id = w.taxonomy_id and t.vocabulary in ('post_cat', 'product_cat')"
-            ." where w.site_id = ? and w.locale = ? and {$first}";
-        $b = [...$b, $site, $site, $locale, ...$values];
+            ." where w.site_id = ? and w.locale = ? and {$first}{$named}";
+        $b = [...$b, $site, $site, $locale, ...$values, ...$namedBindings];
         foreach (array_keys($q->words) as $i) {
             if ($i === 0) {
                 continue;
@@ -105,17 +113,22 @@ final readonly class SiteSuggest
             $cats .= " and exists (select 1 from taxonomy_search_words o where o.site_id = ? and o.locale = ? and o.taxonomy_id = w.taxonomy_id and {$also})";
             $b = [...$b, $site, $locale, ...$more];
         }
-        $cats .= ' and exists (select 1 from routes r where r.site_id = ? and r.locale = ? and r.taxonomy_id = w.taxonomy_id)'
+        [$open, $openBindings] = $this->documents->openCategory('w.taxonomy_id');
+        $cats .= ' and exists (select 1 from routes r where r.site_id = ? and r.locale = ? and r.taxonomy_id = w.taxonomy_id) and '.$open
             .' group by w.taxonomy_id, t.position order by t.position, w.taxonomy_id limit ?) as categories';
         $select[] = $cats;
-        $b = [...$b, $site, $locale, self::ROWS];
+        [$hidden, $hiddenBindings] = $this->documents->hiddenNow();
+        $select[] = "{$hidden} as hidden";
+        $b = [...$b, $site, $locale, ...$openBindings, self::ROWS, ...$hiddenBindings];
 
         $row = (array) DB::selectOne('select '.implode(', ', $select), $b);
-        $plan = ['entries' => [], 'products' => [], 'categories' => self::intArray($row['categories'] ?? null)];
+        $plan = ['entries' => [], 'products' => [], 'categories' => self::intArray($row['categories'] ?? null), 'hidden' => (bool) ($row['hidden'] ?? false)];
         foreach (array_keys($q->words) as $i) {
             $plan['entries'][] = Cast::int($row["e{$i}"] ?? 0);
             $plan['products'][] = Cast::int($row["p{$i}"] ?? 0);
         }
+
+        $plan['entries'] = app(SiteSearch::class)->openCounts($q, $locale, $plan['entries']);
 
         return $plan;
     }
@@ -124,9 +137,10 @@ final readonly class SiteSuggest
      * The newest posts and pages whose title holds every word typed.
      *
      * @param  list<int>  $counts  each word's rows (plan)
+     * @param  bool  $hidden  some posts are not to be shown (plan)
      * @return list<array{id: int, type: string, title: string, path: string, at: string|null, day: string|null, root: int, image: string}>
      */
-    private function entries(SearchText $q, string $locale, array $counts): array
+    private function entries(SearchText $q, string $locale, array $counts, bool $hidden): array
     {
         if ($counts === [] || min($counts) === 0) {
             return [];
@@ -134,29 +148,38 @@ final readonly class SiteSuggest
         $site = $this->current->id();
         $rarest = (int) array_search(min($counts), $counts, true);
         $b = [];
-        if ($counts[$rarest] > SiteSearch::GATHER) {
+        [$open, $openBindings] = $this->documents->openEntry('e.id');
+        // a post the website's plan hides is left out before the walk's limit: it never takes the place of an open one
+        [$shown, $shownBindings] = app(HiddenSections::class)->postsSql();
+        $walk = $counts[$rarest] > SiteSearch::GATHER;
+        if ($walk) {
             // the newest visible posts and pages, as ONE stream in one order (the posts list index read backwards)
             $streams = [];
+            // stepping over the posts of a section the website may not show, as SiteSearch walks
+            [$out, $outBindings] = $hidden ? [' and '.$open, $openBindings] : ['', []];
             foreach (['post', 'page'] as $type) {
+                [$also, $alsoBindings] = $type === 'post' ? [$shown, $shownBindings] : ['', []];
                 $streams[] = "(select e.id, e.published_at from entries e where e.site_id = ? and e.type = '{$type}' and e.deleted_at is null and e.status = 'published'"
-                    .' and e.published_at <= now() order by e.published_at desc nulls last, e.id desc limit ?)';
-                $b = [...$b, $site, SiteSearch::EXAMINE];
+                    ." and e.published_at <= now(){$out}{$also} order by e.published_at desc nulls last, e.id desc limit ?)";
+                $b = [...$b, $site, ...$outBindings, ...$alsoBindings, SiteSearch::EXAMINE];
             }
             $source = '(select s.id, s.published_at from ('.implode(' union all ', $streams).') as s order by s.published_at desc nulls last, s.id desc limit ?) as c';
             $b[] = SiteSearch::EXAMINE;
             $order = 'c.published_at desc nulls last, c.id desc';
         } else {
             [$cond, $values] = self::match('w.word', $q, $rarest);
-            $source = "(select distinct w.entry_id as id from entry_search_words w where w.site_id = ? and w.locale = ? and {$cond} and w.weight = 1) as c";
-            $b = [...$b, $site, $locale, ...$values];
+            [$filed, $filedBindings] = app(HiddenSections::class)->filedSql('w.entry_id');
+            $source = "(select distinct w.entry_id as id from entry_search_words w where w.site_id = ? and w.locale = ? and {$cond} and w.weight = 1{$filed}) as c";
+            $b = [...$b, $site, $locale, ...$values, ...$filedBindings];
             $order = 'e.published_at desc nulls last, e.id desc';
         }
 
+        [$kept, $keptBindings] = $walk ? ['', []] : [$shown, $shownBindings];
         $inner = 'select e.id, e.type, e.published_at, '.EntryCover::valueSql('e')." as image, e.meta->>'display_date' as shown_day, t.title from {$source} join entries e on e.site_id = ? and e.id = c.id"
             ." join entry_translations t on t.entry_id = e.id and t.site_id = ? and t.locale = ? and t.status = 'published'"
             ." where e.deleted_at is null and e.status = 'published' and e.type in ('page', 'post')"
-            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])';
-        $b = [...$b, $site, $site, $locale, self::pgTexts($this->thankYou->all())];
+            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[]) and '.$open.$kept;
+        $b = [...$b, $site, $site, $locale, self::pgTexts($this->thankYou->all()), ...$openBindings, ...$keptBindings];
         foreach (array_keys($q->words) as $i) {
             [$cond, $values] = self::match('x.word', $q, $i);
             $inner .= " and exists (select 1 from entry_search_words x where x.site_id = ? and x.locale = ? and x.entry_id = e.id and x.weight = 1 and {$cond})";
@@ -166,13 +189,16 @@ final readonly class SiteSuggest
         $b[] = self::ROWS;
 
         // for the few rows found: the address and the level-1 post category of the main category (the group)
+        // (a level-1 category the website's plan hides, or of a documents section that is off, is no group: the post is in the rest)
+        [$rootShown, $rootBindings] = app(HiddenSections::class)->categoriesSql('root.id');
+        [$rootOpen, $rootOpenBindings] = $this->documents->openCategory('root.id');
         $sql = 'select x.id, x.type, x.published_at, x.shown_day, x.title, x.image, (select r.path from routes r where r.site_id = ? and r.locale = ? and r.entry_id = x.id order by r.id limit 1) as path,'
             ." coalesce(root.id, 0) as root_id from ({$inner}) as x"
             .' left join lateral (select p.taxonomy_id from entry_taxonomies p where p.site_id = ? and p.entry_id = x.id and p.position = 0 order by p.id limit 1) as main on true'
             .' left join taxonomies pt on pt.site_id = ? and pt.id = main.taxonomy_id'
-            ." left join taxonomies root on root.site_id = ? and root.id = coalesce(nullif(split_part(pt.path::text, '.', 1), '')::bigint, case when pt.parent_id is null then pt.id end) and root.vocabulary = 'post_cat'"
+            ." left join taxonomies root on root.site_id = ? and root.id = coalesce(nullif(split_part(pt.path::text, '.', 1), '')::bigint, case when pt.parent_id is null then pt.id end) and root.vocabulary = 'post_cat'{$rootShown} and {$rootOpen}"
             .' order by x.published_at desc nulls last, x.id desc';
-        $b = [$site, $locale, ...$b, $site, $site, $site];
+        $b = [$site, $locale, ...$b, $site, $site, $site, ...$rootBindings, ...$rootOpenBindings];
 
         $out = [];
         foreach (DB::select($sql, $b) as $row) {
@@ -206,7 +232,7 @@ final readonly class SiteSuggest
      */
     private function products(SearchText $q, string $locale, array $counts): array
     {
-        if ($counts === [] || min($counts) === 0) {
+        if ($counts === [] || min($counts) === 0 || ! app(PlanWrites::class)->productsShown()) {
             return [];
         }
         $site = $this->current->id();

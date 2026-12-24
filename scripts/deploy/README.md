@@ -26,14 +26,14 @@ before the dump.
 
 | Kind | Classes | What the engine does |
 |---|---|---|
-| auto | code, view, text, assets, config, routes, queue, composer, env-doc, public, tooling | always: `composer install`, `pnpm install --frozen-lockfile` + build (every build that served within `ASSET_KEEP_DAYS`, default 2, keeps its CSS/JS beside the new build, so a page drawn before the reload still finds them; see Kept build files), stop the scheduler (its every-minute run boots from the caches rebuilt next; a stop in between starts it again), `view:clear`, `optimize --except=views`, `octane:reload`, `view:clear` again, restart horizon + scheduler (which starts the scheduler again), `view:clear` + `view:cache` once the new workers serve (no compiled view crosses a reload: Blaze-compiled admin components only run on the code that compiled them), then `storefront:purge-edge --all` queues the purge of every site's pages at the Cloudflare edge (skipped when the code has no such command; a failure only warns) |
+| auto | code, view, text, assets, config, routes, queue, composer, env-doc, public, tooling | always: `composer install`, `pnpm install --frozen-lockfile` + build (every build that served within `ASSET_KEEP_DAYS`, default 2, keeps its CSS/JS beside the new build, so a page drawn before the reload still finds them; see Kept build files); before the code moves, date the compiled views ahead (`hold_views`), so the workers in service draw their own views until the `view:clear` right before the reload; stop the scheduler (its every-minute run boots from the caches rebuilt next; a stop in between starts it again), `optimize --except=views`, `view:clear`, `octane:reload`, `view:clear` again, restart horizon + scheduler (which starts the scheduler again), `view:clear` + `view:cache` once the new workers serve (no compiled view crosses a reload: Blaze-compiled admin components only run on the code that compiled them), then `storefront:purge-edge --all` queues the purge of every site's pages at the Cloudflare edge (skipped when the code has no such command; a failure only warns) |
 | declare (must be listed in `DECLARED`) | migration | stage each file from TARGET (blob checked) and run it alone while the old code serves; PgBouncer `restart -t 2` after every attempt of a flagged file; retry a lock timeout 3 times; schema delta before/after (new indexes valid, new FKs validated); every page of step 0 (`PAGES` plus `release_pages`) answers as before on the old code; removed or changed snapshot lines must equal `SCHEMA_REMOVED_OK` exactly (lines as the snapshot prints them: `col\|table\|column\|type\|null`, `idx\|table\|index\|valid`, `con\|table\|name\|type\|validated`; a column type keeps its spaces, e.g. `timestamp(0) with time zone`) |
 | | schedule | `schedule:list` before and after: the added and removed jobs must equal `SCHEDULE_ADDED` / `SCHEDULE_REMOVED` |
 | | sanitizer | `cms:resanitize-bodies --dry-run`; it writes only with `RESANITIZE=apply`, then runs `media:reconcile-content-usage` |
 | | permission | `rbac:sync` after the reload, then `octane:reload` once more (each worker keeps the permission list it first loads); once per release, and again after a rollback, which syncs the old list back |
 | | composer-lock, npm, data, content-pack, ops-script | listed for review; content packs are reported only, never loaded |
 | | worker (`deploy/media-worker/`) | listed for review only: the media Worker on Cloudflare is deployed apart (`docs/runbooks/media-worker-deploy.md`), never by this engine |
-| stop | migration-edit (edited or deleted migration; an edited one passes only when `MIG_EDIT_OK` pins its exact bytes, see below), server (docker, deploy/ other than deploy/media-worker/, compose, Dockerfile, octane, artisan, any `public/*.php`, `.phtml`, `.phar` or `.htaccess`), unknown (also a name with a tab or newline) | stop |
+| stop | migration-edit (edited or deleted migration; an edited one passes only when `MIG_EDIT_OK` pins its exact bytes, see below), server (docker, deploy/ other than deploy/media-worker/, compose, Dockerfile, `config/octane.php` unless `SERVER_OK` pins its exact bytes, see below, artisan, any `public/*.php`, `.phtml`, `.phar` or `.htaccess`), unknown (also a name with a tab or newline) | stop |
 
 Paths are read with `-z` and `core.quotePath=false`, so a Vietnamese file name keeps its class.
 
@@ -66,6 +66,11 @@ goes in `MIGRATIONS`, and is never staged or run again. **Prefer a new migration
 file that already shipped whose edit does not change what `up()` does (`down()`, comments, message text); check
 that in the printed diff before signing the release.
 
+`config/octane.php` stops too, unless the release pins it the same way:
+`declare -gA SERVER_OK=([config/octane.php]="<sha256 at TARGET> · <reason>")`. No other server file can pass, whatever
+the key says. Pin it only when a reload is enough: the listener lists are read at the start of each worker, while the
+keys the server itself starts with (server, https, port and worker settings) need the container started again.
+
 `PGB_SKIP` may only narrow the restart, with a reason; step 4 snapshots the columns around every file run
 without a restart and stops (restarting PgBouncer) when a `col|` line changed. New `env('X')` names in config, and new keys in `.env.example`, are
 compared with the key names of prod `.env` (values are never read). A missing key stops unless it is listed
@@ -84,7 +89,8 @@ functions (`oneoff_<name>`) as `ONEOFFS`, with their own marks (`oneoff-pre-<nam
 the ones already done; a name may be in only one of the two lists. Rollback never runs them. **What they
 write must be harmless to the old code**: the old workers read it until the reload, and a rollback keeps it.
 Octane also recycles a worker after `--max-requests`, so a recycled worker may already run the new code
-before the fill ends; keep the fill short and its "not filled yet" state harmless. Most releases keep
+before the fill ends; keep the fill short and its "not filled yet" state harmless. They must draw no Blade view:
+the compiled views are still the old code's (`hold_views`). Most releases keep
 `ONEOFFS_PRE=()`.
 
 Optional release hooks: `release_pages` (paths found in the DB, e.g. a post and a product, added to the

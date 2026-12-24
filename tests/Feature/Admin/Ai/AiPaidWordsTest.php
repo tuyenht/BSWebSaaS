@@ -2,9 +2,12 @@
 
 use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
 use App\Modules\Admin\Livewire\ConsentNoticeSettings;
+use App\Modules\Admin\Livewire\EmailTemplates;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Ai\AiUsageLedger;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Ai\MailTemplateAiRun;
+use App\Modules\Admin\Support\Mail\MailTemplateStore;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
@@ -40,7 +43,7 @@ beforeEach(function (): void {
     enableTrackingIntegrations(1);
     resetAiLedger();
     $admin = DB::connection('pgsql_admin');
-    $admin->statement('truncate billing_checkouts, billing_discount_groups, billing_items restart identity cascade');
+    $admin->statement('truncate billing_checkouts, billing_discount_groups, billing_items, platform_mail_templates restart identity cascade');
     $admin->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -60,7 +63,7 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     resetAiLedger();
-    DB::connection('pgsql_admin')->statement('truncate billing_checkouts, billing_discount_groups, billing_items restart identity cascade');
+    DB::connection('pgsql_admin')->statement('truncate billing_checkouts, billing_discount_groups, billing_items, platform_mail_templates restart identity cascade');
 });
 
 /** The texts one translation of apwPage() sends. */
@@ -449,7 +452,7 @@ it('marks the words as few at a fifth of what the month had, the paid ones count
     'a plan with no AI words, the lot nearly spent' => [0, 497, 497, 3, true],
 ]);
 
-it('names the paid words in the tooltip only while some are left, on the language bar and on the Google card', function (int $lot, string $tip): void {
+it('names the paid words in the tooltip only while some are left, on the language bar, the Google card and the mail templates', function (int $lot, string $tip): void {
     aiWordsPlan(200);
     apwMonth(100);
     if ($lot > 0) {
@@ -470,6 +473,8 @@ it('names the paid words in the tooltip only while some are left, on the languag
         apwEnglish();
         $c = $open();
         expect($c->get('aiBar')['quotaTip'])->toBe($tip)->and($chip($c))->toBe($tip);
+
+        Livewire::actingAs($this->member)->test(EmailTemplates::class)->assertSeeHtml('title="'.$tip.'"');
     });
 })->with([
     'paid words left' => [500, 'Gói tháng: 200 từ · đã dùng 100 · từ mua thêm còn 500'],
@@ -556,8 +561,12 @@ it('counts only the paid words of the website\'s own customer as about to run ou
     'the lot of another customer' => [2, false],
 ]);
 
-it('says that paid words are about to run out wherever a call is refused for it, with nothing sent or charged', function (): void {
-    $message = 'Một phần từ AI mua thêm sắp hết hạn nên chưa dùng được cho lần này — chưa trừ từ AI nào. Thử lại với phần ngắn hơn hoặc mua thêm từ AI.';
+it('says that paid words are about to run out wherever a call is refused for it, with nothing sent or charged', function (bool $billing, string $end): void {
+    $message = 'Một phần từ AI mua thêm sắp hết hạn nên chưa dùng được cho lần này — chưa trừ từ AI nào. Thử lại với phần ngắn hơn hoặc '.$end;
+    if ($billing) {
+        app(Tenancy::class)->enter(1, fn () => grantRole($this->member, 'apw-billing', ['billing.manage']));
+        $this->member = $this->member->fresh() ?? $this->member;
+    }
     apwSeoFake();
     aiWordsPlan(100);
     apwMonth(100);
@@ -573,10 +582,15 @@ it('says that paid words are about to run out wherever a call is refused for it,
         Livewire::actingAs($this->member)->test(ConsentNoticeSettings::class)
             ->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en')->call('translate')
             ->assertSet('aiNote', $message);
+        app(MailTemplateStore::class)->put('contact', 'vi', 'Cảm ơn {customer_name}', '<p>Chào {customer_name}</p>');
+        expect(app(MailTemplateAiRun::class)->run('contact', 'en'))->toMatchArray(['ok' => false, 'stop' => true, 'message' => $message, 'words' => 0]);
     });
 
     TextTranslationAgent::assertNeverPrompted();
     SeoPairAgent::assertNeverPrompted();
     expect(apwLotLeft($lot))->toBe(500)->and(apwCharged())->toBe([])->and(apwHolds())->toBe(0)
         ->and(apwBook())->toBe(['used' => 100, 'from_lots' => 0]);
-});
+})->with([
+    'billing' => [true, 'mua thêm từ AI.'],
+    'no billing' => [false, 'nhờ người quản lý thanh toán của website mua thêm từ AI.'],
+]);

@@ -344,6 +344,24 @@ it('retries a known card and refuses an unknown one', function (): void {
     });
 });
 
+it('sends nobody to the help card after a failed retry while no support channel is set', function (): void {
+    config(['support.mailbox' => '', 'mail.from.address' => '', 'support.phone' => '', 'support.zalo' => '']);
+    $member = dashMember(['entries.view', 'forms.view']);
+    DB::listen(function ($query): void {
+        if (str_contains($query->sql, 'from "form_submissions"')) {
+            throw new QueryException('pgsql', $query->sql, [], new RuntimeException('connection lost'));
+        }
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        Livewire::actingAs($member)->test(Dashboard::class)
+            ->call('retry', 'todo')
+            ->assertSet('toastMsg', __('dash.card_error'))
+            ->assertSet('toastTone', 'error')
+            ->assertDontSee(__('dash.retry_failed', ['card' => __('dash.todo_title')]));
+    });
+});
+
 it('keeps the page up when one card cannot read, and says how its retry went', function (): void {
     $member = dashMember(['entries.view', 'entries.review', 'entries.approve', 'forms.view'], 'Người duyệt');
     $author = dashMember(['entries.view', 'entries.create', 'entries.edit.own', 'entries.submit'], 'Người viết');
@@ -528,7 +546,7 @@ function dashStorage(float $usedMb, int $limitMb = 2000): void
     });
 }
 
-it('shows «Dung lượng thư viện» to whoever runs the settings, with the share of the plan the library uses', function (): void {
+it('shows «Dung lượng đã dùng» to whoever runs the settings, with the share of the plan the library uses', function (): void {
     $admin = dashMember(['settings.manage', 'entries.view', 'media.view']);
     $writer = dashMember(['entries.view', 'entries.create', 'media.view', 'media.upload']);
     dashStorage(1240);
@@ -538,7 +556,7 @@ it('shows «Dung lượng thư viện» to whoever runs the settings, with the s
         ->assertSee(__('dash.st_label'))
         ->assertSee('62%')
         ->assertSee('1,24 GB / 2 GB của gói')
-        ->assertSee('aria-label="Dung lượng thư viện đã dùng 62 phần trăm: 1,24 GB trên 2 GB. Mở Thư viện ảnh và tệp"', false)
+        ->assertSee('aria-label="Dung lượng đã dùng 62 phần trăm: 1,24 GB trên 2 GB. Mở Thư viện ảnh và tệp"', false)
         ->assertSee('href="'.route('admin.media.index').'"', false)
         ->assertDontSee(__('dash.st_warn'));
 
@@ -557,7 +575,7 @@ it('warns «Sắp đầy» from 80% of the plan', function (): void {
         ->assertSee('86%')
         ->assertSee('1,72 GB / 2 GB của gói')
         ->assertSee(__('dash.st_warn'))
-        ->assertSee('Dung lượng thư viện đã dùng 86 phần trăm: 1,72 GB trên 2 GB, sắp đầy. Mở Thư viện ảnh và tệp');
+        ->assertSee('Dung lượng đã dùng 86 phần trăm: 1,72 GB trên 2 GB, dung lượng của website sắp đầy. Mở Thư viện ảnh và tệp');
 });
 
 it('puts the room of a plan in words that keep the plan’s own number, megabytes below a gigabyte', function (float $usedMb, int $limitMb, string $locale, array $want): void {
@@ -575,7 +593,7 @@ it('puts the room of a plan in words that keep the plan’s own number, megabyte
     'the same size sold as 5.120' => [2560, 5120, 'vi', ['pct' => 50, 'warn' => false, 'used' => '2,5 GB', 'limit' => '5 GB', 'left' => '2,5 GB']],
 ]);
 
-it('locks «Dung lượng thư viện» while the website has no media library, offering the plans only when the platform invites upgrades', function (): void {
+it('locks «Dung lượng đã dùng» while the website has no media library, offering the plans only when the platform invites upgrades', function (): void {
     $admin = dashMember(['settings.manage']);
 
     $this->actingAs($admin)->get('http://a.test/admin')
@@ -680,8 +698,8 @@ it('shows the figures as a plain block, not a link, to whoever runs the settings
     $this->actingAs($admin)->get('http://a.test/admin')
         ->assertOk()
         ->assertSee('<div id="tq-m-storage" tabindex="-1"', false)
-        ->assertSee('Dung lượng thư viện đã dùng 62 phần trăm: 1,24 GB trên 2 GB', false)
-        ->assertSee('aria-hidden="true">Dung lượng thư viện</span>', false)
+        ->assertSee('Dung lượng đã dùng 62 phần trăm: 1,24 GB trên 2 GB', false)
+        ->assertSee('aria-hidden="true">Dung lượng đã dùng</span>', false)
         ->assertSee('62%')
         ->assertDontSee('<a id="tq-m-storage"', false)
         ->assertDontSee('href="'.route('admin.media.index').'"', false)

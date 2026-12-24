@@ -10,6 +10,7 @@ use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
@@ -577,6 +578,9 @@ it('folds an open change into an entry leaving the website, skipping content tha
         expect($folded)->toBeTrue()
             ->and($entry->fresh()->translationFor('vi')->title)->toBe('Gộp vào bài')
             ->and($entry->fresh()->translationFor('en')->title)->toBe('Bản tin en')
+            // the folded text was never on the website; the other language's still is the one that was
+            ->and($entry->fresh()->translationFor('vi')->status)->toBe('draft')
+            ->and($entry->fresh()->translationFor('en')->status)->toBe('published')
             ->and(changeOf($entry))->toBeNull()
             ->and(EntryRevision::query()->count())->toBe($revisions)
             ->and(AuditLog::query()->where('action', EntryDraftAudit::FOLDED)->sole()->meta)
@@ -999,5 +1003,26 @@ it('names the picture of a change by its row, and the applied post too, with no 
             expect($entry->fresh()->cover_media_id)->toBeNull()
                 ->and($entry->fresh()->meta)->toMatchArray(['image_url' => $value]);
         }
+    });
+});
+
+it('never puts live, nor sends for review, a change that holds an error of the check before publishing', function (): void {
+    config(['cms.publish_check.enforce' => true]);
+
+    app(Tenancy::class)->enter(1, function (): void {
+        [$author, $approver] = changeCast();
+        $entry = changeLivePost($author, changeNewsCategory());
+        $before = $entry->translations()->where('locale', 'vi')->value('title');
+        $bad = ['title' => 'Bản tin mới', 'body' => ['blocks' => [['type' => 'cta', 'props' => ['heading' => 'MST [Mã số doanh nghiệp]']]]]];
+        $change = app(SaveEntryDraft::class)->handle($entry, $author, 'vi', $bad);
+        expect(fn () => app(ApplyEntryDraft::class)->handle($entry->fresh(), $approver, $change->fresh()->version()))
+            ->toThrow(PublishBlockedException::class);
+
+        changeWorkflow();
+        $change = app(SaveEntryDraft::class)->handle($entry->fresh(), $author, 'vi', $bad);
+        expect(fn () => app(ApplyEntryDraftTransition::class)->handle($entry->fresh(), 'vi', $author, 'submit', $change->fresh()->version()))
+            ->toThrow(PublishBlockedException::class)
+            ->and($entry->translations()->where('locale', 'vi')->value('title'))->toBe($before)
+            ->and(changeOf($entry))->not->toBeNull();
     });
 });

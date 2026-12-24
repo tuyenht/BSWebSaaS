@@ -293,7 +293,7 @@ it('takes a whole Trash off the totals once, after its last page is deleted', fu
 });
 
 /*
- * A web request turns the error into an error page and its site transaction still commits: the pages
+ * A caller may catch the error, answer it and still commit its site transaction: the pages
  * purged before the failing one must not go with it (all pages share one savepoint).
  */
 it('deletes nothing of a whole Trash when one of its pages fails, even when the caller commits', function (): void {
@@ -310,7 +310,7 @@ it('deletes nothing of a whole Trash when one of its pages fails, even when the 
         try {
             app(PurgeMedia::class)->purgeAll(Media::onlyTrashed(), 2);
         } catch (RuntimeException $e) {
-            return $e->getMessage(); // the request answers its error page and commits
+            return $e->getMessage(); // the caller answers the error itself and commits
         }
 
         return null;

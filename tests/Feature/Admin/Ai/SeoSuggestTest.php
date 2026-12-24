@@ -28,6 +28,8 @@ use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyExceptio
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
+use function Livewire\on;
+
 /*
  * «Gợi ý tiêu đề & mô tả» on the post and page editor: the AI reads the form, its pair is previewed and
  * goes into the two fields only when accepted; the words of the pair are charged, at most 45, and a call
@@ -247,7 +249,7 @@ it('keeps the button off on a page whose blocks hold no text, as the run refuses
         $c = ssgOpen($member, $page)->assertSet('prose', false)->assertSet('seoAi.blank', true)
             ->assertSeeHtml('aria-describedby="entry-seo-ai-why"')
             ->call('suggestSeo')->assertSet('seoProposal', null)->assertSet('seoAiFailed', false)
-            ->assertDispatched('bs-toast', text: __('entries.seo_ai.no_body', ['doc' => __('entries.ed.doc_page')]), icon: 'error', stay: true);
+            ->assertDispatched('bs-toast', text: __('entries.seo_ai.no_body', ['doc' => __('entries.ed.doc_page')]), icon: 'error', stay: true, close: __('admin.close'));
         expect($this->asked)->toBe(0)->and(ssgEvents())->toBe([]);
 
         // a block with words lights it, as the run reads them
@@ -273,7 +275,7 @@ it('keeps the button off on a written page whose band holds only a picture and w
         // the body emptied: the band's picture says nothing, so the button is off and a click is refused
         $c->set('bodyHtml', '<p>&nbsp;</p>')->assertSet('seoAi.blank', true)->assertSeeHtml('aria-describedby="entry-seo-ai-why"')
             ->call('suggestSeo')->assertSet('seoProposal', null)->assertSet('seoAiFailed', false)
-            ->assertDispatched('bs-toast', text: __('entries.seo_ai.no_body', ['doc' => __('entries.ed.doc_page')]), icon: 'error', stay: true);
+            ->assertDispatched('bs-toast', text: __('entries.seo_ai.no_body', ['doc' => __('entries.ed.doc_page')]), icon: 'error', stay: true, close: __('admin.close'));
         expect($this->asked)->toBe(0)->and(ssgUsed())->toBe(0)->and(ssgEvents())->toBe([]);
 
         // text in the body lights it again
@@ -412,7 +414,7 @@ it('charges nothing and lets the slot go when the words cannot be held, keeping 
         });
     }
     $site(fn () => $c->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE)->assertSet('seoAiFailed', false)
-        ->assertDispatched('bs-toast', text: __("entries.seo_ai.err_{$why}"), icon: 'error', stay: true));
+        ->assertDispatched('bs-toast', text: __("entries.seo_ai.err_{$why}"), icon: 'error', stay: true, close: __('admin.close')));
 
     // nothing sent, charged or recorded, no hold of this website left, and no pause counted
     expect($this->asked)->toBe(1)->and(ssgUsed())->toBe(22)->and(count(ssgEvents()))->toBe(1)
@@ -443,7 +445,7 @@ it('runs one suggestion at a time for a page not saved yet by one member, never 
         $running = app(AiGateway::class)->acquire(AiTask::SeoPair, 1, 'new-'.$member->id.':vi');
         expect($running)->not->toBeNull();
         $mine->call('suggestSeo')->assertSet('seoProposal', null)
-            ->assertDispatched('bs-toast', text: __('entries.seo_ai.err_busy'), icon: 'error', stay: true);
+            ->assertDispatched('bs-toast', text: __('entries.seo_ai.err_busy'), icon: 'error', stay: true, close: __('admin.close'));
         expect($this->asked)->toBe(0)->and(ssgEvents())->toBe([]);
 
         $draft($other)->call('suggestSeo')->assertSet('seoProposal.title', SSG_TITLE);
@@ -479,14 +481,34 @@ it('shows no pair and charges nothing when the suggester throws, the call counti
     expect($ai->pausedFor(AiTask::SeoPair, 1))->toBeGreaterThan(0);
 });
 
+it('charges nothing and leaves no hold when the request fails after the charge', function (): void {
+    ssgFake();
+    $page = app(Tenancy::class)->enter(1, fn (): Entry => ssgPage($this->member));
+    $html = (string) $this->actingAs($this->member)->get('http://a.test/admin/content/'.$page->ulid.'/edit?locale=vi')->assertOk()->getContent();
+    preg_match_all('/wire:snapshot="([^"]*)"/', $html, $m);
+    $snapshot = collect($m[1])->map(fn (string $s): string => html_entity_decode($s))->sole(fn (string $s): bool => str_contains($s, 'seoProposal'));
+    $charged = null;
+    on('dehydrate', function () use (&$charged): never {
+        $charged = ssgUsed();
+
+        throw new RuntimeException('broken after the charge');
+    });
+
+    $this->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
+        'snapshot' => $snapshot, 'updates' => [], 'calls' => [['method' => 'suggestSeo', 'params' => [], 'metadata' => []]],
+    ]]])->assertStatus(500);
+
+    expect($this->asked)->toBe(1)->and($charged)->toBeGreaterThan(0)
+        ->and(ssgUsed())->toBe(0)->and(ssgEvents())->toBe([])->and(ssgHolds())->toBe(0);
+});
+
 it('takes the charge back when the transaction that holds it is rolled back', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         ssgFake();
         $member = $this->member;
         $c = ssgOpen($member, ssgPage($member));
         try {
-            // a real rollback of the transaction the charge was settled in (not a PHP error answered as a 500,
-            // whose transaction still commits)
+            // the rollback alone, without a request (the error page's own rollback has its test below)
             DB::transaction(function () use ($c): void {
                 $c->call('suggestSeo');
                 throw new RuntimeException('roll the transaction back');

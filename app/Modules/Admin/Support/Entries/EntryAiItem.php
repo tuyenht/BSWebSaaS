@@ -11,8 +11,10 @@ use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Actions\SaveEntryDraft;
+use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -22,6 +24,7 @@ use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
+use App\Modules\Cms\Support\TranslationStatus;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Ai\TranslationContext;
@@ -39,7 +42,8 @@ use LogicException;
  * the member's own save from the editor would ($actor): a live post or page whose edits this member
  * makes into its pending change (SaveEntryDraft::holdsBack: an approval workflow, a change already
  * open, or no right to publish) gets the translation in that change, visitors keeping the live
- * version; otherwise the version is written in place, its link and status kept, and on live content
+ * version; otherwise the version is written in place, its link kept (its status too, except for a text
+ * that was on the website and is now off it: TranslationStatus), and on live content
  * the text it held and the new one are both kept in the history (RecordEntryRevision). Refused while
  * the post is approved for later (nothing is written to it until «Hủy hẹn giờ») or its change was sent
  * for review; a change the member's own save would see refused (its checks, the category limits) is
@@ -135,7 +139,8 @@ final readonly class EntryAiItem implements AiTranslatable
         if ($lock !== null) {
             return Cast::string(__('entries.err_'.$lock));
         }
-        // a first version makes the page's link in that language, part of the address of the pages under it
+        // a first version makes the page's link in that language, part of the address of the pages under it: it is
+        // always written in place (write()), on live content too, never into the pending change
         foreach ($codes as $code) {
             $below = app(ScheduledSubPages::class)->heldBy($entry, $this->actor, [$code => null]);
             if ($below !== null) {
@@ -212,7 +217,12 @@ final readonly class EntryAiItem implements AiTranslatable
                 ?? new EntryTranslation(['entry_id' => $this->entry->id, 'locale' => $to, 'status' => 'draft']);
             $target->fill([
                 'slug' => trim(Cast::string($target->getAttribute('slug'))) !== '' ? Cast::string($target->getAttribute('slug')) : $this->slugs->make($this->entry, $to, $title),
-            ] + $text)->save();
+            ] + $text);
+            if ($target->exists) {
+                // a new one starts as a draft; the entry as it stands under the row lock, not as the job began
+                TranslationStatus::beforeSave(Entry::withTrashed()->findOrFail($this->entry->id), $target);
+            }
+            $target->save();
             $this->media->reconcile($this->entry);
         }
 
@@ -232,7 +242,7 @@ final readonly class EntryAiItem implements AiTranslatable
     /**
      * «Dịch lại bản X», under the entry's row lock (lock()), its refusals read again just before
      * (replaceRefusal): into the pending change when this member's save would go there, else onto the
-     * version, its link and status kept, with the text it held and the new one in the history of live
+     * version, its link kept, with the text it held and the new one in the history of live
      * content.
      *
      * @param  array{title: string, body: array{blocks: list<array<string, mixed>>}, excerpt: string|null, seo_title: string|null, seo_description: string|null}  $text
@@ -263,11 +273,21 @@ final readonly class EntryAiItem implements AiTranslatable
             ?? throw new AiWriteRefused(Cast::string(__('entries.ai.err_changed')));
         $live = $entry->status === 'published';
         $revisions = app(RecordEntryRevision::class);
+        if ($live && $target->status === EntryStatus::Published->value) {
+            // written straight onto the website: refused as «Cập nhật» is, the charge going back
+            try {
+                PublishBlockedException::guardLive($entry, $to, $text['body']['blocks']);
+            } catch (PublishBlockedException $blocked) {
+                throw new AiWriteRefused($blocked->getMessage(), previous: $blocked);
+            }
+        }
         if ($live) {
             // the text it held stays in the history (written only when it is not the newest one there already)
             $revisions->forLocale($entry, $target, RevisionKind::Baseline, $actor);
         }
-        $target->fill($text)->save();
+        $target->fill($text);
+        TranslationStatus::beforeSave($entry, $target);
+        $target->save();
         // saved again, even with the same text: its fingerprint moves on
         AiTranslationRun::movedOn($target);
         $this->media->reconcile($entry);

@@ -239,7 +239,7 @@
                                 @if ($k === 'platform')
                                     {{ __('admin.em_info_platform', ['name' => $fromName !== '' ? $fromName : $siteName, 'address' => $platformFrom]) }}
                                     @if ($replyTo !== '') {{ __('admin.em_info_platform_reply', ['reply' => $replyTo]) }} @endif
-                                    @if ($quota !== null) {{ __('admin.em_info_platform_quota', ['limit' => \Illuminate\Support\Number::format($quota['limit'], locale: app()->getLocale())]) }} @endif
+                                    @if ($quota !== null && $quota['limit'] === 0) {{ __('admin.em_info_platform_quota_zero') }} @elseif ($quota !== null) {{ __('admin.em_info_platform_quota', ['limit' => \Illuminate\Support\Number::format($quota['limit'], locale: app()->getLocale())]) }} @endif
                                     @if ($quota !== null && $quota['limit'] === 0) {{ __('admin.em_info_platform_invites') }} @endif
                                 @else
                                     {{ __($k === 'other' ? 'admin.em_info_other' : 'admin.em_info_mailbox') }}
@@ -292,7 +292,7 @@
             {{-- Sender identity --}}
             <div class="grid gap-4 border-t border-border-soft pt-5 sm:grid-cols-2">
                 <x-bs-admin::input id="em-from-address" :label="__('admin.from_address')" type="email" wire:model.live.blur="fromAddress" placeholder="no-reply@example.com" />
-                <x-bs-admin::input id="em-from-name-platform" :label="__('admin.from_name')" wire:model.live.blur="fromName" :placeholder="config('admin.brand.name')" />
+                <x-bs-admin::input id="em-from-name-platform" :label="__('admin.from_name')" wire:model.live.blur="fromName" :placeholder="app(\App\Modules\Shared\Support\PlatformBrand::class)->name()" />
             </div>
 
             {{-- Actions --}}

@@ -92,10 +92,16 @@ return [
     |   exactly these numbers runs at once.
     | - ceiling_bp: the most a discount may take off without a legal basis on file. A percent above it is
     |   approved only with that basis written down. Above approval_over_bp, every amount waits too.
+    |   A running promotion follows today's number: a percent without a legal basis on file, and every amount,
+    |   never passes this percent of what it is taken off, whoever approved it. A percent with a legal basis
+    |   does not follow it. Lowering approval_over_bp changes no running percent (it says who approves at
+    |   submission); an amount that needed no approval never passes it either, so raising the ceiling does
+    |   not widen one.
     | - code_attempts, code_window_seconds: how many codes that do not work may be typed within how long.
     |
-    | A number missing here reads as 0, the strict side: every promotion then waits. Fixed here, changed by a
-    | reviewed change only: these are rules of the platform, not settings.
+    | A number missing here reads as 0, the strict side: every promotion then waits, and a discount held to
+    | the number gives nothing. Fixed here, changed by a reviewed change only: these are rules of the platform,
+    | not settings.
     |
     */
 

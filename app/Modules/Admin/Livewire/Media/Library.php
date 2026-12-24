@@ -21,6 +21,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Shared\Support\Bytes;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\BrandMediaIds;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Carbon\CarbonImmutable;
@@ -1401,7 +1402,7 @@ final class Library extends Component
             'canDelete' => $canDelete,
             'storage' => $storage,
             'upsell' => $upsell,
-            'supportMail' => Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address')),
+            'supportMail' => app(PlatformBrand::class)->supportEmail(),
             'canDeleteAny' => $canDeleteAny,
             // «own», with files chosen: how many of them the Trash button / Khôi phục acts on
             'mineN' => $mineN,
@@ -1451,7 +1452,7 @@ final class Library extends Component
             'used' => $room['used'],
             'limit' => $room['limit'],
             'status' => $room['over'] ? __('media.lib.st_used_all', ['limit' => $room['limit']])
-                : __($level === 'warn' ? 'media.lib.st_warn' : 'media.lib.st_left', ['left' => $room['left']]),
+                : __($level === 'warn' ? 'media.lib.st_warn' : 'media.lib.st_left', ['left' => $room['left'], 'mark' => MediaStorage::markReached($usage['used'], $usage['limit'])]),
             'trash' => Bytes::ofPlan(max(0, $usage['trash']), max(0, $usage['limit'])),
         ];
     }

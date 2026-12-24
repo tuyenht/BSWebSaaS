@@ -9,8 +9,11 @@ use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailQuota;
 use App\Modules\Admin\Support\Mail\PlatformOutboxNotReady;
 use App\Modules\Admin\Support\TenantMailer;
+use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Jobs\WithinSite;
+use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
@@ -84,6 +87,27 @@ trait QueuesTenantMail
     }
 
     /**
+     * Queues this notice to $to once the change it tells of is committed (at once with no open
+     * transaction). The change is saved by then, so a queue that refuses the notice must not answer the
+     * member with an error: the failure is reported and on record, like a send that failed for good.
+     * Only for a notice whose via() reads nothing of the website: its context is gone after the commit.
+     */
+    public function tellAfterCommit(User|AnonymousNotifiable $to): void
+    {
+        DB::afterCommit(function () use ($to): void {
+            try {
+                $to->notify($this);
+            } catch (Throwable $e) {
+                report($e);
+                rescue(fn () => $this->failed($e));
+            }
+        });
+    }
+
+    /** Told of a send that failed for good. */
+    abstract public function failed(Throwable $e): void;
+
+    /**
      * Log a mail that failed for good in the website's «Thư gần đây» list and day count. Call from
      * the notification's failed(); best-effort, never throws. Nothing for the platform plane (no
      * website) or for a job of another channel (the bell).
@@ -123,13 +147,14 @@ trait QueuesTenantMail
      *
      * An outbox that is stored but cannot be used just now fails this try before anything leaves: the
      * queue tries the mail again (its $tries and backoff()), and only the last failure is recorded. With
-     * none stored a retry would change nothing: the mail goes to the log mailer, recorded as not sent.
+     * none stored a retry would change nothing: the mail goes to the log mailer, recorded as not sent,
+     * and the answer is false.
      *
      * @throws MailExpired
      * @throws PlatformOutboxNotReady
      */
-    protected function applyPlatformMailer(): void
+    protected function applyPlatformMailer(): bool
     {
-        $this->setUpPlatformOutbox();
+        return $this->setUpPlatformOutbox();
     }
 }

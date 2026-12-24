@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Guide;
 
+use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
@@ -137,6 +138,11 @@ final class ScreenGuide
             'faq' => 2,
             'list' => ['search', 'support'],
         ],
+        'staff' => [
+            'perms' => [['platform.users.manage', 'p1']],
+            'steps' => ['add' => 'add', 'more' => 'row-more'],
+            'faq' => 2,
+        ],
         // a website's own log
         'activity' => [
             'perms' => [['activity.view', 'p1']],
@@ -168,6 +174,8 @@ final class ScreenGuide
         'domains' => ['steps' => ['add' => 'add', 'list' => 'list-head', 'next' => 'row-next', 'more' => 'row-more', 'help' => 'help'], 'faq' => 2, 'list' => ['help']],
         'redirects' => ['steps' => ['add' => 'add', 'tabs' => 'tabs', 'filter' => 'filter-button', 'edit' => 'row-edit', 'more' => 'row-more', 'search' => 'search', 'bulk' => 'row-check'], 'faq' => 1,
             'list' => ['search', 'bulk']],
+        // the platform's own «Thông tin»: its two groups of fields
+        'system-info' => ['steps' => ['name' => 'platform-name', 'support' => 'platform-support'], 'faq' => 2],
     ];
 
     /** @return list<string> the screens with a plain guide */
@@ -207,18 +215,19 @@ final class ScreenGuide
      * out for a member (the dashboard's cards), so the guide never names a part the member cannot see.
      * `workflows` names the website's active approval flows on a screen that speaks of them (none: it
      * publishes straight away; null: not known, so the role box says nothing of them). `fill` gives the
-     * words a step's text takes (the categories a member works in).
+     * words a step's text takes (the categories a member works in); `section` names the content section the
+     * screen shows, whose own words are read where it has some (SectionWords).
      *
      * @param  list<string>|null  $only
      * @param  list<string>|null  $workflows
      * @param  array<string, string>  $fill
      * @return array<string, mixed>|null
      */
-    public static function print(string $screen, string $title, ?array $only = null, ?array $workflows = null, array $fill = []): ?array
+    public static function print(string $screen, string $title, ?array $only = null, ?array $workflows = null, array $fill = [], ?string $section = null): ?array
     {
         $user = self::firstDrawUser();
 
-        return $user === null ? null : self::for($screen, $user, $title, $only, $workflows, $fill)->toArray($user, self::siteId());
+        return $user === null ? null : self::for($screen, $user, $title, $only, $workflows, $fill, $section)->toArray($user, self::siteId());
     }
 
     /**
@@ -238,11 +247,11 @@ final class ScreenGuide
      * @param  list<string>|null  $workflows
      * @param  array<string, string>  $fill
      */
-    public static function for(string $screen, User $user, string $title, ?array $only = null, ?array $workflows = null, array $fill = []): Guide
+    public static function for(string $screen, User $user, string $title, ?array $only = null, ?array $workflows = null, array $fill = [], ?string $section = null): Guide
     {
         $def = self::SCREENS[$screen] ?? ['perms' => [], 'steps' => [], 'faq' => 0];
         $words = $def['words'] ?? null;
-        $t = fn (string $key): string => $words !== null && ! Lang::has('guide.'.$screen.'.'.$key) ? self::t($words, $key, $fill) : self::t($screen, $key, $fill);
+        $t = fn (string $key): string => self::t($words !== null && ! Lang::has('guide.'.$screen.'.'.$key) ? $words : $screen, $key, $fill, $section);
         $flows = ($def['wf'] ?? false) ? $workflows : null;
         $role = self::role($user, $def['perms'], $t, $flows);
         $steps = $only === null ? $def['steps'] : array_intersect_key($def['steps'], array_flip($only));
@@ -396,9 +405,9 @@ final class ScreenGuide
     }
 
     /** @param  array<string, string>  $fill */
-    private static function t(string $screen, string $key, array $fill = []): string
+    private static function t(string $screen, string $key, array $fill = [], ?string $section = null): string
     {
-        return Cast::string(__('guide.'.$screen.'.'.$key, $fill));
+        return SectionWords::text($section, 'guide.'.$screen.'.'.$key, $fill);
     }
 
     private static function firstDrawUser(): ?User

@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support;
 
 use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Support\SignupHost;
 use Illuminate\Support\Facades\Route;
@@ -77,7 +78,7 @@ final class PricePage
      */
     public static function brand(): array
     {
-        $name = Cast::string(config('admin.brand.name'));
+        $name = app(PlatformBrand::class)->name();
 
         return [
             'name' => $name,

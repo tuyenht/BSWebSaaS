@@ -164,6 +164,7 @@ it('keeps the console host\'s open (no sign-in) routes to an exact list', functi
         'platform.admin-unknown',
         'platform.bot-check', // JSON only: a signed challenge for the page's own script, limited per visitor
         'platform.dashboard',
+        'platform.email.not-me',
         'platform.locale',
         'platform.login',
         'platform.otp.challenge',
@@ -173,6 +174,7 @@ it('keeps the console host\'s open (no sign-in) routes to an exact list', functi
         'platform.price-page.en',
         'platform.session.expired',
         'platform.session.state',
+        'platform.staff.accept',   // the mailed invitation link, before the person has an account
         'platform.two-factor.challenge',
         'platform.unknown',
         'platform.verification.verify',

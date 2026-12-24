@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
+use App\Modules\Admin\Livewire\Concerns\TranslatesMailTemplates;
 use App\Modules\Admin\Models\MailTemplate;
-use App\Modules\Admin\Models\PlatformMailTemplate;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\Mail\MailTemplateCatalog;
+use App\Modules\Admin\Support\Mail\MailTemplateCopies;
 use App\Modules\Admin\Support\Mail\MailTemplateDefaults;
 use App\Modules\Admin\Support\Mail\MailTemplateRenderer;
 use App\Modules\Admin\Support\Mail\MailTemplates;
@@ -48,6 +49,7 @@ use Throwable;
 final class EmailTemplates extends Component
 {
     use ShowsSettingsToast;
+    use TranslatesMailTemplates;
 
     public const array FILTERS = ['all', 'on', 'off'];
 
@@ -215,6 +217,7 @@ final class EmailTemplates extends Component
 
         app(MailTemplateStore::class)->put($key, $this->lang, $plain, (string) $clean);
         $this->version++;
+        $this->dispatch('email-tpl-stored', key: $key, lang: $this->lang);   // what the page still says of an AI run
         $this->notify(__('admin.mt_saved', ['name' => __('admin.mt_n_'.$key)]));
 
         return true;
@@ -325,9 +328,11 @@ final class EmailTemplates extends Component
         if ($key === '*') {
             $n = MailTemplate::query()->whereIn('template_key', $keys)->distinct()->count('template_key');
             $store->forgetAll($keys);
+            $this->dispatch('email-tpl-stored', key: $key, lang: null);
             $this->notify(__('admin.mt_reset_all_done', ['n' => $n]));
         } elseif (in_array($key, $keys, true)) {
             $store->forget($key);
+            $this->dispatch('email-tpl-stored', key: $key, lang: null);
             $this->notify(__('admin.mt_reset_done', ['name' => __('admin.mt_n_'.$key)]));
         }
         $this->version++;
@@ -337,26 +342,19 @@ final class EmailTemplates extends Component
     {
         $keys = $this->visibleKeys();
         // The website's edited copies and the platform's: which template and language each holds (one query each).
-        $site = [];
-        foreach (MailTemplate::query()->get(['template_key', 'locale']) as $row) {
-            $site[$row->template_key][$row->locale] = true;
-        }
-        $platform = [];
-        foreach (PlatformMailTemplate::query()->get(['template_key', 'locale']) as $row) {
-            $platform[$row->template_key][$row->locale] = true;
-        }
+        $copies = MailTemplateCopies::read();
         $off = app(MailTemplates::class)->offKeys();
+        $unchecked = app(MailTemplates::class)->unchecked();
         $locales = app(SiteLocale::class);
         $enabled = $locales->enabled();
         $default = $locales->default();
-        $defaults = app(MailTemplateDefaults::class);
 
         $rows = [];
         foreach ($keys as $key) {
             $t = MailTemplateCatalog::TEMPLATES[$key];
             $langs = [];
             foreach ($this->languagesOf($key) as $code) {
-                $langs[] = ['code' => $code, 'done' => $this->sendsIn($key, $code, $default, $site, $platform, $defaults)];
+                $langs[] = ['code' => $code, 'done' => $copies->has($key, $code)];
             }
             $rows[$key] = [
                 'key' => $key,
@@ -366,7 +364,9 @@ final class EmailTemplates extends Component
                 'kind' => $t['kind'],
                 'group' => $t['group'],
                 'on' => ! in_array($key, $off, true),
-                'edited' => $t['kind'] !== MailTemplateCatalog::SYSTEM && isset($site[$key]),
+                'edited' => $copies->edited($key),
+                // its languages an AI wrote that nobody saved since; a mark without its copy counts for nothing
+                'ai' => array_values(array_filter($this->languagesOf($key), static fn (string $code): bool => in_array($code, $unchecked[$key] ?? [], true) && $copies->own($key, $code))),
                 // what turning it off stops besides its mail
                 'note' => in_array($key, MailTemplateCatalog::NEEDED, true) ? Cast::string(__('admin.mt_needed_'.$key)) : null,
                 'langs' => $t['i18n'] && count($enabled) <= 1 ? [] : $langs,
@@ -405,7 +405,9 @@ final class EmailTemplates extends Component
             'locked' => $locked,
             'editedCount' => $editedCount,
             'brand' => $brand,
-            'editor' => $this->editing !== null && isset($rows[$this->editing]) ? $this->editorView($rows[$this->editing], $site, $platform, $default) : null,
+            'editor' => $this->editing !== null && isset($rows[$this->editing]) ? $this->editorView($rows[$this->editing], $copies, $default) : null,
+            // the AI chip and button above the list (the editor draws its own)
+            'ai' => $this->editing === null ? $this->aiListBar($copies) : null,
         ]);
     }
 
@@ -414,22 +416,21 @@ final class EmailTemplates extends Component
      * out with today (the website's copy, the platform's, the default language's when that language
      * has none, or the wording in code), the variables, and the switches.
      *
-     * @param  array{key: string, name: string, when: string, icon: string, kind: string, group: string, on: bool, edited: bool, note: string|null, langs: list<array{code: string, done: bool}>}  $row
-     * @param  array<string, array<string, true>>  $site
-     * @param  array<string, array<string, true>>  $platform
+     * @param  array{key: string, name: string, when: string, icon: string, kind: string, group: string, on: bool, edited: bool, ai: list<string>, note: string|null, langs: list<array{code: string, done: bool}>}  $row
      * @return array<string, mixed>
      */
-    private function editorView(array $row, array $site, array $platform, string $default): array
+    private function editorView(array $row, MailTemplateCopies $copies, string $default): array
     {
         $key = $row['key'];
         $t = MailTemplateCatalog::TEMPLATES[$key];
         $text = $this->textOf($key, $this->lang);
         $languages = [];
+        $progress = $this->langProgress($copies, $this->languagesOf($key));
         foreach ($this->languagesOf($key) as $code) {
             $languages[] = [
                 'code' => $code,
                 'name' => Locales::label($code),
-                'done' => $this->sendsIn($key, $code, $default, $site, $platform, app(MailTemplateDefaults::class)),
+                ...$progress[$code],
                 'source' => $code === $default,
             ];
         }
@@ -453,6 +454,7 @@ final class EmailTemplates extends Component
         }
 
         $platformSent = in_array($key, MailTemplateCatalog::PLATFORM_SENT, true);
+        $ai = $this->aiEditorButton($copies, $key, $this->lang);
 
         return [
             ...$row,
@@ -465,6 +467,9 @@ final class EmailTemplates extends Component
             'fromAddress' => $platformSent && $this->platformFromAddress !== '' ? $this->platformFromAddress : $this->fromAddress,
             'i18n' => $t['i18n'],
             'languages' => $languages,
+            'aiMark' => in_array($this->lang, $row['ai'], true),
+            'ai' => $ai,
+            'langNote' => $this->langNote($copies, $progress, $key, $this->lang, $ai),
             'langName' => Locales::label($this->lang),
             'defaultName' => Locales::label($default),
             'vars' => $vars,
@@ -520,24 +525,6 @@ final class EmailTemplates extends Component
         $code = app(MailTemplateDefaults::class)->for($key, $locale);
 
         return ['subject' => $code['subject'], 'body' => $code['body'], 'fromDefault' => false];
-    }
-
-    /**
-     * Whether a template's mail in a language is worded in that language (a chip's «Đã có bản …»).
-     *
-     * @param  array<string, array<string, true>>  $site
-     * @param  array<string, array<string, true>>  $platform
-     */
-    private function sendsIn(string $key, string $code, string $default, array $site, array $platform, MailTemplateDefaults $defaults): bool
-    {
-        $siteTier = MailTemplateCatalog::TEMPLATES[$key]['kind'] !== MailTemplateCatalog::SYSTEM;
-        $own = ($siteTier && isset($site[$key][$code])) || isset($platform[$key][$code]);
-        if ($own) {
-            return true;
-        }
-        $fallback = $code !== $default && (($siteTier && isset($site[$key][$default])) || isset($platform[$key][$default]));
-
-        return ! $fallback && $defaults->has($key, $code);
     }
 
     /**

@@ -39,7 +39,7 @@ final readonly class AuditEntryView
     /** Values of `why`, `factor`, `provider`, `context`, `confirmed` and `was_status` that have words; any other value is left out. */
     private const array WORDED = [
         'why' => ['left', 'expired', 'replaced', 'logged_out', 'member_ended', 'ended_by', 'another_site', 'another_host', 'staff_lost_right', 'staff_taken_back', 'switched_off', 'site_inactive', 'member_removed'],
-        'factor' => ['email_otp', 'totp', 'recovery', 'social', 'passkey'],
+        'factor' => ['email_otp', 'totp', 'recovery', 'social', 'passkey', 'passkey_primary'],
         'provider' => ['google', 'facebook', 'microsoft', 'yahoo'],
         'context' => ['after_sign_in'],
         'confirmed' => ['password'],
@@ -225,8 +225,8 @@ final readonly class AuditEntryView
 
     private function person(mixed $id, mixed $label): string
     {
-        $name = $id === null ? null : ($this->names[Cast::int($id)] ?? null);
-        if ($name !== null && $name !== '') {
+        $name = $id === null ? '' : trim($this->names[Cast::int($id)] ?? '');
+        if ($name !== '') {
             return $name;
         }
         $label = Cast::string($label);

@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
 use App\Modules\Admin\Livewire\Entries\ReviewInbox;
+use App\Modules\Cms\Actions\AddEntryLanguageDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
@@ -25,6 +26,7 @@ use App\Modules\Cms\Actions\Taxonomies\SetCategoryLayoutBlocks;
 use App\Modules\Cms\Actions\Taxonomies\UpdateTaxonomy;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\Data\EntryDraftData;
+use App\Modules\Cms\Data\EntryLanguageDraftData;
 use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Enums\CategoryItemsOnDelete;
 use App\Modules\Cms\Enums\EntryStatus;
@@ -54,6 +56,7 @@ use App\Modules\Tenancy\Registry\FeatureRegistry;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Models\WorkflowLog;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -218,6 +221,10 @@ function pscWrites(): array
         'Google fields' => fn (Entry $post, User $who) => app(SaveEntrySeo::class)->handle($post, $who, 'vi', 'Tiêu đề', 'Mô tả', SaveEntrySeo::print($post->translationFor('vi'))),
         'copy' => fn (Entry $post, User $who) => app(DuplicateEntry::class)->handle($post, $who),
         'new draft' => fn (Entry $post, User $who, Taxonomy $news) => app(CreateEntryDraft::class)->handle(new EntryDraftData(type: 'post', locale: 'vi', title: 'Bài từ nơi khác', categoryUlid: $news->ulid), $who),
+        'one more language' => function (Entry $post, User $who): void {
+            SiteLocale::query()->firstOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+            app(AddEntryLanguageDraft::class)->handle($post, new EntryLanguageDraftData(locale: 'en', title: 'News from elsewhere'), $who);
+        },
         'back from the Trash' => function (Entry $post): void {
             $post->delete();
             $post->forceFill(['deleted_at' => now()->subMinutes(PlanWrites::UNDO_MINUTES + 1)])->saveQuietly();
@@ -252,6 +259,16 @@ describe('what decides', function (): void {
                 ->and(app(SectionWrites::class)->closedAt($this->news))->toBeFalse()
                 ->and($asked)->toBe(0);
         });
+    });
+
+    it('tells a member who may not edit the post nothing of its section when they add a language', function (): void {
+        $post = pscPost($this->news);
+        $reader = pscMember(['entries.view']);
+        $before = pscStored();
+
+        expect(fn () => pscIn(fn () => pscWrites()['one more language']($post, $reader)))
+            ->toThrow(AuthorizationException::class, __('entries.err_update_forbidden'))
+            ->and(pscStored())->toBe($before);
     });
 
     it('reads the plan once for a request, in one statement with its other answers, never another website\'s', function (): void {
@@ -408,7 +425,7 @@ describe('a post in a section the plan does not give', function (): void {
         $post = pscPost($this->news);
         $service = pscPost($this->services);
         $before = pscStored();
-        pscIn(fn () => expect(app(MoveEntryToSection::class)->openSections($service, $this->member, 'vi'))->not->toContain('posts'));
+        pscIn(fn () => expect(app(MoveEntryToSection::class)->sectionsFor($service, $this->member, 'vi')['open'])->not->toContain('posts'));
         expect(pscRefusal(fn () => app(MoveEntryToSection::class)->handle($service, 'posts', $this->news, $this->member, 'vi')))->toBe(pscWords())
             // the road every filing takes, whoever files (nobody: a change folded in by the system)
             ->and(pscRefusal(fn () => app(EntryCategoryWriter::class)->assign($service, [$this->news->id], null)))->toBe(pscWords())
@@ -449,6 +466,20 @@ describe('under an approval workflow', function (): void {
                 ->assertSet('title', 'Đang gõ dở')->assertHasErrors(['workflow' => pscWords()]);
             expect($again->fresh())->status->toBe('archived')->and($again->fresh()->translationFor('vi')?->title)->toBe('Bài đã có');
         });
+    });
+
+    it('is not a section the move dialog gives a reason for, though its workflow would refuse the post', function (): void {
+        pscIn(fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]));
+        $service = pscPost($this->services, 'published');
+        pscIn(fn () => $service->translations()->create(['locale' => 'en', 'title' => 'A service', 'slug' => 'a-service', 'status' => 'published', 'body' => ['blocks' => []]]));
+        $sections = fn (): array => pscIn(fn (): array => app(MoveEntryToSection::class)->sectionsFor($service->fresh(), $this->member, 'vi'));
+
+        // a section the plan gives: refused by its workflow, for a reason the dialog names it with
+        config(['tenancy.writes_by_plan' => false]);
+        expect($sections()['refused'])->toBe(['posts'])->and($sections()['refusal'])->not->toBeNull();
+
+        config(['tenancy.writes_by_plan' => true]);
+        expect($sections())->refused->toBe([])->refusal->toBeNull()->open->not->toContain('posts');
     });
 
     it('comes off the website from the tab of a language it is not written in, in the one it has, and no version is made', function (string $written): void {

@@ -28,12 +28,11 @@ use Throwable;
  *    calls are recorded with their cost and count toward the pause.
  *  - The charge is settled in a savepoint of the REQUEST's transaction, as a translation's is
  *    (AiTranslationRun), and the pair travels in that same request's answer, so no pair is shown that was
- *    not paid for. A real rollback of that transaction (a database error that aborts it, or a caller that
- *    rolls it back) takes the charge back (DB::afterRollBack): the hold row is back and goes at once, and
- *    the paid call counts toward the pause. A PHP error after the charge does not: the request answers
- *    with an error page, yet its transaction commits (Tenancy::enter rolls back only a transaction whose
- *    SQL was aborted), so the charge stands with no pair shown. That is the same case as an answer lost on
- *    its way to the browser after the commit: at most `units` words, as with any call that costs money. A
+ *    not paid for. A rollback of that transaction (a database error that aborts it, a PHP error after the
+ *    charge, which ends the request with an error page (Tenancy::enter), or a caller that rolls it back)
+ *    takes the charge back (DB::afterRollBack): the hold row is back and goes at once, and the paid call
+ *    counts toward the pause. Only an answer lost on its way to the browser after the commit leaves a
+ *    charge with no pair shown: at most `units` words, as with any call that costs money. A
  *    committed charge is final. The hold is one row settled once, and the slot (with the $job lock) goes
  *    only after the commit or the rollback, so a second request for the same item cannot charge beside
  *    one still open.
@@ -112,7 +111,7 @@ final readonly class AiSeoRun
             $why = match ($this->ai->reserve($slot, $units, $state['limit'])) {
                 AiReserve::Held => null,
                 AiReserve::Full => 'entries.seo_ai.err_held',
-                AiReserve::Expiring => 'entries.ai.err_expiring',
+                AiReserve::Expiring => AiWordsShort::expiringKey(),
                 AiReserve::Busy => 'entries.seo_ai.err_busy',
             };
             if ($why !== null) {
@@ -149,8 +148,8 @@ final readonly class AiSeoRun
                 $slot->release();
             }
         }
-        // the charge commits with the request; should its transaction really roll back, the hold row is back
-        // and goes at once, and the paid call counts toward the pause (a PHP error alone commits: see above)
+        // the charge commits with the request; should its transaction roll back, the hold row is back and
+        // goes at once, and the paid call counts toward the pause
         $ai = $this->ai;
         DB::afterCommit(static fn () => $slot->release());
         DB::afterRollBack(static function () use ($ai, $slot): void {

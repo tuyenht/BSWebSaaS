@@ -210,6 +210,8 @@ it('gives the workflow close buttons the main-control size and its switches a 44
             expect($button)->toMatch('/class="(?:switch hit-area|switch-row)"/');
         }
     }
+    // the shared switch brings its own target (SwitchComponentTest): the track with hit-area, or the row
+    $seen['switch'] += preg_match_all('/<x-bs-admin::switch\b/', $source);
 
     expect($seen)->toBe(['close' => $closes, 'switch' => $switches]);
 })->with([
@@ -224,9 +226,15 @@ it('draws every on/off switch of the admin with the one shared switch', function
     $found = 0;
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($views, FilesystemIterator::SKIP_DOTS)) as $file) {
         $source = (string) file_get_contents($file->getPathname());
+        // the shared switch draws one of the two looks itself (SwitchComponentTest), so a use of it
+        // counts; its own file builds the class and is left out of the hand-written ones
+        $found += preg_match_all('/<x-bs-admin::switch\b/', $source);
+        // no use of it may bring a size or a look of its own
+        expect($source)->not->toMatch('/<x-bs-admin::switch\b(?:(?!\/>)[^<])*\sclass="/', $file->getFilename());
         // any element with the switch role, its attributes in any order (no attribute holds a "<")
         preg_match_all('/<\w+\b[^<]*\brole="switch"[^<]*/s', $source, $switches);
-        foreach ($switches[0] as $switch) {
+        $own = str_ends_with(str_replace('\\', '/', $file->getPathname()), 'components/switch.blade.php');
+        foreach ($own ? [] : $switches[0] as $switch) {
             $found++;
             expect(preg_match('/\bclass="([^"]*)"/', $switch, $class) === 1 ? $class[1] : '')
                 ->toBeIn(['switch hit-area', 'switch-row'], $file->getFilename());
@@ -234,7 +242,7 @@ it('draws every on/off switch of the admin with the one shared switch', function
         expect($source)->not->toMatch('/rounded-full[^"]*\bbg-white shadow\b/', $file->getFilename());
     }
     // workflow 1 (in its row loop), domains 1, the look panel 2 (one in a loop), the floating
-    // contact page 5 (the main switch, the dial on the bar, the raised call, one per channel row, the buy button), the general settings
+    // contact page 6 (the main switch, the dial on the bar, the raised call, one per channel row, the buy button, counting taps), the general settings
     // page 1 (the Bộ Công Thương notice), the search settings page 1 (in its field loop: Google, sitemap),
     // the menus screen 3 (auto-add, the large panel, one per display option in a loop), the
     // the product settings page 1 (the phone menu's products tab), the
@@ -245,11 +253,11 @@ it('draws every on/off switch of the admin with the one shared switch', function
     // the product editor 1 (one per label, in a loop: Nổi bật, Bán chạy), the forms list 2 (one per
     // form in a loop, and its twin on the phone card's button row, board «Biểu mẫu»), the form editor 1 (Đang bật), the site languages page 2 (Bật and Khách thấy,
     // one per language row in a loop), Bảo mật & Nâng cao 4 (maintenance, the admin address limit, extra embed code, support sign-in),
-    // quick sign-in 1 (one per provider, in a loop), «Mẫu thư» 3 (one per template row in a loop;
+    // quick sign-in 1 (one per provider, in a loop), signing in with a passkey 1 (its card), «Mẫu thư» 3 (one per template row in a loop;
     // the editor's switch, and its locked one for a «Bắt buộc» mail), «Giá & bán hàng» 4 (Sắp có, one per feature
     // row in a loop; Gợi ý chọn and Đang bán of the plan being built; Đang bán, one per add-on row in a loop),
     // the rich editor's «Chèn video» 1 (one per player option in a loop)
-    expect($found)->toBe(45);
+    expect($found)->toBe(47);
 });
 
 it('sizes the image picker and theme panel buttons by the shared control tokens', function (string $view, string $marker, string $size): void {

@@ -451,7 +451,10 @@ final class FloatingContact
         return ! is_array($raw) || ($raw['bar_raise_call'] ?? true) !== false;
     }
 
-    /** Whether a click on a button is counted (default on; only false turns it off). */
+    /**
+     * Whether a tap on a button is sent on to the website's measuring tools (default on; only false turns
+     * it off). The website's own count of taps never depends on it.
+     */
     public static function track(mixed $raw): bool
     {
         return ! is_array($raw) || ($raw['track'] ?? true) !== false;

@@ -8,11 +8,13 @@ use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Signup\Support\PendingSignup;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupRefusal;
+use App\Modules\Signup\Support\SignupStore;
 use App\Modules\Tenancy\Support\SignupHost;
 use App\Modules\Theme\Chrome\StorefrontCsp;
 use Illuminate\Cache\Events\CacheHit;
 use Illuminate\Cache\Events\CacheMissed;
 use Illuminate\Cache\RateLimiter;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -55,6 +57,8 @@ beforeEach(function (): void {
         ],
     ]);
     DB::connection('pgsql_admin')->statement('truncate trial_claims, trial_claim_keys restart identity');
+    // no Google app: the typed form alone
+    DB::table('platform_settings')->where('group_name', 'oauth_social')->where('key', 'google')->delete();
     $GLOBALS['suSession'] = null;
     $GLOBALS['suIp'] = '203.0.113.7';
 });
@@ -977,12 +981,12 @@ it('answers not found on every sign-up address while sign-up is switched off', f
     suSend($method, $path)->assertNotFound();
     Notification::assertNothingSent();
 })->with([
-    ['GET', '/dang-ky'], ['POST', '/dang-ky'], ['POST', '/dang-ky/xac-minh'], ['POST', '/dang-ky/gui-lai-ma'], ['POST', '/dang-ky/doi-email'],
+    ['GET', '/dang-ky'], ['POST', '/dang-ky'], ['POST', '/dang-ky/xac-minh'], ['POST', '/dang-ky/gui-lai-ma'], ['POST', '/dang-ky/doi-email'], ['POST', '/dang-ky/lam-lai'],
     ['POST', '/dang-ky/website'], ['POST', '/dang-ky/thu-lai'], ['POST', '/dang-ky/vao-quan-tri'], ['GET', '/dang-ky/tien-do'], ['GET', '/dang-ky/kiem-dia-chi?slug=tanphat'],
 ]);
 
 it('serves the sign-up routes on the sign-up host only', function (): void {
-    foreach (['signup.start', 'signup.store', 'signup.verify', 'signup.resend', 'signup.change-email', 'signup.website', 'signup.retry', 'signup.handoff', 'signup.progress', 'signup.address'] as $name) {
+    foreach (['signup.start', 'signup.store', 'signup.verify', 'signup.resend', 'signup.change-email', 'signup.restart', 'signup.website', 'signup.retry', 'signup.handoff', 'signup.progress', 'signup.address'] as $name) {
         expect(app('router')->getRoutes()->getByName($name)?->getDomain())->toBe('signup.test');
     }
     $status = $this->post('https://'.config('tenancy.platform_host').'/dang-ky', ['email' => 'an@example.vn'])->getStatusCode();
@@ -1013,8 +1017,211 @@ it('sends the strict storefront content policy and only __Host- cookies on every
     }
 });
 
+// ── «Đăng ký lại từ đầu» ──
+
+it('offers to start over wherever a code is waited for, and nowhere else', function (Closure $given, bool $offered): void {
+    $page = $given();
+    expect(str_contains(suText($page), __('signup.page.restart.why').' '.__('signup.page.restart.go')))->toBe($offered)
+        ->and(substr_count((string) $page->getContent(), 'action="'.route('signup.restart').'"'))->toBe($offered ? 1 : 0);
+})->with([
+    'step 1' => [fn () => suPage(), false],
+    'waiting for the code' => [function () {
+        suStart(suEmail());
+
+        return suPage();
+    }, true],
+    'a wrong code' => [function () {
+        suStart(suEmail());
+        suVerify(suOther(suCode()));
+
+        return suPage();
+    }, true],
+    'five wrong codes' => [function () {
+        suStart(suEmail());
+        $wrong = suOther(suCode());
+        foreach (range(1, 5) as $ignored) {
+            suVerify($wrong);
+        }
+
+        return suPage();
+    }, true],
+    'the codes of the day sent' => [function () {
+        $email = suEmail();
+        suMailed($email, 5);
+        suStart($email);
+
+        return suPage();
+    }, true],
+    'the «Đổi email» card' => [function () {
+        suStart(suEmail());
+
+        return suCard();
+    }, true],
+    'the card refused' => [function () {
+        suStart(suEmail());
+        suChange('khong-phai-email');
+
+        return suCard();
+    }, true],
+    'the trial was used' => [function () {
+        $email = suEmail();
+        DB::transaction(fn (): bool => app(TrialClaims::class)->claim(TrialClaimKind::Email, $email, null, true));
+        suStart($email);
+        suVerify(suCode());
+
+        return suPage();
+    }, false],
+    'step 3' => [function () {
+        suStart(suEmail());
+        suVerify(suCode());
+
+        return suPage();
+    }, false],
+]);
+
+it('drops the sign-up and its code when starting over, opens step 1 empty and keeps every count, pressed twice too', function (): void {
+    $email = suEmail();
+    suStart($email);
+    suVerify(suOther(suCode()));
+    $code = suCode();
+    $token = (string) suToken();
+    $key = suKey();
+    $network = app(PendingSignups::class)->network($GLOBALS['suIp']);
+    $counts = fn (): array => array_map(fn (string $name): mixed => SignupStore::limiter()->attempts($name.$network), ['signup:ip:', 'signup:ip-mail:']);
+    $before = $counts();
+
+    foreach (['the first press', 'the second'] as $press) {
+        suSend('POST', '/dang-ky/lam-lai', $key)->assertStatus(303)->assertRedirect('https://signup.test/dang-ky')
+            ->assertSessionHasNoErrors()->assertSessionMissing('_old_input');
+        $page = suPage();
+        $html = (string) $page->getContent();
+        expect(suText($page))->toContain(__('signup.page.account.lead'), __('signup.page.field.password'))
+            ->not->toContain(__('signup.page.error.gone'))
+            ->and($html)->not->toContain($email)->not->toContain('Nguyễn Văn An')->not->toContain(' checked')
+            ->and(preg_match('/id="su-phone"[^>]*value=""/s', $html))->toBe(1, $press)
+            ->and(suToken())->toBeNull();
+    }
+    expect(app(PendingSignups::class)->find($token))->toBeNull()
+        ->and(app(PendingSignups::class)->verify($token, $code))->toBe(SignupRefusal::Unknown)
+        ->and($counts())->toBe($before);
+    suVerify($code, $key[SignupController::FORM_KEY])->assertSessionHasErrors(['form' => __('signup.page.error.gone')]);
+
+    // the same email within the minute: no code goes out, and the old one is not brought back
+    suStart($email)->assertSessionHasNoErrors();
+    Notification::assertSentOnDemandTimes(SignupCodeNotification::class, 1);
+    expect(suText(suPage()))->toContain(__('signup.page.verify.lead_unsent', ['email' => SignupController::mask($email)]))
+        ->and(app(PendingSignups::class)->triesLeft((string) suToken()))->toBe(4);
+    suVerify($code)->assertSessionHasErrors(['code' => __('signup.page.error.code_unusable')]);
+});
+
+it('keeps an email locked and out of codes after starting over', function (Closure $given, Closure $why): void {
+    $email = suEmail();
+    suStart(suEmail('binh'));
+    $given($email);
+    suSend('POST', '/dang-ky/lam-lai', suKey());
+    suStart($email);
+    expect(suText(suPage()))->toContain($why());
+})->with([
+    'locked' => [fn (string $email) => suLocked($email), fn () => __('signup.page.verify.locked', ['minutes' => 15, 'change' => __('signup.page.verify.change_email_inline')])],
+    'five codes sent' => [fn (string $email) => suMailed($email, 5), fn () => __('signup.page.error.mail_cap', ['change' => __('signup.page.verify.change_email_inline')])],
+]);
+
+it('leaves another browser\'s sign-up alone when this one starts over, the same email included', function (): void {
+    $email = suEmail();
+    suStart($email);
+    $theirs = (string) suToken();
+    $code = suCode();
+    $browser = $GLOBALS['suSession'];
+
+    $GLOBALS['suSession'] = null;
+    suStart($email);
+    suPage();
+    expect(suToken())->not->toBe($theirs);
+    // naming the other browser's sign-up drops nothing at all
+    suSend('POST', '/dang-ky/lam-lai', suKey(SignupController::formKey($theirs)))->assertSessionHasErrors(['form' => __('signup.page.error.stale')]);
+    expect(suToken())->toBeString();
+    suSend('POST', '/dang-ky/lam-lai', suKey())->assertSessionHasNoErrors();
+    expect(suToken())->toBeNull();
+    // nor from a browser with no sign-up
+    suSend('POST', '/dang-ky/lam-lai', suKey(SignupController::formKey($theirs)))->assertSessionHasNoErrors();
+
+    $GLOBALS['suSession'] = $browser;
+    expect(app(PendingSignups::class)->find($theirs))->not->toBeNull()
+        ->and(suText(suPage()))->toContain(__('signup.page.verify.code'));
+    suVerify($code)->assertSessionHasNoErrors();
+    expect(app('session')->driver()->get(SignupController::VERIFIED))->toBe($theirs);
+});
+
+it('starts over from a page drawn before the email changed only once it is drawn again', function (): void {
+    suStart(suEmail());
+    $stale = SignupController::formKey((string) suToken());
+    suChange(suEmail('binh'));
+    $newer = (string) suToken();
+
+    suSend('POST', '/dang-ky/lam-lai', suKey($stale))->assertSessionHasErrors(['form' => __('signup.page.error.stale')]);
+    expect(suToken())->toBe($newer);
+    suSend('POST', '/dang-ky/lam-lai', suKey())->assertSessionHasNoErrors();
+    expect(app(PendingSignups::class)->find($newer))->toBeNull()->and(suToken())->toBeNull();
+});
+
+it('drops a proved sign-up on starting over only for the session that holds its proof, and not from step 3', function (): void {
+    Exceptions::fake();
+    suStart(suEmail());
+    $code = suCode();
+    $token = (string) suToken();
+    $key = SignupController::formKey($token);
+    $old = (string) $GLOBALS['suSession'];
+    $handler = app('session')->driver()->getHandler();
+    $before = $handler->read($old);
+    $keys = config('billing.trial_claim_keys.current.key');
+    config(['billing.trial_claim_keys.current.key' => '']);
+    suVerify($code, $key)->assertSessionHasErrors(['code' => __('signup.page.error.check_failed')]);
+    $new = (string) $GLOBALS['suSession'];
+
+    // the copy of the session from before the renewal lets go of it, no more
+    $handler->write($old, $before);
+    $GLOBALS['suSession'] = $old;
+    suSend('POST', '/dang-ky/lam-lai', suKey($key));
+    expect(suToken())->toBeNull()->and(app(PendingSignups::class)->proved($token))->not->toBeNull();
+
+    // step 3 goes on when a page of step 2 left open is pressed
+    config(['billing.trial_claim_keys.current.key' => $keys]);
+    $GLOBALS['suSession'] = $new;
+    suVerify($code, $key)->assertSessionHasNoErrors();
+    suSend('POST', '/dang-ky/lam-lai', suKey($key))->assertSessionHasNoErrors();
+    expect(suPage()->getContent())->toContain(__('signup.page.website.title'));
+
+    // the holder, its reads failed
+    $GLOBALS['suSession'] = null;
+    suStart(suEmail('binh'));
+    $token = (string) suToken();
+    config(['billing.trial_claim_keys.current.key' => '']);
+    suVerify(suCode())->assertSessionHasErrors(['code' => __('signup.page.error.check_failed')]);
+    suSend('POST', '/dang-ky/lam-lai', suKey())->assertSessionHasNoErrors();
+    expect(app(PendingSignups::class)->find($token))->toBeNull()->and(suToken())->toBeNull();
+});
+
+it('starts nothing over without the session\'s CSRF token, nor by an address', function (): void {
+    suStart(suEmail());
+    $token = (string) suToken();
+    expect(suSend('GET', '/dang-ky/lam-lai')->getStatusCode())->toBeIn([404, 405]);
+    // the test runner skips the CSRF check; this binding puts it back for this test
+    app()->bind(PreventRequestForgery::class, fn ($app) => new class($app, $app['encrypter']) extends PreventRequestForgery
+    {
+        protected function runningUnitTests(): bool
+        {
+            return false;
+        }
+    });
+    suSend('POST', '/dang-ky/lam-lai', suKey(SignupController::formKey($token)))->assertStatus(419);
+    expect(app(PendingSignups::class)->find($token))->not->toBeNull();
+});
+
 it('reads no table on the pages and keeps each form post within its query budget', function (): void {
-    expect(countQueries(fn () => suPage()))->toBe(0);
+    warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
+    // whether Google may be offered is asked once a minute, for every visitor
+    expect(countQueries(fn () => suPage()))->toBeLessThanOrEqual(1)
+        ->and(countQueries(fn () => suPage()))->toBe(0);
 
     $start = countQueries(fn () => suStart(suEmail()));
     expect($start)->toBeLessThanOrEqual(1);

@@ -6,6 +6,7 @@ use App\Modules\Admin\Support\Entries\PendingChangeDiff;
 use App\Modules\Admin\Support\Entries\SubPageTakenText;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\LangBar;
+use App\Modules\Admin\Support\LangName;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
@@ -14,6 +15,7 @@ use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
@@ -31,6 +33,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
@@ -349,7 +352,7 @@ trait EditsPendingChange
      */
     private function liveBodyAsSaved(EntryTranslation $live): array
     {
-        $blocks = array_values(Cast::arr($live->body['blocks'] ?? []));
+        $blocks = BlockLists::blocks(Cast::arr($live->body['blocks'] ?? []));
         if (! $this->prose) {
             return $blocks;
         }
@@ -456,6 +459,10 @@ trait EditsPendingChange
                 return;
             } catch (EntryCapReachedException $full) {
                 $this->addError('workflow', $full->getMessage());
+
+                return;
+            } catch (PublishBlockedException $blocked) {
+                $this->blocked($blocked);   // the change still holds an error of «Kiểm tra trước khi đăng»
 
                 return;
             } catch (AuthorizationException $refused) {
@@ -603,6 +610,10 @@ trait EditsPendingChange
             return false;
         } catch (EntryCapReachedException $full) {
             $this->addError('workflow', $full->getMessage());
+
+            return false;
+        } catch (PublishBlockedException $blocked) {
+            $this->blocked($blocked);
 
             return false;
         } catch (AuthorizationException $refused) {
@@ -928,7 +939,7 @@ trait EditsPendingChange
             'return' => ['by' => $by],
             'diff' => [
                 'sub' => Cast::string(__('entries.chg.diff_sub', ['n' => count($diff['rows']), 'langs' => $langs !== '' ? $langs : $changeLangs])),
-                'rows' => array_map(static fn (array $row): array => ['lang' => $row['code'] !== null ? strtoupper($row['code']) : null, 'label' => $row['label'], 'now' => $row['now'], 'seen' => $row['seen']], $diff['rows']),
+                'rows' => array_map(static fn (array $row): array => ['lang' => $row['code'] !== null ? LangName::short($row['code']) : null, 'label' => $row['label'], 'now' => $row['now'], 'seen' => $row['seen']], $diff['rows']),
             ],
         ];
     }
