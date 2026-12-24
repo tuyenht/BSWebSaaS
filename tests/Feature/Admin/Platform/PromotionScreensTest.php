@@ -646,7 +646,7 @@ it('counts what is typed and not saved for the leave dialog, which saves without
 it('offers beside the name what each state allows', function (string $state, array $offered): void {
     $staff = psnStaff();
     $list = in_array($state, ['draft', 'scheduled', 'running', 'used_up', 'budget_spent', 'over', 'stopped'], true) ? ['audience' => Promotion::ACCOUNTS] : ['budgetVnd' => null];
-    $ulid = psnPromotion('TRANGTHAI', submit: false, by: $staff, maxUses: 5, startsAt: $state === 'scheduled' ? now()->addDay() : now()->subDay(), ...$list);
+    $ulid = psnPromotion('TRANGTHAI', false, $staff, ...['maxUses' => 5, 'startsAt' => $state === 'scheduled' ? now()->addDay() : now()->subDay(), ...$list]);
     if (isset($list['audience'])) {
         app(AddPromotionAccounts::class)->handle($staff, $ulid, ['TENANT0000000000000000001']);
     }
