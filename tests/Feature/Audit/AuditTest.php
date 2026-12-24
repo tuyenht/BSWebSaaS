@@ -269,6 +269,28 @@ it('has no foreign key into or out of the audit log, so no cascade needs the rev
     expect($fks)->toBe(0);
 });
 
+it('tells the owner of a transaction that it went with the connection, and nobody when there is none', function (bool $inside): void {
+    Exceptions::fake();
+    $met = connectionLostOnce('insert into "audit_logs"', ['test.audit.lost']);
+    $came = false;
+    $write = function () use (&$came): void {
+        Audit::record('test.audit.lost');
+        $came = true;
+    };
+
+    if ($inside) {
+        // what came after would be saved on its own, though all before it is undone
+        expect(fn () => DB::transaction($write))->toThrow(QueryException::class);
+    } else {
+        $write();
+        Exceptions::assertReported(QueryException::class);
+    }
+
+    expect($met())->toBeTrue()->and($came)->toBe(! $inside)
+        ->and(DB::transactionLevel())->toBe(0)
+        ->and(AuditLog::query()->where('action', 'test.audit.lost')->exists())->toBeFalse();
+})->with(['in a transaction' => [true], 'in none' => [false]]);
+
 it('stays best-effort for a lock conflict outside any transaction, where nothing is left aborted', function (): void {
     // A CLI command or a queued job's failed() hook writes its audit line at transaction level 0.
     // Laravel has then rolled the insert back in full, so the caller's flow must carry on.

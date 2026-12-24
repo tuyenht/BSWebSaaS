@@ -308,6 +308,7 @@ final readonly class SignedInDevices
     {
         $currentKey = self::keyOf($currentSessionId);
         $ended = ['members' => 0, 'support' => 0];
+        $level = DB::transactionLevel();
         foreach ($this->entries($user, $currentKey, null, $failure) as $key => $entry) {
             if ($key === $currentKey) {
                 continue;
@@ -317,6 +318,11 @@ final readonly class SignedInDevices
                 $ended[$entry['kind'] === self::KIND_SUPPORT ? 'support' : 'members']++;
             } catch (Throwable $e) {
                 $failure ??= $e;
+                if (DB::transactionLevel() < $level) {
+                    // the caller's transaction went with the connection: an end row written now would be
+                    // saved for a change that is undone
+                    break;
+                }
             }
         }
         if ($failure !== null) {

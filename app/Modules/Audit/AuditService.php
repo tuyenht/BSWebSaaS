@@ -84,6 +84,7 @@ final class AuditService
      */
     public function record(string $action, array $context = []): void
     {
+        $level = (new AuditLog)->getConnection()->transactionLevel();
         try {
             $entry = $this->entry($action, $context);
             if (in_array($action, self::REFUSALS, true)) {
@@ -92,9 +93,11 @@ final class AuditService
             $entry->getConnection()->transaction(fn (): bool => $entry->save());
         } catch (Throwable $e) {
             // Inside a transaction its owner hears of a lock conflict, so that no change is kept without
-            // its row, and of a transaction already aborted. At level 0 no change waits on the insert:
-            // stay best-effort there.
-            if (ConcurrencyError::is($e) && (new AuditLog)->getConnection()->transactionLevel() > 0) {
+            // its row, of a transaction already aborted, and of one that went with the connection: all of
+            // it is undone, and what came after would be saved on its own. At level 0 no change waits on
+            // the insert: stay best-effort there.
+            $now = (new AuditLog)->getConnection()->transactionLevel();
+            if ($now < $level || ($now > 0 && ConcurrencyError::is($e))) {
                 throw $e;
             }
 
