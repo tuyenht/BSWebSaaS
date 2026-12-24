@@ -273,9 +273,8 @@ final readonly class SentInvitations
 
     private function leave(?int $siteId): void
     {
-        if ($siteId !== null) {
-            $this->current->setId($siteId);
-        }
+        // a website that could not be entered is still the current one
+        $siteId === null ? $this->current->clear() : $this->current->setId($siteId);
         DB::select('select set_config(?, ?, true)', ['app.current_site_id', (string) $siteId]);
     }
 

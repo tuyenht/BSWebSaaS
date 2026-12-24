@@ -15,6 +15,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Context\TenantContextMismatch;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Auth;
@@ -464,6 +465,33 @@ it('withdraws nothing it cannot write or put on record: the row says so, and the
     // the first press kept nothing: the second one is what withdrew it, on record
     expect(siRow($ulid)->revoked_at)->not->toBeNull()->and(AuditLog::query()->where('action', 'rbac.invitation.revoked')->count())->toBe(1);
 })->with(['the invitation' => 'update "invitations"', 'the record' => 'insert into "audit_logs"']);
+
+it('goes no further when the database shows another website than the one entered, and leaves that website', function (?int $page, Closure $asks): void {
+    $user = siPerson('quan', 1, 2);
+    $ulid = siInvite(2, $user, 'kevin@khach.example.com');
+    siTakenBack($user);
+    $armed = true;
+    DB::connection('pgsql')->beforeExecuting(function (string $sql) use (&$armed): void {
+        if ($armed && str_starts_with($sql, "select current_setting('app.current_site_id'") && app(CurrentSite::class)->hasId() && app(CurrentSite::class)->id() === 2) {
+            $armed = false;
+
+            throw new TenantContextMismatch('1', 2);
+        }
+    });
+    $asked = function () use ($page, $asks, $ulid): void {
+        expect(fn () => $asks($ulid))->toThrow(TenantContextMismatch::class);
+        expect(app(CurrentSite::class)->hasId() ? app(CurrentSite::class)->id() : null)->toBe($page)
+            ->and((string) DB::scalar("select current_setting('app.current_site_id', true)"))->toBe((string) $page);
+    };
+
+    $page === null ? $asked() : app(Tenancy::class)->enter($page, $asked);
+    expect($armed)->toBeFalse()
+        ->and(siRow($ulid)->revoked_at)->toBeNull()
+        ->and(AuditLog::query()->where('action', 'rbac.invitation.revoked')->count())->toBe(0);
+})->with(['on the console' => [null], 'on a website' => [1]])->with([
+    'listing' => [fn (string $ulid) => app(SentInvitations::class)->list()],
+    'withdrawing' => [fn (string $ulid) => app(SentInvitations::class)->withdraw($ulid)],
+]);
 
 // ── what it costs ───────────────────────────────────────────────────────────────────────
 it('asks a fixed number of statements a website, and stops at the most it reads', function (): void {
