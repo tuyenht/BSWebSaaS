@@ -113,12 +113,14 @@ final class MailTemplateStore
      */
     private function keepMarks(callable $change): void
     {
-        $this->settings->change('email', 'templates', static function (?array $value) use ($change): ?array {
+        $written = $this->settings->change('email', 'templates', static function (?array $value) use ($change): ?array {
             $before = MailTemplates::marks($value);
             $after = $change($before);
 
             return $after === $before ? null : [...($value ?? []), 'ai' => $after];
         });
-        app(MailTemplates::class)->forgetFlags();
+        if ($written !== null) {
+            app(MailTemplates::class)->forgetFlags();
+        }
     }
 }

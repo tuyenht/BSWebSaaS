@@ -190,11 +190,14 @@ test('a second press while a run goes on starts nothing', async () => {
 
 test('the keyboard follows the button to «Dừng» and back, and is left alone elsewhere on the page', async () => {
     const focused = [];
+    const drawn = () => new Promise((then) => setTimeout(then));
     const root = { querySelector: (selector) => (selector === '[data-mt-editor]' ? null : { focus: () => focused.push(selector) }) };
     const own = build({ part: async () => saved(), root, document: { activeElement: { closest: () => ({}) }, body: {} } });
     await own.c.aiRun(null, null);
+    await drawn();
     assert.deepEqual(focused.splice(0), ['[data-mt-ai-stop]', '[data-mt-ai]']);
     const other = build({ part: async () => saved(), root, document: { activeElement: { closest: () => null }, body: {} } });
     await other.c.aiRun(null, null);
+    await drawn();
     assert.deepEqual(focused, []);
 });

@@ -43,11 +43,12 @@
     aiFill(text, values) { return text.replace(/:([a-z]+)/g, (all, name) => name in values ? values[name] : all) },
     aiRunText() { return this.aiTotal ? this.aiFill(this.aiTexts.run, { done: this.aiDone, total: this.aiTotal }) : this.aiTexts.busy },
     aiDirty() { const el = $root.querySelector('[data-mt-editor]'); return el ? !! window.Alpine.$data(el).dirty : false },
-    {{-- the button and the run row take each other's place: the keyboard goes along, unless it is elsewhere on the page --}}
+    {{-- the button and the run row take each other's place: the keyboard goes along, unless it is elsewhere on the page.
+         x-show draws an element on the next frame (a timer in a tab out of sight), so the focus waits for the same --}}
     aiFocus(selector) {
         const at = document.activeElement;
         if (at && at !== document.body && ! at.closest('[data-mt-ai-box], [data-mt-ai-result]')) return;
-        $nextTick(() => $root.querySelector(selector)?.focus({ preventScroll: true }));
+        $nextTick(() => (document.visibilityState === 'visible' ? requestAnimationFrame : setTimeout)(() => $root.querySelector(selector)?.focus({ preventScroll: true })));
     },
     aiClose() { this.aiFocus('[data-mt-ai]'); this.aiRes = null },
     aiStopped(kept, words, cut, plan) {

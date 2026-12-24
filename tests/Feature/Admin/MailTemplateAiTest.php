@@ -829,7 +829,12 @@ it('says that few words are left before how far the open language is', function 
 it('reads the marks with the switches: no query more for them', function (): void {
     $member = mtAiMember();
     app(Tenancy::class)->enter(1, function () use ($member): void {
-        $draw = fn (): int => countQueries(fn () => Livewire::actingAs($member)->test(EmailTemplates::class));
+        // as a new page load: the setting is read again
+        $draw = function () use ($member): int {
+            app(MailTemplates::class)->forgetFlags();
+
+            return countQueries(fn () => Livewire::actingAs($member)->test(EmailTemplates::class));
+        };
         mtAiPut();
         mtAiPut('contact', 'en', 'Thanks', '<p>Thanks</p>');
         $draw();
@@ -837,7 +842,6 @@ it('reads the marks with the switches: no query more for them', function (): voi
         foreach (['welcome', 'pwchanged', 'team_invite'] as $key) {
             app(MailTemplateStore::class)->add($key, 'en', 'Thanks', '<p>Thanks</p>', true);
         }
-        app(MailTemplates::class)->forgetFlags();
-        expect($draw())->toBeLessThanOrEqual($plain);
+        expect($draw())->toBe($plain);
     });
 });
