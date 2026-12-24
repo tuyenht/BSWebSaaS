@@ -11,6 +11,7 @@ use App\Modules\Signup\Data\SignupWebsite;
 use App\Modules\Signup\Jobs\ProvisionSignupWebsite;
 use App\Modules\Signup\Notifications\SignupWelcomeNotification;
 use App\Modules\Signup\Support\PendingSignups;
+use App\Modules\Signup\Support\SignupMade;
 use App\Modules\Signup\Support\SignupProgress;
 use App\Modules\Signup\Support\SignupStore;
 use ArrayObject;
@@ -33,14 +34,16 @@ use Throwable;
  * One transaction makes the account (the password hashed there, the one place it is hashed, or the link to
  * the Google account the sign-up was made with), the
  * customer it owns on the free trial plan, and that customer's history row (Provisioning's
- * CreateSignupCustomer). An email, or a Google account, that got an account after it was proved is refused before the
- * insert, and again by the unique key under each (another sign-up committing at the same moment). Either
- * way the proved sign-up is forgotten: it can make nothing.
+ * CreateSignupCustomer). The email counts as verified from when it was proved, not from this press; a proof
+ * nobody can date any more makes nothing. An email, or a Google account, that got an account after it was
+ * proved is refused before the insert, and again by the unique key under each (another sign-up committing at
+ * the same moment). Either way the proved sign-up is forgotten: it can make nothing.
  *
  * The result (for any later press) and the queued progress are written inside that transaction, last, and
  * forgotten when it rolls back: once it commits both are there whatever happens next, and a press after a
- * rollback finds neither. After the commit the proved sign-up is forgotten, the welcome mail
- * (SignupWelcomeNotification) and then the website job (ProvisionSignupWebsite) are queued; a run lost on
+ * rollback finds neither. The result says how the account is entered and when it was made, as written there:
+ * a later press answers the same (SignupMade::keep()). After the commit the proved sign-up is forgotten, the
+ * welcome mail (SignupWelcomeNotification) and then the website job (ProvisionSignupWebsite) are queued; a run lost on
  * the way is tried again from step 4 (RetrySignupWebsite), which mails no second welcome.
  * Finishes per network address are capped like starts (signup.per_ip_per_hour).
  */
@@ -105,10 +108,17 @@ final readonly class CompleteSignup
         if ($signup === null) {
             return SignupCompletion::refused(SignupCompletion::GONE);
         }
+        // read before the claim, as the sign-up is: a press that finishes meanwhile forgets both
+        $provedAt = $this->signups->provedAt($token);
 
         // one atomic claim: of two presses at once, only the first makes anything
         if (! $store->add($this->claimKey($key), 1, self::CLAIM_SECONDS)) {
             return $this->awaitResult($key);
+        }
+        if ($provedAt === null) {
+            $store->forget($this->claimKey($key));
+
+            return SignupCompletion::refused(SignupCompletion::GONE);
         }
 
         // counted (one atomic increment) before anything is written
@@ -122,10 +132,11 @@ final readonly class CompleteSignup
         /** @var ArrayObject<string, string> $written what the transaction wrote to the sign-up store */
         $written = new ArrayObject;
         try {
-            $made = DB::transaction(function () use ($signup, $website, $key, $locale, $written): ?array {
+            $made = DB::transaction(function () use ($signup, $provedAt, $website, $key, $locale, $written): ?array {
                 // held until this transaction ends, however long it runs: a later press reads it to know
                 // whether a result kept for this sign-up is still being committed
                 $this->lockPress($key, wait: true);
+                $at = CarbonImmutable::now();
                 $made = $this->customers->handle(
                     name: $signup->name,
                     email: $signup->email,
@@ -133,7 +144,8 @@ final readonly class CompleteSignup
                     phone: $signup->phone,
                     termsVersion: $signup->termsVersion,
                     marketingOptIn: $signup->marketingOptIn,
-                    at: CarbonImmutable::now(),
+                    at: $at,
+                    provedAt: $at->setTimestamp($provedAt),
                     social: $signup->google === null ? null
                         : ['provider' => 'google', 'sub' => $signup->google->sub, 'email' => $signup->google->email],
                 );
@@ -143,10 +155,11 @@ final readonly class CompleteSignup
 
                 // last in the transaction, and forgotten below should it roll back
                 $written['customer'] = $made['customer'];
-                SignupStore::repository()->put($this->resultKey($key), SignupCompletion::made($made['customer'], $made['user']->id)->toArray(), now()->addHours(self::RESULT_HOURS));
+                $result = SignupCompletion::made($made['customer'], $made['user']->id, SignupMade::stampOf($made['user']), $at->getTimestamp());
+                SignupStore::repository()->put($this->resultKey($key), $result->toArray(), now()->addHours(self::RESULT_HOURS));
                 $this->progress->queue($made['customer'], $website->input($made['user']->id, $locale));
 
-                return $made;
+                return $made + ['result' => $result];
             });
         } catch (UniqueConstraintViolationException $e) {
             $this->rolledBack($key, $written);
@@ -168,7 +181,7 @@ final readonly class CompleteSignup
             return $this->refuse($token, $key, SignupCompletion::refused(SignupCompletion::EMAIL_TAKEN));
         }
 
-        ['user' => $user, 'customer' => $customer] = $made;
+        ['user' => $user, 'customer' => $customer, 'result' => $result] = $made;
         // it can make nothing more
         $this->signups->forget($token);
         // only this press made the account, and it is committed: the one welcome mail, queued ahead of
@@ -187,7 +200,7 @@ final readonly class CompleteSignup
             $this->progress->failed($customer, 'error');
         }
 
-        return SignupCompletion::made($customer, $user->id);
+        return $result;
     }
 
     /**
