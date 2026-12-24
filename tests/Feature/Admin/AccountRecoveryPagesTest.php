@@ -504,7 +504,8 @@ it('hands the page that stays the form token of the new session', function (): v
     $html = (string) $pressed->assertOk()->json('components.0.effects.html');
     expect($html)->toContain('Đã chặn')->toContain('data-csrf="'.$now->token().'"')
         ->and((string) $page->getContent())->not->toContain($now->token())
-        // the first one in the document is the one Livewire reads
+        // the first one in the document is the one Livewire reads, unless a meta tag names a token
+        ->and((string) $page->getContent())->not->toContain('csrf-token')
         ->and(strpos((string) $page->getContent(), 'data-csrf='))->toBe(strpos((string) $page->getContent(), 'data-csrf=', (int) strpos((string) $page->getContent(), '<div class="auth-glass"')));
 });
 
