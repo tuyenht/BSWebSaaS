@@ -9,6 +9,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -342,6 +343,72 @@ it('puts a page in the Trash from its editor under the page-tree lock, taken bef
             ->and($locked)->toBeLessThan($firstWrite);
     });
 });
+
+/*
+ * A page comes back only while no scheduled page out of the Trash under it changes address. Scheduling takes
+ * the page's row lock alone, not the tree's, so the restore locks the pages below before it judges them. The
+ * page coming back is locked before them, the order in which a delete for good reaches the pages under it.
+ */
+it('locks the pages under a page coming back after that page, in id order, before it judges them; the bar locks none', function (string $road): void {
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'owner', PermissionRegistry::TENANT_PERMISSIONS));
+
+    app(Tenancy::class)->enter(1, function () use ($user, $road): void {
+        SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'pages'], ['value' => ['pattern' => 'nested']]);
+        $low = Entry::query()->create(['type' => 'page', 'status' => 'draft']);
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'draft']);
+        $kid = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'parent_id' => $page->id]);
+        $low->forceFill(['parent_id' => $kid->id])->save();
+        $page->delete();
+        $rowLock = fn (string $sql): bool => str_contains($sql, 'from "entries"') && str_contains($sql, MovePage::ROW_LOCK);
+
+        $list = Livewire::actingAs($user->fresh() ?? $user)->test(Index::class)->call('setTab', 'trash');
+        expect(plFirst(plStatements(fn () => $list->set('selected', [$page->ulid])), $rowLock))->toBeNull();
+
+        $statements = plStatements(fn () => $road === 'the row' ? $list->call('restore', $page->ulid) : $list->call('bulkRestore'));
+        $own = plFirst($statements, fn (string $sql): bool => str_contains($sql, 'from "entries"') && str_contains($sql, 'for update'));
+        $below = plFirst($statements, $rowLock);
+        $write = plFirst($statements, fn (string $sql): bool => str_starts_with(ltrim($sql), 'update "entries" set "deleted_at"'));
+
+        expect($page->fresh()?->trashed())->toBeFalse()
+            ->and($own)->toBeInt()->and($below)->toBeInt()->and($write)->toBeInt()
+            ->and(plFirst($statements, plPageLock(...)))->toBeInt()->toBeLessThan($own)
+            ->and($own)->toBeLessThan($below)->and($below)->toBeLessThan($write)
+            ->and($statements[$below][0])->toContain('order by "id" asc')->toContain((string) $low->id)->toContain((string) $kid->id);
+    });
+})->with(['the row', 'the ticked rows']);
+
+it('sees a page under it that is scheduled between the look and the lock', function (string $road): void {
+    $writer = User::factory()->create();
+    // committed first, so the second session sees the rows
+    [$page, $kid] = app(Tenancy::class)->enter(1, function () use ($writer): array {
+        grantRole($writer, 'pl-writer', ['entries.view', 'entries.edit.own', 'entries.delete.own']);
+        SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'pages'], ['value' => ['pattern' => 'nested']]);
+        $rows = [];
+        foreach (['cha', 'con'] as $slug) {
+            $row = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $writer->id, 'parent_id' => $rows === [] ? null : $rows[0]->id]);
+            $row->translations()->create(['locale' => 'vi', 'title' => 'T '.$slug, 'slug' => $slug, 'status' => 'draft', 'body' => ['blocks' => []]]);
+            $rows[] = $row;
+        }
+        $rows[0]->delete();
+
+        return $rows;
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($writer, $page, $kid, $road): void {
+        $list = Livewire::actingAs($writer->fresh() ?? $writer)->test(Index::class)->call('setTab', 'trash')->set('selected', [$page->ulid]);
+        $scheduled = false;
+        DB::listen(function (QueryExecuted $query) use ($kid, &$scheduled): void {
+            if (! $scheduled && str_contains($query->sql, '"scheduled_by"') && str_contains($query->sql, '"parent_id" in')) {
+                $scheduled = true;
+                DB::connection('pgsql_admin')->table('entries')->where('id', $kid->id)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]);
+            }
+        });
+        $road === 'the row' ? $list->call('restore', $page->ulid) : $list->call('bulkRestore');
+
+        expect($scheduled)->toBeTrue()->and($page->fresh()?->trashed())->toBeTrue()->and($kid->fresh()?->status)->toBe('scheduled');
+    });
+})->with(['the row', 'the ticked rows']);
 
 it('never takes the page-tree lock for a post', function (): void {
     $user = User::factory()->create();

@@ -1177,7 +1177,8 @@ final class Index extends Component
      * the sub-pages are looked up again then, so the answer is about the tree as it is now. A page goes
      * under the site's page-tree lock (PageRules::lock, taken first, as a move takes it): its branch is
      * read and moved inside it, so no page can be moved under it meanwhile and stay live under a parent
-     * in the Trash.
+     * in the Trash. Nothing moves when one of them is a scheduled page this member may not publish and a page
+     * above it is in the Trash already (ScheduledSubPages::heldOutOfTrash).
      */
     public function trash(string $ulid, bool $confirmed = false): void
     {
@@ -1222,7 +1223,11 @@ final class Index extends Component
                 $rows = [$live, ...$kids];
                 // rows locked in id order, as every bulk path locks them: written in tree order, a sub-page with a lower
                 // id than its parent would wait on a bulk publish that holds it while that one waits on the parent
-                Entry::query()->whereKey(array_map(static fn (Entry $row): int => $row->id, $rows))->orderBy('id')->lockForUpdate()->pluck('id');
+                $locked = Entry::query()->whereKey(array_map(static fn (Entry $row): int => $row->id, $rows))->orderBy('id')->lockForUpdate()->get(ScheduledSubPages::COLUMNS);
+                $held = app(ScheduledSubPages::class)->heldOutOfTrash($locked, $user);
+                if ($held !== []) {
+                    return ['held', array_values($held)];
+                }
                 HomePages::remember($rows);   // the Home page guard on each row, read for the whole branch at once
                 foreach ($rows as $row) {
                     $row->delete();
@@ -1242,6 +1247,7 @@ final class Index extends Component
             'home' => $this->refuse(Cast::string(__('entries.home_trash_why'))),
             'ask' => $this->askTrash($entry, count($rows)),
             'kids_refused' => $this->refuse(Cast::string(__('entries.trash_kids_refused'))),
+            'held' => $this->refuse(app(ScheduledSubPages::class)->whyOutOfTrash($rows[0])),
             default => $this->saidTrashed($entry, $rows),
         };
     }
@@ -1749,7 +1755,8 @@ final class Index extends Component
                 if ($entry->type === 'page') {
                     PageRules::lock(app(CurrentSite::class)->id());
                 }
-                $trashed = Entry::onlyTrashed()->whereKey($entry->id)->first();
+                // the row before the pages under it, as the daily purge of the Trash takes them
+                $trashed = Entry::onlyTrashed()->whereKey($entry->id)->lockForUpdate()->first();
                 if ($trashed === null) {
                     return 'gone';
                 }
@@ -1760,7 +1767,7 @@ final class Index extends Component
 
                     return 'held';
                 }
-                $moved = $rule->movedByRestore([$trashed], $user);
+                $moved = $rule->movedByRestore([$trashed], $user, lock: true);
                 if ($moved !== []) {
                     $why = $this->heldOnRestore($moved);
 
@@ -1937,7 +1944,8 @@ final class Index extends Component
      * «Chuyển vào Thùng rác (N)»: at once, like the row's, with «Hoàn tác» on the message. Only the
      * rows ticked go, as in the design. The Home page is skipped, and so is a page that still has
      * live sub-pages: they would stay behind it with a broken address, so it is moved from its own
-     * row, which takes its sub-pages along (the message says how to remove either).
+     * row, which takes its sub-pages along (the message says how to remove either). A scheduled page stays as
+     * in trash(), and the message names it.
      */
     public function bulkTrash(): void
     {
@@ -1945,19 +1953,24 @@ final class Index extends Component
         $selected = $this->selected;
         $homes = $this->homeIds($selected);
         $parents = [];
+        /** @var array<int, Entry> $stuck */
+        $stuck = [];
 
         $run = $this->runBulk(
             'entries.bulk_trashed',
             'entries.bulk_skipped',
-            function (Entry $entry) use ($user, $homes, &$parents): bool {
-                return $this->whyNotTrash($entry, $user, $homes, $parents) === null;
+            function (Entry $entry) use ($user, $homes, &$parents, &$stuck): bool {
+                return $this->whyNotTrash($entry, $user, $homes, $parents, $stuck) === null;
             },
             function (Entry $entry): bool {
                 $this->authorize('delete', $entry);
 
                 return (bool) $entry->delete();
             },
-            beforeChunk: HomePages::remember(...),   // the Home page guard of a locked chunk in one read, not one per row
+            beforeChunk: function (array $rows) use ($user, $homes, &$parents, &$stuck): void {
+                HomePages::remember($rows);   // the Home page guard of a locked chunk in one read, not one per row
+                $stuck += $this->heldOutOfTrash($rows, $user, $homes, $parents);
+            },
             // pages: the page tree holds still first (a page moved under a ticked one meanwhile would stay live under
             // a parent in the Trash), and which ticked pages still have live sub-pages is read inside it
             first: function () use ($selected, &$parents): void {
@@ -1969,7 +1982,8 @@ final class Index extends Component
             return;
         }
 
-        $message = $this->bulkMessage($run, 'entries.bulk_trashed', 'entries.bulk_skipped', $homes !== [], $parents !== []);
+        $message = $this->bulkMessage($run, 'entries.bulk_trashed', 'entries.bulk_skipped', $homes !== [], $parents !== [],
+            held: $stuck === [] ? null : app(ScheduledSubPages::class)->whyOutOfTrash($stuck[array_key_first($stuck)]));
         $run['done'] === [] ? $this->toast($message) : $this->sayTrashed($run['done'], $message);
     }
 
@@ -2012,7 +2026,7 @@ final class Index extends Component
             $ulids,
             capped: $ulids === null,
             beforeChunk: function (array $rows) use ($user, &$moved): void {
-                $moved += $this->movedByRestore($rows, $user);
+                $moved += $this->movedByRestore($rows, $user, lock: true);
             },
             first: $this->lockPageTree(...),
             waits: fn (array $rows): array => app(ScheduledSubPages::class)->trashedAbove($rows, $user),
@@ -2031,12 +2045,12 @@ final class Index extends Component
 
     /**
      * Of these rows, those this member could bring back but for the scheduled pages whose address that would
-     * change, each with those pages (ScheduledSubPages::movedByRestore).
+     * change, each with those pages (ScheduledSubPages::movedByRestore, which $lock is for).
      *
      * @param  iterable<Entry>  $rows
      * @return array<int, non-empty-array<int, Entry>>
      */
-    private function movedByRestore(iterable $rows, User $user): array
+    private function movedByRestore(iterable $rows, User $user, bool $lock = false): array
     {
         $back = [];
         foreach ($rows as $row) {
@@ -2045,7 +2059,7 @@ final class Index extends Component
             }
         }
 
-        return app(ScheduledSubPages::class)->movedByRestore($back, $user);
+        return app(ScheduledSubPages::class)->movedByRestore($back, $user, $lock);
     }
 
     /**
@@ -2057,7 +2071,29 @@ final class Index extends Component
     {
         $id = array_key_first($moved);
 
-        return app(ScheduledSubPages::class)->whyHeld($id, $moved[$id][array_key_first($moved[$id])], $this->actingUser(), tooMany: ScheduledSubPages::TOO_MANY_TO_RESTORE);
+        return app(ScheduledSubPages::class)->whyHeld($id, $moved[$id][array_key_first($moved[$id])], $this->actingUser(),
+            tooMany: ScheduledSubPages::TOO_MANY_TO_RESTORE, waiting: ScheduledSubPages::MOVED_BY_RESTORE);
+    }
+
+    /**
+     * Of these rows, the scheduled pages this member could move to the Trash but for a page above them that is
+     * there already (ScheduledSubPages::heldOutOfTrash), by id.
+     *
+     * @param  iterable<Entry>  $rows
+     * @param  array<int, true>  $homes  as whyNotTrash()
+     * @param  array<int, true>  $parents  as whyNotTrash()
+     * @return array<int, Entry>
+     */
+    private function heldOutOfTrash(iterable $rows, User $user, array $homes, array $parents): array
+    {
+        $go = [];
+        foreach ($rows as $row) {
+            if ($row->status === EntryStatus::Scheduled->value && $this->whyNotTrash($row, $user, $homes, $parents) === null) {
+                $go[] = $row;
+            }
+        }
+
+        return app(ScheduledSubPages::class)->heldOutOfTrash($go, $user);
     }
 
     /**
@@ -2127,14 +2163,16 @@ final class Index extends Component
     /**
      * @param  array<int, true>  $homes  the Home page among the rows (homeIds())
      * @param  array<int, true>  $parents  the pages among the rows with live sub-pages (parentIds())
+     * @param  array<int, Entry>  $stuck  the scheduled pages among the rows under a page in the Trash (heldOutOfTrash())
      */
-    private function whyNotTrash(Entry $entry, User $user, array $homes, array $parents): ?string
+    private function whyNotTrash(Entry $entry, User $user, array $homes, array $parents, array $stuck = []): ?string
     {
         return match (true) {
             $entry->trashed() => 'entries.skip_in_trash',
             isset($homes[$entry->id]) => 'entries.skip_home',
             isset($parents[$entry->id]) => 'entries.skip_has_kids',
             ! $user->can('delete', $entry) => $this->whyRefused($entry, $user, 'delete'),
+            isset($stuck[$entry->id]) => 'entries.skip_scheduled_under_trash',
             default => null,
         };
     }
@@ -2199,6 +2237,23 @@ final class Index extends Component
         }
 
         return static fn (Entry $entry): ?string => $why($entry) ?? (array_diff($waits[$entry->id] ?? [], $go) === [] ? null : $reason);
+    }
+
+    /**
+     * The rule $why, with its own reason for a page held only by the size of its branch, where no scheduled
+     * page was found under it.
+     *
+     * @param  Closure(Entry): ?string  $why
+     * @param  array<int, true>  $tooBig  as ScheduledSubPages::heldBySize()
+     * @return Closure(Entry): ?string
+     */
+    private static function orTooBig(Closure $why, array $tooBig): Closure
+    {
+        return static function (Entry $entry) use ($why, $tooBig): ?string {
+            $reason = $why($entry);
+
+            return $reason === 'entries.skip_scheduled_sub' && isset($tooBig[$entry->id]) ? 'entries.skip_too_many_below' : $reason;
+        };
     }
 
     /** Why a row stays: the scheduled page it is about, by name, and the sentence $why. */
@@ -3638,8 +3693,8 @@ final class Index extends Component
      * on the Trash, Khôi phục · Xóa vĩnh viễn. Costs nothing with nothing ticked; with a selection,
      * the ticked rows, their main category and their default-language text: three queries, plus two
      * on pages (the Home page among them, and those with live sub-pages) and, on the Trash of a website
-     * that nests page addresses, what lies above and below the ticked ones (ScheduledSubPages). More than
-     * BULK_LIMIT ticked reads no row: every button says the run would refuse them.
+     * that nests page addresses, what lies above and below the ticked ones (ScheduledSubPages); off the
+     * Trash, what lies above the scheduled ones this member may not publish. More than BULK_LIMIT ticked reads no row: every button says the run would refuse them.
      *
      * In a section that runs an approval workflow ($flow) the status buttons are the workflow's
      * moves that need no reason, at most two, among those this member may make on a ticked row
@@ -3671,11 +3726,13 @@ final class Index extends Component
         $specs = [];
         if ($this->tab === 'trash') {
             if ($deleter) {
+                $rule = app(ScheduledSubPages::class);
                 $moved = $this->movedByRestore($rows, $user);
+                $under = $rule->scheduledUnder($rows, $user);
                 $specs[] = ['restore', 'entries.action_restore', 'ri-arrow-go-back', 'primary', 'bulkRestore',
-                    $this->orWaits(fn (Entry $e): ?string => $this->whyNotRestore($e, $user) ?? (isset($moved[$e->id]) ? 'entries.skip_scheduled_sub' : null), app(ScheduledSubPages::class)->trashedAbove($rows, $user), $rows, 'entries.skip_scheduled_parent')];
+                    self::orTooBig($this->orWaits(fn (Entry $e): ?string => $this->whyNotRestore($e, $user) ?? (isset($moved[$e->id]) ? 'entries.skip_scheduled_sub' : null), $rule->trashedAbove($rows, $user), $rows, 'entries.skip_scheduled_parent'), $rule->heldBySize($moved))];
                 $specs[] = ['destroy', 'entries.action_destroy', 'ri-delete-bin-2', 'danger', 'bulkForceDelete',
-                    $this->orWaits(fn (Entry $e): ?string => $this->whyNotForceDelete($e, $user), $this->waitsToGo($rows, $user), $rows, 'entries.skip_scheduled_sub')];
+                    self::orTooBig($this->orWaits(fn (Entry $e): ?string => $this->whyNotForceDelete($e, $user), array_map(array_keys(...), $under), $rows, 'entries.skip_scheduled_sub'), $rule->heldBySize($under))];
             }
         } else {
             if ($flow !== null) {
@@ -3710,7 +3767,8 @@ final class Index extends Component
                 $specs[] = ['duplicate', 'entries.action_duplicate', 'ri-file-copy', 'primary', 'bulkDuplicate', fn (Entry $e): ?string => $this->whyNotDuplicate($e, $user)];
             }
             if ($deleter) {
-                $specs[] = ['trash', 'entries.action_trash', 'ri-delete-bin', 'danger', 'bulkTrash', fn (Entry $e): ?string => $this->whyNotTrash($e, $user, $homes, $parents)];
+                $stuck = $this->heldOutOfTrash($rows, $user, $homes, $parents);
+                $specs[] = ['trash', 'entries.action_trash', 'ri-delete-bin', 'danger', 'bulkTrash', fn (Entry $e): ?string => $this->whyNotTrash($e, $user, $homes, $parents, $stuck)];
             }
         }
 

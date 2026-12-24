@@ -4138,9 +4138,10 @@ final class Editor extends Component
      * «Chuyển vào thùng rác» in the ⋮, for a saved entry — the same move the list's row makes, through
      * the same policy (EntryPolicy::delete): the entry goes to the Trash (kept EntryTrash::days() days)
      * and the editor leaves for its list, which says so with its own «Hoàn tác». The Home page never
-     * goes (another page becomes the Home page first), and a page with sub-pages goes from the Pages
-     * list, where its sub-pages go
-     * with it; both are refused here with the reason, nothing moved. A right taken away since the
+     * goes (another page becomes the Home page first), a page with sub-pages goes from the Pages
+     * list, where its sub-pages go with it, and a scheduled page this member may not publish stays while a
+     * page above it is in the Trash (ScheduledSubPages::heldOutOfTrash); each is refused here with the
+     * reason, nothing moved. A right taken away since the
      * screen opened is refused in words, as the list refuses it. An entry already in the Trash (another
      * tab, another member) is not moved again — that would restart its purge clock — and the member is
      * told it changed. A page goes as the list moves it: under the site's page-tree lock (PageRules::lock,
@@ -4164,8 +4165,9 @@ final class Editor extends Component
             return;
         }
 
+        $held = '';
         try {
-            $outcome = DB::transaction(fn (): mixed => app(CategoryItemCounts::class)->batch(function () use ($entry): string {
+            $outcome = DB::transaction(fn (): mixed => app(CategoryItemCounts::class)->batch(function () use ($entry, &$held): string {
                 if ($entry->type === 'page') {
                     PageRules::lock(app(CurrentSite::class)->id());
                 }
@@ -4175,6 +4177,12 @@ final class Editor extends Component
                 }
                 if ($live->type === 'page' && Entry::query()->where('type', 'page')->where('parent_id', $live->id)->exists()) {
                     return 'kids';
+                }
+                $rule = app(ScheduledSubPages::class);
+                if ($rule->heldOutOfTrash([$live], $this->user()) !== []) {
+                    $held = $rule->whyOutOfTrash($live);
+
+                    return 'held';
                 }
                 HomePages::remember([$live]);
                 $live->delete();
@@ -4189,6 +4197,7 @@ final class Editor extends Component
             match ($outcome) {
                 'gone' => $this->staleRow(),
                 'kids' => $this->refuseTrash(Cast::string(__('admin.editor.trash_kids'))),
+                'held' => $this->refuseTrash($held),
                 default => $this->refuseHome(),
             };
 
