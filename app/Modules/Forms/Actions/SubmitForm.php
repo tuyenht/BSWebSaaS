@@ -39,7 +39,7 @@ use Throwable;
  * (`forms.lead_ceilings.submissions_per_site_per_hour`, per site_id) counts only a lead that passed
  * the honeypot and the bot check, weighed by $ceilingWeight plus each file kept with it (at most the
  * field's «Số tệp tối đa» per field, whatever the sender sends; a refused file is given back), so
- * posts a bot cannot get past the check never use it up. On a customer's own domain no bot check is
+ * posts a bot cannot get past the check never use it up; a save that rolls back gives its weight back. On a customer's own domain no bot check is
  * asked yet, so there it counts every lead that passed the honeypot (and, before this, the
  * controller's cross-site check). A lead past the ceiling is never refused: it is held («Bị giữ lại»),
  * stored in «Thư rác» (status 'spam', is_spam) with is_held, which tells it from what the filter judged.
@@ -92,7 +92,15 @@ final readonly class SubmitForm
         // Each file counts up to its field's number (the most that can be kept): what the sender sends
         // past it weighs nothing; the files then not kept are given back below.
         $fileWeight = $ceilingWeight > 0 ? $this->keepableFiles($form, $files) : 0;
-        $overCeiling = ! $isSpam && $this->overCeiling($form, $ceilingWeight + $fileWeight);
+        $counted = $isSpam ? 0 : $ceilingWeight + $fileWeight;
+        $overCeiling = $this->overCeiling($form, $counted);
+        $hourEndsBy = LimiterGiveBack::endsBy(self::CEILING_SECONDS);
+        if ($counted > 0) {
+            // whatever is still counted for this lead goes back if its save rolls back, so failed tries never use the hour up
+            LimiterGiveBack::onRollBack($this->ceilingKey($form), $hourEndsBy, static function () use (&$counted): int {
+                return $counted;
+            });
+        }
 
         // Cap to the column limits at the storage boundary. name/email/phone are validated upstream,
         // but source_url (the Referer) is unbounded — without this an over-long URL trips Postgres'
@@ -119,7 +127,9 @@ final readonly class SubmitForm
 
         $submission->setRelation('files', new Collection($isSpam || $overCeiling ? [] : $this->keepFiles($form, $submission, $files)));
         if (! $isSpam) {
-            $this->giveBack($form, $fileWeight - $submission->files->where('status', FormSubmissionFile::STORED)->count());
+            $unkept = max(0, $fileWeight - $submission->files->where('status', FormSubmissionFile::STORED)->count());
+            $this->giveBack($form, $unkept, $hourEndsBy);
+            $counted -= $unkept;
         }
 
         if ($overCeiling) {
@@ -135,11 +145,19 @@ final readonly class SubmitForm
             ]);
 
             // The visitor's own confirmation («Xác nhận đã nhận liên hệ») is the website's mail
-            // template, so it is sent where the templates live; a fault there never costs the lead.
+            // template, so it is sent where the templates live; a fault there never costs the lead: a
+            // savepoint of its own, as a failed query would otherwise undo the whole save at the commit.
             if (is_string($submission->email) && $submission->email !== '') {
+                $level = DB::transactionLevel();
                 try {
-                    event(new LeadReceived($submission, $submission->email, app()->getLocale()));
+                    $received = new LeadReceived($submission, $submission->email, app()->getLocale());
+                    DB::transaction(static function () use ($received): void {
+                        event($received);
+                    });
                 } catch (Throwable $e) {
+                    if (DB::transactionLevel() < $level) {
+                        throw $e;   // the connection dropped, and the lead with it
+                    }
                     report($e);
                 }
             }
@@ -174,6 +192,7 @@ final readonly class SubmitForm
     private function keepFiles(Form $form, FormSubmission $lead, array $files): array
     {
         $rows = [];
+        $level = DB::transactionLevel();
         foreach ($form->fields as $field) {
             if ($field->type !== FormFieldTypes::FILE || ! FormFieldTypes::isCollectable($field)) {
                 continue;
@@ -188,6 +207,9 @@ final readonly class SubmitForm
                         ? $this->storeFile->handle($lead, $field->key, $kind, $file)
                         : $this->storeFile->refuse($lead, $field->key, $file));
                 } catch (Throwable $e) {
+                    if (DB::transactionLevel() < $level) {
+                        throw $e;   // the connection dropped, and the lead with it
+                    }
                     report($e);
 
                     continue;
@@ -222,16 +244,16 @@ final readonly class SubmitForm
      * Takes the files counted but not kept (refused, not written, or a lead past the ceiling) off the
      * website's hour. A counter store that fails keeps the higher count: reported, never thrown.
      */
-    private function giveBack(Form $form, int $files): void
+    private function giveBack(Form $form, int $files, int $hourEndsBy): void
     {
         if ($files <= 0) {
             return;
         }
         try {
             // One atomic step: the hour may have ended between the count and this give-back (an expired
-            // counter stays expired), and another lead may be counting at this moment (its count stays);
+            // counter stays expired, a new hour's is left alone), and another lead may be counting at this moment (its count stays);
             // the counter never goes below zero.
-            LimiterGiveBack::apply('lead-site:'.Cast::int($form->site_id), $files);
+            LimiterGiveBack::apply($this->ceilingKey($form), $files, $hourEndsBy);
         } catch (Throwable $e) {
             report($e);
         }
@@ -247,8 +269,13 @@ final readonly class SubmitForm
             return false;
         }
 
-        return RateLimiter::increment('lead-site:'.Cast::int($form->site_id), self::CEILING_SECONDS, $weight)
+        return RateLimiter::increment($this->ceilingKey($form), self::CEILING_SECONDS, $weight)
             > Cast::int(config('forms.lead_ceilings.submissions_per_site_per_hour'));
+    }
+
+    private function ceilingKey(Form $form): string
+    {
+        return 'lead-site:'.Cast::int($form->site_id);
     }
 
     /** Narrow to a non-empty string capped to $limit characters (the column width), else null. */

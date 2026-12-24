@@ -51,7 +51,6 @@
     @php($canUpload = auth()->user()?->can('media.upload') ?? false)
     @php($words = $mp['words'] ?? null)
     @php($pickedIds = $this->pickerPickedIds())
-    @php($editorLibraryOnly = ! $this->editorHotlinks())
     <div class="fixed inset-0 z-90 flex items-center justify-center bg-black/50 p-4 max-[599.98px]:p-0"
          role="dialog" aria-modal="true" aria-label="{{ __('media.picker_title') }}" wire:key="media-picker-{{ $pickerOpens }}" data-picker-root
          x-data="{ back: null, home: null, shut: false, init() { let a = document.activeElement; const w = a && a.closest ? a.closest('[data-picker-wait]') : null; if (w && w.pickerOpener) { a = w.pickerOpener; } this.back = a; this.home = a && a.closest ? a.closest('[data-picker-home]') : null; }, refocus() { const b = this.back, h = this.home, seen = (e) => e && e.isConnected && e.getClientRects().length > 0; setTimeout(() => { if (seen(b)) { b.focus(); return; } if (! h || ! h.isConnected) { return; } const f = [...h.querySelectorAll('[data-picker-focus]')].find(seen) || [...h.querySelectorAll('button:not([disabled])')].find(seen); if (f) { f.focus(); } }, 0); }, close() { if (this.shut) { return; } this.shut = true; this.refocus(); this.$wire.closeImagePicker(); }, destroy() { if (! this.shut) { this.refocus(); } } }"

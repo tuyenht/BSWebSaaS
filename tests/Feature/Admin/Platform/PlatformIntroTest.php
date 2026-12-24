@@ -42,12 +42,14 @@ it('shows the intro to an operator who has passed the password but not the secon
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     $host = 'http://'.config('tenancy.platform_host');
 
-    $this->withSession(['2fa.user_id' => $operator->getKey()])->get($host.'/')
+    stageSecondStep($operator, (string) config('tenancy.platform_host'));
+    $this->get($host.'/')
         ->assertOk()
         ->assertSee(__('intro.signin_heading'));
     $this->assertGuest();
 
-    $this->withSession(['2fa.user_id' => $operator->getKey()])->get($host.'/tenants')
+    stageSecondStep($operator, (string) config('tenancy.platform_host'));
+    $this->get($host.'/tenants')
         ->assertRedirect(route('platform.login'));
     $this->assertGuest();
 });

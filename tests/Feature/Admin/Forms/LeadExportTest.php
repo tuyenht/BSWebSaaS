@@ -18,8 +18,14 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Cache\ArrayLock;
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use PragmaRX\Google2FA\Google2FA;
@@ -347,7 +353,279 @@ it('sends no file when its audit row cannot be written', function (): void {
     $response = $this->actingAs($manager)->get('http://a.test'.$path);
 
     expect($response->status())->toBe(500)
-        ->and($response->baseResponse)->not->toBeInstanceOf(StreamedResponse::class);
+        ->and($response->baseResponse)->not->toBeInstanceOf(StreamedResponse::class)
+        // the next download is not held back by the one that never started
+        ->and(exportLocksFree($manager))->toBeTrue();
+});
+
+/** Whether nothing holds a download back: the member's lock and the website's (taken and let go to see). */
+function exportLocksFree(User $user, int $site = 1): bool
+{
+    $free = true;
+    foreach ([LeadExportController::memberLockKey($user), LeadExportController::siteLockKey($site)] as $key) {
+        $lock = Cache::lock($key, 5);
+        $free = $lock->get() && $free;
+        $lock->release();
+    }
+
+    return $free;
+}
+
+it('runs one download at a time per member and per website, and keeps the pass of the one sent back', function (): void {
+    $manager = exportManager([1, 2]);
+    $colleague = exportManager();
+    exportLead(1, 'Mai Anh');
+    $first = exportPath($manager);
+    $second = exportPath($colleague);
+
+    // the first has started and is still being written
+    $running = $this->actingAs($manager)->get('http://a.test'.$first)->assertOk();
+    // another member of the website waits
+    $this->actingAs($colleague)->get('http://a.test'.$second)->assertRedirect('/admin/forms')->assertSessionHas('leads.notice', __('leads.export_running'));
+    expect(exportAudits('forms.leads.exported'))->toHaveCount(1);
+    // the same member waits for their own download on another website too
+    $elsewhere = LeadExportTicket::issue($manager, 2, ['tab' => 'all', 'search' => '', 'forms' => [], 'when' => '', 'from' => '', 'to' => '']);
+    $this->actingAs($manager)->get('http://b.test/admin/forms/export/'.$elsewhere)->assertRedirect('/admin/forms')->assertSessionHas('leads.notice', __('leads.export_running'));
+    // refused for the member, so the other website's lock was never kept
+    $other = Cache::lock(LeadExportController::siteLockKey(2), 5);
+    expect($other->get())->toBeTrue();
+    $other->release();
+    // refused for the website, so the colleague's own lock was let go again
+    $own = Cache::lock(LeadExportController::memberLockKey($colleague), 5);
+    expect($own->get())->toBeTrue();
+    $own->release();
+
+    $running->streamedContent();
+    expect(exportLocksFree($manager))->toBeTrue()
+        ->and(exportRows($this->actingAs($colleague)->get('http://a.test'.$second)->assertOk()->streamedContent()))->toHaveCount(2)
+        ->and(exportLocksFree($colleague))->toBeTrue();
+});
+
+it('lets go of both locks when the pass opens nothing, and spends nothing on a HEAD request', function (): void {
+    $manager = exportManager();
+    exportLead(1, 'Mai Anh');
+    $path = exportPath($manager);
+
+    $this->actingAs($manager)->call('HEAD', 'http://a.test'.$path)->assertStatus(405);
+    expect(exportLocksFree($manager))->toBeTrue()->and(exportAudits('forms.leads.exported'))->toHaveCount(0);
+    $this->actingAs($manager)->get('http://a.test'.$path)->assertOk()->streamedContent();
+
+    $this->actingAs($manager)->get('http://a.test'.$path)->assertRedirect('/admin/forms')->assertSessionHas('leads.notice', __('leads.export_expired'));
+    expect(exportLocksFree($manager))->toBeTrue();
+});
+
+it('lets go of the locks and puts the worker\'s time limit back when the file and its closing row both fail', function (): void {
+    $manager = exportManager();
+    exportLead(1, 'Mai Anh');
+    $response = $this->actingAs($manager)->get('http://a.test'.exportPath($manager))->assertOk();
+    $down = true;
+    DB::connection()->beforeExecuting(function () use (&$down): void {
+        if ($down) {
+            throw new RuntimeException('database away');
+        }
+    });
+    $before = (int) ini_get('max_execution_time');
+    $buffers = ob_get_level();
+    set_time_limit(900);
+
+    try {
+        expect(fn () => $response->streamedContent())->toThrow(RuntimeException::class, 'database away');
+        expect(ini_get('max_execution_time'))->toBe('900');
+    } finally {
+        $down = false;
+        set_time_limit($before);
+        while (ob_get_level() > $buffers) {
+            ob_end_clean();
+        }
+    }
+
+    expect(exportLocksFree($manager))->toBeTrue();
+});
+
+/** A cache whose lock $key fails once: when it is taken (the key is set, the answer lost) or when it is let go. */
+function exportShakyLock(string $key, string $step): void
+{
+    Cache::extend('shaky', fn () => Cache::repository(new class($key, $step) extends ArrayStore
+    {
+        public function __construct(private readonly string $shaky, public string $step)
+        {
+            parent::__construct();
+        }
+
+        public function lock($name, $seconds = 0, $owner = null): ArrayLock
+        {
+            if ($name !== $this->shaky || $this->step === '') {
+                return parent::lock($name, $seconds, $owner);
+            }
+            $step = $this->step;
+            $this->step = '';
+
+            return new class($this, $name, $seconds, $step) extends ArrayLock
+            {
+                public function __construct(ArrayStore $store, string $name, int $seconds, private readonly string $step)
+                {
+                    parent::__construct($store, $name, $seconds);
+                }
+
+                public function acquire()
+                {
+                    $taken = parent::acquire();
+                    if ($this->step === 'take') {
+                        throw new RuntimeException('cache away');
+                    }
+
+                    return $taken;
+                }
+
+                public function release()
+                {
+                    if ($this->step === 'let go') {
+                        throw new RuntimeException('cache away');
+                    }
+
+                    return parent::release();
+                }
+            };
+        }
+    }));
+    config(['cache.stores.shaky' => ['driver' => 'shaky'], 'cache.default' => 'shaky']);
+}
+
+it('keeps no lock when the cache fails while the second one is taken', function (): void {
+    $manager = exportManager();
+    exportLead(1, 'Mai Anh');
+    exportShakyLock(LeadExportController::siteLockKey(1), 'take');
+    $path = exportPath($manager);
+
+    $this->actingAs($manager)->get('http://a.test'.$path)->assertStatus(500);
+
+    expect(exportLocksFree($manager))->toBeTrue()->and(exportAudits('forms.leads.exported'))->toHaveCount(0);
+    // the pass was not spent either
+    expect(exportRows($this->actingAs($manager)->get('http://a.test'.$path)->assertOk()->streamedContent()))->toHaveCount(2);
+});
+
+it('finishes the file and lets go of the website when the member\'s lock cannot be let go', function (): void {
+    $manager = exportManager();
+    exportLead(1, 'Mai Anh');
+    exportShakyLock(LeadExportController::memberLockKey($manager), 'let go');
+
+    $rows = exportRows($this->actingAs($manager)->get('http://a.test'.exportPath($manager))->assertOk()->streamedContent());
+
+    expect($rows)->toHaveCount(2);
+    $site = Cache::lock(LeadExportController::siteLockKey(1), 5);
+    expect($site->get())->toBeTrue();
+    $site->release();
+    // the member's own expires by itself
+    $this->travel(LeadExportController::LOCK_SECONDS + 1)->seconds();
+    expect(exportLocksFree($manager))->toBeTrue();
+});
+
+it('calls a file without leads whole even when its time ran out', function (): void {
+    $manager = exportManager();
+    $token = LeadExportTicket::issue($manager, 1, ['tab' => 'all', 'search' => '', 'forms' => [], 'when' => '', 'from' => '', 'to' => '']);
+    $response = $this->actingAs($manager)->get('http://a.test/admin/forms/export/'.$token)->assertOk();
+    DB::listen(function ($query): void {
+        if (str_contains($query->sql, 'from "form_submissions"') && str_contains($query->sql, '"created_at" is null')) {
+            Carbon::setTestNow(now()->addSeconds(LeadCsvExport::MAX_SECONDS));
+        }
+    });
+
+    $lines = exportRows($response->streamedContent());
+
+    expect(Carbon::hasTestNow())->toBeTrue()
+        ->and($lines)->toHaveCount(1)
+        ->and(json_decode((string) exportAudits('forms.leads.export_finished')[0]->meta, true))->toBe(['rows' => 0, 'complete' => true]);
+});
+
+it('stops a file at its time cap only when leads are left, and says so in its last line and in the closing row', function (int $more): void {
+    $manager = exportManager();
+    $form = exportLead(1, 'Khách 0')->form_id;
+    $rows = [];
+    foreach (range(1, LeadCsvExport::CHUNK - 1 + $more) as $i) {
+        $rows[] = ['site_id' => 1, 'ulid' => (string) Str::ulid(), 'form_id' => $form, 'name' => 'Khách '.$i, 'status' => 'new', 'data' => '{}', 'created_at' => now()->subSeconds($i), 'updated_at' => now()];
+    }
+    foreach (array_chunk($rows, 500) as $part) {
+        DB::connection('pgsql_admin')->table('form_submissions')->insert($part);
+    }
+    $response = $this->actingAs($manager)->get('http://a.test'.exportPath($manager))->assertOk();
+    // the time runs out while the second chunk is read
+    DB::listen(function ($query): void {
+        if (str_contains($query->sql, 'from "form_submissions"') && str_contains($query->sql, '(created_at, ulid) < (')) {
+            Carbon::setTestNow(now()->addSeconds(LeadCsvExport::MAX_SECONDS));
+        }
+    });
+
+    $lines = exportRows($response->streamedContent());
+
+    expect(Carbon::hasTestNow())->toBeTrue()
+        ->and($lines)->toHaveCount(1 + LeadCsvExport::CHUNK + $more)
+        ->and(end($lines) === [__('leads.csv_unfinished')])->toBe($more > 0)
+        ->and(json_decode((string) exportAudits('forms.leads.export_finished')[0]->meta, true))->toBe(['rows' => LeadCsvExport::CHUNK, 'complete' => $more === 0])
+        ->and(exportLocksFree($manager))->toBeTrue();
+})->with(['one lead left' => 1, 'nothing left: the file is whole' => 0]);
+
+it('counts the search itself in the time a file has', function (): void {
+    $manager = exportManager();
+    exportLead(1, 'Đinh Gia Huy');
+    $response = $this->actingAs($manager)->get('http://a.test'.exportPath($manager, 'password', ['search' => 'dinh']))->assertOk();
+    DB::listen(function ($query): void {
+        if (str_contains($query->sql, 'any (array(select t.lead_id')) {
+            Carbon::setTestNow(now()->addSeconds(LeadCsvExport::MAX_SECONDS));
+        }
+    });
+
+    $lines = exportRows($response->streamedContent());
+
+    expect($lines)->toHaveCount(2)
+        ->and(end($lines))->toBe([__('leads.csv_unfinished')])
+        ->and(json_decode((string) exportAudits('forms.leads.export_finished')[0]->meta, true))->toBe(['rows' => 0, 'complete' => false]);
+});
+
+it('calls a search that finds nobody whole even when its time ran out', function (): void {
+    $manager = exportManager();
+    exportLead(1, 'Đinh Gia Huy');
+    $response = $this->actingAs($manager)->get('http://a.test'.exportPath($manager, 'password', ['search' => 'thanh']))->assertOk();
+    // the time runs out in the first read, which gathers the search
+    DB::listen(function ($query): void {
+        if (str_contains($query->sql, "set_config('statement_timeout'") && ! Carbon::hasTestNow()) {
+            Carbon::setTestNow(now()->addSeconds(LeadCsvExport::MAX_SECONDS));
+        }
+    });
+
+    $lines = exportRows($response->streamedContent());
+
+    expect(Carbon::hasTestNow())->toBeTrue()
+        ->and($lines)->toHaveCount(1)
+        ->and(json_decode((string) exportAudits('forms.leads.export_finished')[0]->meta, true))->toBe(['rows' => 0, 'complete' => true]);
+});
+
+it('ends the file as unfinished when the database cancels a statement that runs past the time left', function (): void {
+    Exceptions::fake();
+    $manager = exportManager();
+    $token = LeadExportTicket::issue($manager, 1, ['tab' => 'all', 'search' => '', 'forms' => [], 'when' => '', 'from' => '', 'to' => '']);
+    $response = $this->actingAs($manager)->get('http://a.test/admin/forms/export/'.$token)->assertOk();
+    $slow = false;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$slow): void {
+        // the time is over once the first read is done, so the read of the leads gets the one second every
+        // statement is given; the list is empty, so only a cancelled statement can end it as unfinished
+        if (! $slow && str_contains($sql, 'from "form_submissions"') && str_contains($sql, '"created_at" is null')) {
+            $slow = true;
+            DB::select('select pg_sleep(3)');
+        }
+    });
+    DB::listen(function ($query): void {
+        if (str_contains($query->sql, 'from "forms"') && ! Carbon::hasTestNow()) {
+            Carbon::setTestNow(now()->addSeconds(LeadCsvExport::MAX_SECONDS));
+        }
+    });
+
+    $lines = exportRows($response->streamedContent());
+
+    expect($slow)->toBeTrue()
+        ->and(end($lines))->toBe([__('leads.csv_unfinished')])
+        ->and(json_decode((string) exportAudits('forms.leads.export_finished')[0]->meta, true))->toBe(['rows' => 0, 'complete' => false])
+        ->and(exportLocksFree($manager))->toBeTrue();
+    Exceptions::assertReported(fn (QueryException $e): bool => $e->getCode() === '57014');
 });
 
 it('streams a large list by keyset chunks of 1,000, each read in its own tenant transaction, never by OFFSET', function (): void {
@@ -383,8 +661,14 @@ it('streams a large list by keyset chunks of 1,000, each read in its own tenant 
         expect(strtolower($read['query']))->not->toContain('offset')->toContain('limit 1000');
     }
     expect(collect($reads)->filter(fn (array $q): bool => str_contains($q['query'], '(created_at, ulid) < ('))->count())->toBe(2);
+    // the first read and each chunk may run for the time the file has left, and no longer
+    $limits = array_values(array_filter($log, fn (array $q): bool => str_contains($q['query'], "set_config('statement_timeout', ?, true)")));
+    expect($limits)->toHaveCount(5);
+    foreach ($limits as $limit) {
+        expect((int) $limit['bindings'][0])->toBeGreaterThan(0)->toBeLessThanOrEqual(LeadCsvExport::MAX_SECONDS * 1000);
+    }
     // every read entered the site first: SET LOCAL and the assertion, once per chunk (plus the forms read)
-    $entered = array_filter($log, fn (array $q): bool => str_contains($q['query'], 'set_config'));
+    $entered = array_filter($log, fn (array $q): bool => str_contains($q['query'], 'set_config(?, ?, true)') && $q['bindings'] === ['app.current_site_id', '1']);
     expect(count($entered))->toBeGreaterThanOrEqual(5);
 });
 
@@ -487,6 +771,11 @@ it('never lets support staff signed in for a member take the file', function ():
         Livewire::actingAs($manager)->test(Inbox::class)->set('exportOpen', true)->call('confirmExport', 'password')->assertForbidden();
 
         expect(fn () => app()->call(LeadExportController::class, ['token' => $token]))->toThrow(AuthorizationException::class, __('admin.support.locked'));
+        // the same answer while somebody's download is running
+        $running = Cache::lock(LeadExportController::siteLockKey(1), 60);
+        expect($running->get())->toBeTrue()
+            ->and(fn () => app()->call(LeadExportController::class, ['token' => $token]))->toThrow(AuthorizationException::class, __('admin.support.locked'));
+        $running->release();
     });
 
     expect(exportAudits('forms.leads.exported'))->toHaveCount(0);
@@ -506,6 +795,11 @@ it('refuses a member who only reads leads at every step', function (array $permi
     // a pass in their name (they can never get one) still opens nothing
     $token = LeadExportTicket::issue($member, 1, ['tab' => 'all', 'search' => '', 'forms' => [], 'when' => '', 'from' => '', 'to' => '']);
     $this->actingAs($member)->get('http://a.test/admin/forms/export/'.$token)->assertForbidden();
+    // nor does it tell them that somebody else's download is running
+    $running = Cache::lock(LeadExportController::siteLockKey(1), 60);
+    expect($running->get())->toBeTrue();
+    $this->actingAs($member)->get('http://a.test/admin/forms/export/'.$token)->assertForbidden();
+    $running->release();
     expect(exportAudits('forms.leads.exported'))->toHaveCount(0);
 })->with([
     'reads leads only' => [['forms.view']],

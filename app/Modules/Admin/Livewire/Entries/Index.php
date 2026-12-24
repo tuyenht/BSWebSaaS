@@ -49,6 +49,7 @@ use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
+use App\Modules\Cms\Support\EntryBytes;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryReviewReach;
@@ -70,7 +71,6 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
-use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
@@ -1808,6 +1808,9 @@ final class Index extends Component
         ), 'entries.bulk_drafted', 'entries.bulk_skipped', $homes !== []);
     }
 
+    /** @var array<string, true> why the plan took no more copies in this request's bulk run, each sentence once */
+    private array $capWords = [];
+
     public function bulkDuplicate(): void
     {
         $user = $this->actingUser();
@@ -1826,7 +1829,7 @@ final class Index extends Component
             // The cap's lock before any row lock, as the editor's first save takes it: else a first
             // save under a selected row and this run could each wait on the other's lock.
             first: static function (): void {
-                app(EntryCap::class)->refusal();
+                app(EntryCap::class)->refusal('page');
             },
         ), 'entries.bulk_duplicated', 'entries.bulk_skipped');
     }
@@ -1901,6 +1904,7 @@ final class Index extends Component
 
                 return (bool) $entry->forceDelete();
             },
+            beforeChunk: EntryBytes::purging(...),   // what a locked chunk takes of the storage in one read, not one per row
         ), 'entries.bulk_destroyed', 'entries.bulk_skipped_trash');
     }
 
@@ -2162,7 +2166,7 @@ final class Index extends Component
         }
         // rows the plan's cap refused (a copy is a new entry): its own sentence, the same as the editor's
         if ($tally['entries.err_cap_full'] > 0) {
-            $parts[] = Cast::string(__('entries.err_cap_full', ['max' => app(TrialRules::class)->entriesMax()]));
+            array_push($parts, ...array_keys($this->capWords));
         }
         if ($homeAmong && $tally[$skippedKey] > 0) {
             $parts[] = Cast::string(__('entries.skip_home_note'));
@@ -2349,7 +2353,9 @@ final class Index extends Component
             return 'entries.bulk_expired';    // past its end time: it would come down again at once
         } catch (IncompleteLegalDocumentException) {
             return 'entries.bulk_document_incomplete'; // an official document without all its facts
-        } catch (EntryCapReachedException) {
+        } catch (EntryCapReachedException $full) {
+            $this->capWords[$full->getMessage()] = true;
+
             return 'entries.err_cap_full';    // the plan holds no more pages and posts: said once, in the plan's words
         } catch (AuthorizationException) {
             return $skippedKey;               // not theirs to change: an expected answer, not a fault
