@@ -60,6 +60,27 @@ final readonly class SourceAddress
         return new self($url, hash('sha256', $host.$port.$path.($query === [] ? '' : '?'.implode('&', $query))), $query !== []);
     }
 
+    /**
+     * The path (with its query and anchor) of a full or protocol-relative address on one of $hosts, «/» for
+     * the home page; null for every other address, and for one with a user name or an unusual port.
+     *
+     * @param  list<string>  $hosts
+     */
+    public static function pathOn(string $url, array $hosts): ?string
+    {
+        if (preg_match('~\A(?:https?:)?//([^/?#\\\\]*+)([^?#]*+)((?:\?[^#]*+)?+(?:#.*)?+)\z~is', $url, $m) !== 1) {
+            return null;
+        }
+        // no host name is that long, and reading one in letters outside ASCII takes time that grows faster than it
+        $host = strlen($m[1]) > self::MAX_LENGTH ? null : self::host((string) preg_replace('/:(?:80|443)\z/', '', $m[1]));
+        if ($host === null || ! in_array($host, array_map(self::host(...), $hosts), true)) {
+            return null;
+        }
+
+        // «//name» and «/\name» would lead to another website
+        return '/'.ltrim($m[2], '/\\').$m[3];
+    }
+
     /** A host name in lower case, without «www.»; null when it is not one. */
     public static function host(string $raw): ?string
     {

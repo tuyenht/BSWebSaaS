@@ -223,8 +223,8 @@ it('sends one new link to the link\'s own address, then shows the wait', functio
     Notification::assertSentToTimes($member, ResetPasswordLinkNotification::class, 1);
     // never sent once the link is past its hour
     Notification::assertSentTo($member, ResetPasswordLinkNotification::class, fn (ResetPasswordLinkNotification $mail): bool => abs((int) $mail->validUntil - now()->addMinutes(60)->getTimestamp()) < 30);
-    // the open and the send, each after the floor
-    expect($box->floors)->toBe([ForgotPassword::REPLY_FLOOR_US, ForgotPassword::REPLY_FLOOR_US]);
+    // the open and the send, each after the floor, then the queue push after the commit
+    expect($box->floors)->toBe([ForgotPassword::REPLY_FLOOR_US, ForgotPassword::REPLY_FLOOR_US, ForgotPassword::QUEUE_FLOOR_US]);
 
     // the same page asks once only
     app(Tenancy::class)->enter(1, fn () => $page->call('resend'));
@@ -274,7 +274,7 @@ it('gives an address with no account the same «sent» page and the same wait, a
     $page = rnOpen(['token' => Str::random(64), 'email' => $email]);
     app(Tenancy::class)->enter(1, fn () => $page->call('resend'));
     $page->assertSet('sent', true)->assertSee('Kiểm tra hộp thư')->assertSee('Đã gửi liên kết mới');
-    expect($box->floors)->toBe([ForgotPassword::REPLY_FLOOR_US, ForgotPassword::REPLY_FLOOR_US]);
+    expect($box->floors)->toBe([ForgotPassword::REPLY_FLOOR_US, ForgotPassword::REPLY_FLOOR_US, ForgotPassword::QUEUE_FLOOR_US]);
     Notification::assertNothingSent();
 
     rnOpen(['token' => Str::random(64), 'email' => $email])->assertSet('resendWait', 10)->assertSee('Gửi lại sau 10 phút');

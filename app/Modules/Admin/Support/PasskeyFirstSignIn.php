@@ -1,0 +1,138 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Support;
+
+use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passkeys\PasskeyCheck;
+use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Rbac\Support\PlatformAccess;
+use Illuminate\Support\Str;
+
+/**
+ * Signing in with a passkey INSTEAD of the password and the second step: the passkey is something the
+ * person has, and the device checked who is using it (PIN, fingerprint or face; required in the options
+ * and read from the signed answer). A passkey at step two is PasskeySignIn, unchanged by this.
+ *
+ * Two ways in, one challenge: with no email typed (the browser offers the passkeys it holds for this
+ * host), or with an email typed first. The options are the same for both, and for every email: they list
+ * no passkeys and nothing is looked up, so neither the answer nor its timing tells whether an email has
+ * an account or a passkey here. The email is kept with the challenge and compared once the passkey has
+ * proved whose it is. A passkey its device did not store as discoverable (some security keys) is
+ * therefore not offered here; it keeps working at step two.
+ *
+ * The caller (Livewire\Concerns\PasskeyInsteadOfPassword) checks the switch, the ceilings and the bot
+ * check first, as the password form does. Here, in the password form's order and with its answers:
+ * - on the console, whoever is not platform staff is refused like a wrong passkey, on record as there;
+ * - on a website, platform staff are refused like a wrong passkey;
+ * - platform staff with a passkey that may be copied to another device are told so;
+ * - the ceilings are cleared only after those three;
+ * - an email not verified yet signs nobody in and gets a fresh link;
+ * - a second step paused by too many wrong codes pauses this way too (a passkey at step two waits
+ *   there as well).
+ * Whether the person may enter this website is asked where it is after a password (EnsureTenantMember).
+ *
+ * Whether a passkey may be copied is told by a flag in the signed answer, which must equal the one kept
+ * since the passkey was made.
+ */
+final readonly class PasskeyFirstSignIn
+{
+    public const string FACTOR = 'passkey_primary';
+
+    public function __construct(
+        private PasskeyService $passkeys,
+        private PlatformAccess $platform,
+    ) {}
+
+    /** The options for the browser's prompt, whoever $email belongs to (null: none typed). */
+    public function options(?string $email): string
+    {
+        return $this->passkeys->primaryOptions(request()->getHost(), $email);
+    }
+
+    /** The email typed before the pending prompt, or null. */
+    public function typedEmail(): ?string
+    {
+        return $this->passkeys->primaryEmail();
+    }
+
+    /** Checks the browser's answer; $ceilings already counted this try. */
+    public function attempt(string $response, ?string $email, SignInCeilings $ceilings): PasskeyFirstOutcome
+    {
+        $host = request()->getHost();
+        $proof = $this->passkeys->verifyPrimary($host, $response);
+        $user = $proof->user;
+
+        if ($proof->check === PasskeyCheck::Unknown) {
+            $this->failed($email, 'passkey_unknown');
+
+            return new PasskeyFirstOutcome(PasskeyFirstResult::RemovedKey, rpId: $host, credentialId: $this->passkeys->credentialIdOf($response));
+        }
+        if ($proof->check === PasskeyCheck::NotUserVerified) {
+            $this->failed($email, 'passkey_not_user_verified');
+
+            return new PasskeyFirstOutcome(PasskeyFirstResult::NotUserVerified);
+        }
+        if ($proof->check !== PasskeyCheck::Passed || ! $user instanceof User) {
+            return $this->refused($email);
+        }
+        if ($email !== null && Str::lower($email) !== Str::lower($user->email)) {
+            return $this->refused($email, 'passkey_other_account');
+        }
+
+        $staff = $this->platform->isOperator($user);
+        if (AdminPlane::isPlatform() && ! $staff) {
+            Audit::record('auth.login.platform_denied', [
+                'actor_label' => $user->email,
+                'meta' => ['user_id' => $user->getAuthIdentifier()],
+            ]);
+
+            return new PasskeyFirstOutcome(PasskeyFirstResult::Refused);
+        }
+        if (! AdminPlane::isPlatform() && $staff) {
+            return $this->refused($email);
+        }
+        if ($staff && ! $proof->deviceBound) {
+            $this->failed($user->email, 'passkey_synced');
+
+            return new PasskeyFirstOutcome(PasskeyFirstResult::SyncedKey);
+        }
+
+        $ceilings->passed();
+
+        if (! $user->hasVerifiedEmail()) {
+            $this->failed($user->email, 'email_unverified');
+            SignInVerificationMail::send($user);
+
+            return new PasskeyFirstOutcome(PasskeyFirstResult::EmailUnverified);
+        }
+        if (! SecondFactorGuesses::take($user)) {
+            SecondFactorGuesses::recordLocked($user, self::FACTOR);
+
+            return new PasskeyFirstOutcome(PasskeyFirstResult::TooManyTries, seconds: SecondFactorGuesses::retryIn($user));
+        }
+
+        // A step begun earlier in this session (a password, Google or Facebook) had no part in this one.
+        PassedFirstStep::end();
+        SignInFinish::complete($user, self::FACTOR);
+
+        return new PasskeyFirstOutcome(PasskeyFirstResult::SignedIn);
+    }
+
+    private function refused(?string $label, string $reason = 'passkey_refused'): PasskeyFirstOutcome
+    {
+        $this->failed($label, $reason);
+
+        return new PasskeyFirstOutcome(PasskeyFirstResult::Refused);
+    }
+
+    private function failed(?string $label, string $reason): void
+    {
+        Audit::record('auth.login.failed', [
+            'actor_label' => $label,
+            'meta' => ['reason' => $reason],
+        ]);
+    }
+}
