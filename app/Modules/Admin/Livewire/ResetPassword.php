@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passwords\OwnerInvites;
+use App\Modules\Identity\Passwords\ResetLinkGone;
 use App\Modules\Identity\Passwords\ResetLinks;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -17,6 +18,9 @@ use App\Modules\Tenancy\Context\SiteTime;
 use DateTimeInterface;
 use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Contracts\Auth\CanResetPassword;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
@@ -46,6 +50,11 @@ use LogicException;
  * visitor types a new password. That check only reads the token (never spends it), answers every bad
  * case after the same floor as the submit, and has its own per-IP limit; the submit checks again, as the
  * link may run out in between, and a link it finds dead takes the form away too.
+ *
+ * A link sets one password: the submit checks it and hashes the new password first (both slow on
+ * purpose), then, with the member's row locked, stores the password only while it can take the very
+ * link it checked. One used, replaced or dropped in between (the same link sent twice side by side, an
+ * email change taken back) changes nothing and reads as any dead link.
  *
  * A dead link says why where the page can truly tell: an ordinary link whose token is the account's
  * latest one, refused only for its age, is «expired» (only the holder of the mailed token learns
@@ -251,26 +260,32 @@ final class ResetPassword extends Component
         }
 
         $member = null;
-        $status = $this->broker()->reset(
-            [
-                'email' => $this->email,
-                'password' => $this->password,
-                'password_confirmation' => $this->password_confirmation,
-                'token' => $this->token,
-            ],
-            function (CanResetPassword $user, string $password) use (&$member): void {
-                if ($user instanceof User) {
-                    $user->forceFill(['password' => $password])->save();
+        // read before the broker checks the token: the same row still there afterwards is the one it checked
+        $link = $this->storedLink();
+        try {
+            $status = $this->broker()->reset(
+                [
+                    'email' => $this->email,
+                    'password' => $this->password,
+                    'password_confirmation' => $this->password_confirmation,
+                    'token' => $this->token,
+                ],
+                function (CanResetPassword $user, string $password) use ($link, &$member): void {
+                    if ($user instanceof User) {
+                        $this->setPassword($user, $password, $link);
 
-                    // Security-sensitive event — parity with login/OTP/2FA, which all audit.
-                    Audit::record('auth.password.reset', [
-                        'actor_id' => $user->getAuthIdentifier(),
-                        'actor_label' => $user->email,
-                    ]);
-                    $member = $user;
-                }
-            },
-        );
+                        // Security-sensitive event — parity with login/OTP/2FA, which all audit.
+                        Audit::record('auth.password.reset', [
+                            'actor_id' => $user->getAuthIdentifier(),
+                            'actor_label' => $user->email,
+                        ]);
+                        $member = $user;
+                    }
+                },
+            );
+        } catch (ResetLinkGone) {
+            $status = Password::INVALID_TOKEN;
+        }
 
         if ($status === Password::PASSWORD_RESET) {
             $this->done = true;
@@ -322,6 +337,44 @@ final class ResetPassword extends Component
         }
 
         return $names;
+    }
+
+    /**
+     * Store the new password and take the link, in one transaction and in the order every other step
+     * on the account locks: the member's row, then the link's. Nothing is written when $link, the
+     * hash its row had when it was checked, is not there any more.
+     */
+    private function setPassword(User $user, #[\SensitiveParameter] string $password, ?string $link): void
+    {
+        // hashed before the lock: it is slow on purpose
+        $hash = Hash::make($password);
+
+        DB::transaction(function () use ($user, $hash, $link): void {
+            $member = User::query()->whereKey($user->getKey())->lockForUpdate()->first();
+            if (! $member instanceof User || $link === null
+                || $this->links()->where('email', $user->getEmailForPasswordReset())->where('token', $link)->delete() !== 1) {
+                throw new ResetLinkGone('The set-password link is gone.');
+            }
+            $member->forceFill(['password' => $hash])->save();
+        });
+    }
+
+    /** The hash stored for the link waiting on the account of this address; null without either. */
+    private function storedLink(): ?string
+    {
+        $email = User::query()->where('email', $this->email)->value('email');
+        $stored = is_string($email) ? $this->links()->where('email', $email)->value('token') : null;
+
+        return is_string($stored) ? $stored : null;
+    }
+
+    /** The table of the broker that checks this link. */
+    private function links(): Builder
+    {
+        return DB::table(Cast::string(
+            config($this->invite ? 'auth.owner_invites.table' : 'auth.passwords.'.Cast::string(config('auth.defaults.passwords'), 'users').'.table'),
+            'password_reset_tokens',
+        ));
     }
 
     private function linkGoneOnSubmit(string $reason): void

@@ -18,6 +18,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
@@ -748,6 +749,25 @@ it('says the offer’s prompt ended without a passkey, and lets the member try a
         ->call('offerCreated', (new SoftPasskey('site-a.test'))->create($options))
         ->assertRedirect(route('admin.dashboard'));
     expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(1);
+});
+
+it('keeps no offered passkey when the account got another password after the sign-in', function (): void {
+    [$user, $secret] = s2Member(true);
+    s2Stage($user);
+
+    $page = Livewire::test(TwoFactorChallenge::class)->set('code', totpCode((string) $secret))->call('verify')->assertSet('phase', 'offer');
+    $response = (new SoftPasskey('site-a.test'))->create($page->get('offerOptions'));
+    $page->call('offerBegin');
+    $came = justBeforeMemberLock(fn () => DB::table('users')->where('id', $user->id)->update(['password' => Hash::make('mua-ca-phe-luc-7-gio')]));
+
+    $page->call('offerCreated', $response)
+        ->assertSet('phase', 'offer')
+        ->assertSet('offerError', true)
+        ->assertSee(__('auth.step2_offer_error'))
+        ->assertNoRedirect();
+
+    expect($came())->toBeTrue()
+        ->and(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
 });
 
 it('goes on when the offer’s options are spent', function (): void {

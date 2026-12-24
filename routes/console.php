@@ -222,6 +222,10 @@ Schedule::command('mail:prune')->dailyAt('03:35')->timezone('UTC')->withoutOverl
 Schedule::command('ai:usage-months')->dailyAt('03:10')->timezone('UTC')->withoutOverlapping(720);
 Schedule::command('ai:usage-prune')->dailyAt('03:40')->timezone('UTC')->withoutOverlapping(720);
 
+// Retention: a request to undo a sign-in email change is kept 7 days after it expired, then removed
+// (email_change_reversals holds email addresses).
+Schedule::command('email-reversals:prune')->dailyAt('03:50')->timezone('UTC')->withoutOverlapping(720);
+
 // Failed jobs are kept 30 days: time enough to retry one, and the data of the people named in it does not
 // stay on the server for good. Expired password links are left alone on purpose: auth:clear-resets would
 // go by their 60 minutes and delete the week-long owner invitations kept in the same table.
