@@ -165,3 +165,10 @@
         }
     }
 }
+
+/* A confirmation follows the member's text size: its title, text and buttons are sized in em from here.
+   The small result message at the bottom sets its own size (sweet-toast.js). */
+.swal2-popup:not(.swal2-toast) {
+    /* 16 to 20px: its buttons reach the page's own 20px, and it still fits a phone */
+    font-size: calc(1rem + var(--user-text-boost) * 2 / 3);
+}

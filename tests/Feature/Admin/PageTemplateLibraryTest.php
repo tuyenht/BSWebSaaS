@@ -7,6 +7,7 @@ use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Validation\ValidPageJson;
+use App\Modules\Forms\Actions\EnsureContactForm;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Jobs\DropFreedObjects;
 use App\Modules\Media\Models\Media;
@@ -106,6 +107,24 @@ it('reads every template and block preset of the library, each with blocks', fun
             ->and($library->preset($card['key'])['blocks'] ?? [])->not->toBe([]);
     }
     expect($library->template('template:not-there'))->toBeNull();
+});
+
+it('asks only for forms a new website has, so no form block is left empty', function (): void {
+    $library = app(PageTemplateLibrary::class);
+    $keys = [];
+    foreach ([...$library->templates(), ...$library->presets()] as $card) {
+        $blocks = ($library->template($card['key']) ?? $library->preset($card['key']))['blocks'] ?? [];
+        array_walk_recursive($blocks, function (mixed $value, int|string $name) use (&$keys, $card): void {
+            if ($name === 'form_key') {
+                $keys[$value][] = $card['key'];
+            }
+        });
+    }
+    // what ProvisionSite gives every new website
+    $has = app(Tenancy::class)->enter(1, fn (): string => app(EnsureContactForm::class)->handle(['a@example.com'])->key);
+
+    expect($keys)->toHaveKey($has)
+        ->and(array_diff_key($keys, [$has => true]))->toBe([]);
 });
 
 it('passes ValidPageJson for all 55 templates and 28 presets once their pictures are library pictures', function (): void {

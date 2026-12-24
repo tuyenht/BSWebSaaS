@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Ai;
 
 use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\SeoPair;
@@ -108,9 +109,14 @@ final readonly class AiSeoRun
         try {
             // built before anything is held: a fault reading the website's own data is not the AI's
             $source = $source->withBrand($this->brief->site($locale, $locale)['brand']);
-            $held = $this->ai->reserve($slot, $units, $state['limit']);
-            if ($held !== true) {
-                return self::refuse(__($held === null ? 'entries.seo_ai.err_busy' : 'entries.seo_ai.err_held'));
+            $why = match ($this->ai->reserve($slot, $units, $state['limit'])) {
+                AiReserve::Held => null,
+                AiReserve::Full => 'entries.seo_ai.err_held',
+                AiReserve::Expiring => 'entries.ai.err_expiring',
+                AiReserve::Busy => 'entries.seo_ai.err_busy',
+            };
+            if ($why !== null) {
+                return self::refuse(__($why));
             }
             $reached = true;
             $slot->begin();

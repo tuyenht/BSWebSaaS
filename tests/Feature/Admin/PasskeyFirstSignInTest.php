@@ -266,7 +266,7 @@ it('changes nothing on the sign-in page: the same parts and the same number of q
     $snapshots = array_map(fn (string $json): array => json_decode(html_entity_decode($json), true), $found[1]);
     $login = collect($snapshots)->first(fn (array $snapshot): bool => $snapshot['memo']['name'] === 'admin.login');
 
-    expect(array_keys($login['data']))->toEqualCanonicalizing(['email', 'status', 'password', 'turnstileToken'])
+    expect(array_keys($login['data']))->toEqualCanonicalizing(['email', 'status', 'password', 'turnstileToken', 'botCheck'])
         ->and($html)->not->toContain('passkeyFirst')->not->toContain('passkey_first')
         ->and($bindings)->not->toContain('passkey_first')
         ->and($queries)->toBe(PF_LOGIN_QUERIES);
