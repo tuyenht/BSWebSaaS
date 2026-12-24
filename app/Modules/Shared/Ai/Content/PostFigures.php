@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai\Content;
 
+use App\Modules\Shared\Support\Cast;
 use Normalizer;
 
 /**
@@ -408,7 +409,7 @@ final class PostFigures
         }
         foreach (self::take($left, '/(?:(?<![\d.,])\d{1,3}\s?)?[\x{BC}-\x{BE}\x{2150}-\x{215E}]/u') as [$offset, $m]) {
             $whole = (string) preg_replace('/\D+/u', '', $m[0]);
-            $share = strtr((string) Normalizer::normalize(mb_substr($m[0], -1), Normalizer::FORM_KC), self::SAME);
+            $share = strtr(Cast::string(Normalizer::normalize(mb_substr($m[0], -1), Normalizer::FORM_KC)), self::SAME);
             $add(FigureKind::Number, $offset, $m[0], [[ltrim($whole.' '.$share), self::BOUND]]);
         }
         foreach (self::take($left, self::SHARE) as [$offset, $m]) {
