@@ -12,6 +12,7 @@ use App\Modules\Admin\Console\NotifyStorageNearLimit;
 use App\Modules\Admin\Console\PruneAiUsage;
 use App\Modules\Admin\Console\PruneEmailChangeReversals;
 use App\Modules\Admin\Console\PruneMailLogs;
+use App\Modules\Admin\Console\PurgeAiPostDrafts;
 use App\Modules\Admin\Console\PurgeTemporaryUploads;
 use App\Modules\Admin\Console\ReconcileBlockUsage;
 use App\Modules\Admin\Console\ReconcileContentUsage;
@@ -214,7 +215,7 @@ final class AdminServiceProvider extends ServiceProvider
         View::addNamespace('admin', $this->app->basePath('app/Modules/Admin/resources/views'));
 
         if ($this->app->runningInConsole()) {
-            $this->commands([CheckSocialApps::class, FillPdfPages::class, GiveAccountAddress::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class, NotifyStorageNearLimit::class]);
+            $this->commands([CheckSocialApps::class, FillPdfPages::class, GiveAccountAddress::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PurgeAiPostDrafts::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class, NotifyStorageNearLimit::class]);
         }
 
         // Meta's data-deletion callback and its status page: per IP, a burst Meta never needs.

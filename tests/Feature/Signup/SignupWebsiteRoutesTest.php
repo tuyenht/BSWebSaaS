@@ -6,6 +6,7 @@ use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Signup\Http\Controllers\SignupController;
 use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Jobs\ProvisionSignupWebsite;
+use App\Modules\Signup\Support\SignupMade;
 use App\Modules\Signup\Support\SignupProgress;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\Tenant;
@@ -133,7 +134,7 @@ it('finishes step 3 from the sign-up the session proved, and reports the website
     $user = swUser();
     $customer = Tenant::query()->where('owner_user_id', $user->id)->sole();
     $made = app('session')->driver()->get(SignupWebsiteController::MADE);
-    expect($made)->toBe(['customer' => $customer->ulid, 'user' => $user->id, 'at' => now()->getTimestamp()])
+    expect($made)->toBe(['customer' => $customer->ulid, 'user' => $user->id, 'stamp' => SignupMade::stampOf($user), 'at' => now()->getTimestamp()])
         ->and(app('session')->driver()->get(SignupController::VERIFIED))->toBeNull();
     $site = Site::query()->where('tenant_id', $customer->id)->sole();
     expect(swProgress())->toMatchArray([
@@ -185,8 +186,9 @@ it('shows the progress only to the browser that made the account', function (): 
     swSend('GET', '/dang-ky/tien-do')->assertNotFound();
 
     // a session naming a customer that is not its account's
-    swSessionPut(SignupWebsiteController::MADE, ['customer' => 'TENANT0000000000000000001', 'user' => swUser()->id]);
-    swSend('GET', '/dang-ky/tien-do')->assertNotFound();
+    swSessionPut(SignupWebsiteController::MADE, ['customer' => 'TENANT0000000000000000001', 'user' => swUser()->id, 'stamp' => SignupMade::stampOf(swUser()), 'at' => now()->getTimestamp()]);
+    swSend('GET', '/dang-ky/tien-do', [], ['Accept' => 'application/json'])->assertNotFound()->assertExactJson(['state' => 'unknown']);
+    swSend('GET', '/dang-ky/tien-do')->assertRedirect(route('signup.start'));
 });
 
 it('retries a failed run from the browser that made the account, and from no other', function (): void {
@@ -246,7 +248,7 @@ it('hands off once per account: a second link for the same account is refused', 
     swSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.progress'));
 });
 
-it('refuses a hand-off link on another website, after its two minutes, in another browser, for an account with a second factor or with no role on the website', function (string $case): void {
+it('refuses a hand-off link on another website, after its two minutes, in another browser, for an account with a second factor or with no role on the website, or entered another way since', function (string $case): void {
     swProved();
     swComplete();
     $user = swUser();
@@ -259,12 +261,15 @@ it('refuses a hand-off link on another website, after its two minutes, in anothe
         'browser' => $agent = 'Another browser/1.0',
         '2fa' => $user->forceFill(['two_factor_secret' => 'x', 'two_factor_confirmed_at' => now()])->save(),
         'passkey' => DB::table('user_passkeys')->insert(spPasskeyRow($user->id)),
+        // set by «Quên mật khẩu», or its email proved again: the link was for the way in before that
+        'password' => $user->forceFill(['password' => 'mot cau khac han 2027'])->save(),
+        'proof' => $user->forceFill(['email_verified_at' => now()->addMinute()])->save(),
         'role' => DB::connection('pgsql_admin')->table('model_has_roles')->where('model_id', $user->id)->delete(),
     };
 
     swEnter($url, $agent)->assertRedirect(route('admin.login'));
     $this->assertGuest();
-})->with(['site', 'expired', 'browser', '2fa', 'passkey', 'role']);
+})->with(['site', 'expired', 'browser', '2fa', 'passkey', 'password', 'proof', 'role']);
 
 it('issues no hand-off half an hour after the account was made', function (): void {
     swProved();
@@ -289,8 +294,8 @@ it('issues a hand-off only for the account and website made in this browser, onc
     // ready, but the session names another account
     app(SignupProgress::class)->ready($made['customer'], 'SITEA000000000000000000001', 'a.test');
     $other = User::factory()->create();
-    swSessionPut(SignupWebsiteController::MADE, ['customer' => $made['customer'], 'user' => $other->id]);
-    swSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.progress'));
+    swSessionPut(SignupWebsiteController::MADE, ['user' => $other->id, 'stamp' => SignupMade::stampOf($other)] + $made);
+    swSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.start'));
 
     // its own account, but the website named is another customer's
     swSessionPut(SignupWebsiteController::MADE, $made);
@@ -330,10 +335,23 @@ it('issues no hand-off from a session that does not say when the account was mad
     swComplete();
     expect(swProgress()['state'])->toBe(SignupProgress::READY);
     $made = app('session')->driver()->get(SignupWebsiteController::MADE);
-    swSessionPut(SignupWebsiteController::MADE, ['customer' => $made['customer'], 'user' => $made['user']]);
+    swSessionPut(SignupWebsiteController::MADE, array_diff_key($made, ['at' => 1]));
 
     swSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.progress'));
     expect(swProgress()['notice'])->toBe('handoff_refused');
+});
+
+it('stands for nobody when the session does not say how the account was entered', function (): void {
+    Queue::fake();
+    swProved();
+    swComplete();
+    $made = app('session')->driver()->get(SignupWebsiteController::MADE);
+    app(SignupProgress::class)->failed($made['customer'], 'error');
+    swSessionPut(SignupWebsiteController::MADE, array_diff_key($made, ['stamp' => 1]));
+
+    swSend('POST', '/dang-ky/thu-lai', ['name' => 'Cơ khí Tân Phát', 'slug' => 'tanphat', 'type' => 'corporate'])->assertRedirect(route('signup.start'));
+    swSend('GET', '/dang-ky/tien-do')->assertRedirect(route('signup.start'));
+    Queue::assertPushed(ProvisionSignupWebsite::class, 1);
 });
 
 it('lets a run be tried again on the address its own website holds: it is not taken from the customer', function (): void {

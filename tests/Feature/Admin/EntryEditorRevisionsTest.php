@@ -115,7 +115,7 @@ it('reads a page of history in a fixed number of queries, whoever saved each ver
             $editor->call('loadRevisions');
             DB::disableQueryLog();
 
-            return count(array_filter(DB::getQueryLog(), static fn (array $q): bool => str_contains($q['query'], 'entry_revisions') || str_contains($q['query'], '"users"')));
+            return count(array_filter(DB::getQueryLog(), static fn (array $q): bool => str_contains($q['query'], 'entry_revisions') || str_contains($q['query'], '"users"') || str_contains($q['query'], 'model_has_roles')));
         };
         $one = $count();
 
@@ -125,8 +125,10 @@ it('reads a page of history in a fixed number of queries, whoever saved each ver
                 'snapshot' => ['v' => 1, 'title' => "Bản $i"], 'created_by' => $author->id, 'created_at' => now()->subDays($i)]);
         }
 
+        // one statement for the rows, one for the people and their roles here, one for the count
         expect($count())->toBe($one)
-            ->and($editor->get('revRows'))->toHaveCount(13);
+            ->and($editor->get('revRows'))->toHaveCount(13)
+            ->and(array_unique(array_column(array_slice($editor->get('revRows'), 1), 'who')))->toBe([__('admin.members.inv_by_left')]);
     });
 });
 
