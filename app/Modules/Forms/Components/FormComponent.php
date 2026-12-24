@@ -4,6 +4,7 @@ namespace App\Modules\Forms\Components;
 
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormField;
+use App\Modules\Forms\Support\CvKeepingPeriod;
 use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\LeadFileStorage;
@@ -64,17 +65,21 @@ final class FormComponent implements Component
 
         $locale = app()->getLocale();
         $preview = PreviewMode::on();
+        // Only fields a visitor can answer: the lead request validates and keeps exactly these.
+        $fields = $form?->fields->filter(FormFieldTypes::isCollectable(...))->values();
+        $cvMonths = CvKeepingPeriod::shortest($fields?->map(CvKeepingPeriod::of(...))->all() ?? []);
+        $cvKept = CvKeepingPeriod::sentence($cvMonths);
 
         return [
             'props' => $props,
             'action' => $form !== null ? '/forms/'.$form->key : null,
             'locale' => $locale,
             'heading' => $form !== null ? SectionProps::text($props, 'heading', $this->localized($form->name, $locale)) : '',
-            // Only fields a visitor can answer: the lead request validates and keeps exactly these.
-            'fields' => $form?->fields->filter(FormFieldTypes::isCollectable(...))->values()->map(fn (FormField $field): array => [
+            'fields' => $fields?->map(fn (FormField $field): array => [
                 'key' => $field->key,
                 'type' => $field->type,
-                'label' => $this->localized($field->label, $locale),
+                // the consent box says how long a CV is kept after its own sentence, as SubmitForm keeps it with the lead
+                'label' => trim($this->localized($field->label, $locale).($field->key === Form::CONSENT_KEY ? ' '.$cvKept : '')),
                 'is_required' => $field->is_required,
                 'choices' => FormFieldTypes::isChoice($field->type) ? FormFieldTypes::choiceLabels($field, $locale) : [],
                 'placeholder' => $this->localized(Cast::arr($field->options)['placeholder'] ?? null, $locale),
@@ -82,6 +87,8 @@ final class FormComponent implements Component
                 'accept' => $field->type === FormFieldTypes::FILE ? FormFieldTypes::accept(FormFieldTypes::fileKind($field)) : '',
                 'max_files' => $field->type === FormFieldTypes::FILE ? FormFieldTypes::maxFiles($field) : 0,
                 'file_hint' => $field->type === FormFieldTypes::FILE ? $this->fileHint($field) : '',
+                // a CV field: the months just said, posted back with the lead (CvKeepingPeriod::POSTED)
+                'keep_months' => CvKeepingPeriod::of($field) === null ? null : $cvMonths,
             ])->all() ?? [],
             'branchMap' => SectionProps::choice($props, 'map_source', SectionProps::MAP_SOURCES) === 'branches'
                 ? app(BranchMap::class)->places($locale)

@@ -104,7 +104,7 @@
                  class="relative w-full {{ $box }} rounded-md border border-border bg-surface shadow-card">
                 @if ($title)
                     <div class="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-                        <h5 id="{{ $tid }}" class="text-[1rem] font-semibold text-text">{{ $title }}</h5>
+                        <h5 id="{{ $tid }}" class="text-lead font-semibold text-text">{{ $title }}</h5>
                         {{-- An icon control: muted ink keeps it >= 3:1 (the placeholder gray read 1.5:1). --}}
                         <button type="button" @click="hide()" aria-label="{{ __('admin.dismiss') }}"
                                 class="-m-1 rounded p-1 text-text-muted transition-colors hover:text-text">

@@ -229,14 +229,16 @@ final readonly class AiGateway
 
     /**
      * Hold $units of the job's book for the part in $slot, when what the subscription used and what
-     * its running parts hold leave room for them within $limit: true when held, false when they do
-     * not fit (nothing held), null when the book cannot say (refused as busy by the caller).
+     * its running parts hold leave room for them within $limit. Anything but AiReserve::Held held
+     * nothing and says why (Full, Expiring, or Busy when the book cannot say); the caller refuses.
      */
-    public function reserve(AiSlot $slot, int $units, int $limit): ?bool
+    public function reserve(AiSlot $slot, int $units, int $limit): AiReserve
     {
         try {
             $hold = new AiHold((string) Str::ulid(), $slot->task, $units, $limit, $this->book->period(), self::holdSeconds($slot->task), $slot->siteId);
-            $left = $this->book->hold($hold);
+            if ($this->book->hold($hold) === null) {
+                return $this->book->refusedByExpiry($hold) ? AiReserve::Expiring : AiReserve::Full;
+            }
         } catch (QueryException $e) {
             // waiting for another part's hold too long is «busy»; any other database error is the
             // caller's, never an answer of «busy»
@@ -245,18 +247,15 @@ final readonly class AiGateway
             }
             report($e);
 
-            return null;
+            return AiReserve::Busy;
         } catch (Throwable $e) {
             report($e);
 
-            return null;
-        }
-        if ($left === null) {
-            return false;
+            return AiReserve::Busy;
         }
         $slot->held($hold);
 
-        return true;
+        return AiReserve::Held;
     }
 
     /**
