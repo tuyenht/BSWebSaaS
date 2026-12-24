@@ -410,7 +410,7 @@
                                                 @error("channels.$i.img") <p class="text-caption text-danger-text">{{ $message }}</p> @enderror
                                             </div>
                                             <div class="flex justify-end">
-                                                <x-bs-admin::button size="sm" x-on:click="ico = null; $nextTick(() => document.getElementById('fc-ico-t-{{ $key }}')?.focus())">{{ __('admin.fc.ico_done') }}</x-bs-admin::button>
+                                                <x-bs-admin::button size="sm" x-on:click="ico = null; $nextTick(() => document.getElementById({{ \Illuminate\Support\Js::from('fc-ico-t-'.$key) }})?.focus())">{{ __('admin.fc.ico_done') }}</x-bs-admin::button>
                                             </div>
                                         </div>
 

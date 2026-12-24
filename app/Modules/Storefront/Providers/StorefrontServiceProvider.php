@@ -11,6 +11,7 @@ use App\Modules\Storefront\Console\FlushContactClicks;
 use App\Modules\Storefront\Console\PruneConsentRecords;
 use App\Modules\Storefront\Console\PruneContactClicks;
 use App\Modules\Storefront\Console\PurgeEdgeCache;
+use App\Modules\Storefront\Console\PurgeEdgeWaiting;
 use App\Modules\Storefront\Console\RebuildSiteSearchWords;
 use App\Modules\Storefront\Console\ReconcileConsentChoices;
 use App\Modules\Storefront\EdgeCache\CloudflareEdgeCache;
@@ -19,6 +20,7 @@ use App\Modules\Storefront\EdgeCache\NullEdgeCache;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\EdgeCache\PurgeOnPublicChange;
 use App\Modules\Storefront\IndexNow\IndexNowNotices;
+use App\Modules\Storefront\Legal\LegalDocumentPages;
 use App\Modules\Storefront\Support\DrawerProducts;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Storefront\Support\SiteEmbedCode;
@@ -74,6 +76,8 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(PrivacyPolicyLink::class);
         // Per request: the end time of the item the page shows, which caps how long the edge keeps it.
         $this->app->scoped(PageEndTime::class);
+        // Per request: which categories belong to the «Văn bản» section, asked by the gate and the page.
+        $this->app->scoped(LegalDocumentPages::class);
         // The webhook sender's lookup: stateless, the system resolver (tests swap in a fixed answer).
         $this->app->bind(HostResolver::class, SystemHostResolver::class);
     }
@@ -81,7 +85,7 @@ final class StorefrontServiceProvider extends ServiceProvider
     public function boot(): void
     {
         if ($this->app->runningInConsole()) {
-            $this->commands([FlushContactClicks::class, PruneConsentRecords::class, PruneContactClicks::class, PurgeEdgeCache::class, RebuildSiteSearchWords::class, ReconcileConsentChoices::class]);
+            $this->commands([FlushContactClicks::class, PruneConsentRecords::class, PruneContactClicks::class, PurgeEdgeCache::class, PurgeEdgeWaiting::class, RebuildSiteSearchWords::class, ReconcileConsentChoices::class]);
         }
 
         // app(), not $this->app: under Octane each request runs in a clone of the booted app.

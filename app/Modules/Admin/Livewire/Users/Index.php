@@ -1147,7 +1147,8 @@ final class Index extends Component
         if ($changed && $target->id !== $actor->id) {
             $target->notify(new SiteNotice('member.role_changed', [
                 'actor' => $actor->name,
-                'roles' => implode(', ', $roles->sortByDesc('level')->map(fn (Role $role): string => RoleLabel::for($role))->all()),
+                // the roles' names, not their labels: the member reads them in their own language
+                'roles' => $roles->sortByDesc('level')->map(fn (Role $role): array => ['name' => $role->name, 'system' => (bool) $role->is_system])->values()->all(),
             ]));
         }
     }
@@ -1415,7 +1416,8 @@ final class Index extends Component
     /**
      * Queue the invitation mail. Everything is composed here, in the request: the worker has no
      * host to build the link from and no site context to read names in. Same mail for every
-     * address — the invitation page decides whether to sign in or create the account.
+     * address — the invitation page decides whether to sign in or create the account. It leaves
+     * after the commit: a link whose invitation was rolled back would open nothing.
      *
      * @param  list<array{name: string, system: bool}>  $roles
      */
@@ -1434,6 +1436,6 @@ final class Index extends Component
         ))->validUntil($invitation->expires_at)->forCurrentSite();
 
         Notification::route('mail', $invitation->email)
-            ->notify($notification->locale(app(SiteLocale::class)->default()));
+            ->notify($notification->locale(app(SiteLocale::class)->default())->afterCommit());
     }
 }

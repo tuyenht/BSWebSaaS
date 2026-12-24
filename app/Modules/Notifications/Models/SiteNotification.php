@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Notifications\Models;
 
+use App\Modules\Notifications\Contracts\NoticeWording;
 use App\Modules\Notifications\Support\NotificationSearchText;
 use App\Modules\Shared\Concerns\HasUlidColumn;
 use App\Modules\Tenancy\Concerns\BelongsToSite;
@@ -56,6 +57,14 @@ class SiteNotification extends Model
             if (is_scalar($value)) {
                 $placeholders[$key] = (string) $value;
             }
+        }
+
+        // facts stored as codes (a role, a screen) are worded now, in the reader's language
+        $placeholders = [...$placeholders, ...app(NoticeWording::class)->words($this->data)];
+
+        // a storage notice stored without its figures still reads as a sentence: the first mark, no amount
+        if ($this->kind === 'system.storage_near_limit') {
+            $placeholders += ['mark' => '80', 'left' => '—', 'limit' => '—'];
         }
 
         // A notice about a pending change to a subject (rather than the subject itself) reads its

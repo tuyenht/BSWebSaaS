@@ -119,7 +119,7 @@
     {{-- «Đang tải»: the two panes as grey bars while the list is read again --}}
     <div wire:loading.delay.grid wire:target="{{ $reloads }}" class="hidden gap-4 lg:grid-cols-[352px_1fr]" data-inbox-loading>
         <x-bs-admin::card>
-            <x-slot:header><span class="text-sm font-semibold text-text-strong">{{ __('admin.inbox.tab_'.$tab) }}</span></x-slot:header>
+            <x-slot:header><span class="text-body font-semibold text-text-strong">{{ __('admin.inbox.tab_'.$tab) }}</span></x-slot:header>
             <div class="-mx-4 divide-y divide-border-soft" aria-hidden="true">
                 @foreach (range(1, 4) as $skeleton)
                     <div class="flex flex-col gap-[7px] px-4 py-3.5">
@@ -136,7 +136,7 @@
                 <span class="h-3.5 w-[92%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
                 <span class="h-3.5 w-[86%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
                 <span class="h-3.5 w-[74%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
-                <span class="text-[12px] text-text-muted">{{ __('admin.inbox.loading') }}</span>
+                <span class="text-caption text-text-muted">{{ __('admin.inbox.loading') }}</span>
             </div>
         </x-bs-admin::card>
     </div>
@@ -166,7 +166,7 @@
             <div class="flex flex-col items-center gap-3 px-2 py-4 text-center">
                 <span class="inline-flex size-[52px] items-center justify-center rounded-full bg-success-soft text-success-text"><x-bs-admin::icon name="ri-check-double" class="size-6" /></span>
                 <p class="text-body font-semibold text-text-strong">{{ __('admin.inbox.empty_title') }}</p>
-                <p class="max-w-[520px] text-[13px] leading-relaxed text-text-muted">{{ __('admin.inbox.empty_'.$tab) }}</p>
+                <p class="max-w-[520px] text-small leading-relaxed text-text-muted">{{ __('admin.inbox.empty_'.$tab) }}</p>
                 {{-- This button goes away with the empty list: the keyboard moves to the tab it opens --}}
                 <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="setTab('{{ $tab === 'mine' ? 'queue' : 'mine' }}')" x-on:click="document.querySelector('[data-inbox-tabs] [aria-pressed=false]')?.focus()"><x-bs-admin::icon name="ri-arrow-left-right" />{{ __($tab === 'mine' ? 'admin.inbox.see_queue' : 'admin.inbox.see_mine') }}</x-bs-admin::button>
             </div>
@@ -223,7 +223,7 @@
             @if ($rows === [])
                 <div class="flex flex-col items-center gap-3 px-4 py-7 text-center">
                     <x-bs-admin::icon name="ri-search-eye" class="size-6 text-placeholder" />
-                    <p class="max-w-[280px] text-[13px] leading-relaxed text-text-muted">{{ __('admin.inbox.no_match') }}</p>
+                    <p class="max-w-[280px] text-small leading-relaxed text-text-muted">{{ __('admin.inbox.no_match') }}</p>
                     <x-bs-admin::button color="light" size="sm" wire:click="clearFilters">{{ __('admin.inbox.clear_filters') }}</x-bs-admin::button>
                 </div>
             @else
@@ -646,25 +646,25 @@
         @if ($noteDialog !== null)
             <div class="flex flex-col gap-3.5" x-data="{ bad: false }">
                 <p class="text-[calc(0.78125rem+var(--user-text-boost))] font-semibold leading-snug text-text [overflow-wrap:anywhere]">{{ $noteDialog['post'] }}</p>
-                <p class="flex items-start gap-2 rounded-r border-l-2 border-warning-base bg-warning-base/15 px-3 py-2.5 text-[12.5px] leading-relaxed text-warning-text">
+                <p class="flex items-start gap-2 rounded-r border-l-2 border-warning-base bg-warning-base/15 px-3 py-2.5 text-small leading-relaxed text-warning-text">
                     <x-bs-admin::icon name="ri-alert" class="mt-0.5 size-4 shrink-0" />
                     <span>{{ $noteDialog['warning'] }}</span>
                 </p>
                 @error('inbox') <x-bs-admin::alert color="danger" icon="ri-error-warning">{{ $message }}</x-bs-admin::alert> @enderror
                 <div class="flex flex-col gap-1.5">
-                    <label for="inbox-note" class="text-xs font-semibold text-text">{{ __('admin.wfb.note_label') }} <span class="text-danger-text" aria-hidden="true">*</span></label>
+                    <label for="inbox-note" class="text-caption font-semibold text-text">{{ __('admin.wfb.note_label') }} <span class="text-danger-text" aria-hidden="true">*</span></label>
                     <textarea id="inbox-note" x-ref="note" wire:model="note" x-on:input="bad = false" rows="4" maxlength="2000" required
                               aria-describedby="inbox-note-err"
                               x-bind:aria-invalid="(bad || {{ $errors->has('note') ? 'true' : 'false' }}).toString()"
-                              class="w-full rounded border px-3 py-2.5 text-[13px] text-text focus:border-primary-text"
+                              class="w-full rounded border px-3 py-2.5 text-small text-text focus:border-primary-text"
                               x-bind:class="bad ? 'border-danger-text ring-[3px] ring-danger-base/15' : 'border-border'"
                               placeholder="{{ __('admin.inbox.note_placeholder') }}"></textarea>
                     <div id="inbox-note-err">
-                        <p x-cloak x-show="bad" class="flex items-center gap-1.5 text-xs font-semibold text-danger-text">
+                        <p x-cloak x-show="bad" class="flex items-center gap-1.5 text-caption font-semibold text-danger-text">
                             <x-bs-admin::icon name="ri-error-warning" class="size-3.5" />{{ __('admin.wfb.note_missing') }}
                         </p>
                         @error('note')
-                            <p x-show="! bad" class="flex items-center gap-1.5 text-xs font-semibold text-danger-text">
+                            <p x-show="! bad" class="flex items-center gap-1.5 text-caption font-semibold text-danger-text">
                                 <x-bs-admin::icon name="ri-error-warning" class="size-3.5" />{{ $message }}
                             </p>
                         @enderror
@@ -672,7 +672,7 @@
                 </div>
                 @if (! ($noteDialog['live'] ?? false) && ($noteDialog['members'] ?? []) !== [])
                 <div class="flex flex-col gap-1.5">
-                    <label for="inbox-assign" class="text-xs font-semibold text-text">{{ __('admin.wfb.assign_label') }} <span class="font-normal text-text-muted">{{ __('admin.wfb.assign_optional') }}</span></label>
+                    <label for="inbox-assign" class="text-caption font-semibold text-text">{{ __('admin.wfb.assign_label') }} <span class="font-normal text-text-muted">{{ __('admin.wfb.assign_optional') }}</span></label>
                     <select id="inbox-assign" wire:model="assignTo" aria-describedby="inbox-assign-err" class="field w-full rounded border border-border bg-surface px-2.5 text-text focus:border-primary-text">
                         <option value="">{{ __('admin.wfb.assign_none') }}</option>
                         @foreach ($noteDialog['members'] as $member)
@@ -680,7 +680,7 @@
                         @endforeach
                     </select>
                     <div id="inbox-assign-err">
-                        @error('assignTo') <p class="text-xs font-semibold text-danger-text">{{ $message }}</p> @enderror
+                        @error('assignTo') <p class="text-caption font-semibold text-danger-text">{{ $message }}</p> @enderror
                     </div>
                 </div>
                 @endif

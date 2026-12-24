@@ -37,6 +37,7 @@ use Illuminate\Pipeline\Pipeline;
 use Illuminate\Session\Middleware\AuthenticateSession;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Throwable;
@@ -63,6 +64,10 @@ use Throwable;
  *
  * Security: state + return tokens are single-use (Cache::pull); social login NEVER auto-
  * provisions — the provider-verified email must already be a member of the origin site.
+ * The state and the return token of a link or a sender connection, and every login token, carry the
+ * account's signInFingerprint(): when the account's address or password changed since (an email change
+ * taken back, for one), the flow ends as any failed one, and a link or a website's sender is written only
+ * with that checked under the member's row lock. One without a fingerprint is refused too.
  *
  * The platform console (no website) starts one thing only: an operator linking a sign-in account
  * to their own account (connectFromConsole). Its callback reads the platform's shared app, enters
@@ -168,6 +173,8 @@ final readonly class OAuthController
             'purpose' => $purpose,
             'verifier' => $verifier,
             'user_id' => Auth::id(),
+            // a link or a sender is finished only while the account still signs in the way it does now
+            'account' => in_array($purpose, ['email', 'connect'], true) && $member instanceof User ? $member->signInFingerprint() : null,
             'nonce' => hash('sha256', $nonce),
         ], self::STATE_TTL);
 
@@ -203,6 +210,7 @@ final readonly class OAuthController
         $verifier = Cast::string($data['verifier'] ?? null);
         $userId = Cast::int($data['user_id'] ?? null);
         $nonceHash = Cast::string($data['nonce'] ?? null);
+        $account = Cast::string($data['account'] ?? null);
         $host = (string) (parse_url($origin, PHP_URL_HOST) ?: '');
 
         // The console host is a return target for a link and nothing else (only a link starts there).
@@ -226,7 +234,7 @@ final readonly class OAuthController
             $response = (new Pipeline(app()))->send($request)
                 ->through([AuthenticateSession::class, TrackSignedInDevice::class])
                 ->then(fn (Request $request): RedirectResponse => Auth::id() === $userId && $this->signedInOperator()
-                    ? $this->complete($request, $origin, $provider, $purpose, $verifier, $userId, $nonceHash)
+                    ? $this->complete($request, $origin, $provider, $purpose, $verifier, $userId, $nonceHash, $account)
                     : $this->failTo($origin, $purpose, OAuthError::Failed));
 
             return $response instanceof RedirectResponse ? $response : $this->failTo($origin, $purpose, OAuthError::Failed);
@@ -242,7 +250,7 @@ final readonly class OAuthController
         // Re-enter the originating tenant's context to read its app + store/verify.
         return $this->tenancy->enter(
             $resolved->siteId,
-            fn (): RedirectResponse => $this->complete($request, $origin, $provider, $purpose, $verifier, $userId, $nonceHash),
+            fn (): RedirectResponse => $this->complete($request, $origin, $provider, $purpose, $verifier, $userId, $nonceHash, $account),
         );
     }
 
@@ -259,8 +267,10 @@ final readonly class OAuthController
             return redirect()->route('admin.login')->withErrors(['email' => __('admin.oauth_failed')]);
         }
 
+        // Whether the provider vouched for the mailbox was worked out for the account as it was then: a
+        // token of an account whose address or password changed since signs nobody in.
         $user = User::find(Cast::int($data['uid'] ?? null));
-        if (! $user instanceof User) {
+        if (! $user instanceof User || ! $user->signsInAs(Cast::string($data['account'] ?? null))) {
             return redirect()->route('admin.login')->withErrors(['email' => __('admin.oauth_failed')])->withCookie($cookie);
         }
 
@@ -312,13 +322,14 @@ final readonly class OAuthController
         return redirect()->intended(route('admin.dashboard'))->withCookie($cookie);
     }
 
-    private function complete(Request $request, string $origin, string $provider, string $purpose, string $verifier, int $userId, string $nonceHash): RedirectResponse
+    private function complete(Request $request, string $origin, string $provider, string $purpose, string $verifier, int $userId, string $nonceHash, string $account): RedirectResponse
     {
-        // The right may have been taken away while the person was at the provider: check again, in
-        // the origin site's context, before the site's sender is replaced.
+        // The right may have been taken away while the person was at the provider, or the account may
+        // have changed its address or password: check again, in the origin site's context, before the
+        // site's sender is replaced.
         if ($purpose === 'email') {
             $user = User::find($userId);
-            if (! $user instanceof User || ! Gate::forUser($user)->allows('settings.manage')) {
+            if (! $user instanceof User || ! $user->signsInAs($account) || ! Gate::forUser($user)->allows('settings.manage')) {
                 return $this->failTo($origin, $purpose, OAuthError::Failed);
             }
         }
@@ -351,11 +362,11 @@ final readonly class OAuthController
         } else {
             $answer = ['sub' => Cast::string($info[$this->subjectField($provider)] ?? null), 'email' => Cast::string($info['email'] ?? null)];
             if ($this->isConsole($origin)) {
-                return $this->finishConnect($origin, $provider, $answer, $userId);
+                return $this->finishConnect($origin, $provider, $answer, $userId, $account);
             }
         }
 
-        return $this->bounceToSite($origin, $provider, $purpose, $userId, $nonceHash, $answer);
+        return $this->bounceToSite($origin, $provider, $purpose, $userId, $nonceHash, $account, $answer);
     }
 
     /**
@@ -365,7 +376,7 @@ final readonly class OAuthController
      *
      * @param  array<string, string>  $answer
      */
-    private function bounceToSite(string $origin, string $provider, string $purpose, int $userId, string $nonceHash, array $answer): RedirectResponse
+    private function bounceToSite(string $origin, string $provider, string $purpose, int $userId, string $nonceHash, string $account, array $answer): RedirectResponse
     {
         $token = Str::random(48);
         Cache::put(self::returnKey($token), SecretCipher::encrypt(json_encode([
@@ -374,6 +385,7 @@ final readonly class OAuthController
             'provider' => $provider,
             'purpose' => $purpose,
             'user_id' => $userId,
+            'account' => $account,
             'nonce' => $nonceHash,
             'answer' => $answer,
         ], JSON_THROW_ON_ERROR)), self::LOGIN_TTL);
@@ -385,10 +397,10 @@ final readonly class OAuthController
      * The end of a link or a mailbox connect on a website, on the host it began on. The route has
      * already ended a session that no longer counts (password changed, signed out elsewhere, signed in
      * on another host). Stored only when the browser is the one that started (it holds the flow's
-     * nonce), the signed-in member is the one who started, on the same website and host, not in a
-     * support session, and, for the site's sender, they still hold its right and the website is not
-     * paused. Otherwise nothing is stored and the screen they came from says the connection was not
-     * completed. The token is spent either way, and the flow's nonce with it; other flows keep theirs.
+     * nonce), the signed-in member is the one who started and still signs in the way they did then, on the
+     * same website and host, not in a support session, and, for the site's sender, they still hold its
+     * right and the website is not paused. Otherwise nothing is stored and the screen they came from says
+     * the connection was not completed. The token is spent either way, and the flow's nonce with it; other flows keep theirs.
      * A refused return keeps nothing of the provider's answer here; what the member agreed to at the
      * provider stands there until they withdraw it there.
      */
@@ -399,9 +411,10 @@ final readonly class OAuthController
         $origin = $request->getSchemeAndHttpHost();
         $purpose = Cast::string($data['purpose'] ?? $request->query('for')) === 'email' ? 'email' : 'connect';
         $member = Auth::user();
+        $account = Cast::string($data['account'] ?? null);
 
         $mayFinish = $data !== null && $cookie !== null
-            && $member instanceof User && $member->id === Cast::int($data['user_id'] ?? null)
+            && $member instanceof User && $member->id === Cast::int($data['user_id'] ?? null) && $member->signsInAs($account)
             && ($data['origin'] ?? null) === $origin
             && Cast::int($data['site'] ?? null) === app(CurrentSite::class)->id()
             && ! app(SupportSession::class)->active()
@@ -417,8 +430,8 @@ final readonly class OAuthController
         $answer = Cast::arr($data['answer'] ?? null);
 
         return ($purpose === 'email'
-            ? $this->finishEmail($origin, $provider, $answer)
-            : $this->finishConnect($origin, $provider, $answer, $member->id))->withCookie($cookie);
+            ? $this->finishEmail($origin, $provider, $answer, $member->id, $account)
+            : $this->finishConnect($origin, $provider, $answer, $member->id, $account))->withCookie($cookie);
     }
 
     /**
@@ -490,36 +503,59 @@ final readonly class OAuthController
             return $this->failTo($origin, 'login', OAuthError::NotMember);
         }
 
-        // Remember this verified identity so next time the fast path matches by sub.
+        // Remember this verified identity so next time the fast path matches by sub, unless the account
+        // stopped being the one this email found while the provider was asked.
         if ($sub !== '') {
-            SocialIdentity::query()->firstOrCreate(
-                ['provider' => $provider, 'sub' => $sub],
-                ['user_id' => $user->getKey(), 'email' => $email],
-            );
+            $kept = DB::transaction(function () use ($user, $provider, $sub, $email): bool {
+                if (! $this->lockedMember(Cast::int($user->getKey()), $user->signInFingerprint()) instanceof User) {
+                    return false;
+                }
+                SocialIdentity::query()->firstOrCreate(
+                    ['provider' => $provider, 'sub' => $sub],
+                    ['user_id' => $user->getKey(), 'email' => $email],
+                );
+
+                return true;
+            });
+            if (! $kept) {
+                return $this->failTo($origin, 'login', OAuthError::Failed);
+            }
         }
 
         return $this->bounceLogin($origin, $user, $nonceHash, $provider, $this->vouchesForMailbox($info, $provider, $user));
     }
 
     /**
-     * The connected mailbox becomes the website's sender; finishOnSite() has checked who asks.
+     * The connected mailbox becomes the website's sender; finishOnSite() has checked who asks. Written with
+     * the row of the member locked and only while $account, the fingerprint taken at the start, is still
+     * theirs (as finishConnect(): the provider was asked in between).
      *
      * @param  array<array-key, mixed>  $answer  the provider's refresh token and the mailbox's address
      */
-    private function finishEmail(string $origin, string $provider, array $answer): RedirectResponse
+    private function finishEmail(string $origin, string $provider, array $answer, int $userId, string $account): RedirectResponse
     {
         $connectedEmail = Cast::string($answer['email'] ?? null) ?: null;
 
-        $cfg = $this->tenant->get('email') ?? [];
-        $cfg['method'] = 'oauth2';
-        $cfg['provider'] = $provider;
-        $cfg['oauth'] = array_merge(Cast::arr($cfg['oauth'] ?? null), [
-            'provider' => $provider,
-            'refresh_token' => SecretCipher::encrypt(Cast::string($answer['refresh'] ?? null)),
-            'email' => $connectedEmail,
-        ]);
-        $cfg['from_address'] ??= $connectedEmail;
-        $this->tenant->put('email', 'config', $cfg);
+        $stored = DB::transaction(function () use ($provider, $answer, $connectedEmail, $userId, $account): bool {
+            if (! $this->lockedMember($userId, $account) instanceof User) {
+                return false;
+            }
+            $cfg = $this->tenant->get('email') ?? [];
+            $cfg['method'] = 'oauth2';
+            $cfg['provider'] = $provider;
+            $cfg['oauth'] = array_merge(Cast::arr($cfg['oauth'] ?? null), [
+                'provider' => $provider,
+                'refresh_token' => SecretCipher::encrypt(Cast::string($answer['refresh'] ?? null)),
+                'email' => $connectedEmail,
+            ]);
+            $cfg['from_address'] ??= $connectedEmail;
+            $this->tenant->put('email', 'config', $cfg);
+
+            return true;
+        });
+        if (! $stored) {
+            return $this->failTo($origin, 'email', OAuthError::Failed);
+        }
         app(TenantMailer::class)->forgetOwnOutboxFailing();
 
         return redirect()->away($this->originPath($origin, 'settings/email').'?oauth=connected');
@@ -528,30 +564,43 @@ final readonly class OAuthController
     /**
      * Link the member's account to this provider identity (sub), and tell the member. $userId is the
      * member who started and is signed in now: finishOnSite() checked it on a website, callback() on
-     * the console. The link stands whether or not its notice could be queued.
+     * the console. The link is written with the member's row locked and only while $account, the
+     * fingerprint taken at the start, is still the account's: an email change taken back at the same
+     * moment either comes first and is seen here, or waits and then finds the link. The link stands
+     * whether or not its notice could be queued.
      *
      * @param  array<array-key, mixed>  $answer  the provider's subject and its account's address
      */
-    private function finishConnect(string $origin, string $provider, array $answer, int $userId): RedirectResponse
+    private function finishConnect(string $origin, string $provider, array $answer, int $userId, string $account): RedirectResponse
     {
-        $user = User::find($userId);
         $sub = Cast::string($answer['sub'] ?? null);
-
-        if (! $user instanceof User || $sub === '') {
+        if ($sub === '') {
             return $this->failTo($origin, 'connect', OAuthError::Failed);
         }
 
-        // A provider identity belongs to only ONE account — fail with a clear message rather
-        // than letting the (provider, sub) unique index throw.
-        $owner = SocialIdentity::query()->where('provider', $provider)->where('sub', $sub)->first();
-        if ($owner !== null && $owner->user_id !== $user->getKey()) {
-            return $this->failTo($origin, 'connect', OAuthError::AlreadyLinked);
-        }
+        $user = DB::transaction(function () use ($provider, $answer, $userId, $account, $sub): User|OAuthError {
+            $member = $this->lockedMember($userId, $account);
+            if (! $member instanceof User) {
+                return OAuthError::Failed;
+            }
 
-        SocialIdentity::query()->updateOrCreate(
-            ['user_id' => $user->getKey(), 'provider' => $provider],
-            ['sub' => $sub, 'email' => Cast::string($answer['email'] ?? null) ?: null],
-        );
+            // A provider identity belongs to only ONE account — fail with a clear message rather
+            // than letting the (provider, sub) unique index throw.
+            $owner = SocialIdentity::query()->where('provider', $provider)->where('sub', $sub)->first();
+            if ($owner !== null && $owner->user_id !== $member->getKey()) {
+                return OAuthError::AlreadyLinked;
+            }
+
+            SocialIdentity::query()->updateOrCreate(
+                ['user_id' => $member->getKey(), 'provider' => $provider],
+                ['sub' => $sub, 'email' => Cast::string($answer['email'] ?? null) ?: null],
+            );
+
+            return $member;
+        });
+        if ($user instanceof OAuthError) {
+            return $this->failTo($origin, 'connect', $user);
+        }
         Audit::record('auth.social.linked', [
             'actor_id' => $user->getKey(),
             'actor_label' => $user->email,
@@ -564,19 +613,24 @@ final readonly class OAuthController
             // platform staff sign in on the console only, which has no social sign-in
             signsIn: ! $this->platformAccess->isOperator($user),
         ))->forCurrentSite()->locale($this->localeOf($user));
-        try {
-            $user->notify($notice);
-        } catch (Throwable $e) {
-            // Not queued: on record as a notice the queue could not send.
-            report($e);
-            $notice->failed($e);
-        }
+        $notice->tellAfterCommit($user); // nobody is told of a link that was rolled back
 
         if ($this->isConsole($origin)) {
             return redirect()->route('platform.account', ['tab' => 'linked', 'oauth' => 'connected']);
         }
 
         return redirect()->away($this->originPath($origin, 'account').'?tab=linked&oauth=connected');
+    }
+
+    /**
+     * The member's row, locked until the caller's transaction ends; null when the account is gone or
+     * no longer signs in the way $fingerprint was taken from (User::signInFingerprint()).
+     */
+    private function lockedMember(int $userId, string $fingerprint): ?User
+    {
+        $member = User::query()->whereKey($userId)->lockForUpdate()->first();
+
+        return $member instanceof User && $member->signsInAs($fingerprint) ? $member : null;
     }
 
     /**
@@ -622,7 +676,8 @@ final readonly class OAuthController
 
     /**
      * The session lives on the origin host — bounce there with a single-use login token. The token
-     * payload carries the nonce hash so finish() can verify the same browser that began the flow.
+     * payload carries the nonce hash so finish() can verify the same browser that began the flow, and
+     * the fingerprint of the account $trusted was worked out for, so finish() can tell it is unchanged.
      */
     private function bounceLogin(string $origin, User $user, string $nonceHash, string $provider, bool $trusted): RedirectResponse
     {
@@ -632,6 +687,7 @@ final readonly class OAuthController
             'nonce' => $nonceHash,
             'provider' => $provider,
             'trusted' => $trusted,
+            'account' => $user->signInFingerprint(),
         ], self::LOGIN_TTL);
 
         return redirect()->away($this->originPath($origin, 'oauth/finish').'?token='.$token);

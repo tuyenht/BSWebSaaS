@@ -324,16 +324,20 @@
                             </label>
                         @endforeach
                     </fieldset>
-                    @if ($board['marketingOn'] && $consentMode === 'off')
-                        <div class="{{ $dangerBox }} mt-2.5">
+                    @php
+                        // Google Analytics is the one tool that runs for visitors who were never asked (GoogleTag)
+                        $gaUnasked = $consentMode === 'off' && $board['tools']['ga4']['connected'];
+                    @endphp
+                    @if ($gaUnasked)
+                        <div class="{{ $dangerBox }} mt-2.5" data-int-consent-warn>
                             <x-bs-admin::icon name="ri-error-warning" class="{{ $chipIcon }} mt-0.5" />
-                            <span>{!! __('admin.int.consent_warn', ['b' => '<b>'.e(__('admin.int.consent_warn_b')).'</b>']) !!}</span>
+                            <span>{{ __('admin.int.consent_ga_unasked') }}</span>
                         </div>
                     @endif
                     @if ($board['pixelsOff'] !== [])
                         <div class="mt-2.5 flex items-start gap-1.5 rounded-md bg-info-soft px-2.5 py-2 text-caption leading-normal text-text" data-int-pixels-off>
                             <x-bs-admin::icon name="ri-information" class="{{ $chipIcon }} mt-0.5 text-info-text" />
-                            <span class="min-w-0 flex-1">{{ __('admin.int.consent_off_pixels', ['tools' => implode(__('admin.int.list_and'), $board['pixelsOff'])]) }}</span>
+                            <span class="min-w-0 flex-1">{{ __('admin.int.consent_off_pixels', ['tools' => \Illuminate\Support\Arr::join($board['pixelsOff'], __('guide.list.sep'), __('admin.int.list_and'))]) }}</span>
                         </div>
                     @endif
                     <p class="mt-3 border-t border-border-soft pt-2.5 text-caption text-text-muted">
@@ -368,7 +372,7 @@
                         ! $serverSide => 'cwv_note_browser',
                         $board['pixelsSent'] !== [] => 'cwv_note_server_pixel',
                         default => 'cwv_note_server',
-                    }, ['tools' => implode(__('admin.int.list_and'), $board['pixelsSent'])]) }}</p>
+                    }, ['tools' => \Illuminate\Support\Arr::join($board['pixelsSent'], __('guide.list.sep'), __('admin.int.list_and'))]) }}</p>
                     @if ($board['hint'] !== null)
                         <div class="{{ $dangerBox }} mt-2">
                             <x-bs-admin::icon name="ri-alert" class="{{ $chipIcon }} mt-0.5" /><span>{{ $board['hint'] }}</span>
@@ -464,12 +468,17 @@
 
                 {{-- security checklist --}}
                 @php
-                    // paused tools count as none in $board, so on such a plan the consent mode alone decides (as the board draws it)
-                    $consentOk = $consentMode !== 'off' || (! $paused && ! $board['marketingOn'] && $board['pixelsOff'] === []);
+                    // with asking off, Google Ads and the pixels run for nobody; tools a plan pauses are not connected
+                    $consentCheck = match (true) {
+                        $consentMode !== 'off' => ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_consent_on')],
+                        $gaUnasked => ['ri-error-warning-fill', 'text-danger-text', __('admin.int.consent_ga_unasked')],
+                        $board['adsSaved'] => ['ri-information-fill', 'text-info-text', __('admin.int.sec_consent_idle')],
+                        default => ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_consent_none')],
+                    };
                     $checks = [
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_signed')],
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_only_on')],
-                        $consentOk ? ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_consent_on')] : ['ri-error-warning-fill', 'text-danger-text', __('admin.int.sec_consent_off')],
+                        $consentCheck,
                         ['ri-checkbox-circle-fill', 'text-success-text', __('admin.int.sec_keys')],
                     ];
                 @endphp

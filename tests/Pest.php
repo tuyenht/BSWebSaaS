@@ -14,17 +14,25 @@ use App\Modules\Rbac\Models\Permission;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Contracts\EdgeCache;
+use App\Modules\Shared\Support\EdgePurgeAnswer;
 use App\Modules\Shared\Support\SiteSearchWords;
 use App\Modules\Storefront\EdgeCache\EdgeCachePurges;
+use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
+use App\Modules\Storefront\EdgeCache\EdgePurgePace;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Context\Tenancy;
+use Dom\HTMLDocument;
+use Illuminate\Bus\UniqueLock;
 use Illuminate\Contracts\Validation\UncompromisedVerifier;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Transport\ArrayTransport;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Livewire\Features\SupportTesting\Testable;
 use PHPUnit\Framework\Assert;
 use PragmaRX\Google2FA\Google2FA;
@@ -156,14 +164,16 @@ function deleteAllPlans(): void
 }
 
 /**
- * Takes back the AI credit lots (aiCreditLotsDown), the custom plan's sets (2127, 2128, 2129) and the price
- * tiers (2130), for a test that rolls back an earlier billing migration whose tables they hold or whose
- * guards they replace; customPlanSetsUp() builds them again, after that test's own up(). 2130's down(),
- * then 2127's, undo all four (2128's indexes and 2129's constraint go with the columns they cover), so this
- * also runs inside a transaction the test opened. Run as the migrator runs them: on the privileged connection.
+ * Takes back the platform's promotions (billingPromotionsDown), the AI credit lots (aiCreditLotsDown), the
+ * custom plan's sets (2127, 2128, 2129) and the price tiers (2130), for a test that rolls back an earlier
+ * billing migration whose tables they hold or whose guards they replace; customPlanSetsUp() builds them again,
+ * after that test's own up(). 2130's down(), then 2127's, undo all four (2128's indexes and 2129's constraint
+ * go with the columns they cover), so this also runs inside a transaction the test opened. Run as the migrator
+ * runs them: on the privileged connection.
  */
 function customPlanSetsDown(): void
 {
+    billingPromotionsDown();
     aiCreditLotsDown();
     $tiers = require database_path('migrations/2130_01_01_000000_create_billing_item_price_tiers.php');
     $migration = require database_path('migrations/2127_01_01_000000_create_subscription_item_sets.php');
@@ -180,9 +190,11 @@ function customPlanSetsDown(): void
             try {
                 DB::transaction($down);
             } catch (Throwable $e) {
-                // a refused rollback (a customer on the custom plan) takes nothing back, so the credit lots
-                // taken back above, already committed, come back too: a later test in the same lane needs them
+                // a refused rollback (a customer on the custom plan) takes nothing back, so the credit lots and
+                // the promotions taken back above, already committed, come back too: a later test in the same
+                // lane needs them
                 aiCreditLotsUp();
+                billingPromotionsUp();
 
                 throw $e;
             }
@@ -192,7 +204,7 @@ function customPlanSetsDown(): void
     }
 }
 
-/** Builds the custom plan's sets, the price tiers and the AI credit lots again (customPlanSetsDown), each file as the migrator runs it: 2128 outside a transaction. */
+/** Builds the custom plan's sets, the price tiers, the AI credit lots and the promotions again (customPlanSetsDown), each file as the migrator runs it: 2128 outside a transaction. */
 function customPlanSetsUp(): void
 {
     $default = DB::getDefaultConnection();
@@ -206,6 +218,34 @@ function customPlanSetsUp(): void
         DB::setDefaultConnection($default);
     }
     aiCreditLotsUp();
+    billingPromotionsUp();
+}
+
+/**
+ * Takes back the platform's promotions, whose tables hold checkouts and catalog items, on the privileged
+ * connection, inside the caller's transaction when it has one. Refused, with nothing taken back, once a
+ * promotion was approved or used. billingPromotionsUp() builds them again, empty.
+ */
+function billingPromotionsDown(): void
+{
+    billingPromotionsRun('down');
+}
+
+function billingPromotionsUp(): void
+{
+    billingPromotionsRun('up');
+}
+
+function billingPromotionsRun(string $way): void
+{
+    $default = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_admin');
+    try {
+        $migration = require database_path('migrations/2140_01_01_000000_create_billing_promotion_tables.php');
+        DB::transactionLevel() > 0 ? $migration->{$way}() : DB::transaction(fn () => $migration->{$way}());
+    } finally {
+        DB::setDefaultConnection($default);
+    }
 }
 
 /**
@@ -366,6 +406,35 @@ function enableMembers(int $siteId = 1): void
     DB::connection('pgsql_admin')->table('site_modules')->insertOrIgnore([
         ['site_id' => $siteId, 'module_key' => 'users', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
     ]);
+}
+
+/** Gives website $siteId the `roles` module, as enableMembers() gives it `users`: without it «Nhóm quyền» is locked. */
+function enableRoles(int $siteId = 1): void
+{
+    DB::connection('pgsql_admin')->table('site_modules')->insertOrIgnore([
+        ['site_id' => $siteId, 'module_key' => 'roles', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
+    ]);
+}
+
+/** The snapshot the page $html carries for the Livewire component $name, as the browser sends it back. */
+function screenSnapshot(string $html, string $name): string
+{
+    foreach (HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('[wire\\:snapshot]') as $root) {
+        $snapshot = (string) $root->getAttribute('wire:snapshot');
+        if (data_get(json_decode($snapshot, true), 'memo.name') === $name) {
+            return $snapshot;
+        }
+    }
+
+    throw new RuntimeException("The page has no component [{$name}].");
+}
+
+/** What the browser posts for one call on a component of the page it has open, straight to the update address $url. */
+function postLivewire(string $url, string $snapshot, string $method, array $params = []): TestResponse
+{
+    return test()->call('POST', $url, server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_LIVEWIRE' => '1'], content: (string) json_encode([
+        'components' => [['snapshot' => $snapshot, 'updates' => [], 'calls' => [['method' => $method, 'params' => $params, 'metadata' => []]]]],
+    ]));
 }
 
 /**
@@ -709,6 +778,7 @@ function forgetContactClicks(): void
 | Edge cache recorder
 |--------------------------------------------------------------------------
 | Records every purge instead of calling an edge (Cloudflare); a.test / b.test sit in its zone.
+| With $hostsAccepted false it can take no purge by host now, as when its rate is used up.
 */
 function edgeCacheRecorder(bool $hostsAccepted = true): object
 {
@@ -719,11 +789,11 @@ function edgeCacheRecorder(bool $hostsAccepted = true): object
 
         public function __construct(private bool $hostsAccepted) {}
 
-        public function purgeHosts(array $hosts): bool
+        public function purgeHosts(array $hosts): EdgePurgeAnswer
         {
             $this->calls[] = ['hosts', $hosts];
 
-            return $this->hostsAccepted;
+            return $this->hostsAccepted ? EdgePurgeAnswer::Done : EdgePurgeAnswer::NotNow;
         }
 
         public function purgeUrls(array $urls): bool
@@ -733,6 +803,7 @@ function edgeCacheRecorder(bool $hostsAccepted = true): object
             return true;
         }
     };
+    forgetEdgePurgeLine();
     app()->instance(EdgeCache::class, $fake);
     app()->forgetInstance(EdgeCachePurges::class); // built with the null driver during the seeding
     config(['tenancy.base_domains' => ['test']]);   // a.test / b.test sit in the purged zone
@@ -759,6 +830,36 @@ function stageSecondStep(User $user, ?string $host = null): void
         app()->instance('request', Request::create("http://{$host}/"));
     }
     PassedFirstStep::begin($user);
+}
+
+/**
+ * Has $work happen, committed, at the worst moment: once, on a second connection (the default one
+ * meanwhile), right before the app connection next locks a member's row. The closure returned says
+ * whether that moment came.
+ */
+function justBeforeMemberLock(Closure $work): Closure
+{
+    $done = false;
+    DB::connection('pgsql')->beforeExecuting(function (string $sql) use ($work, &$done): void {
+        if ($done || preg_match('/ from "users" where .* for update$/', $sql) !== 1) {
+            return;
+        }
+        $done = true;
+        $default = DB::getDefaultConnection();
+        DB::setDefaultConnection('pgsql_admin');
+        // never waits forever on a row the app connection already holds
+        DB::statement("set lock_timeout = '3s'");
+        try {
+            $work();
+        } finally {
+            DB::statement('reset lock_timeout');
+            DB::setDefaultConnection($default);
+        }
+    });
+
+    return static function () use (&$done): bool {
+        return $done;
+    };
 }
 
 /**
@@ -826,4 +927,57 @@ function jpegOf40x20(?int $orientation = null): string
     $exif = "Exif\0\0II*\0".pack('V', 8).pack('v', 1).pack('vvVvv', 0x0112, 3, 1, $orientation, 0).pack('V', 0);
 
     return substr($jpeg, 0, 2)."\xFF\xE1".pack('n', strlen($exif) + 2).$exif.substr($jpeg, 2);
+}
+
+/** Empty the purge line and its pace: Valkey is shared by every test and outlives a test's tables. */
+function forgetEdgePurgeLine(): void
+{
+    Redis::del(EdgePurgePace::KEY, ...EdgePurgeLine::KEYS);
+}
+
+/**
+ * What waits in the purge line, sorted: `s:<website id>` and `h:<host name>`. Reads only.
+ *
+ * @return list<string>
+ */
+function edgeLineMembers(): array
+{
+    $members = Redis::zrange('edge_purge:line', 0, -1);
+    sort($members);
+
+    return $members;
+}
+
+/** @return list<int> the websites waiting in the purge line */
+function edgeLineSites(): array
+{
+    $sites = array_values(EdgePurgeLine::split(edgeLineMembers())['sites']);
+    sort($sites);
+
+    return $sites;
+}
+
+/** From here on edgeLineAnnounced() counts what is put in the purge line. For tests that only read the line. */
+function countEdgeLine(): void
+{
+    Redis::set('edge_purge:version', 9_000_000_000_000); // ahead of the clock, so each add is one more
+}
+
+/** How many websites and host names were put in the purge line since countEdgeLine(), a repeated one counted again. */
+function edgeLineAnnounced(): int
+{
+    return (int) Redis::get('edge_purge:version') - 9_000_000_000_000;
+}
+
+/** A queued run of the purge line starts: its one-job lock goes, as it does on a worker. */
+function releaseEdgeLineLock(): void
+{
+    (new UniqueLock(Cache::driver()))->release(new PurgeEdgeLine);
+}
+
+/** One run of the purge line's job. */
+function runEdgeLine(): void
+{
+    releaseEdgeLineLock();
+    app()->call([new PurgeEdgeLine, 'handle']);
 }

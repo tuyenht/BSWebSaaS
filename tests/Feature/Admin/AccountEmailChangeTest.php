@@ -7,6 +7,7 @@ use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SignedInDevices;
+use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
@@ -18,6 +19,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiter as CacheRateLimiter;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Notifications\ChannelManager;
 use Illuminate\Redis\RedisManager;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
@@ -31,6 +33,7 @@ use Illuminate\Support\Str;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use PragmaRX\Google2FA\Google2FA;
+use Tests\Fixtures\RecordingQueue;
 
 /*
  * Changing the sign-in email from My account. Besides the password the member passes the second
@@ -160,6 +163,52 @@ it('changes the email after the password, a code to the current address and a co
         ->and($rows[0]->actor_label)->toBe($old)
         ->and(json_decode((string) $rows[0]->meta, true))->toBe(['fields' => ['email']])
         ->and(json_encode($rows[0]))->not->toContain($new);
+
+    // the old address's right to undo the change is stored with it
+    $reversal = EmailChangeReversal::query()->where('user_id', $user->id)->sole();
+    expect($reversal->old_email)->toBe($old)
+        ->and($reversal->new_email)->toBe($new)
+        ->and($reversal->used_at)->toBeNull();
+});
+
+it('keeps the first address\'s right alone when the member moves the account back on this page', function (): void {
+    $user = emMember();
+    $old = $user->email;
+    $new = emNewAddress();
+    $move = function (User $user, string $to): void {
+        Notification::fake();
+        app(Tenancy::class)->enter(1, fn () => emToLastStep($user, $to)->set('emailCode', emCode($to))->call('confirmEmailChange')
+            ->assertHasNoErrors()->assertSet('emailStep', 0));
+    };
+
+    $move($user, $new);
+    expect($user->fresh()->email)->toBe($new);
+    $move($user->fresh(), $old);
+
+    $request = EmailChangeReversal::query()->where('user_id', $user->id)->sole();
+    expect($user->fresh()->email)->toBe($old)
+        ->and($request->old_email)->toBe($old)
+        ->and($request->used_at)->toBeNull()
+        ->and(emAudit('identity.email.changed', $user))->toHaveCount(2);
+});
+
+it('changes the email, and puts it on record, when the notice to the old address cannot be queued', function (): void {
+    Exceptions::fake();
+    $user = emMember();
+    $new = emNewAddress();
+
+    app(Tenancy::class)->enter(1, function () use ($user, $new): void {
+        $page = emToLastStep($user, $new);
+        $code = emCode($new);
+        Notification::swap(new ChannelManager(app())); // the real one again: the notice must reach the queue
+        RecordingQueue::install()->fault = new RuntimeException('the queue is down');
+
+        $page->set('emailCode', $code)->call('confirmEmailChange')->assertHasNoErrors()->assertSet('emailStep', 0);
+    });
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'the queue is down');
+    expect($user->fresh()->email)->toBe($new)
+        ->and(emAudit('identity.email.notice_failed', $user))->toHaveCount(1);
 });
 
 it('masks the new address in the notice to the old one and says how to reach support', function (): void {
@@ -174,12 +223,15 @@ it('masks the new address in the notice to the old one and says how to reach sup
         ->and($notice->via(new AnonymousNotifiable))->toBe(['mail']);
 });
 
-it('asks for the authenticator app instead of a mailed code when it is on, and takes a recovery code once', function (): void {
+it('asks for the authenticator app instead of a mailed code when it is on, and takes a recovery code once', function (int $hours, bool $known): void {
     $user = emWithApp(emMember());
+    // turned on long ago; the app of today was put in place $hours hours ago
+    $user->forceFill(['two_factor_confirmed_at' => now()->subDays(100), 'two_factor_secret_set_at' => now()->subHours($hours)])->save();
     $secret = (string) $user->two_factor_secret;
     $recovery = $user->two_factor_recovery_codes[0];
+    $new = emNewAddress();
 
-    app(Tenancy::class)->enter(1, function () use ($user, $secret, $recovery): void {
+    app(Tenancy::class)->enter(1, function () use ($user, $secret, $recovery, $new): void {
         $page = emPage($user)->call('openEmailChange')
             ->set('newEmail', emNewAddress())->set('emailPassword', 'old-password-123')
             ->call('startEmailChange')
@@ -192,13 +244,19 @@ it('asks for the authenticator app instead of a mailed code when it is on, and t
 
         // again, with a recovery code: it is used up
         $page->call('cancelEmailChange')->assertSet('emailStep', 0)->call('openEmailChange')
-            ->set('newEmail', emNewAddress())->set('emailPassword', 'old-password-123')->call('startEmailChange')
+            ->set('newEmail', $new)->set('emailPassword', 'old-password-123')->call('startEmailChange')
             ->set('emailUseRecovery', true)->set('emailFactorCode', ' '.Str::lower($recovery).' ')->call('verifyEmailFactor')
             ->assertHasNoErrors()->assertSet('emailStep', 3);
+        $page->set('emailCode', emCode($new))->call('confirmEmailChange')->assertHasNoErrors()->assertSet('emailStep', 0);
     });
 
-    expect($user->fresh()->two_factor_recovery_codes)->not->toContain($recovery);
-});
+    expect($user->fresh()->two_factor_recovery_codes)->not->toContain($recovery)
+        ->and($user->fresh()->email)->toBe($new)
+        // which app the account had is stored with the right to undo the change, as a hash, unless it
+        // was put in place too shortly before
+        ->and(EmailChangeReversal::query()->where('user_id', $user->id)->sole()->authenticator_hash)
+        ->toBe($known ? hash('sha256', 'email-change-authenticator|'.$secret) : null);
+})->with(['an app in place for 73 hours' => [73, true], 'an app moved here an hour ago' => [1, false]]);
 
 it('takes a recovery code issued before the 8-character form once, however it is typed', function (): void {
     $user = emWithApp(emMember());
@@ -320,10 +378,14 @@ it('refuses at the last step an address another account took meanwhile', functio
 
         $page->set('emailCode', emCode($new))->call('confirmEmailChange')
             ->assertHasErrors(['emailCode' => 'Không đổi được sang địa chỉ này. Nếu đó là tài khoản khác của bạn, hãy nhờ hỗ trợ.']);
+        // the signed-in account keeps nothing of the refused address
+        expect(auth()->user()?->email)->not->toBe($new)
+            ->and(auth()->user()?->isDirty())->toBeFalse();
     });
 
     expect(User::query()->where('email', $new)->count())->toBe(1)
-        ->and($user->fresh()->email)->not->toBe($new);
+        ->and($user->fresh()->email)->not->toBe($new)
+        ->and(EmailChangeReversal::query()->where('user_id', $user->id)->count())->toBe(0);
 });
 
 // ── the codes ─────────────────────────────────────────────────────────

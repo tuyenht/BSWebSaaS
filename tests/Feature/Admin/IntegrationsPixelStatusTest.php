@@ -7,6 +7,9 @@ use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
+use Dom\HTMLDocument;
+use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -81,9 +84,9 @@ it('counts no weight and no data for a pixel nobody gets, and explains a consent
     ipsPage(function (Testable $page): void {
         $board = $page->viewData('board');
 
-        expect([$board['kb'], $board['cats'], $board['marketingOn']])->toBe([0, [], false]);
+        expect([$board['kb'], $board['cats']])->toBe([0, []]);
         $page->assertSee('Website đang tắt hỏi đồng ý cookie nên mã Meta Pixel (Facebook) và TikTok Pixel không chạy với khách nào. Bật hỏi đồng ý để dùng các mã này.')
-            ->assertSee(__('admin.int.sec_consent_off'))->assertDontSee(__('admin.int.sec_consent_on'));
+            ->assertSee(__('admin.int.sec_consent_idle'))->assertDontSee(__('admin.int.sec_consent_on'));
 
         $page->set('consentMode', 'mode')->assertDontSeeHtml('data-int-pixels-off');
         expect($page->viewData('board')['kb'])->toBeGreaterThan(30)
@@ -117,4 +120,82 @@ it('asks no query for the website’s address when the request came to it', func
     app(Tenancy::class)->enter(1, fn () => SiteIntegration::query()->update(['enabled' => false]));
 
     expect($with)->toBe($open());
+});
+
+/** The drawing of one admin icon, to tell which icon a line carries. */
+function ipsIconPath(string $name): string
+{
+    expect(preg_match('~ d="([^"]+)"~', Blade::render('<x-bs-admin::icon name="'.$name.'" />'), $match))->toBe(1);
+
+    return $match[1];
+}
+
+it('words the consent line and both boxes by what runs for a visitor who was not asked', function (array $tools, bool $planRuns, string $mode, string $icon, string $tone, string $line, bool $red, string $blue): void {
+    $admin = ipsSaved(true, $mode);
+    app(Tenancy::class)->enter(1, function () use ($tools): void {
+        SiteIntegration::query()->delete();
+        $ids = ['ga4' => 'G-8XY2AVML7Q', 'gads' => 'AW-123456789', 'meta' => '123456789012345', 'gtm' => 'GTM-ABC1234', 'tiktok' => 'C4ABCDEF1234567890AB'];
+        foreach ($tools as $tool) {
+            SiteIntegration::query()->create(['provider' => $tool, 'enabled' => true, 'public_id' => $ids[$tool], 'load_strategy' => 'idle']);
+        }
+    });
+    if (! $planRuns) {
+        DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', 'tracking.integrations')->update(['value' => 'false']);
+        Cache::flush();
+    }
+    app()->forgetScopedInstances();
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $icon, $tone, $line, $red, $blue): void {
+        $html = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->html();
+        $page = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+        $text = __('admin.int.'.$line);
+        $items = array_values(array_filter(iterator_to_array($page->querySelectorAll('li')), fn ($li): bool => trim($li->textContent) === $text));
+
+        expect($items)->toHaveCount(1)
+            ->and($items[0]->querySelector('svg')->getAttribute('class'))->toContain($tone)
+            ->and($items[0]->querySelector('path')->getAttribute('d'))->toBe(ipsIconPath($icon));
+
+        $warn = $page->querySelector('[data-int-consent-warn]');
+        expect($warn === null ? null : trim($warn->textContent))->toBe($red ? __('admin.int.consent_ga_unasked') : null);
+
+        $off = $page->querySelector('[data-int-pixels-off]');
+        expect($off === null ? null : trim($off->textContent))
+            ->toBe($blue === '' ? null : __('admin.int.consent_off_pixels', ['tools' => $blue]));
+    });
+})->with(function (): array {
+    $asks = ['ri-checkbox-circle-fill', 'text-success-text', 'sec_consent_on', false, ''];
+    $none = ['ri-checkbox-circle-fill', 'text-success-text', 'sec_consent_none', false, ''];
+    $ga = ['ri-error-warning-fill', 'text-danger-text', 'consent_ga_unasked', true];
+    $idle = ['ri-information-fill', 'text-info-text', 'sec_consent_idle', false];
+    $rows = [
+        'no tool' => [[], true, $none],
+        'Google Analytics' => [['ga4'], true, [...$ga, '']],
+        'Google Ads' => [['gads'], true, [...$idle, 'Google Ads']],
+        'Meta Pixel' => [['meta'], true, [...$idle, 'Meta Pixel (Facebook)']],
+        'Google Analytics and Meta Pixel' => [['ga4', 'meta'], true, [...$ga, 'Meta Pixel (Facebook)']],
+        'three advertising tools' => [['gads', 'meta', 'tiktok'], true, [...$idle, 'Meta Pixel (Facebook), Google Ads và TikTok Pixel']],
+        'the tag manager alone' => [['gtm'], true, $none],
+        'a plan that pauses the tools' => [['ga4', 'gads', 'meta'], false, $none],
+    ];
+    $cases = [];
+    foreach ($rows as $name => [$tools, $planRuns, $off]) {
+        $cases[$name.', asking'] = [$tools, $planRuns, 'mode', ...$asks];
+        $cases[$name.', not asking'] = [$tools, $planRuns, 'off', ...$off];
+    }
+
+    return $cases;
+});
+
+it('says in the row of Google Ads that no visitor gets it while the website does not ask', function (): void {
+    $admin = ipsSaved(true, 'mode');
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->call('toggle', 'gads')->set('ids.gads', 'AW-123456789');
+
+        expect(ipsStatus($page, 'gads'))->toBe('Đã kết nối · chạy phía trình duyệt')
+            ->and(ipsStatus($page->set('consentMode', 'strict'), 'gads'))->toBe('Đã kết nối · chạy phía trình duyệt')
+            ->and(ipsStatus($page->set('consentMode', 'off'), 'gads'))->toBe('Đã lưu mã · chờ bật xin phép khách')
+            // its id is asked for first
+            ->and(ipsStatus($page->set('ids.gads', ''), 'gads'))->toBe(__('admin.int.status_wait'));
+    });
 });

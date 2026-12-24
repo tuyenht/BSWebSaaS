@@ -609,7 +609,7 @@ final class IntegrationsSettings extends Component
      * Without the plan's tools nothing of theirs runs: a connected one is held, and none is summed. A pixel
      * that no visitor gets (AdPixels::waitsFor()) says why and counts neither as data collected nor as weight.
      *
-     * @return array{tools: array<string, array<string, mixed>>, marketingOn: bool, cats: list<string>, kb: int, over: bool, hint: string|null, origins: list<string>, dupGtm: bool, pixelsOff: list<string>, pixelsSent: list<string>}
+     * @return array{tools: array<string, array<string, mixed>>, cats: list<string>, kb: int, over: bool, hint: string|null, origins: list<string>, dupGtm: bool, pixelsOff: list<string>, pixelsSent: list<string>, adsSaved: bool}
      */
     private function board(): array
     {
@@ -619,13 +619,13 @@ final class IntegrationsSettings extends Component
         $cats = [];
         $running = $this->planAllows();
         $serverSide = $running && $this->serverSide;
-        $marketingOn = $serverSide;   // the server row sends marketing events too
         $heavyNow = 0;
         $serverSavings = 0;
         $ownDomain = null;   // whether the main address can run a pixel, asked once and only for a switched-on one
         $pixelKb = 0;
         $pixelsSent = [];   // the pixels the weight counts
-        $pixelsOff = [];   // the switched-on pixels nobody gets while the website does not ask
+        $pixelsOff = [];   // the switched-on pixels and Google Ads, which nobody gets while the website does not ask
+        $adsSaved = false;   // an advertising tool is connected (the tag manager is not one)
         $tools = [];
         if ($serverSide) {
             $cats['marketing'] = true;
@@ -652,8 +652,9 @@ final class IntegrationsSettings extends Component
                     return $ownDomain ??= AdPixels::runsOnMainAddress();
                 })
                 : null;
+            $unasked = $key === 'gads' && $this->consentMode === 'off' ? 'consent' : null;   // Google Ads needs asking too, no own domain
             $tools[$key] = [
-                'waits' => $connected ? $waits : null,   // without its id the row asks for that first
+                'waits' => $connected ? $waits ?? $unasked : null,   // without its id the row asks for that first
                 'on' => $on,
                 'connected' => $connected,
                 'held' => $held,
@@ -669,12 +670,12 @@ final class IntegrationsSettings extends Component
             if (! $on || ! $running) {
                 continue;
             }
-            if ($pixel && $this->consentMode === 'off') {
+            if (($pixel && $this->consentMode === 'off') || $unasked !== null) {
                 $pixelsOff[] = $tool['name'];
             }
+            $adsSaved = $adsSaved || ($connected && $tool['consent'] === 'marketing' && $key !== 'gtm');
             if ($tool['consent'] !== null && $waits === null) {
                 $cats[$tool['consent']] = true;
-                $marketingOn = $marketingOn || $tool['consent'] === 'marketing';
             }
             if ($pixel && ! ($connected && $waits === null)) {
                 continue;
@@ -732,7 +733,6 @@ final class IntegrationsSettings extends Component
 
         return [
             'tools' => $tools,
-            'marketingOn' => $marketingOn,
             'cats' => array_values(array_filter(['analytics', 'marketing'], fn (string $cat): bool => isset($cats[$cat]))),
             'kb' => $kb,
             'over' => $over,
@@ -740,6 +740,7 @@ final class IntegrationsSettings extends Component
             'origins' => array_keys($origins),
             'pixelsOff' => $pixelsOff,
             'pixelsSent' => $pixelsSent,
+            'adsSaved' => $adsSaved,
             'dupGtm' => ($this->on['gtm'] ?? false) && (($this->on['ga4'] ?? false) || ($this->on['meta'] ?? false) || ($this->on['gads'] ?? false)),
         ];
     }
