@@ -91,6 +91,15 @@ test('values are compared the way the server writes them', () => {
     assert.equal(countChanges(['a', 'b', 'c'], (f) => ({ a: 'x', b: '', c: [1] })[f], { a: 'x', b: 'y', c: '[1]' }), 1);
 });
 
+test('a list of words counts as unsaved only when it differs, in its order too', () => {
+    const saved = { files: '["01HA","01HB"]', none: '[]' };
+    const count = (files, none = []) => countChanges(['files', 'none'], (f) => ({ files, none })[f], saved);
+    assert.equal(count(['01HA', '01HB']), 0);
+    assert.equal(count(['01HB', '01HA']), 1);
+    assert.equal(count(['01HA']), 1);
+    assert.equal(count(['01HA', '01HB'], ['01HC']), 1);
+});
+
 test('saving and a lost connection show over everything; a failed save keeps its message until the next keystroke', () => {
     assert.equal(overState({ busy: true, offline: true, failed: true, typed: true, n: 2 }), 'saving');
     assert.equal(overState({ busy: false, offline: true, failed: false, typed: false, n: 0 }), 'offline');
