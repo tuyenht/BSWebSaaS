@@ -10,11 +10,14 @@
 //   the last beat is 30 seconds old, else when it will be.
 // - Leaving the page sends a goodbye with sendBeacon, which cannot set a header, so the form token goes
 //   in the body. A goodbye that is lost costs nothing: the 90 seconds pass.
-// - A beat that fails (no network, signed out, refused, too many) says nothing and the next one is sent
-//   as usual; what onOthers was last told stays. Only the newest beat's answer counts.
+// - A beat that fails (no network, too many, a server fault) says nothing and what onOthers was last told
+//   stays. One that is refused (no longer allowed, in the trash, signed out) tells it that nobody is
+//   there: the names are not this person's to see any more. The next beat is sent as usual after either.
+//   Only the newest beat's answer counts.
 
 export const BEAT_MS = 30_000;
 export const IDLE_MS = 10 * 60_000;
+const REFUSED = [401, 404, 419];
 
 // What only a person does. Not `scroll` or `input`: a script causes those too (a page scrolled to a
 // field, a field filled in), and it must not pass for somebody working.
@@ -95,6 +98,9 @@ export function editPresence({ beatUrl, leaveUrl, kind, ulid, onOthers = () => {
             });
             window.bsSessionTouch?.(response); // it renewed the sign-in: the session dialog counts from here
             if (!response.ok) {
+                if (request === mine && REFUSED.includes(response.status)) {
+                    onOthers([]);
+                }
                 return;
             }
             const { others } = await response.json();

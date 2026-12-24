@@ -240,8 +240,8 @@ test('stop() says goodbye and listens to nothing any more', () => {
 test('a beat that fails says nothing, tells the editor nothing, and the next one goes out as usual', async () => {
     const answers = [
         async () => { throw new TypeError('no network'); },
-        async () => ({ ok: false, status: 404, json: async () => ({ others: [] }) }),
-        async () => ({ ok: false, status: 419, json: async () => ({ message: 'x' }) }),
+        async () => ({ ok: false, status: 429, json: async () => ({ message: 'x' }) }),
+        async () => ({ ok: false, status: 503, json: async () => ({ message: 'x' }) }),
         async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('not JSON'); } }),
         async () => ({ ok: true, status: 200, json: async () => ({}) }),
         async () => ({ ok: true, status: 200, json: async () => ({ others: [ANH] }) }),
@@ -257,6 +257,20 @@ test('a beat that fails says nothing, tells the editor nothing, and the next one
     await settle();
     assert.deepEqual(told, [[ANH]]);
 });
+
+for (const status of [401, 404, 419]) {
+    test(`a beat refused with ${status} takes the names away, and the next one goes out as usual`, async () => {
+        reply = async (n) => (n === 2 ? { ok: false, status, json: async () => ({}) } : { ok: true, status: 200, json: async () => ({ others: [ANH] }) });
+        openEditor();
+        await settle();
+        pass(BEAT_MS);
+        await settle();
+        assert.deepEqual(told, [[ANH], []]);
+        pass(BEAT_MS);
+        await settle();
+        assert.deepEqual(told, [[ANH], [], [ANH]]);
+    });
+}
 
 test('an answer that comes after the next beat, or after the editor closed, is not told', async () => {
     const late = [];
