@@ -19,6 +19,8 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\LazyCollection;
 use LogicException;
+use PDO;
+use PDOException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Throwable;
 use WeakReference;
@@ -347,6 +349,10 @@ final readonly class Tenancy
             }
         }
 
+        // a listener that faults just before the COMMIT: Laravel counts the transaction as ended and sends
+        // no ROLLBACK, so the database itself is asked
+        $open = $fault !== null && ! $this->endUncounted($connection);
+
         if ($fault !== null) {
             for ($cause = $fault; $cause !== null; $cause = $cause->getPrevious()) {
                 if ($cause instanceof TenantContextMismatch) {
@@ -355,7 +361,7 @@ final readonly class Tenancy
             }
 
             // the next site would run inside a transaction that is still open
-            if ($connection->transactionLevel() > 0 || $this->connectionLost($connection, $sessions[0] ?? null, $fault)) {
+            if ($open || $connection->transactionLevel() > 0 || $this->connectionLost($connection, $sessions[0] ?? null, $fault)) {
                 throw new SiteWorkFailed($siteId, $fault);
             }
         }
@@ -386,6 +392,21 @@ final readonly class Tenancy
     private function session(Connection $connection): ?WeakReference
     {
         return $connection instanceof TrackedPostgresConnection ? $connection->session() : null;
+    }
+
+    /** End a transaction the database still holds though Laravel counts none; false when it could not be ended. */
+    private function endUncounted(Connection $connection): bool
+    {
+        $pdo = $connection->getRawPdo();
+        if ($connection->transactionLevel() > 0 || ! $pdo instanceof PDO || ! $pdo->inTransaction()) {
+            return true;
+        }
+
+        try {
+            return $pdo->rollBack();
+        } catch (PDOException) {
+            return false;
+        }
     }
 
     /**

@@ -9,8 +9,10 @@ use App\Modules\Tenancy\Context\TenantContextMismatch;
 use App\Modules\Tenancy\Database\LostConnection;
 use App\Modules\Tenancy\Models\TenantProbe;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Events\TransactionCommitting;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -210,6 +212,30 @@ it('rolls back a transaction a step after the commit left open, and keeps the wo
         ->and($seen['kept'])->toBe([1, 2, 3])
         ->and($seen['levels'])->toBe([1, 1, 1])
         ->and(sweepStoredProbes())->toBe([1 => 'site 1', 2 => 'site 2', 3 => 'site 3']);
+});
+
+it('ends the transaction a fault just before the commit leaves in the database, and does the next sites', function (): void {
+    Exceptions::fake();
+    $site = 0;
+    $faulted = false;
+    Event::listen(TransactionCommitting::class, function () use (&$site, &$faulted): void {
+        if ($site === 2 && ! $faulted) {
+            $faulted = true;
+
+            throw new RuntimeException('before the commit');
+        }
+    });
+
+    $seen = siteSweepOutcome(function (int $siteId) use (&$site): void {
+        $site = $siteId;
+    });
+
+    expect($faulted)->toBeTrue()
+        ->and($seen['failure'])->toBeInstanceOf(SitesFailed::class)
+        ->and($seen['visited'])->toBe([1, 2, 3])
+        ->and($seen['kept'])->toBe([1, 3])
+        ->and($seen['levels'])->toBe([1, 1, 1])
+        ->and(sweepStoredProbes())->toBe([1 => 'site 1', 3 => 'site 3']);
 });
 
 it('gives a site another turn, in a transaction of its own, while kept asks for one', function (): void {
