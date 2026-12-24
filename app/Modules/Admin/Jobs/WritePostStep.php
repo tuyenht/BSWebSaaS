@@ -138,17 +138,11 @@ final class WritePostStep implements ShouldQueue
         };
     }
 
-    /**
-     * The worker died, ran out of time, or the step broke outside a call: the draft says so and can be continued.
-     * When this step's text did land, the next one may not have been queued any more: it is queued here. One queued
-     * twice runs once (isCurrent(), and one step per draft at a time).
-     */
+    /** The worker died, ran out of time, or the step broke outside a call: the draft says so and can be continued. */
     public function failed(?Throwable $e = null): void
     {
-        $tenancy = app(Tenancy::class);
         try {
-            $tenancy->enter($this->siteId, fn () => $this->queueNext());
-            $this->rest($tenancy, 'fault');
+            $this->rest(app(Tenancy::class), 'fault');
         } catch (Throwable $error) {
             report($error);
         }
@@ -364,10 +358,17 @@ final class WritePostStep implements ShouldQueue
         }
     }
 
-    /** No step runs any more, for the reason $code; what is written stays. A whole post (a row written anew failed) is done. */
+    /**
+     * No step runs any more, for the reason $code; what is written stays. A whole post (a row written anew failed) is done.
+     * After a fault this step's text may stand all the same, with the next step not queued: it is queued here.
+     * One queued twice runs once (isCurrent(), and one step per draft at a time).
+     */
     private function rest(Tenancy $tenancy, string $code): void
     {
         $tenancy->enter($this->siteId, function () use ($code): void {
+            if ($code === 'fault') {
+                $this->queueNext();
+            }
             $draft = $this->locked();
             if ($draft === null || ! $this->takes($draft)) {
                 return;

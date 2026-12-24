@@ -37,9 +37,11 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 
@@ -482,6 +484,24 @@ it('goes on from a step that landed when its worker went before it queued the ne
     // and never once the person stopped it, or the post is whole
     $landed->failed();
     expect(apdRow())->status->toBe('done')->error_code->toBeNull()->and(apdWork())->toBe(0);
+});
+
+it('goes on from a step that was stored though the answer to its commit was lost, charged once', function (): void {
+    $draft = apdOutlined($this->user);
+    apdWrite($this->user, $draft);
+    $lost = false;
+    Event::listen(function (TransactionCommitted $event) use (&$lost): void {
+        if (! $lost && $event->connectionName !== 'pgsql_admin' && apdRow()->step === 'row:2') {
+            $lost = true;
+            throw new RuntimeException('the server went before it answered');
+        }
+    });
+    apdWork();
+
+    expect($lost)->toBeTrue()
+        ->and($this->writer->asked)->toBe(['outline', 'row 1', 'row 2', 'row 0', 'finish'])
+        ->and(apdRow())->status->toBe('done')->error_code->toBeNull()
+        ->and(apdUsed())->toBe(660);
 });
 
 it('shows a draft whose worker died as one to continue, and keeps what was written', function (): void {
