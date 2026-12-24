@@ -418,7 +418,7 @@ final class Index extends Component
         $invitation = Str::isUlid($ulid) ? PlatformInvitation::query()->where('ulid', $ulid)->first() : null;
 
         return $invitation === null || ! $invitation->isOpen() ? null
-            : ['name' => $invitation->name ?? Str::before($invitation->email, '@'), 'role' => $invitation->role, 'invitedEmail' => $invitation->email, 'expired' => $invitation->expires_at->isPast()];
+            : ['name' => $invitation->name ?? Str::before($invitation->email, '@'), 'role' => $invitation->role, 'invitedEmail' => $invitation->email, 'expired' => $invitation->isExpired()];
     }
 
     private function person(string $ulid): ?User
