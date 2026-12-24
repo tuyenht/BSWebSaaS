@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Admin\Support\Ai\AiWordsShort;
+use App\Modules\Admin\Support\Ai\ConsentNoticeAiRun;
 use App\Modules\Admin\Support\Ai\MailTemplateAiRun;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\Mail\MailTemplateCatalog;
@@ -309,7 +310,7 @@ trait TranslatesMailTemplates
             return ['tone' => 'success', 'icon' => 'ri-checkbox-circle', 'text' => Cast::string(__('admin.mt_ln_ok', ['lang' => $name]))];
         }
         if ($ai['out']) {
-            return ['tone' => 'danger', 'icon' => 'ri-lock', 'text' => Cast::string(__('admin.int.cn.ai_out'))];
+            return ['tone' => 'danger', 'icon' => 'ri-lock', 'text' => ConsentNoticeAiRun::outMessage()];
         }
         if ($ai['low']) {
             return ['tone' => 'warning', 'icon' => 'ri-flashlight', 'text' => Cast::string(__('admin.mt_ln_low', ['left' => number_format($ai['left'], 0, ',', '.')]))];

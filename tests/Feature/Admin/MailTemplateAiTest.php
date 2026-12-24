@@ -784,9 +784,9 @@ it('takes the mark back with the copy when the request rolls back', function ():
     app(Tenancy::class)->enter(1, fn () => expect(mtAiMarks())->toBe([]));
 });
 
-it('puts the reason under a button that is off, which stays pressable and sends nothing', function (?int $words, string $line, bool $inEditor): void {
+it('puts the reason under a button that is off, which stays pressable and sends nothing', function (?int $words, array $permissions, string $line, ?string $note): void {
     $words === null ? config(['ai.providers.anthropic.key' => null]) : mtAiOn($words);
-    mtAiOpen(function (Testable $c) use ($line, $inEditor): void {
+    mtAiOpen(function (Testable $c) use ($line, $note): void {
         mtAiPut();
         $c->call('$refresh');
         $button = function (string $html): string {
@@ -805,13 +805,16 @@ it('puts the reason under a button that is off, which stays pressable and sends 
         // in the editor the note under the languages says that the words are used up: not told twice
         $c->call('open', 'contact');
         expect($button($c->html()))->toContain('aria-disabled="true"')->not->toContain('aiRun(')
-            ->and(preg_match('/<span id="mt-ai-tip" x-show/', $c->html()))->toBe($inEditor ? 1 : 0);
-        $inEditor ? $c->assertDontSee(__('admin.int.cn.ai_out')) : $c->assertSee(__('admin.int.cn.ai_out'));
-    });
+            ->and(preg_match('/<span id="mt-ai-tip" x-show/', $c->html()))->toBe($note === null ? 1 : 0);
+        $note === null ? $c->assertDontSee('Đã hết từ AI trong tháng này') : $c->assertSee($note);
+    }, mtAiMember($permissions));
 })->with([
-    'AI is off' => [null, 'Dịch bằng AI chưa được bật cho hệ thống — liên hệ bộ phận hỗ trợ.', true],
-    'no words left' => [0, 'Hết từ AI tháng này — mua thêm từ AI hoặc nâng gói để tiếp tục.', false],
-    'too few words' => [2, 'Cần khoảng', true],
+    'AI is off' => [null, ['settings.manage'], 'Dịch bằng AI chưa được bật cho hệ thống — liên hệ bộ phận hỗ trợ.', null],
+    'no words left' => [0, ['settings.manage', 'billing.manage'], 'Hết từ AI tháng này — mua thêm từ AI hoặc nâng gói để tiếp tục.',
+        'Đã hết từ AI trong tháng này — bạn vẫn nhập tay bình thường, hoặc mua thêm từ AI để dịch tiếp.'],
+    'no words left, no billing' => [0, ['settings.manage'], 'Đã dùng hết từ AI tháng này — nhờ người quản lý thanh toán của website mua thêm từ AI.',
+        'Cần dịch tiếp bằng AI thì nhờ người quản lý thanh toán của website mua thêm từ AI.'],
+    'too few words' => [2, ['settings.manage', 'billing.manage'], 'Cần khoảng', null],
 ]);
 
 it('shows no reason under a button with nothing left to fill, and runs from one that may', function (): void {
