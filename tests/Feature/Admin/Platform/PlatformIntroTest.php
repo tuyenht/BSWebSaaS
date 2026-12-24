@@ -35,6 +35,20 @@ it('shows a visitor the public intro instead of the sign-in page', function (): 
     expect(session('url.intended'))->toBeNull();
 });
 
+it('gives the visitor\'s page the baseline security headers, each once', function (): void {
+    $headers = $this->get('http://'.config('tenancy.platform_host').'/')->assertOk()->headers;
+
+    foreach ([
+        'Strict-Transport-Security' => 'max-age=31536000; includeSubDomains',
+        'X-Content-Type-Options' => 'nosniff',
+        'X-Frame-Options' => 'SAMEORIGIN',
+        'Referrer-Policy' => 'strict-origin-when-cross-origin',
+        'Permissions-Policy' => 'geolocation=(), microphone=(), camera=()',
+    ] as $name => $value) {
+        expect($headers->all($name))->toBe([$value], $name);
+    }
+});
+
 it('shows the intro to an operator who has passed the password but not the second step yet', function (): void {
     // Half-way through sign-in the session holds only the pending second-factor user; nobody is
     // signed in. «/» must treat that as a visitor, and the console itself must still ask to sign in.
