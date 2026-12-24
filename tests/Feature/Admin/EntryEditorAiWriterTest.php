@@ -310,6 +310,7 @@ it('is off with the reason where the form would refuse the text, and no draft ma
         $category = eawSection('news');
         eawOn(fn () => Entry::query()->where('ulid', $post)->firstOrFail()->assignCategories([$category]));
         eawFeature('sections.news', false);
+        config(['tenancy.writes_by_plan' => true]);
 
         return [$user, $post, __('entries.write_ai.err_section')];
     }],
