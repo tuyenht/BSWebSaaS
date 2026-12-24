@@ -523,7 +523,7 @@ test('on a very low screen, a failure that finds the focus on the button it puts
     assert.equal(p.d.activeElement, p.button);
 });
 
-test('the phone’s open list of contacts closes for a panel on a very low screen, and its focus goes to the panel', async () => {
+test('the open list of contacts closes for a panel, and the focus it gives back goes to the panel where its button is put away', async () => {
     const dialled = (low) => {
         const p = page(TAWK, { ...said(TAWK), low });
         const dial = p.d.createElement('div');
@@ -536,19 +536,24 @@ test('the phone’s open list of contacts closes for a panel on a very low scree
         p.group.append(dial);
         return { ...p, dial };
     };
-    const p = dialled(screen(true));
-    p.press();
-    p.dial.closed = 0;
-    await later(60);
-    assert.equal(p.failed.hidden, false);
-    assert.equal(p.dial.closed, 1);
-    assert.equal(p.d.activeElement, p.failed);
+    // top: where the panel starts; under 8px it takes the room of the round buttons (jsdom draws nothing)
+    for (const [low, top, focus] of [[true, 200, 'sf-chat-failed'], [false, 0, 'sf-chat-failed'], [false, 200, 'zalo']]) {
+        const p = dialled(screen(low));
+        p.failed.getBoundingClientRect = () => ({ top });
+        p.press();
+        assert.equal(p.dial.closed, 0);
+        await later(60);
+        assert.equal(p.failed.hidden, false);
+        assert.equal(p.dial.closed, 1);
+        assert.equal(p.d.activeElement.id, focus);
+    }
 
+    // opened after the panel came, then the phone is turned
     const low = screen(false);
     const q = dialled(low);
     q.press();
     await later(60);
-    assert.equal(q.dial.closed, 0, 'a higher screen shows both');
+    q.dial.closed = 0;
     low.turn(true);
     assert.equal(q.dial.closed, 1);
     assert.equal(q.d.activeElement, q.failed);
