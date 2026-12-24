@@ -3871,9 +3871,12 @@ final class Editor extends Component
         if ($this->prose) {
             $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: $this->bodyHtml);
         }
-        $this->dispatch('bs-toast', text: $name !== null
-            ? __('entries.ed.stale_taken', ['name' => $name])
-            : __('entries.ed.stale_taken_anon'));
+        $this->dispatch('bs-toast', text: match (true) {
+            // closed by the plan meanwhile: the form is only read now, and offers no kept text back
+            $this->sectionShut !== null => __('entries.err_plan_section_read_only', ['section' => $this->sectionShut]),
+            $name !== null => __('entries.ed.stale_taken', ['name' => $name]),
+            default => __('entries.ed.stale_taken_anon'),
+        });
     }
 
     /**

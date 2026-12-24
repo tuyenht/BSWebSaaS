@@ -506,11 +506,11 @@ describe('products in a plan without them', function (): void {
 
     it('writes nothing over another member\'s save once the plan takes no products, whichever answer the question gets', function (): void {
         [$member, $other] = [plwMember(), plwMember()];
-        $product = plwProduct();
+        [$first, $second] = [plwProduct(), plwProduct()];
 
-        plwIn(1, function () use ($member, $other, $product): void {
+        plwIn(1, function () use ($member, $other, $first, $second): void {
             config(['tenancy.writes_by_plan' => false]);
-            $asked = function (string $name) use ($member, $other, $product) {
+            $asked = function (Product $product, string $name) use ($member, $other) {
                 $mine = Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $product->ulid]);
                 Livewire::actingAs($other)->test(ProductEditor::class, ['ulid' => $product->ulid])->set('name', $name)->call('save')->assertHasNoErrors();
                 $this->actingAs($member);
@@ -519,7 +519,7 @@ describe('products in a plan without them', function (): void {
 
                 return $mine;
             };
-            [$keeps, $takes] = [$asked('Tên mới'), $asked('Tên mới hơn')];
+            [$keeps, $takes] = [$asked($first, 'Tên mới'), $asked($second, 'Tên mới hơn')];
             config(['tenancy.writes_by_plan' => true]);
             $before = plwStored();
 

@@ -1443,4 +1443,10 @@ it('does not offer text kept on the device back in a form that is only read', fu
         $form = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $shut->ulid])->assertDontSeeHtml('data-entry-kept');
         expect($form->get('sectionShut'))->not->toBeNull();
     });
+
+    // closed while the form was open: taking the newer version says the form is only read, not where to find the kept text
+    config(['tenancy.writes_by_plan' => false]);
+    $open = pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $shut->ulid])->assertSet('sectionShut', null)->set('title', 'Tên đang gõ'));
+    config(['tenancy.writes_by_plan' => true]);
+    pscIn(fn () => $open->call('takeNewer')->assertDispatched('bs-toast', text: pscWords()));
 });
