@@ -488,8 +488,7 @@ it('says that what is left counts the paid words only while some are left', func
     expect($plan['message'])->toBe($message)->and($part['message'])->toBe($message);
 });
 
-it('offers to buy more words, with a link, only to a member who handles the billing', function (bool $billing, string $mailbox, string $why, ?string $link): void {
-    config(['support.mailbox' => $mailbox, 'mail.from.address' => '']);
+it('offers to buy more words only to a member who handles the billing', function (bool $billing, string $why): void {
     aiWordsPlan(100);
     apwMonth(100);
     if ($billing) {
@@ -497,32 +496,17 @@ it('offers to buy more words, with a link, only to a member who handles the bill
     }
     $member = $this->member->fresh() ?? $this->member;
 
-    app(Tenancy::class)->enter(1, function () use ($member, $why, $link): void {
+    app(Tenancy::class)->enter(1, function () use ($member, $why): void {
         apwEnglish();
         $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => apwPage($member)->ulid, 'locale' => 'vi'])->assertSee('Hết từ AI tháng này');
-        $html = $c->html();
-        expect($c->get('aiBar')['why'])->toBe($why)
-            ->and(substr_count($html, 'id="lb-ai-why"'))->toBe(1)
-            ->and($html)->toMatch('~<p id="lb-ai-why"[^>]*data-ai-out~');
-        preg_match('~<p id="lb-ai-why"[^>]*>(.*?)</p>~s', $html, $line);
-        expect(html_entity_decode(strip_tags($line[1])))->toBe($why);
-        $link === null
-            ? expect($line[1])->not->toContain('<a')
-            : expect($line[1])->toContain('href="'.$link.'" data-ai-buy>mua thêm từ AI</a>.');
+        expect($c->get('aiBar')['why'])->toBe($why);
+        // the shut button's tooltip and what a screen reader reads out
+        expect(substr_count($c->html(), e($why)))->toBeGreaterThanOrEqual(2);
     });
 })->with([
-    'billing' => [true, 'hotro@example.test', 'Đã dùng hết từ AI tháng này — liên hệ bộ phận hỗ trợ hoặc mua thêm từ AI.', 'mailto:hotro@example.test'],
-    'billing, no support mailbox' => [true, '', 'Đã dùng hết từ AI tháng này — liên hệ bộ phận hỗ trợ hoặc mua thêm từ AI.', null],
-    'no billing' => [false, 'hotro@example.test', 'Đã dùng hết từ AI tháng này — nhờ người quản lý thanh toán của website mua thêm từ AI.', null],
+    'billing' => [true, 'Đã dùng hết từ AI tháng này — liên hệ bộ phận hỗ trợ hoặc mua thêm từ AI.'],
+    'no billing' => [false, 'Đã dùng hết từ AI tháng này — nhờ người quản lý thanh toán của website mua thêm từ AI.'],
 ]);
-
-it('keeps the place of the link in the sentence of every language', function (string $locale): void {
-    $text = trans('entries.ai.err_out', [], $locale);
-
-    expect(substr_count($text, ':buy'))->toBe(1)
-        ->and(trans('entries.ai.buy_words', [], $locale))->not->toBe('entries.ai.buy_words')
-        ->and(trans('entries.ai.err_out_ask', [], $locale))->not->toContain(':buy');
-})->with(['vi', 'en', 'ja', 'zh']);
 
 it('tells the paid words that run out too soon from the words other parts hold', function (int $lasting, int $ending, int $elsewhere, int $units, AiReserve $answer): void {
     aiWordsPlan(100);

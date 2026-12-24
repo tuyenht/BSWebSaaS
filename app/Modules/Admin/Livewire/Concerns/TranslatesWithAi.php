@@ -60,14 +60,13 @@ use Throwable;
  *
  * @phpstan-import-type Result from AiTranslationRun
  * @phpstan-import-type Plan from AiTranslationRun
- * @phpstan-import-type OutWords from AiWordsShort
  */
 trait TranslatesWithAi
 {
     /**
      * The AI button of the language bar (readAiBar), read with the bar; empty: no button.
      *
-     * @var array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, left?: int|null, out?: OutWords|null, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>}
+     * @var array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, left?: int|null, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>}
      */
     #[Locked]
     public array $aiBar = [];
@@ -231,7 +230,7 @@ trait TranslatesWithAi
      *
      * @param  Closure(): bool  $mayEdit
      * @param  list<array{code: string, label: string, kind: string, done: int, total: int, href: string, current: bool, source: bool, public: bool, live: bool}>  $items
-     * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, left?: int|null, out?: OutWords|null, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>, locked?: bool}
+     * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, left?: int|null, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>, locked?: bool}
      */
     private function readAiBar(Closure $mayEdit, array $items, ?Model $owner = null): array
     {
@@ -275,7 +274,6 @@ trait TranslatesWithAi
         $why = null;
         $quota = null;
         $quotaTip = null;
-        $out = null;
         $low = false;
         $locked = false;
         $state = null;
@@ -290,8 +288,7 @@ trait TranslatesWithAi
         } elseif ($state !== null) {
             ['quota' => $quota, 'quotaTip' => $quotaTip, 'low' => $low] = self::aiQuotaWords($state);
             if ($state['left'] <= 0) {
-                $out = AiWordsShort::out();
-                $why = $out['text'];
+                $why = AiWordsShort::out();
             }
         }
         if ($why === null && $targets === []) {
@@ -313,8 +310,6 @@ trait TranslatesWithAi
             'low' => $low,
             // the month's words whenever they were read (locked too), so the editor never reads them twice
             'left' => $state['left'] ?? null,
-            // no word left: the sentence the bar shows, with its link for who may buy more (`why` is its plain text)
-            'out' => $out,
             'busy' => Cast::string(__($replace ? 'entries.ai.busy_again' : 'entries.ai.busy')),
             'privacy' => Cast::string(__('entries.ai.privacy')),
             // on the source version a run fills every empty version, one part per language, side by side
@@ -394,10 +389,9 @@ trait TranslatesWithAi
         if (($this->aiBar['quota'] ?? null) === null) {
             return;
         }
-        $out = $state['left'] <= 0 ? AiWordsShort::out() : null;
-        $this->aiBar = ['left' => $state['left'], 'out' => $out, ...self::aiQuotaWords($state)] + $this->aiBar;
-        if ($out !== null) {
-            $this->aiBar['why'] = $out['text'];
+        $this->aiBar = ['left' => $state['left'], ...self::aiQuotaWords($state)] + $this->aiBar;
+        if ($state['left'] <= 0) {
+            $this->aiBar['why'] = AiWordsShort::out();
         }
     }
 
