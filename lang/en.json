@@ -5152,6 +5152,7 @@
     "staff.group_title": "Change the group of :name",
     "staff.group_sub": "Now in :group. The change takes effect at that person’s next click.",
     "staff.group_sub_invite": "Now in :group. This person joins the new group when they accept the invitation. The link already sent still works.",
+    "staff.group_sub_expired": "Now in :group. This person joins the new group when they accept the invitation.",
     "staff.group_close": "Close the group dialog",
     "staff.new_group": "New group",
     "staff.group_same": "Group not changed",

@@ -5152,6 +5152,7 @@
     "staff.group_title": "Đổi nhóm cho :name",
     "staff.group_sub": "Đang ở nhóm :group. Đổi xong có hiệu lực ở lần bấm kế tiếp của người đó.",
     "staff.group_sub_invite": "Đang ở nhóm :group. Người này sẽ vào nhóm mới khi nhận lời mời. Liên kết đã gửi vẫn dùng được.",
+    "staff.group_sub_expired": "Đang ở nhóm :group. Người này sẽ vào nhóm mới khi nhận lời mời.",
     "staff.group_close": "Đóng hộp Đổi nhóm",
     "staff.new_group": "Nhóm mới",
     "staff.group_same": "Chưa đổi nhóm",

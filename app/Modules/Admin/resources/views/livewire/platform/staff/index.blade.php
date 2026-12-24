@@ -200,7 +200,7 @@
         </div>
 
         <x-bs-admin::modal model="groupOpen" size="form" :title="__('staff.group_title', ['name' => $targetName])"
-            :subtitle="$targetRole !== '' ? __($targetEmail === '' ? 'staff.group_sub' : 'staff.group_sub_invite', ['group' => Words::group($targetRole)]) : null" :close-label="__('staff.group_close')">
+            :subtitle="$targetRole !== '' ? __(match (true) { $targetEmail === '' => 'staff.group_sub', $targetExpired => 'staff.group_sub_expired', default => 'staff.group_sub_invite' }, ['group' => Words::group($targetRole)]) : null" :close-label="__('staff.group_close')">
             <div class="flex flex-col gap-2" role="radiogroup" aria-label="{{ __('staff.new_group') }}">
                 @foreach (array_diff(array_keys(Words::ICONS), $above) as $key)
                     <x-bs-admin::option-row wire:key="staff-new-{{ $key }}">

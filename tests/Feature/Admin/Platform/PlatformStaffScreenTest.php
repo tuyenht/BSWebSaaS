@@ -395,6 +395,10 @@ it('words the two dialogs for an invitation, and keeps a member\'s words for a m
     staffScreen()->call('openGroup', $this->nhung->ulid)
         ->assertSee(__('staff.group_sub', ['group' => PlatformStaffWords::group('support')]))
         ->assertDontSee(__('staff.group_sub_invite', ['group' => PlatformStaffWords::group('support')]));
+    // once it has run out, nothing says that its link still works
+    DB::connection('pgsql_admin')->table('platform_invitations')->where('id', $invitation->id)->update(['expires_at' => now()->subMinute()]);
+    staffScreen()->call('openGroup', $invitation->ulid)
+        ->assertSee(__('staff.group_sub_expired', ['group' => PlatformStaffWords::group('billing')]))->assertDontSee($moveInvited);
     // the invitation's words do not stay behind for the next row
     staffScreen()->call('openRemove', $invitation->ulid)->call('cancelRemove')->call('openRemove', $this->nhung->ulid)
         ->assertSet('targetEmail', '')->assertSee($member[0])->assertDontSee($invited[0]);

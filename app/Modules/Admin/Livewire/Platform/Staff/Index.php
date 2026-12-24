@@ -90,6 +90,10 @@ final class Index extends Component
     #[Locked]
     public string $targetEmail = '';
 
+    /** Whether that invitation has run out: its link no longer works, whatever group it is moved to. */
+    #[Locked]
+    public bool $targetExpired = false;
+
     /** Why the change in the open group dialog was refused. */
     #[Locked]
     public string $groupError = '';
@@ -394,13 +398,14 @@ final class Index extends Component
         $this->targetName = $row['name'];
         $this->targetRole = $this->newRole = $row['role'];
         $this->targetEmail = $row['invitedEmail'];
+        $this->targetExpired = $row['expired'];
         $kind === 'change' ? $this->groupOpen = true : $this->removeOpen = true;
     }
 
     /**
      * Who or what a row's ulid names now: one of the staff, or an open invitation.
      *
-     * @return array{name: string, role: string, invitedEmail: string}|null
+     * @return array{name: string, role: string, invitedEmail: string, expired: bool}|null
      */
     private function target(string $ulid): ?array
     {
@@ -408,12 +413,12 @@ final class Index extends Component
         if ($person !== null) {
             $role = app(PlatformStaffRoster::class)->roleOf($person);
 
-            return $role === null ? null : ['name' => $person->name, 'role' => $role, 'invitedEmail' => ''];
+            return $role === null ? null : ['name' => $person->name, 'role' => $role, 'invitedEmail' => '', 'expired' => false];
         }
         $invitation = Str::isUlid($ulid) ? PlatformInvitation::query()->where('ulid', $ulid)->first() : null;
 
         return $invitation === null || ! $invitation->isOpen() ? null
-            : ['name' => $invitation->name ?? Str::before($invitation->email, '@'), 'role' => $invitation->role, 'invitedEmail' => $invitation->email];
+            : ['name' => $invitation->name ?? Str::before($invitation->email, '@'), 'role' => $invitation->role, 'invitedEmail' => $invitation->email, 'expired' => $invitation->expires_at->isPast()];
     }
 
     private function person(string $ulid): ?User
@@ -483,7 +488,7 @@ final class Index extends Component
 
     private function closeDialogs(): void
     {
-        $this->inviteOpen = $this->groupOpen = $this->removeOpen = false;
+        $this->inviteOpen = $this->groupOpen = $this->removeOpen = $this->targetExpired = false;
         $this->target = $this->targetName = $this->targetRole = $this->targetEmail = $this->newRole = $this->groupError = '';
     }
 
