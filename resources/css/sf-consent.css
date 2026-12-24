@@ -9,7 +9,7 @@
  * readable brand text (--color-primary-text). Sizes are in rem, so the website's text size (Vừa / Lớn /
  * Cực lớn) scales them. The bar is fixed over the page, so showing it moves nothing of the page; while it
  * shows, --sf-consent-h (set by sf-consent.js) lifts the floating contact buttons above it and
- * .sf-cookie-room keeps the end of the page scrollable clear of it. On a phone whose page has the bottom
+ * .sf-cookie-room keeps the end of the page scrollable clear of it, and of the notice of a save that failed. On a phone whose page has the bottom
  * contact strip (`--dock`, printed by the page), the bar and the saved line stand on that strip. The
  * bar's early script (StorefrontChrome) measures the height it needs and marks stacked buttons before the first paint, so where
  * scrollbars take no width (phones) large text does not make it grow once it is seen; only the strip's
@@ -172,16 +172,12 @@
     flex: none;
 }
 
-/* The line saying a choice was not saved. Empty, its box takes no place (nor a gap) and stays in the page
-   for screen readers. A warning tint of its own: the website's roles have no danger colour. */
-.sf-cookie__alert:has(> [hidden]) {
-    position: absolute;
-}
-
+/* The line saying a choice was not saved, after the bar's words, with which it scrolls. A warning tint of its own:
+   the website's roles have no danger colour. */
 .sf-cookie__failed {
     display: flex;
     gap: 8px;
-    margin: 0;
+    margin: 0.75rem 0 0;
     padding: 10px 12px;
     border-radius: 8px;
     background: #fdecea;
@@ -275,12 +271,6 @@
 
     .sf-cookie__text {
         flex-basis: 18rem;
-    }
-
-    /* Above the words, on a line of its own: they and the buttons keep their places beside each other. */
-    .sf-cookie .sf-cookie__alert {
-        flex-basis: 100%;
-        order: -1;
     }
 
     .sf-cookie__title {
@@ -605,9 +595,14 @@
 }
 
 /* The notice for a save that failed with nothing on screen to say it: in the saved line's place, it stays
-   until dismissed. A warning red of its own: the website's roles have no danger colour. */
+   until dismissed. It names a link in the footer, so like the bar it takes at most 60% of the screen, the contact
+   strip included, and scrolls past that, its button in sight. A warning red of its own: the website's roles have
+   no danger colour. */
 .sf-cookie-toast__lost {
     display: flex;
+    max-height: calc(60vh - var(--sf-dock, 0px));
+    max-height: calc(60dvh - var(--sf-dock, 0px));
+    overflow: auto;
     align-items: flex-start;
     gap: 0.5rem;
     padding: 10px 6px 10px 14px;
@@ -630,6 +625,8 @@
 }
 
 .sf-cookie-toast__x {
+    position: sticky;
+    top: 0;
     display: inline-flex;
     flex: none;
     align-items: center;

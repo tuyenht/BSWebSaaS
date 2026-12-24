@@ -2,7 +2,7 @@
      the «Cài đặt cookie» dialog, the line that says what was saved (after a refusal,
      everything allowed, or a choice of groups; the script picks the words; or, for a browser that keeps no
      cookie, that it will be asked again) and the room that keeps the end
-     of the page clear of the bar. The bar itself is printed hidden right after the skip link
+     of the page clear of the bar, or of the notice of a save that failed. The bar itself is printed hidden right after the skip link
      (theme::partials.consent-bar, with the script that shows it before the first paint). Printed once,
      after the footer, only where the website asks for consent for a tool it switched on;
      resources/js/sf-consent.js judges whether the visitor has chosen for this notice (it shows or hides
@@ -24,9 +24,7 @@
     $sfConsentConfig = $sfConsent === null ? '' : json_encode(['l' => $sfConsent['locale'], 'v' => $sfConsent['version'], 'p' => $sfConsent['path'], 'g' => array_keys($sfConsent['groups'])] + ($sfConsent['cleanup'] === [] ? [] : ['c' => $sfConsent['cleanup']]) + ($sfConsent['platform'] ? ['s' => 1] : []) + ($sfConsent['inert'] ? ['i' => 1] : []) + ($sfConsent['clears'] ? ['t' => 1] : []) + ($sfPixels === [] ? [] : ['x' => $sfPixels, 'u' => \Illuminate\Support\Facades\Vite::asset('resources/js/sf-ad-pixels.js')]), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
 @endphp
 @if ($sfConsent !== null)
-@if ($sfConsent['bar'])
 <div class="sf-cookie-room" hidden></div>
-@endif
 <dialog class="sf-cookie-dlg" id="sf-cookie-dlg" aria-labelledby="sf-cookie-dlg-title" data-sf-consent="{{ $sfConsentConfig }}">
     <div class="sf-cookie-dlg__scroll" data-sf-consent-scroll>
     <div class="sf-cookie-dlg__head">

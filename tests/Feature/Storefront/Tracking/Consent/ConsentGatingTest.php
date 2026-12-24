@@ -77,6 +77,8 @@ it('prints the bar, the dialog and the footer link where the website asks for co
         ->and(substr_count($html, 'data-sf-consent-failed hidden>'))->toBe(2)
         // the dialog's line stands with the title and the switches, in the part that scrolls
         ->and($html)->toMatch('/data-sf-consent-scroll>.*sf-cookie-dlg__title.*sf-cookie-dlg__body">\s*<div class="sf-cookie__alert" role="alert">.*sf-cookie-dlg__intro/s')
+        // the bar's line stands with its words, in the part that scrolls when large text leaves little room
+        ->and($html)->toMatch('/<div class="sf-cookie__text">\s*<p class="sf-cookie__title">[^\n]*\n\s*<p class="sf-cookie__body">[^\n]*\n\s*<div class="sf-cookie__alert" role="alert">[^\n]*\n\s*<\/div>\s*<div class="sf-cookie__actions">/')
         // both sentences of a failure, and the notice for one that comes after the dialog was closed
         ->toContain('data-mixed="Chưa lưu được. Nhóm bạn vừa tắt đã tắt; nhóm vừa bật thì chưa. Bấm lưu lại để thử lần nữa."')
         ->toContain('data-sf-consent-lost hidden>')->toContain('aria-label="Đóng thông báo"')
@@ -225,7 +227,9 @@ it('gives a visitor with a session the dialog and the footer link, never the bar
     $session = cgGet($this->withCookie((string) config('session.cookie'), 'member'), 'http://a.test/')->assertOk();
     $html = (string) $session->getContent();
     expect($html)->toContain('<dialog class="sf-cookie-dlg"')->toContain('data-sf-consent="')->toContain('data-sf-consent-open')
-        ->not->toContain('data-sf-consent-bar')->not->toContain('data-sf-consent-boot')->not->toContain('sf-cookie-room')->not->toContain('data-sf-gtag')
+        ->not->toContain('data-sf-consent-bar')->not->toContain('data-sf-consent-boot')->not->toContain('data-sf-gtag')
+        // the notice of a save that failed names that link: the end of the page can make room for it here too
+        ->toContain('data-sf-consent-lost hidden>')->toContain('<div class="sf-cookie-room" hidden></div>')
         // its own copy: the edge never keeps it, so no visitor gets a page without the bar from it
         ->and((string) $session->headers->get('Cache-Control'))->toContain('no-store')->toContain('private');
 });

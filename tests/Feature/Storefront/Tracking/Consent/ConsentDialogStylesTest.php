@@ -108,3 +108,12 @@ it('scrolls the dialog’s title and switches together with the not-saved line, 
         ->and(ccsRule($base, '.sf-cookie-dlg'))->toContain('container-type: inline-size;')
         ->and($phone)->toMatch('/@container \(max-width: 12rem\) \{\s*\.sf-cookie-dlg__foot \{\s*flex-direction: column;/');
 });
+
+it('keeps the notice of a failed save within the bar’s 60% of the screen, so the footer’s link stays reachable, its button in sight', function (): void {
+    [$base] = ccsParts();
+
+    expect(ccsRule($base, '.sf-cookie-toast__lost'))->toContain('max-height: calc(60dvh - var(--sf-dock, 0px));')->toContain('overflow: auto;')
+        ->and(ccsRule($base, '.sf-cookie-toast__x'))->toContain('position: sticky;')->toContain('top: 0;')
+        // the room at the end of the page is as tall as the script measured
+        ->and(ccsRule($base, '.sf-cookie-room'))->toContain('height: var(--sf-consent-h, 0px);');
+});

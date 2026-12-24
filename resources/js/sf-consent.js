@@ -42,12 +42,15 @@
 //       other answer (429, 403, 5xx, no network, no answer in time) grants nothing and the bar (or the
 //       dialog) stays;
 //     - while it waits, the pressed button says so (aria-busy; the same grant pressed from the other place moves
-//       the words there) and every button still answers a press; a grant that was not recorded puts a line in the
-//       bar and the dialog (role=alert) until the next press. «Nothing has changed» is said only when that press
-//       turned no group off; else the line says the one is off and the other is not. With neither the bar nor the
-//       dialog on screen by then, a notice says it until dismissed or the next choice;
-//     - a choice saved in another tab while a grant waits is the newer one: the grant is not written over it,
-//       and this page follows the cookie;
+//       the words there, and is not sent twice unless a newer press was made elsewhere) and every button still
+//       answers a press; a grant that was not recorded puts a line in the bar and the dialog (role=alert) until the
+//       next press. «Nothing has changed» is said only when that press turned off no group the visitor has a switch
+//       for here; else the line says the one is off and the other is not. With neither the bar nor the dialog on
+//       screen by then, a notice says it until dismissed or the next choice;
+//     - every press marks itself with a fresh value in a cookie of its own (MARK), so the newest one counts in
+//       whichever tab it was made: a grant is written only while its own mark is still the newest one, and what it
+//       wrote is taken back when a newer press fell in between. The page then follows the cookie and says what is
+//       saved, or, when nothing saved answers this notice, that this choice was not;
 //     - the newest click decides: one made while a grant waits stops that grant (its request is aborted
 //       and a late answer to it is ignored);
 //     - a grant recorded on this page counts on it even when the browser keeps neither the cookie nor
@@ -117,13 +120,24 @@ const ANSWER = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?:[A-Za-z0-9._-]{1,64}$/;
 const ANSWERS = 8;
 // how long a grant waits for the website to record it, in ms
 const WAIT = 10000;
+// The newest press in any tab, in a cookie named as the choice's with this after it: a fresh value, then the
+// choice's cookie as that press left it at once (`<value>.v2.…`, or `<value>.` for none). A cookie, as every tab reads
+// it in the order it was written with the choice's own, which localStorage does not promise; so it holds with
+// localStorage blocked too. A browser that keeps no cookies has no mark, and no saved choice a grant could be written
+// over: each page then holds its own choice alone. It outlives any waiting grant, not the visit.
+const MARK = '_press';
+const MARK_AGE = 60;
+const LEFT = /^[^.;]+\.(v2\.[01]{3}\.[^;\s]+)$/;
+// how long after a grant was written the newest press is read again, in ms: a browser may show one tab what another
+// wrote only some moments later
+const LOOK = 100;
 // what the page before a reload saved, for this one to say: 'all', or the choice's cookie digits
 const SAID = 'bs_consent_said';
 const RELOADED = 'bs_consent_reloaded';
 // the page before a reload ran a pixel and stopped it
 const STOPPED = 'bs_consent_stopped';
 
-export function start(w, { reload = () => w.location.reload(), wait = WAIT, code = (address) => import(/* @vite-ignore */ address) } = {}) {
+export function start(w, { reload = () => w.location.reload(), wait = WAIT, look = LOOK, code = (address) => import(/* @vite-ignore */ address) } = {}) {
     const d = w.document;
     const dialog = d.querySelector('dialog[data-sf-consent]');
     if (!dialog) {
@@ -157,10 +171,12 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
     const nav = w.navigator;
     let opener = null;
     let timer = 0;
-    let watch = null;
+    // stops measuring what stands at the bottom of the page (the bar, or the notice)
+    let unwatch = null;
     // each choice's number: only the newest one's answer counts
     let seq = 0;
-    // the grant waiting for the website's answer: {key: its cookie digits, turned: whether it turned a group off, stop()}
+    // the grant waiting for the website's answer: {key: its cookie digits, turned: whether it turned a group off, newest(): whether
+    // no press was made and no choice saved since, stop()}
     let pending = null;
     // gives the waiting button its own words back
     let restore = null;
@@ -241,10 +257,10 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         s.removeItem(name);
         return value;
     });
-    const write = (value, age) => {
+    const write = (value, age, name = own) => {
         // `__Host-`: Secure, Path=/ and no Domain, or the browser drops it; over HTTP off a platform
         // subdomain the plain name, to this host alone as well (no Domain)
-        d.cookie = `${own}=${value}; Max-Age=${age}; Path=/${plain ? '' : '; Secure'}; SameSite=Lax`;
+        d.cookie = `${name}=${value}; Max-Age=${age}; Path=/${plain ? '' : '; Secure'}; SameSite=Lax`;
     };
     const digits = (choice) => GROUPS.map((group) => (choice[group] ? '1' : '0')).join('');
     const here = `${cfg.l}:${cfg.v}`;
@@ -258,18 +274,50 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         }
         return saved.n.includes(here) ? saved : null;
     };
-    // Writes $choice for this page's notice; the other notices' entries stay when it grants nothing more
+    // $choice as the cookie holds it for this page's notice; the other notices' entries stay when it grants nothing more
     // than the cookie did.
-    const save = (choice) => {
+    const text = (choice) => {
         const was = stored();
         const others = was && GROUPS.every((group) => !choice[group] || was[group]) ? was.n.filter((a) => !a.startsWith(`${cfg.l}:`)) : [];
-        write(`v2.${digits(choice)}.${[here, ...others].slice(0, ANSWERS).join('~')}`, MAX_AGE);
+        return `v2.${digits(choice)}.${[here, ...others].slice(0, ANSWERS).join('~')}`;
+    };
+    const save = (choice) => {
+        write(text(choice), MAX_AGE);
         held = choice;
+    };
+    // the visitor's key, when this browser has a valid one
+    const known = () => {
+        const { k } = memo();
+        return typeof k === 'string' && KEY.test(k) ? k : null;
     };
     const newKey = () => {
         const bytes = new Uint8Array(18);
         w.crypto.getRandomValues(bytes);
         return w.btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_');
+    };
+    const written = () => copies(own).join(';');
+    const newest = () => copies(own + MARK).join(';');
+    // Marks a press as the newest one, before it writes $left; the mark as this page reads it back.
+    const press = (left) => {
+        write(`${newKey()}.${left}`, MARK_AGE, own + MARK);
+        return newest();
+    };
+    // Writes the grant $choice the website recorded. No lock holds two tabs' cookies, so a refusal elsewhere can
+    // still fall between the caller's last look and this write. It was marked before it was written: a look after the
+    // write finds it, and what it left is put back. False then, or when that choice was written later still.
+    const land = async (choice, mark) => {
+        save(choice);
+        const mine = written();
+        if (look > 0) {
+            await new Promise((resolve) => w.setTimeout(resolve, look));
+        }
+        const last = newest();
+        const left = LEFT.exec(last)?.[1] ?? '';
+        // a newer press that left this very grant was made after it: the grant stands until that one is recorded
+        if (last && last !== mark && left !== mine && written() === mine) {
+            write(left, left ? MAX_AGE : 0);
+        }
+        return written() === mine;
     };
     const signal = (choice) => {
         if (typeof w.gtag === 'function') {
@@ -385,6 +433,30 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         }
     });
 
+    // room at the end of the page for what stands on its bottom, $height tall (null: nothing does)
+    const makeRoom = (height) => {
+        if (room) {
+            room.hidden = height === null;
+        }
+        if (height === null) {
+            root.style.removeProperty('--sf-consent-h');
+        } else {
+            root.style.setProperty('--sf-consent-h', `${height}px`);
+        }
+    };
+    // runs $run now and whenever one of $els changes its size
+    const watch = (run, els) => {
+        run();
+        const observer = typeof w.ResizeObserver === 'function' ? new w.ResizeObserver(run) : null;
+        els.forEach((el) => observer?.observe(el));
+        if (!observer) {
+            w.addEventListener('resize', run);
+        }
+        unwatch = () => {
+            observer?.disconnect();
+            w.removeEventListener('resize', run);
+        };
+    };
     const measure = () => {
         const lines = 2 * parseFloat(w.getComputedStyle(body).lineHeight);
         // the failure line, where it shows, stands between the words and the buttons, the bar's gap with it
@@ -392,23 +464,14 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         // the buttons stacked (large text on a narrow phone): sf-consent.css gives the sheet the height above the strip
         bar.toggleAttribute('data-sf-stacked', w.getComputedStyle(actions).flexDirection === 'column');
         bar.style.setProperty('--sf-cookie-min', `${Math.ceil(body.offsetTop - title.offsetTop + lines + actions.offsetHeight + failed)}px`);
-        root.style.setProperty('--sf-consent-h', `${bar.offsetHeight}px`);
+        makeRoom(bar.offsetHeight);
     };
     // where the focus goes when the bar it was in goes
     const toPage = () => d.querySelector('main[tabindex]')?.focus({ preventScroll: true });
     const showBar = () => {
         bar.hidden = false;
-        if (room) {
-            room.hidden = false;
-        }
-        measure();
-        if (typeof w.ResizeObserver === 'function') {
-            watch = new w.ResizeObserver(measure);
-            // the title and the buttons too: their heights can change while the bar's stays at its cap
-            [bar, title, actions].forEach((el) => watch.observe(el));
-        } else {
-            w.addEventListener('resize', measure);
-        }
+        // the title and the buttons too: their heights can change while the bar's stays at its cap
+        watch(measure, [bar, title, actions]);
     };
     const hideBar = () => {
         if (!bar) {
@@ -419,12 +482,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         if (inside) {
             toPage();
         }
-        if (room) {
-            room.hidden = true;
-        }
-        root.style.removeProperty('--sf-consent-h');
-        watch?.disconnect();
-        w.removeEventListener('resize', measure);
+        makeRoom(null);
+        unwatch?.();
     };
     // the strip's height, where it shows (phones only)
     const dock = () => {
@@ -479,6 +538,50 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         });
         if (bar && !bar.hidden) {
             measure();
+            // large text leaves the words little room: the line comes into sight, the words scroll away above it
+            // (inside their box on a phone, with the whole bar where that one scrolls)
+            const box = body.parentElement;
+            const above = on ? alert.offsetTop - box.offsetTop : 0;
+            box.scrollTop = above;
+            if (!box.scrollTop) {
+                bar.scrollTop = above;
+            }
+        }
+    };
+    // the notice for a save that failed with nothing on screen to say it. It names the link in the footer: the end
+    // of the page scrolls clear of it, and a focus that comes under it scrolls out from there
+    const showLost = (turned) => {
+        word(lost, turned);
+        lost.hidden = false;
+        watch(() => {
+            // 8px over it, for the link's focus ring
+            const rise = lost.offsetHeight + (parseFloat(w.getComputedStyle(lost.parentElement).bottom) || 0) + 8;
+            // the page's own end already clears the contact strip
+            makeRoom(rise - (strip?.offsetHeight ?? 0));
+            root.style.scrollPaddingBottom = `${rise}px`;
+        }, [lost]);
+        // closing the dialog gave the focus back to that link: not left under the notice
+        if (d.activeElement?.matches('[data-sf-consent-open]')) {
+            d.activeElement.scrollIntoView?.({ block: 'nearest' });
+        }
+    };
+    const hideLost = () => {
+        if (lost && !lost.hidden) {
+            lost.hidden = true;
+            unwatch();
+            makeRoom(null);
+            root.style.scrollPaddingBottom = '';
+        }
+    };
+    // a grant that did not take effect, $turned when its press turned a group off: said where the visitor is
+    const unsaved = (turned) => {
+        fail(true, turned);
+        if (scroller) {
+            scroller.scrollTop = 0;
+        }
+        // closed on a page that shows no bar: nothing on screen holds the line
+        if (lost && !dialog.hasAttribute('open') && (!bar || bar.hidden)) {
+            showLost(turned);
         }
     };
     // the button whose choice waits for the website shows it (it still answers a press)
@@ -515,8 +618,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         // what this page's notice holds as granted: a choice within it needs no proof
         const granted = valid() || {};
         const adds = GROUPS.some((group) => choice[group] && granted[group] !== true);
-        if (adds && pending?.key === key) {
-            // the same grant is already on its way: the wait shows on the button pressed now
+        if (adds && pending?.key === key && pending.newest()) {
+            // the same grant is already on its way, and still the newest press: the wait shows on the button pressed now
             idle();
             busy(button);
             return;
@@ -527,9 +630,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         pending = null;
         idle();
         fail(false);
-        if (lost) {
-            lost.hidden = true;
-        }
+        hideLost();
 
         const from = bar && !bar.hidden ? 'banner' : 'settings';
         const before = valid();
@@ -537,8 +638,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         const off = GROUPS.filter((group) => !choice[group]);
         // ads go off after being on: allowed by the cookie, whatever notice it answers, or running here
         const adsGo = clears && !choice.ads && Boolean(before?.ads || stored()?.ads || running.length > 0);
-        const last = memo();
-        const visitor = typeof last.k === 'string' && KEY.test(last.k) ? last.k : newKey();
+        const visitor = known() ?? newKey();
         const source = !grants && before && GROUPS.some((group) => before[group]) ? 'withdraw' : from;
         const send = (abort) =>
             typeof w.fetch === 'function'
@@ -560,10 +660,10 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
                 stopAds();
             }
         };
-        // the whole choice, kept for this page's notice, and said (after the reload that unloads a tag)
+        // the whole choice, once the cookie holds it for this page's notice: carried out, and said (after the
+        // reload that unloads a tag)
         const keep = () => {
             remember({ k: visitor });
-            save(choice);
             withdraw(choice);
             hideBar();
             shut();
@@ -590,6 +690,8 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         if (!adds) {
             // nothing new granted: no proof needed to take effect
             send().catch(() => {});
+            press(text(choice));
+            save(choice);
             keep();
             return;
         }
@@ -597,22 +699,30 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
         // a group turned off goes now, while the new one waits for the website: from every language's
         // answer the cookie holds (one made on another language's page included), and from this page
         const was = stored();
-        // whether this press, or the grant it stopped, turned off a group that was on
-        const turned = stopped || adsGo || off.some((group) => was?.[group] || granted[group] === true);
-        if (adsGo || off.some((group) => was?.[group] || granted[group] === true || google([group]).length > 0)) {
-            const kept = Object.fromEntries(GROUPS.map((group) => [group, choice[group] && granted[group] === true]));
-            if (was && off.some((group) => was[group])) {
-                const left = Object.fromEntries(GROUPS.map((group) => [group, choice[group] && was[group]]));
-                write(`v2.${digits(left)}.${was.n.join('~')}`, MAX_AGE);
-            } else if (!was && off.some((group) => granted[group] === true)) {
-                save(kept);
-            }
+        const goes = off.filter((group) => (was ? was[group] : granted[group] === true));
+        const kept = Object.fromEntries(GROUPS.map((group) => [group, choice[group] && granted[group] === true]));
+        let left = was ? copies(own)[0] : '';
+        if (was && goes.length > 0) {
+            left = `v2.${digits(Object.fromEntries(GROUPS.map((group) => [group, choice[group] && was[group]])))}.${was.n.join('~')}`;
+        } else if (goes.length > 0) {
+            left = text(kept);
+            held = kept;
+        }
+        const mark = press(left);
+        if (goes.length > 0) {
+            write(left, MAX_AGE);
+        }
+        if (adsGo || goes.length > 0 || off.some((group) => google([group]).length > 0)) {
             withdraw(kept);
         }
+        // whether this press, or the grant it stopped, turned off a group that was on: one the visitor has a switch
+        // for here, as only then the line's «the group you turned off» means something to them
+        const turned = stopped || goes.some((group) => cfg.g.includes(group) && !(group === 'ads' && gpc()));
 
         busy(button);
-        // the cookie as this grant leaves it: any other when the answer comes was saved after it, elsewhere
-        const sentWith = copies(own).join(';');
+        // the cookie as this press leaves it; a page kept open since before presses were marked changes only that
+        const sentWith = written();
+        const isNewest = () => newest() === mark && written() === sentWith;
         const status = await new Promise((resolve) => {
             const ctl = typeof w.AbortController === 'function' ? new w.AbortController() : null;
             // no answer in time, or a later click: the request is aborted and nothing is granted
@@ -622,7 +732,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
                 resolve(0);
             };
             const timer = w.setTimeout(end, wait);
-            pending = { key, turned, stop: end };
+            pending = { key, turned, newest: isNewest, stop: end };
             send(ctl?.signal).then(
                 (answer) => {
                     w.clearTimeout(timer);
@@ -639,44 +749,49 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
             return;
         }
         pending = null;
+        const recorded = status >= 200 && status < 300;
+        const landed = recorded && isNewest() && (await land(choice, mark));
+        if (mine !== seq) {
+            // a click made since decided
+            return;
+        }
         idle();
-        if (status >= 200 && status < 300 && copies(own).join(';') === sentWith) {
+        if (landed) {
             keep();
-        } else if (status >= 200 && status < 300) {
-            follow(visitor);
+        } else if (recorded) {
+            follow(visitor, turned);
         } else if (status === 422 && peek(RELOADED) !== cfg.v) {
             // the website shows another notice now: ask again with it (once per notice, should a kept copy
             // of the page still carry this one)
             put(RELOADED, cfg.v);
             reload();
         } else {
-            fail(true, turned);
-            if (scroller) {
-                scroller.scrollTop = 0;
-            }
-            // closed on a page that shows no bar: nothing on screen holds the line
-            if (lost && !dialog.hasAttribute('open') && (!bar || bar.hidden)) {
-                word(lost, turned);
-                lost.hidden = false;
-            }
+            unsaved(turned);
         }
     };
-    // A choice saved in another tab while this page's grant waited: that one stands. This page takes it as it
-    // would on loading, and keeps the visitor's key, which the website has recorded.
-    const follow = (visitor) => {
-        remember({ k: visitor });
+    // A press in another tab was newer than this page's grant: that one stands. This page takes the cookie as it would
+    // on loading and says what it holds; with no answer to this notice in it, that nothing was saved. The key the
+    // other tab stored stays, as the choice that stands is recorded under it.
+    const follow = (visitor, turned) => {
+        if (known() === null) {
+            remember({ k: visitor });
+        }
+        held = null;
         const later = valid();
         signal(later ?? {});
         if (outdated()) {
             stopAds(refused());
         }
-        if (later) {
-            hideBar();
-            if (later.ads) {
-                allowAds(false);
-            }
+        if (later === null) {
+            unsaved(turned);
+            return;
+        }
+        hideBar();
+        if (later.ads) {
+            allowAds(false);
         }
         shut();
+        say(digits(later));
     };
 
     const shut = () => {
@@ -731,7 +846,7 @@ export function start(w, { reload = () => w.location.reload(), wait = WAIT, code
     };
     lost?.querySelector('button').addEventListener('click', () => {
         const inside = lost.contains(d.activeElement);
-        lost.hidden = true;
+        hideLost();
         if (inside) {
             toPage();
         }
