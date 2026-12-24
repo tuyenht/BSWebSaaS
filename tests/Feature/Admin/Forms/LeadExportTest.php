@@ -166,7 +166,8 @@ it('downloads the CSV of this website\'s leads once, after the password, with th
     $csv = exportText($file);
     $rows = exportRows($file);
     expect($rows[0])->toBe([__('leads.csv_ref'), __('leads.csv_name'), __('leads.csv_email'), __('leads.csv_phone'), __('leads.csv_form'),
-        __('leads.csv_page'), __('leads.csv_sent'), __('leads.csv_status'), __('leads.csv_answers')])
+        __('leads.csv_page'), __('leads.csv_sent'), __('leads.csv_status'), __('leads.csv_answers'),
+        __('leads.source_ad'), __('leads.source_campaign'), __('leads.source_source'), __('leads.source_medium'), __('leads.source_term'), __('leads.source_content')])
         ->and(array_column(array_slice($rows, 1), 1))->toEqualCanonicalizing(['Nguyễn Thị Hoa', 'Trần Văn Bình']);
     $hoa = collect($rows)->firstWhere(1, 'Nguyễn Thị Hoa');
     expect($hoa[2])->toBe('hoa@example.test')

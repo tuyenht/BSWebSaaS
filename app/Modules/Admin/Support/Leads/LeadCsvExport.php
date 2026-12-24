@@ -22,8 +22,9 @@ use Illuminate\Support\Facades\DB;
  * Excel opens in separate columns whatever the Windows regional format is (tab-separated, UTF-16LE
  * with a byte-order mark: Excel splits such a file on tabs, where a comma file collapses into one
  * column when the list separator is not a comma, as in Vietnamese), one row per lead: its code,
- * name, email, phone, form, page, the time it was sent (in the site's zone), its status and the rest
- * of its answers. Never a database id, nor the visitor's IP or browser.
+ * name, email, phone, form, page, the time it was sent (in the site's zone), its status, the rest of
+ * its answers, and where the customer came from (LeadSource's six columns, empty when nothing is
+ * stored). Never a database id, nor the visitor's IP or browser, nor an ad click id.
  *
  * Written while the response streams, after the request's own tenant transaction has ended: every
  * read here enters the site again through Tenancy::enter (its own short transaction, SET LOCAL,
@@ -44,7 +45,7 @@ final readonly class LeadCsvExport
     public const int MAX_SECONDS = 600;
 
     /** What a line needs, and nothing more. */
-    private const array COLUMNS = ['ulid', 'form_id', 'name', 'email', 'phone', 'source_url', 'status', 'is_held', 'data', 'created_at'];
+    private const array COLUMNS = ['id', 'ulid', 'form_id', 'name', 'email', 'phone', 'source_url', 'status', 'is_held', 'data', 'created_at'];
 
     /** The contact columns have their own cells: the answers cell holds the rest. */
     private const array OWN_CELLS = ['name', 'email', 'phone'];
@@ -104,7 +105,10 @@ final readonly class LeadCsvExport
         [$forms, $list, $zone, $dayFormat, $ids, $default] = $read;
         $byId = $forms->keyBy('id');
 
-        $this->put($out, array_map(fn (string $key): string => Cast::string(__('leads.csv_'.$key)), ['ref', 'name', 'email', 'phone', 'form', 'page', 'sent', 'status', 'answers']));
+        $this->put($out, [
+            ...array_map(fn (string $key): string => Cast::string(__('leads.csv_'.$key)), ['ref', 'name', 'email', 'phone', 'form', 'page', 'sent', 'status', 'answers']),
+            ...array_map(fn (string $field): string => Cast::string(__('leads.'.LeadSource::LABELS[$field])), LeadSource::FIELDS),
+        ]);
 
         $written = 0;
         $undated = true;
@@ -114,9 +118,9 @@ final readonly class LeadCsvExport
             if ($ids !== null) {
                 $part = array_slice($ids, $page * self::CHUNK, self::CHUNK);
                 $page++;
-                $rows = $part === [] ? new BaseCollection : $this->read($siteId, $deadline, fn (): BaseCollection => $this->byIds($part));
+                [$rows, $sources] = $part === [] ? [new BaseCollection, []] : $this->read($siteId, $deadline, fn (): array => $this->withSources($this->byIds($part)));
             } else {
-                $rows = $this->read($siteId, $deadline, fn (): BaseCollection => $this->chunk($list, $tab, $undated, $cursor));
+                [$rows, $sources] = $this->read($siteId, $deadline, fn (): array => $this->withSources($this->chunk($list, $tab, $undated, $cursor)));
             }
             foreach ($rows as $row) {
                 // asked per lead: a slow reader can make one chunk last, and a file whose last lead is
@@ -126,7 +130,11 @@ final readonly class LeadCsvExport
 
                     return false;
                 }
-                $this->put($out, $this->line($row, $byId->get(Cast::int($row->form_id)), $locale, $zone, $dayFormat, $default));
+                $source = $sources[Cast::int($row->id)] ?? [];
+                $this->put($out, [
+                    ...$this->line($row, $byId->get(Cast::int($row->form_id)), $locale, $zone, $dayFormat, $default),
+                    ...array_map(fn (string $field): string => $source[$field] ?? '', LeadSource::FIELDS),
+                ]);
                 $written++;
             }
             flush();
@@ -187,6 +195,18 @@ final readonly class LeadCsvExport
     public function unfinished($out): void
     {
         $this->put($out, [Cast::string(__('leads.csv_unfinished'))]);
+    }
+
+    /**
+     * A chunk with where its customers came from: one statement for the whole chunk, never one per
+     * lead, in the chunk's own transaction.
+     *
+     * @param  BaseCollection<int, \stdClass>  $rows
+     * @return array{0: BaseCollection<int, \stdClass>, 1: array<int, array<string, string>>}
+     */
+    private function withSources(BaseCollection $rows): array
+    {
+        return [$rows, LeadSource::of(array_values($rows->map(fn (\stdClass $row): int => Cast::int($row->id))->all()))];
     }
 
     /**
