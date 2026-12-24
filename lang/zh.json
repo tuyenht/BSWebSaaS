@@ -6250,6 +6250,7 @@
     "monitoring.mail.summary.failed_job_line": ":job：:count 个",
     "monitoring.mail.summary.commands": "失败的定时命令：",
     "monitoring.mail.summary.command_line": ":command：:count 次",
+    "monitoring.mail.summary.bot_check": "后台机器人检查（昨天，仅统计，不会拒绝任何人）：表单提交 :forms 次，其中 :forms_refused 次没有有效答案；登录 :signins 次，其中 :signins_refused 次没有有效答案。",
     "monitoring.mail.summary.disk": "服务器磁盘已使用 :percent%，剩余 :free GB。请在写满之前清理空间（剩余不足 5 GB 时部署会停止）。",
     "monitoring.mail.summary.all_spam": "最近 :count 条咨询全部被判为垃圾的网站（真实访客可能被误判；垃圾咨询不会发送邮件）：",
     "monitoring.mail.summary.all_spam_line": ":site：最新垃圾咨询日期 :date",

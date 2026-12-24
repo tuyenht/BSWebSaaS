@@ -36,6 +36,23 @@ document.addEventListener('submit', (e) => {
     }
 }, true);
 
+// The first touch of a form starts the background check of the send (page-check.js, fetched only then); a later one
+// renews it before it runs out. Nothing here waits for it: a send goes out the same with or without its answer.
+let check;
+const touch = (e) => {
+    const form = e.target.closest?.('.lead-form__form[action]');
+    if (form) {
+        (check ??= import('./page-check.js')).then((m) => m.leadForm(form)).catch(() => {});
+    }
+};
+for (const type of ['focusin', 'pointerdown', 'input']) {
+    document.addEventListener(type, touch, { passive: true });
+}
+// A page that came back with errors may have put the cursor in the form before this script ran.
+if (document.activeElement) {
+    touch({ target: document.activeElement });
+}
+
 // How long a send may go on with no new page before the form is given back: the browser's Stop leaves the page
 // as it is and tells no one.
 const WAIT = 30000;

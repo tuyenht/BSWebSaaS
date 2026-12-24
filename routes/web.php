@@ -94,6 +94,7 @@ use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Http\Middleware\ThrottleSignupPosts;
 use App\Modules\Storefront\Http\Controllers\ConsentNoticePreviewController;
 use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
+use App\Modules\Storefront\Http\Controllers\IssueBotCheck;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
 use App\Modules\Storefront\Http\Controllers\ProductPreviewController;
 use App\Modules\Storefront\Http\Controllers\RecordConsent;
@@ -644,6 +645,21 @@ Route::get(OwnSpeculationRules::PATH, fn () => response('{}', 200, [
 Route::post('/forms/{key}', FormSubmissionController::class)
     ->middleware([SetCurrentSite::class, 'site.active'])
     ->name('storefront.forms.submit');
+
+// ── Background bot check — GET /_check/{contact|login}, asked by the page's own script when a visitor
+//    starts on a contact form or a sign-in page: one signed challenge as JSON, never stored. No
+//    session, no cookie; per-address rate limit. On a website's host it is bound to that website (a
+//    paused one too: its people still sign in); the platform console's host, first here, has none. ──
+Route::domain((string) config('tenancy.platform_host'))
+    ->get(IssueBotCheck::PATH.'/{scope}', IssueBotCheck::class)
+    ->whereIn('scope', ['login'])
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->name('platform.bot-check');
+Route::get(IssueBotCheck::PATH.'/{scope}', IssueBotCheck::class)
+    ->whereIn('scope', ['contact', 'login'])
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->middleware([SetCurrentSite::class, 'site.active:paused'])
+    ->name('storefront.bot-check');
 
 // ── Storefront page views — POST /_view/{entry ulid}, sent by the visitor's browser (sf-view.js)
 //    so a page served from the edge is counted too. Public like the lead form: no session, no

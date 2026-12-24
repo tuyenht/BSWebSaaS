@@ -96,6 +96,12 @@ document.addEventListener('livewire:navigated', () => {
     import('./admin-guide.js').then((m) => m.offer(), () => {});
 });
 
+// The background bot check of the sign-in page and the reset request (page-check.js): fetched only where its field is.
+const checkField = document.querySelector('[data-bs-check]');
+if (checkField) {
+    import('./page-check.js').then((m) => m.signIn(checkField)).catch(() => {});
+}
+
 let uploader = null;
 
 function teardown() {
