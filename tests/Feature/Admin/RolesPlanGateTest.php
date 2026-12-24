@@ -112,10 +112,13 @@ it('prints and counts nothing of the website’s roles, whatever the address ask
     rolesGateCustom('Duyệt tin');
 
     foreach (['', '?nhom=Duy%E1%BB%87t%20tin&che=xem', '?nhom=Duy%E1%BB%87t%20tin&che=sua', '?che=moi'] as $query) {
-        $this->actingAs($owner)->get('http://a.test/admin/roles'.$query)->assertOk()
+        $page = $this->actingAs($owner)->get('http://a.test/admin/roles'.$query)->assertOk()
             ->assertSee('data-state="plan"', false)
             ->assertDontSee(__('admin.roles.col_typical'))->assertDontSee(__('admin.roles.new_title'))
             ->assertDontSee(__('admin.roles.ro_title', ['role' => 'Duyệt tin']));
+        // nor does the state the browser keeps carry the role behind the card
+        $data = json_decode(screenSnapshot((string) $page->getContent(), 'admin.roles.index'), true)['data'];
+        expect($data['origName'])->toBe('')->and($data['sel'][0] ?? null)->toBe([])->and($data['base'][0] ?? null)->toBe([]);
     }
 
     $read = [];
