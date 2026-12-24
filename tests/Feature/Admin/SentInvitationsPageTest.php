@@ -235,10 +235,11 @@ it('asks again as it writes: one that may not be withdrawn any more stays, and t
     'another member sent it again' => [fn (User $user, $row) => $row->update(['invited_by' => siPerson('khac', 1)->id])],
     'the account left the website' => [fn (User $user) => siRemoveRole($user, 1)],
     'the account\'s role there went to the trash' => [fn (User $user) => siTrashRole($user, 1)],
+    'somebody accepted it' => [fn (User $user, $row) => $row->update(['accepted_at' => now()->subSeconds(5)])],
     'it was sent before the line' => [fn (User $user, $row) => $row->update(['sent_at' => now()->subHours(EmailChangeReversals::LOOKBACK_HOURS)->subSecond()])],
 ]);
 
-it('writes nothing over one that no longer waits, and answers that it is gone', function (array $now): void {
+it('writes nothing over one whose link had stopped working, and answers that it is gone', function (array $now): void {
     $user = siPerson('quan', 1);
     $ulid = siInvite(1, $user, 'ngoc@khach.example.com');
     $page = siTakenBack($user);
@@ -250,12 +251,11 @@ it('writes nothing over one that no longer waits, and answers that it is gone', 
     expect((array) siRow($ulid))->toBe($before)
         ->and(AuditLog::query()->where('action', 'rbac.invitation.revoked')->count())->toBe(0);
 })->with([
-    'accepted' => [['accepted_at' => 5]],
     'withdrawn already' => [['revoked_at' => 5]],
     'ran out' => [['expires_at' => 5]],
 ]);
 
-it('touches no invitation it did not list, and answers as for one that is gone', function (): void {
+it('touches no invitation it did not list, and does not say it withdrew one', function (): void {
     $user = siPerson('quan', 1);
     siInvite(1, $user, 'ngoc@khach.example.com');
     $page = siTakenBack($user);
@@ -264,7 +264,7 @@ it('touches no invitation it did not list, and answers as for one that is gone',
 
     foreach ([$others, $later, (string) Str::ulid(), "' or 1=1"] as $ulid) {
         $page->call('withdrawInvitation', $ulid)->assertSet('invitations.0.state', 'waiting');
-        expect(app(SentInvitations::class)->withdraw($ulid))->toBeTrue();
+        expect(app(SentInvitations::class)->withdraw($ulid))->toBeFalse();
     }
     expect(DB::connection('pgsql_admin')->table('invitations')->whereNotNull('revoked_at')->count())->toBe(0);
 });
@@ -375,6 +375,36 @@ it('lists them under the support box when the address could not go back, the way
         // the address the account was found by until now, not the one no mail can reach
         ->and(AuditLog::query()->where('action', 'rbac.invitation.revoked')->sole()->actor_label)->toBe('nguoila@sentinv.example.com');
 })->with(['address_taken', 'staff_without_app']);
+
+it('leaves the way to sign in out where this website\'s sign-in page does not open', function (bool $invited): void {
+    $user = siPerson('quan', 1);
+    if ($invited) {
+        siInvite(1, $user, 'ngoc@khach.example.com');
+    }
+    $token = siMoved($user);
+    siPerson('quan');   // the earlier address is somebody else's by now
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
+
+    app(Tenancy::class)->enter(1, fn () => siBlock($token)->assertSet('state', 'address_taken')
+        ->assertCount('invitations', $invited ? 1 : 0)->assertSee('hotro@nentang.test')->assertDontSee('Về trang đăng nhập'));
+})->with(['with an invitation listed' => [true], 'with none' => [false]]);
+
+it('keeps what one page lists when another page of the browser could not read it', function (): void {
+    $user = siPerson('quan', 1);
+    $ulid = siInvite(1, $user, 'ngoc@khach.example.com');
+    $page = siTakenBack($user);
+    $fails = true;
+    DB::connection('pgsql')->beforeExecuting(function (string $sql) use (&$fails): void {
+        if ($fails && str_contains($sql, 'from "invitations"')) {
+            $fails = false;
+            DB::select('select 1/0');
+        }
+    });
+
+    expect(app(SentInvitations::class)->list())->toBe([])->and($fails)->toBeFalse();
+    $page->call('withdrawInvitation', $ulid)->assertSet('invitations.0.state', 'withdrawn');
+    expect(siRow($ulid)->revoked_at)->not->toBeNull();
+});
 
 it('works on a website\'s own page, for its other websites and a closed one too, and stays in that website', function (string $status): void {
     $user = siPerson('quan', 1, 2);

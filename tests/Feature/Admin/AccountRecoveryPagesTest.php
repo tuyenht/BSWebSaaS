@@ -461,7 +461,7 @@ it('says after the new password whether the sign-in page opens there, and shows 
     if ($why === null) {
         expect($html)->toContain('href="http://a.test/admin/login" class="auth-submit"')->toContain('Google')
             ->not->toContain('Chưa đăng nhập được ở website này')
-            ->and($dead)->toContain('Quên mật khẩu — nhận liên kết mới')->toContain('Mở trang đăng nhập');
+            ->and($dead)->toContain('Quên mật khẩu — nhận liên kết mới')->toContain('Mở trang đăng nhập')->toContain('Về trang đăng nhập');
 
         return;
     }
@@ -469,7 +469,7 @@ it('says after the new password whether the sign-in page opens there, and shows 
         ->toContain('Làm tiếp')->toContain('hotro@nentang.test')
         ->not->toContain('class="auth-submit"')->not->toContain('Google')->not->toContain('Vui lòng đăng nhập.')
         // no way on that ends on a refusal, and nothing about an account
-        ->and($dead)->not->toContain('Quên mật khẩu — nhận liên kết mới')->not->toContain('Mở trang đăng nhập')->not->toContain('@recovery');
+        ->and($dead)->not->toContain('Quên mật khẩu — nhận liên kết mới')->not->toContain('Mở trang đăng nhập')->not->toContain('Về trang đăng nhập')->not->toContain('@recovery');
 })->with([
     'open' => ['active', '203.0.113.5', null],
     'paused as idle' => ['paused', '203.0.113.5', null],

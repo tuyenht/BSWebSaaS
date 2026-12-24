@@ -48,15 +48,15 @@
                 @include('admin::livewire.partials.step-with-support', ['text' => __('auth.not_me_dead_step_support')])
             </ol>
         </div>
-        <div class="rp-acts">
-            @if ($signInOpen)
+        @if ($signInOpen)
+            <div class="rp-acts">
                 <a href="{{ \App\Modules\Admin\Support\AdminPlane::route('password.request') }}" class="auth-submit" style="text-decoration:none">
                     <x-bs-admin::icon name="ri-mail-send" />
                     <span>{{ __('auth.reset_invite_forgot') }}</span>
                 </a>
-            @endif
-            <a href="{{ \App\Modules\Admin\Support\AdminPlane::route('login') }}" class="rp-back"><x-bs-admin::icon name="ri-arrow-left" />{{ __('auth.not_me_to_login') }}</a>
-        </div>
+                <a href="{{ \App\Modules\Admin\Support\AdminPlane::route('login') }}" class="rp-back"><x-bs-admin::icon name="ri-arrow-left" />{{ __('auth.not_me_to_login') }}</a>
+            </div>
+        @endif
     @else
         <x-bs-admin::auth-alert tone="warn" icon="ri-shield-check" :head="__('auth.not_me_no_email_head')">{{ match ($state) {
             'address_taken' => __('auth.not_me_taken_text', ['email' => $oldAddress]),
@@ -71,10 +71,10 @@
                 <li><x-bs-admin::icon name="ri-information" /><span>{{ __('auth.not_me_blocked_tip') }}</span></li>
             </ul>
         </div>
-        @php($toLogin = \App\Modules\Admin\Support\AdminPlane::route('login'))
+        @php($toLogin = $signInOpen ? \App\Modules\Admin\Support\AdminPlane::route('login') : null)
         @if ($invitations !== [])
             @include('admin::livewire.partials.sent-invitations', ['back' => $toLogin])
-        @else
+        @elseif ($toLogin !== null)
             <div class="rp-acts">
                 <a href="{{ $toLogin }}" class="rp-back"><x-bs-admin::icon name="ri-arrow-left" />{{ __('auth.not_me_to_login') }}</a>
             </div>

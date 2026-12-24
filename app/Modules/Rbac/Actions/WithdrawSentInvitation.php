@@ -50,8 +50,9 @@ final readonly class WithdrawSentInvitation
     }
 
     /**
-     * True when the invitation $ulid no longer waits for an answer: withdrawn now, or gone before (then
-     * nothing is written). False when it still waits and is not one open() allows.
+     * True when the link of the invitation $ulid lets nobody in any more: withdrawn now, or withdrawn or
+     * run out before (then nothing is written). False when it still waits and is not one open() allows, and
+     * when somebody accepted it: that person is a member, which no withdrawal undoes.
      *
      * $senderLabel names the sender on the audit row, where nobody is signed in to be named.
      */
@@ -63,7 +64,7 @@ final readonly class WithdrawSentInvitation
         $invitation = Invitation::query()->where('ulid', $ulid)
             ->first(['id', 'site_id', 'email', 'expires_at', 'accepted_at', 'revoked_at']);
         if (! $withdrawn || $invitation === null) {
-            return $invitation === null || ! $invitation->isPending();
+            return $invitation === null || ($invitation->accepted_at === null && ! $invitation->isPending());
         }
 
         Audit::record('rbac.invitation.revoked', [

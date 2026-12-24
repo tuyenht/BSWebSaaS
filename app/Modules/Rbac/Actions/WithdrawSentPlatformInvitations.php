@@ -42,7 +42,7 @@ final readonly class WithdrawSentPlatformInvitations
         }
 
         $invitations = array_map(static fn (object $row): array => ['email' => $row->email, 'role' => $row->role], $withdrawn);
-        Audit::record('platform.staff.invitation_revoked', [
+        Audit::recordInTransaction('platform.staff.invitation_revoked', [   // on record or not at all, as revoke()
             'site_id' => null,   // never a website's row
             'actor_id' => $sender->id,
             'actor_label' => $senderLabel,

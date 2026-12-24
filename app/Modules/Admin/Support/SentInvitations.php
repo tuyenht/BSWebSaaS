@@ -101,8 +101,14 @@ final readonly class SentInvitations
             return [];
         }
 
-        $found = $this->reported([], fn (): array => $this->visiting(fn (): array => $this->sentBy($account['user'], $account['since'])));
+        $found = $this->reported(null, fn (): array => $this->visiting(fn (): array => $this->sentBy($account['user'], $account['since'])));
+        if ($found === null) {
+            return [];   // what an earlier page of this browser lists stays withdrawable
+        }
         usort($found, static fn (array $a, array $b): int => [$b['sent'], $b['row']['ulid']] <=> [$a['sent'], $a['row']['ulid']]);
+        if (count($found) > self::ROWS) {
+            Log::notice('An account taken back sent more invitations than its page lists.', ['user_id' => $account['user']->id, 'listed' => self::ROWS]);
+        }
         $found = array_slice($found, 0, self::ROWS);
 
         $listed = [];
@@ -115,9 +121,8 @@ final readonly class SentInvitations
     }
 
     /**
-     * Withdraw the invitation $ulid. True when it no longer waits for an answer, which is also the
-     * answer for one list() never gave this browser; false when it could not be withdrawn, or without
-     * the right.
+     * Withdraw the invitation $ulid. True when its link lets nobody in any more; false when it could not
+     * be withdrawn or somebody accepted it, for one list() never gave this browser, and without the right.
      */
     public function withdraw(string $ulid): bool
     {
@@ -127,7 +132,7 @@ final readonly class SentInvitations
         }
         $siteId = $account['listed'][$ulid] ?? null;
         if (! is_int($siteId)) {
-            return true;
+            return false;
         }
 
         return $this->reported(false, fn (): bool => $this->visiting(fn (): bool => $this->tenancy->enter(
@@ -218,7 +223,7 @@ final readonly class SentInvitations
 
         return array_values($this->withdrawal->open($user, $since)
             ->with('roles:id,name,level,is_system')
-            ->orderByDesc('sent_at')->orderByDesc('id')->limit(self::ROWS)
+            ->orderByDesc('sent_at')->orderByDesc('id')->limit(self::ROWS + 1)
             ->get(['id', 'ulid', 'site_id', 'email', 'sent_at'])
             ->map(static fn (Invitation $sent): array => [
                 'sent' => $sent->sent_at->getTimestamp(),

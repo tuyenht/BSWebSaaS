@@ -40,7 +40,7 @@ use Throwable;
  * the reset page here would refuse them. When the address could not go back, the page sends them to
  * support. A wrong, used or late link, on opening or on the press, is one and the same answer: the account
  * may be back already, so «Quên mật khẩu» with the earlier address comes first and support second. Where
- * this website's sign-in pages do not open (SignInPages), support is the only step.
+ * this website's sign-in pages do not open (SignInPages), support is the only step and no link leads there.
  *
  * Whatever sign-in the browser still holds, stale or good, stops neither the page nor its updates
  * (AccountRecoveryPages). It ends with the press that takes the account back, whoever is signed in, so the
@@ -48,7 +48,8 @@ use Throwable;
  *
  * That press also lets this browser withdraw the invitations the account sent around the change, for a
  * short while (SentInvitations): below the new password on the reset page, or here when the address could
- * not go back.
+ * not go back. Someone who is no longer a member of this website gets no such list (none is drawn); what
+ * the account sent on its other websites is for their administrators to withdraw.
  */
 #[Layout('admin::layouts.auth')]
 final class NotMe extends Component
@@ -192,7 +193,7 @@ final class NotMe extends Component
             'hours' => EmailChangeReversals::TTL_HOURS,
             'lookback' => EmailChangeReversals::LOOKBACK_HOURS,
             'support' => SupportChannels::links(),
-            'signInOpen' => $this->state === 'dead' && app(SignInPages::class)->closedBy() === null,
+            'signInOpen' => ! in_array($this->state, ['ask', 'kept', 'set_elsewhere'], true) && app(SignInPages::class)->closedBy() === null,
         ]);
         $view->title($title);
 
