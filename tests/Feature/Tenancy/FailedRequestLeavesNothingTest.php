@@ -109,8 +109,15 @@ it('starts the next request clean even when the fault cannot be reported', funct
             throw new LogicException('the fault could not be reported');
         }
     });
+    $team = app(TeamContext::class);
+    $platform = app(PlatformAccess::class);
+    $verdicts = new ReflectionProperty(PlatformAccess::class, 'superAdminMemo');
+    $team->force(1);
+    $verdicts->setValue($platform, [7 => true]);
     $this->run->refuseNextAnswer = true;
-    expect(fn () => $this->run->get('http://a.test/frln-page'))->toThrow(LogicException::class, 'could not be reported');
+    expect(fn () => $this->run->get('http://a.test/frln-page'))->toThrow(LogicException::class, 'could not be reported')
+        ->and($team->isForced())->toBeFalse()
+        ->and($verdicts->getValue($platform))->toBe([]);
 
     expect($this->run->get('http://b.test/frln-page'))->toBe('website 2, remembers 2');
 });
