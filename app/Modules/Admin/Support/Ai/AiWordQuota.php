@@ -157,6 +157,30 @@ final readonly class AiWordQuota
     }
 
     /**
+     * The month's words as the bar says them: the chip, its tooltip, and whether few are left. The
+     * tooltip's «đã dùng» is what the month's allowance paid, beside the allowance; what is left counts
+     * the paid lots too.
+     *
+     * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
+     * @return array{quota: string, quotaTip: string, low: bool}
+     */
+    public static function labels(array $state): array
+    {
+        $left = number_format($state['left'], 0, ',', '.');
+
+        return [
+            'quota' => Cast::string(__($state['left'] > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => $left])),
+            'quotaTip' => Cast::string(__('entries.ai.quota_tip', [
+                'limit' => number_format($state['limit'], 0, ',', '.'),
+                'used' => number_format($state['used'] - $state['from_lots'], 0, ',', '.'),
+                'left' => $left,
+            ])),
+            // few: a fifth or less of what the month had, the paid words counted
+            'low' => $state['limit'] + $state['from_lots'] + $state['lots_left'] >= $state['left'] * 5,
+        ];
+    }
+
+    /**
      * How many words a list of texts holds: formatted text read without its markup and entities, words
      * split on white space (Vietnamese syllables count one each, as a reader counts them). Scripts
      * written without spaces would pass as one «word» per sentence, so they are counted by character:

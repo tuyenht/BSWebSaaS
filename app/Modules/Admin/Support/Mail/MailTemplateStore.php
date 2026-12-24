@@ -32,6 +32,16 @@ final class MailTemplateStore
         );
     }
 
+    /** One template in one language, only while the website has no copy of it: false when it has (left as it is). */
+    public function add(string $key, string $locale, string $subject, string $body): bool
+    {
+        $now = now();
+
+        return MailTemplate::query()->insertOrIgnore(
+            [['site_id' => $this->current->id(), 'template_key' => $key, 'locale' => $locale, 'subject' => $subject, 'body' => $body, 'created_at' => $now, 'updated_at' => $now]],
+        ) === 1;
+    }
+
     /** «Về mẫu gốc»: the template's copies in every language go; the number removed. */
     public function forget(string $key): int
     {
