@@ -1094,7 +1094,9 @@ final class Index extends Component
 
         try {
             DB::transaction(function () use ($entry, $translation, $slug, $locale): void {
-                $translation->update(['slug' => $slug]);
+                $translation->fill(['slug' => $slug]);
+                TranslationStatus::beforeSave($entry, $translation);
+                $translation->save();
                 if ($entry->status === 'published') {
                     $routes = app(RouteSync::class);
                     $routes->sync($entry, $locale, $slug);

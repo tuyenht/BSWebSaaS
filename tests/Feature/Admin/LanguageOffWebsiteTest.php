@@ -7,6 +7,8 @@ use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Actions\SaveEntrySeo;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
@@ -57,6 +59,30 @@ it('takes a page\'s language renamed from the list off the website out of the on
     });
 })->with([['draft', 'draft'], ['archived', 'archived'], ['published', 'published']]);
 
+it('takes a page\'s language given another link in the list out too, so its address moves when it is published itself', function (string $status, string $after): void {
+    app(Tenancy::class)->enter(1, function () use ($status, $after): void {
+        $page = lowPage('published');
+        foreach (['vi', 'en'] as $locale) {
+            app(RouteSync::class)->sync($page, $locale, 'low-'.$locale);
+        }
+        $page->update(['status' => $status]);
+        $address = fn (): ?string => SiteRoute::query()->where('entry_id', $page->id)->where('locale', 'vi')->value('path');
+        $old = $address();
+
+        Livewire::actingAs($this->editor)->test(Index::class)->call('saveSlug', $page->ulid, 'lien-ket-moi');
+        expect($page->fresh()->translationFor('vi')?->slug)->toBe('lien-ket-moi')
+            ->and(lowStatuses($page))->toBe(['en' => 'published', 'vi' => $after]);
+
+        if ($status !== 'published') {
+            app(PublishEntry::class)->handle($page->fresh(), 'en', $this->editor);
+            expect(lowStatuses($page))->toBe(['en' => 'published', 'vi' => $after])->and($address())->toBe($old);
+            app(PublishEntry::class)->handle($page->fresh(), 'vi', $this->editor);
+            expect(lowStatuses($page))->toBe(['en' => 'published', 'vi' => 'published']);
+        }
+        expect($address())->toContain('lien-ket-moi')->not->toBe($old);
+    });
+})->with([['draft', 'draft'], ['archived', 'archived'], ['published', 'published']]);
+
 it('publishes the other language without the rewritten one, which goes live when it is published itself', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $page = lowPage('draft');
@@ -89,6 +115,11 @@ it('drops a scheduled page\'s language to a draft when the editor rewrites it, a
 
         $open()->call('save')->assertHasNoErrors();
         expect(lowStatuses($page))->toBe(['en' => 'published', 'vi' => 'published']);
+
+        // the editor's own note is no text visitors read
+        $open()->set('focusKeyword', 'about')->call('save')->assertHasNoErrors();
+        expect($page->fresh()->translationFor('en')?->focus_keyword)->toBe('about')
+            ->and(lowStatuses($page))->toBe(['en' => 'published', 'vi' => 'published']);
 
         $open()->set('title', 'About us, rewritten')->call('save')->assertHasNoErrors();
         expect($page->fresh()->translationFor('en')?->title)->toBe('About us, rewritten')

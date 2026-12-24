@@ -97,6 +97,8 @@ final readonly class ApplyEntryWorkflowTransition
             if ($entry->trashed()) {
                 throw new AuthorizationException(__('entries.err_publish_forbidden'));
             }
+            // the language too: a save that finished while this waited may have changed its status
+            $translation->refresh();
             $entry->loadMissing('taxonomies');   // read once for the checks and the address below
 
             // An entry created before the workflow was switched on carries no state yet: live

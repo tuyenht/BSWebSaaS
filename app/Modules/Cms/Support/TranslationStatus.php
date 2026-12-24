@@ -14,7 +14,9 @@ use App\Modules\Cms\Models\EntryTranslation;
  * Taking an entry off the website leaves its languages as they are: `published` on an offline entry
  * means "this text is the one that was on the website", so the language comes back with the entry. A
  * text written while the entry is offline is not that text any more: it takes the entry's status and
- * goes on the website only by being published or approved itself. An unchanged text keeps its status.
+ * goes on the website only by being published or approved itself, or with the whole page when its time
+ * comes (PublishScheduledEntry publishes every language). An unchanged text keeps its status, and so does
+ * one whose focus keyword alone changed: the editor's own note, which visitors never see.
  */
 final class TranslationStatus
 {
@@ -34,7 +36,7 @@ final class TranslationStatus
             $translation->status = self::of($entry);
         } elseif ($entry->status !== EntryStatus::Published->value
             && $translation->status === EntryStatus::Published->value
-            && $translation->isDirty()) {
+            && array_diff_key($translation->getDirty(), ['focus_keyword' => true]) !== []) {
             $translation->status = self::of($entry);
         }
     }

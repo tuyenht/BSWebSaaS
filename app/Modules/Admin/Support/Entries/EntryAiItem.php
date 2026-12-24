@@ -216,7 +216,8 @@ final readonly class EntryAiItem implements AiTranslatable
                 'slug' => trim(Cast::string($target->getAttribute('slug'))) !== '' ? Cast::string($target->getAttribute('slug')) : $this->slugs->make($this->entry, $to, $title),
             ] + $text);
             if ($target->exists) {
-                TranslationStatus::beforeSave($this->entry, $target);   // a new one starts as a draft
+                // a new one starts as a draft; the entry as it stands under the row lock, not as the job began
+                TranslationStatus::beforeSave(Entry::withTrashed()->findOrFail($this->entry->id), $target);
             }
             $target->save();
             $this->media->reconcile($this->entry);
