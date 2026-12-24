@@ -55,6 +55,31 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Public price page
+    |--------------------------------------------------------------------------
+    |
+    | enabled — the one switch of the public price page on the platform's host (/bang-gia, /en/pricing).
+    | Off by default: both addresses then answer "not found", kept out of search engines, with the words
+    | «Bảng giá đang được cập nhật». What the page shows is the sales catalog alone.
+    |
+    | Before it is switched on: the catalog's plans, prices and approved texts are the ones to sell; a
+    | support channel is set and not left blank on the console (Cài đặt › Thông tin, else config/support.php),
+    | since every button leads there while customers cannot pay by themselves, and a plan has none without it; staff can take an order, confirm its payment and issue its invoice.
+    |
+    | «Chọn gói», «upgrades apply at once» and the "in stock" told to search engines wait for the platform
+    | switch billing.checkout_enabled (Billing\Support\CheckoutSwitch) and, for the button, for sign-up
+    | (config/signup.php) to be open. Before that switch is turned on: sign-up keeps the plan and the period
+    | the button carries (?goi=&ky=), and the customer's own screens can pay for a plan, upgrade it and add a
+    | feature.
+    |
+    */
+
+    'price_page' => [
+        'enabled' => (bool) env('PRICE_PAGE_ENABLED', false),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Promotions
     |--------------------------------------------------------------------------
     |
@@ -67,10 +92,16 @@ return [
     |   exactly these numbers runs at once.
     | - ceiling_bp: the most a discount may take off without a legal basis on file. A percent above it is
     |   approved only with that basis written down. Above approval_over_bp, every amount waits too.
+    |   A running promotion follows today's number: a percent without a legal basis on file, and every amount,
+    |   never passes this percent of what it is taken off, whoever approved it. A percent with a legal basis
+    |   does not follow it. Lowering approval_over_bp changes no running percent (it says who approves at
+    |   submission); an amount that needed no approval never passes it either, so raising the ceiling does
+    |   not widen one.
     | - code_attempts, code_window_seconds: how many codes that do not work may be typed within how long.
     |
-    | A number missing here reads as 0, the strict side: every promotion then waits. Fixed here, changed by a
-    | reviewed change only: these are rules of the platform, not settings.
+    | A number missing here reads as 0, the strict side: every promotion then waits, and a discount held to
+    | the number gives nothing. Fixed here, changed by a reviewed change only: these are rules of the platform,
+    | not settings.
     |
     */
 

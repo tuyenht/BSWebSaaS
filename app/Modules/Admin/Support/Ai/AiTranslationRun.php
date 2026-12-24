@@ -82,8 +82,8 @@ use Throwable;
  *  - The mark: «AI vừa dịch — chưa kiểm» on the language bar and the report under it, kept in the
  *    cache (marks()) until that version is next saved from the editor (forget()). Written after commit.
  *
- * An editor that keeps every language in one form until «Lưu» (AiFormTexts, board 12's file drawer) uses
- * fill() instead of plan() and run(): the same guards, hold, charge and record, but the source is the
+ * An editor that keeps every language in one form until «Lưu» (AiFormTexts: board 12's file drawer,
+ * board 10's category panel) uses fill() instead of plan() and run(): the same guards, hold, charge and record, but the source is the
  * form's, only boxes still empty are filled, and the texts are handed back to the form: nothing is
  * written and nothing is marked.
  *
@@ -634,7 +634,7 @@ final readonly class AiTranslationRun
         $why = match ($this->ai->reserve($slot, $words, $state['limit'])) {
             AiReserve::Held => null,
             AiReserve::Full => 'entries.ai.err_held',
-            AiReserve::Expiring => 'entries.ai.err_expiring',
+            AiReserve::Expiring => AiWordsShort::expiringKey(),
             AiReserve::Busy => 'entries.ai.err_busy',
         };
         if ($why !== null) {

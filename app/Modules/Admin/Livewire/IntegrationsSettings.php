@@ -7,12 +7,14 @@ namespace App\Modules\Admin\Livewire;
 use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
 use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
+use App\Modules\Admin\Support\Settings\PrivacyPageReminder;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
@@ -189,6 +191,10 @@ final class IntegrationsSettings extends Component
     /** @var list<string> the tools whose test found no own domain to run on */
     #[Locked]
     public array $needsDomain = [];
+
+    /** @var list<string> the measuring and advertising tools saved as on with an id of their own */
+    #[Locked]
+    public array $liveTools = [];
 
     public function boot(): void
     {
@@ -367,7 +373,7 @@ final class IntegrationsSettings extends Component
         }
 
         $member = auth()->user();
-        $mailbox = Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'));
+        $mailbox = app(PlatformBrand::class)->helpMailbox();
         Notification::route('mail', $mailbox)->notify(new TrackingHelpRequestNotification(
             Cast::string(Site::query()->whereKey($siteId)->value('name')),
             app(SiteResolver::class)->primaryHostFor($siteId) ?? '',
@@ -376,7 +382,7 @@ final class IntegrationsSettings extends Component
         ));
         Audit::record('settings.integrations.help_requested');
 
-        $this->notify(__('admin.int.help_sent', ['platform' => Cast::string(config('admin.brand.name'))]));
+        $this->notify(__('admin.int.help_sent', ['platform' => app(PlatformBrand::class)->name()]));
     }
 
     /** A code was typed or pasted: reduce a pasted tag to its code, then check it. */
@@ -594,6 +600,7 @@ final class IntegrationsSettings extends Component
             'changes' => $this->unsavedCount(),
             'stamp' => $this->stampText(),
             'board' => $this->board(),
+            'policyNote' => $paused || $this->liveTools === [] ? null : app(PrivacyPageReminder::class)->for($this->actingUser()),
         ]);
         $view->title(__('admin.int.title'));
 
@@ -1150,11 +1157,15 @@ final class IntegrationsSettings extends Component
         $rows = $box->all();
         $readable = $box->readableSecrets();
         $this->strategy = $this->scope = $this->sample = $this->secrets = $this->secretReplace = $this->secretSaved = [];
+        $this->liveTools = [];
         foreach (TrackingProviders::all() as $tool => $def) {
             $row = $rows[$tool] ?? null;
             $on = $row instanceof SiteIntegration && $row->enabled;
             $this->on[$tool] = $on;
             $this->ids[$tool] = $row instanceof SiteIntegration ? (string) $row->public_id : '';
+            if ($on && in_array($def['consent'], ['analytics', 'marketing'], true) && TrackingProviders::accepts($tool, $this->ids[$tool])) {
+                $this->liveTools[] = $tool;
+            }
             if ($on) {
                 $this->recommend($tool);
                 if ($row->load_strategy !== null) {

@@ -15,6 +15,7 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Contracts\EdgeCache;
 use App\Modules\Shared\Support\EdgePurgeAnswer;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\SiteSearchWords;
 use App\Modules\Storefront\EdgeCache\EdgeCachePurges;
 use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
@@ -222,9 +223,10 @@ function customPlanSetsUp(): void
 }
 
 /**
- * Takes back the platform's promotions, whose tables hold checkouts and catalog items, on the privileged
- * connection, inside the caller's transaction when it has one. Refused, with nothing taken back, once a
- * promotion was approved or used. billingPromotionsUp() builds them again, empty.
+ * Takes back the platform's promotions, whose tables hold checkouts and catalog items, and what they take off
+ * the lines of a checkout, on the privileged connection, inside the caller's transaction when it has one.
+ * Refused, with nothing taken back, once a promotion was approved or used, or an order discounted.
+ * billingPromotionsUp() builds them again, empty.
  */
 function billingPromotionsDown(): void
 {
@@ -241,8 +243,15 @@ function billingPromotionsRun(string $way): void
     $default = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_admin');
     try {
-        $migration = require database_path('migrations/2140_01_01_000000_create_billing_promotion_tables.php');
-        DB::transactionLevel() > 0 ? $migration->{$way}() : DB::transaction(fn () => $migration->{$way}());
+        // the discount of the checkout lines reads the promotions' uses: built after their tables, taken back before
+        $files = ['2140_01_01_000000_create_billing_promotion_tables', '2141_01_01_000000_add_promotion_discount_to_billing_checkout_lines',
+            '2141_01_01_000100_validate_promotion_discount_of_billing_checkout_lines'];
+        $run = function () use ($files, $way): void {
+            foreach ($way === 'up' ? $files : array_reverse($files) as $file) {
+                (require database_path("migrations/{$file}.php"))->{$way}();
+            }
+        };
+        DB::transactionLevel() > 0 ? $run() : DB::transaction($run);
     } finally {
         DB::setDefaultConnection($default);
     }
@@ -309,6 +318,37 @@ function aiWordsPlan(int $words, int $tenant = 1): void
     $admin->table('tenants')->where('id', $tenant)->update(['plan_id' => $plan]);
     // every website of the customer carries its plan, as ChangeCustomerPlan keeps it
     $admin->table('sites')->where('tenant_id', $tenant)->update(['plan_id' => $plan]);
+}
+
+/** $units AI words customer $tenant bought beside its plan's, usable for 30 more days (committed at once). */
+function aiWordsBought(int $units, int $tenant = 1): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $ulid = (string) Str::ulid();
+    $item = (int) $admin->table('billing_items')->insertGetId([
+        'code' => 'bought.'.Str::lower(Str::random(12)), 'kind' => 'ai_pack', 'recurrence' => 'once',
+        'scope' => 'account', 'book' => 'words', 'units' => $units, 'valid_months' => 12,
+    ]);
+    // one transaction: a purchase is checked against its lines when it commits
+    $checkout = $admin->transaction(function () use ($admin, $ulid, $tenant, $item): int {
+        $id = (int) $admin->table('billing_checkouts')->insertGetId([
+            'ulid' => $ulid, 'code' => Str::upper(Str::random(10)), 'tenant_id' => $tenant, 'site_id' => null, 'purpose' => 'topup',
+            'net_vnd' => 100_000, 'vat_vnd' => 0, 'amount_vnd' => 100_000, 'pricing_version' => 1,
+            'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(3),
+        ]);
+        $admin->table('billing_checkout_lines')->insert([
+            'checkout_id' => $id, 'item_id' => $item, 'label' => 'Gói AI', 'quantity' => 1, 'unit_price_vnd' => 100_000,
+            'net_vnd' => 100_000, 'tax_code' => 'none', 'vat_rate_bp' => 0,
+        ]);
+
+        return $id;
+    });
+    $admin->table('ai_credit_lots')->insert([
+        'ulid' => $ulid, 'tenant_id' => $tenant, 'checkout_id' => $checkout, 'book' => 'words',
+        'units_total' => $units, 'units_left' => $units,
+        'expires_at' => now('UTC')->addDays(30)->format('Y-m-d H:i:s.uP'),
+        'created_at' => now('UTC')->subDays(60)->format('Y-m-d H:i:s.uP'),
+    ]);
 }
 
 /** The permanent code of a site, the first folder of its media keys (read on the privileged connection). */
@@ -435,6 +475,16 @@ function postLivewire(string $url, string $snapshot, string $method, array $para
     return test()->call('POST', $url, server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_LIVEWIRE' => '1'], content: (string) json_encode([
         'components' => [['snapshot' => $snapshot, 'updates' => [], 'calls' => [['method' => $method, 'params' => $params, 'metadata' => []]]]],
     ]));
+}
+
+/**
+ * Fills the shared copy of the platform's name and support channels, as an earlier request would have
+ * (every test starts with an empty cache), and forgets what this process remembers of it.
+ */
+function warmPlatformBrand(): void
+{
+    app(PlatformBrand::class)->name();
+    app()->forgetInstance(PlatformBrand::class);
 }
 
 /**

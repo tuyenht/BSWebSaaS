@@ -474,6 +474,20 @@ describe('under an approval workflow', function (): void {
         });
     });
 
+    it('is not a section the move dialog gives a reason for, though its workflow would refuse the post', function (): void {
+        pscIn(fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]));
+        $service = pscPost($this->services, 'published');
+        pscIn(fn () => $service->translations()->create(['locale' => 'en', 'title' => 'A service', 'slug' => 'a-service', 'status' => 'published', 'body' => ['blocks' => []]]));
+        $sections = fn (): array => pscIn(fn (): array => app(MoveEntryToSection::class)->sectionsFor($service->fresh(), $this->member, 'vi'));
+
+        // a section the plan gives: refused by its workflow, for a reason the dialog names it with
+        config(['tenancy.writes_by_plan' => false]);
+        expect($sections()['refused'])->toBe(['posts'])->and($sections()['refusal'])->not->toBeNull();
+
+        config(['tenancy.writes_by_plan' => true]);
+        expect($sections())->refused->toBe([])->refusal->toBeNull()->open->not->toContain('posts');
+    });
+
     it('comes off the website from the tab of a language it is not written in, in the one it has, and no version is made', function (string $written): void {
         pscIn(function (): void {
             foreach (['en', 'ja'] as $locale) {
@@ -828,6 +842,47 @@ it('keeps the categories of the section as they are: none added, changed or take
     // the same write goes through while the plans decide nothing
     config(['tenancy.writes_by_plan' => false]);
     expect($refused(fn () => app(CreateTaxonomy::class)->handle('post_cat', $this->news, $named('Mới nữa'))))->toBeNull();
+});
+
+it('counts no one as editing a post whose section the plan does not give: its form cannot be saved', function (): void {
+    [$closed, $open] = [pscPost($this->news), pscPost($this->services)];
+    pscIn(function () use ($closed, $open): void {
+        $form = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $closed->ulid])->assertDontSeeHtml('data-edit-presence');
+        Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid])->assertSeeHtml('data-edit-presence');
+
+        // another write since: the save is refused with the plan's words, never with the overwrite question
+        $closed->translations()->update(['title' => 'Tên khác']);
+        $form->call('savedByAnother')->assertReturned(null);
+    });
+});
+
+it('redraws a form in a closed section without reading the post or its categories again', function (): void {
+    $post = pscPost($this->news);
+    $form = pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->assertSet('sectionShut', 'Tin tức'));
+    $reads = fn (): array => pscIn(function () use ($form): array {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $form->refresh()->assertDontSeeHtml('data-edit-presence');
+        DB::disableQueryLog();
+
+        return array_values(array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $sql): bool => str_contains($sql, 'from "entries"') || str_contains($sql, '"entry_taxonomies"')));
+    });
+    $closed = $reads();
+    config(['tenancy.writes_by_plan' => false]);   // no section is closed: nothing is asked of one
+
+    expect($closed)->toBe($reads());
+});
+
+it('looks again whether the section is closed with a save that files the post anew', function (): void {
+    $post = pscPost($this->news);
+    $under = pscCategory('noi-bo', $this->news);
+    $form = pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->assertSet('sectionShut', 'Tin tức'));
+
+    config(['tenancy.writes_by_plan' => false]);   // the plan gives the section again while the form is open
+    pscIn(function () use ($form, $under): void {
+        $form->set('categoryId', $under->id)->call('save')->assertHasNoErrors()
+            ->assertSet('sectionShut', null)->assertSeeHtml('data-edit-presence');
+    });
 });
 
 it('keeps the product categories as they are while the plan takes no products: none added, changed or moved, and one may be merged or deleted', function (): void {

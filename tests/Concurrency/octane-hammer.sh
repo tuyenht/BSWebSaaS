@@ -8,6 +8,8 @@
 # site's owner from two browsers, interleaved, must each see only their own member.
 # A third leg takes a permission away from another process once every worker has loaded the
 # permissions: no worker may still let it through (STALE).
+# A fourth leg suspends one of two websites whose sign-in page is open in a browser: from then on that tab's
+# Livewire updates are refused on every worker, and those of the website still open go on.
 #
 # Run on-demand inside the app container (NOT part of the default CI suite, which
 # runs against Postgres directly in one process):
@@ -56,7 +58,18 @@ app(ProvisionSite::class)->handle(new ProvisionSiteData(tenantName:"Other",siteN
 echo "▶ booting Octane (frankenphp) on :${PORT}…"
 php artisan octane:start --server=frankenphp --host=127.0.0.1 --port="${PORT}" &>/tmp/octane-hammer.log &
 OCT=$!
-trap 'kill "${OCT}" 2>/dev/null || true' EXIT
+# What failed is told however the run ends: a later setup step that stops it must not hide a leak found before.
+report() {
+    if [[ -s "${FAILS:-}" ]]; then
+        echo "❌ $(wc -l <"${FAILS}") request(s) FAILED (server errors, not isolation) — see /tmp/octane-hammer.log and storage/logs:"
+        head -20 "${FAILS}"
+    fi
+    if [[ -s "${LEAKS:-}" ]]; then
+        echo "❌ TENANT LEAK DETECTED across interleaved requests:"
+        cat "${LEAKS}"
+    fi
+}
+trap 'report; kill "${OCT}" 2>/dev/null || true' EXIT
 
 for _ in $(seq 1 30); do
     curl -fsS "${BASE}/up" >/dev/null 2>&1 && break
@@ -168,17 +181,64 @@ if [[ -s "${STALE}" ]]; then
     head -5 "${STALE}"
 fi
 
-if [[ -s "${FAILS}" ]]; then
-    echo "❌ $(wc -l <"${FAILS}") request(s) FAILED (server errors, not isolation) — see /tmp/octane-hammer.log and storage/logs:"
-    head -20 "${FAILS}"
+echo "▶ open tabs: one of two websites is suspended while its sign-in page is open in a browser…"
+# Livewire judges the page an update came from, and skips that for a component of the same page of the same
+# website as the one before it. A worker that kept that memory from one request to the next would let the tab
+# through after the suspension, so the last update every worker serves before it is one of that very tab.
+OPENTAB="$(mktemp)"
+export OPENTAB
+for host in anvinh.platform.test other.platform.test; do
+    jar="$(mktemp)"
+    page="$(mktemp)"
+    curl -fsS -c "${jar}" -A octane-hammer -H "Host: ${host}" "${BASE}/admin/login" -o "${page}"
+    # The page's own form token and snapshot, as its script sends them back.
+    php -r '
+        $html = (string) file_get_contents($argv[1]);
+        $ok = preg_match("/data-csrf=\"([^\"]+)\"/", $html, $token) && preg_match("/wire:snapshot=\"([^\"]*)\"/", $html, $snapshot);
+        if (! $ok) {
+            fwrite(STDERR, "no snapshot or form token on the sign-in page\n");
+            exit(1);
+        }
+        echo json_encode(["_token" => $token[1], "components" => [["snapshot" => html_entity_decode($snapshot[1], ENT_QUOTES), "updates" => (object) [], "calls" => []]]]);
+    ' "${page}" > "${page}.json"
+    declare -x "TAB_${host%%.*}=${page}.json" "TABJAR_${host%%.*}=${jar}"
+done
+#   tab_probe <n> <site> <code wanted>
+# A tab that goes on working (200) is the fault looked for; any other unexpected code is a failed request.
+tab_probe() {
+    local tab="TAB_$2" jar="TABJAR_$2" code
+    code=$(curl -s -o /dev/null -w '%{http_code}' -b "${!jar}" -A octane-hammer -H "Host: $2.platform.test" \
+        -H 'Content-Type: application/json' -H 'X-Livewire: 1' --data-binary "@${!tab}" "${BASE}/livewire/update")
+    if [[ "${code}" == "$3" ]]; then
+        return
+    fi
+    if [[ "${code}" == 200 ]]; then
+        echo "OPEN TAB of $2 n=$1: got 200, wanted $3" >> "${OPENTAB}"
+    else
+        echo "FAIL host=$2.platform.test path=/livewire/update n=$1 got=${code}, wanted $3" >> "${FAILS}"
+    fi
+}
+export -f tab_probe
+
+seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c '
+    if (( {} % 2 == 0 )); then tab_probe {} anvinh 200
+    else                       tab_probe {} other  200; fi
+'
+seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c 'tab_probe {} other 200'
+quietly php artisan tinker --execute '
+DB::connection("pgsql_admin")->update("update sites set status = ? where id = (select site_id from domains where hostname = ?)", ["suspended", "other.platform.test"]);
+'
+seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c 'tab_probe {} other 403'
+seq 1 "${REQUESTS}" | xargs -P "${CONCURRENCY}" -I{} bash -c 'tab_probe {} anvinh 200'
+if [[ -s "${OPENTAB}" ]]; then
+    echo "❌ OPEN TAB: $(wc -l <"${OPENTAB}") update(s) of a suspended website were not refused:"
+    head -5 "${OPENTAB}"
 fi
-if [[ -s "${LEAKS}" ]]; then
-    echo "❌ TENANT LEAK DETECTED across interleaved requests:"
-    cat "${LEAKS}"
-fi
-if [[ -s "${FAILS}" || -s "${LEAKS}" || -s "${STALE}" ]]; then
+
+if [[ -s "${FAILS}" || -s "${LEAKS}" || -s "${STALE}" || -s "${OPENTAB}" ]]; then
     exit 1
 fi
 
 echo "✅ No tenant leak across ${REQUESTS} storefront + ${REQUESTS} support-session admin requests, interleaved on a real Octane worker pool."
 echo "✅ A permission taken away by another process was refused on all ${REQUESTS} following requests, on every worker."
+echo "✅ The open tab of a suspended website was refused in all ${REQUESTS} updates, on every worker; the same page of a website still open went on working."

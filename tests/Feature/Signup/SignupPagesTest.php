@@ -982,11 +982,11 @@ it('answers not found on every sign-up address while sign-up is switched off', f
     Notification::assertNothingSent();
 })->with([
     ['GET', '/dang-ky'], ['POST', '/dang-ky'], ['POST', '/dang-ky/xac-minh'], ['POST', '/dang-ky/gui-lai-ma'], ['POST', '/dang-ky/doi-email'], ['POST', '/dang-ky/lam-lai'],
-    ['POST', '/dang-ky/website'], ['POST', '/dang-ky/thu-lai'], ['POST', '/dang-ky/vao-quan-tri'], ['GET', '/dang-ky/tien-do'], ['GET', '/dang-ky/kiem-dia-chi?slug=tanphat'],
+    ['POST', '/dang-ky/website'], ['POST', '/dang-ky/thu-lai'], ['POST', '/dang-ky/vao-quan-tri'], ['POST', '/dang-ky/dang-xuat'], ['GET', '/dang-ky/tien-do'], ['GET', '/dang-ky/kiem-dia-chi?slug=tanphat'],
 ]);
 
 it('serves the sign-up routes on the sign-up host only', function (): void {
-    foreach (['signup.start', 'signup.store', 'signup.verify', 'signup.resend', 'signup.change-email', 'signup.restart', 'signup.website', 'signup.retry', 'signup.handoff', 'signup.progress', 'signup.address'] as $name) {
+    foreach (['signup.start', 'signup.store', 'signup.verify', 'signup.resend', 'signup.change-email', 'signup.restart', 'signup.website', 'signup.retry', 'signup.handoff', 'signup.leave', 'signup.progress', 'signup.address'] as $name) {
         expect(app('router')->getRoutes()->getByName($name)?->getDomain())->toBe('signup.test');
     }
     $status = $this->post('https://'.config('tenancy.platform_host').'/dang-ky', ['email' => 'an@example.vn'])->getStatusCode();
@@ -1218,6 +1218,7 @@ it('starts nothing over without the session\'s CSRF token, nor by an address', f
 });
 
 it('reads no table on the pages and keeps each form post within its query budget', function (): void {
+    warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
     // whether Google may be offered is asked once a minute, for every visitor
     expect(countQueries(fn () => suPage()))->toBeLessThanOrEqual(1)
         ->and(countQueries(fn () => suPage()))->toBe(0);

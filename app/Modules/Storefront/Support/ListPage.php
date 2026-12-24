@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Support;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
@@ -12,6 +13,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -185,7 +187,9 @@ final readonly class ListPage
      */
     public function chips(Taxonomy $current, string $locale): array
     {
-        $parentId = $current->parent_id;
+        $hidden = app(HiddenSections::class);
+        // a section nested in one the website's plan hides stands on its own: its parent is not named
+        $parentId = $current->parent_id !== null && $hidden->hidesCategory((int) $current->parent_id) ? null : $current->parent_id;
         $family = Taxonomy::query()
             ->where(function (Builder $family) use ($current, $parentId): void {
                 $family->whereKey($current->id)->orWhere('parent_id', $current->id);
@@ -193,6 +197,7 @@ final readonly class ListPage
                     $family->orWhere('taxonomies.id', $parentId)->orWhere('parent_id', $parentId);
                 }
             })
+            ->tap(static fn (Builder $query) => $hidden->exceptCategories($query))
             ->with('translations')
             ->orderBy('position')
             ->orderBy('id')
@@ -280,13 +285,16 @@ final readonly class ListPage
 
     /**
      * Product cards: the first photo (with its master width for srcset) and the primary category's
-     * name as the label.
+     * name as the label. `offer` (the price and stock the site shows, CatalogMode::offer) is there only
+     * when there is something to show; a caller that prints neither passes $offers false and need not
+     * read those columns.
      *
      * @param  iterable<Product>  $products
-     * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string}>
+     * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string, offer?: array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string}}>
      */
-    public function productCards(iterable $products, string $locale): array
+    public function productCards(iterable $products, string $locale, bool $offers = true): array
     {
+        $mode = $offers ? app(CatalogMode::class) : null;
         $cards = [];
         foreach ($products as $product) {
             $translation = $product->translationFor($locale);
@@ -296,6 +304,7 @@ final readonly class ListPage
             $category = $product->primaryCategory();
             $media = $product->images->first()?->media;
             $key = $media?->storage_key;
+            $offer = $mode?->offer($product);
 
             $cards[] = [
                 'title' => $translation->name,
@@ -306,6 +315,7 @@ final readonly class ListPage
                 'date' => '',
                 'datetime' => '',
                 'label' => $category?->translationFor($locale)->name ?? '',
+                ...($offer !== null ? ['offer' => $offer] : []),
             ];
         }
 

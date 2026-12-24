@@ -354,6 +354,31 @@ describe('products in a plan without them', function (): void {
         });
     });
 
+    it('undoes a restore of the time the plan had products by the Trash alone: the draft stays a draft', function (): void {
+        $member = plwMember();
+        [$one, $two, $three] = [plwProduct('Đồ gá một'), plwProduct('Đồ gá hai'), plwProduct('Đồ gá ba')];
+        app(Tenancy::class)->enter(1, fn () => Product::query()->update(['status' => 'published']));
+        $list = fn () => Livewire::actingAs($member)->test(ProductIndex::class);
+
+        plwIn(1, fn () => SiteFeature::query()->create(['feature_key' => 'module.catalog', 'value' => true]));
+        [$row, $rows] = plwIn(1, function () use ($list, $one, $two, $three): array {
+            $list()->call('toggleSelect', [$one->ulid, $two->ulid, $three->ulid])->call('bulkTrash');
+
+            return [
+                $list()->call('setTab', 'trash')->call('restore', $one->ulid),
+                $list()->call('setTab', 'trash')->call('toggleSelect', [$two->ulid, $three->ulid])->call('bulkRestore'),
+            ];
+        });
+        expect(plwIn(1, fn (): array => Product::query()->pluck('status')->all()))->toBe(['draft', 'draft', 'draft']);
+
+        plwIn(1, fn () => SiteFeature::query()->where('feature_key', 'module.catalog')->delete());
+        plwIn(1, function () use ($row, $rows): void {
+            $row->call('undoLast');
+            $rows->call('undoLast');
+            expect(Product::onlyTrashed()->pluck('status')->all())->toBe(['draft', 'draft', 'draft']);
+        });
+    });
+
     it('takes a slip back: a product moved to the Trash a moment ago returns as it was, a later one does not', function (): void {
         $member = plwMember();
         [$one, $two, $three] = [plwProduct('Đồ gá một'), plwProduct('Đồ gá hai'), plwProduct('Đồ gá ba')];
@@ -983,6 +1008,7 @@ describe('a content pack', function (): void {
         [$exit, $output] = ContentPacks::load('demo-co', ['post:giai-thuong-mau']);
 
         expect($exit)->toBe(1)->and($output)->toContain('rolled back; nothing was changed')
+            ->and($output)->toContain(__('entries.err_plan_section_read_only', ['section' => 'Tin tức']))
             ->and(plwIn($this->packSite, fn (): bool => $post->fresh()->trashed()))->toBeTrue();
     });
 
