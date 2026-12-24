@@ -26,7 +26,10 @@ use Throwable;
  * Queued (ShouldQueue) so the inviter's reply returns at once. Everything is composed AT DISPATCH,
  * inside the request: a queue worker has no request host to build the link's absolute URL, and no
  * site context to read names from. Worker plumbing mirrors ResetPasswordLinkNotification:
- * WithinSite isolation + re-applied tenant mailer + bounded retries + audited final failure.
+ * WithinSite isolation + re-applied mailer + bounded retries + audited final failure.
+ *
+ * Through the platform's outbox only, never the website's own: the link proves who reads the address
+ * and opens an account that may belong to other websites too (TenantMailer::applyPlatform()).
  *
  * Encrypted on the queue (ShouldBeEncrypted): the link carries a one-time token, never kept readable in Valkey.
  */
@@ -76,9 +79,14 @@ final class MemberInvitationNotification extends Notification implements ShouldB
         return app(MailTemplates::class)->isOff('team_invite') ? [] : ['mail'];
     }
 
+    protected function platformOutboxOnly(): bool
+    {
+        return true;
+    }
+
     public function toMail(object $notifiable): MailMessage
     {
-        $this->applyTenantMailer();
+        $this->applyPlatformMailer();
 
         $roles = implode(', ', array_map(
             static fn (array $role): string => RoleLabel::forName($role['name'], $role['system']),
