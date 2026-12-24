@@ -54,7 +54,8 @@ use Throwable;
  *  - No free slot, or words held elsewhere for a moment: the step is put back for some ten seconds, for
  *    WAIT_SECONDS at most.
  *  - $tries is 1: a worker killed in the middle leaves the job to be handed out once more after the
- *    connection's retry_after, which ends in failed(). What the steps before wrote stands.
+ *    connection's retry_after, which ends in failed(). What the steps before wrote stands, and a step that
+ *    landed goes on to the next one from there.
  */
 final class WritePostStep implements ShouldQueue
 {
@@ -137,11 +138,17 @@ final class WritePostStep implements ShouldQueue
         };
     }
 
-    /** The worker died, ran out of time, or the step broke outside a call: the draft says so and can be continued. */
+    /**
+     * The worker died, ran out of time, or the step broke outside a call: the draft says so and can be continued.
+     * When this step's text did land, the next one may not have been queued any more: it is queued here. One queued
+     * twice runs once (isCurrent(), and one step per draft at a time).
+     */
     public function failed(?Throwable $e = null): void
     {
+        $tenancy = app(Tenancy::class);
         try {
-            $this->rest(app(Tenancy::class), 'fault');
+            $tenancy->enter($this->siteId, fn () => $this->queueNext());
+            $this->rest($tenancy, 'fault');
         } catch (Throwable $error) {
             report($error);
         }
@@ -327,11 +334,11 @@ final class WritePostStep implements ShouldQueue
         return $goesOn ? 'next' : 'rests';
     }
 
-    /** Queue the step after this one, unless the person did something since. */
+    /** Queue the step after this one once it stands in the draft, unless the person did something since. */
     private function queueNext(): void
     {
         $draft = AiPostDraft::query()->whereKey($this->draftId)->first();
-        if ($draft !== null && $draft->run === $this->run && $draft->status === AiPostDraftStatus::Queued) {
+        if ($draft !== null && $draft->run === $this->run && $draft->step !== $this->step && $draft->status === AiPostDraftStatus::Queued) {
             self::send($draft, $this->othersWait() ? self::TURN_SECONDS : null);
         }
     }

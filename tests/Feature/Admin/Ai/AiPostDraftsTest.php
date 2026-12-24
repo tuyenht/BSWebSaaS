@@ -136,8 +136,14 @@ function apdOn(Closure $do, int $site = 1): mixed
 
 function apdSwitch(bool $on, int $site = 1): void
 {
+    apdGive('ai.write_post', $on, $site);
+}
+
+/** The platform's own value of a feature or limit for website $site, over its plan's. */
+function apdGive(string $key, bool|int $value, int $site = 1): void
+{
     DB::connection('pgsql_admin')->table('site_features')->upsert(
-        [['site_id' => $site, 'feature_key' => 'ai.write_post', 'value' => $on ? 'true' : 'false', 'created_at' => now(), 'updated_at' => now()]],
+        [['site_id' => $site, 'feature_key' => $key, 'value' => json_encode($value), 'created_at' => now(), 'updated_at' => now()]],
         ['site_id', 'feature_key'], ['value', 'updated_at'],
     );
     app()->forgetScopedInstances();
@@ -458,6 +464,26 @@ it('takes the charge back with the text when the text cannot be stored, and logs
         ->and(implode("\n", $logged))->toContain('SQLSTATE 23514')->not->toContain('chữ1')->not->toContain('nhà xưởng');
 });
 
+it('goes on from a step that landed when its worker went before it queued the next one', function (): void {
+    $draft = apdOutlined($this->user);
+    apdWrite($this->user, $draft);
+    apdWork(1);
+    $landed = Queue::pushed(WritePostStep::class)->firstWhere('step', 'row:1');
+    // everything queued so far is gone; the draft stands at the next step
+    Queue::fake();
+    expect(apdRow())->status->toBe('queued')->step->toBe('row:2')->run->toBe($landed->run);
+
+    $landed->failed(new Exception('attempted too many times'));
+    $landed->failed(new Exception('attempted too many times'));   // handed out twice: the second one queued does nothing
+    expect(Queue::pushed(WritePostStep::class)->pluck('step')->all())->toBe(['row:2', 'row:2']);
+    apdWork();
+    expect($this->writer->asked)->toBe(['outline', 'row 1', 'row 2', 'row 0', 'finish'])->and(apdUsed())->toBe(660);
+
+    // and never once the person stopped it, or the post is whole
+    $landed->failed();
+    expect(apdRow())->status->toBe('done')->error_code->toBeNull()->and(apdWork())->toBe(0);
+});
+
 it('shows a draft whose worker died as one to continue, and keeps what was written', function (): void {
     $draft = apdOutlined($this->user);
     apdOn(fn (AiPostDrafts $d): array => $d->write($this->user, $draft['ulid'], $draft['run']));
@@ -513,7 +539,7 @@ it('asks again before every step who may and whether the website has it', functi
         'service' => config(['bs-ai.write_post.enabled' => false]),
         'role' => $admin->table('model_has_roles')->where('model_id', $this->user->id)->delete(),
         'trash' => $admin->table('entries')->where('id', $post)->update(['deleted_at' => now()]),
-        'suspended' => $admin->table('sites')->where('id', 1)->update(['status' => 'suspended']),
+        'suspended', 'provisioning' => $admin->table('sites')->where('id', 1)->update(['status' => $change]),
     };
     app(TeamContext::class)->forget();
     apdWork();
@@ -522,7 +548,7 @@ it('asks again before every step who may and whether the website has it', functi
         ->and(apdRow())->status->toBe('failed')->error_code->toBe($code)
         ->and(apdUsed())->toBe(300)
         ->and(apdOn(fn (AiPostDrafts $d): array => $d->resume($this->user->fresh(), $draft['ulid'], apdRow()->run)))->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_'.$code)]);
-})->with([['feature', 'plan'], ['service', 'off'], ['role', 'right'], ['trash', 'right'], ['suspended', 'site']]);
+})->with([['feature', 'plan'], ['service', 'off'], ['role', 'right'], ['trash', 'right'], ['suspended', 'site'], ['provisioning', 'site']]);
 
 it('refuses the next step to a person whose platform role was taken away, in a worker that lives on', function (): void {
     $operator = User::factory()->create();
@@ -722,6 +748,45 @@ it('refuses to start without the plan, the right, or for a page and a legal docu
     Queue::assertNothingPushed();
 });
 
+it('spends no words on a post in a section the plan only lets be read, and keeps what was written', function (): void {
+    config(['tenancy.writes_by_plan' => true]);
+    apdGive('sections.news', true);
+    $post = apdPost();
+    app(Tenancy::class)->enter(1, function () use ($post): void {
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        ContentSection::query()->create(['key' => 'news', 'label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 1]);
+        Entry::query()->findOrFail($post)->assignCategories([$category->id]);
+    });
+    $draft = apdOutlined($this->user, $post);
+    apdWrite($this->user, $draft);
+    apdWork(1);
+    apdGive('sections.news', false);
+    apdWork();
+    $kept = apdView($this->user, $post);
+
+    expect($this->writer->asked)->toBe(['outline', 'row 1'])
+        ->and(apdRow())->status->toBe('failed')->error_code->toBe('section')
+        ->and(apdUsed())->toBe(300)
+        ->and(array_column($kept['rows'], 'written'))->toBe([false, true, false])
+        ->and(apdOn(fn (AiPostDrafts $d): array => $d->resume($this->user, $draft['ulid'], $kept['run'])))->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_section')])
+        ->and(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief(), $post, $kept)))->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_section')])
+        ->and(apdUsed())->toBe(300);
+});
+
+it('starts no new post on a website with no place left for one, while the posts it has are still written', function (): void {
+    $post = apdPost();
+    apdGive('trial.entries_max', 1);
+    $start = fn (?int $entry): array => apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief(), $entry));
+
+    expect($start(null))->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_room')])
+        ->and(apdRow())->toBeNull()->and(apdUsed())->toBe(0);
+    Queue::assertNothingPushed();
+    expect($start($post)['ok'])->toBeTrue();
+    apdGive('trial.entries_max', 2);
+    apdWork();
+    expect($start(null)['ok'])->toBeTrue();
+});
+
 it('refuses a brief over its limits, in a language the website does not have, or with a character the database cannot store, before anything is held', function (): void {
     foreach ([apdBrief(''), apdBrief(str_repeat('a', 301)), apdBrief(language: 'en'), apdBrief("Thép\0")] as $brief) {
         expect(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, $brief, null)))->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_refused')]);
@@ -849,7 +914,7 @@ it('waits longer for a job than a job may run, and lets a job run longer than it
 });
 
 it('has a sentence in every language for every code', function (): void {
-    foreach (['off', 'site', 'plan', 'right', 'legal', 'refused', 'one', 'gone', 'changed', 'outline_fixed', 'outline_refused', 'no_row', 'unreadable', 'quota', 'paused', 'busy', 'answer', 'expired', 'fault'] as $code) {
+    foreach (['off', 'site', 'plan', 'right', 'legal', 'section', 'room', 'refused', 'one', 'gone', 'changed', 'outline_fixed', 'outline_refused', 'no_row', 'unreadable', 'quota', 'paused', 'busy', 'answer', 'expired', 'fault'] as $code) {
         foreach (['vi', 'en', 'zh', 'ja'] as $locale) {
             expect(trans()->hasForLocale('entries.write_ai.err_'.$code, $locale))->toBeTrue("{$locale} {$code}");
         }

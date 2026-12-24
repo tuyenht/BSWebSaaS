@@ -12620,6 +12620,8 @@
     "entries.write_ai.err_plan": "网站当前套餐不含写作助手。",
     "entries.write_ai.err_right": "您已无权编辑此文章，或文章已被删除。",
     "entries.write_ai.err_legal": "法规文件栏目的文章须保持原文，因此不能使用写作助手。",
+    "entries.write_ai.err_section": "网站当前套餐不包含此文章所在的栏目，因此无法撰写。已有文章会保留。",
+    "entries.write_ai.err_room": "网站已用完套餐的页面和文章数量（含回收站）。请从回收站永久删除一些，或升级套餐后重试。",
     "entries.write_ai.err_refused": "您填写的要求有误，请检查后重试。",
     "entries.write_ai.err_one": "您在此网站上已有一篇文章正在撰写。请等它完成，或先停止再重试。",
     "entries.write_ai.err_gone": "该草稿已不存在，您可以重新开始。",

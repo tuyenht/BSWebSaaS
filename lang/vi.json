@@ -12620,6 +12620,8 @@
     "entries.write_ai.err_plan": "Gói của website chưa có Trợ lý viết bài.",
     "entries.write_ai.err_right": "Bạn không còn quyền sửa bài này, hoặc bài đã bị xóa.",
     "entries.write_ai.err_legal": "Bài trong mục Văn bản cần giữ đúng nguyên văn nên không dùng Trợ lý viết bài.",
+    "entries.write_ai.err_section": "Gói hiện tại của website không có mục chứa bài này nên chưa viết bài được. Bài đã có vẫn được giữ.",
+    "entries.write_ai.err_room": "Website đã dùng hết số trang và bài viết của gói, tính cả Thùng rác. Xóa vĩnh viễn bớt trong Thùng rác, hoặc nâng gói rồi thử lại.",
     "entries.write_ai.err_refused": "Phần yêu cầu có chỗ chưa hợp lệ. Xem lại rồi thử lại.",
     "entries.write_ai.err_one": "Bạn đang có một bài được viết trên website này. Chờ bài đó xong hoặc bấm dừng rồi thử lại.",
     "entries.write_ai.err_gone": "Bản viết này không còn nữa. Bạn có thể bắt đầu bản mới.",

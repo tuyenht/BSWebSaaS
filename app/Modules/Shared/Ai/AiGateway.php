@@ -231,14 +231,16 @@ final readonly class AiGateway
      * Hold $units of the job's book for the part in $slot, when what the subscription used and what
      * its running parts hold leave room for them within $limit. Anything but AiReserve::Held held
      * nothing and says why (Full, Expiring, or Busy when the book cannot say); the caller refuses.
-     * A part that is free of charge ($units 0) holds nothing and is recorded by settle() as any other.
+     * A part of a written post that is free of charge ($units 0) holds nothing and is recorded by settle() as
+     * any other; the book refuses 0 units of any other job.
      * $userId: the person a queued part runs for (null: whoever is signed in).
      */
     public function reserve(AiSlot $slot, int $units, int $limit, ?int $userId = null): AiReserve
     {
         try {
             $hold = new AiHold((string) Str::ulid(), $slot->task, $units, $limit, $this->book->period(), self::holdSeconds($slot->task), $slot->siteId, $userId);
-            if ($units > 0 && $this->book->hold($hold) === null) {
+            $free = $units === 0 && $slot->task === AiTask::WritePost;
+            if (! $free && $this->book->hold($hold) === null) {
                 return $this->book->refusedByExpiry($hold) ? AiReserve::Expiring : AiReserve::Full;
             }
         } catch (QueryException $e) {

@@ -12620,6 +12620,8 @@
     "entries.write_ai.err_plan": "This website's plan does not include the writing assistant.",
     "entries.write_ai.err_right": "You can no longer edit this post, or it has been deleted.",
     "entries.write_ai.err_legal": "Posts in the legal documents section must keep their exact wording, so the writing assistant can't be used here.",
+    "entries.write_ai.err_section": "This website's plan does not include the section this post is in, so it can't be written here. The posts you have are kept.",
+    "entries.write_ai.err_room": "This website has used all the pages and posts of its plan, Trash included. Delete some for good from the Trash, or upgrade the plan, then try again.",
     "entries.write_ai.err_refused": "Something in your request needs fixing. Check it and try again.",
     "entries.write_ai.err_one": "One of your posts is already being written on this website. Wait for it to finish, or stop it and try again.",
     "entries.write_ai.err_gone": "This draft no longer exists. You can start a new one.",

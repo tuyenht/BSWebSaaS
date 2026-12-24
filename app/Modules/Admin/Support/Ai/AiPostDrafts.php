@@ -8,7 +8,9 @@ use App\Modules\Admin\Jobs\WritePostStep;
 use App\Modules\Admin\Models\AiPostDraft;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
@@ -25,6 +27,8 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\TrialRules;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -37,8 +41,9 @@ use Illuminate\Support\Str;
  *
  *  - Whose: a person's own drafts only, found by ulid with their id beside it; another person's, or another
  *    website's, is answered as one that is not there. Starting and continuing ask refusal(): the AI is on,
- *    the website is open, its plan has the feature, and the person may edit that post (or create one). It is
- *    asked again before every step. Stopping and clearing one's own draft are always allowed.
+ *    the website is open, its plan has the feature, the person may edit that post (or create one), and the
+ *    plan takes the text (its section, or one more post). It is asked again before every step. Stopping and
+ *    clearing one's own draft are always allowed.
  *  - One draft of a person is written at a time on a website.
  *  - Every change is made in one transaction under two locks, in this order: one per person and website, then
  *    the draft's row. It names the draft and the run the person was looking at; when another tab has changed
@@ -69,6 +74,9 @@ final readonly class AiPostDrafts
         private Entitlement $entitlement,
         private SectionResolver $sections,
         private SiteLocale $locales,
+        private SectionWrites $writes,
+        private EntryCap $cap,
+        private TrialRules $trial,
     ) {}
 
     /** AI words one written word costs. */
@@ -106,10 +114,28 @@ final readonly class AiPostDrafts
     {
         return match (true) {
             ! AiGateway::enabled(AiTask::WritePost) => 'off',
-            ! in_array($this->entitlement->siteStatus(), ['active', 'provisioning'], true) => 'site',
+            $this->entitlement->siteStatus() !== 'active' => 'site',
             ! $this->entitlement->featureEnabled(self::FEATURE) => 'plan',
-            default => $this->entryRefusal($user, $entryId),
+            default => $this->entryRefusal($user, $entryId) ?? $this->planRefusal($entryId),
         };
+    }
+
+    /**
+     * Why the website's plan would not take the text: the post's section is one it may only read, or a new
+     * post has no place left. Asked before words are spent, never to show or clear a draft. A new post's
+     * category is not in the brief: whoever starts one asks SectionWrites::filingRefusal() for it.
+     */
+    private function planRefusal(?int $entryId): ?string
+    {
+        if ($entryId === null) {
+            $most = $this->trial->entriesMax();
+
+            // no lock: the save that takes the place counts again under it
+            return $most < FeatureRegistry::LIMIT_MAX && $this->cap->held($most) >= $most ? 'room' : null;
+        }
+        $entry = Entry::query()->whereKey($entryId)->first();
+
+        return $entry !== null && $this->writes->refusal($entry) !== null ? 'section' : null;
     }
 
     /**
