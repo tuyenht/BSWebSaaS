@@ -7,6 +7,7 @@ namespace App\Modules\Cms\Validation;
 use App\Modules\Cms\Casts\SanitizedPageBody;
 use App\Modules\Cms\Exceptions\LayoutBlocksRejectedException;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Rendering\LayoutSlots;
@@ -107,7 +108,7 @@ final readonly class LayoutSlotInput
 
             // a slider still holding one pair of buttons for the whole band is checked and stored with each
             // slide holding its own: the schema knows no band button, so unmoved ones would go unchecked
-            $blocks = array_values(SlideButtons::moveAll($blocks)['blocks']);
+            $blocks = BlockLists::blocks(SlideButtons::moveAll($blocks)['blocks']);
 
             $validator = Validator::make(['blocks' => $blocks], ['blocks' => [$guard]]);
             if ($validator->fails()) {

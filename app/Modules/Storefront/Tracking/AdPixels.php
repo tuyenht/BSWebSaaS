@@ -15,7 +15,8 @@ use App\Modules\Theme\Theming\StorefrontSettings;
  * and when to load them, in the consent dialog's script config (theme::partials.consent, key `x`); in the
  * browser resources/js/sf-consent.js loads resources/js/sf-ad-pixels.js, and that the platforms' scripts,
  * only once the visitor allows ads, and never for a browser that asks not to be tracked. Each sends one page
- * view and nothing else: a lead is sent from the server (Leads\LeadConversions).
+ * view and, where the website sends taps on its contact buttons to its tools (ContactEvents), a `Contact`
+ * with the channel's name; nothing else: a lead is sent from the server (Leads\LeadConversions).
  *
  * Only on a page that:
  *  - has the consent bar (Consent\ConsentBanner decides that: no session, no preview, a website that asks
@@ -95,11 +96,16 @@ final class AdPixels
         return ! DomainName::isReserved($shared) && ! DomainName::holdsPlatformHost($shared);
     }
 
-    /** runsOn() for the main address of the website in context, where its visitors land; false when it has none verified. */
-    public static function runsOnMainAddress(): bool
+    /**
+     * runsOn() for the main address of the website in context, where its visitors land; false when it has none
+     * verified. $here, what the request's own host resolved to, already names that address when it is this
+     * website's: no query then.
+     */
+    public static function runsOnMainAddress(?ResolvedHost $here = null): bool
     {
         $sites = app(SiteResolver::class);
-        $host = $sites->primaryHostFor(app(CurrentSite::class)->id());
+        $siteId = app(CurrentSite::class)->id();
+        $host = $here?->siteId === $siteId ? $here->primaryHost : $sites->primaryHostFor($siteId);
 
         return $host !== null && self::runsOn($sites->resolve($host), $host);
     }
