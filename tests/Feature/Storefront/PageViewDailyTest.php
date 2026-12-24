@@ -8,6 +8,7 @@ use App\Modules\Storefront\Support\PageViewCounter;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Redis\RedisManager;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
@@ -180,6 +181,36 @@ it('files the views on both sides of midnight under the website’s own day', fu
     'west of UTC, 3:30 behind' => ['America/St_Johns', '2026-11-14 03:29:59', '2026-11-14 03:30:00'],
 ]);
 
+it('files every quarter hour of a day of 23 or 25 hours under that day', function (string $from, int $hours, array $rows): void {
+    pvdZone(1, 'America/New_York');
+    $counter = app(PageViewCounter::class);
+    for ($i = 0; $i < ($hours + 2) * 4; $i++) {   // from an hour before the day to an hour after it
+        $counter->record(1, pvdAt($from) + $i * PageViewCounter::SLOT_SECONDS);
+    }
+
+    $this->artisan('page-views:flush')->assertSuccessful();
+
+    expect(pvdRows(1))->toBe($rows);
+})->with([
+    'the clock goes forward' => ['2026-03-08 04:00', 23, ['2026-03-07' => 4, '2026-03-08' => 92, '2026-03-09' => 4]],
+    'the clock goes back' => ['2026-11-01 03:00', 25, ['2026-10-31' => 4, '2026-11-01' => 100, '2026-11-02' => 4]],
+]);
+
+it('stops a day’s count at the most the column holds, and still writes the other days', function (): void {
+    DB::connection('pgsql_admin')->table('page_view_daily')->insert(['site_id' => 1, 'day' => '2026-11-13', 'views' => PageViewDaily::MAX_VIEWS - 1]);
+    $slot = fn (string $utc): string => (string) intdiv(pvdAt($utc), PageViewCounter::SLOT_SECONDS);
+    Redis::hmset('page_views:1', [
+        $slot('2026-11-13 03:00') => 5,
+        $slot('2026-11-14 03:00') => PageViewDaily::MAX_VIEWS + 5,   // more than the column holds in one go
+        $slot('2026-11-15 03:00') => 2,
+    ]);
+    Redis::sadd('page_views:dirty', '1');
+
+    $this->artisan('page-views:flush')->expectsOutputToContain('Flushed 3 page view row(s) on 1 site(s), 0 failed.')->assertSuccessful();
+
+    expect(pvdRows(1))->toBe(['2026-11-13' => PageViewDaily::MAX_VIEWS, '2026-11-14' => PageViewDaily::MAX_VIEWS, '2026-11-15' => 2]);
+});
+
 it('files a view under the timezone the website has when the buffer is written', function (): void {
     $this->travelTo(CarbonImmutable::parse('2026-11-13 18:30', 'UTC'));   // already the 14th in Vietnam
     $this->post('http://a.test/_view/'.pvdHome(1))->assertNoContent();
@@ -323,4 +354,34 @@ it('counts the 400 days back from each website’s own today', function (): void
 
     expect(pvdRows(1))->toBe([])
         ->and(pvdRows(2))->toBe([$day => 1]);
+});
+
+it('goes on with the other websites when one website’s old rows cannot be removed', function (): void {
+    pvdSeed(1, ['2020-01-01']);
+    pvdSeed(2, ['2020-01-01']);
+    DB::connection()->beforeExecuting(function (string $sql, array $bindings): void {
+        if (str_starts_with($sql, 'delete from "page_view_daily"') && in_array(1, $bindings, true)) {
+            throw new RuntimeException('database unavailable');
+        }
+    });
+
+    $this->artisan('page-views:prune')->expectsOutputToContain('Removed 1 page view row(s) older than 400 days on 1 site(s), 1 failed.')->assertFailed();
+
+    expect(pvdRows(1))->toBe(['2020-01-01' => 1])
+        ->and(pvdRows(2))->toBe([]);
+});
+
+it('is scheduled: the flush every five minutes in the background, the removal once a day', function (): void {
+    $of = fn (string $command) => collect(app(Schedule::class)->events())->filter(fn ($e): bool => str_contains((string) $e->command, $command))->values();
+    $flush = $of('page-views:flush');
+    $prune = $of('page-views:prune');
+
+    expect($flush)->toHaveCount(1)
+        ->and($flush[0]->expression)->toBe('*/5 * * * *')
+        ->and($flush[0]->withoutOverlapping)->toBeTrue()
+        ->and($flush[0]->expiresAt)->toBe(30)
+        ->and($flush[0]->runInBackground)->toBeTrue()
+        ->and($prune)->toHaveCount(1)
+        ->and($prune[0]->expression)->toBe('0 0 * * *')
+        ->and($prune[0]->withoutOverlapping)->toBeTrue();
 });

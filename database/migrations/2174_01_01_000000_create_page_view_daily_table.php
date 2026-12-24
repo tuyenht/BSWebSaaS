@@ -64,6 +64,8 @@ return new class extends Migration
 
     public function down(): void
     {
+        // dropping the foreign key locks sites too: never queue its reads behind a long transaction
+        DB::statement("SET LOCAL lock_timeout = '5s'");
         DB::statement('DROP TABLE IF EXISTS page_view_daily');
     }
 };

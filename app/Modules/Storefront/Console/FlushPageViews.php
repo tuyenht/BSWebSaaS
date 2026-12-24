@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Console;
 
 use App\Modules\Shared\Support\SiteTallyFlush;
+use App\Modules\Storefront\Models\PageViewDaily;
 use App\Modules\Storefront\Support\PageViewCounter;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -56,7 +57,8 @@ final class FlushPageViews extends Command
     /**
      * Add a website's buffered views to its rows, one row per day, in one statement: the buffer
      * holds PageViewCounter::FIELD_CAP quarter hours at most, so a few dozen days. A field the
-     * counter never writes is dropped. Returns how many rows were written.
+     * counter never writes is dropped. A day's count stops at PageViewDaily::MAX_VIEWS: one past it
+     * would fail the statement on every run and hold back the website's later days. Returns how many rows were written.
      *
      * @param  array<int|string, int>  $counts  buffered quarter hour → views (PHP turns a numeric key into an int)
      */
@@ -78,15 +80,16 @@ final class FlushPageViews extends Command
         ksort($days); // the same row order in every run: two side by side never wait for each other in a circle
         $bindings = [];
         foreach ($days as $day => $views) {
-            array_push($bindings, $siteId, $day, $views);
+            array_push($bindings, $siteId, $day, min($views, PageViewDaily::MAX_VIEWS));
         }
+        $most = PageViewDaily::MAX_VIEWS;
         $values = implode(', ', array_fill(0, count($days), '(?, ?::date, ?)'));
 
         DB::insert(<<<SQL
             insert into page_view_daily (site_id, day, views)
             values {$values}
             on conflict (site_id, day)
-            do update set views = page_view_daily.views + excluded.views, updated_at = now()
+            do update set views = least(page_view_daily.views::bigint + excluded.views, {$most}), updated_at = now()
             SQL, $bindings);
 
         return count($days);

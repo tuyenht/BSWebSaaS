@@ -9,10 +9,13 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * How many page views a website had on its own calendar `day` (`page_view_daily`). Tenant table
- * (site_id + RLS). Written only by `page-views:flush` (one upsert per website and run); the last
- * KEEP_DAYS days are kept (`page-views:prune`). Holds no visitor data. The number is indicative:
- * a view is lost when Valkey is down, so nothing may be billed by it.
+ * How many page views a website had on its own calendar `day` (`page_view_daily`): today the views of
+ * its pages and posts, the ones the page-view beacon reports. Tenant table (site_id + RLS). Written
+ * only by `page-views:flush` (one upsert per website and run); the last KEEP_DAYS days are kept
+ * (`page-views:prune`). This table holds no visitor data and not which page was seen; beside it, the
+ * same beacon adds to each entry's running total (entries.view_count) and VisitorLimit counts an
+ * address for one minute. The number is indicative: a view is lost when Valkey is down, so nothing
+ * may be billed by it.
  *
  * @property int $id
  * @property int $site_id
@@ -26,6 +29,9 @@ final class PageViewDaily extends Model
 
     /** Days kept, the website's own today included. */
     public const int KEEP_DAYS = 400;
+
+    /** The most `views` can hold (a PostgreSQL integer): a day's count stops there. */
+    public const int MAX_VIEWS = 2_147_483_647;
 
     public const CREATED_AT = null;
 

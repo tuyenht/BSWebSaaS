@@ -2,7 +2,7 @@
 
 > ⚠️ **RECONCILED 2 vòng (design ↔ Claude Code council, 2026‑07‑11).** Sửa khung: **storefront‑only** (admin giữ omission có chủ đích) + phát hiện **xung khắc nonce×L0‑cache**. Ref §29 của ADR‑21 **ĐÚNG** (spec ở design.md 632–634 nằm trong §29 — verify exhaustive; điểm "V3" nghi §29 sai của bản audit trước đã BÁC).
 
-- **Trạng thái:** **Đề xuất (Draft)** — LAND design.md dòng 21 + v2.14. **Chạm security (CSP) + thêm dependency** → COUNCIL. Không schema.
+- **Trạng thái:** **Đề xuất (Draft)** — LAND design.md dòng 21 + v2.14. **Chạm security (CSP) + thêm dependency** → COUNCIL. Schema: chỉ bảng `page_view_daily`.
 - **Kích hoạt:** khi Script‑Manager / tag 3rd‑party xuất hiện (near‑term seam).
 - **Liên quan:** ADR‑04 · **§29 Bảo mật** (đặc tả CSP‑động+nonce+spatie, dòng 632–634) · §27 (`page_view_daily` cookieless) · §25/ADR‑06 (L0 full‑page‑cache) · `storefront-instant-nav.md:65` (speculationrules‑L2) · ADR‑22 (nguồn cấu hình tag).
 
@@ -22,7 +22,7 @@
 
 ## [COUNCIL] Thay đổi
 - Thêm `spatie/laravel-csp` (dependency — COUNCIL). `AddSecurityHeaders::storefrontCsp()` tĩnh → policy động per‑site + Report‑Only; **admin nhánh giữ nguyên omission**.
-- Lượt xem trang cookieless (nhẹ, first‑party): bảng `page_view_daily` (migration 2174), đếm từ beacon có sẵn `POST /_view/{ulid}`. **Lưu:** website, ngày (theo múi giờ của website), tổng lượt xem. **Không lưu:** cookie, mã khách, địa chỉ IP, trình duyệt, trang nào được xem. Giữ 400 ngày (`page-views:prune`). Số mang tính tham khảo (mất lượt khi Valkey hỏng), **không bao giờ dùng để tính tiền**.
+- Lượt xem trang cookieless (nhẹ, first‑party): bảng `page_view_daily` (migration 2174), đếm từ beacon có sẵn `POST /_view/{ulid}`. **Lưu:** website, ngày (theo múi giờ của website), tổng lượt xem, hiện đếm trang và bài viết. Bảng này không có cookie, mã khách, địa chỉ IP hay trang nào được xem; ngoài bảng, cùng beacon đó cộng vào tổng lượt xem của từng trang (`entries.view_count`) và bộ giới hạn (`VisitorLimit`) đếm theo địa chỉ trong một phút. Giữ 400 ngày (`page-views:prune`). Số mang tính tham khảo (mất lượt khi Valkey hỏng), **không bao giờ dùng để tính tiền**.
 - Đồng bộ doc: NEW#2 annotate §29:633 (design‑intent "admin nonce" ↔ as‑built omission) để doc tự‑nhất‑quán.
 
 ## Hệ quả
