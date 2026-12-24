@@ -10,6 +10,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\SeoPairAgent;
 use App\Modules\Shared\Ai\TextTranslationAgent;
@@ -22,6 +23,7 @@ use Illuminate\Support\Str;
 use Laravel\Ai\Responses\Data\Meta;
 use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Responses\StructuredTextResponse;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
 /*
@@ -64,8 +66,8 @@ afterEach(function (): void {
 /** The texts one translation of apwPage() sends. */
 const APW_TEXTS = ['Gia công Phay-Tiện CNC', 'Từ chi tiết mẫu đến sản xuất loạt', 'Liên hệ ngay', 'Báo giá trong ngày'];
 
-/** A lot of $units of $book the customer $tenant bought, alive for $days more days (past when negative); its id. */
-function apwLot(int $units, int $days = 30, int $tenant = 1, string $book = 'words'): int
+/** A lot of $units of $book the customer $tenant bought, alive for $days more days (past when negative) or $seconds more; its id. */
+function apwLot(int $units, int $days = 30, int $tenant = 1, string $book = 'words', ?int $seconds = null): int
 {
     $admin = DB::connection('pgsql_admin');
     $ulid = (string) Str::ulid();
@@ -90,7 +92,7 @@ function apwLot(int $units, int $days = 30, int $tenant = 1, string $book = 'wor
     return (int) $admin->table('ai_credit_lots')->insertGetId([
         'ulid' => $ulid, 'tenant_id' => $tenant, 'checkout_id' => $checkout, 'book' => $book,
         'units_total' => $units, 'units_left' => $units,
-        'expires_at' => now('UTC')->addDays($days)->format('Y-m-d H:i:s.uP'),
+        'expires_at' => ($seconds !== null ? now('UTC')->addSeconds($seconds) : now('UTC')->addDays($days))->format('Y-m-d H:i:s.uP'),
         'created_at' => now('UTC')->subDays(60)->format('Y-m-d H:i:s.uP'),
     ]);
 }
@@ -266,9 +268,9 @@ it('counts a lot once: one word more than it holds is refused, with nothing held
         $slot = $ai->acquire(AiTask::Translate, 1, 'one-more');
         expect($slot)->not->toBeNull();
         $limit = app(AiWordQuota::class)->state()['limit'];
-        expect($ai->reserve($slot, $words, $limit))->toBeFalse()
+        expect($ai->reserve($slot, $words, $limit))->toBe(AiReserve::Full)
             ->and(apwHolds())->toBe(0)
-            ->and($ai->reserve($slot, $words - 1, $limit))->toBeTrue();
+            ->and($ai->reserve($slot, $words - 1, $limit))->toBe(AiReserve::Held);
         $slot->release();
     });
     TextTranslationAgent::assertNeverPrompted();
@@ -303,14 +305,14 @@ it('suggests a Google title from the paid words, and the language bar beside it 
         apwEnglish();
         $c = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => apwPage($this->member)->ulid, 'locale' => 'vi']);
         expect($c->get('aiBar')['why'])->toBeNull()
-            ->and($c->get('aiBar')['quotaTip'])->toBe('Gói tháng: 100 từ · đã dùng 100 · còn 120');
+            ->and($c->get('aiBar')['quotaTip'])->toBe('Gói tháng: 100 từ · đã dùng 100 · từ mua thêm còn 120');
 
         return $c->assertSee('Còn 120 từ AI')->assertDontSee('Không đủ từ AI')
             ->call('suggestSeo')->assertSet('seoProposal.title', 'Gia công CNC chính xác')
             ->assertSet('seoAiLeft', 98)->assertSee('Còn 98 từ AI')->assertDontSee('Không đủ từ AI');
     });
     // what the lot paid is not counted as used of the month's allowance
-    expect($c->get('aiBar'))->toMatchArray(['left' => 98, 'why' => null, 'quota' => 'Còn 98 từ AI', 'quotaTip' => 'Gói tháng: 100 từ · đã dùng 100 · còn 98'])
+    expect($c->get('aiBar'))->toMatchArray(['left' => 98, 'why' => null, 'quota' => 'Còn 98 từ AI', 'quotaTip' => 'Gói tháng: 100 từ · đã dùng 100 · từ mua thêm còn 98'])
         ->and(apwBook())->toBe(['used' => 122, 'from_lots' => 22])
         ->and(apwLotLeft($lot))->toBe(98)
         ->and(apwCharged())->toBe([22]);
@@ -388,7 +390,7 @@ it('says after a charge what the ledger keeps, the allowance paying before the l
         $gateway = app(AiGateway::class);
         $slot = $gateway->acquire(AiTask::Translate, 1, 'apw-charge');
         expect($slot)->not->toBeNull()
-            ->and($gateway->reserve($slot, $charge, $before['limit']))->toBeTrue();
+            ->and($gateway->reserve($slot, $charge, $before['limit']))->toBe(AiReserve::Held);
         $slot->begin();
         $now = $gateway->settle($slot, 'ok', $charge);
         $slot->release();
@@ -421,7 +423,7 @@ it('counts another website\'s charge during the call, never pays more than the l
     'the month turned' => [[500, 100, 100, 400, 100], 30, [30, 100, 170, 0, 100]],
 ]);
 
-it('marks the words as few at a fifth of what the month had, the paid ones counted', function (int $limit, int $used, int $fromLots, int $lot, bool $low): void {
+it('marks the words as few at a fifth of what the month had, the paid ones counted, or under one Google suggestion', function (int $limit, int $used, int $fromLots, int $lot, bool $low): void {
     aiWordsPlan($limit);
     apwMonth($used, $fromLots);
     if ($lot > 0) {
@@ -436,10 +438,147 @@ it('marks the words as few at a fifth of what the month had, the paid ones count
         expect(Livewire::actingAs($this->member)->test(ProductEditor::class, ['ulid' => $product->ulid, 'locale' => 'vi'])->get('aiBar')['low'])->toBe($low);
     });
 })->with([
-    'no lot, a fifth left' => [100, 80, 0, 0, true],
-    'no lot, more than a fifth left' => [100, 79, 0, 0, false],
+    'no lot, a fifth left' => [1000, 800, 0, 0, true],
+    'no lot, more than a fifth left' => [1000, 799, 0, 0, false],
+    'more than a fifth left, one word short of a suggestion' => [100, 56, 0, 0, true],
+    'more than a fifth left, enough for one suggestion' => [100, 55, 0, 0, false],
+    'a plan with no AI words, three bought words never spent' => [0, 0, 0, 3, true],
     'the allowance spent, a full lot' => [100, 100, 0, 500, false],
     'the allowance spent, the lot nearly spent' => [100, 550, 450, 50, true],
     'a plan with no AI words, a full lot' => [0, 0, 0, 500, false],
     'a plan with no AI words, the lot nearly spent' => [0, 497, 497, 3, true],
 ]);
+
+it('names the paid words in the tooltip only while some are left, on the language bar and on the Google card', function (int $lot, string $tip): void {
+    aiWordsPlan(200);
+    apwMonth(100);
+    if ($lot > 0) {
+        apwLot($lot);
+    }
+    $chip = function (Testable $c): string {
+        preg_match('~<span data-seo-quota[^>]*title="([^"]*)"~', $c->html(), $m);
+
+        return $m[1] ?? '';
+    };
+    $open = fn (): Testable => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => apwPage($this->member)->ulid, 'locale' => 'vi']);
+
+    app(Tenancy::class)->enter(1, function () use ($chip, $open, $tip): void {
+        // one language: no bar, the card reads the words itself
+        $c = $open();
+        expect($c->get('aiBar'))->toBe([])->and($chip($c))->toBe($tip);
+
+        apwEnglish();
+        $c = $open();
+        expect($c->get('aiBar')['quotaTip'])->toBe($tip)->and($chip($c))->toBe($tip);
+    });
+})->with([
+    'paid words left' => [500, 'Gói tháng: 200 từ · đã dùng 100 · từ mua thêm còn 500'],
+    'none' => [0, 'Gói tháng: 200 từ · đã dùng 100 · còn 100'],
+]);
+
+it('says that what is left counts the paid words only while some are left', function (): void {
+    $words = AiWordQuota::words(APW_TEXTS);
+    aiWordsPlan(100);
+    apwMonth(98);
+    expect(apwTranslate($this->member)['plan']['message'])->toBe("Cần {$words} từ AI nhưng tháng này chỉ còn 2 từ — chưa trừ từ nào.");
+
+    apwLot(1);
+    ['plan' => $plan, 'part' => $part] = apwTranslate($this->member);
+    $message = "Cần {$words} từ AI nhưng chỉ còn 3 từ (gồm cả từ mua thêm) — chưa trừ từ nào.";
+    expect($plan['message'])->toBe($message)->and($part['message'])->toBe($message);
+});
+
+it('offers to buy more words, with a link, only to a member who handles the billing', function (bool $billing, string $mailbox, string $why, ?string $link): void {
+    config(['support.mailbox' => $mailbox, 'mail.from.address' => '']);
+    aiWordsPlan(100);
+    apwMonth(100);
+    if ($billing) {
+        app(Tenancy::class)->enter(1, fn () => grantRole($this->member, 'apw-billing', ['billing.manage']));
+    }
+    $member = $this->member->fresh() ?? $this->member;
+
+    app(Tenancy::class)->enter(1, function () use ($member, $why, $link): void {
+        apwEnglish();
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => apwPage($member)->ulid, 'locale' => 'vi'])->assertSee('Hết từ AI tháng này');
+        $html = $c->html();
+        expect($c->get('aiBar')['why'])->toBe($why)
+            ->and(substr_count($html, 'id="lb-ai-why"'))->toBe(1)
+            ->and($html)->toMatch('~<p id="lb-ai-why"[^>]*data-ai-out~');
+        preg_match('~<p id="lb-ai-why"[^>]*>(.*?)</p>~s', $html, $line);
+        expect(html_entity_decode(strip_tags($line[1])))->toBe($why);
+        $link === null
+            ? expect($line[1])->not->toContain('<a')
+            : expect($line[1])->toContain('href="'.$link.'" data-ai-buy>mua thêm từ AI</a>.');
+    });
+})->with([
+    'billing' => [true, 'hotro@example.test', 'Đã dùng hết từ AI tháng này — liên hệ bộ phận hỗ trợ hoặc mua thêm từ AI.', 'mailto:hotro@example.test'],
+    'billing, no support mailbox' => [true, '', 'Đã dùng hết từ AI tháng này — liên hệ bộ phận hỗ trợ hoặc mua thêm từ AI.', null],
+    'no billing' => [false, 'hotro@example.test', 'Đã dùng hết từ AI tháng này — nhờ người quản lý thanh toán của website mua thêm từ AI.', null],
+]);
+
+it('keeps the place of the link in the sentence of every language', function (string $locale): void {
+    $text = trans('entries.ai.err_out', [], $locale);
+
+    expect(substr_count($text, ':buy'))->toBe(1)
+        ->and(trans('entries.ai.buy_words', [], $locale))->not->toBe('entries.ai.buy_words')
+        ->and(trans('entries.ai.err_out_ask', [], $locale))->not->toContain(':buy');
+})->with(['vi', 'en', 'ja', 'zh']);
+
+it('tells the paid words that run out too soon from the words other parts hold', function (int $lasting, int $ending, int $elsewhere, int $units, AiReserve $answer): void {
+    aiWordsPlan(100);
+    apwMonth(100);
+    if ($lasting > 0) {
+        apwLot($lasting);
+    }
+    if ($ending > 0) {
+        apwLot($ending, seconds: 90);
+    }
+    if ($elsewhere > 0) {
+        DB::connection('pgsql_admin')->table('ai_usage_holds')->insert(['ulid' => (string) Str::ulid(), 'site_id' => 2,
+            'period' => now('Asia/Ho_Chi_Minh')->startOfMonth()->toDateString(), 'book' => 'words', 'units' => $elsewhere,
+            'expires_at' => now()->addMinutes(5), 'created_at' => now()->subSecond()]);
+    }
+    // another customer's lot about to run out explains nothing here
+    apwLot(7000, tenant: 2, seconds: 90);
+
+    app(Tenancy::class)->enter(1, function () use ($units, $answer): void {
+        $ai = app(AiGateway::class);
+        $slot = $ai->acquire(AiTask::Translate, 1, 'apw-ending');
+        expect($slot)->not->toBeNull()
+            ->and($ai->reserve($slot, $units, 100))->toBe($answer)
+            ->and($slot->hold()?->units)->toBe($answer === AiReserve::Held ? $units : null);
+        $slot->release();
+    });
+    expect(apwHolds())->toBe($elsewhere > 0 ? 1 : 0)->and(apwBook())->toBe(['used' => 100, 'from_lots' => 0]);
+})->with([
+    'the lasting words are enough' => [30, 40, 0, 30, AiReserve::Held],
+    'only the ending ones are missing' => [30, 40, 0, 50, AiReserve::Expiring],
+    'the ending ones alone' => [0, 40, 0, 40, AiReserve::Expiring],
+    'too few with the ending ones too, another part holding some' => [30, 40, 30, 50, AiReserve::Full],
+    'nothing ends, another part holds the rest' => [70, 0, 30, 50, AiReserve::Full],
+]);
+
+it('says that paid words are about to run out wherever a call is refused for it, with nothing sent or charged', function (): void {
+    $message = 'Một phần từ AI mua thêm sắp hết hạn nên chưa dùng được cho lần này — chưa trừ từ AI nào. Thử lại với phần ngắn hơn hoặc mua thêm từ AI.';
+    apwSeoFake();
+    aiWordsPlan(100);
+    apwMonth(100);
+    $lot = apwLot(500, seconds: 90);
+
+    ['plan' => $plan, 'part' => $part] = apwTranslate($this->member);
+    expect($plan['ok'])->toBeTrue()->and($part)->toMatchArray(['ok' => false, 'message' => $message]);
+
+    app(Tenancy::class)->enter(1, function () use ($message): void {
+        Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => apwPage($this->member)->ulid, 'locale' => 'vi'])
+            ->call('suggestSeo')->assertSet('seoProposal', null)->assertSet('seoAiFailed', false)
+            ->assertDispatched('bs-toast', text: $message, icon: 'error', stay: true);
+        Livewire::actingAs($this->member)->test(ConsentNoticeSettings::class)
+            ->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en')->call('translate')
+            ->assertSet('aiNote', $message);
+    });
+
+    TextTranslationAgent::assertNeverPrompted();
+    SeoPairAgent::assertNeverPrompted();
+    expect(apwLotLeft($lot))->toBe(500)->and(apwCharged())->toBe([])->and(apwHolds())->toBe(0)
+        ->and(apwBook())->toBe(['used' => 100, 'from_lots' => 0]);
+});

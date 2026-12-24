@@ -7,6 +7,8 @@
     $aiWhy = $aiBar['why'] ?? null;
     // the button that runs (not drawn for a member who may not edit, nor while the plan locks it)
     $aiRuns = $aiBar !== [] && ! ($aiBar['locked'] ?? false);
+    // no AI word left (Ai\AiWordsShort::out): the sentence under the bar, with its link for who may buy more
+    $aiOut = $aiRuns ? ($aiBar['out'] ?? null) : null;
 @endphp
 {{-- A run of «Dịch sang N ngôn ngữ» / «Dịch bản X» (boards 07 and 09, Concerns\TranslatesWithAi): the plan of the whole
      run first, then one part per language, `parts` at once, each version filled in as soon as it is written;
@@ -174,12 +176,18 @@
                     <span class="lb-ai-tx" x-show="! aiBusy">{{ $aiBar['label'] }}</span>
                     <span class="lb-ai-tx" x-show="aiBusy" x-cloak>{{ $aiBar['busy'] }}</span>
                 </x-bs-admin::button>
-                <span id="lb-ai-why" class="sr-only">{{ $aiWhy ?? $aiBar['tip'] }}</span>
+                @if ($aiOut === null)
+                    <span id="lb-ai-why" class="sr-only">{{ $aiWhy ?? $aiBar['tip'] }}</span>
+                @endif
                 <span id="lb-ai-pv" class="sr-only">{{ $aiBar['privacy'] }}</span>
             </div>
         </x-slot:actions>
     @endif
 </x-bs-admin::lang-bar>
+@if ($aiOut !== null)
+    {{-- shown, not only read out: a tooltip and a toast carry no link --}}
+    <p id="lb-ai-why" class="m-0 text-caption text-text-muted" data-ai-out>@if ($aiOut['link'] !== null){{ $aiOut['link']['before'] }}<a class="font-semibold text-primary-text underline hover:decoration-2" href="{{ $aiOut['link']['href'] }}" data-ai-buy>{{ $aiOut['link']['label'] }}</a>{{ $aiOut['link']['after'] }}@else{{ $aiOut['text'] }}@endif</p>
+@endif
 @if (($aiBar['quota'] ?? null) !== null)
     {{-- AI is on: what the button sends, and where (the owner's privacy wording goes here) --}}
     <p class="m-0 text-caption text-text-muted">{{ $aiBar['privacy'] }}</p>

@@ -22,6 +22,7 @@ use LogicException;
  *    COMMITS AT ONCE on its own connection (CONNECTION, its own transaction and SET LOCAL of the
  *    current website), so every worker sees the hold while the part's AI call runs and the request's
  *    transaction locks nothing for it.
+ *  - refusedByExpiry(): whether a hold refused now is refused only for the lots that run out before it ends.
  *  - release(): lets a hold go, on the same connection (committed at once); the units let go.
  *  - pool(): what the subscription used of a book in a month and what its live holds hold.
  *  - settle(): records one attempt — its event, its cost, its units (taken from its hold, which goes)
@@ -49,6 +50,29 @@ final readonly class AiUsageLedger
         ));
 
         return $left === null ? null : Cast::int($left);
+    }
+
+    /**
+     * Whether $units do not fit now only because ai_usage_hold() leaves out the lots that run out within
+     * $seconds: with them they fit, without them they do not. Both sides come from ONE statement, so units
+     * another part let go since the refusal never pass for expiring ones. For the words of a refusal only:
+     * it takes no lock and decides no hold.
+     */
+    public function refusedByExpiry(string $period, string $book, int $units, int $limit, int $seconds): bool
+    {
+        // ai_credit_lots has no row-level security: the customer is the current website's, never a parameter
+        $row = (array) $this->run(fn (): mixed => DB::selectOne(
+            'select p.used, p.held, p.from_lots, p.lots_left, ('
+            .'select coalesce(sum(l.units_left), 0) from public.ai_credit_lots l '
+            .'where l.tenant_id = (select s.tenant_id from public.sites s where s.id = ?) and l.book = ? and l.units_left > 0 '
+            .'and l.expires_at > clock_timestamp() and l.expires_at <= clock_timestamp() + make_interval(secs => ?::integer)) as ending '
+            .'from public.ai_usage_pool(?::date, ?) as p',
+            [app(CurrentSite::class)->id(), $book, $seconds, $period, $book],
+        ));
+        $room = max(0, $limit - (Cast::int($row['used'] ?? null) - Cast::int($row['from_lots'] ?? null)))
+            + Cast::int($row['lots_left'] ?? null) - Cast::int($row['held'] ?? null);
+
+        return $units <= $room && $units > $room - Cast::int($row['ending'] ?? null);
     }
 
     /** $siteId: the hold's website when the tenant context is already gone (a release after rollback). */
