@@ -103,7 +103,7 @@ final readonly class PricePageContent
         return $this->list->vatBp === null ? 'VAT' : $this->percent($this->list->vatBp).' VAT';
     }
 
-    /** Whether VAT is added to the prices of the page when they are paid. */
+    /** Whether VAT is added to the prices of the page when they are paid (a rate of 0 stands for no VAT too). */
     private function vatNote(): string
     {
         return $this->list->vatBp === 0 ? self::t('price_page.vat_zero') : self::t('price_page.vat', ['vat' => $this->vat()]);
@@ -120,11 +120,12 @@ final readonly class PricePageContent
         return array_filter($this->list->plans, static fn (array $p): bool => $p['yearly'] !== null) !== [];
     }
 
+    /** A room of 1 GB or more is told in GB, rounded down: never more than the plan gives. */
     private function size(?int $mb): string
     {
         return match (true) {
             $mb === null => self::t('price_page.unlimited'),
-            $mb >= 1000 => $this->number($mb / 1000, 1).' GB',
+            $mb >= 1000 => $this->number(intdiv($mb, 100) / 10, 1).' GB',
             default => $this->number($mb).' MB',
         };
     }
@@ -402,15 +403,17 @@ final readonly class PricePageContent
         return $rows;
     }
 
+    /** What features added cost: each step «up to», as a set is never sold below what it costs to run. */
     private function addOnLead(): string
     {
+        $contact = $this->list->checkoutOpen ? '' : ' '.self::t('price_page.add_lead_contact');
         $steps = [];
         foreach ($this->list->compositionSteps as $i => [$n, $bp]) {
             $last = $i === array_key_last($this->list->compositionSteps);
             $steps[] = self::t($last ? 'price_page.add_step_last' : 'price_page.add_step', ['n' => $this->number($n), 'save' => $this->percent($bp)]);
         }
 
-        return ($steps === [] ? self::t('price_page.add_lead') : self::t('price_page.add_lead_steps', ['steps' => implode(', ', $steps)])).$this->monthlyOnly();
+        return ($steps === [] ? self::t('price_page.add_lead') : self::t('price_page.add_lead_steps', ['steps' => implode(', ', $steps)])).$contact.$this->monthlyOnly();
     }
 
     /** @return list<array{title: string, rows: list<array{name: string, text: string|null, price: string}>}> */

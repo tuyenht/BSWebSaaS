@@ -174,7 +174,8 @@ it('sells nothing by itself until customers can pay by themselves', function ():
     config(['signup.enabled' => true]);
     $page = pricePageGet()->assertOk();
     $page->assertDontSee('goi=')->assertDontSee(__('price_page.button.choose', [], 'vi'))
-        ->assertSee(__('price_page.faq.missing_contact', [], 'vi'))->assertDontSee(__('price_page.faq.missing_a', [], 'vi'));
+        ->assertSee(__('price_page.faq.missing_contact', [], 'vi'))->assertDontSee(__('price_page.faq.missing_a', [], 'vi'))
+        ->assertSee(__('price_page.add_lead_contact', [], 'vi'));
     foreach (pricePageProducts($page) as $product) {
         expect(array_column($product['offers'], 'availability'))->toBe([])->and($product['offers'][0]['price'])->toBeInt();
     }
@@ -182,7 +183,8 @@ it('sells nothing by itself until customers can pay by themselves', function ():
     pricePageCheckout(true); // read on the next visit, though the page was kept
     $page = pricePageGet()->assertOk();
     $page->assertSee('goi=plan.biz')->assertSee(__('price_page.button.choose', [], 'vi'))
-        ->assertSee(__('price_page.faq.missing_a', [], 'vi'))->assertDontSee(__('price_page.faq.missing_contact', [], 'vi'));
+        ->assertSee(__('price_page.faq.missing_a', [], 'vi'))->assertDontSee(__('price_page.faq.missing_contact', [], 'vi'))
+        ->assertDontSee(__('price_page.add_lead_contact', [], 'vi'));
     foreach (pricePageProducts($page) as $product) {
         expect(array_unique(array_column($product['offers'], 'availability')))->toBe(['https://schema.org/InStock']);
     }
@@ -216,6 +218,14 @@ it('rounds what is saved down, and says a plan with added features is paid by th
         }
     }
     expect($checked)->toBeGreaterThan(0);
+});
+
+it('never tells more room than a plan gives', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('plan_features')->where('feature_key', 'media.storage_mb')->update(['value' => json_encode(1960)]);
+    CatalogSettings::bumpVersion();
+
+    expect(pricePageText(pricePageGet()->assertOk()))->toContain('1,9 GB')->not->toContain('2 GB');
 });
 
 it('says no VAT is added while every price is under a 0 % rate', function (): void {
@@ -281,6 +291,7 @@ it('shows a scheduled price once it starts and keeps no page past that moment', 
     DB::connection('pgsql_admin')->statement('delete from billing_item_prices where effective_from > clock_timestamp()');
 
     pricePagePrice('plan.biz', 319_000, '2 days');
+    CatalogSettings::bumpVersion();
     $list = pricePageList();
     $later = PublicPriceList::at(Catalog::now()->addDays(3), 'vi');
     $biz = static fn (PublicPriceList $list): array => array_column($list->plans, null, 'code')['plan.biz'];
