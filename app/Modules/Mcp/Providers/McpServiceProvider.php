@@ -18,6 +18,7 @@ use App\Modules\Mcp\OAuth\RotatingRefreshTokenGrant;
 use App\Modules\Mcp\OAuth\S256AuthCodeGrant;
 use App\Modules\Mcp\OAuth\ScopeRepository;
 use App\Modules\Mcp\OAuth\TokenResponse;
+use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Events\PlatformStaffRemoved;
 use App\Modules\Shared\Support\ClientAddress;
 use DateInterval;
@@ -105,6 +106,7 @@ final class McpServiceProvider extends ServiceProvider
         // Built by the request's own application when the event fires: named by class, the dispatcher would
         // build them from the application Octane booted, which knows no website.
         Event::listen(static fn (PlatformStaffRemoved $event) => app(StopConnectionsOfRemovedStaff::class)->handle($event));
+        Event::listen(static fn (PlatformStaffJoined $event) => app(StopConnectionsOfRemovedStaff::class)->handle($event));
         Event::listen(static fn (PasswordChanged $event) => app(StopConnectionsOnPasswordChange::class)->handle($event));
 
         if ($this->app->runningInConsole()) {

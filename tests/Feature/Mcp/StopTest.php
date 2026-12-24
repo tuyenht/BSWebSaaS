@@ -13,6 +13,7 @@ use App\Modules\Mcp\Actions\StopConnection;
 use App\Modules\Mcp\Enums\StopReason;
 use App\Modules\Mcp\Models\McpGrant;
 use App\Modules\Rbac\Actions\ManagePlatformStaff;
+use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -216,6 +217,26 @@ it('keeps someone off the staff when their connections could not be ended, and s
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'no answer');
     expect(app(PlatformStaffRoster::class)->roleOf($this->user))->toBeNull()->and(DB::transactionLevel())->toBe(0);
     mcpEnded($this->a, 'invalid_grant', 400);
+});
+
+it('ends what a failed ending left behind when the person joins the staff again', function (): void {
+    Exceptions::fake();
+    $fails = true;
+    DB::listen(function (QueryExecuted $query) use (&$fails): void {
+        if ($fails && str_starts_with($query->sql, 'update "oauth_clients"')) {
+            $fails = false;
+            throw new RuntimeException('no answer');
+        }
+    });
+    mcpOffStaff($this->user);
+    expect($fails)->toBeFalse();
+
+    mcpStaffRole($this->user->fresh(), 'super_admin');
+    event(new PlatformStaffJoined($this->user->fresh()));
+    mcpEnded($this->a);
+    mcpEnded($this->b);
+
+    mcpWorks(mcpHeld($this->user->fresh(), MCP_SITE_A));
 });
 
 it('shows the platform in the website\'s log, never the name of its staff', function (): void {
