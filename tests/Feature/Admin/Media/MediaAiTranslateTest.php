@@ -18,7 +18,6 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Js;
-use Illuminate\Support\Str;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -124,37 +123,6 @@ function maiCalls(): array
 function maiTip(string $start): string
 {
     return substr((string) Js::from(['quotaTip' => $start]), strlen("JSON.parse('{"), -strlen('\\u0022}\')'));
-}
-
-/** A lot of $units AI words customer 1 bought, alive for $days more days. */
-function maiLot(int $units, int $days = 30): int
-{
-    $admin = DB::connection('pgsql_admin');
-    $ulid = (string) Str::ulid();
-    $item = (int) $admin->table('billing_items')->insertGetId([
-        'code' => 'mai.'.Str::lower(Str::random(12)), 'kind' => 'ai_pack', 'recurrence' => 'once',
-        'scope' => 'account', 'book' => 'words', 'units' => $units, 'valid_months' => 12,
-    ]);
-    $checkout = $admin->transaction(function () use ($admin, $ulid, $item): int {
-        $id = (int) $admin->table('billing_checkouts')->insertGetId([
-            'ulid' => $ulid, 'code' => Str::upper(Str::random(10)), 'tenant_id' => 1, 'site_id' => null, 'purpose' => 'topup',
-            'net_vnd' => 100_000, 'vat_vnd' => 0, 'amount_vnd' => 100_000, 'pricing_version' => 1,
-            'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(3),
-        ]);
-        $admin->table('billing_checkout_lines')->insert([
-            'checkout_id' => $id, 'item_id' => $item, 'label' => 'Gói AI', 'quantity' => 1, 'unit_price_vnd' => 100_000,
-            'net_vnd' => 100_000, 'tax_code' => 'none', 'vat_rate_bp' => 0,
-        ]);
-
-        return $id;
-    });
-
-    return (int) $admin->table('ai_credit_lots')->insertGetId([
-        'ulid' => $ulid, 'tenant_id' => 1, 'checkout_id' => $checkout, 'book' => 'words',
-        'units_total' => $units, 'units_left' => $units,
-        'expires_at' => now('UTC')->addDays($days)->format('Y-m-d H:i:s.uP'),
-        'created_at' => now('UTC')->subDays(60)->format('Y-m-d H:i:s.uP'),
-    ]);
 }
 
 it('translates the empty description and title into the form, charges the words sent, and stores nothing before «Lưu»', function (): void {
@@ -478,7 +446,7 @@ it('opens to words bought once on a plan without AI words', function (): void {
     $user = maiUser();
     $file = maiFile();
     aiWordsPlan(0);
-    maiLot(100);
+    aiWordsBought(100);
     app(Tenancy::class)->enter(1, function () use ($user, $file): void {
         maiLanguages('en');
         app(UpgradeInvitation::class)->set(true);
@@ -495,7 +463,7 @@ it('names the bought words in what is left when they are too few for the whole r
     $file = maiFile();
     $one = AiWordQuota::words([MAI_ALT, MAI_TITLE]);
     aiWordsPlan(0);
-    maiLot($one + 1);
+    aiWordsBought($one + 1);
     app(Tenancy::class)->enter(1, function () use ($user, $file, $one): void {
         maiLanguages('en', 'ja');
         expect(maiFill(maiOpen($user, $file), $file->ulid, 'en', ['ja'])['message'])
