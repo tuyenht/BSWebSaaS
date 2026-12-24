@@ -2,6 +2,10 @@
 
 return [
 
+    // Consent choices one website stores an hour, from every visitor together (RecordConsent): far above what a
+    // busy website gathers, so the table grows with visitors and never with one sender.
+    'consent_rows_per_site_per_hour' => (int) env('STOREFRONT_CONSENT_ROWS_PER_SITE_PER_HOUR', 6000),
+
     // Public pages leave the origin cacheable by a shared edge (Cloudflare): no session, no cookie.
     // `s_maxage` is how long the edge may serve a copy without asking; for `stale_while_revalidate`
     // more seconds after that it may serve the old copy once while it fetches the new one. Browsers

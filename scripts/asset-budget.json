@@ -14,7 +14,7 @@
     },
     "resources/css/storefront.css": {
       "js": 0,
-      "css": 11284
+      "css": 11563
     },
     "resources/css/sf-hero.css": {
       "js": 0,
@@ -66,7 +66,7 @@
     },
     "resources/css/sf-form.css": {
       "js": 0,
-      "css": 3134
+      "css": 3417
     },
     "resources/css/sf-media.css": {
       "js": 0,
@@ -86,18 +86,18 @@
     },
     "resources/css/sf-search.css": {
       "js": 0,
-      "css": 2490
+      "css": 2499
     },
     "resources/css/sf-consent.css": {
       "js": 0,
-      "css": 1690
+      "css": 1988
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
       "css": 1397
     },
     "resources/js/app.js": {
-      "js": 31336,
+      "js": 33344,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -157,7 +157,7 @@
       "css": 0
     },
     "resources/js/sf-lead-form.js": {
-      "js": 233,
+      "js": 766,
       "css": 0
     },
     "resources/js/sf-map.js": {
@@ -185,7 +185,7 @@
       "css": 0
     },
     "resources/js/sf-consent.js": {
-      "js": 2970,
+      "js": 3411,
       "css": 0
     },
     "resources/js/storefront.js": {
@@ -195,11 +195,11 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 52211,
+      "js": 53869,
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 39720,
+      "js": 41333,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -231,7 +231,7 @@
       "css": 0
     },
     "resources/js/media-picker-uploader.js": {
-      "js": 64404,
+      "js": 67010,
       "css": 920
     },
     "resources/js/media-uppy.js": {
@@ -263,7 +263,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 41684,
+      "js": 43073,
       "css": 0
     },
     "resources/js/admin-bell.js": {

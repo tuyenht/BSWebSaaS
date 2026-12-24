@@ -135,8 +135,8 @@ final readonly class EntryGridComponent implements Component
             ->where('status', 'published')
             ->whereHas('taxonomies', fn (Builder $query) => $query->whereKey($taxonomyId))
             ->with(['translations', 'routes', 'sectors.translations'])
-            ->orderByDesc('published_at')
-            ->orderByDesc('id')
+            // nulls last: a backward walk of the posts list index
+            ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')
             // A block with the display group reads one row more than it shows: that row is how "view
             // all" learns there is more, with no COUNT(*).
             ->limit($limit + (ListDisplay::applies($props) ? 1 : 0))
@@ -227,8 +227,8 @@ final readonly class EntryGridComponent implements Component
 
         $entries = $branch()
             ->with(['translations', 'routes', 'taxonomies:id'])
-            ->orderByDesc('published_at')
-            ->orderByDesc('id')
+            // nulls last: a backward walk of the posts list index
+            ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')
             ->limit($limit)
             ->get();
 
@@ -341,7 +341,7 @@ final readonly class EntryGridComponent implements Component
             ->where('entries.status', 'published')
             ->whereIn('entry_taxonomies.taxonomy_id', $taxonomyIds)
             ->select(['entries.id as entry_id', 'entry_taxonomies.taxonomy_id'])
-            ->selectRaw('row_number() over (partition by entry_taxonomies.taxonomy_id order by entries.published_at desc, entries.id desc) as tab_rank');
+            ->selectRaw('row_number() over (partition by entry_taxonomies.taxonomy_id order by entries.published_at desc nulls last, entries.id desc) as tab_rank');
 
         $ranked = [];
         foreach (DB::query()->fromSub($posts, 'ranked')->where('tab_rank', '<=', $rows)->orderBy('taxonomy_id')->orderBy('tab_rank')->get(['entry_id', 'taxonomy_id']) as $row) {

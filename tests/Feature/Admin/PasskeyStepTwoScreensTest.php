@@ -72,7 +72,7 @@ function s2Stage(User $user): void
 {
     Auth::logout();
     session()->forget(['passkey.assert', 'passkey.register', AccountPasskeys::FRESH_GRANT]);
-    session(['2fa.user_id' => $user->id]);
+    stageSecondStep($user);
 }
 
 /** The screen for $user's way through the step. */

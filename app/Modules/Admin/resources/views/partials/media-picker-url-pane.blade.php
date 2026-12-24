@@ -1,5 +1,5 @@
 {{-- "Ảnh từ URL" source screen (handoff §1b). The preview shown here IS the pick — the modal
-     footer's "Chèn ảnh" inserts it (import a copy via register, or hotlink in editor mode).
+     footer's "Chèn ảnh" inserts it (a copy goes into the library).
      Preview <img> loads from the ORIGINAL url (the server has already fetched + sniffed the
      bytes through the SSRF gate; meta below is the server-verified truth, not the browser's). --}}
 <div class="flex shrink-0 items-center gap-3 border-b border-border px-[18px] py-[11px]">
@@ -49,24 +49,10 @@
                         {{ $pickerUrlPreview['width'] !== null ? $pickerUrlPreview['width'].' × '.$pickerUrlPreview['height'].' · ' : '' }}~{{ \App\Modules\Shared\Support\Bytes::size((int) $pickerUrlPreview['size']) }}
                     </span>
                 </div>
-                {{-- $editorLibraryOnly (set by a host whose stored HTML names only library pictures): the copy is kept, never optional. --}}
-                @if ($imagePickerMode === 'editor' && ! ($editorLibraryOnly ?? false))
-                    @can('media.upload')
-                        <button type="button" wire:click="$toggle('pickerUrlSaveCopy')" class="flex items-start gap-[9px] text-left">
-                            <span class="mt-px flex size-[19px] shrink-0 items-center justify-center rounded-[5px] border-[1.5px] {{ $pickerUrlSaveCopy ? 'border-admin-primary bg-admin-primary text-white' : 'border-placeholder bg-surface text-transparent' }}">
-                                <x-bs-admin::icon name="ri-check" class="size-3" />
-                            </span>
-                            <span class="text-[12.5px] text-body-text">{{ __('media.picker_url_save_copy') }}
-                                <span class="text-body-muted">({{ __('media.picker_url_save_copy_note') }})</span>
-                            </span>
-                        </button>
-                    @endcan
-                @else
-                    {{-- Gallery rows (and such an editor) must reference a library master — the copy is not optional here. --}}
-                    <div class="flex items-center gap-[9px] text-[12.5px] text-body-muted">
-                        <x-bs-admin::icon name="ri-checkbox-circle" class="size-4 shrink-0 text-admin-success-text" />{{ __('media.picker_url_save_copy') }}
-                    </div>
-                @endif
+                {{-- The picture is always inserted from the library, so the copy is always kept. --}}
+                <div class="flex items-center gap-[9px] text-[12.5px] text-text-muted">
+                    <x-bs-admin::icon name="ri-checkbox-circle" class="size-4 shrink-0 text-success-text" />{{ __('media.picker_url_save_copy') }}
+                </div>
             </div>
         </div>
     @else

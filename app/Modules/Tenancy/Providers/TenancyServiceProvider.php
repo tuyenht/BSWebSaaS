@@ -22,10 +22,12 @@ use App\Modules\Tenancy\Domains\DnsTransport;
 use App\Modules\Tenancy\Domains\NetDnsTransport;
 use App\Modules\Tenancy\Domains\SystemDnsLookup;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Services\SiteCounterBatch;
 use Closure;
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Events\ConnectionEvent;
@@ -78,15 +80,18 @@ final class TenancyServiceProvider extends ServiceProvider
         // both ask); scoped so the memo never outlives the request or the job.
         $this->app->scoped(Entitlement::class);
 
+        // PlanWrites remembers what the plan lets a website write for the request, scoped for the same reason.
+        $this->app->scoped(PlanWrites::class);
+
         // Public DNS, behind an interface so tests answer without the network. By default asked of
         // each domain's authoritative servers, so a verdict never rests on a resolver's cache;
         // `system` (the server's resolver) is the escape hatch. The time limit a domain check shares
         // between its lookups is scoped: it belongs to one request or job.
         $this->app->scoped(DnsDeadline::class);
         $this->app->bind(DnsTransport::class, NetDnsTransport::class);
-        $this->app->bind(DnsLookup::class, fn (): DnsLookup => config('tenancy.custom_domains.dns_mode') === 'system'
+        $this->app->bind(DnsLookup::class, static fn (Application $app): DnsLookup => config('tenancy.custom_domains.dns_mode') === 'system'
             ? new SystemDnsLookup
-            : new AuthoritativeDnsLookup($this->app->make(DnsTransport::class), limit: $this->app->make(DnsDeadline::class)));
+            : new AuthoritativeDnsLookup($app->make(DnsTransport::class), limit: $app->make(DnsDeadline::class)));
 
         // ADR-07: how a customer's domain gets its certificate stays swappable.
         $this->app->bind(DomainProvisioner::class, CaddyOnDemandProvisioner::class);
@@ -113,8 +118,10 @@ final class TenancyServiceProvider extends ServiceProvider
         // Per-query in-memory guard (no DB round-trip): whenever a site is resolved,
         // every query must run inside a transaction — otherwise SET LOCAL site_id is
         // not active and RLS would see an empty/stale GUC (failure scenario #1).
-        DB::beforeExecuting(function (string $query, array $bindings, Connection $connection): void {
-            $current = $this->app->make(CurrentSite::class);
+        // The current container, not $this->app: under Octane that is the base application, which
+        // never holds the request's website, and the guard would always pass.
+        DB::beforeExecuting(static function (string $query, array $bindings, Connection $connection): void {
+            $current = Container::getInstance()->make(CurrentSite::class);
 
             if ($current->hasId() && $connection->transactionLevel() === 0) {
                 throw new RuntimeException('Tenant query executed outside a transaction — SET LOCAL site_id is not active.');

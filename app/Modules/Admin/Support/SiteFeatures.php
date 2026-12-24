@@ -74,9 +74,13 @@ final readonly class SiteFeatures
      * «Hoàn tác» after «Bỏ ghi đè»: gives the website its own value back only while it still has none,
      * checked in the same transaction as the write, so a value another member set since then stays.
      * The row comes back with the reason, who and when it had ($was: what clear() handed back). An
-     * account $was names that is not there puts nothing back. Whether the value went back.
+     * account $was names that is not there puts nothing back.
      *
      * @param  PutBack  $was
+     * @return bool whether the value went back; false = the website has a value of its own again
+     *
+     * @throws AuthorizationException
+     * @throws FeatureChangeRejectedException setter_gone · unknown_feature · wrong_kind · customer_wide · bought_only
      */
     public function restore(User $actor, Site $site, string $key, bool|int $value, array $was): bool
     {
@@ -85,7 +89,7 @@ final readonly class SiteFeatures
             // users is platform-wide (D6)
             $id = User::query()->where('ulid', $was['by'])->value('id');
             if ($id === null) {
-                return false;
+                throw new FeatureChangeRejectedException('setter_gone');
             }
             $setBy = Cast::int($id);
         }

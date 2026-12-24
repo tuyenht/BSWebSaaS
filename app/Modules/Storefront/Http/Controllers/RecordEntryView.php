@@ -7,8 +7,9 @@ namespace App\Modules\Storefront\Http\Controllers;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\EntryViewCounter;
 use App\Modules\Storefront\Support\BotAgent;
+use App\Modules\Storefront\Support\VisitorLimit;
+use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\RateLimiter;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -18,24 +19,21 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * Runs in the host's site context (SetCurrentSite), so the entry is looked up among that site's own
  * rows only. Answers 204 whatever it decides (an unknown or unpublished entry, a crawler), never a
- * cookie or a session; a visitor past the per-IP limit gets 429 and is not counted.
+ * cookie or a session; a visitor past the limit (VisitorLimit) gets 429 and is not counted.
  */
 final readonly class RecordEntryView
 {
-    /** Views one address may send in DECAY_SECONDS; a person reading pages stays far below it. */
+    /** Views one visitor may send to one website a minute (VisitorLimit); a person reading pages stays far below it. */
     public const int MAX_ATTEMPTS = 60;
-
-    private const int DECAY_SECONDS = 60;
 
     public function __construct(private EntryViewCounter $views) {}
 
-    public function __invoke(Request $request, string $entry): Response
+    /** The current site arrives per call, never through the constructor: it is request-scoped (Octane). */
+    public function __invoke(Request $request, CurrentSite $site, string $entry): Response
     {
-        $throttle = 'entry-view:'.$request->ip();
-        if (RateLimiter::tooManyAttempts($throttle, self::MAX_ATTEMPTS)) {
+        if (VisitorLimit::wait($request, 'entry-view:'.$site->id().':', self::MAX_ATTEMPTS) > 0) {
             return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);
         }
-        RateLimiter::hit($throttle, self::DECAY_SECONDS);
 
         // Crawlers, link previews and measuring tools: their visits are not views.
         if (BotAgent::is($request->userAgent())) {

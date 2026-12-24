@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Support\Catalog\ProductListQuery;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
@@ -469,6 +470,31 @@ it('lists the roles on a flat query budget, whatever the number of roles and mem
 
     expect($many)->toBe($few)->and($manyView)->toBe($fewView)->and($few)->toBeLessThanOrEqual(24)
         ->and($manyEdit)->toBe($fewEdit)->and($manyNew)->toBe($fewNew);
+});
+
+it('lists a website\'s activity log on a flat query budget, whatever the number of rows and people', function (): void {
+    $owner = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($owner, 'owner', PermissionRegistry::TENANT_PERMISSIONS));
+    DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
+    $seed = function (int $rows): void {
+        foreach (range(1, $rows) as $i) {
+            AuditLog::query()->create(['action' => 'cms.menu.saved', 'site_id' => 1, 'actor_id' => User::factory()->create()->id,
+                'impersonator_id' => User::factory()->create()->id, 'meta' => ['name' => 'Trình đơn '.$i]]);
+        }
+    };
+    $seed(2);
+    $url = 'http://a.test/admin/activity';
+    $row = fn (): string => (string) AuditLog::query()->orderByDesc('id')->value('ulid');
+
+    $this->actingAs($owner)->get($url)->assertOk(); // the permission and settings caches fill on the first request
+    $few = countQueries(fn () => $this->actingAs($owner)->get($url)->assertOk());
+    $fewOpen = countQueries(fn () => $this->actingAs($owner)->get($url.'?q=menu&open='.$row())->assertOk());
+    $seed(18);
+    $many = countQueries(fn () => $this->actingAs($owner)->get($url)->assertOk());
+    $manyOpen = countQueries(fn () => $this->actingAs($owner)->get($url.'?q=menu&open='.$row())->assertOk());
+
+    expect($many)->toBe($few)->and($manyOpen)->toBe($fewOpen)
+        ->and($few)->toBeLessThanOrEqual(24)->and($fewOpen)->toBeLessThanOrEqual(25);
 });
 
 it('keeps the members list flat with a search, a role filter and a second page, whatever the number of members', function (): void {

@@ -15,7 +15,8 @@ use DomainException;
  * OverrideSiteFeature::REASON_MAX characters) · bought_only (a person or an operator command writing a key
  * that holds only what the customer pays for, FeatureRegistry::bought: a gift goes to its `*.gift` key) ·
  * bought_foreign (SyncSiteFeatures found a value of such a key that the paid plan did not write: nothing
- * is written until staff move it, see Billing's billing:move-gift-languages).
+ * is written until staff move it, see Billing's billing:move-gift-languages) · setter_gone (putting a value back
+ * names who had set it, and that account is no longer there).
  */
 final class FeatureChangeRejectedException extends DomainException
 {

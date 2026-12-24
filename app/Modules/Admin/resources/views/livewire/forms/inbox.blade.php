@@ -388,12 +388,12 @@
                 </x-bs-admin::alert>
             @endif
 
-            {{-- «Thư rác»: the leads held in the last hour and not released yet (board 16 .kl-heldb) --}}
+            {{-- «Thư rác»: the leads held in the last hour and not released yet (board 16 .kl-heldb); who may only view has no button to release them --}}
             @if ($tab === 'spam' && $heldHour > 0)
                 <x-bs-admin::alert color="warning" role="status" class="mx-3 my-2" data-state="leads-held">
                     <div class="flex items-start gap-2">
                         <x-bs-admin::icon name="ri-time" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))] shrink-0" />
-                        <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ __('leads.held_band', ['n' => $num($heldHour)]) }}</span>
+                        <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ $canManage ? __('leads.held_band', ['n' => $num($heldHour)]) : __('leads.held_band_view', ['n' => $num($heldHour), 'days' => LeadRetention::SPAM_DAYS]) }}</span>
                     </div>
                 </x-bs-admin::alert>
             @endif

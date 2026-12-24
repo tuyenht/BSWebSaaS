@@ -1,18 +1,26 @@
 <?php
 
 use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
+use App\Modules\Admin\Notifications\EmailChangedNotification;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
+use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Jobs\WithinSite;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Notifications\SendQueuedNotifications;
+use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 
 /*
  * Batch 2a — tenant auth mail is queued (ShouldQueue) so login/verify/reset never block on SMTP.
@@ -123,7 +131,7 @@ it('captures the request locale so the queued code mails in the user language, n
     expect($note->locale)->toBe('vi');
 });
 
-it('queues a sign-in code or token link encrypted, so it is never kept readable in the queue', function (Closure $note): void {
+it('queues a mail with a code, a link or someone\'s address or name encrypted, so it is never kept readable in the queue', function (Closure $note): void {
     Queue::fake();
     seedTenancy();
     $user = User::factory()->create();
@@ -143,4 +151,42 @@ it('queues a sign-in code or token link encrypted, so it is never kept readable 
         personalMessage: null,
         expiresOn: '15/10/2026',
     )],
+    'sign-in email changed' => [fn () => new EmailChangedNotification('10:30 17/12/2026', 'l***@moi.test')],
+    'website owner restored' => [fn () => new OwnerRecoveredNotification('Shop A', 'lan@example.test', 'Mất mật khẩu', '10:30 17/12/2026')],
+    'support staff signed in' => [fn () => new SupportSignInNotification('Nhân viên', 'Lan', 'Sửa menu', '10:30 17/12/2026')],
 ]);
+
+it('sends a notice queued readable, before its kind was encrypted, as well as one queued encrypted', function (Closure $note, bool $encrypted): void {
+    seedTenancy();
+    config(['mail.default' => 'array']);
+    app()->instance(TenantMailer::class, new class
+    {
+        public function applyPlatform(): bool
+        {
+            return true; // the array mailer set above stands in for the platform's outbox
+        }
+    });
+    $commands = [];
+    Event::listen(JobProcessing::class, function (JobProcessing $event) use (&$commands): void {
+        $commands[] = $event->job->payload()['data']['command'];
+    });
+    $user = User::factory()->create();
+    $notice = $note();
+    $notice->tenantSiteId = 1;
+    $notice->id = (string) Str::uuid();
+    $job = (new SendQueuedNotifications($user, $notice, ['mail']))->through($notice->middleware($user, 'mail'));
+    $job->shouldBeEncrypted = $encrypted;
+
+    Queue::connection('sync')->push($job);
+
+    // The payload itself was in the form under test, and the worker's own handler read it.
+    expect($commands)->toHaveCount(1)
+        ->and(str_contains($commands[0], $notice::class))->toBe(! $encrypted);
+    $transport = Mail::mailer('array')->getSymfonyTransport();
+    assert($transport instanceof ArrayTransport);
+    expect($transport->messages())->toHaveCount(1);
+})->with([
+    'sign-in email changed' => [fn () => new EmailChangedNotification('10:30 17/12/2026', 'l***@moi.test')],
+    'website owner restored' => [fn () => new OwnerRecoveredNotification('Shop A', 'lan@example.test', 'Mất mật khẩu', '10:30 17/12/2026')],
+    'support staff signed in' => [fn () => new SupportSignInNotification('Nhân viên', 'Lan', 'Sửa menu', '10:30 17/12/2026')],
+])->with(['queued readable' => false, 'queued encrypted' => true]);

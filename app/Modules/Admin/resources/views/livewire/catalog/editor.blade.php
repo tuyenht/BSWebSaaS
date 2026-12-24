@@ -75,7 +75,7 @@
         @endunless
         @if (count($langBar) > 1)
             {{-- The language bar (board 09) with «Dịch sang N ngôn ngữ» / «Dịch bản X», or «Dịch — đang khóa» while
-                 the plan gives no AI words; a version opens with its name field focused. --}}
+                 the plan gives no AI words and no paid lot is live; a version opens with its name field focused. --}}
             @include('admin::partials.ai-lang-bar', ['focus' => 'catalog-name', 'planOn' => $mayOpenSettings, 'glyph' => 'size-[1.15em] shrink-0'])
         @endif
         <div class="grid min-w-0 items-start gap-4 @min-[64rem]:grid-cols-3"

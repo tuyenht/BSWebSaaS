@@ -141,6 +141,8 @@ final readonly class PlatformPlans
                 return null;
             }
 
+            // wider than the customers counted on the plan (PlanCatalog): a removed customer or website can come
+            // back, and its row still names the plan
             $used = $locked->is_active
                 || (Cast::arr($locked->meta)['sold_once'] ?? false) === true
                 || Tenant::withTrashed()->where('plan_id', $locked->id)->exists()
