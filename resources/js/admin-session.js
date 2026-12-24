@@ -29,6 +29,8 @@
 //    - a notice the server left for this page (an unknown address sent here) shows once as a toast.
 // 2. Livewire: a 419 answer (the page's form token expired) opens "Phiên đã hết hạn" instead of
 //    the browser's own "This page has expired" box. "Tiếp tục làm việc" answered 419 does the same.
+//    A 403 of a website that stopped being open (header X-Bs-Site-Closed) opens Alpine.data('bsSiteClosed'):
+//    the box «Website đang tạm ngưng», and once it is closed a strip at the top of the page.
 // 3. Error pages (errors/partials/view): "Tải lại trang", the 429 countdown that keeps "Thử lại" off
 //    until the wait is over, "Sao chép mã" for the fault's reference, and on "Phiên đã hết hạn" the
 //    same «Xoá chữ và thoát» as the dialog when this device keeps unsaved text (expiredExit).
@@ -194,6 +196,30 @@ function focusables(root) {
     return Array.from(
         root.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'),
     ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+}
+
+// Tab stays inside the dialog at `root`.
+function trapTab(event, root) {
+    if (event.key !== 'Tab' || !root) {
+        return;
+    }
+    const items = focusables(root);
+    if (items.length === 0) {
+        event.preventDefault();
+        return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+    } else if (!root.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+    }
 }
 
 export function sessionGuard(cfg) {
@@ -504,26 +530,7 @@ export function sessionGuard(cfg) {
                 }
                 return;
             }
-            if (event.key !== 'Tab' || !this.$refs.dlg) {
-                return;
-            }
-            const items = focusables(this.$refs.dlg);
-            if (items.length === 0) {
-                event.preventDefault();
-                return;
-            }
-            const first = items[0];
-            const last = items[items.length - 1];
-            if (event.shiftKey && document.activeElement === first) {
-                event.preventDefault();
-                last.focus();
-            } else if (!event.shiftKey && document.activeElement === last) {
-                event.preventDefault();
-                first.focus();
-            } else if (!this.$refs.dlg.contains(document.activeElement)) {
-                event.preventDefault();
-                first.focus();
-            }
+            trapTab(event, this.$refs.dlg);
         },
 
         offline() {
@@ -645,8 +652,83 @@ function wipedNotice() {
     };
 }
 
+// Whether a person asked for a request: a pointer, key or field event of theirs in the last second (not on
+// the paused-website box itself), and more in it than a poll or the editor saving by itself.
+let actedAt = -Infinity;
+
+export function noteAction(event) {
+    if (event.isTrusted && !event.target?.closest?.('[data-stale-ui]')) {
+        actedAt = Date.now();
+    }
+}
+
+['pointerdown', 'keydown', 'click', 'input', 'change'].forEach((type) => document.addEventListener(type, noteAction, true));
+
+export function askedByPerson(messages) {
+    return Date.now() - actedAt < 1000
+        && Array.from(messages ?? []).some((m) => Array.from(m.actions).some((a) => a.metadata?.type !== 'poll' && a.name !== 'autosave'));
+}
+
+// The box opens on the first refusal, whoever asked; once closed, again only for a person's own action.
+export function siteClosed() {
+    return {
+        kind: null,
+        shut: false,
+        _returnFocus: null,
+
+        init() {
+            const onRefused = (event) => {
+                event.preventDefault(); // Livewire's own box stays shut
+                this.refused(event.detail);
+            };
+            window.addEventListener('bs-site-closed', onRefused);
+            this.destroy = () => window.removeEventListener('bs-site-closed', onRefused);
+        },
+
+        refused({ reader, person }) {
+            const first = this.kind === null;
+            const kind = reader === 'owner' || reader === 'member' ? reader : 'closed';
+            const changed = kind !== this.kind;
+            this.kind = kind;
+            if (first || (this.shut && person)) {
+                this.shut = false;
+                this._returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+                this.focusFirst();
+            } else if (!this.shut && changed) {
+                this.focusFirst(); // the buttons were redrawn
+            }
+        },
+
+        focusFirst() {
+            this.$nextTick(() => this.$refs.dlg?.querySelector('[data-te-first]')?.focus());
+        },
+
+        close() {
+            this.shut = true;
+            const back = this._returnFocus;
+            this._returnFocus = null;
+            this.$nextTick(() => back?.isConnected && back.focus());
+        },
+
+        reload() {
+            window.location.reload();
+        },
+
+        onKey(event) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation(); // a drawer behind must not close on what was typed in it
+                this.close();
+                return;
+            }
+            trapTab(event, this.$refs.dlg);
+        },
+    };
+}
+
 document.addEventListener('alpine:init', () => {
     window.Alpine.data('bsSession', sessionGuard);
+    window.Alpine.data('bsSiteClosed', siteClosed);
     window.Alpine.data('bsSupportBar', supportBar);
     window.Alpine.data('bsWiped', wipedNotice);
 });
@@ -654,13 +736,22 @@ document.addEventListener('alpine:init', () => {
 // A Livewire answer is a request the server counted; a 419 means the form token expired with the
 // session — open "Phiên đã hết hạn" (which signs in again and comes back) instead of Livewire's box.
 document.addEventListener('livewire:init', () => {
-    window.Livewire.interceptRequest(({ onResponse, onError }) => {
+    window.Livewire.interceptRequest(({ request, onResponse, onError }) => {
+        const person = askedByPerson(request?.messages); // judged as it is sent, not when it is answered
         onResponse(({ response }) => {
             if (signedIn && keptAlive(response.status)) {
                 markActivity();
             }
         });
         onError(({ response, preventDefault }) => {
+            const reader = response.status === 403 ? response.headers?.get('X-Bs-Site-Closed') : null;
+            if (reader) {
+                const refused = new CustomEvent('bs-site-closed', { cancelable: true, detail: { reader, person } });
+                if (!window.dispatchEvent(refused)) {
+                    preventDefault();
+                }
+                return;
+            }
             if (response.status !== 419) {
                 return;
             }

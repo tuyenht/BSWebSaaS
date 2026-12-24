@@ -10,7 +10,9 @@ use App\Modules\Admin\Livewire\Login;
 use App\Modules\Admin\Livewire\NotMe;
 use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Support\SupportSignIn;
+use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Actions\PauseIdleTrialSites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Role;
@@ -327,4 +329,71 @@ it('costs an update one lookup of the website by its key, however many component
 
     expect($with)->toBe($without + 1)
         ->and($reads)->toBe([$before[0] + 1, $before[1] + 1]);
+});
+
+// ── who reads the refusal: the page's own box ────────────────────────────────────────────────
+
+/** Website 1 paused for being left idle, with that pause on record. */
+function otPauseIdle(): void
+{
+    otStatus('paused');
+    app(Tenancy::class)->enter(1, fn () => Audit::recordOrFail(PauseIdleTrialSites::AUDIT, ['site_id' => 1, 'meta' => ['days' => 30]]));
+}
+
+it('names to an open tab who reads the refusal of an idle paused trial, and writes nothing', function (string $role, string $reader): void {
+    $this->actingAs(otMember($role));
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otPauseIdle();
+    $audits = AuditLog::query()->count();
+
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', $reader);
+
+    expect(otStatusNow())->toBe('paused')
+        ->and(AuditLog::query()->count())->toBe($audits);
+})->with(['owner' => ['owner', 'owner'], 'admin' => ['admin', 'owner'], 'editor' => ['editor', 'member']]);
+
+it('says «closed» for a paused trial whose record does not say it was left idle', function (): void {
+    $this->actingAs(otMember('owner'));
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otStatus('paused');
+
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+});
+
+it('says «closed» to platform staff and to an ended support session', function (): void {
+    $owner = otMember('owner');
+    $this->actingAs(otStaff('super_admin'));
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otPauseIdle();
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+
+    otStatus('active');
+    $token = app(SupportSignIn::class)->issue(otStaff('support'), Site::query()->findOrFail(1), $owner, 'Khách nhờ sửa trang chủ', 30, OT_UA);
+    $this->withHeader('User-Agent', OT_UA)->get("http://a.test/admin/support/enter?token={$token}")->assertStatus(303);
+    $supported = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otPauseIdle();
+    otSend($this, [$supported])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+});
+
+it('says «closed» for a website suspended, archived or being set up', function (string $status): void {
+    $this->actingAs(otMember('owner'));
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otStatus($status);
+
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+})->with(['provisioning', 'suspended', 'archived']);
+
+it('names no reader on a page load or on another refusal', function (): void {
+    $this->actingAs(otMember('editor'));
+    $this->get('http://a.test/admin/settings/advanced')->assertForbidden()->assertHeaderMissing('X-Bs-Site-Closed');
+    otPauseIdle();
+    $this->get('http://a.test/admin')->assertForbidden()->assertHeaderMissing('X-Bs-Site-Closed');
+});
+
+it('draws the paused-website box in the admin frame', function (): void {
+    $this->actingAs(otMember('owner'));
+
+    expect((string) $this->get('http://a.test/admin')->assertOk()->getContent())
+        ->toContain('x-data="bsSiteClosed"')
+        ->toContain(e(__('errors.stale.line_owner')));
 });
