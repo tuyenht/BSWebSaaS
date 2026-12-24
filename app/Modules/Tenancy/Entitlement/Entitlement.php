@@ -23,8 +23,8 @@ use LogicException;
  * (`sites.plan_id`), else, while it carries none yet, from its customer's (`tenants.plan_id`). A
  * feature of the whole customer (`scope` tenant: the AI words, how many websites) is read from the
  * customer's plan alone. ChangeCustomerPlan and ProvisionSite keep every website on its customer's
- * plan, so the two agree, except a website paying for a plan of its own, which carries that plan
- * (SetSitePlan); the fallback covers a website the release backfill has not reached.
+ * plan, so the two agree, except a website that stands apart: one paying for a plan of its own, which
+ * carries that plan (SetSitePlan), or one left on the free plan until it is paid for (SitePlanHolder); the fallback covers a website the release backfill has not reached.
  *
  * A pooled feature (FeatureRegistry `pooled`: the AI words) is the customer's sum over its active
  * websites, read in one statement (poolExpression()): a plan whose switch (FeatureRegistry::AI_PER_WEBSITE)

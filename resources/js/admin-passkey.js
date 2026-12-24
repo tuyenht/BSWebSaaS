@@ -108,13 +108,13 @@ export function errorKind(error) {
     return name === 'InvalidStateError' ? 'exists' : 'failed';
 }
 
-async function ask(kind, json, { signal, w = globalThis } = {}) {
+async function ask(kind, json, { signal, mediation, w = globalThis } = {}) {
     if (!supported(w)) {
         return { ok: false, error: 'unsupported' };
     }
     try {
         const publicKey = kind === 'create' ? creationOptions(json, w.PublicKeyCredential) : requestOptions(json, w.PublicKeyCredential);
-        const cred = await w.navigator.credentials[kind]({ publicKey, signal });
+        const cred = await w.navigator.credentials[kind]({ publicKey, signal, ...(mediation ? { mediation } : {}) });
         return cred ? { ok: true, response: credentialJson(cred) } : { ok: false, error: 'cancel' };
     } catch (error) {
         return { ok: false, error: errorKind(error) };

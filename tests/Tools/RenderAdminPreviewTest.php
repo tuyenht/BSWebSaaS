@@ -38,15 +38,22 @@ use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Features as SiteFeaturesTab;
+use App\Modules\Admin\Livewire\Platform\Sites\ReopenDialog;
 use App\Modules\Admin\Livewire\Platform\Staff\Index as PlatformStaffIndex;
 use App\Modules\Admin\Livewire\Platform\Support\StartDialog;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
 use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
+use App\Modules\Admin\Livewire\Settings\PlanUsage;
+use App\Modules\Admin\Livewire\Settings\PlanUsageLog;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
 use App\Modules\Admin\Livewire\Users\Index as MembersIndex;
 use App\Modules\Admin\Livewire\WorkflowSettings;
+use App\Modules\Admin\Support\Ai\AiAttempt;
+use App\Modules\Admin\Support\Ai\AiUsageLedger;
+use App\Modules\Admin\Support\Ai\AiUsageLog;
+use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
 use App\Modules\Admin\Support\PlatformPlans;
@@ -63,11 +70,15 @@ use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\Menus\SaveMenu;
+use App\Modules\Cms\Actions\OpenLegalDocumentSection;
 use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Actions\SaveEntryDraft;
+use App\Modules\Cms\Actions\SaveLegalDocument;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
+use App\Modules\Cms\Data\LegalDocumentData;
 use App\Modules\Cms\Data\TaxonomyData;
+use App\Modules\Cms\Enums\LegalDocumentValidity;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
@@ -84,6 +95,7 @@ use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryTags;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Forms\Actions\StoreLeadFile;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
@@ -125,6 +137,7 @@ use App\Modules\Tenancy\Registry\ModuleCatalog;
 use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
+use Carbon\CarbonImmutable;
 use Database\Seeders\BillingCatalogSeeder;
 use Dom\HTMLDocument;
 use Illuminate\Database\QueryException;
@@ -138,6 +151,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Fixtures\SoftPasskey;
@@ -366,6 +380,45 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
             file_put_contents($dir.'/editor-prose-empty.html', $empty);
         }
     }
+    // an «about us» page with the builder open, so the right panel's forms and the rows of «Bố cục» are drawn
+    // as a member has them: a page band without a photo, figures drawn over it, texts, two lists, a call; the
+    // website's contact buttons and phone bar are on, which the frame leaves out. builder-check measures both
+    // panels and the frame on it
+    $aboutBlocks = [
+        ['type' => 'page_header', 'props' => ['title' => 'Giới thiệu công ty', 'subtitle' => 'Thiết kế, chế tạo đồ gá, khuôn mẫu và gia công CNC tại Hà Nội từ năm 2019']],
+        ['type' => 'stats', 'props' => ['variant' => 'floating', 'items' => [
+            ['kind' => 'years', 'value' => 2019, 'suffix' => '+', 'label' => 'Năm kinh nghiệm'],
+            ['kind' => 'number', 'value' => 3, 'suffix' => '', 'label' => 'Nhà máy sản xuất'],
+            ['kind' => 'number', 'value' => 7300, 'suffix' => 'm²', 'label' => 'Diện tích nhà xưởng'],
+            ['kind' => 'number', 'value' => 120, 'suffix' => '+', 'label' => 'Kỹ sư & công nhân'],
+        ]]],
+        ['type' => 'about', 'props' => ['heading' => 'Về chúng tôi', 'paragraphs' => ['Xưởng cơ khí chính xác phục vụ các nhà máy phía Bắc.', 'Mỗi chi tiết được kiểm tra trước khi giao.']]],
+        ['type' => 'features', 'props' => ['heading' => 'Tầm nhìn và sứ mệnh', 'items' => [['title' => 'Tầm nhìn', 'text' => 'Đơn vị gia công chính xác hàng đầu.'], ['title' => 'Sứ mệnh', 'text' => 'Giao đúng hẹn, đúng bản vẽ.']]]],
+        ['type' => 'features', 'props' => ['heading' => 'Giá trị cốt lõi', 'variant' => 'icon-cards', 'items' => [['title' => 'Chính xác', 'text' => 'Dung sai nhỏ.', 'icon' => 'check'], ['title' => 'Tận tâm', 'text' => 'Đồng hành cùng khách.', 'icon' => 'check']]]],
+        ['type' => 'about', 'props' => ['heading' => 'Nhà máy', 'variant' => 'showcase', 'paragraphs' => ['Ba nhà xưởng với máy phay 5 trục.']]],
+        ['type' => 'about', 'props' => ['heading' => 'Thư ngỏ', 'variant' => 'letter', 'paragraphs' => ['Cảm ơn quý khách đã tin tưởng.']]],
+        ['type' => 'cta', 'props' => ['heading' => 'Cần báo giá?', 'text' => 'Gửi bản vẽ, nhận báo giá trong ngày.', 'button_label' => 'Gửi yêu cầu', 'button_url_do' => ['k' => 'url', 'url' => 'https://example.com/lien-he', 'blank' => true]]],
+    ];
+    $about = app(Tenancy::class)->enter(1, function () use ($owner, $aboutBlocks): Entry {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu-xuong', 'status' => 'draft', 'body' => ['blocks' => $aboutBlocks]]);
+
+        return $entry;
+    });
+    app('livewire')->flushState();
+    $aboutHtml = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$about->ulid.'/edit?builder=1')->assertOk()->getContent();
+    expect($aboutHtml)->toContain('data-pb-pick="7"', 'id="pb-sel-7"', 'block-look__schemes');
+    file_put_contents($dir.'/editor-builder-panel.html', $aboutHtml);
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'floating_contact'], ['value' => [
+        'theme' => 'horizontal', 'layout' => 'combo', 'enabled' => true, 'position' => 'right', 'offset_x' => 20, 'offset_y' => 24,
+        'channels' => [['key' => 'phone', 'on' => true, 'value' => '0912345678'], ['key' => 'zalo', 'on' => true, 'value' => '0912345678']],
+    ]]));
+    $aboutFrame = $this->actingAs($owner)->post('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$about->ulid.'/builder-preview', [
+        'locale' => 'vi', 'title' => 'Giới thiệu', 'blocks' => json_encode($aboutBlocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'nonce' => str_repeat('0', 32),
+    ])->assertOk()->getContent();
+    expect($aboutFrame)->toContain('data-pb-i="7"', 'sf-stats--floating', 'class="sf-preview"', 'data-fc-root', 'sf-fc-bar', 'class="site-header"');
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'storefront')->where('key', 'floating_contact')->first()?->delete());
+    file_put_contents($dir.'/editor-builder-frame-'.$about->ulid.'.html', $aboutFrame);
     // «Dán khối đã sao chép» (board 27): the same page while the member has a block copied (kept on the
     // server), drawn with the builder open so each block's «Sao chép khối» is there too; builder-check
     // presses them and drags rows on this screen
@@ -830,12 +883,57 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         'ulid' => $siteUlid,
         'undo' => ['key' => 'locales.max', 'value' => true, 'was' => ['reason' => null, 'by' => null, 'at' => '2026-12-01T03:00:00+00:00']],
     ])->call('undoClear')->assertSet('toastTone', 'error');
-    foreach (['site-features-edit' => $override, 'site-features-undo-refused' => $refused] as $name => $component) {
+    // a tested component's markup with its state put back, so it boots in the browser as it stands
+    $withState = function ($component): string {
         $snapshot = (fn () => $this->lastState->getSnapshot())->call($component);
         $root = (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $component->html(), 1);
         expect($root)->toContain('wire:snapshot=');
+
+        return $root;
+    };
+    foreach (['site-features-edit' => $override, 'site-features-undo-refused' => $refused] as $name => $component) {
+        $root = $withState($component);
         file_put_contents($dir.'/'.$name.'.html', substr($featuresPage, 0, $from).$root.substr($featuresPage, (int) $to));
     }
+    // A paused free trial: its group of the list, its page (since when and why), and «Mở lại» open on that page:
+    // ready, after a try that failed, and refused because another trial of the customer takes the place
+    $admin = DB::connection('pgsql_admin');
+    $siteWas = $admin->table('sites')->where('id', 1)->first(['tenant_id', 'plan_id', 'last_admin_seen_at']);
+    $ownerWas = $admin->table('tenants')->where('id', $siteWas->tenant_id)->value('owner_user_id');
+    $freePlan = (int) $admin->table('plans')->insertGetId(['key' => 'preview-paused', 'name' => 'Dùng thử', 'is_active' => false, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('sites')->where('id', 1)->update(['status' => 'paused', 'plan_id' => $freePlan, 'last_admin_seen_at' => now()->subDays(63)]);
+    $pausedOn = AuditLog::query()->create(['action' => PauseIdleTrialSites::AUDIT, 'actor_label' => 'console', 'site_id' => 1, 'meta' => ['days' => 60]]);
+    $trialKeys = config('billing.trial_claim_keys');
+    $trialSibling = 0;
+    // a deleted website seen earlier, so the page names this one's last visit
+    $seenEarlier = (int) $admin->table('sites')->insertGetId(['ulid' => (string) str()->ulid(), 'tenant_id' => $siteWas->tenant_id, 'name' => 'Website đã xoá', 'status' => 'archived', 'last_admin_seen_at' => now()->subDays(90), 'deleted_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+    try {
+        foreach (['sites-paused' => '/sites?status=paused', 'site-detail-paused' => '/sites/'.$siteUlid] as $name => $path) {
+            $this->flushSession();
+            $html = (string) $this->actingAs($top)->get($platform.$path)->assertOk()->assertSee(__('admin.psites.reopen'))->getContent();
+            file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+        }
+        $pausedHtml = (string) file_get_contents($dir.'/site-detail-paused.html');
+        $this->flushSession();
+        $admin->table('tenants')->where('id', $siteWas->tenant_id)->update(['owner_user_id' => $top->id]);
+        config(['billing.trial_claim_keys' => ['current' => ['version' => 1, 'key' => 'short'], 'previous' => ['version' => 0, 'key' => '']]]);
+        $opened = fn () => Livewire::actingAs($top)->test(ReopenDialog::class)->call('open', $siteUlid)->assertSet('isOpen', true);
+        $reopens = ['site-reopen' => $withState($opened()->assertSet('failure', ''))];
+        $reopens['site-reopen-failed'] = $withState($opened()->set('reason', 'Khách gọi nhờ mở lại để sửa tiếp')->call('submit')->assertSet('failure', 'failed'));
+        $trialSibling = (int) $admin->table('sites')->insertGetId(['ulid' => (string) str()->ulid(), 'tenant_id' => $siteWas->tenant_id, 'plan_id' => $freePlan, 'name' => 'Website dùng thử khác', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+        $reopens['site-reopen-blocked'] = $withState($opened()->assertSet('blocked', 'over_limit'));
+        foreach ($reopens as $name => $open) {
+            file_put_contents($dir.'/'.$name.'.html', str_replace('</body>', $open.'</body>', $pausedHtml));
+        }
+    } finally {
+        config(['billing.trial_claim_keys' => $trialKeys]);
+        $admin->table('sites')->whereIn('id', [$trialSibling, $seenEarlier])->delete();
+        $admin->table('tenants')->where('id', $siteWas->tenant_id)->update(['owner_user_id' => $ownerWas]);
+        $admin->table('sites')->where('id', 1)->update(['status' => 'active', 'plan_id' => $siteWas->plan_id, 'last_admin_seen_at' => $siteWas->last_admin_seen_at]);
+        $admin->table('plans')->where('id', $freePlan)->delete();
+        $admin->table('audit_logs')->where('id', $pausedOn->id)->delete();
+    }
+
     // «Đăng nhập hỗ trợ» open on the list (it opens from the browser, never from a URL): ready,
     // back from the website with what went wrong, and locked while the website is paused
     $sitesHtml = (string) file_get_contents($dir.'/sites.html');
@@ -908,6 +1006,11 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($top)->get($platform.'/settings/social')->assertOk()->getContent();
     expect($html)->toContain(e(__('admin.sl.providers_platform')))->not->toContain('GOCSPX-preview-only');
     file_put_contents($dir.'/system-social.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    // the platform's «Thông tin»
+    $this->flushSession();
+    $html = $this->actingAs($top)->get($platform.'/settings/general')->assertOk()->getContent();
+    expect($html)->toContain('id="platform-sidebar"', 'data-guide-support');
+    file_put_contents($dir.'/system-info.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     // the console's «Email hệ thống»: the console frame, its own wording
     $this->flushSession();
     $html = $this->actingAs($top)->get($platform.'/settings/email')->assertOk()->getContent();
@@ -917,6 +1020,95 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/social')->assertOk()->getContent();
     expect($html)->toContain(e(__('admin.sl.providers_site')));
     file_put_contents($dir.'/social.html', $html);
+    // «Gói & mức dùng»: the plan card and, with an AI provider set up, the words left
+    $this->flushSession();
+    config(['ai.providers.anthropic.key' => 'preview-placeholder-not-a-key']);
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/plan-usage')->assertOk()->getContent();
+    expect($html)->toContain('data-pu-limit="storage"')->toContain('data-pu-words="ok"');
+    file_put_contents($dir.'/plan-usage.html', $html);
+    // the same on a named plan, nearly out of words and then out of them; the plan and the use are taken back after
+    $puPlans = DB::connection('pgsql_admin')->table('sites')->where('tenant_id', 1)->pluck('plan_id', 'id')->all();
+    $puPlan = DB::connection('pgsql_admin')->table('plans')->insertGetId(['key' => 'preview-usage', 'name' => 'Khởi nghiệp', 'is_active' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    foreach (['ai.words_monthly' => 20000, 'workflow.editorial' => true, 'locales.max' => 5] as $key => $value) {
+        DB::connection('pgsql_admin')->table('plan_features')->insert(['plan_id' => $puPlan, 'feature_key' => $key, 'value' => json_encode($value)]);
+    }
+    DB::connection('pgsql_admin')->table('sites')->where('tenant_id', 1)->update(['plan_id' => $puPlan]);
+    foreach (['low' => 0.85, 'out' => 0.15] as $state => $part) {
+        app(Tenancy::class)->enter(1, function () use ($part): void {
+            $quota = app(AiWordQuota::class);
+            $limit = $quota->state()['limit'];
+            $ulid = (string) Str::ulid();
+            app(AiUsageLedger::class)->settle(new AiAttempt(ulid: $ulid, requestUlid: $ulid, attempt: 1, task: 'translate', channelId: 0,
+                keyId: null, status: 'ok', period: $quota->period(), book: 'words', units: (int) ceil($limit * $part), limit: $limit));
+        });
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/plan-usage')->assertOk()->getContent();
+        expect($html)->toContain('data-pu-words="'.$state.'"');
+        file_put_contents($dir.'/plan-usage-'.$state.'.html', $html);
+    }
+    // what is read after the first paint (the component swapped into its page), the notices, a block that
+    // cannot be read, and the log with two pages, then with a filter nothing matches
+    $puSwap = function (string $name, string $path, Closure $component) use ($dir, $owner): void {
+        $this->flushSession();
+        $page = HTMLDocument::createFromString((string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent(), LIBXML_NOERROR);
+        $part = HTMLDocument::createFromString('<!doctype html><body>'.app(Tenancy::class)->enter(1, function () use ($component): string {
+            $screen = $component();
+            $snapshot = (fn () => $this->lastState->getSnapshot())->call($screen);
+
+            return (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $screen->html(), 1);
+        }), LIBXML_NOERROR);
+        $was = null;
+        foreach ($page->querySelectorAll('div') as $div) {
+            if (preg_match('/"name":"[^"]*plan-usage(-log)?"/', (string) $div->getAttribute('wire:snapshot')) === 1) {
+                $was = $div;
+                break;
+            }
+        }
+        $now = $part->body?->firstElementChild;
+        expect($was)->not->toBeNull()->and($now)->not->toBeNull();
+        $was?->replaceWith($page->importNode($now, true));
+        file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
+    };
+    $puRuns = static function (int $units, string $task, int $times): void {
+        foreach (range(1, $times) as $n) {
+            DB::connection('pgsql_admin')->table('ai_usage_events')->insert(['ulid' => $ulid = (string) Str::ulid(), 'site_id' => 1, 'tenant_id' => 1, 'request_ulid' => $ulid,
+                'attempt' => 1, 'task' => $task, 'channel_id' => 0, 'status' => 'ok', 'book' => 'words', 'units_charged' => $units + $n, 'created_at' => now()->subMinutes(7 * $n)]);
+        }
+    };
+    $puLoaded = static fn (): Testable => Livewire::actingAs($owner)->test(PlanUsage::class)->call('load');
+    $puUnsold = DB::connection('pgsql_admin')->table('plans')->where('is_active', false)->pluck('id')->all();
+    DB::connection('pgsql_admin')->table('plans')->whereIn('id', $puUnsold)->update(['is_active' => true]);
+    DB::connection('pgsql_admin')->table('plan_features')->where('plan_id', $puPlan)->where('feature_key', 'ai.words_monthly')->update(['value' => '15000']);
+    $puSwap('plan-usage-over', '/admin/settings/plan-usage', $puLoaded);
+    resetAiLedger();
+    $puSwap('plan-usage-empty', '/admin/settings/plan-usage', $puLoaded);
+    $puRuns(1010, 'translate', 3);
+    $puRuns(28, 'seo_pair', 21);
+    $puRuns(12, 'label', 1);
+    $puSwap('plan-usage-loaded', '/admin/settings/plan-usage', $puLoaded);
+    $puSwap('plan-usage-log', '/admin/settings/plan-usage/log', static fn (): Testable => Livewire::actingAs($owner)->test(PlanUsageLog::class));
+    DB::connection('pgsql_admin')->table('ai_usage_events')->where('task', 'seo_pair')->delete();
+    $puSwap('plan-usage-log-empty', '/admin/settings/plan-usage/log', static fn (): Testable => Livewire::actingAs($owner)->test(PlanUsageLog::class)->call('pick', 'seo_pair'));
+    app()->bind(AiUsageLog::class, static fn (): never => throw new RuntimeException('preview: the usage log cannot be read'));
+    $puSwap('plan-usage-failed', '/admin/settings/plan-usage', $puLoaded);
+    app()->offsetUnset(AiUsageLog::class);
+    DB::connection('pgsql_admin')->table('sites')->where('tenant_id', 1)->update(['plan_id' => null]);
+    $puTenantPlan = DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->value('plan_id');
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => null]);
+    config(['bs-ai.words_monthly' => 0]);
+    $puSwap('plan-usage-none', '/admin/settings/plan-usage', $puLoaded);
+    config(['bs-ai.words_monthly' => 20000]);
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => $puTenantPlan]);
+    foreach (['over' => 'data-pu-notice="over"', 'empty' => 'data-pu-uses-empty', 'loaded' => 'data-pu-use="other"', 'log' => 'data-pu-older', 'log-empty' => 'data-pu-empty',
+        'failed' => 'data-pu-notice="failed-uses"', 'none' => 'data-pu-notice="none"'] as $state => $mark) {
+        expect((string) file_get_contents($dir.'/plan-usage-'.$state.'.html'))->toContain($mark);
+    }
+    DB::connection('pgsql_admin')->table('plans')->whereIn('id', $puUnsold)->update(['is_active' => false]);
+    foreach ($puPlans as $id => $planId) {
+        DB::connection('pgsql_admin')->table('sites')->where('id', $id)->update(['plan_id' => $planId]);
+    }
+    DB::connection('pgsql_admin')->table('plans')->where('id', $puPlan)->delete();
+    resetAiLedger();
+    config(['ai.providers.anthropic.key' => null]);
     // «Email» → «Nhà cung cấp khác»: «Chọn dịch vụ» on SendGrid not set up yet, then Amazon SES with
     // its key saved and checked (with two notice addresses); then a signed-in Google mailbox, whose
     // sending address is locked
@@ -974,38 +1166,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $tplPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
     expect($tplPage)->toContain(e(__('admin.mt_n_pwchanged')))->toContain(e(__('admin.mt_b_edited')));
     file_put_contents($dir.'/email-tpl.html', $tplPage);
-    // the same tab on a website in two languages with AI on, words left and used up: the chip and «Dịch N mẫu còn thiếu»
-    $tplDb = DB::connection('pgsql_admin');
-    $tplPlans = [$tplDb->table('tenants')->where('id', 1)->value('plan_id'), $tplDb->table('sites')->where('tenant_id', 1)->pluck('plan_id', 'id')->all()];
-    $tplKey = config('ai.providers.anthropic.key');
-    $tplEnglish = $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->doesntExist();
-    try {
-        if ($tplEnglish) {
-            $tplDb->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
-        }
-        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
-        config(['ai.providers.anthropic.key' => 'preview-not-a-key']);
-        foreach (['email-tpl-ai' => 20000, 'email-tpl-ai-out' => 0] as $shot => $words) {
-            aiWordsPlan($words);
-            $aiPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
-            expect($aiPage)->toContain(e(__($words > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => number_format($words, 0, ',', '.')])))->toContain('data-mt-ai');
-            file_put_contents($dir.'/'.$shot.'.html', $aiPage);
-        }
-    } finally {
-        config(['ai.providers.anthropic.key' => $tplKey]);
-        $tplDb->table('tenants')->where('id', 1)->update(['plan_id' => $tplPlans[0]]);
-        foreach ($tplPlans[1] as $siteId => $planId) {
-            $tplDb->table('sites')->where('id', $siteId)->update(['plan_id' => $planId]);
-        }
-        $tplDb->table('plans')->where('name', 'like', 'AI words %')->delete();
-        if ($tplEnglish) {
-            $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->delete();
-        }
-        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
-    }
-    foreach (['email-tpl-edit' => 'pwchanged', 'email-tpl-system' => 'ntf_contact'] as $shot => $key) {
-        $lw = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(EmailTemplates::class, ['fromName' => 'Công ty Demo', 'fromAddress' => 'hop@congtydemo.vn'])
-            ->call('open', $key)->assertSet('editing', $key));
+    // a template open in the editor (in $lang when given), put in place of the page's own list
+    $tplEditor = function (string $shot, string $key, ?string $lang = null) use ($owner, $dir, $tplPage): string {
+        $lw = app(Tenancy::class)->enter(1, function () use ($owner, $key, $lang) {
+            $c = Livewire::actingAs($owner)->test(EmailTemplates::class, ['fromName' => 'Công ty Demo', 'fromAddress' => 'hop@congtydemo.vn'])
+                ->call('open', $key)->assertSet('editing', $key);
+
+            return $lang === null ? $c : $c->call('pickLang', $lang)->assertSet('lang', $lang);
+        });
         $snapshot = (fn () => $this->lastState->getSnapshot())->call($lw);
         $root = (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $lw->html(), 1);
         expect($root)->toContain('wire:snapshot=')->toContain('data-bs-lazy="bsEmailTpl"');
@@ -1023,6 +1191,78 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         }
         expect($to)->not->toBeNull();
         file_put_contents($dir.'/'.$shot.'.html', substr($tplPage, 0, $from).$root.substr($tplPage, (int) $to));
+
+        return $root;
+    };
+    // the same tab on a website in two languages with AI on, words left and used up: the chip and «Dịch N mẫu còn thiếu»
+    $tplDb = DB::connection('pgsql_admin');
+    $tplPlans = [$tplDb->table('tenants')->where('id', 1)->value('plan_id'), $tplDb->table('sites')->where('tenant_id', 1)->pluck('plan_id', 'id')->all()];
+    $tplKey = config('ai.providers.anthropic.key');
+    $tplEnglish = $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->doesntExist();
+    try {
+        if ($tplEnglish) {
+            $tplDb->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
+        config(['ai.providers.anthropic.key' => 'preview-not-a-key']);
+        foreach (['email-tpl-ai' => 20000, 'email-tpl-ai-out' => 0] as $shot => $words) {
+            aiWordsPlan($words);
+            $aiPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
+            expect($aiPage)->toContain(e(__($words > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => number_format($words, 0, ',', '.')])))->toContain('data-mt-ai');
+            file_put_contents($dir.'/'.$shot.'.html', $aiPage);
+        }
+        // one mail lacks its English copy: the button off with the reason under it, the run on its way, what it could
+        // not save (the browser's own states, set where the page starts them), then the copy an AI wrote, marked
+        app(Tenancy::class)->enter(1, fn () => app(MailTemplateStore::class)->put('contact', 'vi', 'Cảm ơn {customer_name}', '<p>Chào {customer_name}, chúng tôi đã nhận được lời nhắn.</p>'));
+        $tplList = fn (): string => (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
+        $tplState = function (string $page, string $state): string {
+            $start = 'aiBusy: false, aiStop: false, aiDone: 0, aiTotal: 0, aiRes: null,';
+            expect(substr_count($page, $start))->toBe(1);
+
+            return str_replace($start, $state, $page);
+        };
+        aiWordsPlan(0);
+        $blocked = $tplList();
+        expect($blocked)->toContain(e(__('admin.mt_ai_fill', ['count' => 1])))->toMatch('/id="mt-ai-tip"[^>]*x-show[^>]*>'.preg_quote(e(__('admin.mt_ai_out')), '/').'/');
+        file_put_contents($dir.'/email-tpl-ai-blocked.html', $blocked);
+        aiWordsPlan(20000);
+        $ready = $tplList();
+        file_put_contents($dir.'/email-tpl-ai-running.html', $tplState($ready, 'aiBusy: true, aiStop: false, aiDone: 3, aiTotal: 8, aiRes: null,'));
+        $lines = array_map(fn (string $line, string $key): string => (string) __('admin.'.$line, ['name' => __('admin.mt_n_'.$key), 'lang' => 'English']), ['mt_ai_lost', 'mt_ai_same'], ['contact', 'welcome']);
+        file_put_contents($dir.'/email-tpl-ai-result.html', $tplState($ready, 'aiBusy: false, aiStop: false, aiDone: 0, aiTotal: 0, aiRes: '.e((string) json_encode([
+            'kind' => 'warn', 'title' => __('admin.mt_ai_res_done', ['count' => 6, 'words' => '720']).' '.__('admin.mt_ai_res_missing', ['count' => 2]), 'lines' => $lines,
+        ], JSON_UNESCAPED_UNICODE)).','));
+        // the same row stands above a mail that has no translate button of its own
+        expect($tplEditor('email-tpl-ai-running-system', 'reset'))->toContain('data-mt-ai-stop')->not->toMatch('/\sdata-mt-ai(?=[\s=])/');
+        $opened = $dir.'/email-tpl-ai-running-system.html';
+        file_put_contents($opened, $tplState((string) file_get_contents($opened), 'aiBusy: true, aiStop: false, aiDone: 3, aiTotal: 8, aiRes: null,'));
+        // the same run started from the template's own editor: its note under the languages, on the way and when it is done
+        foreach (['email-tpl-ai-note-run' => ['aiBusy: true, aiStop: false, aiDone: 0, aiTotal: 1, aiRes: null,', 'null'], 'email-tpl-ai-note-done' => ['aiBusy: false, aiStop: false, aiDone: 0, aiTotal: 0, aiRes: null,', e((string) json_encode([
+            'kind' => 'ok', 'title' => __('admin.mt_ai_ed_done', ['count' => 1, 'words' => '120', 'left' => '19.880']), 'lines' => [], 'version' => 1,
+        ], JSON_UNESCAPED_UNICODE))]] as $shot => [$state, $note]) {
+            expect($tplEditor($shot, 'contact'))->toContain('data-mt-ai-note')->toContain('data-mt-ai-ed-stop')->toContain('aiKey: null, aiNote: null, aiParts: 0,');
+            $opened = $dir.'/'.$shot.'.html';
+            file_put_contents($opened, str_replace('aiKey: null, aiNote: null, aiParts: 0,', "aiKey: 'contact', aiNote: ".$note.', aiParts: 1,', $tplState((string) file_get_contents($opened), $state)));
+        }
+        app(Tenancy::class)->enter(1, fn () => app(MailTemplateStore::class)->add('contact', 'en', 'Thank you {customer_name}', '<p>Hello {customer_name}, we received your message.</p>', true));
+        $marked = $tplList();
+        expect($marked)->toContain('data-mt-ai-mark');
+        file_put_contents($dir.'/email-tpl-ai-mark.html', $marked);
+        expect($tplEditor('email-tpl-ai-mark-edit', 'contact', 'en'))->toContain('data-mt-ai-mark')->toContain('data-mt-lang-note');
+    } finally {
+        config(['ai.providers.anthropic.key' => $tplKey]);
+        $tplDb->table('tenants')->where('id', 1)->update(['plan_id' => $tplPlans[0]]);
+        foreach ($tplPlans[1] as $siteId => $planId) {
+            $tplDb->table('sites')->where('id', $siteId)->update(['plan_id' => $planId]);
+        }
+        $tplDb->table('plans')->where('name', 'like', 'AI words %')->delete();
+        if ($tplEnglish) {
+            $tplDb->table('site_locales')->where('site_id', 1)->where('locale', 'en')->delete();
+        }
+        app(Tenancy::class)->enter(1, fn () => app(App\Modules\Tenancy\Context\SiteLocale::class)->forget());
+    }
+    foreach (['email-tpl-edit' => 'pwchanged', 'email-tpl-system' => 'ntf_contact'] as $shot => $key) {
+        $tplEditor($shot, $key);
     }
     DB::connection('pgsql_admin')->table('mail_templates')->delete();
     DB::connection('pgsql_admin')->table('site_settings')->where('group_name', 'email')->delete();
@@ -1422,6 +1662,25 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($html)->toContain('Tên pháp lý đầy đủ (theo giấy phép)', 'wire:model.live.blur="form.legalName"');   // the values ride in the Livewire snapshot
     file_put_contents($dir.'/general.html', $html);
 
+    // "Sản phẩm" as a site that presents its products and as one that sells them (the fields differ); the
+    // mode goes back afterwards, the screens below read it.
+    foreach (['brochure' => 'settings-catalog', 'commerce' => 'settings-catalog-selling'] as $mode => $screen) {
+        $before = app(Tenancy::class)->enter(1, function () use ($mode): ?array {
+            $row = SiteSetting::query()->where('group_name', 'catalog')->where('key', 'mode')->first();
+            SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'mode'], ['value' => ['value' => $mode]]);
+
+            return $row?->value;
+        });
+        $this->flushSession();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/catalog')->assertOk()->getContent();
+        expect($html)->toContain(__('catalog.contact_label_label'), __($mode === 'commerce' ? 'catalog.out_of_stock_label' : 'catalog.reference_price_label'));
+        file_put_contents($dir.'/'.$screen.'.html', $html);
+        app(Tenancy::class)->enter(1, function () use ($before): void {
+            $row = SiteSetting::query()->where('group_name', 'catalog')->where('key', 'mode')->firstOrFail();
+            $before === null ? $row->delete() : $row->update(['value' => $before]);
+        });
+    }
+
     // "Google & mạng xã hội" with long default texts and a custom robots.txt (the Google
     // preview shows where it cuts), and again with the "hide from Google" question open.
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'seo', 'key' => 'config'], ['value' => [
@@ -1625,6 +1884,19 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/taxonomies?section=posts')->assertOk()->getContent();
     expect($html)->toContain('data-bs-lazy="bsCategories"', 'Gia công CNC', 'data-cover-filled', e(__('categories.ui_drop_cover_title')));
     file_put_contents($dir.'/categories.html', $html);
+    // the same with «Dịch» in the drawer (the month's words and the button), and locked on a plan without AI words
+    [$aiKey, $aiWords, $upsellWas] = [config('ai.providers.anthropic.key'), config('bs-ai.words_monthly'), app(UpgradeInvitation::class)->isOn()];
+    config(['ai.providers.anthropic.key' => 'preview-only-not-a-key']);
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/taxonomies?section=posts')->assertOk()->getContent();
+    expect($html)->toContain('data-ai-quota', 'data-ai-translate');
+    file_put_contents($dir.'/categories-ai.html', $html);
+    config(['bs-ai.words_monthly' => 0]);
+    app(UpgradeInvitation::class)->set(true);
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/taxonomies?section=posts')->assertOk()->getContent();
+    expect($html)->toContain('data-ai-locked', 'data-plan-lock-cta');
+    file_put_contents($dir.'/categories-ai-lock.html', $html);
+    app(UpgradeInvitation::class)->set($upsellWas);
+    config(['ai.providers.anthropic.key' => $aiKey, 'bs-ai.words_monthly' => $aiWords]);
     // «Sửa trong Trình dựng trang» on its band above the list: the category's own blocks in the builder.
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/taxonomies/'.$company->ulid.'/bands/before_list')->assertOk()->getContent();
     expect($html)->toContain('Vì sao khách hàng chọn chúng tôi?', e(__('blocks.editor_save_back')));
@@ -2738,6 +3010,49 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
+
+    // «Văn bản», switched on last so that no screen above has it in its menu: the list with every state of
+    // validity, a draft with no day issued and a long title, and the screen of its types.
+    DB::connection('pgsql_admin')->table('site_features')->updateOrInsert(['site_id' => 1, 'feature_key' => LegalDocumentSection::FEATURE], ['value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+    app()->forgetInstance(Entitlement::class);
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        app(OpenLegalDocumentSection::class)->handle();
+        $kind = fn (string $name): Taxonomy => Taxonomy::query()->where('parent_id', ContentSection::query()->where('key', LegalDocumentSection::KEY)->value('taxonomy_id'))
+            ->whereHas('translations', fn ($t) => $t->where('locale', 'vi')->where('name', $name))->firstOrFail();
+        [$city, $company] = ['Ủy ban nhân dân Thành phố Hà Nội', 'Công ty Demo'];
+        foreach ([
+            ['Quy định về quản lý chất thải công nghiệp trên địa bàn Thành phố', 'Quyết định', '15/2026/QĐ-UBND', '2026-03-01', $city, '2026-04-15', LegalDocumentValidity::InForce],
+            ['Quy chế làm việc của khối văn phòng', 'Quyết định', '08/2026/QĐ-CT', '2026-02-10', $company, '2099-01-01', LegalDocumentValidity::InForce],
+            ['Định mức tiêu hao vật tư cho xưởng gia công cơ khí', 'Quyết định', '31/2025/QĐ-CT', '2025-11-20', $company, '2025-12-01', LegalDocumentValidity::Partial],
+            ['Lịch cắt điện để bảo trì trạm biến áp', 'Thông báo', '04/TB-CT', '2025-06-02', $company, null, LegalDocumentValidity::Expired],
+            ['Về việc hướng dẫn thực hiện các quy định về an toàn, vệ sinh lao động, phòng cháy và chữa cháy, ứng phó sự cố hóa chất tại các cơ sở sản xuất, kinh doanh, dịch vụ trên địa bàn Thành phố trong giai đoạn 2026–2030',
+                'Thông báo', '127/TB-UBND', '2026-01-12', $city, null, LegalDocumentValidity::InForce],
+            ['Nghỉ lễ Quốc khánh', 'Thông báo', '19/TB-CT', '2025-08-18', $company, null, LegalDocumentValidity::InForce],
+            ['Thành lập tổ kiểm kê tài sản cuối năm', 'Quyết định', '44/2025/QĐ-CT', '2025-12-05', $company, '2025-12-05', LegalDocumentValidity::InForce],
+            ['Nội quy ra vào cổng nhà máy', 'Quyết định', null, null, $company, null, LegalDocumentValidity::InForce],
+        ] as $i => [$title, $type, $number, $issued, $issuer, $effective, $validity]) {
+            $live = $issued !== null;
+            $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $owner->id, 'meta' => []]);
+            $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => 'van-ban-'.$i, 'status' => 'draft', 'body' => ['blocks' => []]]);
+            $entry->assignCategories([$kind($type)->id]);
+            app(SaveLegalDocument::class)->handle($entry->fresh(), new LegalDocumentData($number, $live ? CarbonImmutable::parse($issued) : null, $issuer,
+                $effective === null ? null : CarbonImmutable::parse($effective), $validity), $owner);
+            if ($live) {
+                $entry->update(['status' => 'published', 'published_at' => CarbonImmutable::parse($issued)]);
+            }
+        }
+    });
+    foreach ([
+        'legal-documents-list' => ['/admin/content?section='.LegalDocumentSection::KEY, ['15/2026/QĐ-UBND', 'Nội quy ra vào cổng nhà máy', e(__('legal_documents.validity.not_yet')), e(__('legal_documents.validity.partial')), e(__('legal_documents.validity.expired'))]],
+        'legal-documents-kinds' => ['/admin/taxonomies?section='.LegalDocumentSection::KEY, ['Quyết định', 'Thông báo', 'Thêm loại văn bản']],
+    ] as $name => [$path, $shown]) {
+        $this->flushSession();
+        app('livewire')->flushState();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        expect($html)->toContain(...$shown);
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+
     // a floor, not the exact number: branches that each add a screen do not all have to edit this line
     expect(count(glob($dir.'/*.html') ?: []))->toBeGreaterThanOrEqual(255);
 });

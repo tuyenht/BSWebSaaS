@@ -132,7 +132,7 @@ final readonly class AccountPasskeys
                     'context' => $context === self::AFTER_SIGN_IN ? $context : null,
                 ]),
             ]);
-            $this->tell($user, true, $passkey->rp_id);
+            $this->tell($user, true, $passkey);
         }
 
         return $passkey;
@@ -182,17 +182,24 @@ final readonly class AccountPasskeys
             'actor_label' => $user->email,
             'meta' => ['hostname' => $passkey->rp_id],
         ]);
-        $this->tell($user, false, $passkey->rp_id);
+        $this->tell($user, false, $passkey);
 
         return new AcceptedPasskeys($host, PasskeyService::userHandle($user), $this->passkeys->credentialIds($user, $host));
     }
 
-    private function tell(User $user, bool $added, string $host): void
+    private function tell(User $user, bool $added, Passkey $passkey): void
     {
+        $console = AdminPlane::isPlatform();
+
         (new TwoFactorDisabledNotification(
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             passkeyAdded: $added,
-            host: $host,
+            host: $passkey->rp_id,
+            // where the switch is on, the mail says the new passkey signs in alone; one that asks for no
+            // fingerprint, face or PIN never does, nor on the console one that may be copied to another device
+            // (PasskeyFirstSignIn)
+            passkeyAlone: $added && $passkey->askedThePerson() && ! ($console && $passkey->synced()) && app(PasskeyFirstSwitch::class)->on(),
+            onConsole: $console,
             // after the commit: nobody is told of a passkey change that was rolled back
         ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
     }

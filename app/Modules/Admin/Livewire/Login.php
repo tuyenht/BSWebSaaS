@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\LoginTurnstile;
 use App\Modules\Admin\Support\PassedFirstStep;
+use App\Modules\Admin\Support\PasskeyFirstSwitch;
 use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\SignInBotCheck;
 use App\Modules\Admin\Support\SignInCeilings;
@@ -28,7 +29,7 @@ use Livewire\Component;
  * Argon2id hasher; per-site authority is enforced downstream by EntryPolicy. Failed
  * attempts are rate-limited per email+IP to blunt brute-force / credential stuffing.
  * The second step is mandatory for every account (see the 2FA branch below). A passkey may stand in for
- * both where its switch is on (PasskeyInsteadOfPassword; off by default, and the page shows nothing of it).
+ * both where its switch is on (PasskeyInsteadOfPassword; off by default, and the page then shows nothing of it).
  */
 #[Layout('admin::layouts.auth')]
 final class Login extends Component
@@ -236,7 +237,7 @@ final class Login extends Component
 
     public function render(): View
     {
-        $view = view('admin::livewire.login');
+        $view = view('admin::livewire.login', ['passkeyFirst' => app(PasskeyFirstSwitch::class)->on()]);
         $view->title(__('auth.welcome'));
 
         return $view;

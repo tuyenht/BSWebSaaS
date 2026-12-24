@@ -4,10 +4,11 @@
      browser bar (computer, tablet) or a phone's notch; the page's own buttons (choose a block, insert
      one at a place) are drawn in it by its own script (sf-builder-bridge.js). Over it: «Đang cập nhật xem trước…» while a
      load takes long, the reason a load was refused with «Thử lại», or «Trang đang trống» with a way to
-     the blocks. The hidden form posts the blocks (multipart, like any form of the admin: the session's
+     the blocks. The column keeps its own attributes across the editor's redraws (wire:ignore.self: the
+     script writes the frame's size and scale on it), its children follow them. The hidden form posts the blocks (multipart, like any form of the admin: the session's
      token goes with it). wire:ignore: the frames keep their page across the editor's redraws. Takes
      $builder and $unit. --}}
-<div class="pb-center" x-ref="center">
+<div class="pb-center" x-ref="center" wire:ignore.self>
     <p class="pb-scl" x-ref="line" role="status" aria-live="polite" x-text="line" x-show="! writing"></p>
     {{-- the chosen block's toolbar, «Lên», «Xuống», «Nhân bản», «Xóa» (asks first): at full size in the
          block's top right corner, following it (board 27:574, .pb3-itb: its buttons alone), gone while
