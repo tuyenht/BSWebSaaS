@@ -304,7 +304,9 @@ html:is([data-fs="l"], [data-fs="xl"]) .sf-chat__t {
         width: auto;
         min-height: 0;
         max-height: none;
-        padding: 0.25rem max(0.75rem, env(safe-area-inset-right, 0px)) 0.25rem max(1rem, env(safe-area-inset-left, 0px));
+        /* half as much above and below while the cookie bar takes its part of the screen */
+        padding-block: calc(0.5rem - min(0.25rem, var(--sf-consent-h, 0px)));
+        padding-inline: max(1rem, env(safe-area-inset-left, 0px)) max(0.75rem, env(safe-area-inset-right, 0px));
         border-bottom: 0;
         border-radius: var(--radius-soft, 0.5rem) var(--radius-soft, 0.5rem) 0 0;
     }
@@ -344,8 +346,18 @@ html:is([data-fs="l"], [data-fs="xl"]) .sf-chat__t {
 
     /* the mark grows with the text only as far as its 44px box */
     .sf-chat__x .sf-chat__i {
-        width: min(1.5625rem, 28px);
-        height: min(1.5625rem, 28px);
+        width: min(1.25em, 28px);
+        height: min(1.25em, 28px);
+    }
+
+    /* the ring stays inside a panel of one row, which cuts what stands out of it */
+    .sf-chat__panel :is(.sf-chat__b, .sf-chat__x):focus-visible {
+        outline-offset: 1px;
+    }
+
+    /* under the header again, whose menu and search lie over the whole screen */
+    :is(:root.sf-menu-open, :root:has(.sf-spanel:not([hidden]))) .sf-chat__group:has(.sf-chat__panel:not([hidden])) .sf-fc__float {
+        z-index: 40;
     }
 }
 

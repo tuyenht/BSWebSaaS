@@ -141,6 +141,8 @@ export function start(w, { wait = WAIT } = {}) {
     const low = w.matchMedia?.(LOW);
     const float = el.parentElement;
     let unfit = null; // ends what an open panel listens to
+    /** Closes the phone's open list of contacts: a very low screen puts away the button it belongs to. */
+    const undial = () => d.getElementById('sf-fc-dial')?.hidePopover?.();
 
     // What an open panel keeps an eye on: the screen turned, and the phone's contact strip, whose height is
     // measured as sf-consent.js measures it (a page without the cookie notice has nobody else to).
@@ -158,6 +160,7 @@ export function start(w, { wait = WAIT } = {}) {
             if (w.ResizeObserver) (observer = new w.ResizeObserver(dock)).observe(strip);
         }
         const turned = () => {
+            if (low.matches) undial();
             const at = d.activeElement;
             const which = ask.hidden ? failed : ask;
             tight(which);
@@ -178,6 +181,7 @@ export function start(w, { wait = WAIT } = {}) {
     };
     /** Shows one panel (null: none); focus inside a panel that goes returns to the button. */
     const panel = (which) => {
+        if (which && low?.matches) undial();
         const inside = [ask, failed].some((p) => p.contains(d.activeElement));
         const held = !inside && float.contains(d.activeElement); // on a button a low screen puts away
         ask.hidden = which !== ask;

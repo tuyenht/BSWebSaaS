@@ -523,6 +523,37 @@ test('on a very low screen, a failure that finds the focus on the button it puts
     assert.equal(p.d.activeElement, p.button);
 });
 
+test('the phone’s open list of contacts closes for a panel on a very low screen, and its focus goes to the panel', async () => {
+    const dialled = (low) => {
+        const p = page(TAWK, { ...said(TAWK), low });
+        const dial = p.d.createElement('div');
+        dial.id = 'sf-fc-dial';
+        dial.closed = 0;
+        dial.hidePopover = () => {
+            dial.closed++;
+            p.d.querySelector('#zalo').focus(); // the browser gives the focus back to the button that opened it
+        };
+        p.group.append(dial);
+        return { ...p, dial };
+    };
+    const p = dialled(screen(true));
+    p.press();
+    p.dial.closed = 0;
+    await later(60);
+    assert.equal(p.failed.hidden, false);
+    assert.equal(p.dial.closed, 1);
+    assert.equal(p.d.activeElement, p.failed);
+
+    const low = screen(false);
+    const q = dialled(low);
+    q.press();
+    await later(60);
+    assert.equal(q.dial.closed, 0, 'a higher screen shows both');
+    low.turn(true);
+    assert.equal(q.dial.closed, 1);
+    assert.equal(q.d.activeElement, q.failed);
+});
+
 test('turning the phone with a panel open keeps the focus off a put-away button, and listens only while open', () => {
     const low = screen(false);
     const p = page(TAWK, { low });

@@ -86,7 +86,7 @@
     },
     "resources/css/sf-chat.css": {
       "js": 0,
-      "css": 1897
+      "css": 1959
     },
     "resources/css/sf-404.css": {
       "js": 0,
@@ -213,7 +213,7 @@
       "css": 0
     },
     "resources/js/sf-chat.js": {
-      "js": 2577,
+      "js": 2606,
       "css": 0
     },
     "resources/js/storefront.js": {
