@@ -247,6 +247,10 @@ it('reads the newest order of a first plan of this website and this customer alo
         'a service' => fn () => fppOrder(plan: null),
         'a renewal' => fn () => fppOrder(order: ['purpose' => 'renew']),
         'an add-on' => fn () => fppOrder(order: ['purpose' => 'addon']),
+        'the plan of the other website' => fn () => fppOrder(order: [
+            'purpose' => 'new', 'cycle' => 'monthly', 'status' => 'expired',
+            'subscription_id' => DB::connection('pgsql_admin')->table('subscriptions')->where('site_id', 2)->value('id'),
+        ], plan: null),
     ];
     foreach ($others as $case => $open) {
         $open();

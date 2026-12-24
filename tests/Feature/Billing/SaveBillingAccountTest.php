@@ -455,14 +455,17 @@ describe('saved by the customer', function (): void {
         $read = [];
         DB::listen(function (QueryExecuted $query) use (&$read): void {
             if (str_contains($query->sql, 'from tenants where id = ? and owner_user_id = ?')) {
-                $read[] = $query->sql;
+                $read[] = [$query->sql, DB::transactionLevel()];
             }
         });
 
+        $around = DB::transactionLevel();
         app(SaveBillingAccount::class)->forCustomer($owner, BACC_SITE, baccInput());
 
+        // inside the write's own transaction: outside one the lock would hold nothing
         expect($read)->toHaveCount(1)
-            ->and($read[0])->toEndWith(' for share');
+            ->and($read[0][0])->toEndWith(' for share')
+            ->and($read[0][1])->toBeGreaterThan($around);
     });
 
     it('lets staff who are the account owner themselves save, asking neither the website\'s right nor the switch', function (): void {

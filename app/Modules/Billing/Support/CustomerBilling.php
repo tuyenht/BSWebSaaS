@@ -161,9 +161,9 @@ final readonly class CustomerBilling
 
     /**
      * How to pay an order of the current website that waits for its transfer, by its ulid or its order code:
-     * the amount, until when (late once that has passed; the same moment orders() and order() give), and the transfer: the receiving account set
-     * now, the content staff know the order by, the VietQR text and its image. `transfer` is null while no
-     * receiving account is set.
+     * the amount, until when (late once that has passed; the same moment orders() and order() give), and the
+     * transfer: the receiving account set now, the content staff know the order by, the VietQR text and its
+     * image. `transfer` is null while no receiving account is set.
      *
      * Null when the website has no such order and when a transfer sent now would not pay it: it is paid or
      * cancelled, is paid through a gateway of its own, or is one ConfirmPayment would leave to staff (a plan

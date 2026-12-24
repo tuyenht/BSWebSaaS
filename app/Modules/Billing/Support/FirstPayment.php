@@ -37,7 +37,7 @@ use stdClass;
  *
  * An unpaid order is Late, not over, while its subscription waits: ExpireBilling gives a late transfer its
  * days, then ends the subscription and leaves the website on the free plan, or paused (TrialSiteGuard). The
- * time to pay told here and by CustomerBilling::payment() is deadline().
+ * time to pay told here and in CustomerBilling (payment(), orders(), order()) is deadline().
  */
 final readonly class FirstPayment
 {
