@@ -15,6 +15,7 @@ use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\TextTranslationAgent;
@@ -675,6 +676,38 @@ it('makes no first version of a page above a scheduled one the member may not pu
             ->and(artUsed())->toBe(0);
     });
 })->with(['before the AI is called', 'while the AI was working']);
+
+it('writes a first version of a live page in place, so it is refused above a scheduled page the member may not publish', function (): void {
+    $writer = artMember(['entries.view', 'entries.create', 'entries.edit.own']);
+    $publisher = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($writer, $publisher): void {
+        artEnglish();
+        SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'pages'], ['value' => ['pattern' => 'nested']]);
+        $page = artPage($writer, $publisher);
+        $page->translations()->where('locale', 'en')->delete();
+        $sub = Entry::query()->create(['type' => 'page', 'status' => 'scheduled', 'published_at' => now()->addDay(), 'author_id' => $writer->id, 'parent_id' => $page->id, 'meta' => []]);
+        $sub->translations()->create(['locale' => 'vi', 'title' => 'Đội ngũ', 'slug' => 'doi-ngu', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        $sub->translations()->create(['locale' => 'en', 'title' => 'Our team', 'slug' => 'our-team', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        artCounted();
+        $address = fn (): string => app(PathBuilder::class)->forEntry($sub->fresh(), 'en', 'our-team');
+        $before = $address();
+
+        expect(app(SaveEntryDraft::class)->holdsBack($page->fresh(), $writer))->toBeTrue();
+        $c = artOpen($writer, $page)->call('aiTranslate', 'en');
+        expect(artReturned($c)['ok'])->toBeFalse()
+            ->and(artReturned($c)['message'])->toBe('«Đội ngũ»: '.__('entries.err_scheduled_later'))
+            ->and($address())->toBe($before);
+
+        // no longer scheduled: the version is stored on the page itself, no pending change, and the address below it moves
+        $sub->update(['status' => 'draft', 'published_at' => null]);
+        $c = artOpen($writer, $page)->call('aiTranslate', 'en');
+        expect(artReturned($c)['ok'])->toBeTrue()
+            ->and(artEn($page)->title)->toBe('EN: Giới thiệu công ty')
+            ->and(EntryDraft::query()->where('entry_id', $page->id)->exists())->toBeFalse()
+            ->and($address())->not->toBe($before);
+    });
+});
 
 it('fills an empty language of scheduled content for a member who may publish it', function (): void {
     $member = artMember();

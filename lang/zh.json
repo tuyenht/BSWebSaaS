@@ -4584,6 +4584,8 @@
     "entries.skip_home": "是首页",
     "entries.skip_home_note": "已跳过首页 — 如要移除，请先将其他页面设为首页。",
     "entries.skip_has_kids": "还有子页面——请逐个移动",
+    "entries.skip_scheduled_parent": "已定时发布，父页面仍在回收站中——请与父页面一起恢复",
+    "entries.skip_scheduled_sub": "还有已定时发布的子页面",
     "entries.skip_kids_note": "已跳过带子页面的页面——请在各自的行中逐个移动，子页面会随之一起移动。",
     "entries.skip_draft": "已是草稿",
     "entries.skip_not_live": "未发布",

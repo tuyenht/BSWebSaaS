@@ -10,6 +10,7 @@ use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 
@@ -37,10 +38,15 @@ use LogicException;
  * A page's live sub-pages keep their addresses (owner decision): the new slug was never approved, and
  * a sub-page's nested address built from it would put it on the website. They move, each with its
  * 301, when the page goes live again (RouteSync::syncSubPagesOf, on every road that publishes).
+ *
+ * A scheduled sub-page goes live by itself, at the address its parent's stored link gives then. So where
+ * page addresses are nested, a page keeps its stored link in each language a scheduled page under it
+ * holds, whoever takes it down and at its end time alike; the rest of the change is folded in, and the
+ * audit line names the link that was proposed.
  */
 final readonly class EntryDraftFolder
 {
-    public function __construct(private EntryDraftApplier $applier, private RouteSync $routes) {}
+    public function __construct(private EntryDraftApplier $applier, private RouteSync $routes, private ScheduledSubPages $scheduledSubPages) {}
 
     /**
      * Fold the entry's pending change into it; false when it has none.
@@ -62,7 +68,11 @@ final readonly class EntryDraftFolder
             return false;
         }
 
-        $applied = $this->applier->apply($entry, $change, lenient: true, actor: $actor);
+        $proposed = array_filter(array_map(static fn (array $text): string => Cast::string($text['slug'] ?? null), $change->content['locales']),
+            static fn (string $link): bool => $link !== '');
+        $keep = $this->scheduledSubPages->linksToKeep($entry, $proposed);
+        $applied = $this->applier->apply($entry, $change, lenient: true, actor: $actor, keepLinks: $keep);
+        $left = array_intersect_key($proposed, $keep, array_flip($applied['locales']));
         $change->delete();
         $this->followAddresses($entry);
 
@@ -70,7 +80,8 @@ final readonly class EntryDraftFolder
             'skipped_locales' => $applied['skipped'],
             'status' => $entry->status,
             'dropped_media' => $applied['dropped_media'],
-        ] + ($applied['skipped_kind'] !== null ? ['skipped_page_kind' => $applied['skipped_kind']] : []));
+        ] + ($applied['skipped_kind'] !== null ? ['skipped_page_kind' => $applied['skipped_kind']] : [])
+            + ($left !== [] ? ['proposed_links' => $left] : []));
 
         return true;
     }

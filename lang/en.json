@@ -4584,6 +4584,8 @@
     "entries.skip_home": "the Home page",
     "entries.skip_home_note": "The Home page was left out — to remove it, make another page the Home page first.",
     "entries.skip_has_kids": "with sub-pages — move these one at a time",
+    "entries.skip_scheduled_parent": "scheduled, with the parent page still in the Trash — restore them together",
+    "entries.skip_scheduled_sub": "with a scheduled sub-page",
     "entries.skip_kids_note": "Pages with sub-pages were left out — move each one from its own row, and its sub-pages go with it.",
     "entries.skip_draft": "already drafts",
     "entries.skip_not_live": "not published",

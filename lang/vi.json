@@ -4584,6 +4584,8 @@
     "entries.skip_home": "là Trang chủ",
     "entries.skip_home_note": "Đã bỏ qua Trang chủ — muốn bỏ trang này, hãy chọn trang khác làm Trang chủ trước.",
     "entries.skip_has_kids": "còn trang con — chuyển từng trang",
+    "entries.skip_scheduled_parent": "đã hẹn giờ đăng, trang cha còn ở Thùng rác — khôi phục cùng trang cha",
+    "entries.skip_scheduled_sub": "còn trang con đã hẹn giờ đăng",
     "entries.skip_kids_note": "Đã bỏ qua trang còn trang con — hãy chuyển từng trang ở dòng của nó, các trang con sẽ đi cùng.",
     "entries.skip_draft": "đã là bản nháp",
     "entries.skip_not_live": "chưa đăng",

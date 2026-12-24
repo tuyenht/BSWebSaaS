@@ -4584,6 +4584,8 @@
     "entries.skip_home": "ホームページです",
     "entries.skip_home_note": "ホームページはスキップしました — 外すには、先に別のページをホームページにしてください。",
     "entries.skip_has_kids": "子ページがあります — 1 ページずつ移動してください",
+    "entries.skip_scheduled_parent": "公開予約中で、親ページがまだゴミ箱にあります — 親ページと一緒に復元してください",
+    "entries.skip_scheduled_sub": "公開予約中の子ページがあります",
     "entries.skip_kids_note": "子ページのあるページはスキップしました — 各ページの行から 1 つずつ移動してください。子ページも一緒に移動します。",
     "entries.skip_draft": "すでに下書きです",
     "entries.skip_not_live": "未公開です",

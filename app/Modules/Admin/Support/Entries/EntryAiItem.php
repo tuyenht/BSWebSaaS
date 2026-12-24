@@ -135,7 +135,8 @@ final readonly class EntryAiItem implements AiTranslatable
         if ($lock !== null) {
             return Cast::string(__('entries.err_'.$lock));
         }
-        // a first version makes the page's link in that language, part of the address of the pages under it
+        // a first version makes the page's link in that language, part of the address of the pages under it: it is
+        // always written in place (write()), on live content too, never into the pending change
         foreach ($codes as $code) {
             $below = app(ScheduledSubPages::class)->heldBy($entry, $this->actor, [$code => null]);
             if ($below !== null) {
