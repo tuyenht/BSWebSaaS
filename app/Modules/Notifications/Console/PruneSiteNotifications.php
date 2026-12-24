@@ -24,7 +24,12 @@ final class PruneSiteNotifications extends Command
 
     public function handle(Tenancy $tenancy): int
     {
-        $days = max(1, (int) $this->option('days'));
+        $days = filter_var($this->option('days'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($days === false) {
+            $this->error('--days must be a whole number, 1 or more. Nothing was removed.');
+
+            return self::FAILURE;
+        }
         $cutoff = now()->subDays($days);
         $deleted = 0;
         $sites = 0;

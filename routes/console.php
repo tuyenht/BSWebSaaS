@@ -191,6 +191,8 @@ Schedule::command('consent:prune')->dailyAt('03:45')->timezone('UTC')->withoutOv
 
 // Retention: in-app notifications are kept 90 days (site_notifications).
 Schedule::command('notifications:prune')->daily()->withoutOverlapping(720);
+// The same 90 days for the platform console's own notices (platform_notifications).
+Schedule::command('platform-notifications:prune')->daily()->withoutOverlapping(720);
 
 // Retention: revision history keeps the newest cms.revisions.keep per entry and language, and
 // removes older ones past cms.revisions.days (entry_revisions).
