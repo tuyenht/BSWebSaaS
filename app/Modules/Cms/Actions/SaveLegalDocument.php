@@ -157,8 +157,8 @@ final readonly class SaveLegalDocument
     /**
      * The spelling the website already stores for $issuer on another post, case ignored, or $issuer when
      * none does, so one issuer is shown and suggested under one spelling. When two spellings are
-     * stored (two first saves at once), the one of the document listed first wins, as in the
-     * suggestions.
+     * stored (two first saves at once), the one of a draft with no day issued wins, else of the document
+     * issued last, as in the suggestions.
      * One lookup on the index (site_id, issuer_key, issued_on DESC, entry_id), read in its order.
      */
     private function spellingOf(string $issuer, int $entryId): string

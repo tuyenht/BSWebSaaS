@@ -22,6 +22,7 @@ use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\SlideButtons;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -113,13 +114,23 @@ final readonly class RestoreEntryRevision
                 }
                 $entry->setRawAttributes($locked->getAttributes(), true);
                 app(SectionWrites::class)->guard($entry);
+                // Only the default language's version brings a share picture back.
+                if ($revision->locale !== $this->locales->default()) {
+                    $content['og_image_id'] = null;
+                }
                 // The pictures the version names, checked in this transaction: the files kept stay
                 // FOR KEY SHARE until it commits, so a purge meanwhile cannot leave an id naming nothing.
+                $picked = $content['og_image_id'];
                 [$content, $dropped] = $this->writer->withoutMissingMedia($content);
+                $shareGone = $picked !== null && $content['og_image_id'] === null;
 
                 // Live content this member's save would hold back goes into the pending change, as their save does.
                 if ($this->changes->holdsBack($entry, $actor)) {
-                    $this->intoChange($entry, $revision->locale, $content, $actor);
+                    $this->intoChange($entry, $revision->locale, $content, $actor, $shareGone);
+                    // the change keeps its own share picture: nothing of it is left empty
+                    if ($shareGone) {
+                        $dropped--;
+                    }
 
                     return true;
                 }
@@ -137,7 +148,7 @@ final readonly class RestoreEntryRevision
                         throw new EntryCapReachedException($full);
                     }
                 }
-                $written = $this->writer->write($entry, $revision->locale, $content);
+                $written = $this->writer->write($entry, $revision->locale, $content, null, $shareGone);
 
                 // The shared fields (template, cover, meta) belong to every language's page: when the
                 // restore changed them, each language's current state is recorded so its own history
@@ -206,16 +217,26 @@ final readonly class RestoreEntryRevision
      *
      * @throws RevisionRestoreRejectedException change_pending · snapshot_incompatible · locale_disabled · entry_trashed
      */
-    private function intoChange(Entry $entry, string $locale, array $content, User $actor): void
+    private function intoChange(Entry $entry, string $locale, array $content, User $actor, bool $shareGone): void
     {
         // the job card onto the card as the change holds it (or the website shows it): read under the
         // entry's row lock, which every writer of the change takes first
-        $held = EntryDraft::query()->where('entry_id', $entry->id)->first()?->content['shared'] ?? null;
+        $change = EntryDraft::query()->where('entry_id', $entry->id)->first();
+        $held = $change?->content['shared'] ?? null;
         $current = is_array($held) && is_array($held['meta'] ?? null) ? $held['meta'] : $entry->meta;
         $content['meta'] = JobFacts::restored($current, is_array($content['meta'] ?? null) ? $content['meta'] : [], $locale, $this->locales->default());
         $text = ['body' => ['blocks' => $content['blocks'] ?? []]]
-            + array_intersect_key($content, array_flip(['title', 'slug', 'excerpt', 'seo_title', 'seo_description', 'og_image_id', 'author_name', 'cover_alt', 'focus_keyword']));
+            + array_intersect_key($content, array_flip(['title', 'slug', 'excerpt', 'seo_title', 'seo_description', 'author_name', 'cover_alt', 'focus_keyword']));
         $shared = array_intersect_key($content, array_flip(['template_override', 'cover_media_id', 'meta', 'page_kind']));
+        // The share picture is set in the default language only: another language's version brings none back,
+        // and a picture that left the library leaves the change's as it is. One that differs from that
+        // language's live picture names the language, so approving writes it even after the default changes;
+        // one that equals it takes away any name the change holds, and the website's pictures stay as they are.
+        if ($locale === $this->locales->default() && ! $shareGone) {
+            $text['og_image_id'] = $content['og_image_id'] ?? null;
+            $differs = MediaRefs::id($text['og_image_id']) !== MediaRefs::id($entry->translationFor($locale)?->og_image_id);
+            $shared['share_from'] = $differs ? $locale : null;
+        }
 
         try {
             $this->changes->handle($entry, $actor, $locale, $text, $shared);

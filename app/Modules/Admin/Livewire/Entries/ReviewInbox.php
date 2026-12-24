@@ -270,11 +270,13 @@ final class ReviewInbox extends Component
     public function updatedSearch(): void
     {
         $this->resetList();
+        $this->keepFocus();
     }
 
     public function updatedSectionFilter(): void
     {
         $this->resetList();
+        $this->keepFocus();
     }
 
     public function updatedSort(): void
@@ -294,6 +296,17 @@ final class ReviewInbox extends Component
         $this->search = '';
         $this->sectionFilter = '';
         $this->resetList();
+        $this->keepFocus(cleared: true);
+    }
+
+    /**
+     * The keyboard goes to the open tab when the control just used went away: «Xóa lọc» itself ($cleared),
+     * or the search field and the filter, which an empty tab (one card) does not have.
+     */
+    private function keepFocus(bool $cleared = false): void
+    {
+        $gone = $cleared ? '' : " && document.querySelector('[data-inbox-empty]')";
+        $this->js("if (document.activeElement === document.body{$gone}) document.querySelector('[data-inbox-tabs] [aria-pressed=true]')?.focus()");
     }
 
     /** Open a post in the reader (only one that is actually in this person's queue). */
