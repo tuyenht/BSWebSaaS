@@ -51,15 +51,18 @@ afterEach(function (): void {
     forgetMonitoringKeys('signed_in_device');
 });
 
-/** @return array{0: User, 1: SoftPasskey} platform staff with a passkey of the console that may replace the password */
-function psrStaff(): array
+/**
+ * @param  bool  $asked  whether the device checked the person when the passkey was made
+ * @return array{0: User, 1: SoftPasskey} platform staff with a passkey of the console that may replace the password if $asked
+ */
+function psrStaff(bool $asked = true): array
 {
     $user = User::factory()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
     $key = new SoftPasskey(PSR_HOST);
     $options = app(AccountPasskeys::class)->options($user, 'password');
-    expect(app(AccountPasskeys::class)->add($user, $key->create((string) $options))?->is_first_factor)->toBeTrue();
+    expect(app(AccountPasskeys::class)->add($user, $key->create((string) $options, userVerified: $asked))?->is_first_factor)->toBeTrue();
     Auth::logout();
 
     return [$user, $key];
@@ -146,6 +149,33 @@ it('makes a new password wait for a step two already past its check, then takes 
         ->and(psrMark($user))->toBeTrue();
     psrNewPassword($user);
     expect(psrMark($user))->toBeFalse();
+});
+
+it('names a passkey made without a check of the person as raised for one of two steps two only', function (): void {
+    [$user, $key] = psrStaff(asked: false);
+    $passkeys = app(PasskeyService::class);
+    $answer = fn (): string => $key->get((string) $passkeys->assertionOptions($user, PSR_HOST));
+    $default = DB::getDefaultConnection();
+    $elsewhere = DB::connection('pgsql_admin');
+    $first = $answer();
+    $elsewhere->beginTransaction();
+    try {
+        DB::setDefaultConnection('pgsql_admin');
+        $one = $passkeys->verify(User::query()->findOrFail($user->id), PSR_HOST, $first);
+        DB::setDefaultConnection($default);
+        $second = $answer();
+        // it cannot read the passkey as it was before the first
+        $waits = psrWaitsIn(fn () => $passkeys->verify($user, PSR_HOST, $second));
+        $elsewhere->commit();
+    } finally {
+        DB::setDefaultConnection($default);
+        $elsewhere->transactionLevel() > 0 && $elsewhere->rollBack();
+    }
+    $other = $passkeys->verify($user, PSR_HOST, $answer());
+
+    expect($one->check)->toBe(PasskeyCheck::Passed)->and($one->raised)->not->toBeNull()
+        ->and($waits)->toMatch('/^select \* from "users" where .* for update$/')
+        ->and($other->check)->toBe(PasskeyCheck::Passed)->and($other->raised)->toBeNull();
 });
 
 it('reads the mark under a lock that a new password needs too', function (): void {

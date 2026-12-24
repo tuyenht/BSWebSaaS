@@ -65,7 +65,8 @@ use Webauthn\PublicKeyCredentialUserEntity;
  * answer at hand:
  * - its device has checked who is using it at a moment when the member was also proved another way: when the
  *   passkey was made, or at step two since. That is `uvInitialized` in the stored record; missing counts as
- *   no. Nothing takes it back;
+ *   no. Nothing takes it back, so a passkey that signed in alone with such a check before both were asked for
+ *   goes on doing so;
  * - it is known under the password the account has now (`is_first_factor`): it was made by a member who had just
  *   proved who they are, or passed step two with such a check since. Everything that gives an account another
  *   password calls requirePasswordFirst().
