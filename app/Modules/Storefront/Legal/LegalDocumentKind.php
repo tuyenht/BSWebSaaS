@@ -9,7 +9,10 @@ use App\Modules\Shared\Support\SiteSearchWords;
 /** A category of the «Văn bản» section in the page's language: a kind of document («Quyết định»), or the section's own one. */
 final readonly class LegalDocumentKind
 {
-    /** @param  list<int>  $path  the ids from the top category down to this one, itself included */
+    /**
+     * @param  string  $name  '' when the category has no name in the language (nor, then, a $slug)
+     * @param  list<int>  $path  the ids from the top category down to this one, itself included
+     */
     public function __construct(
         public int $id,
         public string $name,

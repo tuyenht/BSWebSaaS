@@ -10,6 +10,7 @@ use App\Modules\Cms\Support\EntrySearchWords;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SiteSearchWords;
 use App\Modules\Shared\Support\WordRange;
+use App\Modules\Storefront\Search\SearchText;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteTime;
 use Illuminate\Database\Eloquent\Builder;
@@ -39,10 +40,14 @@ final readonly class LegalDocumentReader
 
     private const int MAX_ISSUERS = 200;
 
+    /** Most documents looked at, newest first, to learn whether a year or an issuer has a public one. */
+    private const int EXAMINE = 200;
+
     public function __construct(private CurrentSite $site, private SiteTime $time) {}
 
     /**
-     * The section's categories named in $locale, in their own order.
+     * The section's categories in their own order, named in $locale; one without a name there is kept,
+     * nameless, so that its documents stay in the list.
      *
      * @param  list<int>  $categories
      * @return array<int, LegalDocumentKind>
@@ -51,7 +56,7 @@ final readonly class LegalDocumentReader
     {
         $kinds = [];
         $rows = $categories === [] ? [] : Taxonomy::query()
-            ->join('taxonomy_translations as t', static fn (JoinClause $join) => $join->on('t.taxonomy_id', '=', 'taxonomies.id')->on('t.site_id', '=', 'taxonomies.site_id')->where('t.locale', $locale))
+            ->leftJoin('taxonomy_translations as t', static fn (JoinClause $join) => $join->on('t.taxonomy_id', '=', 'taxonomies.id')->on('t.site_id', '=', 'taxonomies.site_id')->where('t.locale', $locale))
             ->whereIntegerInRaw('taxonomies.id', $categories)
             ->orderBy('taxonomies.position')
             ->orderBy('taxonomies.id')
@@ -64,7 +69,7 @@ final readonly class LegalDocumentReader
                 // a path never written: itself and the category above
                 $path = $row->parent_id === null ? [$id] : [Cast::int($row->parent_id), $id];
             }
-            $kinds[$id] = new LegalDocumentKind($id, Cast::string($row->name), Cast::string($row->slug), $path);
+            $kinds[$id] = new LegalDocumentKind($id, Cast::string($row->name ?? ''), Cast::string($row->slug ?? ''), $path);
         }
 
         return $kinds;
@@ -135,22 +140,32 @@ final readonly class LegalDocumentReader
     }
 
     /**
-     * The years the documents under $within were issued in, the latest first: one index step per year.
+     * The years the documents under $within were issued in, the latest first. One index step per year of
+     * the website's documents, at most MAX_YEARS, and at most EXAMINE of a year's looked at for a public
+     * one, so a large website with few public documents costs no more than that.
      *
      * @param  list<int>  $within
      * @return list<int>
      */
     public function years(string $locale, array $within): array
     {
-        [$from, $bindings] = $this->choices($locale, $within);
+        [$public, $bindings] = $this->publicly($locale, $within);
+        $site = $this->site->id();
         $rows = DB::select(
-            "with recursive y (day) as (
-                (select d.issued_on {$from} order by d.issued_on desc limit 1)
+            "with recursive y (year) as (
+                (select extract(year from d.issued_on)::int from legal_document_details d where d.site_id = ? and d.issued_on is not null order by d.issued_on desc limit 1)
                 union all
-                select (select d.issued_on {$from} and d.issued_on < date_trunc('year', y.day)::date order by d.issued_on desc limit 1)
-                from y where y.day is not null
-            ) select extract(year from day)::int as year from y where day is not null limit ".self::MAX_YEARS,
-            [...$bindings, ...$bindings],
+                select (select extract(year from d.issued_on)::int from legal_document_details d where d.site_id = ? and d.issued_on < make_date(y.year, 1, 1) order by d.issued_on desc limit 1)
+                from y where y.year is not null
+            ), s as (select y.year from y where y.year is not null limit ?)
+            select s.year from s where exists (
+                select 1 from (
+                    select n.site_id, n.entry_id from legal_document_details n
+                    where n.site_id = ? and n.issued_on >= make_date(s.year, 1, 1) and n.issued_on < make_date(s.year + 1, 1, 1)
+                    order by n.issued_on desc, n.entry_id limit ?
+                ) d where {$public}
+            ) order by s.year desc",
+            [$site, $site, self::MAX_YEARS, $site, self::EXAMINE, ...$bindings],
         );
 
         return array_map(static fn (mixed $row): int => Cast::int(((array) $row)['year'] ?? 0), array_values($rows));
@@ -158,23 +173,31 @@ final readonly class LegalDocumentReader
 
     /**
      * Who issued the documents under $within, each once (case ignored), in Vietnamese alphabetical
-     * order: one index step per issuer.
+     * order. One index step per issuer, at most MAX_ISSUERS, and at most EXAMINE documents of each, as
+     * years().
      *
      * @param  list<int>  $within
      * @return list<string>
      */
     public function issuers(string $locale, array $within): array
     {
-        [$from, $bindings] = $this->choices($locale, $within);
+        [$public, $bindings] = $this->publicly($locale, $within);
+        $site = $this->site->id();
         $rows = DB::select(
-            "with recursive i (key, name) as (
-                (select d.issuer_key, d.issuer::text {$from} and d.issuer_key is not null order by d.issuer_key, d.issued_on desc limit 1)
+            "with recursive i (key) as (
+                (select d.issuer_key from legal_document_details d where d.site_id = ? and d.issuer_key is not null order by d.issuer_key limit 1)
                 union all
-                select n.key, n.name from i cross join lateral (
-                    select d.issuer_key as key, d.issuer::text as name {$from} and d.issuer_key > i.key order by d.issuer_key, d.issued_on desc limit 1
-                ) n
-            ) select name from (select name from i limit ".self::MAX_ISSUERS.') as names order by name collate "vi-VN-x-icu", name',
-            [...$bindings, ...$bindings],
+                select (select d.issuer_key from legal_document_details d where d.site_id = ? and d.issuer_key > i.key order by d.issuer_key limit 1)
+                from i where i.key is not null
+            ), s as (select i.key from i where i.key is not null limit ?)
+            select found.name from s cross join lateral (
+                select d.name from (
+                    select n.site_id, n.entry_id, n.issued_on, n.issuer::text as name from legal_document_details n
+                    where n.site_id = ? and n.issuer_key = s.key and n.issued_on is not null
+                    order by n.issued_on desc, n.entry_id limit ?
+                ) d where {$public} order by d.issued_on desc, d.entry_id limit 1
+            ) found order by found.name collate \"vi-VN-x-icu\", found.name",
+            [$site, $site, self::MAX_ISSUERS, $site, self::EXAMINE, ...$bindings],
         );
 
         return array_map(static fn (mixed $row): string => Cast::string(((array) $row)['name'] ?? ''), array_values($rows));
@@ -236,7 +259,8 @@ final readonly class LegalDocumentReader
 
     /**
      * Every word typed must be one of the document's words (its number, title or summary, accents
-     * ignored: entry_search_words) or a word of its kind's name; the last may be the start of one. The
+     * ignored: entry_search_words) or a word of its kind's name; the last, from two letters on, may be the
+     * start of one. The
      * «số» said before a number («Quyết định số 15») is no word of the document.
      *
      * @param  Builder<LegalDocumentDetail>  $query
@@ -254,12 +278,14 @@ final readonly class LegalDocumentReader
         $words = array_slice($kept, 0, self::MAX_WORDS);
         $site = $this->site->id();
         foreach ($words as $i => $word) {
-            $start = $i === array_key_last($words);
+            // one letter or digit is a word of its own, never the start of others: it would range over half the website's words
+            $start = $i === array_key_last($words) && mb_strlen($word) >= SearchText::MIN_LENGTH;
             [$match, $values] = $start ? WordRange::of('w.word', $word) : ['w.word = ?', [$word]];
             $named = array_keys(array_filter($kinds, static fn (LegalDocumentKind $kind): bool => $kind->named($word, $start)));
             $query->where(static function (Builder $either) use ($match, $values, $named, $site, $locale): void {
-                $either->whereIn('legal_document_details.entry_id', static fn (QueryBuilder $found) => $found->select('w.entry_id')
-                    ->from(EntrySearchWords::TABLE.' as w')->where('w.site_id', $site)->where('w.locale', $locale)->whereRaw($match, $values));
+                $either->whereExists(static fn (QueryBuilder $found) => $found->selectRaw('1')
+                    ->from(EntrySearchWords::TABLE.' as w')->where('w.site_id', $site)->where('w.locale', $locale)
+                    ->whereColumn('w.entry_id', 'legal_document_details.entry_id')->whereRaw($match, $values));
                 if ($named !== []) {
                     $either->orWhereIntegerInRaw('p.taxonomy_id', $named);
                 }
@@ -268,20 +294,19 @@ final readonly class LegalDocumentReader
     }
 
     /**
-     * The `from … where …` of the public documents under $within for the filters' choices, and its bindings.
+     * SQL: the document `d` (site_id, entry_id) is a public one under $within, and its bindings.
      *
      * @param  list<int>  $within
      * @return array{0: literal-string, 1: list<int|string>}
      */
-    private function choices(string $locale, array $within): array
+    private function publicly(string $locale, array $within): array
     {
         return [
-            "from legal_document_details d join entries e on e.id = d.entry_id and e.site_id = d.site_id
-             where d.site_id = ? and d.issued_on is not null and e.type = 'post' and e.status = 'published' and e.deleted_at is null
-             and (e.expires_at is null or e.expires_at > now())
+            "exists (select 1 from entries e where e.site_id = d.site_id and e.id = d.entry_id and e.type = 'post' and e.status = 'published'
+                and e.deleted_at is null and (e.expires_at is null or e.expires_at > now()))
              and exists (select 1 from entry_translations t where t.site_id = d.site_id and t.entry_id = d.entry_id and t.locale = ? and t.status = 'published')
              and exists (select 1 from entry_taxonomies p where p.site_id = d.site_id and p.entry_id = d.entry_id and p.position = 0 and p.taxonomy_id = any (?::bigint[]))",
-            [$this->site->id(), $locale, '{'.implode(',', $within).'}'],
+            [$locale, '{'.implode(',', $within).'}'],
         ];
     }
 }

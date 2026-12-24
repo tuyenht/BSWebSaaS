@@ -20,7 +20,7 @@ final readonly class LegalDocumentPresenter
     /**
      * @param  array<int, LegalDocumentKind>  $kinds
      * @param  int|null  $root  the section's own category, which is no kind
-     * @return array{number: string, title: string, url: string|null, issued: string, issuedAt: string, from: string, issuer: string, kind: string, state: string, stateLabel: string}
+     * @return array{number: string, title: string, url: string|null, issued: string, issuedAt: string, from: string, fromAt: string, issuer: string, kind: string, state: string, stateLabel: string}
      */
     public function row(LegalDocumentDetail $document, string $locale, array $kinds, ?int $root): array
     {
@@ -35,7 +35,7 @@ final readonly class LegalDocumentPresenter
         ];
     }
 
-    /** @return array{number: string, issued: string, issuedAt: string, from: string, issuer: string, state: string, stateLabel: string} */
+    /** @return array{number: string, issued: string, issuedAt: string, from: string, fromAt: string, issuer: string, state: string, stateLabel: string} */
     public function facts(LegalDocumentDetail $document, string $locale): array
     {
         $day = fn (?CarbonImmutable $day): string => $day === null ? '' : SiteTime::formatDay($day, $this->time->dateFormat(), $locale);
@@ -46,6 +46,7 @@ final readonly class LegalDocumentPresenter
             'issued' => $day($document->issued_on),
             'issuedAt' => $document->issued_on?->toDateString() ?? '',
             'from' => $day($document->inForceFrom()),
+            'fromAt' => $document->inForceFrom()?->toDateString() ?? '',
             'issuer' => (string) $document->issuer,
             'state' => $state->value,
             'stateLabel' => $state->label(),

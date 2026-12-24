@@ -11,8 +11,10 @@ use Illuminate\Http\Request;
 
 /**
  * The list of official documents: the page of the «Văn bản» section's own category (all of them) or of
- * one kind under it, with its filters, twenty a page, newest day issued first. The filter form always
- * asks the section's own page, so a kind picked on another kind's page replaces it.
+ * another of its categories (a kind: its own documents), with its filters, twenty a page, newest day
+ * issued first. The filters look in the whole section, whichever of its pages they are asked on and
+ * however many categories it covers side by side. The form asks the section's own page, or this one
+ * where that page has no address in the language.
  */
 final readonly class LegalDocumentListPage
 {
@@ -34,24 +36,27 @@ final readonly class LegalDocumentListPage
         $taxonomy = $category->taxonomy;
         $filters = LegalDocumentFilters::from($request);
         $kinds = $this->reader->kinds($this->pages->categories(), $locale);
-        $within = self::under($kinds, $taxonomy->id);
         $root = $this->pages->root();
+        $all = array_keys($kinds);
+        $own = $taxonomy->id === $root;
 
-        // the kind asked for, among the ones of this page
-        $picked = $filters->kind === null ? null : self::kindAt($kinds, $within, $filters->kind);
+        $picked = $filters->kind === null ? null : self::kindAt($kinds, $filters->kind);
         $asked = match (true) {
-            $filters->kind === null => $within,
-            $picked === null => [],
-            default => array_values(array_intersect(self::under($kinds, $picked->id), $within)),
+            $picked !== null => self::under($kinds, $picked->id),
+            $filters->kind !== null => [],
+            $own || $filters->asked => $all,
+            default => self::under($kinds, $taxonomy->id),
         };
         $page = $filters->invalid || $asked === [] ? null : $this->reader->page($locale, $asked, $kinds, $filters);
         $documents = $page['rows'] ?? [];
         $this->presenter->keepUntilChange($documents);
 
         $base = url($this->paths->publicUrl($path, $locale));
-        $home = $root !== null && isset($kinds[$root]) && $taxonomy->id !== $root ? url($this->paths->publicUrl($this->paths->forTaxonomy($kinds[$root]->slug), $locale)) : $base;
-        $at = static function (?string $after) use ($base, $filters): string {
-            $query = http_build_query([...$filters->parameters(), ...($after !== null ? ['sau' => $after] : [])]);
+        $home = ! $own && $root !== null && ($kinds[$root]->slug ?? '') !== '' ? url($this->paths->publicUrl($this->paths->forTaxonomy($kinds[$root]->slug), $locale)) : $base;
+        // «every kind» asked on the page of one kind stays asked on the pages after it
+        $every = ! $own && $filters->asked && ! $filters->on() ? ['loai' => ''] : [];
+        $at = static function (?string $after) use ($base, $filters, $every): string {
+            $query = http_build_query([...$every, ...$filters->parameters(), ...($after !== null ? ['sau' => $after] : [])]);
 
             return $query === '' ? $base : $base.'?'.$query;
         };
@@ -76,25 +81,27 @@ final readonly class LegalDocumentListPage
                 'none' => $rows === [] && ! $filters->on() && ! $filters->invalid && $filters->after === null,
                 'text' => $filters->text,
                 'open' => $filters->chosen(),
-                'choices' => $this->choices($locale, $kinds, $within, $taxonomy, $root, $filters),
+                'choices' => $this->choices($locale, $kinds, $taxonomy, $root, $filters),
             ],
         ];
     }
 
     /**
-     * The four selects: the parameter each sends, its name (also its first, empty choice) and its choices.
+     * The four selects: the parameter each sends, its name (also its first, empty choice) and its choices,
+     * those of the whole section.
      *
      * @param  array<int, LegalDocumentKind>  $kinds
-     * @param  list<int>  $within
      * @return list<array{name: string, label: string, options: list<array{value: string, label: string, on: bool}>}>
      */
-    private function choices(string $locale, array $kinds, array $within, Taxonomy $taxonomy, ?int $root, LegalDocumentFilters $filters): array
+    private function choices(string $locale, array $kinds, Taxonomy $taxonomy, ?int $root, LegalDocumentFilters $filters): array
     {
-        $kind = $filters->kind ?? ($taxonomy->id === $root ? null : ($kinds[$taxonomy->id]->slug ?? null));
+        $kind = $filters->kind ?? ($taxonomy->id === $root || $filters->asked ? null : ($kinds[$taxonomy->id]->slug ?? null));
+        $all = array_keys($kinds);
         $option = static fn (string $value, string $label, bool $on): array => ['value' => $value, 'label' => $label, 'on' => $on];
         $named = [];
         foreach ($kinds as $one) {
-            if ($one->id !== $root) {
+            // one without a name in the language has no address to choose it by; its documents are in the list
+            if ($one->id !== $root && $one->slug !== '') {
                 $named[] = $option($one->slug, $one->name, $one->slug === $kind);
             }
         }
@@ -103,9 +110,9 @@ final readonly class LegalDocumentListPage
         return [
             ['name' => 'loai', 'label' => __('storefront.legal_documents.kind'), 'options' => $named],
             ['name' => 'nam', 'label' => __('storefront.legal_documents.year'), 'options' => array_map(
-                static fn (int $year): array => $option((string) $year, (string) $year, $year === $filters->year), $within === [] ? [] : $this->reader->years($locale, $within))],
+                static fn (int $year): array => $option((string) $year, (string) $year, $year === $filters->year), $all === [] ? [] : $this->reader->years($locale, $all))],
             ['name' => 'co_quan', 'label' => __('storefront.legal_documents.issuer'), 'options' => array_map(
-                static fn (string $name): array => $option($name, $name, mb_strtolower($name) === $issuer), $within === [] ? [] : $this->reader->issuers($locale, $within))],
+                static fn (string $name): array => $option($name, $name, mb_strtolower($name) === $issuer), $all === [] ? [] : $this->reader->issuers($locale, $all))],
             ['name' => 'hieu_luc', 'label' => __('storefront.legal_documents.validity'), 'options' => array_map(
                 static fn (LegalDocumentState $state): array => $option($state->value, $state->label(), $state === $filters->state), LegalDocumentState::cases())],
         ];
@@ -122,15 +129,12 @@ final readonly class LegalDocumentListPage
         return array_keys(array_filter($kinds, static fn (LegalDocumentKind $kind): bool => in_array($id, $kind->path, true)));
     }
 
-    /**
-     * @param  array<int, LegalDocumentKind>  $kinds
-     * @param  list<int>  $within
-     */
-    private static function kindAt(array $kinds, array $within, string $slug): ?LegalDocumentKind
+    /** @param  array<int, LegalDocumentKind>  $kinds */
+    private static function kindAt(array $kinds, string $slug): ?LegalDocumentKind
     {
-        foreach ($within as $id) {
-            if ($kinds[$id]->slug === $slug) {
-                return $kinds[$id];
+        foreach ($kinds as $kind) {
+            if ($kind->slug === $slug) {
+                return $kind;
             }
         }
 

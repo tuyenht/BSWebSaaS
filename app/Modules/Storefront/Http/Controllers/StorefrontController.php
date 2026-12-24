@@ -18,6 +18,7 @@ use App\Modules\Cms\Routing\ResolvedContent;
 use App\Modules\Cms\Routing\ResolvedProduct;
 use App\Modules\Cms\Routing\RouteResolver;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Cms\Taxonomy\CategoryTemplates;
 use App\Modules\Media\Models\Media;
@@ -25,6 +26,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
+use App\Modules\Storefront\Legal\LegalDocumentFilters;
 use App\Modules\Storefront\Legal\LegalDocumentListPage;
 use App\Modules\Storefront\Legal\LegalDocumentPages;
 use App\Modules\Storefront\Rendering\EntryPage;
@@ -140,10 +142,6 @@ final readonly class StorefrontController
         }
 
         $resolved = $this->resolver->resolve($locale, $path);
-        // the «Văn bản» section of a website whose plan leaves it out: as if there were no such address
-        if (app(LegalDocumentPages::class)->hides($resolved)) {
-            $resolved = null;
-        }
 
         if ($resolved === null) {
             $followed = $this->follow($this->resolver->redirect($locale, $path), $locale);
@@ -201,7 +199,8 @@ final readonly class StorefrontController
         $locale = $request->query('locale', $default);
         abort_unless(is_string($locale) && $this->locale->isEnabled($locale), 404);
 
-        $entry = Entry::query()->where('ulid', $ulid)->addSelect([EntryCover::KEY => EntryCover::keySubquery()])->first();
+        $entry = Entry::query()->where('ulid', $ulid)->addSelect([EntryCover::KEY => EntryCover::keySubquery()])
+            ->selectRaw(...app(LegalDocumentSection::class)->stateOfEntry('entries.id'))->first();
         // not allowed answers like a missing entry (as the product preview does): a ulid probe learns nothing
         abort_unless($entry !== null && Gate::allows('preview', $entry), 404);
         $translation = $entry->translationFor($locale);
@@ -401,6 +400,7 @@ final readonly class StorefrontController
         }
         $query->where('entries.type', 'post')
             ->where('entries.status', 'published')
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale)->where('status', 'published'))
             ->with(['translations', 'routes']);
         $news = $cards && TemplateCatalog::cards($listTemplate) === 'news';
@@ -473,8 +473,8 @@ final readonly class StorefrontController
     private function renderLegalDocuments(ResolvedCategory $resolved, string $locale, string $path, array $chrome): Response
     {
         $request = request();
-        if (SearchText::from($request->query('q'))->text !== '') {
-            // one count with the search page, as a news list's own search
+        if (LegalDocumentFilters::from($request)->asked) {
+            // no cache keeps an address with a filter: one count with the search page, as a news list's own search
             $wait = VisitorLimit::wait($request, 'site-search:'.$resolved->taxonomy->site_id.'|', SearchController::MAX_PER_MINUTE);
             if ($wait > 0) {
                 return app(SearchBusyPage::class)->respond($chrome, $this->paths->publicUrl($path, $locale), $wait);
@@ -537,6 +537,7 @@ final readonly class StorefrontController
         $live = $tagged(Entry::query())
             ->where('entries.type', 'post')
             ->where('entries.status', 'published')
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale)->where('status', 'published'));
         ['rows' => $rows, 'more' => $more] = $this->lists->window($live->select('entries.*')->addSelect([EntryCover::KEY => EntryCover::keySubquery()])->with(['translations', 'routes']), Entry::class, $position);
         $first = $position['after'] === null && $position['page'] === 1;

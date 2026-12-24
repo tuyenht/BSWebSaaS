@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Search;
 
 use App\Modules\Catalog\Support\ProductSearchWords;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Support\ThankYouPages;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -73,6 +74,7 @@ final class SiteSearch
     public function __construct(
         private readonly CurrentSite $current,
         private readonly ThankYouPages $thankYou,
+        private readonly LegalDocumentSection $documents,
     ) {}
 
     /**
@@ -264,10 +266,11 @@ final class SiteSearch
         }
 
         if ($entries) {
+            [$open, $openBindings] = $this->documents->openEntry('e.id');
             $sql = "select 1 from entries e join entry_translations t on t.entry_id = e.id and t.site_id = ? and t.locale = ? and t.status = 'published'"
                 ." where e.site_id = ? and e.id = any (array({$source})) and e.deleted_at is null and e.status = 'published' and e.type in ('page', 'post')"
-                .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])';
-            $b = [$site, $locale, $site, ...$sb, self::pgTexts($this->thankYou->all())];
+                .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[]) and '.$open;
+            $b = [$site, $locale, $site, ...$sb, self::pgTexts($this->thankYou->all()), ...$openBindings];
         } else {
             $sql = 'select 1 from products p join product_translations t on t.product_id = p.id and t.site_id = ? and t.locale = ?'
                 ." where p.site_id = ? and p.id = any (array({$source})) and p.deleted_at is null and p.status = 'published'"
@@ -404,11 +407,13 @@ final class SiteSearch
         } else {
             $sql .= ', false as in_cat';
         }
+        // the posts of a section the website may not show are found by no word
+        [$open, $openBindings] = $this->documents->openEntry('e.id');
         $sql .= ', (select p.taxonomy_id from entry_taxonomies p where p.site_id = ? and p.entry_id = e.id and p.position = 0 order by p.id limit 1) as primary_id'
             .' from entries e join entry_translations t on t.entry_id = e.id and t.site_id = ? and t.locale = ? and t.status = \'published\''
             ." where e.site_id = ? and e.id = any (array(select id from c)) and e.deleted_at is null and e.status = 'published' and e.type in ('page', 'post')"
-            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])'.$keyset.')';
-        $b = [...$b, $site, $site, $locale, $site, self::pgTexts($this->thankYou->all()), ...$keysetBindings];
+            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[]) and '.$open.$keyset.')';
+        $b = [...$b, $site, $site, $locale, $site, self::pgTexts($this->thankYou->all()), ...$openBindings, ...$keysetBindings];
 
         // the rows that match, their weight, accents and group (the main category's level-1 post category)
         [$weight, $accent, $accentBindings] = $this->scores($q);

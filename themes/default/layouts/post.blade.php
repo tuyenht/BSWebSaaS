@@ -48,14 +48,13 @@
     $sfCols = $sfHasAside || $sfRail || ($sfWide && $sfToc !== []);
     $sfAfter = trim((string) (($slotHtml ?? [])['after_post'] ?? ''));
 @endphp
-@if (isset($legalDocument))
-{{-- an official document prints its own page --}}
-@include('theme::partials.legal-document')
-@else
 <!doctype html>
 <html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}>
 <head>
 @include('theme::partials.head')
+@if (isset($legalDocument))
+@include('theme::partials.legal-styles')
+@endif
 @include('theme::partials.tracking', ['trackingSlot' => 'head'])
 @include('theme::partials.embed-code', ['embedSlot' => 'head'])
 </head>
@@ -67,6 +66,10 @@
     <p class="sf-preview" role="note">{{ __(! empty($previewLive) ? 'storefront.preview_band_live' : 'storefront.preview_band') }}</p>
 @endif
     @include('theme::partials.header', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
+@if (isset($legalDocument))
+{{-- an official document has a page body of its own --}}
+@include('theme::partials.legal-document')
+@else
 @if ($sfRail)
     <div class="post-progress" aria-hidden="true"><span class="post-progress__bar"></span></div>
 @endif
@@ -209,9 +212,9 @@
         <div class="slot-band">{!! $sfAfter !!}</div>
 @endif
     </main>
+@endif
 @include('theme::partials.embed-code', ['embedSlot' => 'body_end'])
     @include('theme::partials.footer', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
 @include('theme::partials.embed-code', ['embedSlot' => 'foot'])
 </body>
 </html>
-@endif

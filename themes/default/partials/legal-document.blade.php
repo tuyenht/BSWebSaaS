@@ -1,8 +1,9 @@
 {{--
-    One official document: the breadcrumb, the heading (its kind, number and summary), a band when it is
-    not yet in force, no longer or only partly so, a band saying that it has no file, the post's own
-    content, and beside it (below it on a phone) its facts and the newest documents of the same kind.
-    $legalDocument comes from LegalDocumentPost; every text is Blade-escaped, the content is the blocks' own HTML.
+    The body of one official document's page, inside the post layout's: the breadcrumb, the heading (its kind,
+    number and summary), a band when it is not yet in force, no longer or only partly so, a band saying that it
+    has no file, the post's own content, and beside it (below it on a phone) its facts and the newest documents
+    of the same kind. $legalDocument comes from LegalDocumentPost; every text is Blade-escaped, the content is
+    the blocks' own HTML.
 --}}
 @php
     $sfDoc = $legalDocument;
@@ -17,23 +18,9 @@
     $sfFacts = array_filter([
         'number' => $sfDoc['number'], 'kind' => $sfDoc['kind'], 'issuer' => $sfDoc['issuer'], 'issued' => $sfDoc['issued'], 'effective' => $sfDoc['from'],
     ], fn (string $fact): bool => $fact !== '');
+    // the two days, as machines read them
+    $sfDays = ['issued' => $sfDoc['issuedAt'], 'effective' => $sfDoc['fromAt']];
 @endphp
-<!doctype html>
-<html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}>
-<head>
-@include('theme::partials.head')
-@include('theme::partials.legal-styles')
-@include('theme::partials.tracking', ['trackingSlot' => 'head'])
-@include('theme::partials.embed-code', ['embedSlot' => 'head'])
-</head>
-<body>
-@include('theme::partials.embed-code', ['embedSlot' => 'body_top'])
-    <a class="sf-skip" href="#noi-dung"@if (! empty($preview)) target="_self"@endif>{{ __('storefront.skip_to_content') }}</a>
-@if (! empty($preview))
-    <p class="sf-preview" role="note">{{ __(! empty($previewLive) ? 'storefront.preview_band_live' : 'storefront.preview_band') }}</p>
-@endif
-@include('theme::partials.consent-bar')
-    @include('theme::partials.header', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
     <main class="sf-legal" id="noi-dung" tabindex="-1">
         <div class="sf-legal__cols">
             <article class="sf-legal__main">
@@ -52,7 +39,7 @@
             <aside class="sf-legal__side">
                 <dl class="sf-legal__facts">
 @foreach ($sfFacts as $sfKey => $sfFact)
-                    <div class="sf-legal__fact{{ $sfKey === 'kind' ? ' sf-legal__fact--kind' : '' }}"><dt>{{ __('storefront.legal_documents.'.$sfKey) }}</dt><dd{!! $sfKey === 'number' ? ' class="sf-legal__no"' : '' !!}>{{ $sfFact }}</dd></div>
+                    <div class="sf-legal__fact{{ $sfKey === 'kind' ? ' sf-legal__fact--kind' : '' }}"><dt>{{ __('storefront.legal_documents.'.$sfKey) }}</dt><dd{!! $sfKey === 'number' ? ' class="sf-legal__no"' : '' !!}>@if (isset($sfDays[$sfKey]))<time datetime="{{ $sfDays[$sfKey] }}">{{ $sfFact }}</time>@else{{ $sfFact }}@endif</dd></div>
 @endforeach
                     <div class="sf-legal__fact"><dt>{{ __('storefront.legal_documents.state_label') }}</dt><dd><span class="sf-legal__state sf-legal__state--{{ $sfDoc['state'] }}">{{ $sfDoc['stateLabel'] }}</span></dd></div>
                 </dl>
@@ -73,8 +60,3 @@
 @if (trim((string) (($slotHtml ?? [])['after_post'] ?? '')) !== '')
     <div class="slot-band">{!! $slotHtml['after_post'] !!}</div>
 @endif
-@include('theme::partials.embed-code', ['embedSlot' => 'body_end'])
-    @include('theme::partials.footer', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
-@include('theme::partials.embed-code', ['embedSlot' => 'foot'])
-</body>
-</html>

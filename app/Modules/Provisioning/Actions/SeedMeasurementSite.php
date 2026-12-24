@@ -85,12 +85,12 @@ final readonly class SeedMeasurementSite
 
     public const string COMMERCE_PATH = '/do-kiem-thuong-mai';
 
-    /** A Google Ads id in the documented form; nothing is ever sent to it (no consent is given in CI). */
     /** The list of official documents (the «Văn bản» section's own category), and one document's page. */
     public const string DOCUMENTS_PATH = '/van-ban';
 
     public const string DOCUMENT_PATH = '/quyet-dinh-15-2026-qd-tp';
 
+    /** A Google Ads id in the documented form; nothing is ever sent to it (no consent is given in CI). */
     public const string CONSENT_TOOL_ID = 'AW-123456789';
 
     public function __construct(
@@ -553,7 +553,6 @@ final readonly class SeedMeasurementSite
         SiteRoute::query()->create(['locale' => $locale, 'path' => self::PAGE_PATH, 'entry_id' => $entry->id]);
     }
 
-    /** A category found by its localized slug, else created with its path (and its route). */
     /**
      * The «Văn bản» section with two kinds and four documents: in force, not yet, partly and no longer in
      * force. Published before the news, so no list of the newest posts changes.
@@ -584,6 +583,7 @@ final readonly class SeedMeasurementSite
         }
     }
 
+    /** A category found by its localized slug, else created with its path (and its route). */
     private function category(string $locale, string $name, string $slug, string $vocabulary, ?Taxonomy $parent = null, int $position = 0, ?string $listTemplate = null, bool $route = true): Taxonomy
     {
         $existing = TaxonomyTranslation::query()->where('locale', $locale)->where('slug', $slug)->value('taxonomy_id');

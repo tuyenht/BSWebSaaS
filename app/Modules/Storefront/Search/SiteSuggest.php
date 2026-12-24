@@ -6,6 +6,7 @@ namespace App\Modules\Storefront\Search;
 
 use App\Modules\Catalog\Support\ProductSearchWords;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Storefront\Support\ThankYouPages;
@@ -40,6 +41,7 @@ final readonly class SiteSuggest
     public function __construct(
         private CurrentSite $current,
         private ThankYouPages $thankYou,
+        private LegalDocumentSection $documents,
     ) {}
 
     /**
@@ -103,10 +105,11 @@ final readonly class SiteSuggest
             $cats .= " and exists (select 1 from taxonomy_search_words o where o.site_id = ? and o.locale = ? and o.taxonomy_id = w.taxonomy_id and {$also})";
             $b = [...$b, $site, $locale, ...$more];
         }
-        $cats .= ' and exists (select 1 from routes r where r.site_id = ? and r.locale = ? and r.taxonomy_id = w.taxonomy_id)'
+        [$open, $openBindings] = $this->documents->openCategory('w.taxonomy_id');
+        $cats .= ' and exists (select 1 from routes r where r.site_id = ? and r.locale = ? and r.taxonomy_id = w.taxonomy_id) and '.$open
             .' group by w.taxonomy_id, t.position order by t.position, w.taxonomy_id limit ?) as categories';
         $select[] = $cats;
-        $b = [...$b, $site, $locale, self::ROWS];
+        $b = [...$b, $site, $locale, ...$openBindings, self::ROWS];
 
         $row = (array) DB::selectOne('select '.implode(', ', $select), $b);
         $plan = ['entries' => [], 'products' => [], 'categories' => self::intArray($row['categories'] ?? null)];
@@ -150,11 +153,12 @@ final readonly class SiteSuggest
             $order = 'e.published_at desc nulls last, e.id desc';
         }
 
+        [$open, $openBindings] = $this->documents->openEntry('e.id');
         $inner = 'select e.id, e.type, e.published_at, '.EntryCover::valueSql('e')." as image, e.meta->>'display_date' as shown_day, t.title from {$source} join entries e on e.site_id = ? and e.id = c.id"
             ." join entry_translations t on t.entry_id = e.id and t.site_id = ? and t.locale = ? and t.status = 'published'"
             ." where e.deleted_at is null and e.status = 'published' and e.type in ('page', 'post')"
-            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[])';
-        $b = [...$b, $site, $site, $locale, self::pgTexts($this->thankYou->all())];
+            .' and (e.published_at is null or e.published_at <= now()) and e.ulid::text <> all (?::text[]) and '.$open;
+        $b = [...$b, $site, $site, $locale, self::pgTexts($this->thankYou->all()), ...$openBindings];
         foreach (array_keys($q->words) as $i) {
             [$cond, $values] = self::match('x.word', $q, $i);
             $inner .= " and exists (select 1 from entry_search_words x where x.site_id = ? and x.locale = ? and x.entry_id = e.id and x.weight = 1 and {$cond})";

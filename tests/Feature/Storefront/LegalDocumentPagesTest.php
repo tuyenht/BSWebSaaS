@@ -1,12 +1,23 @@
 <?php
 
+use App\Modules\Cms\Components\EntryGridComponent;
+use App\Modules\Cms\Components\LatestPostsComponent;
 use App\Modules\Cms\Enums\LegalDocumentValidity;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\LegalDocumentDetail;
+use App\Modules\Cms\Models\Menu;
+use App\Modules\Cms\Models\MenuAssignment;
+use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Navigation\MenuResolver;
+use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Taxonomy\TaxonomyPaths;
+use App\Modules\Storefront\Http\Controllers\SearchController;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\ContentSectionCategory;
+use App\Modules\Tenancy\Models\SiteLocale;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
@@ -68,6 +79,27 @@ function lpDoc(Taxonomy $kind, string $number, string $title, string $slug, stri
     return $entry;
 }
 
+/**
+ * A website whose section covers two categories side by side, «Văn bản» (with its two kinds) and «Biểu mẫu»,
+ * with a document in each of three categories. Returns the website and «Biểu mẫu».
+ *
+ * @return array{0: int, 1: Taxonomy}
+ */
+function lpSideBySide(): array
+{
+    $forms = null;
+    $siteId = lpSite(function (Taxonomy $decision, Taxonomy $decree) use (&$forms): void {
+        $forms = StorefrontCards::category('Biểu mẫu', 'bieu-mau', position: 7);
+        ContentSectionCategory::query()->create(['content_section_id' => ContentSection::query()->where('key', LegalDocumentSection::KEY)->value('id'), 'taxonomy_id' => $forms->id]);
+        lpDoc($decision, '1/2026/QĐ', 'Nội quy xưởng', 'noi-quy', '2026-03-01');
+        lpDoc($decree, '2/2025/NĐ', 'Quản lý xưởng', 'quan-ly', '2025-03-01');
+        lpDoc($forms, '3/2024/BM', 'Đơn xin nghỉ', 'don-nghi', '2024-03-01', null, 'Phòng nhân sự');
+    });
+    assert($forms instanceof Taxonomy);
+
+    return [$siteId, $forms];
+}
+
 /** The four documents most tests read: one of each state, two kinds, two issuers, two years. */
 function lpFour(): int
 {
@@ -114,7 +146,7 @@ it('lists the documents newest day issued first, with each one\'s facts and stat
         ->and($html)->toContain('<h1 class="sf-legal__h1">Văn bản</h1>')
         ->and($html)->toContain('<small class="sf-legal__kind">Quyết định</small><a class="sf-legal__link" href="/quyet-dinh/qd-15">Ban hành nội quy an toàn xưởng</a>')
         ->and($html)->toContain('<time datetime="2026-12-12">12/12/2026</time>')
-        ->and($html)->toContain('Ban hành 12/12/2026 · Giám đốc công ty')
+        ->and($html)->toContain('Ban hành <time datetime="2026-12-12">12/12/2026</time> · Giám đốc công ty')
         ->and($html)->toContain('sf-legal__state--not_yet">Chưa có hiệu lực<')
         ->and($html)->toContain('sf-legal__state--in_force">Còn hiệu lực<')
         ->and($html)->toContain('sf-legal__state--partial">Hết hiệu lực một phần<')
@@ -167,6 +199,9 @@ it('finds a document by its kind and number, by part of its number and by its su
     ['nghi dinh', ['15/2025/NĐ-CP', '46/2025/NĐ-CP']],
     ['an toan xuo', ['15/2026/QĐ-TP']],
     ['bảo trì', ['46/2025/NĐ-CP']],
+    // one letter is looked for as a word of its own, not as the start of others («bảo», «ban»)
+    ['b', []],
+    ['nghị định b', []],
     ['22/2026', []],
 ]);
 
@@ -257,6 +292,127 @@ it('shows no draft, scheduled, expired or trashed document, in the list or at it
     }
 });
 
+it('looks in every category the section covers, whichever of its pages the filters are asked on', function (): void {
+    lpSideBySide();
+    $every = ['1/2026/QĐ', '2/2025/NĐ', '3/2024/BM'];
+
+    // the section's own page: all of them, each other category a kind to choose
+    $home = lpGet('/van-ban')->assertOk()->getContent();
+    expect(lpNumbers($home))->toBe($every)
+        ->and($home)->toContain('<option value="bieu-mau">Biểu mẫu</option>')
+        ->and(lpNumbers(lpGet('/van-ban?loai=bieu-mau')->assertOk()->getContent()))->toBe(['3/2024/BM'])
+        ->and(lpNumbers(lpGet('/van-ban?q=don+nghi')->assertOk()->getContent()))->toBe(['3/2024/BM']);
+
+    // the other category's page: its own, with the form asking the whole section and offering all of its choices
+    $forms = lpGet('/bieu-mau')->assertOk()->getContent();
+    expect(lpNumbers($forms))->toBe(['3/2024/BM'])
+        ->and($forms)->toContain('action="http://mau.platform.test/van-ban" method="get"')
+        ->and($forms)->toContain('<option value="bieu-mau" selected>Biểu mẫu</option>')
+        ->and($forms)->toContain('<option value="2026">2026</option>')
+        ->and($forms)->toContain('<option value="Giám đốc công ty">');
+    foreach (['/van-ban', '/bieu-mau', '/quyet-dinh'] as $page) {
+        expect(lpNumbers(lpGet($page.'?q=xuong')->assertOk()->getContent()))->toBe(['1/2026/QĐ', '2/2025/NĐ'])
+            ->and(lpNumbers(lpGet($page.'?loai=nghi-dinh')->assertOk()->getContent()))->toBe(['2/2025/NĐ'])
+            ->and(lpNumbers(lpGet($page.'?q=&loai=')->assertOk()->getContent()))->toBe($every);
+    }
+});
+
+it('covers the categories of a section that names no first one, and hides them all while it is off', function (): void {
+    [$siteId] = lpSideBySide();
+    // written past the model: the categories stay covered
+    DB::connection('pgsql_admin')->table('content_sections')->where('site_id', $siteId)->where('key', LegalDocumentSection::KEY)->update(['taxonomy_id' => null]);
+    expect(lpNumbers(lpGet('/van-ban')->assertOk()->getContent()))->toHaveCount(3);
+
+    lpSwitch($siteId, false);
+    foreach (['/van-ban', '/bieu-mau', '/quyet-dinh', '/bieu-mau/don-nghi'] as $path) {
+        lpGet($path)->assertNotFound();
+    }
+});
+
+it('keeps a document in the lists of a language its kind has no name in', function (): void {
+    $siteId = lpSite(function (Taxonomy $decision, Taxonomy $decree, Taxonomy $all): void {
+        SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+        $all->translations()->create(['locale' => 'en', 'name' => 'Documents', 'slug' => 'documents']);
+        app(RouteSync::class)->syncTaxonomy($all, 'en', 'documents');
+        lpDoc($decision, '1/2026/QĐ', 'Nội quy xưởng', 'noi-quy')
+            ->translations()->create(['locale' => 'en', 'title' => 'Workshop rules', 'slug' => 'workshop-rules', 'status' => 'published']);
+    });
+    $html = lpGet('/en/documents')->assertOk()->getContent();
+
+    expect(lpNumbers($html))->toBe(['1/2026/QĐ'])
+        ->and($html)->toContain('Workshop rules')
+        // no choice without a name or a value beside each field's own first one
+        ->and(substr_count($html, '<option value=""'))->toBe(4);
+});
+
+it('counts every address with a filter, not only a search, against the limit of a visitor', function (): void {
+    lpFour();
+    for ($i = 0; $i < SearchController::MAX_PER_MINUTE; $i++) {
+        lpGet('/van-ban?nam=2026')->assertOk();
+    }
+    lpGet('/van-ban?hieu_luc=partial')->assertTooManyRequests();
+    lpGet('/van-ban')->assertOk();
+});
+
+it('leads nowhere in the section while it is off: menu, search, suggestions, blocks, lists and tags', function (bool $on): void {
+    $siteId = lpSite();
+    app(Tenancy::class)->enter($siteId, function (): void {
+        $all = Taxonomy::query()->whereHas('translations', fn ($t) => $t->where('slug', 'van-ban'))->firstOrFail();
+        $above = StorefrontCards::category('Tài liệu', 'tai-lieu', listTemplate: 'grid-news');
+        // the section's own category under an ordinary one that lists what is below it
+        $all->update(['parent_id' => $above->id]);
+        app(TaxonomyPaths::class)->refreshBranch($all->id);
+        $decision = Taxonomy::query()->whereHas('translations', fn ($t) => $t->where('slug', 'quyet-dinh'))->firstOrFail();
+        $tag = StorefrontCards::category('An toàn', 'an-toan', vocabulary: Taxonomy::TAG);
+        $document = lpDoc($decision, '1/2026/QĐ', 'Nội quy nhà xưởng', 'noi-quy');
+        $post = StorefrontCards::post($above, 'Tham quan nhà xưởng', 'tham-quan');
+        foreach ([$document, $post] as $entry) {
+            $entry->taxonomies()->attach($tag->id, ['position' => Entry::FACET_POSITION_BASE, 'site_id' => $entry->site_id]);
+        }
+        $menu = Menu::query()->create(['name' => 'Chính', 'handle' => 'chinh']);
+        foreach ([['taxonomy', $all->id], ['entry', $document->id], ['taxonomy', $above->id], ['entry', $post->id]] as $at => [$type, $id]) {
+            MenuItem::query()->create(['menu_id' => $menu->id, 'link_type' => $type, 'routable_type' => $type, 'routable_id' => $id, 'position' => $at]);
+        }
+        MenuAssignment::query()->updateOrCreate(['region_key' => 'primary', 'locale' => 'vi'], ['menu_id' => $menu->id]);
+    });
+    lpSwitch($siteId, $on);
+    app()->forgetScopedInstances();
+
+    [$menu, $latest, $grid] = app(Tenancy::class)->enter($siteId, fn (): array => [
+        array_column(app(MenuResolver::class)->resolve('primary', 'vi', 'vi', '/'), 'url'),
+        json_encode(app(LatestPostsComponent::class)->data(['locale' => 'vi', 'limit' => 10]), JSON_UNESCAPED_UNICODE),
+        json_encode(app(EntryGridComponent::class)->data(['locale' => 'vi', 'taxonomy_slug' => 'quyet-dinh']), JSON_UNESCAPED_UNICODE),
+    ]);
+    expect($menu)->toHaveCount($on ? 4 : 2)
+        ->and(in_array('/van-ban', $menu, true))->toBe($on)
+        ->and($menu)->toContain('/tai-lieu')
+        ->and(str_contains($latest, 'Nội quy nhà xưởng'))->toBe($on)
+        ->and($latest)->toContain('Tham quan nhà xưởng')
+        ->and(str_contains($grid, 'Nội quy nhà xưởng'))->toBe($on);
+
+    foreach (['/tim-kiem?q=nha+xuong', '/tai-lieu', '/the/an-toan'] as $path) {
+        $html = lpGet($path)->assertOk()->getContent();
+        expect(str_contains($html, 'Nội quy nhà xưởng'))->toBe($on, $path)
+            // the menu, and on the list above it the link to the category itself
+            ->and(str_contains($html, 'href="/van-ban"'))->toBe($on, $path)
+            ->and($html)->toContain('Tham quan nhà xưởng');
+    }
+    expect(str_contains(lpGet('/tim-kiem/goi-y?q=nha+xuong')->assertOk()->getContent(), 'noi-quy'))->toBe($on)
+        ->and(str_contains(lpGet('/tim-kiem/goi-y?q=quyet+dinh')->assertOk()->getContent(), 'quyet-dinh'))->toBe($on);
+})->with(['on' => [true], 'off' => [false]]);
+
+it('leaves what another section takes below it open while the section is off', function (): void {
+    $siteId = lpSite(function (Taxonomy $decision, Taxonomy $decree): void {
+        ContentSection::query()->create(['key' => 'handbook', 'label' => 'Sổ tay', 'entry_type' => 'post', 'taxonomy_id' => $decree->id, 'permission_prefix' => 'entries', 'sort_order' => 3]);
+        StorefrontCards::post($decree, 'Nhà máy mới', 'nha-may-moi');
+    });
+    lpSwitch($siteId, false);
+
+    lpGet('/quyet-dinh')->assertNotFound();
+    lpGet('/nghi-dinh')->assertOk();
+    lpGet('/nghi-dinh/nha-may-moi')->assertOk();
+});
+
 it('answers as a missing page while the section is off: the list, a kind and a document', function (): void {
     $siteId = lpFour();
     lpSwitch($siteId, false);
@@ -304,8 +460,8 @@ it('shows a document\'s heading, facts, state and the others of its kind', funct
         ->and($html)->toMatch('#<title>Quyết định 15/2026/QĐ-TP — Ban hành nội quy an toàn xưởng#')
         ->and($html)->toContain('Văn bản chưa có hiệu lực. Hiệu lực từ ngày 01/01/2027.')
         ->and($html)->toContain('<dt>Cơ quan ban hành</dt><dd>Giám đốc công ty</dd>')
-        ->and($html)->toContain('<dt>Ngày ban hành</dt><dd>12/12/2026</dd>')
-        ->and($html)->toContain('<dt>Ngày hiệu lực</dt><dd>01/01/2027</dd>')
+        ->and($html)->toContain('<dt>Ngày ban hành</dt><dd><time datetime="2026-12-12">12/12/2026</time></dd>')
+        ->and($html)->toContain('<dt>Ngày hiệu lực</dt><dd><time datetime="2027-01-01">01/01/2027</time></dd>')
         ->and($html)->toContain('Văn bản này chưa có tệp đính kèm.')
         ->and($html)->not->toContain('Nội dung ở dưới')
         ->and($html)->toContain('Văn bản cùng loại')
@@ -334,6 +490,7 @@ it('puts a document in force at midnight on the website\'s clock, and lets no ca
     foreach (['/van-ban', '/quyet-dinh/noi-quy'] as $path) {
         $page = lpGet($path)->assertOk();
         expect($page->getContent())->toContain('sf-legal__state--not_yet">')
+            // every page's own cut at midnight already gives the two minutes; only this page forbids serving it stale
             ->and($page->headers->get('Cache-Control'))->toContain('s-maxage=120')->toContain('stale-while-revalidate=0');
     }
 

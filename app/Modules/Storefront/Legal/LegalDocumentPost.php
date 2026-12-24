@@ -32,7 +32,7 @@ final readonly class LegalDocumentPost
      */
     public function read(Entry $entry, EntryTranslation $translation, ?Taxonomy $category, string $locale, bool $preview): ?array
     {
-        if ($category === null || ! $this->pages->holds($category)) {
+        if ($category === null || ! $this->pages->holdsEntry($entry, $category)) {
             return null;
         }
         $facts = $entry->legalDocument()->first(['entry_id', 'site_id', 'doc_number', 'issued_on', 'effective_on', 'issuer', 'validity']);

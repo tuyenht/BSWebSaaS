@@ -1,27 +1,14 @@
 {{--
-    The list of official documents («Văn bản»): the breadcrumb, the heading, the filters (a plain GET form,
-    no script), then the documents, newest day issued first: a table from 1024px, cards below it. Under
-    the list only "previous" and "next": no page numbers and no total. With no document at all, or none
-    found, one empty block in place of the list. $legalDocuments comes from LegalDocumentListPage; every
-    text is Blade-escaped, and a filter value that is none is never printed.
+    The body of the list of official documents («Văn bản»), inside the category layout's page: the breadcrumb,
+    the heading, the filters (a plain GET form, no script), then the documents, newest day issued first: a table
+    from 1024px, cards below it. Under the list only "previous" and "next": no page numbers and no total. With
+    no document at all, or none found, one empty block in place of the list. $legalDocuments comes from
+    LegalDocumentListPage; every text is Blade-escaped, and a filter value that is none is never printed.
 --}}
 @php
     $sfLegal = $legalDocuments;
     $sfRows = $sfLegal['rows'];
 @endphp
-<!doctype html>
-<html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}>
-<head>
-@include('theme::partials.head')
-@include('theme::partials.legal-styles')
-@include('theme::partials.tracking', ['trackingSlot' => 'head'])
-@include('theme::partials.embed-code', ['embedSlot' => 'head'])
-</head>
-<body>
-@include('theme::partials.embed-code', ['embedSlot' => 'body_top'])
-    <a class="sf-skip" href="#noi-dung">{{ __('storefront.skip_to_content') }}</a>
-@include('theme::partials.consent-bar')
-    @include('theme::partials.header', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
     <main class="sf-legal" id="noi-dung" tabindex="-1">
         @include('theme::partials.sf-breadcrumb', ['crumbs' => $crumbsShown ?? $breadcrumb ?? []])
         <h1 class="sf-legal__h1">{{ $title }}</h1>
@@ -109,8 +96,3 @@
         <div class="slot-band">{!! $slotHtml['after_list'] !!}</div>
 @endif
     </main>
-@include('theme::partials.embed-code', ['embedSlot' => 'body_end'])
-    @include('theme::partials.footer', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
-@include('theme::partials.embed-code', ['embedSlot' => 'foot'])
-</body>
-</html>

@@ -10,15 +10,14 @@ use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Storefront\Legal\LegalDocumentPages;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -401,23 +400,21 @@ final readonly class SitemapRoutes
         // A form's thank-you page is sent with noindex: one lookup of the cached set, never a query per row.
         $thankYou = $this->thankYou->all();
         // A website whose plan leaves the «Văn bản» section out answers 404 on its pages: none is listed.
-        $hidden = app(LegalDocumentPages::class)->hiddenCategories();
+        $section = app(LegalDocumentSection::class);
+        [$openPost, $openBindings] = $section->openEntry('e.id');
 
         return SiteRoute::query()
-            ->when($hidden !== [], static fn (Builder $routes) => $routes
-                ->where(static fn (Builder $kept) => $kept->whereNull('routes.taxonomy_id')->orWhereNotIn('routes.taxonomy_id', $hidden))
-                ->whereNotExists(static fn (QueryBuilder $filed) => $filed->selectRaw('1')->from('entry_taxonomies as filed')
-                    ->whereColumn('filed.site_id', 'routes.site_id')->whereColumn('filed.entry_id', 'routes.entry_id')
-                    ->where('filed.position', 0)->whereIntegerInRaw('filed.taxonomy_id', $hidden)))
             ->whereIn('locale', $this->locales->public())
-            ->where(function (Builder $query) use ($thankYou): void {
+            ->where(function (Builder $query) use ($thankYou, $section, $openPost, $openBindings): void {
                 $query->whereHas('entry', fn (Builder $entry) => $entry
                     ->where('status', 'published')
                     ->whereNotIn('entries.ulid', $thankYou)
+                    ->whereRaw(...$section->openEntry('entries.id'))
                     ->whereHas('translations', fn (Builder $translation) => $translation
                         ->whereColumn('entry_translations.locale', 'routes.locale')
                         ->where('entry_translations.status', 'published')))
                     ->orWhereHas('taxonomy', fn (Builder $taxonomy) => $taxonomy
+                        ->whereRaw(...$section->openCategory('taxonomies.id'))
                         ->whereHas('translations', fn (Builder $translation) => $translation
                             ->whereColumn('taxonomy_translations.locale', 'routes.locale'))
                         // a tag page is listed once it holds two posts published in the route's language
@@ -426,10 +423,10 @@ final readonly class SitemapRoutes
                             ->orWhereRaw('cardinality(array(select 1 from entry_taxonomies et
                                 join entries e on e.site_id = et.site_id and e.id = et.entry_id
                                     and e.type = \'post\' and e.status = \'published\' and e.deleted_at is null
-                                where et.site_id = taxonomies.site_id and et.taxonomy_id = taxonomies.id and et.position >= ?
+                                where et.site_id = taxonomies.site_id and et.taxonomy_id = taxonomies.id and et.position >= ? and '.$openPost.'
                                     and exists (select 1 from entry_translations t where t.site_id = e.site_id and t.entry_id = e.id
                                         and t.locale = routes.locale and t.status = \'published\')
-                                limit 2)) = 2', [Entry::FACET_POSITION_BASE])))
+                                limit 2)) = 2', [Entry::FACET_POSITION_BASE, ...$openBindings])))
                     ->orWhereIn('product_id', Product::query()
                         ->select('products.id')
                         ->where('status', 'published')

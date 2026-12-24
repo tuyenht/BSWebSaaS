@@ -13,7 +13,8 @@ use Illuminate\Http\Request;
  * of document by its address (`loai`), the year issued (`nam`), the issuer (`co_quan`), the state
  * (`hieu_luc`) and the document the page goes on after (`sau`, a ulid). An empty value, which the plain
  * form sends for every field left alone, asks for nothing. A value that is no such thing (`invalid`)
- * matches no document; it is never shown again on the page.
+ * matches no document; it is never shown again on the page. An address that names a filter, set or empty,
+ * asks the whole section, on whichever of its pages it is opened.
  */
 final readonly class LegalDocumentFilters
 {
