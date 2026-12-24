@@ -259,8 +259,9 @@ trait EditsBlockList
      * is taken as a saved block opens: what it names is looked up in this website and what is gone is said
      * (BuilderClipboard::pastable), then put in the editor's form (layoutForEditor). Then come the save's
      * checks (LayoutForStorage, the screen's ValidPageJson rule) and the screen's own limits (pastePlaced:
-     * the most blocks, the most shared blocks, the size of the whole layout). Returns where it went, or
-     * null when nothing was pasted (the reason is said).
+     * the most blocks, the most shared blocks, the size of the whole layout). A hidden block stays hidden
+     * only where the screen can show it again (pasteKeepsHidden). Returns where it went, or null when
+     * nothing was pasted (the reason is said).
      */
     public function pasteBlock(): ?int
     {
@@ -286,6 +287,9 @@ trait EditsBlockList
             return null;
         }
 
+        if (! $this->pasteKeepsHidden()) {
+            unset($taken['block'][HiddenBlocks::KEY]);
+        }
         $dropped = $taken['dropped'];
         $block = $this->normalizeBlocks([$taken['block']])[0] ?? null;
         if ($block === null) {
@@ -1123,6 +1127,12 @@ trait EditsBlockList
      * @return list<string>
      */
     abstract private function pasteKinds(): array;
+
+    /** Whether a hidden block is pasted hidden: only on a screen that marks it and can show it again. */
+    private function pasteKeepsHidden(): bool
+    {
+        return false;
+    }
 
     /**
      * A pasted block goes at the end of the layout, its form open (the page editor has its own place for it); refused when the layout holds the most

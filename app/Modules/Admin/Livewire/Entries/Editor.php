@@ -1961,6 +1961,12 @@ final class Editor extends Component
         $this->dispatch('bs-toast', text: Cast::string(__($hide ? 'entries.pb.hid' : 'entries.pb.shown')));
     }
 
+    /** This screen marks a hidden block and shows it again (hideBlock). */
+    private function pasteKeepsHidden(): bool
+    {
+        return true;
+    }
+
     /** A page body is checked as its save checks it (shared blocks new to the page must be this website's). */
     private function pasteRule(): ValidPageJson
     {
@@ -2932,7 +2938,8 @@ final class Editor extends Component
 
     /**
      * Public-facing fields still empty on this post — said up front so the author fills them
-     * before a reviewer has to send it back. Only what the storefront actually shows for a post.
+     * before a reviewer has to send it back. Only what the storefront actually shows for a post (a
+     * layout whose blocks are all hidden shows nothing).
      *
      * @return list<string>
      */
@@ -2942,7 +2949,7 @@ final class Editor extends Component
         if ($this->coverUlid === '') {
             $missing[] = __('admin.wfb.missing_cover');
         }
-        if ($this->prose ? EntryProseBody::isBlank($this->bodyHtml) : $this->blocks === []) {
+        if ($this->prose ? EntryProseBody::isBlank($this->bodyHtml) : HiddenBlocks::visible($this->blocks) === []) {
             $missing[] = __('admin.wfb.missing_body');
         }
 

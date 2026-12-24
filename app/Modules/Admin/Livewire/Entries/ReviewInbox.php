@@ -1313,12 +1313,12 @@ final class ReviewInbox extends Component
         }
 
         $trail = app(WorkflowTrail::class)->forEntry($entry->id, $this->trailShown);
-        $body = $this->bodyLines($translation);
+        ['lines' => $body, 'published' => $published] = $this->bodyLines($translation);
         $words = 0;
-        foreach ($body as $line) {
+        foreach ($published as $line) {
             $words += count(preg_split('/\s+/u', trim($line['t']), -1, PREG_SPLIT_NO_EMPTY) ?: []);
         }
-        $paragraphs = count(array_filter($body, static fn (array $line): bool => $line['k'] !== 'h'));
+        $paragraphs = count(array_filter($published, static fn (array $line): bool => $line['k'] !== 'h'));
         $seoTitle = $translation?->seo_title;
         $seoDescription = $translation?->seo_description;
         $mayEdit = $actor->can('update', $entry);
@@ -1397,9 +1397,10 @@ final class ReviewInbox extends Component
     /**
      * The post's text as the reader shows it (board 17 «Nội dung chi tiết»): a written body paragraph by
      * paragraph, each list item its own line, a laid-out one block by block, named by its kind. Plain
-     * text only; the hint above it counts its words and paragraphs (headings are not paragraphs).
+     * text only; the hint above it counts its words and paragraphs (headings are not paragraphs) over
+     * what is published: `lines` marks a block hidden from visitors, `published` leaves it out.
      *
-     * @return list<array{k: string, t: string}>
+     * @return array{lines: list<array{k: string, t: string}>, published: list<array{k: string, t: string}>}
      */
     private function bodyLines(?EntryTranslation $translation): array
     {
@@ -1412,7 +1413,11 @@ final class ReviewInbox extends Component
             }
         }
 
-        return app(EntryBodyLines::class)->lines($blocks);
+        $reader = app(EntryBodyLines::class);
+        $lines = $reader->lines($blocks);
+
+        // a layout holding a hidden block always reads block by block, so what is left of it does too
+        return ['lines' => $lines, 'published' => HiddenBlocks::any($blocks) ? $reader->blockLines(HiddenBlocks::visible($blocks)) : $lines];
     }
 
     /**
