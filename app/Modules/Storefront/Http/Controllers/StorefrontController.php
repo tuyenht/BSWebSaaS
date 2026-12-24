@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Http\Controllers;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
@@ -18,6 +19,8 @@ use App\Modules\Cms\Routing\ResolvedContent;
 use App\Modules\Cms\Routing\ResolvedProduct;
 use App\Modules\Cms\Routing\RouteResolver;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\HiddenSections;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Cms\Taxonomy\CategoryTemplates;
 use App\Modules\Media\Models\Media;
@@ -25,6 +28,10 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
+use App\Modules\Storefront\Legal\LegalDocumentFilters;
+use App\Modules\Storefront\Legal\LegalDocumentListPage;
+use App\Modules\Storefront\Legal\LegalDocumentPages;
+use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Storefront\Rendering\EntryPage;
 use App\Modules\Storefront\Rendering\EntryPreviewPage;
 use App\Modules\Storefront\Search\SearchHit;
@@ -45,6 +52,7 @@ use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Rendering\PageRenderer;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Theme\Rendering\TemplateResolver;
+use App\Modules\Theme\Theming\SiteSeo;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
@@ -98,7 +106,8 @@ final readonly class StorefrontController
         // is never a page of the site: every slug is lower-case words joined by hyphens, and the
         // sitemap and robots files have routes of their own. These are scanners, so the only thing
         // looked up for them is a stored redirect (checked with the same call as any other path);
-        // without one they get the plain 404 before any content, settings or menus are read.
+        // without one they get the plain 404 before any content, settings or menus are read (a path of plain
+        // words ending in `.md` costs one more look, for the page of that name: markdownAddress()).
         $dotted = str_contains(rawurldecode($requestPath), '.');
         // …except the address of a page of the website this one replaced (`/gioi-thieu.html`,
         // `/san-pham.aspx`): a visitor followed an old link, so without a redirect it gets the
@@ -113,7 +122,8 @@ final readonly class StorefrontController
             return redirect()->to($redirectTo, 301);
         }
         // The default language's code before a dotted path (`/vi/gioi-thieu.html`): the address is never
-        // rewritten (`/vi//evil.example/x`), but a stored redirect answers as it does without the code.
+        // rewritten (`/vi//evil.example/x`), but a stored redirect and a page's `.md` address answer as they do
+        // without the code.
         if ($redirectTo !== null) {
             [$locale, $path] = $this->localeContext(RedirectRules::withoutCode($requestPath, $default, every: true), $default);
         }
@@ -130,6 +140,12 @@ final readonly class StorefrontController
             }
 
             $moved = $locale === $default ? $this->resolver->heldElsewhere($this->formerLocales($default), $path, routes: false) : null;
+            // …and `/page.md`, the address many AI tools try for a page's Markdown, leads to that reading
+            // when the website has that page.
+            $markdown = $moved === null ? $this->markdownAddress($request, $path, $locale) : null;
+            if ($markdown !== null) {
+                return redirect()->away($request->getSchemeAndHttpHost().$markdown, 301);
+            }
             if ($moved === null) {
                 return $this->dottedNotFound($request, $oldPage, $locale, $default, $requestPath, $path);
             }
@@ -195,7 +211,8 @@ final readonly class StorefrontController
         $locale = $request->query('locale', $default);
         abort_unless(is_string($locale) && $this->locale->isEnabled($locale), 404);
 
-        $entry = Entry::query()->where('ulid', $ulid)->addSelect([EntryCover::KEY => EntryCover::keySubquery()])->first();
+        $entry = Entry::query()->where('ulid', $ulid)->addSelect([EntryCover::KEY => EntryCover::keySubquery()])
+            ->selectRaw(...app(LegalDocumentSection::class)->stateOfEntry('entries.id'))->first();
         // not allowed answers like a missing entry (as the product preview does): a ulid probe learns nothing
         abort_unless($entry !== null && Gate::allows('preview', $entry), 404);
         $translation = $entry->translationFor($locale);
@@ -247,6 +264,28 @@ final readonly class StorefrontController
         $request->attributes->set(self::NOT_FOUND_LOCALE, $locale);
 
         abort(404);
+    }
+
+    /**
+     * Where `/page.md` leads: the page's own address on this website with `?format=markdown` (`/index.md`
+     * is the home page), its list position kept; null for any path that is not plain page words ending in
+     * `.md`, for a page a visitor cannot open (a redirect would tell that a draft exists) and while the
+     * website has no Markdown at all. $path is the content path of $locale, unprefixed.
+     */
+    private function markdownAddress(Request $request, string $path, string $locale): ?string
+    {
+        if (preg_match('#\A((?:/[\pL\pN]+(?:-+[\pL\pN]+)*)+)\.md\z#u', rawurldecode($path), $match) !== 1) {
+            return null;
+        }
+        $page = $match[1] === '/index' ? '/' : implode('/', array_map(rawurlencode(...), explode('/', $match[1])));
+        $found = $this->resolver->resolve($locale, $match[1] === '/index' ? '/' : $match[1]);
+        $open = $found instanceof ResolvedProduct ? $this->productPage->published($found->productId, $locale)?->translationFor($locale) !== null : $found !== null;
+        if (! $open || ! app(SiteSeo::class)->readableByAi()) {
+            return null;
+        }
+        $position = array_filter($request->only(['page', 'sau']), is_string(...));
+
+        return PageFormat::url($this->paths->publicUrl($page, $locale).($position === [] ? '' : '?'.http_build_query($position)), PageFormat::MARKDOWN);
     }
 
     /**
@@ -361,6 +400,9 @@ final readonly class StorefrontController
         if ($taxonomy->vocabulary === Taxonomy::TAG) {
             return $this->renderTag($resolved, $locale, $path, $chrome);
         }
+        if (app(LegalDocumentPages::class)->holds($taxonomy)) {
+            return $this->renderLegalDocuments($resolved, $locale, $path, $chrome);
+        }
         // The real list layout, with "follow the parent" already turned into a layout name or null.
         $listTemplate = $this->categoryTemplates->list($taxonomy);
         // Asked through ProductIndexLink, which remembers both for the request: a page showing the
@@ -385,13 +427,16 @@ final readonly class StorefrontController
                 // the cover's file named by id, in this query (EntryCover)
                 ->addSelect([EntryCover::KEY => EntryCover::keySubquery()])
                 ->join('entry_taxonomies', fn (JoinClause $join) => $join->on('entry_taxonomies.entry_id', '=', 'entries.id')->where('entry_taxonomies.position', 0))
-                ->whereIn('entry_taxonomies.taxonomy_id', $this->lists->subtree($taxonomy));
+                ->whereIn('entry_taxonomies.taxonomy_id', $this->lists->subtree($taxonomy))
+                // less the branches the website's plan hides
+                ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query, 'entry_taxonomies.taxonomy_id'));
         } else {
             // Posts whose PRIMARY category (pivot position 0) is this one.
             $query = $taxonomy->entries()->where('entry_taxonomies.position', 0);
         }
         $query->where('entries.type', 'post')
             ->where('entries.status', 'published')
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale)->where('status', 'published'))
             ->with(['translations', 'routes']);
         $news = $cards && TemplateCatalog::cards($listTemplate) === 'news';
@@ -454,6 +499,44 @@ final readonly class StorefrontController
     }
 
     /**
+     * The list of official documents (LegalDocumentListPage), on the list page every category has: the
+     * same canonical, breadcrumb and slots. A filter or a search makes it `noindex,follow` with the plain
+     * list as canonical; an address that goes on after no document of the list, or names no such filter
+     * value, shows the empty page with a 404. The pages follow each other by cursor alone: an address that
+     * asks for one by number is a missing page, as a number past the last is on the other lists.
+     *
+     * @param  array<string, mixed>  $chrome  page chrome (menu, lang, hreflang)
+     */
+    private function renderLegalDocuments(ResolvedCategory $resolved, string $locale, string $path, array $chrome): Response
+    {
+        $request = request();
+        $filters = LegalDocumentFilters::from($request);
+        abort_if($filters->numbered, 404);
+        // no cache keeps an address with a filter, nor a page not found: one count with the search page, as a news list's own search
+        $wait = fn (): int => VisitorLimit::wait($request, 'site-search:'.$resolved->taxonomy->site_id.'|', SearchController::MAX_PER_MINUTE);
+        $busy = fn (int $seconds): Response => app(SearchBusyPage::class)->respond($chrome, $this->paths->publicUrl($path, $locale), $seconds);
+        $counted = $filters->asked || $filters->invalid;
+        if ($counted && ($seconds = $wait()) > 0) {
+            return $busy($seconds);
+        }
+
+        // asked for at the call: it reads the request's site
+        $list = app(LegalDocumentListPage::class)->read($request, $resolved, $locale, $path);
+        // whether a document stands where the page goes on after is known only now
+        if (! $counted && ! $list['found'] && ($seconds = $wait()) > 0) {
+            return $busy($seconds);
+        }
+        $extra = $chrome;
+        $extra['legalDocuments'] = $list['view'] + ['lead' => trim((string) $resolved->translation->description)];
+        $extra['listSearch'] = ['on' => $list['filtered'] || ! $list['found']];
+        $extra['listLinks'] = $list['links'];
+
+        $response = $this->listResponse($resolved, $locale, $path, ['page' => 1, 'after' => $list['after']], false, null, [], $extra, null);
+
+        return $list['found'] ? $response : $response->setStatusCode(Response::HTTP_NOT_FOUND);
+    }
+
+    /**
      * The level-1 post category a category sits under (itself when it is one), as the site search groups
      * posts; null when it is not a post category. Pure: the path labels are ids, the first is the top.
      */
@@ -497,6 +580,8 @@ final readonly class StorefrontController
         $live = $tagged(Entry::query())
             ->where('entries.type', 'post')
             ->where('entries.status', 'published')
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale)->where('status', 'published'));
         ['rows' => $rows, 'more' => $more] = $this->lists->window($live->select('entries.*')->addSelect([EntryCover::KEY => EntryCover::keySubquery()])->with(['translations', 'routes']), Entry::class, $position);
         $first = $position['after'] === null && $position['page'] === 1;
@@ -535,7 +620,7 @@ final readonly class StorefrontController
         $position = $this->lists->position(request());
         $cards = $this->templates->listShape($listTemplate) === 'cards';
 
-        $query = Product::query()
+        $query = app(CatalogMode::class)->listed(Product::query())
             ->where('status', 'published')
             ->with($cards ? ['translations', 'taxonomies.translations', 'images.media'] : ['translations', 'taxonomies']);
         if ($filtered) {
@@ -549,10 +634,11 @@ final readonly class StorefrontController
 
         $products = [];
         $extra = $chrome;
+        // an empty product list speaks of products on either layout, never of posts
+        $extra['emptyKey'] = 'storefront.no_products';
         if ($cards) {
             $extra['cards'] = $this->lists->productCards($rows, $locale);
             $extra['chips'] = $this->lists->chips($taxonomy, $locale)['chips'];
-            $extra['emptyKey'] = 'storefront.no_products';
             $extra['band'] = $this->listBand($resolved);
         } else {
             foreach ($rows as $product) {
@@ -570,7 +656,8 @@ final readonly class StorefrontController
 
     /**
      * Render a list page: self canonical (with its page or anchor), breadcrumb, the paging links,
-     * and `noindex,follow` on keyset pages (the sitemap lists every item).
+     * and `noindex,follow` on keyset pages (the sitemap lists every item). Every page of the list names
+     * where its view is counted (sf-view.js → RecordPageView); a search's results do not.
      *
      * @param  array{page: int, after: string|null}  $position
      * @param  list<array{title: string, url: string}>  $titles
@@ -595,6 +682,9 @@ final readonly class StorefrontController
         } elseif ($position['page'] > 1) {
             $canonical .= '?page='.$position['page'];
         }
+        if (! $searching) {
+            $extra['viewBeacon'] = RecordPageView::PATH;
+        }
         $extra['canonical'] = $canonical;
         $extra['ogType'] = 'website';
         // Home → the categories above → this one (its own entry keeps the page's canonical address).
@@ -616,7 +706,11 @@ final readonly class StorefrontController
         $extra['slotBlocks'] = app(ReusableBlockExpander::class)->expand([], $this->slots->blocks(SlotContext::LIST_SLOTS, $locale, $resolved->taxonomy), $locale)['slots'];
         $extra['slotContext'] = $this->slots->context($extra['slotBlocks'], $resolved->taxonomy, $locale, is_array($extra['brand'] ?? null) ? $extra['brand'] : null);
 
-        if ($searching) {
+        if (is_array($extra['listLinks'] ?? null)) {
+            // a list that pages by a cursor of its own names both neighbours itself
+            $own = $extra['listLinks'];
+            $links = ['prevUrl' => Cast::stringOrNull($own['prevUrl'] ?? null), 'nextUrl' => Cast::stringOrNull($own['nextUrl'] ?? null)];
+        } elseif ($searching) {
             // the next results keep the words; a page after the first leads back to the first results
             $words = ['q' => Cast::string($listSearch['q'] ?? '')];
             $links = ['prevUrl' => null, 'nextUrl' => $more && $lastUlid !== null ? request()->url().'?'.http_build_query([...$words, 'sau' => $lastUlid]) : null];

@@ -79,12 +79,36 @@
     color: var(--muted);
 }
 
-.su-hd__r a {
+.su-hd__r a,
+.su-hd__r button {
     color: var(--p);
     font-weight: 600;
     display: inline-flex;
     align-items: center;
     min-height: 44px;
+}
+
+.su-hd__r button {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+/* the account's email and «Đăng xuất» */
+.su-hd__r--out {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.su-hd__r--out .su-hd__t {
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 /* page and card */
@@ -191,6 +215,13 @@
 
 .su-in.bad {
     border-color: var(--bad);
+}
+
+.su-in--lock {
+    background: #eef1f6;
+    border-color: var(--border);
+    padding: 8px 14px;
+    overflow-wrap: anywhere;
 }
 
 .su-in input {
@@ -371,6 +402,12 @@ a.su-btn {
     color: #fff;
 }
 
+.su-btn--o {
+    background: #fff;
+    color: var(--strong);
+    border-color: var(--bi);
+}
+
 .su-btn--dis,
 .su-btn[aria-disabled="true"] {
     background: #c7d0de;
@@ -384,7 +421,45 @@ a.su-btn {
     cursor: progress;
 }
 
+.su-or {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 14px 0;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.su-or::before,
+.su-or::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+}
+
+/* two buttons in a row; the main one takes the rest, or a row of its own when it does not fit */
+.su-acts {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 16px;
+}
+
+.su-acts .su-btn {
+    flex: none;
+    width: auto;
+}
+
+.su-acts .su-btn--f {
+    flex: 1 1 210px;
+}
+
 /* alerts */
+.su-h + .su-al {
+    margin-top: 14px;
+}
+
 .su-al {
     display: flex;
     gap: 10px;
@@ -405,6 +480,12 @@ a.su-btn {
     background: #eef3fb;
     border: 1px solid #c9d8f0;
     color: #1f3b66;
+}
+
+.su-al--warn {
+    background: #fff8e6;
+    border: 1px solid #f0d48a;
+    color: #6b4a00;
 }
 
 .su-al a,
@@ -475,6 +556,15 @@ button.su-lk {
     align-items: center;
 }
 
+/* «Đăng ký lại từ đầu» (board .rst) */
+.su-rst {
+    gap: 0 6px;
+    margin-top: 4px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    font-size: 14px;
+}
+
 .su-ts:empty {
     display: none;
 }
@@ -505,6 +595,15 @@ button.su-lk {
     animation: su-prog 1.6s ease-in-out infinite;
 }
 
+.su-dnl {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin: 12px 0 4px;
+    font-size: 15px;
+    overflow-wrap: anywhere;
+}
+
 @keyframes su-prog {
     from {
         transform: translateX(-100%);
@@ -517,10 +616,6 @@ button.su-lk {
 
 /* the board's phone frames (390 px) */
 @media (max-width: 480px) {
-    .su-hd {
-        padding: 0 24px;
-    }
-
     .su-hd__t {
         display: none;
     }
@@ -533,13 +628,8 @@ button.su-lk {
         padding: 18px 16px;
     }
 
-    .su-otp {
-        gap: 10px;
-    }
-
     .su-otp input {
         flex: 0 1 44px;
-        min-width: 0;
         height: 54px;
     }
 }

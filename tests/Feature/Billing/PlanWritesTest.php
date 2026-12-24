@@ -28,22 +28,32 @@ use App\Modules\Cms\Data\EntryDraftData;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryCapReachedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Models\TaxonomyTranslation;
+use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\EntryDraftAudit;
 use App\Modules\Cms\Support\EntryDraftFolder;
 use App\Modules\Cms\Support\PageCap;
 use App\Modules\Identity\Models\User;
 use App\Modules\Provisioning\Actions\ProvisionSite;
+use App\Modules\Provisioning\ContentPack\Applier;
+use App\Modules\Provisioning\ContentPack\PackReader;
+use App\Modules\Provisioning\ContentPack\Plan;
+use App\Modules\Provisioning\ContentPack\PlanItem;
+use App\Modules\Provisioning\ContentPack\Planner;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Ai\TextTranslationAgent;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
+use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -88,6 +98,9 @@ afterEach(function (): void {
 });
 
 const PLW_PAGES = 3;
+
+/** A plan with every content section, for a website whose sections are not what is asked. */
+const PLW_SECTIONS = ['sections.news' => true, 'sections.services' => true, 'sections.projects' => true, 'sections.jobs' => true, 'sections.documents' => true];
 
 /** @return mixed what $run answers inside website $site, as one new request reads its plan */
 function plwIn(int $site, Closure $run): mixed
@@ -309,6 +322,7 @@ describe('products in a plan without them', function (): void {
         $gone = plwProduct('Đồ gá bỏ');
         $binned = plwProduct('Đồ gá trong thùng rác');
         app(Tenancy::class)->enter(1, fn () => $binned->delete());
+        $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();   // no slip any more: the plan decides
         $before = plwStored();
         $words = __('catalog.err_plan_read_only');
         $list = fn () => Livewire::actingAs($member)->test(ProductIndex::class);
@@ -331,11 +345,93 @@ describe('products in a plan without them', function (): void {
         plwIn(1, function () use ($list, $kept, $gone, $binned): void {
             // ticking rows is no write: they may still go to the Trash together
             $list()->call('toggleSelect', [$gone->ulid])->assertSet('selected', [$gone->ulid])
-                ->call('bulkTrash')->assertSet('undoOp', null);   // no «Hoàn tác»: the plan would refuse it
+                ->call('bulkTrash');
             expect(Product::query()->where('ulid', $gone->ulid)->exists())->toBeFalse();
-            $list()->call('trash', $kept->ulid)->assertSet('undoOp', null);
+            $list()->call('trash', $kept->ulid);
             $list()->call('setTab', 'trash')->call('forceDelete', $binned->ulid);
             expect(Product::withTrashed()->where('ulid', $binned->ulid)->exists())->toBeFalse();
+        });
+    });
+
+    it('undoes a restore of the time the plan had products by the Trash alone: the draft stays a draft', function (): void {
+        $member = plwMember();
+        [$one, $two, $three] = [plwProduct('Đồ gá một'), plwProduct('Đồ gá hai'), plwProduct('Đồ gá ba')];
+        app(Tenancy::class)->enter(1, fn () => Product::query()->update(['status' => 'published']));
+        $list = fn () => Livewire::actingAs($member)->test(ProductIndex::class);
+
+        plwIn(1, fn () => SiteFeature::query()->create(['feature_key' => 'module.catalog', 'value' => true]));
+        [$row, $rows] = plwIn(1, function () use ($list, $one, $two, $three): array {
+            $list()->call('toggleSelect', [$one->ulid, $two->ulid, $three->ulid])->call('bulkTrash');
+
+            return [
+                $list()->call('setTab', 'trash')->call('restore', $one->ulid),
+                $list()->call('setTab', 'trash')->call('toggleSelect', [$two->ulid, $three->ulid])->call('bulkRestore'),
+            ];
+        });
+        expect(plwIn(1, fn (): array => Product::query()->pluck('status')->all()))->toBe(['draft', 'draft', 'draft']);
+
+        plwIn(1, fn () => SiteFeature::query()->where('feature_key', 'module.catalog')->delete());
+        plwIn(1, function () use ($row, $rows): void {
+            $row->call('undoLast');
+            $rows->call('undoLast');
+            expect(Product::onlyTrashed()->pluck('status')->all())->toBe(['draft', 'draft', 'draft']);
+        });
+    });
+
+    it('takes a slip back: a product moved to the Trash a moment ago returns as it was, a later one does not', function (): void {
+        $member = plwMember();
+        [$one, $two, $three] = [plwProduct('Đồ gá một'), plwProduct('Đồ gá hai'), plwProduct('Đồ gá ba')];
+        app(Tenancy::class)->enter(1, fn () => Product::query()->update(['status' => 'published']));
+        $words = __('catalog.err_plan_read_only');
+        $list = fn () => Livewire::actingAs($member)->test(ProductIndex::class);
+        $live = fn (): array => Product::query()->where('status', 'published')->orderBy('id')->pluck('ulid')->all();
+        $all = [$one->ulid, $two->ulid, $three->ulid];
+
+        plwIn(1, function () use ($list, $live, $all, $member): void {
+            $list()->call('trash', $all[0])->call('undoLast');
+            expect($live())->toBe($all);
+            $list()->call('toggleSelect', [$all[1], $all[2]])->call('bulkTrash')->call('undoLast');
+            expect($live())->toBe($all);
+            Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $all[0]])
+                ->call('trash')->assertSet('screen', 'trash')->call('undoLast')->assertSet('screen', 'form');
+            expect($live())->toBe($all);
+        });
+
+        // the message is gone: «Khôi phục» in the Trash and in the editor bring a slip back as it was too,
+        // since nobody could publish a draft again
+        plwIn(1, function () use ($list, $live, $all, $member): void {
+            $undone = __('catalog.toast_undone');
+            $list()->call('trash', $all[0]);
+            $list()->call('setTab', 'trash')->call('restore', $all[0])->assertSet('toastMsg', $undone);
+            expect($live())->toBe($all);
+            $list()->call('toggleSelect', [$all[1], $all[2]])->call('bulkTrash');
+            $list()->call('setTab', 'trash')->call('toggleSelect', [$all[1], $all[2]])->call('bulkRestore')->assertSet('toastMsg', $undone);
+            expect($live())->toBe($all);
+            Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $all[0]])
+                ->call('trash')->call('restore')->assertDispatched('bs-toast', text: $undone)->assertSet('status', 'published');
+            expect($live())->toBe($all);
+        });
+
+        // one of the ticked products went there too long ago: none comes back, and the plan's words say why
+        plwIn(1, function () use ($list, $live, $all, $words): void {
+            $list()->call('trash', $all[0]);
+            $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
+            $list()->call('trash', $all[1]);
+            $list()->call('setTab', 'trash')->call('toggleSelect', [$all[0], $all[1]])->call('bulkRestore')->assertSet('toastMsg', $words);
+            expect($live())->toBe([$all[2]]);
+            Product::onlyTrashed()->update(['deleted_at' => null]);
+            $this->travelBack();
+        });
+
+        plwIn(1, function () use ($list, $live, $all, $words, $member): void {
+            $row = $list()->call('trash', $all[0]);
+            $rows = $list()->call('toggleSelect', [$all[1]])->call('bulkTrash');
+            $editor = Livewire::actingAs($member)->test(ProductEditor::class, ['ulid' => $all[2]])->call('trash');
+            $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
+            $row->call('undoLast')->assertSet('toastMsg', $words);
+            $rows->call('undoLast')->assertSet('toastMsg', $words);
+            $editor->call('undoLast')->assertDispatched('bs-toast', text: $words)->assertSet('screen', 'trash');
+            expect($live())->toBe([]);
         });
     });
 
@@ -361,6 +457,7 @@ describe('products in a plan without them', function (): void {
             expect(plwStored())->toBe($before);
 
             $binned = $open()->call('trash')->assertSet('screen', 'trash');
+            $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
             $binned->call('restore')->assertDispatched('bs-toast', text: $words)->assertSet('screen', 'trash');
             expect(Product::onlyTrashed()->where('ulid', $product->ulid)->exists())->toBeTrue();
         });
@@ -553,6 +650,42 @@ describe('the number of pages', function (): void {
         });
     });
 
+    it('sees a legal text past the free ones even when the number of pages is 0', function (): void {
+        app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'site.pages_max', 'value' => 0]));
+        plwIn(1, function (): void {
+            $legal = array_map(fn (): Entry => plwPage(PageKind::Legal), range(1, PageCap::LEGAL_FREE));
+            expect(app(PageCap::class)->refusalOfKind($legal[0], null))->toBe(plwPagesFull(0));
+            // eleven: one of them counts already, and keeps its place as another kind
+            plwPage(PageKind::Legal);
+            expect(app(PageCap::class)->refusalOfKind($legal[0], null))->toBeNull()
+                ->and(app(PageCap::class)->staysLegal($legal[0], null))->toBeFalse()
+                ->and(app(PageCap::class)->refusal())->toBe(plwPagesFull(0));
+        });
+    });
+
+    it('lets the Home page and the contact page take another label at the number, counted in one statement', function (): void {
+        plwIn(1, function (): void {
+            $home = plwPage(PageKind::Legal);
+            DB::table('routes')->insert(['site_id' => 1, 'locale' => 'vi', 'path' => '/', 'entry_id' => $home->id, 'created_at' => now(), 'updated_at' => now()]);
+            $contact = plwPage(PageKind::Legal);
+            SiteSetting::query()->create(['group_name' => 'catalog', 'key' => 'contact_page', 'value' => ['entry' => $contact->ulid]]);
+            $text = plwPage(PageKind::Legal);
+            foreach (range(1, PLW_PAGES) as $n) {
+                plwPage();
+            }
+            $cap = app(PageCap::class);
+            expect($cap->refusalOfKind($text, null))->toBe(plwPagesFull());
+            $asked = [];
+            DB::listen(function ($query) use (&$asked): void {
+                $asked[] = $query->sql;
+            });
+            expect($cap->refusalOfKind($home, PageKind::Home))->toBeNull()
+                ->and($cap->refusalOfKind($contact, PageKind::Contact))->toBeNull()
+                ->and($cap->staysLegal($home, null))->toBeFalse()
+                ->and(array_filter($asked, static fn (string $sql): bool => str_contains($sql, 'count(*)')))->toHaveCount(3);
+        });
+    });
+
     it('still takes a new post and a new legal text at the number, and saves the pages it has', function (): void {
         $member = plwMember();
         plwIn(1, function () use ($member): void {
@@ -655,14 +788,14 @@ describe('a content pack', function (): void {
     beforeEach(function (): void {
         StorefrontCards::reset();
         StorefrontCards::pinMediaConfig();
-        ContentPacks::use();
+        $this->packFolder = ContentPacks::use();
         $this->packSite = ContentPacks::site();
     });
 
     afterEach(fn () => ContentPacks::cleanup());
 
-    it('is refused whole, in the plan\'s words, when it adds a page or a product the plan does not take', function (array $grants, Closure $words): void {
-        plwPlan($this->packSite, $grants);
+    it('is refused whole, in the plan\'s words, when it adds a page, a product or a post the plan does not take', function (array $grants, Closure $words): void {
+        plwPlan($this->packSite, $grants + PLW_SECTIONS);
         $stored = static fn (): array => array_map(
             static fn (string $table): array => DB::connection('pgsql_admin')->table($table)->orderBy('id')->get()->map(static fn (object $row): array => (array) $row)->all(),
             ['entries', 'entry_translations', 'products', 'product_translations', 'taxonomies', 'routes', 'site_settings'],
@@ -681,10 +814,94 @@ describe('a content pack', function (): void {
     })->with([
         'a page past the number' => [['module.catalog' => true, 'site.pages_max' => 1], fn (): string => plwPagesFull(1)],
         'a product' => [['module.catalog' => false, 'site.pages_max' => FeatureRegistry::LIMIT_MAX], fn (): string => __('catalog.err_plan_read_only')],
+        'a post in a section' => [['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX, 'sections.news' => false], fn (): string => __('entries.err_plan_section_read_only', ['section' => 'Tin tức'])],
     ]);
 
-    it('loads in a plan that takes both', function (): void {
-        plwPlan($this->packSite, ['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX]);
+    it('judges a category by where it stands after the load moved it, whatever was read of it before', function (): void {
+        plwPlan($this->packSite, ['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX] + PLW_SECTIONS);
+        $child = static fn (string $parent): array => ['key' => $parent.'/bao-tri', 'parent' => $parent, 'name' => ['vi' => 'Bảo trì']];
+        // posts under their category's address, so a new address of a category reads the section of the posts under it
+        plwIn($this->packSite, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'posts'], ['value' => ['pattern' => 'category']]));
+        ContentPacks::edit($this->packFolder, 'taxonomies.json', fn (array $data): array => ['items' => [...$data['items'], $child('tax:post_cat/dich-vu')]] + $data);
+        app()->forgetScopedInstances();
+        [$exit, $output] = ContentPacks::load();
+        expect($exit)->toBe(0, $output);
+        plwIn($this->packSite, function (): void {
+            $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'published_at' => now()->subDay()]);
+            $post->translations()->create(['locale' => 'vi', 'title' => 'Bài', 'slug' => 'bai-bao-tri', 'status' => 'published', 'body' => ['blocks' => []]]);
+            $post->assignCategories([Cast::int(TaxonomyTranslation::query()->where('slug', 'bao-tri')->value('taxonomy_id'))]);
+            app(RouteSync::class)->sync($post->fresh(), 'vi', 'bai-bao-tri');
+            SiteFeature::query()->create(['feature_key' => 'sections.news', 'value' => false]);
+        });
+
+        // «Dịch vụ» gets a new address: the load reads the section of the posts under it, so of «Bảo trì» too. A pack's
+        // category is matched under the parent its key names, so the move itself is added to the Applier's plan line.
+        ContentPacks::edit($this->packFolder, 'taxonomies.json', fn (array $data): array => ['items' => array_map(static fn (array $item): array => match ($item['key']) {
+            'tax:post_cat/dich-vu' => ['key' => 'tax:post_cat/giai-phap', 'was' => ['dich-vu']] + $item,
+            'tax:post_cat/dich-vu/bao-tri' => $child('tax:post_cat/giai-phap'),
+            default => $item,
+        }, $data['items'])] + $data);
+        ContentPacks::edit($this->packFolder, 'posts.json', fn (array $data): array => ['items' => array_map(
+            static fn (array $item): array => ['categories' => array_map(static fn (string $key): string => str_replace('tax:post_cat/dich-vu', 'tax:post_cat/giai-phap', $key), $item['categories'])] + $item,
+            $data['items'],
+        )] + $data);
+
+        expect(fn () => plwIn($this->packSite, fn () => DB::transaction(function (): void {
+            $planner = app(Planner::class);
+            $plan = $planner->plan(app(PackReader::class)->read('demo-co'), (string) Site::query()->value('ulid'), 'Demo', ContentPacks::HOST);
+            $items = array_map(static fn (PlanItem $planned): PlanItem => $planned->item->key !== 'tax:post_cat/giai-phap/bao-tri' ? $planned
+                : new PlanItem($planned->item, PlanItem::UPDATE, $planned->current, ['parent' => 'tax:post_cat/tin-tuc'] + $planned->desired, null, $planned->recordId), $plan->items);
+            app(Applier::class)->apply(new Plan($plan->pack, $plan->siteUlid, $plan->siteName, $plan->host, $items, [], [], [], $plan->ledger, $plan->media), $planner);
+        })))->toThrow(SectionReadOnlyException::class, __('entries.err_plan_section_read_only', ['section' => 'Tin tức']));
+    });
+
+    it('makes a trashed post again where the pack puts it, though it was trashed from a section the plan does not give', function (): void {
+        plwPlan($this->packSite, ['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX] + PLW_SECTIONS);
+        app()->forgetScopedInstances();
+        [$exit, $output] = ContentPacks::load();
+        expect($exit)->toBe(0, $output);
+        $category = fn (string $slug): int => Cast::int(TaxonomyTranslation::query()->where('slug', $slug)->value('taxonomy_id'));
+        $post = plwIn($this->packSite, function () use ($category): Entry {
+            $post = Entry::query()->whereHas('translations', fn ($query) => $query->where('slug', 'thiet-ke-mau'))->firstOrFail();
+            $post->assignCategories([$category('tin-tuc')]);
+            $post->delete();
+            SiteFeature::query()->create(['feature_key' => 'sections.news', 'value' => false]);
+
+            return $post;
+        });
+        $this->travel(PlanWrites::UNDO_MINUTES + 1)->minutes();
+        app()->forgetScopedInstances();
+
+        [$exit, $output] = ContentPacks::load('demo-co', ['post:thiet-ke-mau']);
+
+        expect($exit)->toBe(0, $output);
+        plwIn($this->packSite, fn () => expect($post->fresh()->trashed())->toBeFalse()
+            ->and($post->fresh()->taxonomies()->pluck('taxonomies.id')->all())->toBe([$category('dich-vu')]));
+    });
+
+    it('is refused whole when it files a post trashed a moment ago under a section the plan does not give', function (): void {
+        plwPlan($this->packSite, ['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX] + PLW_SECTIONS);
+        app()->forgetScopedInstances();
+        [$exit, $output] = ContentPacks::load();
+        expect($exit)->toBe(0, $output);
+        $post = plwIn($this->packSite, function (): Entry {
+            $post = Entry::query()->whereHas('translations', fn ($query) => $query->where('slug', 'giai-thuong-mau'))->firstOrFail();
+            $post->delete();
+            SiteFeature::query()->create(['feature_key' => 'sections.news', 'value' => false]);
+
+            return $post;
+        });
+        app()->forgetScopedInstances();
+
+        [$exit, $output] = ContentPacks::load('demo-co', ['post:giai-thuong-mau']);
+
+        expect($exit)->toBe(1)->and($output)->toContain('rolled back; nothing was changed')
+            ->and($output)->toContain(__('entries.err_plan_section_read_only', ['section' => 'Tin tức']))
+            ->and(plwIn($this->packSite, fn (): bool => $post->fresh()->trashed()))->toBeTrue();
+    });
+
+    it('loads in a plan that takes them all', function (): void {
+        plwPlan($this->packSite, ['module.catalog' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX] + PLW_SECTIONS);
         app()->forgetScopedInstances();
 
         [$exit, $output] = ContentPacks::load();

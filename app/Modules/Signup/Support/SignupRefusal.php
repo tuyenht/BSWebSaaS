@@ -25,6 +25,9 @@ enum SignupRefusal: string
     /** This email was sent its five codes for the day. */
     case DailyMailCap = 'daily_mail_cap';
 
+    /** This sign-up changed its email as many times as it may. */
+    case ChangeLimit = 'change_limit';
+
     /** Five wrong codes: no code is checked or sent for 15 minutes. */
     case Locked = 'locked';
 

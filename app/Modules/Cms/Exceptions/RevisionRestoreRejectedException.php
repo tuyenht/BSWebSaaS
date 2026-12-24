@@ -19,14 +19,18 @@ use DomainException;
  *    that is no longer offered) — writing it would put a broken layout online.
  *  - entry_trashed: the entry is in the Trash; restore the entry first.
  *  - approved_later: the post is approved to go live later as it was approved; «Hủy hẹn giờ» first.
+ *  - scheduled_later: the entry is scheduled and the person may not publish it; someone who may
+ *    presses «Hủy hẹn giờ» first.
+ *  - subpage_scheduled: the version changes the page's link, and a scheduled page under it, which the
+ *    person may not publish, would go live at another address ($sentence: ScheduledSubPages::heldBy()).
  *  - change_pending: the live entry's pending change, which the restore would go into, was sent
  *    for review; it is the reviewer's to return first.
  */
 final class RevisionRestoreRejectedException extends DomainException
 {
-    public const array REASONS = ['slug_taken', 'subpage_path_taken', 'locale_disabled', 'snapshot_incompatible', 'entry_trashed', 'approved_later', 'change_pending'];
+    public const array REASONS = ['slug_taken', 'subpage_path_taken', 'locale_disabled', 'snapshot_incompatible', 'entry_trashed', 'approved_later', 'scheduled_later', 'subpage_scheduled', 'change_pending'];
 
-    public function __construct(public readonly string $reason, public readonly string $path = '')
+    public function __construct(public readonly string $reason, public readonly string $path = '', public readonly string $sentence = '')
     {
         parent::__construct($reason);
     }
@@ -34,6 +38,8 @@ final class RevisionRestoreRejectedException extends DomainException
     /** The sentence to show, in the current locale. */
     public function userMessage(): string
     {
-        return __('entries.revision_err_'.$this->reason, ['path' => $this->path]);
+        return $this->reason === 'subpage_scheduled'
+            ? $this->sentence
+            : __('entries.revision_err_'.$this->reason, ['path' => $this->path]);
     }
 }

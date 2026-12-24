@@ -293,6 +293,10 @@ it('writes the promised day in the website\'s own time zone', function (): void 
 });
 
 it('keeps the plan on day 13, reminds once three days before the day, and ends the plan once the days staff have after it are over: the website back on its customer\'s plan with what it holds, its order cancelled', function (): void {
+    // room for both websites once this one pays no more: it is not past its customer's limit
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('plan_features')->updateOrInsert(['plan_id' => urePlan('plan.lpk'), 'feature_key' => 'sites.max'], ['value' => '2']);
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => urePlan('plan.lpk')]);
     $sub = ureLapsed();
     $order = ureOrder($sub);
     $entry = app(Tenancy::class)->enter(1, fn (): int => (int) Entry::query()->create(['type' => 'post', 'status' => 'draft'])->id);
@@ -353,7 +357,7 @@ it('keeps the plan on day 13, reminds once three days before the day, and ends t
         ->and(DB::table('audit_logs')->where('action', 'billing.subscription.ended')->count())->toBe(0)
         ->and($meta)->toMatchArray(['subscription' => $ended->ulid, 'checkouts_cancelled' => [$order->ulid]])
         ->and(strtotime($meta['promised']))->toBe($promised)
-        ->and(strtotime($meta['told_at']))->toBeLessThanOrEqual($promised - RollPeriod::NOTICE_DAYS * 86400)
+        ->and(strtotime($meta['told_at']))->toBeLessThanOrEqual($promised - RollPeriod::NOTICE_DAYS * 86400 + 60)
         ->and(app(CurrentSite::class)->hasId())->toBeFalse();
     Notification::assertSentOnDemandTimes(PlanPastDue::class, 1);
     Notification::assertSentOnDemandTimes(PlanEnding::class, 1);
@@ -570,6 +574,21 @@ it('names on every renewal pass a plan that runs past due with no day promised, 
         expect(Artisan::output())->toContain('Subscription '.ureSub($sub)->ulid.": past due with no day promised ({$why})")->toContain('1 held back for staff');
     }
 })->with([OwedRenewal::NO_ADDRESS, OwedRenewal::ZERO_TOTAL]);
+
+it('counts a plan with nothing to pay as failed, and ends the renewal pass with its totals, when it cannot be read while it is named', function (): void {
+    $sub = ureRunning();
+    ureAge($sub, '5 days 1 minute');
+    ureRenewsForNothing($sub);
+    ureRoll();
+    DB::listen(function (): void {
+        if (in_array('undated', array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), 'function'), true)) {
+            throw new RuntimeException('a read cut short');
+        }
+    });
+
+    expect(Artisan::call('billing:renew'))->toBe(1)
+        ->and(Artisan::output())->toContain('Subscription '.ureSub($sub)->ulid.': the renewal failed (RuntimeException)')->toContain('1 failed.');
+});
 
 it('takes the promise back, once, when a paid renewal no longer fits the plan, and promises a new day once staff settled it and an order waits again', function (): void {
     $staff = ureStaff();

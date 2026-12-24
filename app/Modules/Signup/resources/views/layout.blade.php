@@ -1,9 +1,10 @@
 {{--
     The sign-up pages' frame (owner's board «Đăng ký và tạo website đầu tiên», steps 1–2): the
     platform's name from config (white-label), «Đã có tài khoản? Đăng nhập» when a sign-in address is
-    set, and one card. Server-drawn; signup.js only adds comfort (show the password, the six code
-    boxes, the resend countdown), and every form works without it. No inline script: the host sends
-    the strict storefront content policy (which allows the one inline <style> of brand tokens).
+    set (on 4d to 4h of step 4, the account's email with «Đăng xuất» in its place), and one card.
+    Server-drawn; signup.js only adds comfort (show the password, the six code boxes, the resend
+    countdown), and every form works without it. No inline script: the host sends the strict storefront
+    content policy (which allows the one inline <style> of brand tokens).
 --}}
 @php
     $initials = collect(preg_split('/\s+/u', trim($brand)) ?: [])
@@ -31,6 +32,12 @@
         <b>{{ $brand }}</b>
         @if ($signInUrl !== null)
             <span class="su-hd__r"><span class="su-hd__t">{{ __('signup.page.have_account') }}</span> <a href="{{ $signInUrl }}">{{ __('signup.page.sign_in') }}</a></span>
+        @elseif (($accountEmail ?? null) !== null)
+            <form class="su-hd__r su-hd__r--out" method="post" action="{{ route('signup.leave') }}">
+                @csrf
+                <span class="su-hd__t">{{ $accountEmail }}</span>
+                <button type="submit">{{ __('signup.page.sign_out') }}</button>
+            </form>
         @endif
     </header>
     <main class="su-main">

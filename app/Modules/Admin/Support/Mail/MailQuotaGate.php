@@ -23,12 +23,13 @@ use Throwable;
  *
  * Every mail a website sends through the shared outbox is counted on its day (`mail_daily`, the
  * website's time zone) and on the platform's day (a Valkey counter per UTC day). Only the ordinary
- * kinds (MailKinds::HOLDABLE) sent by a queued job under the MailQuota middleware are checked:
+ * kinds (MailKinds::HOLDABLE) and the bulk mails (MailKinds::PLATFORM_CAPPED, holdAtPlatformCap())
+ * sent by a queued job under the MailQuota middleware are checked. For the ordinary kinds:
  *  - reserve() takes the mail's place on the website's day in one statement that refuses to go past
- *    the abuse ceiling (limit × mail.quota.abuse_multiplier; a limit of 0 gives no place at all, but
- *    to an invitation, which has no other outbox: the default limit's ceiling), and refuses while
- *    the platform's day has reached its ceiling (platform setting `email`/`daily_cap` {"cap": n},
- *    else config mail.quota.platform_daily_cap; none = no ceiling). Refused → MailHeld.
+ *    the abuse ceiling (allowance() × mail.quota.abuse_multiplier; an allowance of 0 gives no place at
+ *    all), and refuses while the platform's day has reached its ceiling (platform setting
+ *    `email`/`daily_cap` {"cap": n}, else config mail.quota.platform_daily_cap; none = no ceiling).
+ *    Refused → MailHeld.
  *  - The place is taken inside the job's transaction: a send that throws rolls it back, so a failed
  *    attempt gives its place back by itself. The website's row stays locked from the reservation to
  *    the job's commit (the SMTP send included): the shared-outbox mails of ONE website go one after
@@ -36,7 +37,8 @@ use Throwable;
  * Security mails, the contact-form notice and mail through the website's own outbox are never held.
  *
  * Thresholds are told once per day each (MailQuotaReached, after the count commits): 80% and 100% of
- * the website's limit, its abuse ceiling, and 90% of the platform's ceiling.
+ * the website's limit, its abuse ceiling (the invitations' own one apart, where it differs), and 90%
+ * of the platform's ceiling.
  */
 final readonly class MailQuotaGate
 {
@@ -64,9 +66,7 @@ final readonly class MailQuotaGate
             return;
         }
 
-        // A mail about a person's account (an invitation) has no outbox but this one: at a limit of 0 it
-        // would never leave, so its ceiling is then the default limit's.
-        $allowance = $limit === 0 && $context->accountMail ? Cast::int(FeatureRegistry::default(self::FEATURE)) : $limit;
+        $allowance = self::allowance($limit, $context->accountMail);
         $ceiling = $allowance * max(1, Cast::int(config('mail.quota.abuse_multiplier'), 10));
         if ($ceiling <= 0) {
             throw new MailHeld('site', $this->nextLocalMidnight());
@@ -106,13 +106,45 @@ final readonly class MailQuotaGate
         }
 
         if (! is_object($row)) {
-            $this->notice('site_abuse', $siteId, $day, $ceiling, $allowance);
+            $this->tellCeiling($siteId, $day, $limit, $allowance);
 
             throw new MailHeld('site', $this->nextLocalMidnight());
         }
 
         $context->reserved = true;
         $this->tell($siteId, $day, Cast::int($row->sent ?? null), $limit);
+    }
+
+    /**
+     * Holds a bulk mail back once the platform's day has used its share of the ceiling; no website's limit is read or
+     * used. Without the ceiling or the count, the mail leaves.
+     *
+     * @throws MailHeld
+     */
+    public function holdAtPlatformCap(): void
+    {
+        try {
+            $cap = DB::transaction(fn (): ?int => $this->platformCap());
+            $sent = $cap === null ? 0 : Cast::int(Cache::get($this->platformKey()));
+        } catch (Throwable $e) {
+            report($e);
+
+            return;
+        }
+
+        if ($cap !== null && $sent >= intdiv($cap * self::bulkPercent(), 100)) {
+            throw new MailHeld('platform', $this->nextBulkSlot());
+        }
+    }
+
+    /**
+     * The daily limit a mail's ceiling is worked out from: the website's own. A mail about a person's
+     * account (an invitation) has no outbox but the shared one, so for it a plan's limit under the
+     * default counts as the default: a small limit, 0 included, never keeps people from being invited.
+     */
+    private static function allowance(int $limit, bool $accountMail): int
+    {
+        return $accountMail ? max($limit, Cast::int(FeatureRegistry::default(self::FEATURE))) : $limit;
     }
 
     private static function lockConflict(Throwable $e): bool
@@ -139,6 +171,27 @@ final readonly class MailQuotaGate
         }
 
         $this->tell(app(CurrentSite::class)->id(), $day, $sent, $limit);
+    }
+
+    /**
+     * A mail found no place left: tells the day's real count, which is past the ceiling when security
+     * mails or invitations went on after it. A ceiling worked out from another limit than the website's
+     * own (allowance()) has its own once-a-day mark, so neither ceiling's notice silences the other's.
+     */
+    private function tellCeiling(int $siteId, string $day, int $limit, int $allowance): void
+    {
+        try {
+            $sent = Cast::int(DB::transaction(fn (): mixed => DB::scalar(
+                "select sent from mail_daily where site_id = ? and day = ?::date and via = 'platform'",
+                [$siteId, $day],
+            )));
+        } catch (Throwable $e) {
+            report($e); // nothing told and no mark taken: the next mail held today tells it
+
+            return;
+        }
+
+        $this->notice('site_abuse', $siteId, $day, $sent, $allowance, $allowance === $limit ? 'site_abuse' : 'site_abuse_invitation');
     }
 
     private function tell(int $siteId, string $day, int $sent, int $limit): void
@@ -186,13 +239,14 @@ final readonly class MailQuotaGate
 
     /**
      * @param  'site_80'|'site_100'|'site_abuse'|'platform_90'  $threshold
+     * @param  string|null  $mark  whose once-a-day mark it takes (noticeKey()), the threshold's by default
      */
-    private function notice(string $threshold, ?int $siteId, string $day, int $count, int $limit): void
+    private function notice(string $threshold, ?int $siteId, string $day, int $count, int $limit, ?string $mark = null): void
     {
         // After the count commits: a send that rolls back tells nobody, and its mark is not taken.
-        DB::afterCommit(function () use ($threshold, $siteId, $day, $count, $limit): void {
+        DB::afterCommit(function () use ($threshold, $siteId, $day, $count, $limit, $mark): void {
             try {
-                if (! Cache::add(self::noticeKey($threshold, $siteId, $day), 1, self::NOTICE_TTL_SECONDS)) {
+                if (! Cache::add(self::noticeKey($mark ?? $threshold, $siteId, $day), 1, self::NOTICE_TTL_SECONDS)) {
                     return;
                 }
                 if ($threshold === 'site_100') {
@@ -208,7 +262,8 @@ final readonly class MailQuotaGate
     }
 
     /**
-     * The once-a-day mark of a threshold: `mail-quota-notified:{site}:{day}:{80|100|abuse}`, and
+     * The once-a-day mark of a threshold: `mail-quota-notified:{site}:{day}:{80|100|abuse|abuse-invitation}`
+     * (the last for the invitations' ceiling where it is not the ordinary one), and
      * `mail-quota-notified:platform:{UTC day}:90` for the platform's ceiling.
      */
     public static function noticeKey(string $threshold, ?int $siteId, string $day): string
@@ -217,6 +272,7 @@ final readonly class MailQuotaGate
             'site_80' => '80',
             'site_100' => '100',
             'site_abuse' => 'abuse',
+            'site_abuse_invitation' => 'abuse-invitation',
             default => '90',
         };
 
@@ -232,5 +288,26 @@ final readonly class MailQuotaGate
     private function nextUtcMidnight(): CarbonImmutable
     {
         return CarbonImmutable::now('UTC')->addDay()->startOfDay()->addSeconds(random_int(0, 900));
+    }
+
+    /** How much of the platform's ceiling bulk mail may see used before it waits: blank = 50, a wrong value = none. */
+    private static function bulkPercent(): int
+    {
+        $set = config('mail.quota.platform_bulk_percent');
+        if ($set === null || (is_string($set) && trim($set) === '')) {
+            return 50;
+        }
+        $percent = filter_var($set, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 100]]);
+
+        return $percent === false ? 0 : $percent;
+    }
+
+    /**
+     * Any time of the next UTC day, drawn again each time a mail is held: held bulk mails come due spread
+     * over it, and no website keeps a place that other mail has filled every day.
+     */
+    private function nextBulkSlot(): CarbonImmutable
+    {
+        return CarbonImmutable::now('UTC')->addDay()->startOfDay()->addSeconds(random_int(0, 86_399));
     }
 }

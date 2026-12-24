@@ -368,7 +368,7 @@ it('refuses a forged undo — another site’s member, a role at or above the ac
         usersPage($admin, fn (Testable $page) => $page
             ->set('undoRoles', $undo)
             ->call('undo')
-            ->assertSee(__('admin.members.undo_failed'))
+            ->assertSee(__($undo['ulid'] === $outsider->ulid ? 'admin.member_not_found' : 'admin.members.undo_failed'))
             ->assertSet('undoRoles', null));
     }
 

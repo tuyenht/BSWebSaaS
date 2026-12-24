@@ -9,8 +9,8 @@
 //    "Thông báo" page);
 //  - below 600px (the panel's full-screen step) the panel is modal: `narrow` turns on the shared
 //    x-trap (focus kept inside, the page behind made inert and still) and aria-modal;
-//  - the platform console's bell has no list yet (no Livewire component): the same panel opens and
-//    closes, and nothing is asked of a server.
+//  - a still bell (no Livewire component: someone the console's notices are not open to): the
+//    same panel opens and closes, and nothing is asked of a server.
 
 import '../css/admin-bell-panel.css';
 import { catchLost, followNotice, tryAgain } from './admin-notice-wire.js';

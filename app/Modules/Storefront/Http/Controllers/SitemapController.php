@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Http\Controllers;
 
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Http\Middleware\StorefrontSession;
+use App\Modules\Storefront\Support\RawQuery;
 use App\Modules\Storefront\Support\SitemapRoutes;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Theme\Theming\SiteSeo;
@@ -142,7 +144,7 @@ final readonly class SitemapController
     /** A sitemap has one address: with a query string, which no edge keeps, it answers with that address. */
     private function plainAddress(Request $request): ?Response
     {
-        return ($request->getQueryString() ?? '') === '' ? null : redirect()->to($request->url(), 301);
+        return RawQuery::of($request) === '' ? null : redirect()->to($request->url(), 301);
     }
 
     /**
@@ -157,10 +159,10 @@ final readonly class SitemapController
         return is_string($xml) ? $this->xml($xml, ['Cache-Control' => StorefrontSession::PRIVATE]) : null;
     }
 
-    /** One key a file, however its address was written: the website, the address its links start with, the file's number. */
+    /** One key a file, however its address was written: the website, the address its links start with, the file's number, what its plan hides. */
     private function keepKey(Request $request, int $file): string
     {
-        return 'sitemap-file:'.$this->site->id().':'.$file.':'.sha1($this->base($request));
+        return 'sitemap-file:'.$this->site->id().':'.$file.':'.sha1($this->base($request)).app(HiddenSections::class)->cacheKey();
     }
 
     private function base(Request $request): string

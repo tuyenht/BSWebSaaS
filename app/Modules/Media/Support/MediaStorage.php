@@ -6,6 +6,7 @@ namespace App\Modules\Media\Support;
 
 use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Models\Media;
+use App\Modules\Shared\Support\Bytes;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ContentBytes;
 use App\Modules\Tenancy\Entitlement\Entitlement;
@@ -52,6 +53,9 @@ final readonly class MediaStorage
     /** The share of the plan from which the meters warn, in percent. */
     public const int WARN_AT = 80;
 
+    /** The second mark a website is told at (markReached()), in percent. */
+    public const int NEARLY_FULL_AT = 95;
+
     private const int MB = 1048576;
 
     public function __construct(
@@ -82,7 +86,7 @@ final readonly class MediaStorage
             return;
         }
         if (! $this->counters->tryAdd(self::BYTES, $size, $this->room())) {
-            throw new MediaRejectedException('storage_full');
+            throw $this->refusal($size);
         }
     }
 
@@ -109,7 +113,7 @@ final readonly class MediaStorage
             return;
         }
         if (! $this->counters->tryAdd(self::BYTES, $more, $this->room())) {
-            throw new MediaRejectedException('storage_full');
+            throw $this->refusal($new);
         }
     }
 
@@ -125,6 +129,30 @@ final readonly class MediaStorage
         $usage = $this->usage();
 
         return $usage['limit'] >= $usage['used'] + $bytes;
+    }
+
+    /**
+     * The refusal of a file of $size bytes for want of room (storage_full): while the website still
+     * has some space, its sentence names the file's size and the space left, the size rounded up and
+     * the space down, so two close numbers never read the same. Less than one kilobyte left counts as
+     * used up; so does room freed since the refusal, which two numbers would contradict.
+     */
+    public function refusal(int $size): MediaRejectedException
+    {
+        $usage = $this->usage();
+        $left = $usage['limit'] - $usage['used'];
+
+        return new MediaRejectedException('storage_full', $left >= 1024 && $left < $size
+            ? ['size' => Bytes::size(self::shown($size, up: true)), 'left' => Bytes::size(self::shown($left, up: false))]
+            : []);
+    }
+
+    /** $bytes moved to a step Bytes::size() writes: a tenth of a megabyte, or a kilobyte below one. */
+    private static function shown(int $bytes, bool $up): int
+    {
+        $step = $bytes >= 1048576 ? 104857.6 : 1024.0;
+
+        return (int) round(($up ? ceil($bytes / $step) : floor($bytes / $step)) * $step);
     }
 
     /** $bytes went into the Trash. */
@@ -169,17 +197,17 @@ final readonly class MediaStorage
 
     /**
      * The share of the plan $usedBytes takes, the one way every meter reads it (the library's
-     * «Dung lượng đã dùng», the «Dung lượng thư viện» card of "Tổng quan"): both figures to a tenth
-     * of a megabyte, as the meters print them, so a meter never reads 80 while it does not warn, nor
-     * 100 before the room is used up. `over` once the used figure reaches the plan's (a plan with no
+     * «Dung lượng đã dùng» and the card of the same name on "Tổng quan"): both figures to a tenth
+     * of a megabyte, so a meter never reads 80 while it does not warn, nor 100 before the room is used
+     * up. `over` once the used figure reaches the plan's (a plan with no
      * room is always over); `pct` rounded down, at most 100; `warn` from WARN_AT percent, or over.
      *
      * @return array{pct: int, over: bool, warn: bool}
      */
     public static function share(int $usedBytes, int $limitBytes): array
     {
-        $usedTenths = (int) round(max(0, $usedBytes) * 10 / self::MB);
-        $limitTenths = (int) round(max(0, $limitBytes) * 10 / self::MB);
+        $usedTenths = self::tenths($usedBytes);
+        $limitTenths = self::tenths($limitBytes);
         $over = $usedTenths >= $limitTenths;
 
         return [
@@ -187,6 +215,47 @@ final readonly class MediaStorage
             'over' => $over,
             'warn' => $over || $usedTenths * 100 >= $limitTenths * self::WARN_AT,
         ];
+    }
+
+    /**
+     * The mark the used room has reached: NEARLY_FULL_AT (also once over), WARN_AT, or 0, read from
+     * the same figures as share(). The library's warning and the notice both say it.
+     */
+    public static function markReached(int $usedBytes, int $limitBytes): int
+    {
+        $usedTenths = self::tenths($usedBytes);
+        $limitTenths = self::tenths($limitBytes);
+
+        return match (true) {
+            $usedTenths * 100 >= $limitTenths * self::NEARLY_FULL_AT => self::NEARLY_FULL_AT,
+            $usedTenths * 100 >= $limitTenths * self::WARN_AT => self::WARN_AT,
+            default => 0,
+        };
+    }
+
+    /**
+     * The room of a plan as people read it: share() and every size in words, the one source of the
+     * library's «Dung lượng đã dùng» and both cards of "Tổng quan" (the plan's room, a trial's), so no
+     * two of them say different sizes.
+     *
+     * @return array{pct: int, over: bool, warn: bool, used: string, limit: string, left: string}
+     */
+    public static function figures(int $usedBytes, int $limitBytes, ?string $locale = null): array
+    {
+        $used = max(0, $usedBytes);
+        $limit = max(0, $limitBytes);
+
+        return self::share($used, $limit) + [
+            'used' => Bytes::ofPlan($used, $limit, $locale),
+            'limit' => Bytes::ofPlan($limit, $limit, $locale),
+            'left' => Bytes::ofPlan(max(0, $limit - $used), $limit, $locale),
+        ];
+    }
+
+    /** Bytes in tenths of a megabyte. */
+    private static function tenths(int $bytes): int
+    {
+        return (int) round(max(0, $bytes) * 10 / self::MB);
     }
 
     /** The most the library may hold: the plan's ceiling less what the content takes, at least 0. One statement. */

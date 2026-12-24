@@ -43,7 +43,7 @@ final readonly class AiQuotaBook implements AiUsageBook
     public const int ENV_CHANNEL = 0;
 
     /** The Entitlement feature that is each book's monthly allowance. */
-    private const array LIMIT_FEATURES = ['words' => AiWordQuota::FEATURE, 'images' => 'ai.images_monthly'];
+    public const array LIMIT_FEATURES = ['words' => AiWordQuota::FEATURE, 'images' => 'ai.images_monthly'];
 
     public function __construct(private AiUsageLedger $ledger) {}
 
@@ -62,6 +62,11 @@ final readonly class AiQuotaBook implements AiUsageBook
         return $this->ledger->hold($hold->ulid, $hold->period, $hold->book(), $hold->units, $hold->limit, $hold->seconds);
     }
 
+    public function refusedByExpiry(AiHold $hold): bool
+    {
+        return $this->ledger->refusedByExpiry($hold->period, $hold->book(), $hold->units, $hold->limit, $hold->seconds);
+    }
+
     public function settle(
         AiHold $hold,
         string $attemptUlid,
@@ -75,7 +80,7 @@ final readonly class AiQuotaBook implements AiUsageBook
         int $cacheReadTokens = 0,
         int $cacheWriteTokens = 0,
     ): ?int {
-        $user = Auth::id();
+        $user = $hold->userId ?? Auth::id();
         try {
             return $this->ledger->settle(new AiAttempt(
                 ulid: Str::upper($attemptUlid),
@@ -89,7 +94,7 @@ final readonly class AiQuotaBook implements AiUsageBook
                 costMicroUsd: $costMicroUsd,
                 book: $hold->book(),
                 units: $units,
-                holdUlid: $hold->ulid,
+                holdUlid: $hold->units > 0 ? $hold->ulid : null,
                 limit: $units > 0 ? max($hold->limit, $this->limit($hold->book()) ?? 0) : $hold->limit,
                 errorCode: $errorCode,
                 inputTokens: $inputTokens,

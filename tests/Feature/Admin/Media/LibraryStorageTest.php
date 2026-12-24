@@ -51,7 +51,7 @@ function lsMember(array $rights = ['media.view', 'media.upload', 'media.delete.a
     return $user->fresh();
 }
 
-it('shows the level the board draws at 79, 80 and 100 per cent', function (float $usedMb, bool $enforce, string $level, string $status): void {
+it('shows the level the board draws at 79, 80, 94, 95 and 100 per cent', function (float $usedMb, bool $enforce, string $level, string $status): void {
     config(['media.storage_enforce' => $enforce]);
     lsSetUp(100, $usedMb, 12.5);
 
@@ -67,7 +67,9 @@ it('shows the level the board draws at 79, 80 and 100 per cent', function (float
     expect(str_contains($html, e(__('media.lib.st_open_trash'))))->toBe($level === 'warn');
 })->with([
     '79 %' => [79.0, false, 'ok', 'Còn 21 MB.'],
-    '80 %' => [80.0, false, 'warn', 'Sắp đầy — còn 20 MB.'],
+    '80 %' => [80.0, false, 'warn', 'Dung lượng của website sắp đầy (đã dùng từ 80%) — còn 20 MB.'],
+    '94 %' => [94.0, false, 'warn', 'Dung lượng của website sắp đầy (đã dùng từ 80%) — còn 6 MB.'],
+    '95 %' => [95.0, false, 'warn', 'Dung lượng của website sắp đầy (đã dùng từ 95%) — còn 5 MB.'],
     '100 %, switch on' => [100.0, true, 'full', 'Đã dùng hết 100 MB.'],
     '100 %, switch off' => [100.0, false, 'warn', 'Đã dùng hết 100 MB.'],
     'past the plan, switch off' => [612.0, false, 'warn', 'Đã dùng hết 100 MB.'],
@@ -136,6 +138,7 @@ it('keeps the library route within one query of its budget with the meter on', f
         }
     });
 
+    warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
     $html = '';
     $count = countQueries(function () use ($viewer, &$html): void {
         $html = (string) $this->actingAs($viewer)->get('http://a.test/admin/media')->assertOk()->getContent();

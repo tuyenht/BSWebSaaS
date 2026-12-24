@@ -26,6 +26,7 @@ final readonly class PlatformNav
     private const NO_SHELL_TRAIL = [
         'platform.dashboard', 'platform.settings.*',
         'platform.tenants.index', 'platform.sites.index', 'platform.plans.index', 'platform.pricing.index', 'platform.promotions.*', 'platform.audit.index',
+        'platform.staff.index',
     ];
 
     /**
@@ -103,9 +104,10 @@ final readonly class PlatformNav
                     ['promotions', $may('platform.billing.manage'), 'platform.promotions.index', 'platform.promotions.*', 'admin.platform_promotions', 'ri-coupon-3'],
                 ]],
                 'operations' => ['admin.platform_nav_operations', [
+                    ['staff', $may('platform.users.manage'), 'platform.staff.index', 'platform.staff.*', 'staff.title', 'ri-user-star'],
                     ['audit', $may('platform.audit.view'), 'platform.audit.index', 'platform.audit.*', 'admin.platform_audit', 'ri-file-shield-2'],
                     ['support', $may('platform.sites.impersonate'), 'platform.support.index', 'platform.support.*', 'admin.platform_support', 'ri-login-circle'],
-                    ['settings', $isSuper, 'platform.settings.email', 'platform.settings.*', 'admin.platform_settings', 'ri-settings-3'],
+                    ['settings', $isSuper, 'platform.settings.general', 'platform.settings.*', 'admin.platform_settings', 'ri-settings-3'],
                 ]],
             ];
 

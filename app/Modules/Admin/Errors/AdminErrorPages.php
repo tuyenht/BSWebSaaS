@@ -9,17 +9,23 @@ use App\Modules\Admin\Support\AccessRequests;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Builder\BuilderFrameError;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\PlanOffer;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Admin\Theme\AdminChromeResolver;
+use App\Modules\Billing\Support\PauseReason;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Entitlement\SiteLimit;
 use App\Modules\Tenancy\Exceptions\ModuleNotEnabled;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
+use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Registry\ModuleCatalog;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
@@ -30,6 +36,7 @@ use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -51,10 +58,13 @@ use Throwable;
  * ours — a short random reference also written to the log.
  *
  * Tenancy: inside a request whose site is resolved, the page reads only what the admin frame reads
- * already (menu, roles of this site) and, on "Phiên đã hết hạn", the site's zone and day format, in
- * the request's own tenant transaction. With no site (the
+ * already (menu, roles of this site), on "Phiên đã hết hạn" the site's zone and day format, and on a paused
+ * website why it was paused and, for its customer's owner, how many websites their plan allows, in the
+ * request's own tenant transaction; on a section outside the plan, the platform's upgrade switch and,
+ * for a member who may not see the plan, the roles of this site that may (PlanOffer). With no site (the
  * platform host, maintenance before any middleware, a 419 before the site is resolved) it reads no
- * tenant table: everything comes from config and the session.
+ * tenant table: everything comes from config, the session and the platform's own name and support
+ * channels (PlatformBrand, which leaves the database alone for a 503 or a database fault).
  */
 final class AdminErrorPages
 {
@@ -101,9 +111,17 @@ final class AdminErrorPages
             return null;
         }
 
+        // Before any text is built (the platform's name and support channels are in it): with the
+        // database down, or during maintenance, they come from their last known copy.
+        if ($status === 503 || self::isDatabaseFault($e)) {
+            app(PlatformBrand::class)->stayOffDatabase();
+        }
+
         try {
             $this->applyLocale($request);
             $page = match (true) {
+                // a Livewire update keeps the plain page: only a page the member opened says why
+                $e instanceof SiteNotActive && ! $livewire && PausedRefusal::of($request) !== null => $this->sitePaused(PausedRefusal::of($request)),
                 $e instanceof SiteNotActive => $this->siteClosed($e->siteStatus),
                 $e instanceof AdminAddressNotAllowed => $this->addressNotAllowed(),
                 $e instanceof ModuleNotEnabled => $this->locked($e->module),
@@ -178,7 +196,7 @@ final class AdminErrorPages
         return array_merge([
             'key' => $key, 'tone' => '', 'icon' => 'ri-error-warning', 'num' => null, 'title' => $title, 'line' => $line,
             'groups' => [], 'primary' => null, 'secondary' => [], 'why' => null, 'code' => null, 'support' => null,
-            'retryAfter' => null, 'inShell' => false, 'request' => null, 'ok' => null, 'exit' => null,
+            'retryAfter' => null, 'inShell' => false, 'request' => null, 'ok' => null, 'exit' => null, 'card' => null,
         ], $extra);
     }
 
@@ -237,6 +255,114 @@ final class AdminErrorPages
     }
 
     /**
+     * A paused free-trial website that stayed paused for this member (design board 02 «Tổng quan», the
+     * «Tạm dừng» states), as a card in the admin frame: what holds it, what to do next, and the support
+     * desk. That nobody opened its admin for so many days is said only when its pause on record says so.
+     * «Xem gói nâng cấp» as on the trial card: only while the platform invites upgrades and there is a
+     * mailbox to ask; otherwise the line names the support desk, never a plan nobody offers.
+     *
+     * @return array<string, mixed>
+     */
+    private function sitePaused(PausedRefusal $refusal): array
+    {
+        $card = ['next' => '', 'upgrade' => null, 'call' => self::supportLink()];
+        if ($refusal === PausedRefusal::NotReopened) {
+            return self::page('paused-failed', __('errors.paused.failed_title'), __('errors.paused.failed'), [
+                'icon' => 'ri-error-warning', 'inShell' => true,
+                'primary' => self::action(__('errors.retry'), 'ri-refresh', null, 'reload'),
+                'card' => ['next' => __('errors.paused.failed_next')] + $card,
+            ]);
+        }
+
+        $siteId = app(CurrentSite::class)->id();
+        $line = match ($refusal) {
+            PausedRefusal::OwnerOverLimit => self::overLimitLine($siteId),
+            PausedRefusal::OwnerTrialUsed => __('errors.paused.used_owner'),
+            PausedRefusal::Admin => __('errors.paused.admin'),
+            PausedRefusal::Member => __('errors.paused.member'),
+        };
+        $days = app(PauseReason::class)->idleDays($siteId);
+        if ($days !== null) {
+            $line = __('errors.paused.because_idle', ['days' => $days, 'rest' => $line]);
+        }
+        if ($refusal === PausedRefusal::Member) {
+            return self::page('paused-member', __('errors.paused.title'), $line, [
+                'icon' => 'ri-lock', 'inShell' => true, 'card' => ['next' => __('errors.paused.member_ask')] + $card,
+            ]);
+        }
+
+        $mailto = SupportChannels::all()['mailto'];
+        $upgrade = $mailto !== '' && self::invitesUpgrades() ? $mailto : null;
+
+        return self::page('paused-trial', __('errors.paused.title'), $line, [
+            'icon' => 'ri-zzz', 'inShell' => true,
+            'card' => ['next' => __($upgrade !== null ? 'errors.paused.plan' : 'errors.paused.plan_ask'), 'upgrade' => $upgrade] + $card,
+        ]);
+    }
+
+    /**
+     * What the customer's owner reads when their other unpaid websites take every place: with the number their
+     * plan allows (SiteLimit), read in a savepoint. When it cannot be read, or the plan allows none, the line
+     * any other admin reads, which is true as well.
+     */
+    private static function overLimitLine(int $siteId): string
+    {
+        try {
+            $max = DB::transaction(static fn (): int => app(SiteLimit::class)->max(Cast::int(Site::query()->whereKey($siteId)->value('tenant_id'))));
+        } catch (QueryException $e) {
+            report($e);
+            $max = 0;
+        }
+
+        return $max < 1 ? __('errors.paused.admin') : __('errors.paused.other_owner', ['max' => $max]);
+    }
+
+    /**
+     * The upgrade offer of a section outside the plan, read in a savepoint: when it cannot be read, no
+     * plan is offered.
+     *
+     * @return array{title: string, benefit: string, href: string|null, ask: string|null}|null
+     */
+    private static function planOffer(string $module, string $name): ?array
+    {
+        try {
+            return DB::transaction(static fn (): ?array => app(PlanOffer::class)->for($module, $name));
+        } catch (QueryException $e) {
+            report($e);
+
+            return null;
+        }
+    }
+
+    /** Whether the platform invites upgrades, read in a savepoint: when it cannot be read, no plan is offered. */
+    private static function invitesUpgrades(): bool
+    {
+        try {
+            return DB::transaction(static fn (): bool => app(UpgradeInvitation::class)->isOn());
+        } catch (QueryException $e) {
+            report($e);
+
+            return false;
+        }
+    }
+
+    /**
+     * «Gọi hỗ trợ <number>», else the first other channel that is set, else null.
+     *
+     * @return array{label: string, icon: string, href: string|null, action: string|null}|null
+     */
+    private static function supportLink(): ?array
+    {
+        $support = SupportChannels::all();
+        if ($support['tel'] !== '') {
+            return self::action(__('errors.paused.call', ['phone' => $support['phone']]), 'ri-phone', $support['tel']);
+        }
+        $first = SupportChannels::links()[0] ?? null;
+
+        return $first === null ? null : self::action($first['label'], $first['icon'], $first['href']);
+    }
+
+    /**
      * The website's admin is limited to some network addresses and this one is not among them
      * (RestrictAdminAddress): no word about addresses or lists, only that this place is not
      * allowed and that the platform's support opens it again.
@@ -245,7 +371,7 @@ final class AdminErrorPages
      */
     private function addressNotAllowed(): array
     {
-        return self::page('ipblock', __('errors.ipblock.title'), __('errors.ipblock.line', ['platform' => Cast::string(config('admin.brand.name'))]), [
+        return self::page('ipblock', __('errors.ipblock.title'), __('errors.ipblock.line', ['platform' => app(PlatformBrand::class)->name()]), [
             'tone' => 'muted', 'icon' => 'ri-shield-keyhole', ...self::callSupport(),
         ]);
     }
@@ -253,7 +379,7 @@ final class AdminErrorPages
     /** @return array<string, mixed> */
     private function locked(string $module): array
     {
-        // The module's name as the catalog labels it (vi/en/ja; other languages read the English one).
+        // The module's name as the catalog labels it (an unknown language reads the English one).
         $name = null;
         foreach (ModuleCatalog::all() as $entry) {
             if ($entry['key'] === $module) {
@@ -261,7 +387,16 @@ final class AdminErrorPages
             }
         }
 
-        return self::page('lock', __('errors.lock.title', ['module' => $name ?? __('errors.lock.this_item')]), __('errors.lock.line'), [
+        $name ??= __('errors.lock.this_item');
+        $offer = self::planOffer($module, $name);
+        if ($offer !== null) {
+            return self::page('lock', $offer['title'], $offer['benefit'], [
+                'icon' => 'ri-lock-2', 'inShell' => true, 'why' => $offer['ask'],
+                'primary' => $offer['href'] === null ? null : self::action(__('admin.plan_lock.cta'), 'ri-vip-crown-2', $offer['href']),
+            ]);
+        }
+
+        return self::page('lock', __('errors.lock.title', ['module' => $name]), __('errors.lock.line'), [
             'tone' => 'muted', 'icon' => 'ri-lock', 'inShell' => true, ...self::callSupport(),
         ]);
     }
@@ -353,7 +488,7 @@ final class AdminErrorPages
         if (! AdminPlane::isPlatform() && $plain !== $prefix && ! str_starts_with($plain, $prefix.'/')) {
             return null;
         }
-        if (preg_match('#/(login|logout|session-expired|forgot-password|reset-password|two-factor|otp)(/|$)#', $plain) === 1) {
+        if (preg_match('#/(login|logout|session-expired|forgot-password|reset-password|email/not-me|two-factor|otp)(/|$)#', $plain) === 1) {
             return null;
         }
 
@@ -433,7 +568,7 @@ final class AdminErrorPages
         $page = self::page('noperm', __('errors.noperm.title', ['screen' => $screen ?? __('errors.this_item')]),
             $role !== null ? __('errors.noperm.line', ['role' => $role]) : __('errors.noperm.line_plain'), [
                 'icon' => 'ri-shield-keyhole', 'inShell' => true,
-                'groups' => $member && $permission !== null ? $this->rolesHolding($permission) : [],
+                'groups' => $member && $permission !== null ? self::rolesHolding($permission) : [],
                 'primary' => $member ? self::action(__('errors.back_dashboard'), 'ri-dashboard', self::home()) : null,
             ]);
 
@@ -581,7 +716,7 @@ final class AdminErrorPages
      *
      * @return list<string>
      */
-    private function rolesHolding(string $permission): array
+    public static function rolesHolding(string $permission): array
     {
         $site = app(CurrentSite::class);
         if (! $site->hasId()) {

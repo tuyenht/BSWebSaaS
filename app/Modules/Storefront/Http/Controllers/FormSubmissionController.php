@@ -9,14 +9,18 @@ use App\Modules\Forms\Actions\SubmitForm;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Models\FormSubmissionFile;
+use App\Modules\Forms\Support\CvKeepingPeriod;
 use App\Modules\Shared\Contracts\PageLinks;
+use App\Modules\Shared\Support\BotCheck\BotCheckGauge;
+use App\Modules\Shared\Support\BotCheck\BotCheckScope;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Shared\Support\TurnstileHosts;
+use App\Modules\Shared\Support\TurnstileVerifier;
 use App\Modules\Storefront\Http\Requests\StoreLeadRequest;
+use App\Modules\Storefront\Support\PostOrigin;
 use App\Modules\Storefront\Tracking\Leads\LeadConversions;
-use App\Modules\Tenancy\Context\SiteResolver;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
@@ -48,6 +52,9 @@ use Throwable;
  * counting one more) a person is never refused: the lead is held in «Thư rác» to review and mailed to
  * nobody, and the owner gets one digest mail for the hour.
  *
+ * The background bot check (Shared\Contracts\BotChallenge, sent by sf-lead-form.js in `_check`) is only counted,
+ * once the lead is saved, for a post whose honeypot is empty: it never changes what happens to a lead.
+ *
  * A save that fails on the server (not a refusal) is reported, rolled back whole and answered the same
  * way: back to the form with what was typed and a banner with its own retry (files have to be chosen
  * again: a browser keeps none). Nothing after the save can undo the lead: a read that may fail runs in
@@ -58,7 +65,7 @@ use Throwable;
  * next opened. None of these ever leaves a thank-you.
  *
  * The endpoint has no CSRF token (the page is cached at the edge), so it refuses a post another
- * website sends: `Sec-Fetch-Site: cross-site`, or an `Origin` naming another host. A header that is
+ * website sends (PostOrigin): `Sec-Fetch-Site: cross-site`, or an `Origin` naming another host. A header that is
  * missing (an old browser) or an opaque `Origin: null` (a privacy setting, a sandboxed page) is let
  * through: only a header that is there and names another website refuses. `Sec-Fetch-Site: same-site`
  * (a page under the same registrable domain, e.g. another website on the same platform base) passes
@@ -79,14 +86,17 @@ final readonly class FormSubmissionController
 
     private const int UNKNOWN_COUNT_SECONDS = 35 * 86400;
 
-    public function __construct(private SubmitForm $submit, private PageLinks $pages, private LeadConversions $conversions, private SiteResolver $sites) {}
+    /** The hidden field with the background check's answer. No form field can have this name: theirs start with a letter. */
+    private const string CHECK_FIELD = '_check';
+
+    public function __construct(private SubmitForm $submit, private PageLinks $pages, private LeadConversions $conversions, private PostOrigin $origin) {}
 
     public function __invoke(StoreLeadRequest $request, string $key): RedirectResponse
     {
         $form = $request->leadForm();
         abort_if($form === null, 404);
 
-        if ($this->fromAnotherSite($request, Cast::int($form->site_id))) {
+        if ($this->origin->isAnotherWebsite($request, Cast::int($form->site_id))) {
             return redirect()->to($this->ownPage($request))->withInput()->withErrors(['form' => __('forms.cross_site')]);
         }
 
@@ -122,6 +132,8 @@ final readonly class FormSubmissionController
         [$data, $files] = $request->answersAndFiles();
 
         $sent = array_sum(array_map(count(...), $files));
+        // the fields a file came with: a browser keeps none, so a failed send asks for it again
+        $carried = array_keys($files);
 
         // the request's own transaction, which holds the lead until its commit; read before the save, as a
         // connection dropped inside the save takes it down
@@ -144,6 +156,8 @@ final readonly class FormSubmissionController
                 // The lead and each file kept with it count toward the website's hour, once SubmitForm has
                 // found the lead clean: a post that fails the checks never uses the hour up.
                 ceilingWeight: 1,
+                // how long the page this was sent from said a CV is kept
+                cvMonths: Cast::arr($request->input(CvKeepingPeriod::POSTED)),
             ));
             if (DB::transactionLevel() < $level) {
                 throw new RuntimeException('The connection dropped during the save of a lead.');
@@ -154,7 +168,7 @@ final readonly class FormSubmissionController
             report($e);
 
             // back to the form with what was typed, where the «Chưa gửi được» banner offers the retry
-            return back()->withInput()->with('form_send_failed', true);
+            return $this->sendFailed(back(), $carried);
         }
         // what the checks refused; a lead held past the website's ceiling passed them
         $refused = $lead->status === 'spam' && ! $lead->isHeld();
@@ -165,6 +179,8 @@ final readonly class FormSubmissionController
                 report($e);
             }
         }
+
+        $this->observeCheck($request, $form, $refused);
 
         // The website's tracking tools learn of a real lead from here only (the page is kept at the
         // edge, the page after a post prints no tag): queued once the lead is saved, if consent allows.
@@ -178,7 +194,7 @@ final readonly class FormSubmissionController
 
         $thankYou = $this->thankYouPath($form);
         if ($thankYou !== null) {
-            return $this->unlessLost($request, redirect()->to($thankYou, 303), $level);
+            return $this->unlessLost($request, redirect()->to($thankYou, 303), $level, $carried);
         }
 
         $confirmation = $form->successMessageFor(app()->getLocale()) ?? (string) __('forms.submit_success');
@@ -188,7 +204,24 @@ final readonly class FormSubmissionController
         // website's ceiling): the thank-you card says how many. A spam lead keeps none and is told nothing more.
         $missed = $refused ? 0 : $sent - $lead->files->where('status', FormSubmissionFile::STORED)->count();
 
-        return $this->unlessLost($request, $missed > 0 ? $back->with('form_files_missed', $missed) : $back, $level);
+        return $this->unlessLost($request, $missed > 0 ? $back->with('form_files_missed', $missed) : $back, $level, $carried);
+    }
+
+    /** Counts how the background bot check would have judged this post. */
+    private function observeCheck(StoreLeadRequest $request, Form $form, bool $refused): void
+    {
+        if (trim($request->string('company_website')->toString()) !== '') {
+            return; // the honeypot already tells what sent it
+        }
+        $asked = TurnstileHosts::covers($request->getHost()) && app(TurnstileVerifier::class)->isConfigured();
+        app(BotCheckGauge::class)->observe(
+            BotCheckScope::Contact,
+            Cast::int($form->site_id),
+            $form->key,
+            $request->input(self::CHECK_FIELD),
+            $request->userAgent(),
+            turnstile: $asked ? ! $refused : null, // with an empty honeypot, only Turnstile refuses (SubmitForm)
+        );
     }
 
     /**
@@ -196,19 +229,34 @@ final readonly class FormSubmissionController
      * $level it was saved at) went with a dropped connection since the save, or rolls back after all (its
      * commit failed, or a failed query was swallowed). The session is saved after the transaction and would
      * otherwise show the thank-you card on the next page.
+     *
+     * @param  list<string>  $carried  the fields a file came with
      */
-    private function unlessLost(StoreLeadRequest $request, RedirectResponse $thanks, int $level): RedirectResponse
+    private function unlessLost(StoreLeadRequest $request, RedirectResponse $thanks, int $level, array $carried): RedirectResponse
     {
         $form = url()->previous();
-        $lost = static function () use ($request, $thanks, $form): void {
+        $lost = function () use ($request, $thanks, $form, $carried): void {
             $request->session()->forget(['form_success', 'form_success_key', 'form_files_missed']);
             $thanks->setTargetUrl($form)->setStatusCode(302);
-            $thanks->withInput()->with('form_send_failed', true);
+            $this->sendFailed($thanks, $carried);
         };
         // nothing is left to roll back once the connection dropped, so a callback would never run
         DB::transactionLevel() < $level ? $lost() : DB::afterRollBack($lost);
 
         return $thanks;
+    }
+
+    /**
+     * The «Chưa gửi được» answer: what was typed goes back, and the fields a file came with are named (their
+     * keys only, nothing about the files) so the page asks for those files again.
+     *
+     * @param  list<string>  $carried
+     */
+    private function sendFailed(RedirectResponse $back, array $carried): RedirectResponse
+    {
+        $back->withInput()->with('form_send_failed', true);
+
+        return $carried === [] ? $back : $back->with('form_files_lost', $carried);
     }
 
     /** Back to the form, with what StoreLeadRequest keeps of the answers and the wait the bound $throttle has left. */
@@ -217,38 +265,6 @@ final readonly class FormSubmissionController
         return back()->withInput()->withErrors([
             'form' => __('forms.rate_limited', ['seconds' => RateLimiter::availableIn($throttle)]),
         ]);
-    }
-
-    /**
-     * A post another website sent: the browser says so (`Sec-Fetch-Site: cross-site`), or names an
-     * origin whose host is not this one. A missing header or `Origin: null` names no website: let through,
-     * except after `Sec-Fetch-Site: same-site`, which must name one of this website's own hosts.
-     */
-    private function fromAnotherSite(StoreLeadRequest $request, int $siteId): bool
-    {
-        $fetchSite = strtolower((string) $request->headers->get('Sec-Fetch-Site'));
-        if ($fetchSite === 'cross-site') {
-            return true;
-        }
-        $origin = trim((string) $request->headers->get('Origin'));
-        $opaque = $origin === '' || strtolower($origin) === 'null';
-        $host = $opaque ? null : parse_url($origin, PHP_URL_HOST);
-
-        if ($fetchSite === 'same-site') {
-            // A sibling page (another website under the same base, which may hide itself behind
-            // `Origin: null`): only one of this website's own hosts is let through.
-            return ! is_string($host) || ! ($this->isThisHost($host, $request) || $this->sites->resolve($host)?->siteId === $siteId);
-        }
-        if ($opaque) {
-            return false;
-        }
-
-        return ! is_string($host) || ! $this->isThisHost($host, $request);
-    }
-
-    private function isThisHost(string $host, StoreLeadRequest $request): bool
-    {
-        return strcasecmp(rtrim($host, '.'), rtrim($request->getHost(), '.')) === 0;
     }
 
     /** Where a refused post goes back to: the page it came from when that page is on this host, else the home page. */

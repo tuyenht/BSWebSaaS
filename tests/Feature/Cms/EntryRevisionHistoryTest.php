@@ -5,7 +5,6 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Queries\EntryRevisions;
 use App\Modules\Tenancy\Context\Tenancy;
-use Illuminate\Database\DeadlockException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 
@@ -183,9 +182,8 @@ it('never removes the newest revision, even with a keep of zero', function (): v
 
 /**
  * Make every $event on entry_revisions fail with a real serialization failure while $run runs. A
- * lock conflict inside a savepoint leaves the site's transaction aborted (Laravel rethrows it
- * without rolling the savepoint back), so the command must stop rather than count it as one
- * failed row and carry on into a COMMIT that silently rolls the site back.
+ * lock conflict is momentary, so the command must give that site up, for a rerun, rather than count
+ * it as one failed row.
  */
 function withRevisionLockConflict(string $event, Closure $run): void
 {
@@ -208,14 +206,16 @@ function withRevisionLockConflict(string $event, Closure $run): void
     }
 }
 
-it('stops the baseline run at a lock conflict instead of counting it as a failed row', function (): void {
+it('gives a site up at a lock conflict in the baseline run instead of counting it as a failed row', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         historyPage('mot');
         historyPage('hai');
     });
 
     withRevisionLockConflict('insert', function (): void {
-        expect(fn () => Artisan::call('cms:snapshot-published'))->toThrow(DeadlockException::class);
+        expect(Artisan::call('cms:snapshot-published'))->toBe(1)
+            ->and(Artisan::output())->toContain('Recorded 0 baseline revision(s) on 1 site(s), 0 failed.')
+            ->toContain('The work failed on 1 of 2 website(s): 1 (see the log).');
     });
 
     // Being idempotent, the run is simply repeated.
@@ -224,13 +224,14 @@ it('stops the baseline run at a lock conflict instead of counting it as a failed
         ->assertSuccessful();
 });
 
-it('stops the retention run at a lock conflict instead of counting rolled-back batches as removed', function (): void {
+it('gives a site up at a lock conflict in the retention run instead of counting rolled-back batches as removed', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         seedRevisions(historyPage('cu'), 'vi', 5, 100);
     });
 
     withRevisionLockConflict('delete', function (): void {
-        expect(fn () => Artisan::call('cms:prune-revisions', ['--keep' => 1, '--days' => 1]))->toThrow(DeadlockException::class);
+        expect(Artisan::call('cms:prune-revisions', ['--keep' => 1, '--days' => 1]))->toBe(1)
+            ->and(Artisan::output())->toContain('Removed 0 revision(s) beyond the newest 1 and older than 1 days on 1 site(s), 1 failed.');
     });
 
     app(Tenancy::class)->enter(1, function (): void {

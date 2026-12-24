@@ -12,13 +12,15 @@
     background-video script only on a page whose hero has a video, the photo switcher only on a
     product page with more than one photo. The robots line is the page's own where it asks for one (every such
     line keeps the page out of search: noindex); any other page allows large image previews in search and
-    Discover (max-image-preview:large). The 404 page prints no share tags or JSON-LD. A page or post ($viewBeacon)
-    names where its view is counted and loads sf-view.js, which sends that one view from the browser (so a copy served by
+    Discover (max-image-preview:large). The 404 page prints no share tags or JSON-LD. A page, post, list, tag or product
+    ($viewBeacon) names where its view is counted and loads sf-view.js, which sends that one view from the browser (so a copy served by
     the edge cache counts too). These lines sit in column 0 so a site without them renders the same bytes as before.
     The admin's preview of a page ($preview) prints no share tags and no JSON-LD (its caller sets no canonical
     or alternates either), and opens every link outside the preview frame (<base target="_blank">). The page
     builder's preview frame (BuilderPreview) also names its nonce (<meta name="bs-pb">), which the frame's
     script repeats in every message to the editor; nothing else prints it.
+    A page that AI tools may read names its Markdown reading and the website's llms.txt (PageReadings);
+    every other page prints neither line.
 --}}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -94,6 +96,10 @@
 @endif
 @if (! empty($canonical))
     <link rel="canonical" href="{{ $canonical }}">
+@endif
+@if (($sfReadings = \App\Modules\Storefront\Markdown\PageReadings::of($canonical ?? null, $robots ?? null, $llmsUrl ?? null, ! empty($readableByAi) && empty($preview) && empty($notFound))) !== null)
+    <link rel="alternate" type="text/markdown" title="Markdown" href="{{ $sfReadings['markdown'] }}">
+    <link rel="describedby" type="text/plain" title="llms.txt" href="{{ $sfReadings['index'] }}">
 @endif
 
 {{-- Open Graph — title/description/type/url/locale/image. A 404 page and a preview have nothing to share or describe. --}}

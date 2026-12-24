@@ -14,12 +14,14 @@ use App\Modules\Admin\Support\PasskeySignInResult;
 use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Identity\Security\AccountSecurity;
 use App\Modules\Identity\Security\SecurityTask;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use Carbon\CarbonImmutable;
@@ -486,7 +488,11 @@ trait PasskeySecondStep
         $this->offerBusy = false;
         // add() takes the challenge whatever it says: these options are spent
         $this->offerOptions = '';
-        $passkey = app(AccountPasskeys::class)->add($user, $response, afterSignIn: true);
+        try {
+            $passkey = app(AccountPasskeys::class)->add($user, $response, afterSignIn: true);
+        } catch (PasswordReplaced) {
+            $passkey = null;
+        }
         if ($passkey === null) {
             $this->offerError = true;
 
@@ -649,7 +655,7 @@ trait PasskeySecondStep
             'pkFallback' => $this->pkFallback,
             'planeName' => AdminPlane::isPlatform()
                 ? __('auth.step2_plane_platform')
-                : (app(SiteDirectory::class)->nameForHost($host) ?? Cast::string(config('admin.brand.name'))),
+                : (app(SiteDirectory::class)->nameForHost($host) ?? app(PlatformBrand::class)->name()),
             'host' => $host,
             'locked' => $this->lockedNow(),
             'pkReady' => $this->passkeyReady(),

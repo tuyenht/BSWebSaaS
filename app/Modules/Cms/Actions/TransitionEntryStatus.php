@@ -6,6 +6,7 @@ use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\HomePageLockedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
@@ -14,6 +15,7 @@ use App\Modules\Cms\Support\EntryDraftFolder;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -180,6 +182,7 @@ final readonly class TransitionEntryStatus
         $governed = $this->workflows->forEntry($entry) !== null;
 
         if ($target === EntryStatus::Scheduled) {
+            app(SectionWrites::class)->guard($entry);   // a post taken offline or back to a draft is never asked
             if ($publishAt === null || $publishAt <= now()) {
                 throw new SchedulePastException;
             }
@@ -192,6 +195,8 @@ final readonly class TransitionEntryStatus
             if (EntryDraft::query()->where('entry_id', $entry->id)->exists()) {
                 throw new EntryDraftRejectedException('change_open');
             }
+            // judged when the time is set, and again when it comes (PublishScheduledEntry)
+            PublishBlockedException::guard($entry);
 
             $from = $entry->status;
             // a new time set here is this member's own schedule: an approval for later (its flow since

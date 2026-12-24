@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Monitoring\Support;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use Illuminate\Contracts\Mail\Factory as MailFactory;
 use Illuminate\Mail\Message;
 use Illuminate\Support\Carbon;
@@ -159,7 +160,13 @@ final readonly class NoticeMailer
         $mailer = self::mailerName();
         $from = Cast::string(config("mail.mailers.{$mailer}.from.address"));
         $name = Cast::string(config("mail.mailers.{$mailer}.from.name"));
-        $name = $name !== '' ? $name : Cast::string(config('admin.brand.name'), Cast::string(config('app.name')));
+        if ($name === '') {
+            // the notice may be about the database itself: never wait for it to learn a name
+            // a copy for this notice only: the rest of the unit of work still reads the stored row
+            $brand = clone app(PlatformBrand::class);
+            $brand->stayOffDatabase();
+            $name = $brand->name() ?: Cast::string(config('app.name'));
+        }
         $to = self::recipients();
 
         $this->mail->mailer($mailer)->raw($body, function (Message $message) use ($from, $name, $to, $subject): void {

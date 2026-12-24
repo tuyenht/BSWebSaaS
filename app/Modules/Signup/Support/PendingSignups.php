@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Signup\Support;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Signup\Data\GoogleAccount;
 use App\Modules\Signup\Notifications\SignupCodeNotification;
 use App\Modules\Tenancy\Support\ContactPhone;
 use App\Modules\Tenancy\Support\EmailAddress;
@@ -14,7 +15,9 @@ use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Notification;
+use LogicException;
 use SensitiveParameter;
+use Throwable;
 
 /**
  * Sign-ups waiting for their email code, and the limits around them. Held only in a cache store
@@ -22,11 +25,16 @@ use SensitiveParameter;
  * proved leaves no row behind.
  *
  * Each sign-up is found by an opaque random token (never the email, which must not travel in an
- * address); the cache key is a hash of the token. The sign-up itself is written once, by start(),
+ * address); the cache key is a hash of the token. The sign-up itself is written once, with its token,
  * and never again, so nothing done in parallel can bring back one that was forget()-ten. Its code
  * lives beside it under its own key: kept only as an HMAC under a key derived from the application
  * key, bound to the sign-up, for 10 minutes. A sign-up passes its code once: the first right check
- * claims it with one atomic add, and any other check, parallel or later, finds it used.
+ * claims it with one atomic add, and any other check, parallel or later, finds it used. Changing the
+ * email (changeEmail()) ends a sign-up by the same claim and goes on as a new one, so of a right code
+ * and a change of email at the same moment only one passes, and of two changes only one mails a code.
+ *
+ * A sign-up made with Google holds that Google account in place of a password. When Google runs its
+ * mailbox, the account proves it and no code is mailed (proveByGoogle()); any other address needs its code.
  *
  * The limits are the signed rules of the sign-up board, counted per person (EmailAddress::identity,
  * so an+1@… and an+2@… share them) and never per sign-up, so starting over resets nothing:
@@ -43,6 +51,8 @@ use SensitiveParameter;
  *    config(signup.mail_alert_per_hour), that is reported once for the window (SignupMailSurge) and
  *    they are still sent: these codes leave through the same outbox as the sign-in codes and password
  *    links of every website;
+ *  - one sign-up may change its email EMAIL_CHANGES times, however many networks ask: with the limits
+ *    above, that bounds how many addresses one sign-up can have a code mailed to;
  *  - each code takes at most 5 checks of its own (a count kept beside it and dropped with it), so
  *    however the person's count lapses and restarts while a code is out, no code is guessed at more
  *    than five times.
@@ -66,22 +76,35 @@ final class PendingSignups
 
     public const int LOCK_MINUTES = 15;
 
+    public const int EMAIL_CHANGES = 5;
+
+    /** In place of a proof (usedKey()): the sign-up goes on as the one whose encrypted token follows. */
+    private const string MOVED = 'moved:';
+
     /**
      * Starts a sign-up and returns its token, without sending a code (sendCode()). The values are
      * expected to have passed the form's checks; the email and phone are normalised here again.
+     *
+     * It holds a password or the Google account it was made with, one of them: a sign-up with neither
+     * would make an account nobody can sign in to.
      */
     public function start(
         string $name,
         string $email,
         ?string $phone,
-        #[SensitiveParameter] string $password,
+        #[SensitiveParameter] ?string $password,
         ?string $plan,
         ?string $cycle,
         string $termsVersion,
         bool $marketingOptIn,
         string $ip,
         ?string $session = null,
+        ?GoogleAccount $google = null,
     ): string|SignupRefusal {
+        if (($password === null || $password === '') === ($google === null)) {
+            throw new LogicException('A sign-up holds a password or a Google account, one of them.');
+        }
+
         $address = EmailAddress::normalize($email);
         $identity = EmailAddress::identity($email);
         if ($address === null || $identity === null) {
@@ -107,7 +130,8 @@ final class PendingSignups
             'email' => $address,
             'identity' => $identity,
             'phone' => $e164,
-            'password' => Crypt::encryptString($password),
+            'password' => $password === null || $password === '' ? null : Crypt::encryptString($password),
+            'google' => $google?->toArray(),
             'plan' => $plan,
             'cycle' => $cycle,
             'terms_version' => $termsVersion,
@@ -136,13 +160,133 @@ final class PendingSignups
             return SignupRefusal::Unknown;
         }
 
+        $refusal = $this->mailRefusal(Cast::string($record['identity']), $ip);
+        if ($refusal !== null) {
+            return $refusal;
+        }
+        $this->mailCode($token, $record);
+
+        return null;
+    }
+
+    /**
+     * «Đổi email»: the sign-up goes on under another email, everything else as it was given, and a code
+     * is mailed there. Returns the token of the sign-up that goes on; the one named by $token is over from
+     * that moment, its code included. Refused, it is left as it was, and its code still works.
+     *
+     * It counts as a sign-up started from this network and as a code mailed to that email, like starting
+     * again at step 1 with it, so changing back and forth passes no limit. Whether the email has an
+     * account is not looked at here, as at step 1.
+     *
+     * Each change keeps the sign-up for a fresh PENDING_MINUTES, on purpose: EMAIL_CHANGES bounds how long.
+     * A change refused for its email still counts for the network, on purpose: counting first is the strict side.
+     *
+     * $session: the browser session that asked, the only one latest() leads on from the old sign-up.
+     */
+    public function changeEmail(string $token, string $email, string $ip, string $session): string|SignupRefusal
+    {
+        $record = $this->record($token);
+        if ($record === null || $this->used($token)) {
+            return SignupRefusal::Unknown;
+        }
+        $address = EmailAddress::normalize($email);
+        $identity = EmailAddress::identity($email);
+        if ($address === null || $identity === null) {
+            return SignupRefusal::InvalidEmail;
+        }
+        // carried from one sign-up to the next, each of which is left once, so no count is lost
+        $changes = Cast::int($record['changes'] ?? null, 0) + 1;
+        if ($changes > self::EMAIL_CHANGES) {
+            return SignupRefusal::ChangeLimit;
+        }
+        if ($this->limiter()->hit('signup:ip:'.$this->network($ip), 3600) > $this->perIpPerHour()) {
+            return SignupRefusal::IpLimit;
+        }
+        $refusal = $this->mailRefusal($identity, $ip);
+        if ($refusal !== null) {
+            return $refusal;
+        }
+
+        $next = bin2hex(random_bytes(20));
+        $record = [...$record, 'email' => $address, 'identity' => $identity, 'session' => $this->sessionKey($session), 'changes' => $changes];
+        $this->put($next, $record);
+        // the claim a right code makes too (verify()): whichever comes second finds the sign-up over
+        if (! $this->store()->add($this->usedKey($token), self::MOVED.Crypt::encryptString($next), now()->addMinutes(self::PENDING_MINUTES))) {
+            $this->forget($next);
+
+            return SignupRefusal::Unknown;
+        }
+        try {
+            $this->mailCode($next, $record);
+        } catch (Throwable $e) {
+            // No code went out: the sign-up and the code it has go on. A request of the same browser may
+            // have the new token by now, so that one leads back (latest()). It cannot when that request
+            // changed the email once more: then the sign-up goes on from there, and this one is over.
+            if ($this->store()->add($this->usedKey($next), self::MOVED.Crypt::encryptString($token), now()->addMinutes(self::PENDING_MINUTES))) {
+                $this->forget($next);
+                $this->store()->forget($this->usedKey($token));
+            } else {
+                $this->forget($token);
+            }
+
+            throw $e;
+        }
+        $this->forget($token);
+
+        return $next;
+    }
+
+    /**
+     * The sign-up $token goes on as, after its email was changed (once or more) from this browser session;
+     * $token itself when it was not, or when another session asks. An answer that raced the change may
+     * leave the old token in the session: this leads it on. It also leads back from a change that came to
+     * nothing (its code could not be mailed) to the sign-up it was made from.
+     */
+    public function latest(string $token, string $session): string
+    {
+        $last = $token;
+        // one step more than the changes: the step back from a change that came to nothing
+        for ($i = 0; $i <= self::EMAIL_CHANGES; $i++) {
+            $next = $this->movedTo($last);
+            // back at the start: a change is being undone at this moment
+            if ($next === null || $next === $token) {
+                break;
+            }
+            $last = $next;
+        }
+        if ($last === $token) {
+            return $token;
+        }
+        $owner = $this->record($last)['session'] ?? null;
+
+        return is_string($owner) && hash_equals($owner, $this->sessionKey($session)) ? $last : $token;
+    }
+
+    /** Whether this sign-up has a code out that may still be checked. */
+    public function codeOut(string $token): bool
+    {
+        return $this->store()->has($this->codeKey($token));
+    }
+
+    /** Whether the email of this sign-up was mailed its codes of the day: none can be sent until the day is over. */
+    public function mailsUsedUp(string $token): bool
+    {
+        $record = $this->record($token);
+
+        return $record !== null
+            && $this->limiter()->tooManyAttempts('signup:mail-day:'.$this->person(Cast::string($record['identity'])), self::MAILS_PER_DAY);
+    }
+
+    /** Counts a request from $ip for a code to this person, and says why none may be sent (null: one may). */
+    private function mailRefusal(string $identity, string $ip): ?SignupRefusal
+    {
         // counted before anything else is looked at, so every request for a code from this network
         // counts, whoever's email it names
         if ($this->limiter()->hit('signup:ip-mail:'.$this->network($ip), 3600) > $this->mailsPerIpPerHour()) {
             return SignupRefusal::IpLimit;
         }
 
-        $person = $this->person(Cast::string($record['identity']));
+        $person = $this->person($identity);
         if ($this->locked($person)) {
             return SignupRefusal::Locked;
         }
@@ -155,6 +299,16 @@ final class PendingSignups
             return SignupRefusal::DailyMailCap;
         }
 
+        return null;
+    }
+
+    /**
+     * Makes a new code for a sign-up and mails it.
+     *
+     * @param  array<string, mixed>  $record
+     */
+    private function mailCode(string $token, array $record): void
+    {
         $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
         $this->store()->put($this->codeKey($token), [
             'code_hmac' => $this->codeHmac($token, $code),
@@ -164,7 +318,7 @@ final class PendingSignups
         $this->limiter()->clear($this->triesKey($token));
 
         // the person's newest code, so a second start from the same session can find it (sibling())
-        $this->store()->put($this->newestKey($person), Crypt::encryptString($token), now()->addMinutes(self::CODE_MINUTES));
+        $this->store()->put($this->newestKey($this->person(Cast::string($record['identity']))), Crypt::encryptString($token), now()->addMinutes(self::CODE_MINUTES));
 
         $mail = new SignupCodeNotification(Cast::string($record['name']), $code, self::CODE_MINUTES);
         $mail->locale(app()->getLocale());
@@ -173,8 +327,6 @@ final class PendingSignups
         if ($this->limiter()->hit('signup:mail-all', 3600) === Cast::int(config('signup.mail_alert_per_hour'), 100)) {
             report(new SignupMailSurge);
         }
-
-        return null;
     }
 
     /**
@@ -232,6 +384,9 @@ final class PendingSignups
             if (! $this->store()->add($this->usedKey($token), '', now()->addMinutes(self::PENDING_MINUTES))) {
                 return SignupRefusal::Expired;
             }
+            // the code proves the mailbox as of when it was mailed, however late it is typed: what the account's
+            // holder proved in between is newer
+            $this->markProved($token, Cast::int($sent['expires_at']) - self::CODE_MINUTES * 60);
             $this->dropCode($token);
 
             return $this->toSignup($token, $record);
@@ -252,6 +407,41 @@ final class PendingSignups
     }
 
     /**
+     * Passes step 2 without a code, for a sign-up made with Google: only when Google runs the mailbox itself
+     * and it is still the address the sign-up goes on with. The proof is handed to $session at once. False
+     * leaves the sign-up as it was: it needs a code like any other. The email is proved as of Google's answer,
+     * not of this moment: the card it filled may have been left open while the email was proved elsewhere.
+     */
+    public function proveByGoogle(string $token, string $session): bool
+    {
+        $record = $this->record($token);
+        $google = GoogleAccount::fromArray($record['google'] ?? null);
+        if ($record === null || $google === null || ! $google->vouched
+            || EmailAddress::normalize($google->email) !== $record['email']) {
+            return false;
+        }
+
+        // the claim a right code makes too (verify())
+        if (! $this->store()->add($this->usedKey($token), $this->sessionKey($session), now()->addMinutes(self::PENDING_MINUTES))) {
+            return false;
+        }
+        $this->markProved($token, $google->at);
+
+        return true;
+    }
+
+    /**
+     * When the email of this sign-up was proved (a timestamp), kept until the sign-up is forgotten; null
+     * when it was not, or nobody knows any more.
+     */
+    public function provedAt(string $token): ?int
+    {
+        $at = $this->store()->get($this->provedAtKey($token));
+
+        return is_numeric($at) ? (int) $at : null;
+    }
+
+    /**
      * A sign-up whose code was proved and that is still kept (the step that makes the account has not
      * forgotten it yet); null otherwise.
      */
@@ -259,7 +449,10 @@ final class PendingSignups
     {
         $record = $this->record($token);
 
-        return $record !== null && $this->used($token) ? $this->toSignup($token, $record) : null;
+        $proof = $record === null ? null : $this->store()->get($this->usedKey($token));
+
+        // a sign-up left by a change of email is over too, but nobody proved it
+        return $record !== null && is_string($proof) && ! str_starts_with($proof, self::MOVED) ? $this->toSignup($token, $record) : null;
     }
 
     /**
@@ -351,6 +544,7 @@ final class PendingSignups
     public function forget(string $token): void
     {
         $this->store()->forget($this->key($token));
+        $this->store()->forget($this->provedAtKey($token));
         $this->dropCode($token);
     }
 
@@ -426,11 +620,12 @@ final class PendingSignups
             email: Cast::string($record['email']),
             emailIdentity: Cast::string($record['identity']),
             phone: is_string($record['phone'] ?? null) ? $record['phone'] : null,
-            encryptedPassword: Cast::string($record['password']),
+            encryptedPassword: is_string($record['password'] ?? null) ? $record['password'] : null,
             plan: is_string($record['plan'] ?? null) ? $record['plan'] : null,
             cycle: is_string($record['cycle'] ?? null) ? $record['cycle'] : null,
             termsVersion: Cast::string($record['terms_version']),
             marketingOptIn: ($record['marketing_opt_in'] ?? false) === true,
+            google: GoogleAccount::fromArray($record['google'] ?? null),
         );
     }
 
@@ -447,7 +642,8 @@ final class PendingSignups
     }
 
     /**
-     * Written once, by start(): nothing else puts a sign-up, so a forgotten one stays gone.
+     * Written once, when its token is made (start(), changeEmail()): nothing else puts a sign-up, so a
+     * forgotten one stays gone.
      *
      * @param  array<string, mixed>  $record
      */
@@ -456,9 +652,24 @@ final class PendingSignups
         $this->store()->put($this->key($token), $record, now()->addMinutes(self::PENDING_MINUTES));
     }
 
+    /** Whether the sign-up is over: its code was proved, or its email changed (it goes on as another one). */
     private function used(string $token): bool
     {
         return $this->store()->has($this->usedKey($token));
+    }
+
+    /** The token a change of email (or its undoing) left this sign-up for, or null. */
+    private function movedTo(string $token): ?string
+    {
+        $claim = $this->store()->get($this->usedKey($token));
+        if (! is_string($claim) || ! str_starts_with($claim, self::MOVED)) {
+            return null;
+        }
+        try {
+            return Crypt::decryptString(substr($claim, strlen(self::MOVED)));
+        } catch (DecryptException) {
+            return null;
+        }
     }
 
     private function key(string $token): string
@@ -479,6 +690,17 @@ final class PendingSignups
     private function usedKey(string $token): string
     {
         return 'signup:used:'.hash('sha256', $token);
+    }
+
+    /** Written by the one request whose claim of the proof passed. */
+    private function markProved(string $token, int $at): void
+    {
+        $this->store()->put($this->provedAtKey($token), $at, now()->addMinutes(self::PENDING_MINUTES));
+    }
+
+    private function provedAtKey(string $token): string
+    {
+        return 'signup:proved-at:'.hash('sha256', $token);
     }
 
     private function newestKey(string $person): string

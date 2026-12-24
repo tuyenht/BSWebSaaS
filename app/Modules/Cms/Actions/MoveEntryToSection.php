@@ -21,6 +21,7 @@ use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\ContentSections;
@@ -64,8 +65,9 @@ use Illuminate\Support\Facades\Gate;
  * the post's), so the other languages cannot be sent alongside.
  *
  * What the move dialog offers is read from this class too, so it offers only what the move takes:
- * refusalFor() (the checks on the post and the member that no target changes) and openSections() (the
- * sections the move takes this post into, from this member) are the same checks handle() makes.
+ * refusalFor() (the checks on the post and the member that no target changes) and sectionsFor() (the
+ * sections the move takes this post into, from this member, and those it refuses for a reason of the
+ * post's own state) are the same checks handle() makes.
  */
 final readonly class MoveEntryToSection
 {
@@ -88,6 +90,7 @@ final readonly class MoveEntryToSection
         private CategoryPublicCounts $publicCounts,
         private CurrentSite $site,
         private WorkflowEngine $engine,
+        private SaveEntryDraft $changes,
     ) {}
 
     /**
@@ -95,7 +98,7 @@ final readonly class MoveEntryToSection
      * handle() makes them — as a reason key, or null when a target may take it. The post's state:
      * not_post · trashed · approved_later · change_open. The member's rights on the post where it is:
      * forbidden (no edit right, or no publish right while it is live, as its address changes and it may
-     * leave the website). source_governed: the section it leaves runs an approval workflow.
+     * leave the website) · scheduled_later (scheduled, and not theirs to publish). source_governed: the section it leaves runs an approval workflow.
      * outside_limits: a member limited to some categories, and the post has one outside them, which the
      * move would take off (a target category among them is judged by fileUnder in handle(), which
      * refuses it as outside the limits too). Reads only.
@@ -116,6 +119,9 @@ final readonly class MoveEntryToSection
         if (! $gate->allows('update', $entry) || ($entry->status === EntryStatus::Published->value && ! $gate->allows('publish', $entry))) {
             return 'forbidden';
         }
+        if ($this->changes->scheduleLock($entry, $actor) !== null) {
+            return 'scheduled_later';
+        }
         if ($this->workflows->forEntry($entry) !== null) {
             return 'source_governed';
         }
@@ -132,21 +138,28 @@ final readonly class MoveEntryToSection
     }
 
     /**
-     * The keys of the sections that take this post moved by this member (the section the post is in
-     * not left out: the dialog leaves it out): post sections this website has and shows, and where an
-     * approval workflow governs one, only with a send-for-review move the member's role holds and none
-     * of governed()'s refusals. The website's sections are read once, one workflow per section, the
-     * post's languages once when a section is governed. Reads only.
+     * How this website's post sections stand to this post moved by this member, keys in menu order (the
+     * section the post is in not left out: the dialog leaves it out).
+     *
+     * open: they take it — post sections this website has and shows, and where an approval workflow
+     * governs one, only with a send-for-review move the member's role holds and none of governed()'s
+     * refusals. refused: an approval workflow governs them and the member's role holds a send move
+     * there, but governed() refuses, for the reason in refusal (one for all of them; null when none).
+     * A section left out for any other reason is in neither list.
+     *
+     * The website's sections are read once, one workflow per section, the post's languages once when a
+     * section is governed. Reads only.
      *
      * @param  string  $locale  the language the member works in (handle()'s)
-     * @return list<string>
+     * @return array{open: list<string>, refused: list<string>, refusal: ?string}
      */
-    public function openSections(Entry $entry, User $actor, string $locale): array
+    public function sectionsFor(Entry $entry, User $actor, string $locale): array
     {
         $governedRefusal = null;
         $open = [];
+        $refused = [];
         foreach ($this->sections->postSectionKeys() as $key) {
-            if ($this->legal->hides($key)) {
+            if ($this->legal->hides($key) || app(SectionWrites::class)->closed($key)) {
                 continue;
             }
             $workflow = $this->engine->activeFor($key);
@@ -156,13 +169,15 @@ final readonly class MoveEntryToSection
                 }
                 $governedRefusal ??= [$this->governed($entry, $actor, $locale)['refusal']];
                 if ($governedRefusal[0] !== null) {
+                    $refused[] = $key;
+
                     continue;
                 }
             }
             $open[] = $key;
         }
 
-        return $open;
+        return ['open' => $open, 'refused' => $refused, 'refusal' => $governedRefusal[0] ?? null];
     }
 
     /**
@@ -210,7 +225,8 @@ final readonly class MoveEntryToSection
             $this->assertTarget($sectionKey, $category, $from);
             $this->assertMovable($entry, $actor);
             $this->authorizeTarget($category, $actor);
-            // the category's section is $sectionKey (assertTarget): the workflow openSections() reads
+            app(SectionWrites::class)->guardFiling($entry, [$category->id]);   // out of a section the plan does not give, never into one
+            // the category's section is $sectionKey (assertTarget): the workflow sectionsFor() reads
             $workflow = $this->engine->activeFor($sectionKey);
             $send = $workflow !== null
                 ? ($this->sendMoveFor($workflow, $actor) ?? throw new EntryMoveRejectedException('target_forbidden'))
@@ -291,7 +307,7 @@ final readonly class MoveEntryToSection
     /**
      * At a governed section, judged before anything is written: why it may not take this post from this
      * member (refusal, null when it may), and the language the move sends for review (sent, null when it
-     * sends none). The one source of both for handle() and openSections(). Reads the post's languages once.
+     * sends none). The one source of both for handle() and sectionsFor(). Reads the post's languages once.
      *
      * sent: a post the move leaves a draft (a draft, or one it takes off the website) sends one language:
      * the only one standing (published or waiting) when exactly one does, else the member's (sendLocale).

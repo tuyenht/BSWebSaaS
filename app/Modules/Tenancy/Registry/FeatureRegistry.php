@@ -90,7 +90,8 @@ final class FeatureRegistry
             // (invitations, domain notices) are held back to the next day only past ten times this
             // (config mail.quota.abuse_multiplier); security mails and contact-form notices are never
             // held, and mail through the website's own outbox is counted, never limited (MailQuotaGate).
-            // An invitation always leaves through the shared outbox, and 0 does not stop it.
+            // An invitation always leaves through the shared outbox: for it, a value under the default
+            // here counts as the default.
             'mail.platform_daily' => ['name' => 'Số thư qua hộp thư chung mỗi ngày', 'kind' => 'limit', 'default' => 30, 'scope' => 'site'],
             // AI words per calendar month (Asia/Ho_Chi_Minh), one pool shared by all the customer's
             // websites (ai_usage_monthly). A plan's value is what one purchased plan brings (owner
@@ -111,6 +112,10 @@ final class FeatureRegistry
             // (AiWordQuota) until the one-time allowance is built. Bought for one website, so no plan
             // carries it (PlanComposition leaves it out, as it turns locales.extra into locales.max).
             'ai.translation_first_words' => ['name' => 'Số chữ AI dịch lần đầu', 'kind' => 'limit', 'default' => 0, 'scope' => 'site', 'plans' => false],
+            // Whether the website may have posts written by AI from a brief (Admin\Support\Ai\AiPostDrafts): asked
+            // when a draft is started, continued and before each of its steps. Off, a draft already written stays
+            // readable to the person it belongs to until it is cleared. The words it writes draw on ai.words_monthly.
+            'ai.write_post' => ['name' => 'Trợ lý viết bài', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             // Whether the website's «Chuyển hướng» may send a visitor to another website (an https
             // address). Off: the screen does not offer it and the storefront ignores such rows.
             'redirects.external' => ['name' => 'Chuyển hướng sang website khác', 'kind' => 'boolean', 'default' => false, 'scope' => 'site', 'plans' => false],
@@ -127,14 +132,17 @@ final class FeatureRegistry
             // plan built from the sales catalog carries its included images (PlanComposition).
             'ai.images_monthly' => ['name' => 'Số ảnh AI mỗi tháng', 'kind' => 'limit', 'default' => 0, 'scope' => 'tenant', 'pooled' => self::AI_PER_WEBSITE],
             // The features below are sold through the sales catalog (billing-catalog.json) and, all but
-            // forms.attachments, sections.legal_documents, module.catalog and site.pages_max, declared only: no
+            // forms.attachments, the sections.* keys, module.catalog and site.pages_max, declared only: no
             // code reads them yet. Customers from before
             // them keep what they used freely (billing:keep-existing-features writes it for their plans
             // and for websites with no plan) before any code starts checking one.
             // Pages of its own a website may have (the one-page site: 1; the multi-page site: 30): PageCap says
             // which count and refuses a new one over it, while config('tenancy.writes_by_plan') is on (off as shipped).
             'site.pages_max' => ['name' => 'Số trang riêng tối đa', 'kind' => 'limit', 'default' => 1, 'scope' => 'site'],
-            // The content sections a website may run.
+            // The content sections a website may write in (PlanWrites::SECTIONS says which section each decides): while
+            // config('tenancy.writes_by_plan') is on, a website without one keeps and reads its posts, takes
+            // them offline and deletes them, and adds, changes and publishes none (Cms SectionWrites). What the
+            // website shows is not decided by them yet.
             'sections.news' => ['name' => 'Mục Tin tức', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             'sections.services' => ['name' => 'Mục Dịch vụ', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             'sections.projects' => ['name' => 'Mục Dự án, công trình', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],

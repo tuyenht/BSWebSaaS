@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Notifications\Models\PlatformNotification;
 use App\Modules\Notifications\Models\SiteNotification;
 use App\Modules\Notifications\Registry\NotificationKinds;
+use App\Modules\Notifications\Registry\PlatformNotificationKinds;
 use App\Modules\Tenancy\Context\SiteTime;
 use Illuminate\Support\Collection;
 
@@ -17,7 +19,7 @@ use Illuminate\Support\Collection;
 final class NotificationRows
 {
     /**
-     * @param  Collection<int, SiteNotification>  $rows
+     * @param  Collection<int, SiteNotification>|Collection<int, PlatformNotification>  $rows
      * @return list<array{label: string, items: list<array{ulid: string, kind: string, group: string, text: string, note: string, icon: string, tone: string, ago: string, unread: bool, url: string|null, act: string|null}>}>
      */
     public static function days(Collection $rows): array
@@ -25,7 +27,7 @@ final class NotificationRows
         $time = app(SiteTime::class);
         $locale = app()->getLocale();
         $now = $time->now();
-        $kinds = NotificationKinds::all();
+        $kinds = [...NotificationKinds::all(), ...PlatformNotificationKinds::all()];
         $days = [];
 
         foreach ($rows as $row) {
@@ -45,8 +47,8 @@ final class NotificationRows
                 'kind' => $row->kind,
                 'group' => $kinds[$row->kind]['group'] ?? 'system',
                 'text' => $row->summary(),
-                // The reviewer's reason when a post is sent back ("Lý do: …" under the sentence).
-                'note' => $row->kind === 'workflow.returned' && is_string($note) ? trim($note) : '',
+                // The reason when a post is sent back or a promotion rejected ("Lý do: …" under the sentence).
+                'note' => in_array($row->kind, ['workflow.returned', 'promotion.rejected'], true) && is_string($note) ? trim($note) : '',
                 'icon' => $icon,
                 'tone' => $tone,
                 'ago' => match (true) {
@@ -76,7 +78,7 @@ final class NotificationRows
      *
      * @return array{0: string, 1: string}
      */
-    private static function look(SiteNotification $row): array
+    private static function look(SiteNotification|PlatformNotification $row): array
     {
         $sentence = $row->data['sentence'] ?? null;
 
@@ -89,13 +91,15 @@ final class NotificationRows
                 'published' => ['ri-global', 'ok'],
                 'failed_right', 'failed_flow', 'failed_approver', 'failed_draft',
                 'failed_address', 'failed_address_draft', 'failed_address_review',
-                'failed_document', 'failed_document_draft', 'failed_document_review' => ['ri-time', 'warn'],
+                'failed_document', 'failed_document_draft', 'failed_document_review',
+                'failed_blocked', 'failed_blocked_draft', 'failed_blocked_review',
+                'failed_plan', 'failed_plan_draft', 'failed_plan_review' => ['ri-time', 'warn'],
                 default => ['ri-time', 'brand'],
             },
             'lead.new' => ['ri-mail', 'ok'],
             'security.new_device_login' => ['ri-device', 'danger'],
             'security.two_factor_disabled' => match ($sentence) {
-                'enabled', 'passkey_added' => ['ri-shield-check', 'warn'], // a new way to sign in
+                'enabled', 'passkey_added', 'social_linked' => ['ri-shield-check', 'warn'], // a new way to sign in
                 'moved', 'passkey_removed' => ['ri-shield-keyhole', 'info'], // still on, one way changed
                 default => ['ri-shield-cross', 'danger'],
             },
@@ -105,6 +109,9 @@ final class NotificationRows
             'system.domain_problem' => ['ri-global', in_array($sentence, ['recovered', 'secured', 'secured_primary'], true) ? 'ok' : 'danger'],
             'member.access_requested' => ['ri-user-add', 'info'],
             'member.role_changed' => ['ri-shield-user', 'info'],
+            'promotion.submitted' => ['ri-git-pull-request', 'brand'],
+            'promotion.approved' => ['ri-checkbox-circle', 'ok'],
+            'promotion.rejected' => ['ri-arrow-go-back', 'warn'],
             default => ['ri-information', 'info'],
         };
     }

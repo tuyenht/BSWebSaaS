@@ -7,12 +7,15 @@ namespace App\Modules\Admin\Livewire;
 use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
 use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
 use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
+use App\Modules\Admin\Support\Settings\PrivacyPageReminder;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
+use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Storefront\Tracking\TestEvent;
@@ -185,6 +188,14 @@ final class IntegrationsSettings extends Component
     /** Whether the plan has the tools, for what this request draws; not sent to the browser, so it cannot be set there. */
     private ?bool $allowed = null;
 
+    /** @var list<string> the tools whose test found no own domain to run on */
+    #[Locked]
+    public array $needsDomain = [];
+
+    /** @var list<string> the measuring and advertising tools saved as on with an id of their own */
+    #[Locked]
+    public array $liveTools = [];
+
     public function boot(): void
     {
         // Defense-in-depth: the livewire/update endpoint bypasses route middleware, so
@@ -293,6 +304,7 @@ final class IntegrationsSettings extends Component
             return;
         }
         $name = self::toolName($tool);
+        $this->needsDomain = array_values(array_diff($this->needsDomain, [$tool]));
         if (array_intersect($this->unsavedFields(), ['tool.'.$tool, 'secret.'.$tool, 'server_side']) !== []) {
             $this->notify(__('admin.int.test_save_first', ['name' => $name]), 'error');
 
@@ -317,6 +329,12 @@ final class IntegrationsSettings extends Component
 
             return;
         }
+        if ($outcome === TestEventOutcome::NeedsOwnDomain) {
+            // said under the tool itself, and it stays there: nothing failed, the address has to change
+            $this->needsDomain[] = $tool;
+
+            return;
+        }
         $message = match ($outcome) {
             // what the platform accepted, per tool: nothing is sent into the account, so never «Đã gửi»
             TestEventOutcome::Accepted => __('admin.int.test_accepted.'.$tool, ['name' => $name]),
@@ -328,7 +346,7 @@ final class IntegrationsSettings extends Component
             default => __('admin.int.test_'.$outcome->value, ['name' => $name]),
         };
         $tone = match (true) {
-            in_array($outcome, [TestEventOutcome::NotPrinted, TestEventOutcome::WaitingConsent], true) => 'info',
+            in_array($outcome, [TestEventOutcome::NotPrinted, TestEventOutcome::WaitingConsent, TestEventOutcome::ConsentOff], true) => 'info',
             $outcome->passed() => 'success',
             default => 'error',
         };
@@ -355,7 +373,7 @@ final class IntegrationsSettings extends Component
         }
 
         $member = auth()->user();
-        $mailbox = Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'));
+        $mailbox = app(PlatformBrand::class)->helpMailbox();
         Notification::route('mail', $mailbox)->notify(new TrackingHelpRequestNotification(
             Cast::string(Site::query()->whereKey($siteId)->value('name')),
             app(SiteResolver::class)->primaryHostFor($siteId) ?? '',
@@ -364,7 +382,7 @@ final class IntegrationsSettings extends Component
         ));
         Audit::record('settings.integrations.help_requested');
 
-        $this->notify(__('admin.int.help_sent', ['platform' => Cast::string(config('admin.brand.name'))]));
+        $this->notify(__('admin.int.help_sent', ['platform' => app(PlatformBrand::class)->name()]));
     }
 
     /** A code was typed or pasted: reduce a pasted tag to its code, then check it. */
@@ -582,6 +600,7 @@ final class IntegrationsSettings extends Component
             'changes' => $this->unsavedCount(),
             'stamp' => $this->stampText(),
             'board' => $this->board(),
+            'policyNote' => $paused || $this->liveTools === [] ? null : app(PrivacyPageReminder::class)->for($this->actingUser()),
         ]);
         $view->title(__('admin.int.title'));
 
@@ -591,10 +610,13 @@ final class IntegrationsSettings extends Component
     /**
      * What the page draws from the draft: per tool its state and badges, and the summary column —
      * the data groups collected, the script weight estimate against the 30 KB budget and the hosts
-     * the website lets scripts load from. The weights are the catalog's estimates, as on the board.
-     * Without the plan's tools nothing of theirs runs: a connected one is held, and none is summed.
+     * the website lets scripts load from. The weights are the catalog's estimates, as on the board. A tool
+     * that also sends from the server leaves the browser when the website's server switch is on, except Meta
+     * Pixel and TikTok Pixel: a page that carries them loads them either way, and they count only there.
+     * Without the plan's tools nothing of theirs runs: a connected one is held, and none is summed. A pixel
+     * that no visitor gets (AdPixels::waitsFor()) says why and counts neither as data collected nor as weight.
      *
-     * @return array{tools: array<string, array<string, mixed>>, marketingOn: bool, cats: list<string>, kb: int, over: bool, hint: string|null, origins: list<string>, dupGtm: bool}
+     * @return array{tools: array<string, array<string, mixed>>, cats: list<string>, kb: int, over: bool, hint: string|null, origins: list<string>, dupGtm: bool, pixelsOff: list<string>, pixelsSent: list<string>, adsSaved: bool}
      */
     private function board(): array
     {
@@ -604,9 +626,13 @@ final class IntegrationsSettings extends Component
         $cats = [];
         $running = $this->planAllows();
         $serverSide = $running && $this->serverSide;
-        $marketingOn = $serverSide;   // the server row sends marketing events too
         $heavyNow = 0;
         $serverSavings = 0;
+        $ownDomain = null;   // whether the main address can run a pixel, asked once and only for a switched-on one
+        $pixelKb = 0;
+        $pixelsSent = [];   // the pixels the weight counts
+        $pixelsOff = [];   // the switched-on pixels and Google Ads, which nobody gets while the website does not ask
+        $adsSaved = false;   // an advertising tool is connected (the tag manager is not one)
         $tools = [];
         if ($serverSide) {
             $cats['marketing'] = true;
@@ -627,7 +653,15 @@ final class IntegrationsSettings extends Component
             $token = self::TOKEN_NAMES[$key] ?? null;
             $held = $connected && ! $running;
             $connected = $connected && $running;
+            $pixel = in_array($key, AdPixels::TOOLS, true);
+            $waits = $pixel && $on && $running
+                ? AdPixels::waitsFor($this->consentMode, function () use (&$ownDomain): bool {
+                    return $ownDomain ??= AdPixels::runsOnMainAddress();
+                })
+                : null;
+            $unasked = $key === 'gads' && $this->consentMode === 'off' ? 'consent' : null;   // Google Ads needs asking too, no own domain
             $tools[$key] = [
+                'waits' => $connected ? $waits ?? $unasked : null,   // without its id the row asks for that first
                 'on' => $on,
                 'connected' => $connected,
                 'held' => $held,
@@ -643,11 +677,17 @@ final class IntegrationsSettings extends Component
             if (! $on || ! $running) {
                 continue;
             }
-            if ($tool['consent'] !== null) {
-                $cats[$tool['consent']] = true;
-                $marketingOn = $marketingOn || $tool['consent'] === 'marketing';
+            if (($pixel && $this->consentMode === 'off') || $unasked !== null) {
+                $pixelsOff[] = $tool['name'];
             }
-            if ($tool['server']) {
+            $adsSaved = $adsSaved || ($connected && $tool['consent'] === 'marketing' && $key !== 'gtm');
+            if ($tool['consent'] !== null && $waits === null) {
+                $cats[$tool['consent']] = true;
+            }
+            if ($pixel && ! ($connected && $waits === null)) {
+                continue;
+            }
+            if ($tool['server'] && ! $pixel) {
                 $serverSavings += $tool['kb'];
             }
             $deferrable = ! $tool['heavy'] && TrackingProviders::strategies($key) !== [];
@@ -657,11 +697,12 @@ final class IntegrationsSettings extends Component
             if ($tool['heavy'] && $strategy === 'now') {
                 $heavyNow += $tool['kb'] - 2;
             }
-            if ($serverRun) {
+            if ($serverRun && ! $pixel) {
                 $shared = true;
 
                 continue;
             }
+            $before = $kb;
             if ($tool['heavy']) {
                 $kb += $strategy === 'now' ? $tool['kb'] : 2;
             } else {
@@ -673,6 +714,10 @@ final class IntegrationsSettings extends Component
                     $base = max(1, (int) round($base * 0.15));
                 }
                 $kb += $base;
+            }
+            if ($pixel) {
+                $pixelKb += $kb - $before;
+                $pixelsSent[] = $tool['name'];
             }
             foreach ($tool['csp'] as $host) {
                 $origins[$host] = true;
@@ -687,6 +732,7 @@ final class IntegrationsSettings extends Component
         $over = $kb > 30;
         $hint = match (true) {
             ! $over => null,
+            $pixelKb > 0 && $kb - $pixelKb <= 30 => (string) __('admin.int.cwv_over_ads'),
             $heavyNow > 0 => (string) __('admin.int.cwv_over_click', ['kb' => $heavyNow]),
             ! $this->serverSide && $serverSavings > 0 => (string) __('admin.int.cwv_over_server', ['kb' => max(1, $serverSavings - 8)]),
             default => (string) __('admin.int.cwv_over_fc'),
@@ -694,12 +740,14 @@ final class IntegrationsSettings extends Component
 
         return [
             'tools' => $tools,
-            'marketingOn' => $marketingOn,
             'cats' => array_values(array_filter(['analytics', 'marketing'], fn (string $cat): bool => isset($cats[$cat]))),
             'kb' => $kb,
             'over' => $over,
             'hint' => $hint,
             'origins' => array_keys($origins),
+            'pixelsOff' => $pixelsOff,
+            'pixelsSent' => $pixelsSent,
+            'adsSaved' => $adsSaved,
             'dupGtm' => ($this->on['gtm'] ?? false) && (($this->on['ga4'] ?? false) || ($this->on['meta'] ?? false) || ($this->on['gads'] ?? false)),
         ];
     }
@@ -1095,6 +1143,7 @@ final class IntegrationsSettings extends Component
 
     private function load(): void
     {
+        $this->needsDomain = [];
         ['verification' => $saved, 'tracking' => $storedTracking] = $this->loadSettings();
         foreach (array_keys(SiteVerification::PROVIDERS) as $provider) {
             $row = $saved[$provider] ?? null;
@@ -1108,11 +1157,15 @@ final class IntegrationsSettings extends Component
         $rows = $box->all();
         $readable = $box->readableSecrets();
         $this->strategy = $this->scope = $this->sample = $this->secrets = $this->secretReplace = $this->secretSaved = [];
+        $this->liveTools = [];
         foreach (TrackingProviders::all() as $tool => $def) {
             $row = $rows[$tool] ?? null;
             $on = $row instanceof SiteIntegration && $row->enabled;
             $this->on[$tool] = $on;
             $this->ids[$tool] = $row instanceof SiteIntegration ? (string) $row->public_id : '';
+            if ($on && in_array($def['consent'], ['analytics', 'marketing'], true) && TrackingProviders::accepts($tool, $this->ids[$tool])) {
+                $this->liveTools[] = $tool;
+            }
             if ($on) {
                 $this->recommend($tool);
                 if ($row->load_strategy !== null) {

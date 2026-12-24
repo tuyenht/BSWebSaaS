@@ -205,6 +205,18 @@ function pcoQueries(Closure $run): int
     return $n;
 }
 
+it('compares the amount the buyer was shown after the promotion, and writes nothing at any other', function (): void {
+    $promotion = pcoPromotion();
+    $open = fn (int $shown, ?string $code): OpenedCheckout => app(OpenCheckout::class)->plan(pcoStaff(), PCO_SITE, 'plan.biz', 'monthly', PCO_RETURN, shownVnd: $shown, promotionCode: $code);
+
+    expect(pcoRefusal(fn () => $open(328_900, 'CHAOHE')))->toBe(CheckoutRefused::TOTAL_CHANGED) // the price without the code
+        ->and(pcoRefusal(fn () => $open(296_010, null)))->toBe(CheckoutRefused::TOTAL_CHANGED) // the price with it, no code sent
+        ->and(DB::table('billing_checkouts')->count())->toBe(0)
+        ->and(DB::table('subscriptions')->count())->toBe(0)
+        ->and(pcoUses($promotion))->toBe([0, 0, 0, 0])
+        ->and(pcoCheckout($open(296_010, 'CHAOHE')->ulid)->amount_vnd)->toBe(296_010);
+});
+
 it('takes the promotion off a plan\'s order, records its use and counts it, all in one order', function (): void {
     $promotion = pcoPromotion();
     $opened = pcoPlan('  chaohe ');
@@ -547,6 +559,23 @@ it('counts one use when an expired order is replaced by a new one with the same 
         ->and(pcoRefusal(fn () => app(QuotePromotion::class)->plan(pcoStaff(), PCO_SITE, 'plan.biz', 'monthly', 'CHAOHE')))->toBeNull();
 
     pcoPlan();
+    expect(pcoCheckout($first->ulid)->status)->toBe('cancelled')
+        ->and(pcoUses($promotion))->toBe([1, 29_900, 2, 1]);
+});
+
+it('leaves an expired order and the use it holds as they were when a new one is refused at another amount', function (): void {
+    $promotion = pcoPromotion(maxUses: 1);
+    $first = pcoPlan();
+    pcoPast($first->ulid, '1 hour');
+    app(ExpireBilling::class)->checkouts();
+    $open = fn (int $shown): OpenedCheckout => app(OpenCheckout::class)->plan(pcoStaff(), PCO_SITE, 'plan.biz', 'monthly', PCO_RETURN, shownVnd: $shown, promotionCode: 'CHAOHE');
+
+    expect(pcoRefusal(fn () => $open(328_900)))->toBe(CheckoutRefused::TOTAL_CHANGED)
+        ->and(pcoCheckout($first->ulid)->status)->toBe('expired')
+        ->and(DB::table('billing_checkouts')->count())->toBe(1)
+        ->and(pcoUses($promotion))->toBe([1, 29_900, 1, 0]);
+
+    $open(296_010);
     expect(pcoCheckout($first->ulid)->status)->toBe('cancelled')
         ->and(pcoUses($promotion))->toBe([1, 29_900, 2, 1]);
 });

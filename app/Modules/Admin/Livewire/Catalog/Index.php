@@ -6,6 +6,7 @@ use App\Modules\Admin\Support\Catalog\ProductListFilter;
 use App\Modules\Admin\Support\Catalog\ProductListQuery;
 use App\Modules\Admin\Support\CategoryTree;
 use App\Modules\Admin\Support\Entries\ListCursor;
+use App\Modules\Admin\Support\PlanOffer;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Catalog\Actions\ChangeProductMainCategory;
 use App\Modules\Catalog\Actions\ChangeProductSlug;
@@ -36,6 +37,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -76,10 +78,10 @@ use Throwable;
  * permanently deleted. The Trash is a status group (?tab=trash); the old ?trash=1 link opens it too.
  *
  * Filters: Chuyên mục (a category and everything under it, by the product's main category), Bản dịch
- * (only on a site with two or more languages), Nhãn, and — where products are sold — Tồn kho and
- * Khuyến mãi. Values inside one filter are alternatives, the filters together all have to hold. The
+ * (only on a site with two or more languages), Nhãn, Tồn kho where products are sold and Khuyến mãi
+ * where visitors see prices. Values inside one filter are alternatives, the filters together all have to hold. The
  * numbers beside the values are the general ones (not changed by the other filters); a brochure site
- * has no stock or sale filter and refuses their values. Filter values travel in the URL (`cat`, `tr`,
+ * has no stock filter, one that shows no price no sale filter, and each refuses the values it lacks. Filter values travel in the URL (`cat`, `tr`,
  * `tag`, `stock`, `sale`); a visit with none of them applies the member's last choice.
  *
  * What each member chooses to show on the list (Cột on a wide list, Hiện trên thẻ on phone cards) and
@@ -92,10 +94,12 @@ final class Index extends Component
     /** Every status group a member may pick. */
     private const array TABS = ['all', ...ProductListQuery::STATUS_TABS, 'trash'];
 
-    /** Sorts every mode has; the others (price, stock) exist only where products are sold. */
+    /** Sorts every website has; price exists where visitors see prices, stock where products are sold. */
     private const array SORTS_ALWAYS = ['updated', 'name'];
 
-    private const array SORTS_SELLING = ['price_asc', 'price_desc', 'stock_asc'];
+    private const array SORTS_PRICE = ['price_asc', 'price_desc'];
+
+    private const array SORTS_STOCK = ['stock_asc'];
 
     /** Optional columns of a wide list ("Cột"), and the ones on until the member says otherwise. */
     private const array COLS = ['cat', 'price', 'stock', 'badge'];
@@ -208,6 +212,8 @@ final class Index extends Component
     public ?array $undoOp = null;
 
     private ?bool $brochure = null;
+
+    private ?bool $priced = null;
 
     private ?CategoryTree $tree = null;
 
@@ -452,21 +458,13 @@ final class Index extends Component
         }
         $this->guardRow('delete', $product);
         $product->delete();
-        $this->say(__('catalog.toast_trashed', ['name' => $this->nameOf($product)]), 'success', $this->restorable(['kind' => 'untrash', 'ulid' => $ulid]));
+        $this->say(__('catalog.toast_trashed', ['name' => $this->nameOf($product)]), 'success', ['kind' => 'untrash', 'ulid' => $ulid]);
     }
 
     /**
-     * «Hoàn tác» for a move to the Trash, offered only while the plan lets a product come back.
-     *
-     * @param  array<string, mixed>  $undo
-     * @return array<string, mixed>|null
+     * Back from the Trash as a draft (the product is not on the website until someone publishes it again).
+     * With no products in the plan nobody could publish it again, and only a slip comes back: as it was.
      */
-    private function restorable(array $undo): ?array
-    {
-        return app(PlanWrites::class)->productsWritable() ? $undo : null;
-    }
-
-    /** Back from the Trash as a draft (the product is not on the website until someone publishes it again). */
     public function restore(string $ulid): void
     {
         $this->guardWrite('restore');
@@ -479,8 +477,11 @@ final class Index extends Component
         $this->guardRow('restore', $product);
         $before = $product->status;
         $product->restore();
-        $product->forceFill(['status' => 'draft'])->save();
-        $this->say(__('catalog.toast_restored', ['name' => $this->nameOf($product)]), 'success', ['kind' => 'retrash', 'ulid' => $ulid, 'status' => $before]);
+        $asDraft = app(PlanWrites::class)->productsWritable();
+        if ($asDraft) {
+            $product->forceFill(['status' => 'draft'])->save();
+        }
+        $this->say($asDraft ? __('catalog.toast_restored', ['name' => $this->nameOf($product)]) : __('catalog.toast_undone'), 'success', ['kind' => 'retrash', 'ulid' => $ulid, 'status' => $before]);
     }
 
     /** The status menu on a row: published, draft or archived. A product in the Trash is refused. */
@@ -644,7 +645,9 @@ final class Index extends Component
                     $this->guardRow('delete', $product);
                     $status = Cast::string($op['status'] ?? '');
                     abort_unless(in_array($status, ChangeProductStatus::STATUSES, true), 422);
-                    $product->forceFill(['status' => $status])->save();
+                    if (app(PlanWrites::class)->productsWritable()) {   // no plan refuses a move to the Trash; a status is a write
+                        $product->forceFill(['status' => $status])->save();
+                    }
                     $product->delete();
                 }
                 break;
@@ -827,22 +830,25 @@ final class Index extends Component
         $this->say(
             $done === 1 && $last !== null ? __('catalog.toast_trashed', ['name' => $this->loadedName($last)]) : __('catalog.bulk_trashed', ['count' => $done]),
             'success',
-            $this->restorable(['kind' => 'bulk_untrash', 'items' => $undo]),
+            ['kind' => 'bulk_untrash', 'items' => $undo],
         );
     }
 
-    /** "Khôi phục (N)" on the Trash: back as drafts. */
+    /** "Khôi phục (N)" on the Trash: back as drafts, or as they were (restore()); all of them or, when the plan refuses one, none. */
     public function bulkRestore(): void
     {
         $this->guardWrite('restore');
         $done = 0;
         $undo = [];
-        if (! $this->atomic(function () use (&$done, &$undo): void {
+        $asDraft = app(PlanWrites::class)->productsWritable();
+        if (! $this->atomic(function () use ($asDraft, &$done, &$undo): void {
             foreach ($this->pickRows($this->selected, true) as $product) {
                 $this->guardRow('restore', $product);
                 $undo[$product->ulid] = $product->status;
                 $product->restore();
-                $product->forceFill(['status' => 'draft'])->save();
+                if ($asDraft) {
+                    $product->forceFill(['status' => 'draft'])->save();
+                }
                 $done++;
             }
         })) {
@@ -855,7 +861,7 @@ final class Index extends Component
         }
         $this->selected = [];
         $this->say(
-            __('catalog.bulk_restored', ['count' => $done]),
+            $asDraft ? __('catalog.bulk_restored', ['count' => $done]) : __('catalog.toast_undone'),
             'success',
             ['kind' => 'bulk_retrash', 'items' => $undo],
         );
@@ -1081,7 +1087,9 @@ final class Index extends Component
                         $this->guardRow('delete', $product);
                         $status = Cast::string($items[$product->ulid] ?? '');
                         abort_unless(in_array($status, ChangeProductStatus::STATUSES, true), 422);
-                        $product->forceFill(['status' => $status])->save();
+                        if (app(PlanWrites::class)->productsWritable()) {   // as undoing one: the Trash yes, a status no
+                            $product->forceFill(['status' => $status])->save();
+                        }
                         $product->delete();
                         $back++;
                     }
@@ -1152,9 +1160,8 @@ final class Index extends Component
 
     /**
      * Run a bulk change as one unit inside the request's transaction, with the category totals it moves
-     * written once per category at the end. A deadlock or serialization failure rolls the whole unit back
-     * (the transaction is aborted, nothing more could run in it), keeps the selection and asks the member
-     * to try again; any other failure goes on up. Returns whether the unit ran.
+     * written once per category at the end. A deadlock or serialization failure rolls the whole unit back,
+     * keeps the selection and asks the member to try again; any other failure goes on up. Returns whether the unit ran.
      *
      * @param  Closure(): void  $work
      */
@@ -1248,7 +1255,10 @@ final class Index extends Component
     {
         // The plan first, then the permission (as the design orders them): either card, and nothing below is read.
         if (! $this->entitled()) {
-            return view('admin::livewire.catalog.plan', ['supportMail' => Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'))]);
+            return view('admin::livewire.catalog.plan', [
+                'supportMail' => app(PlatformBrand::class)->supportEmail(),
+                'offer' => app(PlanOffer::class)->for('catalog', __('catalog.title')),
+            ]);
         }
         if (! Gate::allows('viewAny', Product::class)) {
             return view('admin::livewire.catalog.noperm', ['role' => RoleLabel::topOf($this->actingUser())]);
@@ -1266,13 +1276,14 @@ final class Index extends Component
         $locale = $siteLocale->default();
         $locales = $siteLocale->enabled();
         $selling = ! $this->brochure();
+        $priced = $this->priced();
         $cap = max(1, Cast::int(config('admin.catalog_list_cap', ProductListQuery::CAP)));
         $sortOn = $this->sorting();
         $canManage = Gate::allows('create', Product::class);
 
         try {
             // a savepoint inside the request's tenancy transaction: a failed read leaves it usable for the page
-            $read = DB::transaction(function () use ($locales, $selling, $cap, $sortOn): array {
+            $read = DB::transaction(function () use ($locales, $selling, $priced, $cap, $sortOn): array {
                 $tree = $this->categoryTree();
                 $this->catF = $tree->known($this->catF);
                 $filter = $this->listFilter($tree);
@@ -1283,7 +1294,7 @@ final class Index extends Component
                     $counts[$tab] = $tally[$tab] ?? 0;
                 }
                 // a website past the cap shows its values with no number: a count per value of a list that large would walk it again and again
-                $facets = $this->facets($tree, ($tally['all'] ?? 0) <= $cap ? $list->valueCounts($locales, $selling) : null, count($locales) >= 2, $selling, $cap);
+                $facets = $this->facets($tree, ($tally['all'] ?? 0) <= $cap ? $list->valueCounts($locales, $selling, $priced) : null, count($locales) >= 2, $selling, $priced, $cap);
                 $page = $this->readPage($list, $sortOn, trim($this->search) === '' && ! $filter->any() ? $counts[$this->tab] : null, $cap);
                 $this->loadRows($page['rows']);
                 $picked = $this->pruneSelection($list);
@@ -1325,9 +1336,11 @@ final class Index extends Component
             'canManage' => $canManage,
             'sortOn' => $sortOn,
             'sortIsDefault' => $sortOn === 'updated',
-            'colOptions' => $selling ? self::COL_OPTIONS : array_values(array_diff(self::COL_OPTIONS, ['price', 'stock'])),
+            'colOptions' => array_values(array_diff(self::COL_OPTIONS, $priced ? [] : ['price'], $selling ? [] : ['stock'])),
             'cardOptions' => count($locales) >= 2 ? self::CARD_OPTIONS : array_values(array_diff(self::CARD_OPTIONS, ['tr'])),
             'selling' => $selling,
+            'priced' => $priced,
+            'button' => app(CatalogMode::class)->buttonWords($locale),
             'locales' => $locales,
             'paths' => app(PathBuilder::class),
             // the website's address with the scheme this screen was opened on: a link without one opens under /admin
@@ -1366,19 +1379,25 @@ final class Index extends Component
     }
 
     /**
-     * The sorts this site offers: price and stock only where products are sold (a brochure site shows neither).
+     * The sorts this site offers: price where visitors see prices, stock where products are sold.
      *
      * @return list<string>
      */
     private function sortKeys(): array
     {
-        return $this->brochure() ? self::SORTS_ALWAYS : [...self::SORTS_ALWAYS, ...self::SORTS_SELLING];
+        return [...self::SORTS_ALWAYS, ...($this->priced() ? self::SORTS_PRICE : []), ...($this->brochure() ? [] : self::SORTS_STOCK)];
     }
 
-    /** Whether this site shows no price (read once per request: the sort checks ask for it again and again). */
+    /** Whether this site only presents its products (read once per request: the sort checks ask for it again and again). */
     private function brochure(): bool
     {
         return $this->brochure ??= app(CatalogMode::class)->isBrochure();
+    }
+
+    /** Whether visitors see prices on this site (read once per request, like the mode). */
+    private function priced(): bool
+    {
+        return $this->priced ??= app(CatalogMode::class)->showsPrice();
     }
 
     /** The sort in force. */
@@ -1400,13 +1419,14 @@ final class Index extends Component
         }
 
         // filters: only values this screen knows, once each; the categories are checked against the tree when it is read.
-        // A site with one language has no translation filter, a brochure site no stock or sale filter.
+        // A site with one language has no translation filter, a brochure site no stock filter, a site that
+        // shows no price no sale filter.
         $this->catF = array_values(array_unique(array_filter($this->catF, 'is_string')));
         $this->transF = count(app(SiteLocale::class)->enabled()) >= 2 ? self::known($this->transF, ProductListFilter::TRANS) : [];
         $this->tagF = self::known($this->tagF, ProductListFilter::TAGS);
         $selling = ! $this->brochure();
         $this->stockF = $selling ? self::known($this->stockF, ProductListFilter::STOCK) : [];
-        $this->saleF = $selling && in_array('on', $this->saleF, true) ? ['on'] : [];
+        $this->saleF = $this->priced() && in_array('on', $this->saleF, true) ? ['on'] : [];
         $this->moreF = array_filter(array_intersect_key($this->moreF, self::FILTERS), fn (mixed $open): bool => $open === true);
         $this->qF = array_map(fn (mixed $words): string => mb_substr(Cast::string($words), 0, 100), array_intersect_key($this->qF, self::FILTERS));
     }
@@ -1497,7 +1517,7 @@ final class Index extends Component
      * @param  array{tags: array<string, int>, stock: array<string, int>, trans: array<string, int>, sale: int}|null  $values  null: the website is past the cap, the values carry no number
      * @return array<string, list<array{value: string, label: string, count?: int|string, depth?: int, active: bool}>>
      */
-    private function facets(CategoryTree $tree, ?array $values, bool $multilingual, bool $selling, int $cap): array
+    private function facets(CategoryTree $tree, ?array $values, bool $multilingual, bool $selling, bool $priced, int $cap): array
     {
         $count = fn (int $n): int|string => $n > $cap ? Cast::string(__('catalog.count_over')) : $n;
         $number = fn (int $n): array => $values === null ? [] : ['count' => $count($n)];
@@ -1518,6 +1538,8 @@ final class Index extends Component
             foreach (ProductListFilter::STOCK as $kind) {
                 $facets['stock'][] = ['value' => $kind, 'label' => __('catalog.stock_'.$kind), ...$number($values['stock'][$kind] ?? 0), 'active' => in_array($kind, $this->stockF, true)];
             }
+        }
+        if ($priced) {
             // offered only while some product is on sale, or the filter is on already; past the cap there are no numbers
             // to tell (finding out would walk the list), so it is always offered
             if ($values === null || $values['sale'] > 0 || $this->saleF !== []) {
@@ -1785,14 +1807,14 @@ final class Index extends Component
      * A write from the browser: refused unless the plan has the catalog and the policy allows
      * $ability on products at all. Asked before any product is looked up, so the answer (403) is
      * the same for a product that exists and one that does not. Then the plan, in words: with no products
-     * in it nothing is changed or restored; the Trash and deleting for good stay open. $plan false leaves
-     * that to the action, for a write that answers in its own field.
+     * in it nothing is changed; the Trash and deleting for good stay open, and a restore is asked of the
+     * product itself (guardRow()). $plan false leaves that to the action, for a write that answers in its own field.
      */
     private function guardWrite(string $ability, bool $plan = true): void
     {
         abort_unless($this->entitled(), 403);
         Gate::authorize($ability, Product::class);
-        if ($plan && ! in_array($ability, ['viewAny', 'delete', 'forceDelete'], true)) {
+        if ($plan && ! in_array($ability, ['viewAny', 'delete', 'forceDelete', 'restore'], true)) {
             ProductsReadOnlyException::guard();
         }
     }
@@ -1830,10 +1852,16 @@ final class Index extends Component
         return app(CategoryScopes::class)->allowedTaxonomyIds($this->actingUser(), CategoryScopes::PRODUCTS);
     }
 
-    /** A write on one product found by products(): the policy asked about the product itself (its category limits). */
+    /**
+     * A write on one product found by products(): the policy asked about the product itself (its category
+     * limits), then for a restore the plan (one moved to the Trash a moment ago comes back all the same).
+     */
     private function guardRow(string $ability, Product $product): void
     {
         Gate::authorize($ability, $product);
+        if ($ability === 'restore') {
+            ProductsReadOnlyException::guardRestore($product);
+        }
     }
 
     private function actingUser(): User

@@ -123,9 +123,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
+    # Every job takes its service images from Google's mirror of Docker Hub (same tags, same digests):
+    # Docker Hub now and then refuses the hosted runners, and a refused image fails the job before a test runs.
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg17
         env:
           POSTGRES_DB: bswebsaas
           POSTGRES_USER: bsweb
@@ -139,7 +141,7 @@ jobs:
           --health-retries 12
 
       valkey:
-        image: valkey/valkey:8.1-alpine
+        image: mirror.gcr.io/valkey/valkey:8.1-alpine
         ports:
           - 6379:6379
         options: >-
@@ -227,7 +229,7 @@ jobs:
 
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg17
         env:
           POSTGRES_DB: bswebsaas
           POSTGRES_USER: bsweb
@@ -241,7 +243,7 @@ jobs:
           --health-retries 12
 
       valkey:
-        image: valkey/valkey:8.1-alpine
+        image: mirror.gcr.io/valkey/valkey:8.1-alpine
         ports:
           - 6379:6379
         options: >-
@@ -331,8 +333,10 @@ jobs:
       # the job's 30-minute limit. Most of the memory is the Arch suite's: its rules parse the whole
       # code base and keep it (measured 15/11/2026: 861M peak for its 210 tests alone,
       # ModuleBoundariesTest about 450M of it, ArchTest about 250M), and it always landed in the last
-      # shard, which then ran out of 1G however many shards there were. On its own it gets 2G; each lane
-      # keeps 1G (four lanes: 4G of the runner's 16G).
+      # shard, which then ran out of 1G however many shards there were. On its own it gets 4G: it grows
+      # with the code (2061M for 509 tests on run 51527782867, just over the 2G it had, and the test that
+      # hits the limit ends as «Premature end of PHP process» with no word about memory), so the step
+      # prints its peak. Each lane keeps 1G (four lanes: 4G of the runner's 16G).
       # A lane's log goes to a file and is printed in full, one group per lane, by the step after it
       # (which runs even when the lanes were stopped); the job fails when any lane failed.
       # qpdf counts the pages of uploaded PDFs (App\Modules\Media\Services\PdfPages); its real-binary
@@ -352,7 +356,9 @@ jobs:
 
       - name: Pest arch suite
         if: matrix.shard == 'arch'
-        run: php -d memory_limit=2G vendor/bin/pest --testsuite=Arch
+        run: |
+          echo '<?php register_shutdown_function(static fn () => fwrite(STDERR, "\nPeak memory of a PHP process of this step: ".intdiv(memory_get_peak_usage(true), 1048576)."M of ".ini_get("memory_limit")."\n"));' > "$RUNNER_TEMP/peak.php"
+          php -d memory_limit=4G -d auto_prepend_file="$RUNNER_TEMP/peak.php" vendor/bin/pest --testsuite=Arch
 
       - name: Pest (unit · feature · query-budget) lanes of job ${{ matrix.shard }}
         if: matrix.shard != 'arch'
@@ -478,7 +484,7 @@ jobs:
 
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg17
         env:
           POSTGRES_DB: bswebsaas
           POSTGRES_USER: bsweb
@@ -492,7 +498,7 @@ jobs:
           --health-retries 12
 
       valkey:
-        image: valkey/valkey:8.1-alpine
+        image: mirror.gcr.io/valkey/valkey:8.1-alpine
         ports:
           - 6379:6379
         options: >-
@@ -643,7 +649,7 @@ jobs:
           php -S "127.0.0.1:${CWV_PORT}" -t public scripts/cwv-serve.php > storage/logs/cwv-serve.log 2>&1 &
           docker run -d --name cwv-caddy --network host -e CWV_HOST -e CWV_CONSENT_HOST -e CWV_PORT \
             -v "${PWD}/scripts/cwv-Caddyfile:/etc/caddy/Caddyfile:ro" \
-            caddy:2.11.9@sha256:e40b94d0a43b5ff69cb20568d73f10c70703df7b0ffc2298eb3d723cdc9d0bd1
+            mirror.gcr.io/library/caddy:2.11.9@sha256:e40b94d0a43b5ff69cb20568d73f10c70703df7b0ffc2298eb3d723cdc9d0bd1
           for _ in $(seq 1 30); do
             curl -skf --max-time 5 -o /dev/null "https://${CWV_HOST}/" && break
             sleep 1
@@ -753,7 +759,7 @@ jobs:
       # once reported as ours); a violation on a loaded page fails at once.
       - name: axe accessibility scan
         run: >-
-          node scripts/storefront/axe-scan.mjs "https://${CWV_HOST}/#noi-dung" "https://${CWV_HOST}/lien-he#noi-dung" "https://${CWV_HOST}/tin-tuc#noi-dung" "https://${CWV_HOST}/do-kiem#noi-dung" "https://${CWV_HOST}/ban-tin#noi-dung" "https://${CWV_HOST}/khanh-thanh-xuong-moi#noi-dung" "https://${CWV_HOST}/do-kiem-gioi-thieu#noi-dung" "https://${CWV_HOST}/do-kiem-noi-dung#noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai#noi-dung" "https://${CWV_HOST}/dao-tao-may-5-truc#noi-dung" "https://${CWV_HOST}/do-ga-kiem-tap-lo#noi-dung" "https://${CWV_CONSENT_HOST}/#noi-dung"
+          node scripts/storefront/axe-scan.mjs "https://${CWV_HOST}/#noi-dung" "https://${CWV_HOST}/lien-he#noi-dung" "https://${CWV_HOST}/tin-tuc#noi-dung" "https://${CWV_HOST}/do-kiem#noi-dung" "https://${CWV_HOST}/ban-tin#noi-dung" "https://${CWV_HOST}/khanh-thanh-xuong-moi#noi-dung" "https://${CWV_HOST}/do-kiem-gioi-thieu#noi-dung" "https://${CWV_HOST}/do-kiem-noi-dung#noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai#noi-dung" "https://${CWV_HOST}/van-ban#noi-dung" "https://${CWV_HOST}/quyet-dinh-15-2026-qd-tp#noi-dung" "https://${CWV_HOST}/dao-tao-may-5-truc#noi-dung" "https://${CWV_HOST}/do-ga-kiem-tap-lo#noi-dung" "https://${CWV_CONSENT_HOST}/#noi-dung"
           --tags wcag2a,wcag2aa
           --chrome-path="${{ steps.chrome.outputs.chrome-path }}"
           --chromedriver-path="${{ steps.chrome.outputs.chromedriver-path }}"
@@ -779,7 +785,7 @@ jobs:
         run: >-
           node scripts/storefront/tap-check.mjs --chrome="${{ steps.chrome.outputs.chrome-path }}" --widths=320,390 --expect-arrows=/do-kiem
           --ignore-certificate-errors
-          "https://${CWV_HOST}/" "https://${CWV_HOST}/lien-he" "https://${CWV_HOST}/tin-tuc" "https://${CWV_HOST}/do-kiem" "https://${CWV_HOST}/ban-tin" "https://${CWV_HOST}/khanh-thanh-xuong-moi" "https://${CWV_HOST}/do-kiem-gioi-thieu" "https://${CWV_HOST}/do-kiem-noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai" "https://${CWV_HOST}/dao-tao-may-5-truc" "https://${CWV_HOST}/do-ga-kiem-tap-lo" "https://${CWV_CONSENT_HOST}/"
+          "https://${CWV_HOST}/" "https://${CWV_HOST}/lien-he" "https://${CWV_HOST}/tin-tuc" "https://${CWV_HOST}/do-kiem" "https://${CWV_HOST}/ban-tin" "https://${CWV_HOST}/khanh-thanh-xuong-moi" "https://${CWV_HOST}/do-kiem-gioi-thieu" "https://${CWV_HOST}/do-kiem-noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai" "https://${CWV_HOST}/van-ban" "https://${CWV_HOST}/quyet-dinh-15-2026-qd-tp" "https://${CWV_HOST}/dao-tao-may-5-truc" "https://${CWV_HOST}/do-ga-kiem-tap-lo" "https://${CWV_CONSENT_HOST}/"
 
   # A job of its own, beside `cwv`: it needs neither Chrome nor the measurement site, and after the steps
   # of `cwv` it made the longest job of a run two minutes longer. Same condition, same gate (a red job is a
@@ -793,7 +799,7 @@ jobs:
 
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: mirror.gcr.io/pgvector/pgvector:pg17
         env:
           POSTGRES_DB: bswebsaas
           POSTGRES_USER: bsweb
@@ -807,7 +813,7 @@ jobs:
           --health-retries 12
 
       valkey:
-        image: valkey/valkey:8.1-alpine
+        image: mirror.gcr.io/valkey/valkey:8.1-alpine
         ports:
           - 6379:6379
         options: >-
@@ -884,6 +890,21 @@ jobs:
       # and so does an entry that no longer matches anything (it would only hide the next fault).
       - name: Render admin screens (no login)
         run: php artisan test tests/Tools/RenderAdminPreviewTest.php
+
+      # The screens just rendered (seeded data, all of it already in this repository) and their styles and
+      # scripts, kept three days, so that a change can be looked at in a browser without rendering all of
+      # them again on the shared dev server.
+      # continue-on-error: a report, it must never be why the job goes red.
+      - name: Upload the admin screens
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@v7
+        with:
+          name: admin-screens
+          path: |
+            storage/app/admin-preview
+            public/build
+          retention-days: 3
 
       - name: Admin a11y (axe · structural WCAG 2A/2AA)
         run: node scripts/admin-preview/axe.mjs

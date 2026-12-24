@@ -251,12 +251,9 @@
                                             <div id="{{ $infoId }}" role="note" x-show="info === '{{ $infoId }}'" x-cloak class="{{ $infoBox }}">{{ $hint }}</div>
                                         @endif
                                     </div>
-                                    <button type="button" id="{{ $fid }}" class="switch hit-area" role="switch" aria-checked="{{ $on ? 'true' : 'false' }}" aria-labelledby="{{ $fid }}-l"
-                                            @if ($locked) aria-disabled="true" disabled
-                                            @else
-                                                @if ($forcedOff) aria-disabled="true" aria-describedby="{{ $lockId }}" @endif
-                                                wire:click="{{ match ($key) { 'indexable' => 'toggleIndexable', 'ai_bots' => 'toggleAiBots', default => 'toggleSitemap' } }}"
-                                            @endif></button>
+                                    <x-bs-admin::switch id="{{ $fid }}" :checked="$on" aria-labelledby="{{ $fid }}-l" :disabled="$locked"
+                                        :aria-disabled="! $locked && $forcedOff ? 'true' : null" :aria-describedby="! $locked && $forcedOff ? $lockId : null"
+                                        :wire:click="match ($key) { 'indexable' => 'toggleIndexable', 'ai_bots' => 'toggleAiBots', default => 'toggleSitemap' }" />
                                 </div>
                                 @continue
                             @endif
@@ -324,7 +321,7 @@
                                 <span class="flex min-h-control flex-wrap items-center gap-x-[7px] max-md:min-h-7 gap-y-1 {{ $label }}">
                                     <label for="{{ $fid }}" class="cursor-pointer">{{ __('admin.seoset.f.'.$key) }}</label>
                                     @if ($perLang && $multi)
-                                        <span class="inline-flex shrink-0 items-center rounded-sm bg-primary-soft px-1.5 py-px text-caption font-bold text-primary-text uppercase">{{ $lang }}</span>
+                                        <span class="inline-flex shrink-0 items-center rounded-sm bg-primary-soft px-1.5 py-px text-caption font-bold text-primary-text">{{ \App\Modules\Admin\Support\LangName::short($lang) }}</span>
                                     @endif
                                     @if ($locked)
                                         <span class="inline-flex shrink-0 items-center gap-1 rounded-sm bg-surface-muted px-1.5 py-px text-caption font-bold text-text-muted" title="{{ __('admin.gs.shared_title') }}">

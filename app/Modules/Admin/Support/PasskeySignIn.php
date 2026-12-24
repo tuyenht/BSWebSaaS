@@ -4,13 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
-use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyCheck;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Rbac\Support\PlatformAccess;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * Step two of sign-in passed with a passkey instead of a typed code: one more way through the same
@@ -24,8 +21,9 @@ use Illuminate\Support\Facades\RateLimiter;
  * - each try is counted in SecondFactorGuesses BEFORE it is checked (one budget shared with app and
  *   recovery codes; an emailed code keeps its own count, and a passkey cannot be guessed), and a
  *   lock is on record;
- * - on success: the count is cleared, the session id renewed, and `auth.login.succeeded` is
+ * - on success (SignInFinish): the count is cleared, the session id renewed, and `auth.login.succeeded` is
  *   recorded with factor `passkey` (and the Google/Facebook provider when that was step one);
+ * - the passkey may replace the password from then on (PasskeyService::verify());
  * - every refusal reads the same, except a passkey no member holds on this host (Unknown), which
  *   the browser may be told to forget; that try is counted like any other.
  *
@@ -87,15 +85,7 @@ final readonly class PasskeySignIn
             return $check === PasskeyCheck::Unknown ? PasskeySignInResult::Unknown : PasskeySignInResult::Refused;
         }
 
-        RateLimiter::clear(SecondFactorGuesses::key($user));
-        $via = PassedFirstStep::finish();
-        Auth::login($user);
-        session()->regenerate();
-        Audit::record('auth.login.succeeded', [
-            'actor_id' => $user->getAuthIdentifier(),
-            'actor_label' => $user->email,
-            'meta' => array_filter(['factor' => 'passkey', 'provider' => $via]),
-        ]);
+        SignInFinish::complete($user, 'passkey');
 
         return PasskeySignInResult::SignedIn;
     }

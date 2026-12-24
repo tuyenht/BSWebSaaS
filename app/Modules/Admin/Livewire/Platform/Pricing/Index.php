@@ -991,13 +991,13 @@ final class Index extends Component
         if (! is_string($value) || mb_strlen($value) > self::TYPED_MAX) {
             return false;
         }
-        if (preg_match('/^featPrice\.([^.]+)$/', $property, $m) === 1) {
+        if (preg_match('/^featPrice\.([^.]+)\z/', $property, $m) === 1) {
             return array_key_exists($m[1], $this->featPrice);
         }
-        if (preg_match('/^packs\.([^.]+)\.(name|fit|aiW|aiI|price)$/', $property, $m) === 1) {
+        if (preg_match('/^packs\.([^.]+)\.(name|fit|aiW|aiI|price)\z/', $property, $m) === 1) {
             return isset($this->packs[$m[1]]) && ($m[2] !== 'price' || $m[1] === 'new');
         }
-        if (preg_match('/^tr\.([^.]+)\.([^.]+)\.(name|fit|ben)$/', $property, $m) === 1) {
+        if (preg_match('/^tr\.([^.]+)\.([^.]+)\.(name|fit|ben)\z/', $property, $m) === 1) {
             // the source language's text is edited in «Dựng gói», never in the matrix
             return $m[1] !== 'vi' && isset($this->tr[$m[1]][$m[2]]);
         }
@@ -1178,7 +1178,7 @@ final class Index extends Component
         $minFrom = $up && $cust > 0 && $this->dlgMode !== 'new_only'
             ? self::earliestNotice(CatalogSettings::noticeDays())
             : $this->today();
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $this->dlgFrom) !== 1 || $this->dlgFrom < $this->today()) {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}\z/', $this->dlgFrom) !== 1 || $this->dlgFrom < $this->today()) {
             $errs[] = 'from';
         } elseif ($this->dlgFrom < $minFrom) {
             $errs[] = 'notice';

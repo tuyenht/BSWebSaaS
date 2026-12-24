@@ -75,7 +75,11 @@ it('keeps the post editor within its page weight', function (): void {
         // fields with their keep / drop / undo buttons and the words line (5.7 KB, 20 elements, none per row): 316.1 KB;
         // 320.6 KB with the session-expired dialog of board 25 on every admin page (its second step and the line for kept text)
         // 323.8 KB with «Chưa mở được trang» (board 01) on every admin page: its title, line and two buttons
-        ->and($weight['kb'])->toBeLessThanOrEqual(324.5)
+        // then the look panel's text sizes (board 01) on every admin page: the four sizes from one row, the button back
+        // to the website's size and the «Theo máy» tile (5.3 KB)
+        // and the support desk's channels at the end of «Hướng dẫn», on every screen that has one (1.3 KB)
+        // 331.1 KB before «… đang sửa bài này» (board 07) on a saved post: its strip and the sentences its script says (1.7 KB)
+        ->and($weight['kb'])->toBeLessThanOrEqual(333.3)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
         // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>;
@@ -85,5 +89,8 @@ it('keeps the post editor within its page weight', function (): void {
         // the step that asks with «Quay lại» and «Xoá và thoát» (28 elements, none per row); 1,499 with its red
         // line when «Xoá và thoát» could not reach the server (template, line, icon and words: 5 elements)
         // 10 more with the card of a page that could not be opened (two groups, title, line, buttons and icon)
-        ->and($weight['elements'])->toBeLessThanOrEqual(1513);
+        // 19 more with the look panel's text sizes (10) and its «Theo máy» tile (9)
+        // 5 more with the support desk's channels at the end of «Hướng dẫn»: the heading, the list and one row per channel that is set
+        // 7 more with «… đang sửa bài này» (two boxes, head, line, icon and its shared copy; none per person)
+        ->and($weight['elements'])->toBeLessThanOrEqual(1544);
 });

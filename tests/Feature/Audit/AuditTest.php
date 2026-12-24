@@ -1,20 +1,24 @@
 <?php
 
+use App\Modules\Audit\AuditService;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /*
  * P0.7 — audit trail (design.md §29). Records sensitive actions with a ulid + action
  * taxonomy + context, and is BEST-EFFORT: a failure must never bubble to the caller — except a
- * concurrency error, which has aborted the caller's transaction and is the caller's to handle.
+ * concurrency error inside a transaction, which is the caller's to handle.
  */
 
 beforeEach(fn () => DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade'));
@@ -28,6 +32,25 @@ it('records an audit entry with action + context', function (): void {
         ->and($log->ulid)->toBeString()->toHaveLength(26)
         ->and($log->meta)->toBe(['role' => 'super_admin']);
 });
+
+it('says on the row that the platform did it: staff signed in on the console, acting on a website', function (string $host, ?int $site, bool $asThemselves, bool $said, string $action = 'cms.menu.saved', array $more = []): void {
+    seedTenancy();
+    $user = User::factory()->create();
+    auth()->login($user);
+    app()->instance('request', Request::create('http://'.($host === 'console' ? config('tenancy.platform_host') : $host).'/'));
+    Audit::record($action, $more + ['site_id' => $site, 'actor_id' => $asThemselves ? $user->id : $user->id + 1]);
+
+    expect(array_key_exists(AuditService::BY_PLATFORM, AuditLog::sole()->meta))->toBe($said);
+})->with([
+    'on a website, from the console' => ['console', 1, true, true],
+    'on the platform itself' => ['console', null, true, false],
+    'on the website’s own host' => ['a.test', 1, true, false],
+    'written for someone else' => ['console', 1, false, false],
+    'a support session, which names the person' => ['console', 1, true, false, 'support.session.issued'],
+    'claimed in the details, on the website’s own host' => ['a.test', 1, true, false, 'cms.menu.saved', ['meta' => [AuditService::BY_PLATFORM => true]]],
+    'said by a command that acts for staff' => ['a.test', 1, true, true, 'cms.menu.saved', [AuditService::BY_PLATFORM => true]],
+    'said by a command, on the platform itself' => ['a.test', null, true, false, 'cms.menu.saved', [AuditService::BY_PLATFORM => true]],
+]);
 
 it('never throws and writes nothing when the entry is invalid (best-effort)', function (): void {
     // action exceeds varchar(255) → DB error → swallowed (no exception bubbles here),
@@ -68,10 +91,9 @@ it('reports a failed entry and lets the request carry on', function (): void {
     Exceptions::assertReportedCount(1);
 });
 
-it('hands a concurrency error back to the caller instead of hiding an aborted transaction', function (): void {
-    // Laravel rethrows a lock conflict out of the audit savepoint without rolling back to it:
-    // the request transaction is aborted, so swallowing it would let the caller go on as if it
-    // succeeded while its COMMIT rolls everything back. A trigger raises the real SQLSTATE.
+it('hands a concurrency error back to the caller instead of keeping the change without its row', function (): void {
+    // A lock conflict is momentary: the owner of the transaction can run the change again and write
+    // its row with it, which a swallowed failure would not allow. A trigger raises the real SQLSTATE.
     seedTenancy();
     $admin = DB::connection('pgsql_admin');
     $admin->unprepared(<<<'SQL'
@@ -303,3 +325,76 @@ function auditMonthlyMigration(): Migration
 
     return $migration;
 }
+
+it('keeps one record of a refused try, however its transaction ends', function (Closure $work, bool $commits): void {
+    $committed = false;
+    try {
+        DB::transaction(function () use ($work, &$committed): void {
+            DB::afterCommit(function () use (&$committed): void {
+                $committed = true;
+            });
+            $work(fn () => Audit::record('auth.login.failed', ['actor_label' => 'a@example.test']));
+        });
+    } catch (RuntimeException) {
+        // the outcome asked for (a failed statement's QueryException is one too)
+    }
+
+    expect(AuditLog::query()->pluck('actor_label')->all())->toBe(['a@example.test'])
+        ->and(DB::transactionLevel())->toBe(0)
+        // nothing that waited for a commit runs after a rollback
+        ->and($committed)->toBe($commits);
+})->with([
+    'committed' => [fn (Closure $refuse) => $refuse(), true],
+    'rolled back' => [function (Closure $refuse): never {
+        $refuse();
+        throw new RuntimeException('broken');
+    }, false],
+    'savepoint alone rolled back' => [fn (Closure $refuse) => rescue(fn () => DB::transaction(function () use ($refuse): never {
+        $refuse();
+        throw new RuntimeException('broken');
+    }), report: false), true],
+    'both rolled back' => [function (Closure $refuse): never {
+        rescue(fn () => DB::transaction(function () use ($refuse): never {
+            $refuse();
+            throw new RuntimeException('broken');
+        }), report: false);
+        throw new RuntimeException('broken');
+    }, false],
+    'aborted by a failed statement' => [function (Closure $refuse): void {
+        $refuse();
+        DB::statement('select no_such_function()');
+    }, false],
+]);
+
+it('leaves the transaction around a rolled back savepoint usable when the record cannot be written again', function (): void {
+    Exceptions::fake();
+    $tries = 0;
+    AuditLog::creating(function (AuditLog $row) use (&$tries): void {
+        if (++$tries === 2) {
+            $row->action = str_repeat('x', 300);
+        }
+    });
+
+    $answer = DB::transaction(function (): int {
+        rescue(fn () => DB::transaction(function (): never {
+            Audit::record('auth.login.failed', ['actor_label' => 'a@example.test']);
+            throw new LogicException('broken');
+        }), report: false);
+
+        return (int) DB::scalar('select 1');
+    });
+
+    expect([$answer, $tries, DB::transactionLevel(), AuditLog::count()])->toBe([1, 2, 0, 0]);
+    Exceptions::assertReportedCount(1);
+});
+
+it('lists every try the app refuses among the records kept after a rollback', function (): void {
+    $refusals = [];
+    foreach (File::allFiles(app_path('Modules')) as $file) {
+        preg_match_all("/Audit::record\\('((?:auth|identity)\\.[a-z0-9_.]*(?:throttled|locked|denied|login\\.failed|captcha_failed))'/", $file->getContents(), $found);
+        array_push($refusals, ...$found[1]);
+    }
+
+    expect($refusals)->toContain('auth.login.failed', 'auth.2fa.locked', 'identity.email.change_locked')
+        ->and(array_values(array_diff($refusals, AuditService::REFUSALS)))->toBe([]);
+});

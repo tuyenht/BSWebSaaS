@@ -212,7 +212,9 @@ final class ProductListQuery
         $bindings = [];
         foreach ($needles as $i => $needle) {
             [$range, $values] = ProductSearchWords::range('word', $needle);
-            $select[] = "(select count(*) from (select 1 from product_search_words where site_id = ? and {$range} limit ?) as bounded) as c{$i}";
+            // in the order of the primary key (site_id, word, product_id): a bare limit lets the planner read the whole
+            // table when a website has far more matches than the limit
+            $select[] = "(select count(*) from (select 1 from product_search_words where site_id = ? and {$range} order by word limit ?) as bounded) as c{$i}";
             $bindings = [...$bindings, $this->siteId, ...$values, $this->gather + 1];
         }
         $row = (array) DB::selectOne('select '.implode(', ', $select), $bindings);
@@ -304,7 +306,7 @@ final class ProductListQuery
      * @param  list<string>  $locales  the site's languages; fewer than two leave out the translation states
      * @return array{tags: array<string, int>, stock: array<string, int>, trans: array<string, int>, sale: int}
      */
-    public function valueCounts(array $locales, bool $selling): array
+    public function valueCounts(array $locales, bool $selling, ?bool $priced = null): array
     {
         $n = count($locales);
         /** @var array<string, Builder<Product>> $wanted */
@@ -312,10 +314,13 @@ final class ProductListQuery
             't_featured' => $this->base()->where('products.is_featured', true),
             't_best' => $this->base()->where('products.is_bestseller', true),
         ];
+        $priced ??= $selling;
         if ($selling) {
             $wanted['s_in'] = $this->base()->where('products.stock', '>', 0);
             $wanted['s_out'] = $this->base()->where('products.stock', 0);
             $wanted['s_none'] = $this->base()->whereNull('products.stock');
+        }
+        if ($priced) {
             $wanted['sale'] = $this->base()->whereRaw(self::ON_SALE_GROUP);
         }
         if ($n >= 2) {
@@ -342,7 +347,7 @@ final class ProductListQuery
             'tags' => ['featured' => $get('t_featured'), 'best' => $get('t_best')],
             'stock' => $selling ? ['in' => $get('s_in'), 'out' => $get('s_out'), 'none' => $get('s_none')] : [],
             'trans' => $n >= 2 ? ['full' => $get('r_full'), 'partial' => $n > 2 ? $get('r_partial') : 0, 'none' => $get('r_none')] : [],
-            'sale' => $selling ? $get('sale') : 0,
+            'sale' => $priced ? $get('sale') : 0,
         ];
     }
 

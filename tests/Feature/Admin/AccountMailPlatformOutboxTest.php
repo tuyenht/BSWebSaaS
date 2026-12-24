@@ -11,6 +11,7 @@ use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Notifications\SocialLinkedNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\ClientAddress;
@@ -46,9 +47,9 @@ use Symfony\Component\Mime\Email;
 /*
  * The sign-in account is shared by every website. A mail about it — a reset link, a verification
  * link, a sign-in code, a code that changes the sign-in email, an invitation, the notice that the
- * sign-in email or the second step changed — leaves through the platform's outbox only, never a
- * website's own mail server. So does the notice that the platform gave a website an owner again, or
- * that its support staff signed in to one.
+ * sign-in email or the second step changed or that a sign-in account was linked — leaves through the
+ * platform's outbox only, never a website's own mail server. So does the notice that the platform gave a
+ * website an owner again, or that its support staff signed in to one.
  * And a website's «Quên mật khẩu» / reset pages serve only the people who may enter that website.
  */
 
@@ -142,6 +143,7 @@ it('sends the account mails through the platform outbox, not the website\'s own'
     'sign-in email changed' => [fn (User $user) => (new EmailChangedNotification('10:30 17/12/2026', 'l***@moi.test'))->toMail($user)],
     'second step switched off' => [fn (User $user) => (new TwoFactorDisabledNotification('10:30 17/12/2026'))->toMail($user)],
     'website owner restored' => [fn (User $user) => (new OwnerRecoveredNotification('Shop A', 'lan@example.test', 'Mất mật khẩu', '10:30 17/12/2026'))->toMail($user)],
+    'sign-in account linked' => [fn (User $user) => (new SocialLinkedNotification('Google', '10:30 17/12/2026'))->toMail($user)],
     'support staff signed in' => [fn (User $user) => (new SupportSignInNotification('Nhân viên', 'Lan', 'Sửa menu', '10:30 17/12/2026'))->toMail($user)],
 ]);
 
@@ -171,6 +173,7 @@ it('gives an account mail no website Reply-To, so a reply cannot carry its link 
     'sign-in email changed' => [fn (User $user) => (new EmailChangedNotification('10:30 17/12/2026', 'l***@moi.test'))->toMail($user)],
     'second step switched off' => [fn (User $user) => (new TwoFactorDisabledNotification('10:30 17/12/2026'))->toMail($user)],
     'website owner restored' => [fn (User $user) => (new OwnerRecoveredNotification('Shop A', 'lan@example.test', 'Mất mật khẩu', '10:30 17/12/2026'))->toMail($user)],
+    'sign-in account linked' => [fn (User $user) => (new SocialLinkedNotification('Google', '10:30 17/12/2026'))->toMail($user)],
     'support staff signed in' => [fn (User $user) => (new SupportSignInNotification('Nhân viên', 'Lan', 'Sửa menu', '10:30 17/12/2026'))->toMail($user)],
 ])->with(['no platform reply-to' => [null], 'the platform\'s reply-to' => ['hotro@nen-tang.test']]);
 
@@ -350,7 +353,7 @@ it('answers every «Quên mật khẩu» ask after the same floor, whoever the a
 
     $ask();
 
-    expect($box->floors)->toBe([ForgotPassword::REPLY_FLOOR_US]);
+    expect($box->floors)->toBe([ForgotPassword::REPLY_FLOOR_US, ForgotPassword::QUEUE_FLOOR_US]);
 })->with(['unknown address', 'not a member', 'member', 'member asking again']);
 
 it('answers every reset attempt on a website after the same floor, whoever the address belongs to', function (string $who): void {
@@ -533,9 +536,9 @@ it('lets one address start only a few floored replies a minute, refusing the res
         $page()->assertHasErrors('email')->assertSee(Str::before(__('auth.too_many_attempts'), ':seconds'));
     }
 
-    // ten on «Quên mật khẩu», and ten link checks on opening plus ten submits on the reset page (the
+    // ten on «Quên mật khẩu», each with the short floor of its mail, and ten link checks on opening plus ten submits on the reset page (the
     // opening check has its own per-minute limit, so its eleventh opening is not floored)
-    expect($box->floors)->toHaveCount(30);
+    expect($box->floors)->toHaveCount(40);
 });
 
 /** A site-1 owner who may invite, with the viewer role ready to grant. */
