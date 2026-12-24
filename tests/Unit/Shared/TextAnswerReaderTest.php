@@ -323,6 +323,51 @@ it('takes a count written another way, and no word that only sounds like one', f
     'father, and a rucksack' => ['Quà cho ba mẹ là chiếc ba lô nhẹ.', 'Quà cho cha mẹ là chiếc balo nhẹ.'],
 ]);
 
+it('compares the days, months and quarters a passage names in words', function (string $source, string $answer, string $lost, string $new): void {
+    expect(tarOne($source, $answer))->toContain('leaves out a figure');
+    $told = tarRead(tarRequest([$source], EditInstruction::AnswerReader, questions: ['Khi nào?']), [1 => $answer])->edits[1][0];
+    expect($told->lost)->toBe([$lost])->and(array_column($told->toRead, 'words'))->toBe([$new]);
+})->with([
+    'the end of a week' => ['Xưởng mở cửa từ thứ hai đến thứ sáu.', 'Xưởng mở cửa từ thứ hai đến thứ bảy.', 'thứ sáu', 'thứ bảy'],
+    'a day' => ['Xưởng nghỉ thứ bảy hằng tuần.', 'Xưởng nghỉ thứ sáu hằng tuần.', 'thứ bảy', 'thứ sáu'],
+    'in digits' => ['Xưởng nghỉ thứ 7 hằng tuần.', 'Xưởng nghỉ thứ 6 hằng tuần.', 'thứ 7', 'thứ 6'],
+    'a day whose number counts something else' => ['Có 6 mẫu và 7 màu, giao thứ bảy.', 'Có 6 mẫu và 7 màu, giao vào thứ sáu.', 'thứ bảy', 'thứ sáu'],
+    'a day of the next week' => ['Xưởng giao Thứ Năm tuần sau.', 'Xưởng sẽ giao Thứ Tư tuần sau.', 'Thứ Năm', 'Thứ Tư'],
+    'Sunday' => ['Xưởng nghỉ chủ nhật hằng tuần.', 'Xưởng nghỉ thứ hai hằng tuần.', 'chủ nhật', 'thứ hai'],
+    'a month' => ['Xưởng khai trương vào tháng năm.', 'Xưởng khai trương vào tháng mười một.', 'tháng năm', 'tháng mười một'],
+    'the first month' => ['Xưởng mở lại sau tháng giêng.', 'Xưởng sẽ mở lại sau tháng chạp.', 'tháng giêng', 'tháng chạp'],
+    'a month of this year' => ['Xưởng khai trương tháng sáu năm nay.', 'Xưởng khai trương tháng bảy năm nay.', 'tháng sáu', 'tháng bảy'],
+    'a day and month' => ['Xưởng nghỉ ngày 20 tháng mười một.', 'Xưởng nghỉ ngày 20 tháng mười hai.', 'ngày 20 tháng mười một', 'ngày 20 tháng mười hai'],
+    'a quarter' => ['Hàng về trong quý hai năm nay.', 'Hàng sẽ về trong quý ba năm nay.', 'quý hai', 'quý ba'],
+    'a quarter in Roman numerals' => ['Hàng về trong quý II.', 'Hàng sẽ về trong quý IV.', 'quý II', 'quý IV'],
+    'how often in a month' => ['Bảo trì mỗi tháng hai lần.', 'Mỗi tháng bảo trì bốn lần.', 'hai lần', 'bốn lần'],
+    'a price for a month' => ['Thuê máy mỗi tháng hai mươi triệu đồng.', 'Thuê máy mỗi tháng ba mươi triệu đồng.', 'hai mươi triệu đồng', 'ba mươi triệu đồng'],
+]);
+
+it('takes a day, month or quarter written another way, and no word that only sounds like one', function (string $source, string $answer): void {
+    foreach ([[$source, $answer], [$answer, $source]] as [$from, $to]) {
+        $reading = tarRead(tarRequest([$from]), [1 => $to]);
+
+        expect($reading->problems)->toBe([])->and($reading->edits[1][0]->toRead)->toBe([])->and($reading->edits[1][0]->lost)->toBe([]);
+    }
+})->with([
+    'days in digits' => ['Xưởng mở từ thứ hai đến thứ sáu.', 'Xưởng mở cửa từ thứ 2 đến thứ 6.'],
+    'a range that says the day once' => ['Xưởng mở từ thứ hai đến thứ sáu hằng tuần.', 'Xưởng mở cửa thứ 2 – 6 hằng tuần.'],
+    'a list that says it once' => ['Lớp học thứ hai, thứ tư và thứ sáu.', 'Lớp học vào thứ hai, tư, sáu.'],
+    'days beside a slash' => ['Xưởng giao thứ hai, thứ tư hằng tuần.', 'Xưởng sẽ giao thứ 2/thứ 4 hằng tuần.'],
+    'an ordinal' => ['Đây là lần thứ hai mươi xưởng dự hội chợ.', 'Xưởng dự hội chợ lần thứ 20.'],
+    'Sunday, short' => ['Xưởng nghỉ thứ bảy, chủ nhật.', 'Xưởng nghỉ thứ 7 và CN.'],
+    'a day before another number' => ['Thứ hai 100 khách đầu tiên có quà.', 'Có quà cho 100 khách đầu tiên vào thứ hai.'],
+    'a month in digits' => ['Xưởng khai trương tháng mười hai.', 'Xưởng sẽ khai trương tháng 12.'],
+    'a month and its year' => ['Khai trương tháng năm năm 2026.', 'Xưởng khai trương tháng 5/2026.'],
+    'a whole date' => ['Khai trương ngày 20 tháng mười một năm 2026.', 'Xưởng khai trương ngày 20/11/2026.'],
+    'a quarter and its year' => ['Hàng về quý hai năm 2026.', 'Hàng sẽ về quý II/2026.'],
+    'once a month' => ['Bảo trì mỗi tháng một lần.', 'Bảo trì đều đặn hằng tháng.'],
+    'day, month and year' => ['Hãy ghi ngày tháng năm sinh vào đơn.', 'Hãy điền ngày sinh vào đơn.'],
+    'everything parents need' => ['Xưởng có mọi thứ ba mẹ cần.', 'Xưởng có đủ đồ cho cha mẹ.'],
+    'a Japanese owner' => ['Xưởng của ông chủ Nhật Bản rất sạch.', 'Xưởng của người Nhật Bản rất sạch.'],
+]);
+
 it('tells which figures and blanks a passage lost, where they may be left out', function (): void {
     $source = 'Chào {{ten_khach}}, bảo hành 12 tháng, giá 500.000 đồng cho trục máy.';
     $answer = 'Trục máy được bảo hành lâu dài cho mọi khách, gọi ngay hôm nay.';
@@ -351,6 +396,16 @@ it('tells a cut text by what a reader sees, however much of it is markup', funct
     expect(tarOne("{$link} ".TAR_TEXT.' '.TAR_TEXT, "Xem {$link}."))->toContain('leave out nothing');
 });
 
+it('counts what follows a «<» that is no tag, on both sides', function (string $sign): void {
+    $words = trim(str_repeat('Thép tấm được cán nóng và kiểm tra kỹ trước khi giao cho xưởng của khách hàng. ', 4));
+    $first = "Độ <strong>dày</strong> {$sign}5 mm.";
+
+    expect(tarOne("{$first} {$words}", "Thép tấm được cán nóng và kiểm tra kỹ, độ <strong>dày</strong> {$sign}5 mm."))->toContain('leave out nothing')
+        ->and(tarOne("{$words} {$first}", "{$first} {$words} Nhé."))->toStartWith('Độ')
+        // the words an opening has now are counted so too: 17 of 73 are too few for 60
+        ->and(tarOne("{$first} {$words}", "{$first} Thép tấm được cán nóng và kiểm tra kỹ rồi mới giao.", EditInstruction::Intro, words: 60))->toContain('write at least 24');
+})->with(['an entity' => ['&lt;'], 'the sign itself' => ['<'], 'by its number' => ['&#60;']]);
+
 it('asks again for a passage left out where every one is written anew', function (EditInstruction $as, bool $asks): void {
     $reading = tarRead(tarRequest([TAR_TEXT, TAR_TEXT], $as, keyword: 'trục máy'), [2 => TAR_NEW.' Trục máy.']);
 
@@ -367,6 +422,31 @@ it('refuses links that changed their places under their words', function (): voi
         ->and(tarOne($source, 'Hãy xem <a href="/a">loại A</a> và <a href="/b"><strong>loại</strong> B</a>.'))->toStartWith('Hãy xem')
         ->and(tarOne('Xem <a href="/a">tại đây</a> hoặc <a href="/b">tại đây</a>.', 'Hãy xem <a href="/b">tại đây</a> hoặc <a href="/a">tại đây</a>.'))->toStartWith('Hãy xem');
 });
+
+it('refuses links that changed their places where words or pictures do not tell them', function (string $source, string $swapped, string $kept): void {
+    expect(tarOne($source, $swapped))->toContain('exactly the HTML tags')->and(tarOne($source, $kept))->toBe($kept);
+})->with([
+    'new words on both' => [
+        'Xem <a href="/a">thép A</a> và <a href="/b">thép B</a>.',
+        'Xem <a href="/b">loại thép A</a> và <a href="/a">loại thép B</a> nhé.',
+        'Xem <a href="/a">loại thép A</a> và <a href="/b">loại thép B</a> nhé.',
+    ],
+    'new words on two of three' => [
+        'Xem <a href="/a">thép A</a>, <a href="/b">thép B</a> và <a href="/c">báo giá</a>.',
+        'Xem <a href="/c">báo giá</a>, <a href="/b">loại thép A</a> và <a href="/a">loại thép B</a> nhé.',
+        'Xem <a href="/c">báo giá</a>, <a href="/a">loại thép A</a> và <a href="/b">loại thép B</a> nhé.',
+    ],
+    'pictures' => [
+        'Xem <a href="/a"><img src="a.jpg" alt="A"></a> và <a href="/b"><img src="b.jpg" alt="B"></a> nhé.',
+        'Hãy xem <a href="/b"><img src="a.jpg" alt="A"></a> và <a href="/a"><img src="b.jpg" alt="B"></a> nhé.',
+        'Hãy xem <a href="/b"><img src="b.jpg" alt="B"></a> và <a href="/a"><img src="a.jpg" alt="A"></a> nhé.',
+    ],
+    'pictures of the library, with new words beside them' => [
+        'Xem <a href="/a"><img data-media-id="k1"> thép A</a> và <a href="/b"><img data-media-id="k2"> thép B</a> nhé.',
+        'Hãy xem <a href="/b"><img data-media-id="k1"> loại A</a> và <a href="/a"><img data-media-id="k2"> loại B</a> nhé.',
+        'Hãy xem <a href="/a"><img data-media-id="k1"> loại A</a> và <a href="/b"><img data-media-id="k2"> loại B</a> nhé.',
+    ],
+]);
 
 it('counts toward the pause only what reached the AI', function (): void {
     expect(array_map(static fn (TextEditorFailure $failure): bool => $failure->reachedAi(), [TextEditorFailure::Off, TextEditorFailure::Refused, TextEditorFailure::Provider, TextEditorFailure::Unusable]))

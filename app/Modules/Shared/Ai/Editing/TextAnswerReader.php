@@ -141,8 +141,8 @@ final class TextAnswerReader
         $words = AiWords::count([$passage->text]);
         $new = AiWords::count([$kept]);
         // a cut text is told by what a reader sees: tags would make it up again
-        $seen = AiWords::count([$source]);
-        $sees = AiWords::count([$plain]);
+        $seen = self::read([$source]);
+        $sees = self::read([$plain]);
         $least = (int) ceil($seen * self::LEAST * self::share($request));
         $lost = EditFigures::lost($source, $plain);
         $most = (int) (max($words, $request->wanted()) * self::MOST) + self::SLACK;
@@ -167,9 +167,20 @@ final class TextAnswerReader
         if ($request->instruction !== EditInstruction::Intro || $wanted === 0) {
             return 1.0;
         }
-        $now = AiWords::count(array_values(array_map(static fn (Passage $passage): string => EditText::plain($passage->text), $request->asked())));
+        $now = self::read(array_values(array_map(static fn (Passage $passage): string => EditText::plain($passage->text), $request->asked())));
 
         return min(1.0, $wanted / max(1, $now));
+    }
+
+    /**
+     * The words a reader sees in texts already plain. Their «<» and «&» are characters («<5 mm»): written as
+     * entities again, for the word count takes tags out and would take what follows a «<» with them.
+     *
+     * @param  list<string>  $plain
+     */
+    private static function read(array $plain): int
+    {
+        return AiWords::count(array_map(static fn (string $text): string => strtr($text, ['&' => '&amp;', '<' => '&lt;']), $plain));
     }
 
     /**

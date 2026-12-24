@@ -25,24 +25,36 @@ final class SpokenNumbers
 
     private const array EN_SCALES = ['thousand' => 1_000, 'million' => 1_000_000, 'billion' => 1_000_000_000];
 
+    /** The numbers that name a month in words, the longer first; «giêng» and «chạp» are the first and the last. */
+    private const array MONTHS = ['mười một' => 11, 'mười hai' => 12, 'mười' => 10, 'giêng' => 1, 'chạp' => 12, 'một' => 1, 'hai' => 2, 'ba' => 3, 'tư' => 4, 'năm' => 5, 'sáu' => 6, 'bảy' => 7, 'bẩy' => 7, 'tám' => 8, 'chín' => 9];
+
+    /** Those that name a quarter, in words or as «quý III». */
+    private const array QUARTERS = ['iii' => 3, 'ii' => 2, 'iv' => 4, 'i' => 1, 'một' => 1, 'hai' => 2, 'ba' => 3, 'tư' => 4, 'bốn' => 4];
+
+    /** What stands between the days of «thứ hai, tư và sáu», and what may follow one that has no «thứ» of its own. */
+    public const string DAYS_BETWEEN = '\s*(?:[,&\-–—]|(?:đến|tới|và|hoặc|hay)(?![\p{L}\p{M}]))\s*';
+
+    public const string DAYS_END = '(?=\s*(?:\z|[\r\n;!?)&\-–—\x01]|[.,:](?!\d)|(?:đến|tới|và|hoặc|hay|hằng|hàng|mỗi|trong|từ|lúc)(?![\p{L}\p{M}])))';
+
     /** Half of what was said last more, as «rưỡi» is. */
     private const string EN_HALF = '\s+and\s+a\s+half(?![\p{L}\p{M}])';
 
     /**
      * Every run of number words in a text, with its place in bytes; `years` when the word «năm» behind it is
-     * the year. A run may hold no number («hàng trăm»): value() tells.
+     * the year. A run may hold no number («hàng trăm»): value() tells. What stands behind «thứ», «tháng» and
+     * «quý» is passed over, unless $named: names() was asked for the days, months and quarters before.
      *
      * @return list<array{words: list<string>, start: int, end: int, years: bool}>
      *
      * @throws RuntimeException when the text cannot be read
      */
-    public static function in(string $text): array
+    public static function in(string $text, bool $named = false): array
     {
         $vi = implode('|', [...array_keys(self::VI_DIGITS), 'mười', 'mươi', 'chục', 'trăm', 'linh', 'lẻ', 'rưỡi', ...array_keys(self::VI_SCALES)]);
         $large = implode('|', ['hundred', ...array_keys(self::EN_SCALES)]);
         $en = implode('|', [...array_keys(self::EN_DIGITS), $large]);
         // «thứ ba», «tháng hai» name a day and a month; the «trăm» of «phần trăm» is the unit's
-        $runs = '/(?<![\p{L}\d])(?<!thứ )(?<!tháng )(?<!quý )(?<!phần )(?:(?:'.$vi.')(?![\p{L}\p{M}])(?:\s+(?:'.$vi.')(?![\p{L}\p{M}]))*+|(?:(?:half\s+)?an?\s+(?=(?:'.$large.')(?![\p{L}\p{M}])))?(?:'.$en.')(?![\p{L}\p{M}])(?:'.self::EN_HALF.'|(?:\s+and\s+|[\s\-]+)(?:'.$en.')(?![\p{L}\p{M}]))*+)/iu';
+        $runs = '/(?<![\p{L}\d])'.($named ? '' : '(?<!thứ )(?<!tháng )(?<!quý )').'(?<!phần )(?:(?:'.$vi.')(?![\p{L}\p{M}])(?:\s+(?:'.$vi.')(?![\p{L}\p{M}]))*+|(?:(?:half\s+)?an?\s+(?=(?:'.$large.')(?![\p{L}\p{M}])))?(?:'.$en.')(?![\p{L}\p{M}])(?:'.self::EN_HALF.'|(?:\s+and\s+|[\s\-]+)(?:'.$en.')(?![\p{L}\p{M}]))*+)/iu';
         if (preg_match_all($runs, $text, $matches, PREG_OFFSET_CAPTURE) === false) {
             throw new RuntimeException(preg_last_error_msg());
         }
@@ -57,6 +69,56 @@ final class SpokenNumbers
         }
 
         return $found;
+    }
+
+    /**
+     * The number of every day of the week, month and quarter named in Vietnamese words («thứ bảy», «thứ hai,
+     * tư, sáu», «tháng mười một», «quý hai», «quý II»), with the place of its words in bytes. «lần thứ hai» is
+     * read as one. No name is what counts behind them («mỗi tháng hai lần», «tháng ba triệu»), the «năm» that is
+     * the year («ngày tháng năm sinh») and the «ba» of a father («mọi thứ ba mẹ cần»).
+     *
+     * @return list<array{int, int, int}> start, end, number
+     *
+     * @throws RuntimeException when the text cannot be read
+     */
+    public static function names(string $text): array
+    {
+        $year = 'năm(?!\s+(?:nay|ngoái|sinh|(?:19|20)\d{2}(?!\d)))';
+        $words = static fn (array $of): string => '(?>'.str_replace(['năm', 'ba|'], [$year, 'ba(?!'.PostFigures::NO_THREE.')|'], implode('|', array_keys($of))).')(?![\p{L}\p{M}])'
+            .'(?!\s+(?:mươi|chục|trăm|linh|lẻ|rưỡi|phần|'.implode('|', array_keys(self::VI_SCALES)).')(?![\p{L}\p{M}]))';
+        $day = $words(array_diff_key(self::MONTHS, ['giêng' => 0, 'chạp' => 0, 'một' => 0]));
+        $none = '(?<!mỗi\s)(?<!một\s)(?<!hàng\s)(?<!hằng\s)(?<![\p{L}\d])';
+        $behind = '(?!\s+lần(?![\p{L}\p{M}]))';
+        $patterns = [
+            [self::MONTHS, '/(?<![\p{L}\d])thứ\s+(?:'.$day.'|\d(?!\d))(?:'.self::DAYS_BETWEEN.'(?:'.$day.'|\d(?!\d))'.self::DAYS_END.')*/iu', '/(?<![\p{L}\p{M}])'.$day.'/iu'],
+            [self::MONTHS, '/'.$none.'(?:(?<!ngày\s)(?<!ngày,\s)(?<!những\s)(?<!các\s)(?<!bao\s)|(?=tháng\s+(?!năm)))tháng\s+\K'.$words(self::MONTHS).$behind.'/iu', null],
+            [self::QUARTERS, '/'.$none.'quý\s+\K'.$words(self::QUARTERS).$behind.'/iu', null],
+        ];
+        $names = [];
+        foreach ($patterns as [$values, $pattern, $each]) {
+            foreach (self::matches($pattern, $text) as [$found, $start]) {
+                foreach ($each === null ? [[$found, 0]] : self::matches($each, $found) as [$word, $at]) {
+                    $names[$start + $at] = [$start + $at, $start + $at + strlen($word), $values[mb_strtolower((string) preg_replace('/\s+/u', ' ', $word))]];
+                }
+            }
+        }
+        ksort($names);
+
+        return array_values($names);
+    }
+
+    /**
+     * @return list<array{string, int}>
+     *
+     * @throws RuntimeException when the pattern gives up on the text
+     */
+    private static function matches(string $pattern, string $text): array
+    {
+        if (preg_match_all($pattern, $text, $matches, PREG_OFFSET_CAPTURE) === false) {
+            throw new RuntimeException(preg_last_error_msg());
+        }
+
+        return $matches[0];
     }
 
     /**

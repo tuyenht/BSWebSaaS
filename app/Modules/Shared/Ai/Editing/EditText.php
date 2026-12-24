@@ -61,7 +61,7 @@ final class EditText
 
     /**
      * $answer with the tags of $source, each with the attributes it has there; null when it does not hold
-     * exactly those tags in their order, left one without its words, or put the words of one link on another.
+     * exactly those tags in their order, left one without its words, or changed where a link leads.
      */
     public static function keepTags(string $source, string $answer): ?string
     {
@@ -78,39 +78,63 @@ final class EditText
         return $has === $gives && preg_match_all(self::EMPTY_PAIR, $kept) <= preg_match_all(self::EMPTY_PAIR, $source) && self::linksKeepWords($source, $kept) ? $kept : null;
     }
 
-    /** Whether every link of $text whose words are those of a link of $source leads where that one does. */
+    /**
+     * Whether the links of $text lead where those of $source do. A link with the words or the picture of one of
+     * the source leads where that one does. The others, whose words are new, are told by their order alone: they
+     * stand in the order of the links of the source that no words or picture told.
+     */
     private static function linksKeepWords(string $source, string $text): bool
     {
+        $has = self::links($source);
         $leads = [];
-        foreach (self::links($source) as [$tag, $words]) {
-            $leads[$words][] = $tag;
+        foreach ($has as [$tag, $marks]) {
+            foreach ($marks as $mark) {
+                $leads[$mark][] = $tag;
+            }
         }
-        foreach (self::links($text) as [$tag, $words]) {
-            if (isset($leads[$words]) && ! in_array($tag, $leads[$words], true)) {
-                return false;
+        $left = array_column($has, 0);
+        $new = [];
+        foreach (self::links($text) as [$tag, $marks]) {
+            $known = array_filter($marks, static fn (string $mark): bool => isset($leads[$mark]));
+            foreach ($known as $mark) {
+                if (! in_array($tag, $leads[$mark], true)) {
+                    return false;
+                }
+            }
+            if ($known === []) {
+                $new[] = $tag;
+            } elseif (($place = array_search($tag, $left, true)) !== false) {
+                unset($left[$place]);
             }
         }
 
-        return true;
+        return $new === array_values($left);
     }
 
-    /** @return list<array{string, string}> the opening tag of each link with words, and its words in small letters without their marks */
+    /**
+     * The opening tag of each link and what it is told by: its words in small letters without their marks, and
+     * the tags of its pictures (address and description, which an edit may not change).
+     *
+     * @return list<array{string, list<string>}>
+     */
     private static function links(string $text): array
     {
         $links = [];
         $open = null;
         $inside = '';
+        $pictures = [];
         foreach (preg_split('/('.substr(TranslatedMarkup::TAG, 1, -2).')/i', $text, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [] as $i => $part) {
             $name = $i % 2 === 1 ? (self::names($part)[0] ?? '') : '';
             if ($name === '<a') {
-                [$open, $inside] = [$part, ''];
+                [$open, $inside, $pictures] = [$part, '', []];
             } elseif ($name !== '</a') {
                 $inside .= $part;
+                if ($name === '<img') {
+                    $pictures[] = $part;
+                }
             } elseif ($open !== null) {
                 $words = trim(mb_strtolower(preg_replace('/[^\p{L}\p{N}]+/u', ' ', self::plain($inside)) ?? $inside));
-                if ($words !== '') {
-                    $links[] = [$open, $words];
-                }
+                $links[] = [$open, $words === '' ? $pictures : [$words, ...$pictures]];
                 $open = null;
             }
         }
