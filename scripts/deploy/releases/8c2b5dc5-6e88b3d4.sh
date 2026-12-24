@@ -112,7 +112,8 @@ HOST=ckanvinh.vn
 PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem-tap-lo-vf7 /du-an /tin-tuc /khanh-thanh-nha-may-so-3 /doi-tac /lien-he /cam-on /chinh-sach-bao-mat /nang-luc /ho-so-nang-luc /thiet-ke-lap-trinh /tuyen-dung /vi/lien-he /en /sitemap.xml /robots.txt '/tim-kiem?q=jig' '/tim-kiem/goi-y?q=jig' /khong-co-trang-nay /admin /admin/login /admin/forgot-password /admin/session/state '/admin/locale?set=vi')
 
 # Classes that need a human look and are in this range (the engine stops if this differs from what it finds)
-DECLARED=(migration schedule)
+# data: only database/page-templates/README.md, a text for people; no template changes and nothing is loaded
+DECLARED=(data migration schedule)
 REL_MARKING=2172_01_01_000000_mark_what_the_platforms_staff_did_on_websites
 REL_VALIDATING=2141_01_01_000100_validate_promotion_discount_of_billing_checkout_lines
 MIGRATIONS=(
