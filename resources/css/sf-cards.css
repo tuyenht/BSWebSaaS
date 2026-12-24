@@ -112,6 +112,11 @@
     flex: 1;
 }
 
+/* Whatever part comes last keeps the same room below it. */
+.entry-grid__card > :last-child {
+    padding-bottom: 1rem;
+}
+
 .entry-grid__empty {
     color: var(--sch-body, var(--color-text-secondary));
     font-style: italic;
@@ -513,6 +518,15 @@
 
 .sf-band--dark .sf-card--project .sf-card__title {
     color: var(--color-primary);
+}
+
+.sf-band--dark .sf-card--project .sf-card__more {
+    color: var(--color-primary-on-dark, var(--color-on-dark, #fff));
+}
+
+/* In a block the row's tallest card has no room left above "Xem dự án": the gap is its own. */
+.sf-card--project:not(.sf-card--list) .sf-card__text + .sf-card__more {
+    padding-top: 1rem;
 }
 
 /* An excerpt is body text (not a name), so it alone may be cut at four lines. */

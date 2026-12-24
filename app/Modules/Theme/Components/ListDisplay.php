@@ -171,6 +171,9 @@ final class ListDisplay
         foreach ($parts as $part => $drawn) {
             $parts[$part] = is_bool($props[$part] ?? null) ? $props[$part] : $drawn;
         }
+        if (! ($parts['show_price'] ?? true)) {
+            unset($parts['show_compare']); // the earlier price stands beside the price or not at all
+        }
 
         return $variant === 'news-cards' ? array_replace($parts, self::newsCard($props)) : $parts;
     }

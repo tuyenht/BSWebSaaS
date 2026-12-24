@@ -73,6 +73,8 @@ it('offers each look the parts its cards can draw, in the order of the panel', f
 
     expect($parts('product_grid', 'grid'))->toBe(['show_image', 'show_price', 'show_compare', 'show_badge', 'show_stock'])
         ->and($parts('product_grid', 'overlay'))->toBe(['show_price', 'show_compare', 'show_badge', 'show_stock'])
+        // without the price there is no earlier price to tick; what was saved is not touched
+        ->and(array_keys(ListDisplay::cardParts('product_grid', ['variant' => 'grid', 'show_price' => false, 'show_compare' => true])))->toBe(['show_image', 'show_price', 'show_badge', 'show_stock'])
         ->and($parts('entry_grid', 'news-cards'))->toBe(['show_image', 'show_category', 'show_date', 'show_excerpt', 'show_more'])
         ->and($parts('entry_grid', 'job'))->toBe([])
         ->and($parts('entry_grid', 'zigzag'))->toBe([])
