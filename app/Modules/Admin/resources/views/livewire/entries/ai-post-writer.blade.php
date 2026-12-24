@@ -48,6 +48,10 @@
                         @endforeach
                     </ol>
                 </nav>
+                {{-- here, where no scrolling hides it: a poll out of sight does not run --}}
+                @if ($active)
+                    <span wire:poll.2500ms.visible="poll" wire:key="aw-poll" class="block h-px shrink-0" aria-hidden="true"></span>
+                @endif
             </x-slot:bar>
             <x-slot:footer>
                 @includeWhen($refusal === '' && ! $asks, 'admin::livewire.entries.partials.ai-writer.foot')
@@ -63,9 +67,6 @@
                 @include('admin::livewire.entries.partials.ai-writer.outline')
             @elseif ($refusal === '' && ! $asks && $step === 'draft')
                 @include('admin::livewire.entries.partials.ai-writer.draft')
-            @endif
-            @if ($active)
-                <span wire:poll.2500ms.visible="poll" wire:key="aw-poll" class="block h-px shrink-0" aria-hidden="true"></span>
             @endif
         @endif
     </x-bs-admin::modal>
