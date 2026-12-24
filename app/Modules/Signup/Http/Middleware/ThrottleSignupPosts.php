@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Http\Middleware;
 
+use App\Modules\Signup\Http\Controllers\AbuseReportController;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupMade;
 use Closure;
@@ -14,7 +15,8 @@ use Symfony\Component\HttpFoundation\Response;
  * The sign-up form posts of one network address, counted per minute (PendingSignups::mayPost(),
  * config signup.posts_per_ip_per_minute) in the sign-up store, like every other sign-up limit, before
  * the bot check and the code checks run. Over it, the page is drawn again with a plain message: step 4
- * once this browser made its account («Thử lại», «Mở trang quản trị»), else the step the person is on.
+ * once this browser made its account («Thử lại», «Mở trang quản trị»), else the step the person is on; a
+ * report about a website goes back to its own page, which keeps what was typed.
  */
 final readonly class ThrottleSignupPosts
 {
@@ -24,6 +26,10 @@ final readonly class ThrottleSignupPosts
     public function handle(Request $request, Closure $next): Response
     {
         if (! $this->signups->mayPost((string) $request->ip())) {
+            if ($request->routeIs('signup.report.send')) {
+                return AbuseReportController::again($request, AbuseReportController::TOO_FAST);
+            }
+
             // step 4 only for a pair its account still owns (else step 4 is not found, and step 1
             // drops the pair)
             $made = SignupMade::read($request->session());

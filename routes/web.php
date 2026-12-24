@@ -89,6 +89,7 @@ use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Http\Controllers\MediaUploadController;
+use App\Modules\Signup\Http\Controllers\AbuseReportController;
 use App\Modules\Signup\Http\Controllers\SignupController;
 use App\Modules\Signup\Http\Controllers\SignupHandoffController;
 use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
@@ -312,7 +313,10 @@ if (($signupHost = SignupHost::host()) !== null) {
                 Route::post('/dang-ky/website', [SignupWebsiteController::class, 'complete'])->name('signup.website');
                 Route::post('/dang-ky/thu-lai', [SignupWebsiteController::class, 'retry'])->name('signup.retry');
                 Route::post('/dang-ky/vao-quan-tri', [SignupWebsiteController::class, 'handoff'])->name('signup.handoff');
+                Route::post('/bao-lam-dung', [AbuseReportController::class, 'send'])->name('signup.report.send');
             });
+            // «Báo lạm dụng» on a free-trial website's footer line (Theme's TrialNotices builds the link)
+            Route::get('/bao-lam-dung', [AbuseReportController::class, 'show'])->name('signup.report');
             // step 4, the website being made (its page, or JSON for signup.js), for the account made in this browser only
             Route::get('/dang-ky/tien-do', [SignupWebsiteController::class, 'progress'])->name('signup.progress');
             // «Địa chỉ xem thử» checked while typing, at step 3 or 4 only (counted per network)

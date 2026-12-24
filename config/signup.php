@@ -27,6 +27,10 @@
 | switch; url is where its button leads, a full http(s) address (anything else = no block). Blank = the
 | sign-up page of the sign-up host while sign-up is open, else no block.
 |
+| report — the limits of the abuse reports about free-trial websites: how many reports one network address
+| may send in an hour, how many reports about one website are taken in an hour, and how many of them are
+| mailed to the support mailbox (support.mailbox) in a day; past that they are stored, not mailed.
+|
 | posts_per_ip_per_minute — how many sign-up form posts (any step) one network address may send in a
 | minute, counted before the bot check: what keeps a flood off Cloudflare and off the code checks.
 |
@@ -66,6 +70,12 @@ return [
     'support_phone' => env('SIGNUP_SUPPORT_PHONE') ?: null,
 
     'support_url' => env('SIGNUP_SUPPORT_URL') ?: null,
+
+    'report' => [
+        'per_ip_per_hour' => (int) env('SIGNUP_REPORTS_PER_IP_PER_HOUR', 5),
+        'per_website_per_hour' => (int) env('SIGNUP_REPORTS_PER_WEBSITE_PER_HOUR', 30),
+        'mails_per_website_per_day' => (int) env('SIGNUP_REPORT_MAILS_PER_WEBSITE_PER_DAY', 10),
+    ],
 
     'trial_ad' => [
         'enabled' => (bool) env('SIGNUP_TRIAL_AD_ENABLED', true),

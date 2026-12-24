@@ -576,18 +576,18 @@ final readonly class SignupController
 
     /**
      * The typed values that go back into a sign-up form after a refusal: these fields only, text only, each cut to
-     * twice the longest of them.
+     * $max characters (twice the longest of the sign-up fields unless the form says otherwise).
      *
      * @param  list<string>  $keys
      * @return array<string, string>
      */
-    public static function kept(Request $request, array $keys): array
+    public static function kept(Request $request, array $keys, int $max = 508): array
     {
         $kept = [];
         foreach ($keys as $key) {
             $value = $request->input($key);
             if (is_string($value)) {
-                $kept[$key] = mb_substr($value, 0, 508);
+                $kept[$key] = mb_substr($value, 0, $max);
             }
         }
 
