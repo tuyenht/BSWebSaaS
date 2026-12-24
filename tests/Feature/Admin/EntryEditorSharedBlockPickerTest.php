@@ -124,7 +124,7 @@ it('lists this website\'s shared blocks, published first then drafts, never anot
             ->and($choices['rows'][2]['draft'])->toBeTrue()
             ->and($choices['rows'][1]['onPage'])->toBeTrue()
             ->and($choices['rows'][0]['onPage'])->toBeFalse()
-            ->and($choices['rows'][1]['meta'])->toBe('Mã: thong-tin-lien-he · VI · Dùng ở 0 nơi')
+            ->and($choices['rows'][1]['meta'])->toBe('Mã: thong-tin-lien-he · '.__('entries.lang_short_vi').' · Dùng ở 0 nơi')
             ->and(json_encode($choices))->not->toContain('Khối của website khác')
             ->and(json_encode($choices))->not->toContain('"id"');
     });
