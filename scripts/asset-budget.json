@@ -66,7 +66,7 @@
     },
     "resources/css/sf-form.css": {
       "js": 0,
-      "css": 3417
+      "css": 3896
     },
     "resources/css/sf-media.css": {
       "js": 0,
@@ -156,12 +156,20 @@
       "js": 0,
       "css": 2531
     },
+    "resources/css/price-page.css": {
+      "js": 0,
+      "css": 3536
+    },
+    "resources/js/price-page.js": {
+      "js": 553,
+      "css": 0
+    },
     "resources/js/signup.js": {
       "js": 1658,
       "css": 0
     },
     "resources/js/sf-lead-form.js": {
-      "js": 1841,
+      "js": 1882,
       "css": 0
     },
     "resources/js/sf-map.js": {
@@ -304,6 +312,10 @@
     },
     "resources/js/page-check.js": {
       "js": 1005,
+      "css": 0
+    },
+    "resources/js/sf-lead-files.js": {
+      "js": 1799,
       "css": 0
     },
     "resources/js/admin-passkey.js": {
