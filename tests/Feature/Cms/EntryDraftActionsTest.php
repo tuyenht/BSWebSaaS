@@ -715,7 +715,7 @@ it('approves a two-language change within its query budget', function (): void {
         $fresh = $entry->fresh();
         $queries = countQueries(fn () => $move->handle($fresh, 'vi', $reviewer, 'approve', $version));
 
-        // Measured 36: the workflow lookup, lock + read, the engine's guard and log (~9); per
+        // The workflow lookup, lock + read, the engine's guard and log (~9); per
         // language the translation read/write and block-usage rebuild (~6), plus the route move and
         // 301 for the one new address (~9); a revision per language (2 each); the storefront search
         // words of each language whose title changed (delete + insert, 2 each); delete, audit and the
