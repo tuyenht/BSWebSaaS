@@ -7,6 +7,7 @@ namespace App\Modules\Theme\Chrome;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Support\SignupHost;
@@ -26,14 +27,16 @@ final readonly class TrialNotices
         private TrialRules $rules,
         private Entitlement $entitlement,
         private CurrentSite $current,
+        private SiteResolver $sites,
     ) {}
 
     /**
-     * `line`: the footer line (the platform's name, and its address when one is set), or null. `ad`: the ad
+     * `line`: the footer line (the platform's name, its address when one is set, and the platform's page to
+     * report this website while its sign-up host is open), or null. `ad`: the ad
      * block's words and link, or null. `adFrom`: the moment the ad block starts showing on a page that does
      * not have it yet, which no kept copy of the page may outlive; null when none is coming.
      *
-     * @return array{line: array{name: string, url: ?string}|null, ad: array{name: string, url: string}|null, adFrom: ?CarbonImmutable}
+     * @return array{line: array{name: string, url: ?string, report: ?string}|null, ad: array{name: string, url: string}|null, adFrom: ?CarbonImmutable}
      */
     public function forPage(): array
     {
@@ -44,7 +47,7 @@ final readonly class TrialNotices
         }
 
         $line = (bool) $this->entitlement->valueFrom($this->settings->plan(TrialRules::FOOTER_NOTICE), TrialRules::FOOTER_NOTICE)
-            ? ['name' => $name, 'url' => SafeLink::web(config('admin.brand.company_url'))]
+            ? ['name' => $name, 'url' => SafeLink::web(config('admin.brand.company_url')), 'report' => $this->reportAddress()]
             : null;
 
         $url = self::adAddress();
@@ -56,6 +59,26 @@ final readonly class TrialNotices
         return $from->isFuture()
             ? ['line' => $line, 'ad' => null, 'adFrom' => $from]
             : ['line' => $line, 'ad' => ['name' => $name, 'url' => $url], 'adFrom' => null];
+    }
+
+    /**
+     * «Báo lạm dụng»: the page on the sign-up host that reports this website, in the page's language; null
+     * while that host serves nothing. The website is named by its primary address, the one its pages are
+     * served and kept under, so a kept page never names another website. Its lookup was made for this very
+     * request already (SiteResolver remembers it); only a page drawn off the website's own address asks again.
+     */
+    private function reportAddress(): ?string
+    {
+        $signup = SignupHost::host();
+        if (! config('signup.enabled') || $signup === null) {
+            return null;
+        }
+        $found = $this->sites->resolve(request()->getHost());
+        $host = $found !== null && $found->siteId === $this->current->id()
+            ? $found->primaryHost
+            : $this->sites->primaryHostFor($this->current->id());
+
+        return $host === null ? null : 'https://'.$signup.'/bao-lam-dung?'.http_build_query(['website' => $host, 'lang' => app()->getLocale()]);
     }
 
     /** Where the ad's button leads: the configured address, else the open sign-up host's page; null = no ad. */

@@ -8,7 +8,9 @@ use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
 use App\Modules\Tenancy\Actions\SetSitePlan;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Chrome\TrialNotices;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -113,6 +115,35 @@ describe('the footer line', function (): void {
 
         expect(tnGet($this)->getContent())->toContain('<span class="sf-trl__name">Nền Tảng Thử</span>')->not->toContain('sf-trl__link');
     })->with(['', null, 'javascript:alert(1)']);
+
+    it('links to the platform’s page that reports this very website, in the page’s language', function (): void {
+        tnOn(tnPlan(true));
+
+        $html = (string) tnGet($this)->assertOk()->getContent();
+        expect($html)->toContain('Báo lạm dụng')
+            ->and(preg_match('/<a class="sf-trl__report" href="([^"]+)" rel="nofollow">/', $html, $match))->toBe(1)
+            ->and(html_entity_decode($match[1]))->toBe('https://signup.test/bao-lam-dung?website=a.test&lang=vi');
+
+        tnNewRequest();
+        $this->get(html_entity_decode($match[1]))->assertOk()->assertSee('<b>a.test</b>', false);
+    });
+
+    it('names the website by its primary address when the page is drawn off that address', function (): void {
+        tnOn(tnPlan(true));
+        app(Tenancy::class)->enter(1, function (): void {
+            app()->instance('request', Request::create('https://b.test/'));
+
+            expect(app(TrialNotices::class)->forPage()['line']['report'] ?? null)
+                ->toBe('https://signup.test/bao-lam-dung?website=a.test&lang='.app()->getLocale());
+        });
+    });
+
+    it('has no report link while the page it leads to is not served', function (): void {
+        tnOn(tnPlan(true));
+        config(['signup.enabled' => false]);
+
+        expect(tnGet($this)->getContent())->toContain('class="sf-trl"')->not->toContain('sf-trl__report');
+    });
 
     it('is absent on a paid website', function (): void {
         tnOn(tnPlan(false));
