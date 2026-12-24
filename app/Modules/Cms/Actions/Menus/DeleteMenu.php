@@ -9,12 +9,14 @@ use App\Modules\Cms\Exceptions\MenuChangeRejectedException;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Identity\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 /**
  * Delete a menu with its items and assignments (foreign keys cascade). A menu the website still
  * shows somewhere is kept unless the caller confirms — the region would otherwise fall back to the
- * default-language menu or show nothing, which should never happen by accident.
+ * default-language menu or show nothing, which should never happen by accident. The website's last
+ * menu is never deleted, confirmed or not.
  */
 final readonly class DeleteMenu
 {
@@ -26,11 +28,19 @@ final readonly class DeleteMenu
     {
         Gate::forUser($actor)->authorize('delete', $menu);
 
-        if (! $evenIfAssigned && $menu->assignments()->exists()) {
-            throw new MenuChangeRejectedException('menu_in_use');
-        }
+        DB::transaction(function () use ($menu, $evenIfAssigned): void {
+            // Every menu of the website is locked, in one order, before looking for another one: two
+            // deletes at once take turns, and the second no longer sees what the first removed.
+            $others = Menu::query()->orderBy('id')->lockForUpdate()->pluck('id')->reject(fn (mixed $id): bool => $id === $menu->id);
+            if ($others->isEmpty()) {
+                throw new MenuChangeRejectedException('menu_last');
+            }
+            if (! $evenIfAssigned && $menu->assignments()->exists()) {
+                throw new MenuChangeRejectedException('menu_in_use');
+            }
 
-        $menu->delete();
+            $menu->delete();
+        });
 
         Audit::record('cms.menu.deleted', [
             'auditable_type' => Menu::class,
