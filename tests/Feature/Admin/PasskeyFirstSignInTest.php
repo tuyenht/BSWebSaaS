@@ -104,10 +104,10 @@ function pfKey(User $user, string $host = PF_SITE, bool $synced = false): SoftPa
     });
 }
 
-function pfStaff(): User
+function pfStaff(string $role = 'super_admin'): User
 {
     $staff = User::factory()->create();
-    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
 
     return $staff;
@@ -233,9 +233,7 @@ it('lets only the website’s owner turn its switch, on record once per change',
 
 it('lets only a super admin of the platform turn the console’s switch, on record once per change', function (): void {
     $super = pfStaff();
-    $support = User::factory()->create();
-    app(PlatformAccess::class)->onPlatform(fn () => $support->assignRole('support'));
-    app(PlatformAccess::class)->forgetMemo();
+    $support = pfStaff('support');
     $set = fn (User $actor, bool $on): bool => pfOn(PF_CONSOLE, fn (): bool => app(PasskeyFirstSwitch::class)->setConsole($actor, $on));
 
     expect(fn () => $set($support, true))->toThrow(AuthorizationException::class)
@@ -302,14 +300,14 @@ it('signs a member in on a website with a passkey alone', function (bool $typed)
         ->and(pfAudit())->toBe([['action' => 'auth.login.succeeded', 'label' => $user->email, 'meta' => ['factor' => 'passkey_primary']]]);
 })->with(['no email typed' => false, 'email typed first' => true]);
 
-it('signs platform staff in on the console with a passkey that cannot be copied', function (): void {
+it('signs platform staff in on the console with a passkey that cannot be copied', function (string $role): void {
     pfSwitchOn(PF_CONSOLE);
-    $staff = pfStaff();
+    $staff = pfStaff($role);
 
     expect(pfTry(pfKey($staff, PF_CONSOLE), host: PF_CONSOLE))->toBe('signed_in')
         ->and(Auth::id())->toBe($staff->id)
         ->and(pfAudit())->toBe([['action' => 'auth.login.succeeded', 'label' => $staff->email, 'meta' => ['factor' => 'passkey_primary']]]);
-});
+})->with(['super_admin', 'support']);
 
 it('goes back to the page that asked to sign in', function (): void {
     pfSwitchOn();
@@ -658,9 +656,9 @@ it('refuses on the console whoever is not platform staff, and keeps the try coun
     $this->assertGuest();
 });
 
-it('answers platform staff on a website exactly like a passkey that did not prove it', function (bool $synced): void {
+it('answers platform staff on a website exactly like a passkey that did not prove it', function (bool $synced, string $role): void {
     pfSwitchOn();
-    $key = pfKey(pfStaff(), synced: $synced);
+    $key = pfKey(pfStaff($role), synced: $synced);
 
     $wrong = pfOn(PF_SITE, function () use ($key): array {
         pfOptions();
@@ -672,25 +670,27 @@ it('answers platform staff on a website exactly like a passkey that did not prov
     expect($right)->toBe($wrong)->toBe(['result' => 'refused'])
         ->and(pfAudit()[1])->toBe(pfAudit()[0])
         ->and(RateLimiter::attempts(pfIpKey()))->toBe(2);
-})->with(['kept on one device' => false, 'synced' => true]);
+})->with(['kept on one device' => false, 'synced' => true])->with(['super_admin', 'support']);
 
-it('refuses platform staff whose passkey may be copied, by the flag kept or the one in the answer', function (): void {
+it('refuses platform staff whose passkey may be copied', function (string $role): void {
     pfSwitchOn(PF_CONSOLE);
-    $staff = pfStaff();
+    $staff = pfStaff($role);
     $synced = pfKey($staff, PF_CONSOLE, synced: true);
     expect(pfTry($synced, host: PF_CONSOLE))->toBe('synced_key')
         ->and(pfAudit())->toBe([['action' => 'auth.login.failed', 'label' => $staff->email, 'meta' => ['reason' => 'passkey_synced']]])
         ->and(RateLimiter::attempts(pfIpKey()))->toBe(1);
-
-    // a record without the flag proves nothing, whatever the answer says
-    $forget = fn () => DB::connection('pgsql_admin')->table('user_passkeys')->update(['credential' => DB::raw("credential - 'backupEligible'")]);
-    $plain = pfKey($staff, PF_CONSOLE);
-    $forget();
-    expect(pfTry($plain, host: PF_CONSOLE))->toBe('synced_key');
-    $forget();
-    expect(pfOn(PF_CONSOLE, fn (): array => pfReturned(pfVerify($plain->get(pfOptions(), backupEligible: true)))))->toBe(['result' => 'synced_key']);
     $this->assertGuest();
-});
+})->with(['super_admin', 'support']);
+
+it('goes by the signed copy flag when the record has none, the same at every try', function (bool $synced, string $result): void {
+    pfSwitchOn(PF_CONSOLE);
+    $key = pfKey(pfStaff(), PF_CONSOLE, synced: $synced);
+    DB::connection('pgsql_admin')->table('user_passkeys')->update(['credential' => DB::raw("credential - 'backupEligible'")]);
+
+    expect(pfTry($key, host: PF_CONSOLE))->toBe($result);
+    pfOn(PF_CONSOLE, fn () => Auth::logout());
+    expect(pfTry($key, host: PF_CONSOLE))->toBe($result);
+})->with(['kept on one device' => [false, 'signed_in'], 'synced' => [true, 'synced_key']]);
 
 it('refuses an answer whose copy flag is not the one kept', function (): void {
     pfSwitchOn(PF_CONSOLE);

@@ -297,15 +297,13 @@ final readonly class PasskeyService
                 return new PasskeyProof(PasskeyCheck::Unknown);
             }
             $user = User::query()->find($passkey->user_id);
-            // read before the check below fills in a flag the record does not have yet
-            $deviceBound = ($passkey->credential['backupEligible'] ?? null) === false
-                && ! $assertion->authenticatorData->isBackupEligible();
             if (! $user instanceof User || ($assertion->userHandle ?? '') === ''
                 || ! $this->proved($passkey, $user, $host, $assertion, $options)) {
                 return new PasskeyProof(PasskeyCheck::Refused);
             }
 
-            return new PasskeyProof(PasskeyCheck::Passed, $user, $deviceBound);
+            // the flag is signed, and proved() refuses one that differs from the flag on record
+            return new PasskeyProof(PasskeyCheck::Passed, $user, ! $assertion->authenticatorData->isBackupEligible());
         });
     }
 

@@ -27,14 +27,15 @@ use Illuminate\Support\Str;
  * check first, as the password form does. Here, in the password form's order and with its answers:
  * - on the console, whoever is not platform staff is refused like a wrong passkey, on record as there;
  * - on a website, platform staff are refused like a wrong passkey;
- * - the ceilings are cleared only after those two;
+ * - platform staff with a passkey that may be copied to another device are told so;
+ * - the ceilings are cleared only after those three;
  * - an email not verified yet signs nobody in and gets a fresh link;
  * - a second step paused by too many wrong codes pauses this way too (a passkey at step two waits
  *   there as well).
  * Whether the person may enter this website is asked where it is after a password (EnsureTenantMember).
  *
- * Platform staff also need a passkey that cannot be copied to another device, told by the flag kept
- * since the passkey was made and by the one in the signed answer.
+ * Whether a passkey may be copied is told by a flag in the signed answer, which must equal the one kept
+ * since the passkey was made.
  */
 final readonly class PasskeyFirstSignIn
 {

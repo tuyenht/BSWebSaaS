@@ -40,6 +40,9 @@ enum PasskeyFirstResult: string
     /** Platform staff with a passkey that may be copied to other devices: they sign in the ordinary way. */
     case SyncedKey = 'synced_key';
 
-    /** The passkey was right, the account's email is not verified yet: a fresh link was sent. */
+    /**
+     * The passkey was right, the account's email is not verified yet. A fresh link is sent, unless the
+     * address cannot be reached or had its share of links this hour.
+     */
     case EmailUnverified = 'email_unverified';
 }
