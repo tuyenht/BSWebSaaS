@@ -47,8 +47,8 @@ use Tests\Fixtures\StorefrontCards;
  * page and mail that shows them follows; only a super_admin may open it or save.
  */
 
-/** The page opened a second time, on warm caches (measured). */
-const PGS_BUDGET_PAGE = 5;
+/** The page opened a second time, on warm caches (measured); one of them is the console bell's unread count. */
+const PGS_BUDGET_PAGE = 6;
 
 beforeEach(function (): void {
     truncateRbac();
