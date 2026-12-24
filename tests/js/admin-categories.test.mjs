@@ -125,7 +125,7 @@ const CX = {
     cxLine: ':n bài: :from → :section', cxTrashLine: 'Thùng rác: :from → :section', cxLeaveLine: ':n bài rời :from', cxLeaveTrashNote: 'Rời loại này: Thùng rác rời :from',
     cxLeaveTrashLine: 'Thùng rác rời :from', cxLeaveTitle: 'Có :n bài sẽ rời', cxLeaveTrashTitle: 'Thùng rác sẽ rời', mvLock: 'Khóa: :why', cxOk: 'Chuyển :n bài sang :section', mvGoUnder: 'Chuyển ngay dưới :section',
     saveMove: 'Lưu và chuyển :n bài', save: 'Lưu', delOk: 'Xóa chuyên mục', delLead: 'Có :what.', inTrash: 'bài trong Thùng rác', delLeadNone: 'Không có :none', noPosts: 'Chưa có bài', pickTarget: 'Chọn nơi nhận',
-    netFail: 'Mất mạng', mergeInto: 'Gộp vào', attached: 'đang gắn', scopeLegend: 'Phạm vi làm việc', fxMenu: ':n liên kết theo ":name"', delOkMany: 'Xóa :n chuyên mục',
+    netFail: 'Mất mạng', mergeInto: 'Gộp vào', attached: 'đang gắn', scopeLegend: 'Phạm vi làm việc', fxMenu: ':n liên kết theo ":name"', fxMenuLost: ':n liên kết sẽ mất.', fxMenuPick: 'Hãy chọn nơi chuyển.', fxMenuMerge: 'Hãy gộp.', delOkMany: 'Xóa :n chuyên mục',
     scopeAsk: 'Phạm vi của :n người, nhờ quản lý', scopePick: 'Phạm vi của :n người, chọn nơi nhận', scopeFollow: ':n người sẽ viết trong ":name"', scopeWider: ':n người viết được cả ":name" (rộng hơn)',
 };
 const words = new Proxy(CX, { get: (o, k) => (k in o ? o[k] : String(k)) });
@@ -231,6 +231,25 @@ test('an empty category right under its section names no place, promises no menu
     assert.equal(c.delFx.some((x) => x.includes('liên kết')), false);
     await c.delGo();
     assert.deepEqual(removals(calls), [['delete', 'posts', '01A', null, null, null, false, 0]]);
+});
+
+test('menu items that would show nothing any more are said, with the way to keep them', async () => {
+    const lost = (more) => (children, target) => preview({ ...more, ...(target ? { menuLinks: 2 } : { menuLost: 1 }) });
+    const links = (c) => c.delFx.filter((x) => x.includes('liên kết'));
+    const top = dialogs(lost({}));
+    await top.c.openDel('01A'); // empty and right under its section: no place to go
+    assert.deepEqual(links(top.c), ['1 liên kết sẽ mất. Hãy gộp.']);
+
+    const full = dialogs(lost({ items: 3 }));
+    await full.c.openDel('01K');
+    assert.deepEqual(links(full.c), ['2 liên kết theo "Tin công ty"']);
+    full.c.delPick('items', 'detach');
+    await wait(5);
+    assert.deepEqual(links(full.c), ['1 liên kết sẽ mất. Hãy chọn nơi chuyển.']);
+
+    const open = dialogs(lost({ items: 3 }));
+    await open.c.openDel('01A'); // a place is asked for and not picked yet
+    assert.deepEqual(links(open.c), [open.c.del.target ? '2 liên kết theo "' + open.c.delTargetName + '"' : '1 liên kết theo "…"']);
 });
 
 test('an empty category that is somebody\'s limit asks for a place, under a legend of its own', async () => {

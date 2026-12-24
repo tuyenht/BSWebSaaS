@@ -33,6 +33,8 @@ use Illuminate\Support\Facades\Gate;
  *    alone: leavingItems is 0 then);
  *  - menuLinks: the menu links (in the menu trash too) that follow the items onto $target —
  *    none without a target, as DeleteTaxonomy moves them only then;
+ *  - menuLost: without a target, the menu links (not those in the menu trash) that point at what goes and so
+ *    show nothing on the website any more;
  *  - limitedMembers: how many members, and open invitations, are limited to a category that goes (never
  *    who: the viewer may have no right to see the members); limitsWiden: whether $target lies
  *    above what goes, so that a limit moved there also covers the rest under it; mayMoveLimits: whether the delete may move
@@ -138,6 +140,7 @@ final readonly class CategoryDeletePreview
             'sectionChange' => $leaves,
             // Exactly what the delete moves: only onto a target, and the links in the menu trash too.
             'menuLinks' => $target === null ? 0 : MenuItem::withTrashed()->where('routable_type', 'taxonomy')->whereIn('routable_id', $gone)->count(),
+            'menuLost' => $target !== null ? 0 : MenuItem::query()->where('routable_type', 'taxonomy')->whereIn('routable_id', $gone)->count(),
             'limitedMembers' => count($members),
             'limitsWiden' => $members !== [] && $target !== null && in_array($target->id, TaxonomyTree::ancestorsOf($taxonomy->id), true),
             'mayMoveLimits' => $members === [] || $this->delete->mayMoveLimitsOf($taxonomy, $which),

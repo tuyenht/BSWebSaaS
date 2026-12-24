@@ -659,6 +659,10 @@ window.Alpine.data('bsCategories', (cfg) => {
             fx.push(fill(t.fxRedirects, { n: p.categories }));
             if (p.menuLinks && this.delMove && D.target) {
                 fx.push(fill(t.fxMenu, { n: p.menuLinks, name: this.delTargetName }));
+            } else if (p.menuLost && !D.target && this.delMove && this.delAsksPlace) {
+                fx.push(fill(t.fxMenu, { n: p.menuLost, name: '…' })); // a place is still to be picked
+            } else if (p.menuLost) {
+                fx.push(fill(t.fxMenuLost, { n: p.menuLost }) + ' ' + (this.delMove ? t.fxMenuMerge : t.fxMenuPick));
             }
             if (!D.merge && D.children === 'lift' && p.children) {
                 fx.push(fill(t.fxKidsUp, { n: p.children, parent: parent && !parent.locked ? '"' + parent.name + '"' : parent ? '"' + parent.name + '"' : t.outer }));

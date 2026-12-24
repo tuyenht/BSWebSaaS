@@ -629,8 +629,9 @@ it('counts in the delete preview exactly the menu links the delete moves', funct
         return [$source, $target];
     });
 
-    expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid)['menuLinks'])->toBe(0)   // no target: the delete moves none
-        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid)['menuLinks'])->toBe(2);
+    // no target: the delete moves none, and the one on the menu shows nothing any more
+    expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid))->toMatchArray(['menuLinks' => 0, 'menuLost' => 1])
+        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid))->toMatchArray(['menuLinks' => 2, 'menuLost' => 0]);
 
     $deleted = cxCall($this->editor, 'delete', 'tin-tuc', $source->ulid, null, 'reassign', $target->ulid);
     expect($deleted)->toMatchArray(['ok' => true, 'menu_links' => 2]);
@@ -783,7 +784,7 @@ it('previews "Bỏ gắn" as the delete does it: no target, so no menu link foll
     });
 
     expect(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid, false, 'reassign')['menuLinks'])->toBe(1)
-        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid, false, 'detach')['menuLinks'])->toBe(0)
+        ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid, false, 'detach'))->toMatchArray(['menuLinks' => 0, 'menuLost' => 1])
         ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', null, false, 'nowhere'))->toMatchArray(['ok' => false, 'reason' => 'input_invalid'])
         ->and(cxCall($this->editor, 'deletePreview', 'tin-tuc', $source->ulid, 'lift', $target->ulid, true, 'detach'))->toMatchArray(['ok' => false, 'reason' => 'input_invalid']);
 
