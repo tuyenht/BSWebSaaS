@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Testing\Fakes\NotificationFake;
 
 /*
  * The welcome mail (board mail 2k), sent once when the account of a sign-up is made, and the closing
@@ -86,7 +87,30 @@ it('mails the address the account was made with when the email was changed befor
     Notification::assertSentTimes(SignupWelcomeNotification::class, 1);
 });
 
-it('mails no welcome for an account that was rolled back, however late in its transaction', function (): void {
+it('queues the welcome after the account is committed, not inside its transaction', function (): void {
+    Queue::fake();
+    $token = spProved();
+    $sender = new class extends NotificationFake
+    {
+        /** @var list<int> how many transactions were open when each welcome was handed over */
+        public array $open = [];
+
+        public function send($notifiables, $notification): void
+        {
+            if ($notification instanceof SignupWelcomeNotification) {
+                $this->open[] = DB::transactionLevel();
+            }
+            parent::send($notifiables, $notification);
+        }
+    };
+    Notification::swap($sender);
+    $before = DB::transactionLevel();
+
+    expect(spComplete($token)->ok())->toBeTrue()
+        ->and($sender->open)->toBe([$before]);
+});
+
+it('mails no welcome for an account that was rolled back', function (): void {
     Queue::fake();
     $token = spProved();
     // the progress record is the last thing the transaction writes
