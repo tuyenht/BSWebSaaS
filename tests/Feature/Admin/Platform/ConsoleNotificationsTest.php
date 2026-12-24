@@ -115,6 +115,8 @@ it('gives each promotion notice a shape and a colour of its own, and a search hi
     preg_match('~\sd="([^"]+)"~', Blade::render('<x-bs-admin::icon :name="$icon" />', ['icon' => $icon]), $shape);
 
     $html = Livewire::actingAs($me)->test(Notifications::class)->assertSee('Tết 2027, Trần Minh Thư…')->assertDontSee('máy phay 5 trục')->html();
+    // without Livewire's block markers
+    $html = (string) preg_replace('~<!--\[if (?:END)?BLOCK\]><!\[endif\]-->~', '', $html);
     expect($shape[1] ?? '')->not->toBe('')
         ->and($html)->toMatch('~<span class="[^"]*\b'.$tone.'\b[^"]*"[^>]*>\s*<svg[^>]*>\s*<path[^>]*\bd="'.preg_quote($shape[1], '~').'"~');
 })->with([

@@ -9867,7 +9867,7 @@
     "admin.account.tfa_gone": "开启两步验证超过 10 分钟或账号已有变动，因此没有做任何更改。请点击“开启两步验证”重新开始。",
     "admin.account.tfa_plat_chip": "平台人员必须开启",
     "admin.account.tfa_plat_need_body": "平台人员必须开启。按照下方「两步验证」卡片中的 3 个步骤操作，约需 2 分钟。",
-    "admin.account.tfa_plat_need_body_no_password": "平台员工必须启用。此账户还没有密码（通过 Google/Facebook 登录），需要先设置密码：请退出登录，在登录页点击“忘记密码”设置密码，然后按照下方“两步验证”卡片中的 3 个步骤操作。",
+    "admin.account.tfa_plat_need_body_no_password": "平台人员必须开启。此账户还没有密码（通过 Google/Facebook 登录），需要先设置密码：请退出登录，在登录页点击“忘记密码”设置密码，然后按照下方「两步验证」卡片中的 3 个步骤操作。",
     "admin.account.tfa_plat_need_title": "在平台上工作前，请先开启两步验证。",
     "admin.account.dlg_disable_title": "关闭两步验证？",
     "admin.account.dlg_disable_body": "账户将只靠密码保护。系统会记录此操作，并向您的通知铃和邮箱发送警告。重新开启需从头扫描二维码。",
