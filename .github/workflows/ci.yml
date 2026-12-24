@@ -889,6 +889,21 @@ jobs:
       - name: Render admin screens (no login)
         run: php artisan test tests/Tools/RenderAdminPreviewTest.php
 
+      # The screens just rendered (seeded data, all of it already in this repository) and their styles and
+      # scripts, kept three days, so that a change can be looked at in a browser without rendering all of
+      # them again on the shared dev server.
+      # continue-on-error: a report, it must never be why the job goes red.
+      - name: Upload the admin screens
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@v7
+        with:
+          name: admin-screens
+          path: |
+            storage/app/admin-preview
+            public/build
+          retention-days: 3
+
       - name: Admin a11y (axe · structural WCAG 2A/2AA)
         run: node scripts/admin-preview/axe.mjs
 

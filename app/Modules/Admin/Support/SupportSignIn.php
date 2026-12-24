@@ -27,6 +27,8 @@ use Illuminate\Validation\ValidationException;
  *  - The same rules are checked when the link is issued and again when it is redeemed: the staff
  *    member holds platform.sites.impersonate, the site is active, its owner allows support
  *    sign-in, and the target is a member of the site — never the staff member, never platform staff.
+ *  - It works only while the staff member signs in the way they did when it was issued: an address
+ *    or a password changed since (an email change taken back, for one) makes it any dead link.
  *  - Each link starts a session with its own code (a ulid): the "issued" row carries it, the link
  *    hands it to SupportSession, and every row of the session then carries it too.
  *  - A session ends from the console too (end()), and a staff member has one open session at a
@@ -73,6 +75,7 @@ final readonly class SupportSignIn
         $sessionUlid = (string) Str::ulid();
         Cache::put(self::CACHE_PREFIX.hash('sha256', $token), [
             'staff_id' => Cast::int($staff->getKey()),
+            'account' => $staff->signInFingerprint(),
             'member_id' => Cast::int($member->getKey()),
             'site_id' => $siteId,
             'reason' => $reason,
@@ -94,7 +97,7 @@ final readonly class SupportSignIn
      * The link's facts — once — when it was made for this site and this browser. A link issued
      * before sessions had codes has none: session_ulid is null, never ''.
      *
-     * @return array{staff_id: int, member_id: int, reason: string, minutes: int, session_ulid: string|null}|null
+     * @return array{staff_id: int, account: string, member_id: int, reason: string, minutes: int, session_ulid: string|null}|null
      */
     public function redeem(string $token, int $siteId, string $userAgent): ?array
     {
@@ -112,11 +115,25 @@ final readonly class SupportSignIn
 
         return [
             'staff_id' => Cast::int($data['staff_id'] ?? null),
+            'account' => Cast::string($data['account'] ?? null),
             'member_id' => Cast::int($data['member_id'] ?? null),
             'reason' => Cast::string($data['reason'] ?? null),
             'minutes' => Cast::int($data['minutes'] ?? null),
             'session_ulid' => Cast::string($data['session_ulid'] ?? null) ?: null,
         ];
+    }
+
+    /**
+     * The staff member a redeemed link names, or null when the account is gone or no longer signs in
+     * the way $account (its fingerprint when the link was issued) was taken from. The row stays locked
+     * until the request's transaction ends: an email change taken back at this moment either comes
+     * first and is seen here, or waits and then ends the session this link starts.
+     */
+    public function staffOf(int $staffId, string $account): ?User
+    {
+        $staff = User::query()->whereKey($staffId)->lockForUpdate()->first();
+
+        return $staff instanceof User && $staff->signsInAs($account) ? $staff : null;
     }
 
     /**
@@ -196,8 +213,11 @@ final readonly class SupportSignIn
      * Entering a new session ends the staff member's other open ones (on any site, in any
      * browser) as replaced. Call it on the site host after the browser's own session data is gone
      * and before the new session starts, so each row carries the code of the session it ends.
+     *
+     * With no code to spare it ends every session the staff member started, as when their account is
+     * taken back (EmailChangeReversals). $why: what the end rows say ended them.
      */
-    public function endOthers(User $staff, ?string $exceptUlid): void
+    public function endOthers(User $staff, ?string $exceptUlid, string $why = 'replaced'): void
     {
         // Two enters by the same staff member at once: the second waits here until the first
         // request's transaction (which writes its entered row) commits, then sees it and ends it.
@@ -213,7 +233,7 @@ final readonly class SupportSignIn
                 'actor_id' => $staff->getKey(),
                 'actor_label' => $staff->getAttribute('email'),
                 'support_session_ulid' => $code,
-                'meta' => ['why' => 'replaced'],
+                'meta' => ['why' => $why],
             ]);
         }
     }
