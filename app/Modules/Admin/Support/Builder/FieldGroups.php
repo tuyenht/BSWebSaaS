@@ -62,6 +62,17 @@ final class FieldGroups
             && ! ($type === GridCategoryKey::TYPE && $prop === 'taxonomy_slug');
     }
 
+    /**
+     * Whether the builder's panel draws this prop on «Nội dung»: a drawn prop that is not one of the
+     * choices of «Trình bày» (LookRows). The form under a block's row has no tabs and draws them all.
+     *
+     * @param  array<array-key, mixed>  $spec
+     */
+    public static function onContent(string $type, string $prop, array $spec): bool
+    {
+        return self::drawn($type, $prop, $spec) && ! LookRows::holds($type, $prop, $spec);
+    }
+
     /** @param  array<array-key, mixed>  $spec */
     public static function of(string $type, string $prop, array $spec): string
     {
@@ -96,7 +107,7 @@ final class FieldGroups
         foreach ($schema as $prop => $spec) {
             $prop = (string) $prop;
             $spec = is_array($spec) ? $spec : [];
-            if (self::drawn($type, $prop, $spec)) {
+            if (self::onContent($type, $prop, $spec)) {
                 $by[self::of($type, $prop, $spec)][] = $prop;
             }
         }

@@ -21,6 +21,8 @@
 // inside a clipping box when the middle column is narrower, so the page inside never re-flows and
 // the column never scrolls sideways.
 
+import { panelParts } from './admin-builder-panel.js';
+
 export const WIDTHS = { desktop: 1080, tablet: 834, phone: 390 };
 export const CODES = [403, 404, 413, 419, 422, 429, 500, 503]; // BuilderFrameError::CODES
 export const DEBOUNCE = 600;
@@ -212,7 +214,7 @@ export function fieldsIn(panel, i) {
         let value = '';
         let src = '';
         if (el.tagName === 'BUTTON') {
-            src = (el.getAttribute('wire:click') ?? '').startsWith(pick) ? el.parentElement?.querySelector('img')?.getAttribute('src') ?? '' : '';
+            src = (el.getAttribute('wire:click') ?? '').startsWith(pick) ? (el.closest('[data-picker-home]') ?? el.parentElement)?.querySelector('img')?.getAttribute('src') ?? '' : '';
             if (src === '') {
                 continue;
             }
@@ -223,7 +225,7 @@ export function fieldsIn(panel, i) {
             }
             value = el.value;
         }
-        out.push({ value, src, at: el.closest('.prop-list__item') ?? el.closest('label') ?? el, item: el.closest('[data-pb-item]')?.dataset.pbItem ?? '' });
+        out.push({ value, src, at: el.closest('.prop-list__item') ?? el.closest('label, .pb-pic') ?? el, item: el.closest('[data-pb-item]')?.dataset.pbItem ?? '' });
     }
 
     return out;
@@ -311,8 +313,11 @@ function markWith(panel, i, pick, still) {
             }
             const fields = fieldsIn(panel, i);
             const box = panel.querySelector(`[data-pb-groups="${i}"]`);
-            // a form in groups shows at least its group buttons; a field in a closed group is hidden
-            if (!(box ? box.getClientRects().length > 0 : fields.some((f) => f.at.getClientRects().length > 0))) {
+            // the block's own part of the panel; a form in groups shows at least its group buttons (a field
+            // in a closed group, tab or item is hidden)
+            const insp = panel.querySelector(`[data-pb-insp="${i}"]`);
+            const part = insp ?? box;
+            if (!(part ? part.getClientRects().length > 0 : fields.some((f) => f.at.getClientRects().length > 0))) {
                 return ++tries < 30 ? requestAnimationFrame(go) : done(null);
             }
             const k = pick(fields);
@@ -323,6 +328,11 @@ function markWith(panel, i, pick, still) {
             }
             if (!at) {
                 return done(null);
+            }
+            // its tab, and its item opened, before it is scrolled to
+            if (insp) {
+                const Ev = insp.ownerDocument.defaultView.CustomEvent;
+                insp.dispatchEvent(new Ev('pb-at', { detail: { tab: at.closest('[data-pb-pane]')?.dataset.pbPane ?? 'content', item: itemOf(at.closest('[data-pb-item]')?.dataset.pbItem) } }));
             }
             at.classList.add('pb-hit');
             hit.el = at;
@@ -542,6 +552,7 @@ export function builder(cfg) {
         tab: 'lib',
         sel: null,
         q: '',
+        ...panelParts(),
         device: 'desktop',
         menu: false,
         // «Mã trang» (bsPageCode below): its drawer is open
@@ -647,6 +658,7 @@ export function builder(cfg) {
                 this._clip.onmessage = () => this.clipMoved();
             }
             this.$watch('sel', (i) => {
+                this.itemLeft(i);
                 // nothing chosen: no toolbar is waited for any more
                 if (i === null) {
                     this.barWant = false;
@@ -1357,8 +1369,15 @@ export function builder(cfg) {
         },
 
         // an item of «Kiểm tra trước khi đăng»: its block chosen (never let go, as a row pressed again is)
-        pfGo(i) {
+        // («images.2»: the item of its list it is about, opened and marked)
+        pfGo(i, at = null) {
             this.sel = i;
+            this.inspTab = 'content';
+            const it = itemOf(at === null ? null : `${i}.${at}`);
+            const panel = globalThis.document?.getElementById('pb-right');
+            if (it && panel) {
+                markItem(panel, i, it.list, it.n, () => this.sel === i);
+            }
             if (window.matchMedia('(max-width: 1023px)').matches) {
                 this.closeDrawer();
             }

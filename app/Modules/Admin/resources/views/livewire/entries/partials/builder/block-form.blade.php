@@ -8,7 +8,10 @@
      place, data-pb-item: a slider's card chosen here shows that slide in the builder's page); a full list says so
      in place of «Thêm mục»; a «Số liệu» item draws its fields by kind (StatItemForm); a grid's category
      is chosen from the site's categories (CategoryPicker), never typed. With $grouped (the builder's
-     panel) the fields go in board 27's groups (FieldGroups); the inputs are the same either way. --}}
+     panel) the form has two tabs, «Nội dung» and «Trình bày» (the tab stays from block to block:
+     inspTab in admin-builder-panel.js), the fields go in board 27's groups (FieldGroups), the choices
+     about how the block looks move to «Trình bày» (LookRows), and a list of items with several fields
+     shows its items as rows, one opened at a time; the inputs are the same either way. --}}
 @if ($moves ?? true)
 <div class="flex flex-wrap gap-2">
     <x-bs-admin::button variant="outline" color="secondary" size="sm" wire:click="moveUp({{ \Illuminate\Support\Js::from($i) }})" :disabled="$i === 0">
@@ -35,13 +38,28 @@
         // value kept as saved; an article grid's old slug is never typed (its category is picked): FieldGroups::drawn
         $fgProps = [];
         foreach ($fgSchema as $fgProp => $fgSpec) {
-            if (\App\Modules\Admin\Support\Builder\FieldGroups::drawn($block['type'], (string) $fgProp, is_array($fgSpec) ? $fgSpec : [])) {
+            $fgSpec = is_array($fgSpec) ? $fgSpec : [];
+            if (($grouped ?? false)
+                ? \App\Modules\Admin\Support\Builder\FieldGroups::onContent($block['type'], (string) $fgProp, $fgSpec)
+                : \App\Modules\Admin\Support\Builder\FieldGroups::drawn($block['type'], (string) $fgProp, $fgSpec)) {
                 $fgProps[] = (string) $fgProp;
             }
         }
         $fgGroups = [['key' => '', 'label' => '', 'icon' => '', 'props' => $fgProps, 'summary' => '']];
     }
 @endphp
+@if ($grouped ?? false)
+<div class="pb-itabs" role="tablist" aria-label="{{ __('entries.pb.panel') }}" x-on:keydown="inspKey($event)">
+    @foreach (['content' => ['ri-edit-2', 'entries.pb.tab_content'], 'look' => ['ri-palette', 'entries.look_heading']] as $tabKey => [$tabIcon, $tabLabel])
+        <button type="button" role="tab" class="pb-itab" id="pb-itab-{{ $tabKey }}-{{ $i }}" aria-controls="pb-ipane-{{ $tabKey }}-{{ $i }}" data-pb-itab="{{ $tabKey }}"
+                aria-selected="{{ $tabKey === 'content' ? 'true' : 'false' }}" x-bind:aria-selected="inspTab === '{{ $tabKey }}' ? 'true' : 'false'"
+                tabindex="{{ $tabKey === 'content' ? 0 : -1 }}" x-bind:tabindex="inspTab === '{{ $tabKey }}' ? 0 : -1" x-on:click="inspTab = '{{ $tabKey }}'">
+            <x-bs-admin::icon :name="$tabIcon" class="size-[calc(1rem+var(--user-text-boost)*0.5)]" />{{ __($tabLabel) }}
+        </button>
+    @endforeach
+</div>
+<div role="tabpanel" id="pb-ipane-content-{{ $i }}" aria-labelledby="pb-itab-content-{{ $i }}" data-pb-pane="content" x-show="inspTab === 'content'">
+@endif
 <div class="block-props flex min-w-0 flex-col gap-4"@if ($fgChrome) x-data="bsFieldGroups(@js($fgGroups[0]['key']))" x-on:pb-grp="only($event.detail)" data-pb-groups="{{ $i }}"@endif>
   @foreach ($fgGroups as $fg)
     @if ($fgChrome)
@@ -64,14 +82,27 @@
                 $listItems = is_array($block['props'][$prop] ?? null) ? $block['props'][$prop] : [];
                 $listMax = is_int($spec['max'] ?? null) ? $spec['max'] : null;
                 $listFull = $listMax !== null && count($listItems) >= $listMax;
+                // the builder's panel: an item with several fields is a row, opened one at a time (board 27:846)
+                $rows = ($grouped ?? false) && is_array($spec['of'] ?? null) && ! isset($spec['of']['type']);
+                $rowImage = null;
+                foreach ($rows ? $spec['of'] : [] as $ofKey => $ofSpec) {
+                    $rowImage ??= is_array($ofSpec) && ($ofSpec['type'] ?? null) === 'image' ? $ofKey : null;
+                }
                 $isStat = is_array($spec['of'] ?? null) && ! isset($spec['of']['type']) && isset($spec['of']['kind'], $spec['of']['value']);
             @endphp
             <fieldset class="prop-list m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0" wire:key="list-{{ $i }}-{{ $prop }}">
                 <legend class="mb-1 p-0 text-body font-semibold text-text-strong">{{ \App\Modules\Admin\Support\Builder\PropLabel::for($prop) }}</legend>
+                @if ($rows)
+                    <div x-show="itemAt({{ $i }}, '{{ $prop }}') >= 0" style="display: none">
+                        <button type="button" class="pb-ib" x-on:click="itemsAll({{ $i }}, '{{ $prop }}')">
+                            <x-bs-admin::icon name="ri-arrow-left" class="size-[calc(0.875rem+var(--user-text-boost)*0.5)]" />{{ __('entries.pb.all_items') }}
+                        </button>
+                    </div>
+                @endif
                 @foreach ($listItems as $j => $item)
                     @php
                         $itemName = '';
-                        foreach (['label', 'title', 'name', 'q'] as $nameKey) {
+                        foreach ($rows ? ['label', 'title', 'name', 'q', 'heading', 'caption'] : ['label', 'title', 'name', 'q'] as $nameKey) {
                             if (is_array($item) && is_string($item[$nameKey] ?? null) && trim($item[$nameKey]) !== '') {
                                 $itemName = trim($item[$nameKey]);
                                 break;
@@ -80,7 +111,36 @@
                         $itemHead = $itemName !== '' ? $itemName : __('entries.item_n', ['n' => $j + 1]);
                         $stat = $isStat && is_array($item) ? \App\Modules\Admin\Support\Builder\StatItemForm::describe($item) : null;
                     @endphp
-                    <div class="prop-list__item flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-3" wire:key="item-{{ $i }}-{{ $prop }}-{{ $j }}" data-pb-item="{{ $i }}.{{ $prop }}.{{ $j }}">
+                    <div class="prop-list__item flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-3" wire:key="item-{{ $i }}-{{ $prop }}-{{ $j }}" data-pb-item="{{ $i }}.{{ $prop }}.{{ $j }}"@if ($rows) x-show="[-1, {{ (int) $j }}].includes(itemAt({{ $i }}, '{{ $prop }}'))"@endif>
+                      @if ($rows)
+                        @php
+                            $rowId = "pb-it-$i-$prop-$j";
+                            $rowUrl = $rowImage !== null && is_array($item) && is_int($item[$rowImage] ?? null) ? ($blockImageUrls[$item[$rowImage]] ?? null) : null;
+                        @endphp
+                        <div class="pb-it">
+                            <button type="button" class="pb-it__o" data-pb-itb="open" aria-expanded="false" aria-controls="{{ $rowId }}" x-bind:aria-expanded="itemAt({{ $i }}, '{{ $prop }}') === {{ (int) $j }} ? 'true' : 'false'" x-on:click="itemOpen({{ $i }}, '{{ $prop }}', {{ (int) $j }})">
+                                <span class="pb-it__no" aria-hidden="true">{{ $j + 1 }}</span>
+                                @if ($rowUrl)
+                                    <img src="{{ $rowUrl }}" alt="" class="pb-it__pic" loading="lazy">
+                                @elseif ($rowImage !== null)
+                                    <span class="pb-it__pic" aria-hidden="true"><x-bs-admin::icon name="ri-image" class="size-4" /></span>
+                                @endif
+                                <span class="pb-it__n">{{ $itemHead }}</span>
+                            </button>
+                            <span class="pb-it__acts">
+                                <button type="button" class="pb-it__b" data-pb-itb="up" x-on:click="itemMove({{ $i }}, '{{ $prop }}', {{ (int) $j }}, -1)" aria-label="{{ __('entries.move_up') }}: {{ $itemHead }}" title="{{ __('entries.move_up') }}" @disabled($j === 0)>
+                                    <x-bs-admin::icon name="ri-arrow-up" class="size-4" />
+                                </button>
+                                <button type="button" class="pb-it__b" data-pb-itb="down" x-on:click="itemMove({{ $i }}, '{{ $prop }}', {{ (int) $j }}, 1)" aria-label="{{ __('entries.move_down') }}: {{ $itemHead }}" title="{{ __('entries.move_down') }}" @disabled($j === count($listItems) - 1)>
+                                    <x-bs-admin::icon name="ri-arrow-down" class="size-4" />
+                                </button>
+                                <button type="button" class="pb-it__b pb-it__b--del" data-pb-itb="del" x-on:click="itemDrop({{ $i }}, '{{ $prop }}', {{ (int) $j }})" aria-label="{{ __('entries.remove_item') }}: {{ $itemHead }}" title="{{ __('entries.remove_item') }}">
+                                    <x-bs-admin::icon name="ri-close" class="size-4" />
+                                </button>
+                            </span>
+                        </div>
+                        <div class="flex min-w-0 flex-col gap-3" id="{{ $rowId }}" x-show="itemAt({{ $i }}, '{{ $prop }}') === {{ (int) $j }}" style="display: none">
+                      @else
                         <div class="flex min-w-0 items-center gap-1">
                             <span class="min-w-0 flex-1 truncate text-body font-semibold text-text-strong" title="{{ $itemHead }}">{{ $itemHead }}</span>
                             <button type="button" class="inline-flex size-11 items-center justify-center rounded text-text-muted hover:bg-surface-muted disabled:opacity-40" wire:click="moveItemUp({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }}, {{ \Illuminate\Support\Js::from($j) }})" aria-label="{{ __('entries.move_up') }}: {{ $itemHead }}" title="{{ __('entries.move_up') }}" @disabled($j === 0)>
@@ -93,6 +153,7 @@
                                 <x-bs-admin::icon name="ri-close" class="size-4" />
                             </button>
                         </div>
+                      @endif
                         @if (isset($spec['of']['type']))
                             @include('admin::livewire.entries.partials.prop-input', ['fieldType' => $spec['of']['type'], 'model' => "blocks.$i.props.$prop.$j", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $item, 'imageUrls' => $blockImageUrls, 'options' => $spec['of']['options'] ?? [], 'describedBy' => $prop === 'product_keys' && is_string($item) && in_array(strtoupper($item), $goneProducts, true) ? ($idp ?? '')."gone-$i-$j" : null])
                         @else
@@ -120,10 +181,19 @@
                         @if ($prop === 'product_keys' && is_string($item) && in_array(strtoupper($item), $goneProducts, true))
                             <span class="error" id="{{ $idp ?? '' }}gone-{{ $i }}-{{ $j }}">{{ __('entries.product_pick_gone') }}</span>
                         @endif
+                      @if ($rows)
+                        </div>
+                      @endif
                     </div>
                 @endforeach
                 @if ($listFull)
                     <p class="m-0 text-caption text-text-muted">{{ __('entries.list_full', ['max' => $listMax]) }}</p>
+                @elseif ($rows)
+                    <div x-show="itemAt({{ $i }}, '{{ $prop }}') < 0">
+                        <x-bs-admin::button variant="outline" color="secondary" size="sm" x-on:click="itemAdd({{ $i }}, '{{ $prop }}')" data-pb-item-add="{{ $i }}.{{ $prop }}">
+                            <x-bs-admin::icon name="ri-add" class="size-4" /> {{ __('entries.add_item') }}
+                        </x-bs-admin::button>
+                    </div>
                 @else
                     <div>
                         <x-bs-admin::button variant="outline" color="secondary" size="sm" wire:click="addItem({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }})">
@@ -155,4 +225,11 @@
     @endif
   @endforeach
 </div>
+@if ($grouped ?? false)
+</div>
+<div role="tabpanel" id="pb-ipane-look-{{ $i }}" aria-labelledby="pb-itab-look-{{ $i }}" data-pb-pane="look" x-show="inspTab === 'look'" style="display: none">
+    @include('admin::livewire.entries.partials.block-look', ['look' => $looks[$i]])
+</div>
+@else
 @include('admin::livewire.entries.partials.block-look', ['look' => $looks[$i]])
+@endif

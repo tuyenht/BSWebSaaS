@@ -15,7 +15,7 @@ use App\Modules\Shared\Support\Cast;
  *
  * @phpstan-import-type Item from PublishChecklist
  *
- * @phpstan-type PanelItem array{err: bool, tag: string, text: string, pick: int|null, href: string|null}
+ * @phpstan-type PanelItem array{err: bool, tag: string, text: string, pick: int|null, at: string|null, href: string|null}
  * @phpstan-type Panel array{state: 'ok'|'err'|'warn', title: string, badge: array{n: int, label: string, err: bool}|null, items: list<PanelItem>}
  */
 final class PreflightPanel
@@ -55,6 +55,8 @@ final class PreflightPanel
                     'tag' => Cast::string(__($item['level'] === 'err' ? 'entries.pf.tag_err' : 'entries.pf.tag_warn')).($several ? ' · '.strtoupper($item['locale']) : ''),
                     'text' => $item['text'],
                     'pick' => $here ? $item['index'] : null,
+                    // the item of the block's list it is about, opened with the block («images.2»)
+                    'at' => $here ? ($item['at'] ?? null) : null,
                     'href' => ! $here && $there !== null
                         ? $there.($item['index'] !== null ? (str_contains($there, '?') ? '&' : '?').self::PICK.'='.$item['index'] : '')
                         : null,

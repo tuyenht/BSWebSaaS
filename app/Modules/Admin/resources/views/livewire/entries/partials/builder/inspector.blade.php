@@ -42,7 +42,7 @@
                 $selName = $isRef ? ($ref['name'] ?? __('entries.ref.gone_name')) : $kind['label'];
             @endphp
             <div class="flex min-h-0 flex-1 flex-col" wire:key="pb-insp-{{ $i }}" x-show="sel === {{ $i }}" style="display: none"
-                 role="group" aria-labelledby="pb-sel-{{ $i }}">
+                 role="group" aria-labelledby="pb-sel-{{ $i }}" data-pb-insp="{{ $i }}" x-on:pb-at="panelAt($event.detail)">
                 <div class="pb-sel">
                     <span class="pb-sel__ic {{ $isRef ? 'bg-[color-mix(in_srgb,var(--color-primary-text)_12%,var(--color-surface))] text-primary-text' : $kind['tint'] }}" aria-hidden="true">
                         <x-bs-admin::icon :name="$isRef ? 'ri-stack' : $kind['icon']" class="size-[calc(1rem+var(--user-text-boost)*0.5)]" />

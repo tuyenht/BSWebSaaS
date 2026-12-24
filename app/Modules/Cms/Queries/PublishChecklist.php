@@ -47,7 +47,7 @@ use Illuminate\Support\Facades\DB;
  * forms, categories, addresses, shared blocks (the errors alone: at most three). A link to a place none of the
  * page's own blocks is asks PageAnchors, which may read the shared blocks' bodies and the layout's slots.
  *
- * @phpstan-type Item array{level: 'err'|'warn', locale: string, index: int|null, text: string}
+ * @phpstan-type Item array{level: 'err'|'warn', locale: string, index: int|null, text: string, at?: string}
  */
 final readonly class PublishChecklist
 {
@@ -288,12 +288,12 @@ final readonly class PublishChecklist
     {
         $schema = $this->components->schemaFor($type);
         $pictures = 0;
-        foreach ($this->pictures($schema, $props) as [$id, $item]) {
+        foreach ($this->pictures($schema, $props) as [$id, $item, $list]) {
             if (self::altOf($refs['alts'][$id] ?? [], $locale) === '') {
                 $pictures++;
-                $out[] = self::item('warn', $locale, $index, $item === null
-                    ? __('entries.pf.alt', ['block' => $name])
-                    : __('entries.pf.alt_item', ['block' => $name, 'n' => $item + 1]));
+                $out[] = $item === null
+                    ? self::item('warn', $locale, $index, __('entries.pf.alt', ['block' => $name]))
+                    : self::item('warn', $locale, $index, __('entries.pf.alt_item', ['block' => $name, 'n' => $item + 1])) + ['at' => $list.'.'.$item];
             }
         }
         foreach ($schema as $key => $spec) {
@@ -415,7 +415,7 @@ final readonly class PublishChecklist
      *
      * @param  array<string, mixed>  $schema
      * @param  array<array-key, mixed>  $props
-     * @return list<array{int, int|null}> media id, the item's place in its list (null: the block's own)
+     * @return list<array{int, int|null, string}> media id, the item's place in its list (null: the block's own), the prop
      */
     private function pictures(array $schema, array $props): array
     {
@@ -425,13 +425,13 @@ final readonly class PublishChecklist
                 continue;
             }
             if (($spec['type'] ?? null) === 'image' && is_int($props[$key] ?? null)) {
-                $found[] = [$props[$key], null];
+                $found[] = [$props[$key], null, $key];
             }
             if (($spec['type'] ?? null) === 'list' && is_array($spec['of'] ?? null) && is_array($props[$key] ?? null)) {
                 foreach (array_values($props[$key]) as $n => $item) {
                     foreach ($spec['of'] as $sub => $subSpec) {
                         if (is_array($subSpec) && ($subSpec['type'] ?? null) === 'image' && is_array($item) && is_int($item[$sub] ?? null)) {
-                            $found[] = [$item[$sub], $n];
+                            $found[] = [$item[$sub], $n, $key];
                         }
                     }
                 }

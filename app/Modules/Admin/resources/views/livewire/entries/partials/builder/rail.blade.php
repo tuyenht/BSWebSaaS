@@ -108,7 +108,7 @@
                             @endphp
                             <li wire:key="pb-pf-{{ $n }}" data-pf-item="{{ $item['err'] ? 'err' : 'warn' }}">
                                 @if ($item['pick'] !== null)
-                                    <button type="button" class="pb-pf__i" x-on:click="pfGo({{ $item['pick'] }})"><x-bs-admin::icon :name="$pfIcon" class="pb-pf__ii size-4 shrink-0" /><span>{!! $pfLine !!}</span></button>
+                                    <button type="button" class="pb-pf__i" x-on:click="pfGo({{ $item['pick'] }}{{ $item['at'] !== null ? ', '.\Illuminate\Support\Js::from($item['at']) : '' }})"><x-bs-admin::icon :name="$pfIcon" class="pb-pf__ii size-4 shrink-0" /><span>{!! $pfLine !!}</span></button>
                                 @elseif ($item['href'] !== null)
                                     <a href="{{ $item['href'] }}" class="pb-pf__i" wire:navigate><x-bs-admin::icon :name="$pfIcon" class="pb-pf__ii size-4 shrink-0" /><span>{!! $pfLine !!}</span></a>
                                 @else

@@ -2,6 +2,8 @@
     The "Trình bày" panel of one block (StyleProps; labels from the page-builder design): colour set,
     background photo, layout and the advanced choices. Each choice goes through Editor::setLook (a
     value that is not listed is ignored); the anchor is typed and made valid on blur.
+    In the page builder's panel ($grouped) it is the whole of «Trình bày»: «Kiểu bố cục» first, and the
+    kind's own choices and list settings (LookRows, Editor::setBlockChoice) inside «Bố cục».
     $i = block index, $block, $look = Editor::looks()[$i], $schemeColours = Editor::schemeColours().
 --}}
 @php
@@ -22,12 +24,28 @@
     $summary = __('entries.look_summary_hide_'.(in_array($hideOn, ['none', 'mobile', 'desktop'], true) ? $hideOn : 'none'))
         .' · '.__('entries.look_summary_motion_'.($motion === 'auto' ? $autoMotion : $motion))
         .(! empty($props['anchor_id']) ? ' · #'.$props['anchor_id'] : '');
+    $inPanel = $grouped ?? false;
+    $ownSchema = $inPanel ? ($schemas[$block['type']] ?? []) : [];
+    $layoutRow = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::layout($block['type'], $ownSchema, $props) : null;
+    $kindRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::choices($block['type'], $ownSchema, $props) : [];
+    $listRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::display($block['type'], $ownSchema, $props) : [];
+    $legendIcon = 'size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0 text-primary-text';
 @endphp
 <fieldset class="block-look" wire:key="look-{{ $i }}">
-    <legend>{{ __('entries.look_heading') }}</legend>
+    <legend @class(['sr-only' => $inPanel])>{{ __('entries.look_heading') }}</legend>
+    @if ($layoutRow !== null)
+        <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-kind">
+            <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-kind">{{ $layoutRow['label'] }}</span>
+            <div class="pb-kinds">
+                @foreach ($layoutRow['options'] as $option)
+                    <button type="button" class="pb-kind" wire:click="setBlockChoice({{ $i }}, '{{ $layoutRow['prop'] }}', '{{ $option['value'] }}')" aria-pressed="{{ $layoutRow['now'] === $option['value'] ? 'true' : 'false' }}">{{ $option['label'] }}</button>
+                @endforeach
+            </div>
+        </div>
+    @endif
 
     <fieldset class="block-look__group">
-        <legend>{{ __('entries.look_scheme') }}</legend>
+        <legend>@if ($inPanel)<x-bs-admin::icon name="ri-palette" :class="$legendIcon" />@endif{{ __('entries.look_scheme') }}</legend>
         <div class="block-look__schemes">
             @foreach (\App\Modules\Theme\Components\StyleProps::SCHEMES as $set)
                 @php $c = $schemeColours[$set]; @endphp
@@ -52,7 +70,7 @@
     </fieldset>
     @unless ($photoBlock)
         <fieldset class="block-look__group" data-picker-home>
-            <legend>{{ __('entries.look_image') }}</legend>
+            <legend>@if ($inPanel)<x-bs-admin::icon name="ri-image" :class="$legendIcon" />@endif{{ __('entries.look_image') }}</legend>
             @if ($look['image'])
                 @if (is_int($props['bg_image'] ?? null) && ! empty($blockImageUrls[$props['bg_image']]))
                     <img src="{{ $blockImageUrls[$props['bg_image']] }}" alt="" class="block-look__photo" width="160" height="90" style="width:160px;height:90px;object-fit:cover;display:block">
@@ -79,7 +97,7 @@
     @endunless
 
     <fieldset class="block-look__group">
-        <legend>{{ __('entries.look_layout') }}</legend>
+        <legend>@if ($inPanel)<x-bs-admin::icon name="ri-layout-4" :class="$legendIcon" />@endif{{ __('entries.look_layout') }}</legend>
         @foreach ($look['split'] ? ['spacing_top', 'spacing_bottom'] : ['spacing'] as $row)
             <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-{{ $row }}">
                 <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-{{ $row }}">{{ __('entries.look_'.$row) }}</span>
@@ -103,6 +121,19 @@
                 </div>
             </div>
         @endforeach
+        @foreach ($kindRows as $row)
+            <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-c-{{ $row['prop'] }}">
+                <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-c-{{ $row['prop'] }}">{{ $row['label'] }}</span>
+                <div class="seg seg-soft">
+                    @foreach ($row['options'] as $option)
+                        <button type="button" wire:click="setBlockChoice({{ $i }}, '{{ $row['prop'] }}', '{{ $option['value'] }}')"@if ($row['prop'] === 'mobile') x-on:click="showPhone({{ \Illuminate\Support\Js::from(__('entries.disp_mobile_said')) }})"@endif aria-pressed="{{ $row['now'] === $option['value'] ? 'true' : 'false' }}">{{ $option['label'] }}</button>
+                    @endforeach
+                </div>
+                @if ($row['note'] !== '')
+                    <p class="block-look__hint">{{ $row['note'] }}</p>
+                @endif
+            </div>
+        @endforeach
         @if ($look['heading'] ?? false)
             {{-- board 27: a block that draws a section heading — its alignment, then its decoration --}}
             <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-heading_align">
@@ -122,6 +153,19 @@
                 </select>
             </div>
         @endif
+        @foreach ($listRows as $row)
+            <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-c-{{ $row['prop'] }}">
+                <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-c-{{ $row['prop'] }}">{{ $row['label'] }}</span>
+                <div class="seg seg-soft">
+                    @foreach ($row['options'] as $option)
+                        <button type="button" wire:click="setBlockChoice({{ $i }}, '{{ $row['prop'] }}', '{{ $option['value'] }}')"@if ($row['prop'] === 'mobile') x-on:click="showPhone({{ \Illuminate\Support\Js::from(__('entries.disp_mobile_said')) }})"@endif aria-pressed="{{ $row['now'] === $option['value'] ? 'true' : 'false' }}">{{ $option['label'] }}</button>
+                    @endforeach
+                </div>
+                @if ($row['note'] !== '')
+                    <p class="block-look__hint">{{ $row['note'] }}</p>
+                @endif
+            </div>
+        @endforeach
         <div>
             <button type="button" role="switch" class="switch-row" wire:click="toggleLookSplit({{ $i }})" aria-checked="{{ $look['split'] ? 'true' : 'false' }}">{{ __('entries.look_split') }}</button>
             @foreach (['corner', 'shadow'] as $prop)

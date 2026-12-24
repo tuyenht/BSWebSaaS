@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\BlockKinds;
 use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Builder\LayoutForStorage;
+use App\Modules\Admin\Support\Builder\LookRows;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Cms\Models\ContentBlock;
@@ -20,6 +21,7 @@ use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Components\StyleProps;
@@ -410,6 +412,37 @@ trait EditsBlockList
         } else {
             $props[$prop] = $value;
         }
+        $this->setBlockProp("{$index}.props", $props);
+    }
+
+    /**
+     * One choice of the block's own schema made on the builder's «Trình bày» (LookRows): its layout, a
+     * presentation choice, how its list is laid out. Only a value the schema lists is kept, on a prop
+     * that belongs there; the choice already saved changes nothing. The list's settings count only once
+     * the block has a `layout` (ListDisplay::applies), so the first one on an older block adds it.
+     */
+    public function setBlockChoice(int $index, string $prop, string $value): void
+    {
+        $this->authorizeEditing();
+        $type = $this->blocks[$index]['type'] ?? null;
+        $registry = app(ComponentRegistry::class);
+        if (! is_string($type) || $type === BlockReference::TYPE || ! $registry->has($type)) {
+            return;
+        }
+        $spec = $registry->schemaFor($type)[$prop] ?? null;
+        if (! is_array($spec) || ! LookRows::holds($type, $prop, $spec)
+            || ! in_array($value, is_array($spec['options'] ?? null) ? $spec['options'] : [], true)) {
+            return;
+        }
+
+        $props = $this->lookProps($index);
+        if (($props[$prop] ?? null) === $value) {
+            return;
+        }
+        if (($spec['group'] ?? null) === 'display' && ! ListDisplay::applies($props)) {
+            $props['layout'] = 'auto';
+        }
+        $props[$prop] = $value;
         $this->setBlockProp("{$index}.props", $props);
     }
 
