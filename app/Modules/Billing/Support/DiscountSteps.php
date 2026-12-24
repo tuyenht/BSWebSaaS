@@ -85,6 +85,19 @@ final readonly class DiscountSteps
     }
 
     /**
+     * The steps of one basis of $group that give a discount, lowest first: what a price list tells a buyer.
+     *
+     * @return list<array{0: int, 1: int}> [min_value, discount_bp]
+     */
+    public function steps(string $group, string $basis): array
+    {
+        $steps = array_values(array_filter($this->steps[mb_strtolower($group)][$basis] ?? [], static fn (array $step): bool => $step[1] > 0));
+        usort($steps, static fn (array $a, array $b): int => $a[0] <=> $b[0]);
+
+        return $steps;
+    }
+
+    /**
      * The commitments, in months, $groups offer a step for (their `commitment_months` steps from 1 month
      * on that give a discount), in order: what a quote may be asked to commit to. A step whose row in force
      * gives 0 % offers nothing, so a commitment to it is no commitment the customer could be held to.

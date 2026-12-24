@@ -9,6 +9,7 @@ use App\Modules\Admin\Http\Controllers\LeadExportController;
 use App\Modules\Admin\Http\Controllers\LeadFileDownloadController;
 use App\Modules\Admin\Http\Controllers\MediaFileDownloadController;
 use App\Modules\Admin\Http\Controllers\OAuthController;
+use App\Modules\Admin\Http\Controllers\PricePageController;
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
 use App\Modules\Admin\Http\Controllers\SessionController;
 use App\Modules\Admin\Http\Controllers\SupportBackController;
@@ -191,6 +192,17 @@ Route::domain((string) config('tenancy.platform_host'))
         // guest signs in on the way and lands there after).
         Route::get('/'.config('admin.prefix', 'admin'), fn () => redirect()->route('platform.tenants.index'))
             ->name('platform.admin-address');
+    });
+
+// The platform's public price page, one address per language: read by anyone, so no session and no cookie;
+// the language is the address's, never a visitor's choice kept elsewhere. Closed until it is switched on
+// (config billing.price_page.enabled).
+Route::domain((string) config('tenancy.platform_host'))
+    ->middleware([OwnSpeculationRules::class, 'web'])
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->group(function (): void {
+        Route::get('/bang-gia', [PricePageController::class, 'show'])->name('platform.price-page');
+        Route::get('/en/pricing', [PricePageController::class, 'show'])->name('platform.price-page.en');
     });
 
 // …and any deeper «/admin/…» address there is an unknown console address (the same answer as the

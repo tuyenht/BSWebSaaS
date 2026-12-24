@@ -53,4 +53,19 @@ return [
 
     'past_due_days' => 14,
 
+    /*
+    |--------------------------------------------------------------------------
+    | Public price page
+    |--------------------------------------------------------------------------
+    |
+    | enabled — the one switch of the public price page on the platform's host (/bang-gia, /en/pricing).
+    | Off by default: both addresses then answer "not found", kept out of search engines, with the words
+    | «Bảng giá đang được cập nhật». What the page shows is the sales catalog alone.
+    |
+    */
+
+    'price_page' => [
+        'enabled' => (bool) env('PRICE_PAGE_ENABLED', false),
+    ],
+
 ];

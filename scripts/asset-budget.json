@@ -152,6 +152,14 @@
       "js": 0,
       "css": 2337
     },
+    "resources/css/price-page.css": {
+      "js": 0,
+      "css": 3536
+    },
+    "resources/js/price-page.js": {
+      "js": 553,
+      "css": 0
+    },
     "resources/js/signup.js": {
       "js": 1658,
       "css": 0
