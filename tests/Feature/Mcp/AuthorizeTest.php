@@ -191,6 +191,7 @@ it('asks again whether the person may when they choose', function (Closure $chan
     }],
     'no longer staff' => [fn (User $user) => mcpStaffRole($user, null)],
     'the owner lets no support staff in any more' => [fn () => mcpSupportAccess(false)],
+    'their address is outside the website\'s allowed network' => [fn () => mcpAdminOnlyFrom(['203.0.113.0/24'])],
 ]);
 
 it('says why without naming the platform\'s brand or sending them to the website\'s administrator', function (): void {
