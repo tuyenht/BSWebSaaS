@@ -47,7 +47,7 @@ def run_timings(run_id: str) -> dict[str, float]:
     timings: dict[str, float] = {}
     for job in shards:
         current = None
-        for line in gh('api', f'repos/{REPO}/actions/jobs/{job["databaseId"]}/logs').splitlines():
+        for line in gh('api', f'repos/{REPO}/actions/jobs/{job["databaseId"]}/logs', '--allow-escape-sequences').splitlines():
             line = STAMP.sub('', ANSI.sub('', line))
             if m := CLASS.match(line):
                 current = m.group(1)
