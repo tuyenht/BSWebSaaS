@@ -37,16 +37,36 @@ final class FormPicker
         return is_string($value) && $value !== '' ? $value : FormComponent::DEFAULT_KEY;
     }
 
-    /** @return list<array{key: string, name: string, fields: int}> */
-    public function options(string $locale): array
+    /**
+     * The switched-on forms, up to LIMIT, plus those the form blocks of $blocks show: a chosen form
+     * is never missing for being past the limit.
+     *
+     * @param  array<array-key, mixed>  $blocks
+     * @return list<array{key: string, name: string, fields: int}>
+     */
+    public function options(string $locale, array $blocks = []): array
     {
-        $memo = $this->current->id().'|'.$locale;
+        $chosen = [];
+        foreach ($blocks as $block) {
+            if (is_array($block) && ($block['type'] ?? null) === 'form') {
+                $chosen[] = self::keyOf(Cast::arr($block['props'] ?? null)['form_key'] ?? null);
+            }
+        }
+        $chosen = array_values(array_unique($chosen));
+        sort($chosen);
+        $memo = $this->current->id().'|'.$locale.'|'.implode(',', $chosen);
         if (isset($this->memo[$memo])) {
             return $this->memo[$memo];
         }
 
+        $query = Form::query()->where('status', 'active')->withCount('fields')->orderBy('id');
+        $forms = (clone $query)->limit(self::LIMIT)->get(['id', 'key', 'name', 'site_id']);
+        $past = array_values(array_diff($chosen, Cast::strings($forms->pluck('key')->all())));
+        if ($past !== [] && $forms->count() === self::LIMIT) {
+            $forms = $forms->concat($query->whereIn('key', $past)->get(['id', 'key', 'name', 'site_id']));
+        }
+
         $options = [];
-        $forms = Form::query()->where('status', 'active')->withCount('fields')->orderBy('id')->limit(self::LIMIT)->get(['id', 'key', 'name', 'site_id']);
         foreach ($forms as $form) {
             $name = FormDraft::text($form->name, $locale);
             $options[] = [

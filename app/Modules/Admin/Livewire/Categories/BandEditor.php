@@ -162,6 +162,7 @@ final class BandEditor extends Component
         array_splice($blocks, $index, 1);
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->closeProductSearch();
         if ($this->openBlock !== null) {
             $this->openBlock = match (true) {
                 $this->openBlock === $index => null,
@@ -290,7 +291,6 @@ final class BandEditor extends Component
             'schemas' => $schemas,
             'urls' => app(MediaUrlResolver::class),
             'blockImageUrls' => $this->resolveBlockImageUrls($schemas),
-            'goneProducts' => $this->goneProductKeys(),
             'looks' => $this->looks(),
             'schemeColours' => $this->schemeColours(),
             'support' => app(SupportSession::class)->active(),
@@ -414,6 +414,7 @@ final class BandEditor extends Component
         $this->blocks = $this->layoutForEditor($this->normalizeBlocks($shown));
         $this->openBlock = null;
         $this->lookSplit = [];
+        $this->closeProductSearch();
         $main = app(SiteLocale::class)->default();
         $names = TaxonomyTranslation::query()->where('taxonomy_id', $category->id)->pluck('name', 'locale')->all();
         $this->categoryName = Cast::string($names[$main] ?? (reset($names) ?: ''));

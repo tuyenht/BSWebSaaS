@@ -18,12 +18,12 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 /**
- * The hand-picked products of a product grid (board 27): the names of those chosen and a search by
- * name to add more. Both answer only for a member who may see products on a website that has the
- * catalog, within the product categories they are limited to. Products are named by ulid.
+ * The hand-picked products of a product grid (board 27): what each chosen one is and a search by
+ * name to add more. Names and results are given only to a member who may see products on a website
+ * that has the catalog, within the product categories they are limited to. Products are named by ulid.
  *
- * Registered scoped (AdminServiceProvider): the names of every grid on the page are read in one query
- * and kept for the request, however many times a form is drawn.
+ * Registered scoped (AdminServiceProvider): the chosen products of every grid on the page are read in one
+ * query and kept for the request, however many times a form is drawn.
  */
 final class ProductPicker
 {
@@ -33,8 +33,8 @@ final class ProductPicker
     /** Characters of a typed search that are read. */
     private const int QUERY_MAX = 100;
 
-    /** @var array<string, array<string, string>> per site and language: chosen ulid => name */
-    private array $names = [];
+    /** @var array<string, array<string, array{name: string|null, gone: bool}>> per site, language and keys */
+    private array $chosen = [];
 
     /** @var array<string, list<array{ulid: string, name: string, meta: string}>> */
     private array $results = [];
@@ -63,45 +63,57 @@ final class ProductPicker
     }
 
     /**
-     * The names of the chosen products of every product grid in $blocks that the member may see,
-     * by upper-case ulid. A key that is not among them is unknown, removed or outside their reach.
+     * What each chosen product of the hand-picked grids in $blocks is to the member, by upper-case ulid:
+     * its name when they may see it (else null), and whether it is gone from the website (deleted, not
+     * published, or unknown here). One query over all the keys, without a cut.
      *
      * @param  array<array-key, mixed>  $blocks
-     * @return array<string, string>
+     * @return array<string, array{name: string|null, gone: bool}>
      */
-    public function names(array $blocks, string $locale): array
+    public function chosen(array $blocks, string $locale): array
     {
         $keys = [];
         foreach ($blocks as $block) {
-            if (is_array($block) && ($block['type'] ?? null) === 'product_grid') {
-                foreach (Cast::arr(Cast::arr($block['props'] ?? null)['product_keys'] ?? null) as $key) {
+            $props = Cast::arr(is_array($block) ? ($block['props'] ?? null) : null);
+            if (is_array($block) && ($block['type'] ?? null) === 'product_grid' && ($props['source'] ?? null) === 'picked') {
+                foreach (Cast::arr($props['product_keys'] ?? null) as $key) {
                     if (is_string($key) && preg_match(SectionProps::ULID_PATTERN, $key) === 1) {
                         $keys[strtoupper($key)] = true;
                     }
                 }
             }
         }
-        if ($keys === [] || ! $this->allowed()) {
+        if ($keys === []) {
             return [];
         }
         ksort($keys);
         $memo = $this->current->id().'|'.$locale.'|'.implode(',', array_keys($keys));
-        if (isset($this->names[$memo])) {
-            return $this->names[$memo];
+        if (isset($this->chosen[$memo])) {
+            return $this->chosen[$memo];
         }
 
+        $allowed = $this->allowed();
+        $within = $allowed ? $this->within() : null;
         $query = Product::query()->whereIn('products.ulid', array_keys($keys));
-        $within = $this->within();
+        $query = $allowed ? $this->named($query, $locale) : $query->select(['products.ulid']);
+        $query->addSelect('products.status');
         if ($within !== null) {
-            ProductListQuery::whereMainCategoryIn($query, $this->current->id(), $within);
+            $query->selectRaw(
+                'exists (select 1 from product_taxonomies main where main.site_id = ? and main.product_id = products.id and main.position = 0 and main.taxonomy_id = any(?::bigint[])) as mine',
+                [$this->current->id(), '{'.implode(',', $within).'}'],
+            );
         }
 
-        $names = [];
-        foreach ($this->named($query, $locale)->toBase()->get() as $row) {
-            $names[strtoupper(Cast::string($row->ulid ?? null))] = $this->nameOf($row);
+        $chosen = array_fill_keys(array_keys($keys), ['name' => null, 'gone' => true]);
+        foreach ($query->toBase()->get() as $row) {
+            $mine = $allowed && ($within === null || (bool) ($row->mine ?? false));
+            $chosen[strtoupper(Cast::string($row->ulid ?? null))] = [
+                'name' => $mine ? $this->nameOf($row) : null,
+                'gone' => ($row->status ?? null) !== 'published',
+            ];
         }
 
-        return $this->names[$memo] = $names;
+        return $this->chosen[$memo] = $chosen;
     }
 
     /**
@@ -136,7 +148,8 @@ final class ProductPicker
         $found = [];
         $rows = $this->named($query, $locale)->selectSub($category, 'category')
             ->whereNotIn('products.ulid', $chosen)
-            ->orderByDesc('products.updated_at')->orderByDesc('products.id')
+            // the order products_live_status_idx serves, read backwards
+            ->orderByRaw('products.updated_at desc nulls last, products.id desc')
             ->limit(self::RESULTS)
             ->toBase()->get();
         foreach ($rows as $row) {

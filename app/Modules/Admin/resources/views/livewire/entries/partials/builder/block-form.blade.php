@@ -2,7 +2,7 @@
      builder moves blocks from «Bố cục»), its typed fields and «Trình bày». Drawn under the block's row
      (block-rows) and in the full-screen builder's properties panel: both edit the same blocks.{i}, so a
      host drawing it a second time gives $idp, a prefix that keeps every id on the page unique. Takes $i,
-     $block, $blocks, $schemas, $looks, $blockImageUrls and $goneProducts from the host.
+     $block, $blocks, $schemas, $looks and $blockImageUrls from the host.
      Every field reads its label (PropLabel: never the prop's own name, board 27); a list's items are
      cards headed by their own name («Mục N» while empty) with ↑ ↓ ✕ in the head (each card names its
      place, data-pb-item: a slider's card chosen here shows that slide in the builder's page); a full list says so
@@ -60,7 +60,10 @@
     @foreach ($fg['props'] as $prop)
         @php $spec = is_array($fgSchema[$prop] ?? null) ? $fgSchema[$prop] : []; @endphp
         @if (\App\Modules\Admin\Support\Builder\ProductPicker::picks($block['type'], $prop))
-            @include('admin::livewire.entries.partials.builder.product-picker')
+            {{-- only a hand-picked grid shows its list (board 27); the saved keys stay under any other source --}}
+            @if (\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES) === 'picked')
+                @include('admin::livewire.entries.partials.builder.product-picker')
+            @endif
         @elseif (($spec['type'] ?? 'text') === 'list')
             @php
                 $listItems = is_array($block['props'][$prop] ?? null) ? $block['props'][$prop] : [];
@@ -151,7 +154,7 @@
                 </div>
             </div>
         @else
-            @include('admin::livewire.entries.partials.prop-input', ['fieldType' => ($spec['type'] ?? 'text') === 'html' ? 'textarea' : ($spec['type'] ?? 'text'), 'model' => "blocks.$i.props.$prop", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $block['props'][$prop] ?? null, 'imageUrls' => $blockImageUrls, 'options' => $spec['options'] ?? [], 'min' => $spec['min'] ?? null, 'max' => $spec['max'] ?? null])
+            @include('admin::livewire.entries.partials.prop-input', ['fieldType' => ($spec['type'] ?? 'text') === 'html' ? 'textarea' : ($spec['type'] ?? 'text'), 'model' => "blocks.$i.props.$prop", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $block['props'][$prop] ?? null, 'imageUrls' => $blockImageUrls, 'options' => $spec['options'] ?? [], 'min' => $spec['min'] ?? null, 'max' => $spec['max'] ?? null, 'live' => $block['type'] === 'product_grid' && $prop === 'source'])
         @endif
     @endforeach
     @if ($fgChrome)

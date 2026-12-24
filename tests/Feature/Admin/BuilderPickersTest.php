@@ -1,12 +1,18 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\Builder\FormPicker;
+use App\Modules\Admin\Support\Builder\ProductPicker;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Cms\Actions\CreateTaxonomy;
+use App\Modules\Cms\Data\TaxonomyData;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Theme\Components\BlockIcons;
+use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
@@ -52,6 +58,12 @@ function pickerGrid(array $keys = []): array
     return [['type' => 'product_grid', 'props' => ['source' => 'picked', 'product_keys' => $keys]]];
 }
 
+/** What the last answer asks the browser to run. */
+function pickerJs(Testable $c): string
+{
+    return implode("\n", array_map(static fn (mixed $x): string => is_array($x) ? (string) ($x['expression'] ?? '') : (string) $x, $c->effects['xjs'] ?? []));
+}
+
 it('searches products by name without accents and saves the chosen keys in order', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $a = pickerProduct('Trục vít chính xác');
@@ -85,8 +97,9 @@ it('keeps a gone product with its notice and never names another website\'s prod
             ->assertDontSee('Hàng của website khác')
             ->set('productQuery.0', 'Hang cua website')
             ->assertDontSee('Hàng của website khác')
+            ->set('blocks', pickerGrid())
             ->call('addPickedProduct', 0, $foreign)
-            ->assertSet('blocks.0.props.product_keys', [$foreign]);
+            ->assertSet('blocks.0.props.product_keys', []);
     });
 });
 
@@ -106,34 +119,109 @@ it('names and adds no product for a member who may not see products', function (
 it('stops at the most a grid holds', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $keys = [];
-        for ($n = 0; $n < 12; $n++) {
+        for ($n = 0; $n < SectionProps::PRODUCT_PICK_MAX; $n++) {
             $keys[] = strtoupper(pickerProduct("Hàng số {$n}")->ulid);
         }
-        $more = pickerProduct('Hàng thứ mười ba');
+        $more = pickerProduct('Hàng thêm');
         pickerBuilder()->set('blocks', pickerGrid($keys))
-            ->assertSee('Đã đủ 12')
+            ->assertSee('Đã đủ '.SectionProps::PRODUCT_PICK_MAX)
             ->call('addPickedProduct', 0, $more->ulid)
             ->assertSet('blocks.0.props.product_keys', $keys);
     });
 });
 
-it('reads the chosen products\' names in one query however many grids and products there are', function (): void {
+it('reads the names in one query and searches only for the grid whose search is open', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $keys = [pickerProduct('Một')->ulid, pickerProduct('Hai')->ulid, pickerProduct('Ba')->ulid];
-        $nameReads = static function (Closure $draw): int {
+        $reads = static function (Closure $draw): array {
+            app()->forgetInstance(ProductPicker::class);
             DB::flushQueryLog();
             DB::enableQueryLog();
             $draw();
-            $log = DB::getQueryLog();
+            $log = array_column(DB::getQueryLog(), 'query');
             DB::disableQueryLog();
+            $search = array_values(array_filter($log, static fn (string $q): bool => str_contains($q, 'as "category"')));
 
-            return count(array_filter($log, static fn (array $q): bool => str_contains($q['query'], 'name_main') && ! str_contains($q['query'], '"category"')));
+            return [count(array_filter($log, static fn (string $q): bool => str_contains($q, 'name_main') && ! str_contains($q, 'as "category"'))), $search];
         };
         $c = pickerBuilder();
-        $blocks = [...pickerGrid([$keys[0]]), ...pickerGrid([$keys[1], $keys[2]])];
-        $blocks[0]['props']['source'] = $blocks[1]['props']['source'] = 'latest';
-        app()->forgetScopedInstances();
-        expect($nameReads(fn () => $c->set('blocks', $blocks)))->toBe(1);
+        $blocks = [...pickerGrid([$keys[0]]), ...pickerGrid([$keys[1]]), ...pickerGrid([$keys[2]])];
+
+        [$names, $search] = $reads(fn () => $c->set('blocks', $blocks));
+        expect($names)->toBe(1)->and($search)->toBe([]);
+
+        [, $search] = $reads(fn () => $c->call('openProductSearch', 1));
+        expect($search)->toHaveCount(1)
+            ->and($search[0])->toContain('products.updated_at desc nulls last, products.id desc');
+
+        [, $search] = $reads(fn () => $c->set('productQuery.2', 'mot'));
+        expect($search)->toHaveCount(1);
+        $c->assertSet('productOpen', 2)->assertSet('productQuery', [2 => 'mot']);
+    });
+});
+
+it('drops the open search when the blocks change places', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = pickerBuilder()->set('blocks', [...pickerGrid(), ...pickerGrid()]);
+        foreach ([['moveDown', 0], ['moveUp', 1], ['sortBlocks', 0, 1], ['removeBlock', 1]] as $change) {
+            $c->set('productQuery.0', 'truc')->assertSet('productOpen', 0)
+                ->call(...$change)
+                ->assertSet('productOpen', null)
+                ->assertSet('productQuery', []);
+        }
+    });
+});
+
+it('keeps the focus on the chosen list after a move, a removal and an addition', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $keys = array_map(static fn (string $name): string => strtoupper(pickerProduct($name)->ulid), ['Một', 'Hai', 'Ba']);
+        $c = pickerBuilder()->set('blocks', pickerGrid($keys));
+
+        $c->call('movePickedProduct', 0, 2, -1)->assertSet('blocks.0.props.product_keys', [$keys[0], $keys[2], $keys[1]]);
+        expect(pickerJs($c))->toContain('pb-pp-0-1-up');
+        $c->call('movePickedProduct', 0, 1, -1);
+        expect(pickerJs($c))->toContain('pb-pp-0-0-down');
+        $c->call('removePickedProduct', 0, 0)->assertSet('blocks.0.props.product_keys', [$keys[0], $keys[1]]);
+        expect(pickerJs($c))->toContain('pb-pp-0-0-del');
+        $c->call('removePickedProduct', 0, 1);
+        expect(pickerJs($c))->toContain('"pb-pp-0"');
+        $c->call('addPickedProduct', 0, $keys[2]);
+        expect(pickerJs($c))->toContain('"pb-pp-0"')
+            ->and($c->html())->toContain('id="pb-pp-0-0-up"')->not->toContain('wire:key="pp-0-0-');
+    });
+});
+
+it('tells a removed product from a hidden one, and draws the list for a hand-picked grid only', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $moulds = app(CreateTaxonomy::class)->handle('product_cat', null, new TaxonomyData(names: ['vi' => 'Khuôn']));
+        $inside = pickerProduct('Khuôn ép nhựa');
+        $inside->assignCategories([$moulds->id]);
+        $outside = pickerProduct('Đồ gá hàn');
+        $removed = strtoupper((string) Str::ulid());
+
+        $user = User::factory()->create();
+        grantRole($user, 'cat-manager', ['entries.create', 'entries.edit.any', 'catalog.view']);
+        DB::table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $user->id, 'taxonomy_id' => $moulds->id]);
+        app(CategoryScopes::class)->forget();
+
+        $c = Livewire::actingAs($user->fresh())->test(Editor::class)->set('title', 'Trang giới hạn')->call('openBuilder')
+            ->set('blocks', pickerGrid([$outside->ulid, $removed]))
+            ->assertSee('Sản phẩm bạn không có quyền xem')
+            ->assertSee('Sản phẩm không còn')
+            ->assertDontSee('Đồ gá hàn')
+            ->call('openProductSearch', 0)
+            ->assertSee('Khuôn ép nhựa')
+            ->assertDontSee('Đồ gá hàn')
+            ->set('blocks', pickerGrid())
+            ->call('addPickedProduct', 0, $outside->ulid)
+            ->assertSet('blocks.0.props.product_keys', [])
+            ->call('addPickedProduct', 0, $inside->ulid)
+            ->assertSet('blocks.0.props.product_keys', [strtoupper($inside->ulid)]);
+
+        $latest = pickerGrid([$removed]);
+        $latest[0]['props']['source'] = 'latest';
+        $c->set('blocks', $latest)->assertDontSee('Sản phẩm bạn không có quyền xem')->assertDontSee('Đã chọn (hiện đúng thứ tự này)');
+        expect($c->html())->toContain('wire:model.live="blocks.0.props.source"');
     });
 });
 
@@ -151,9 +239,45 @@ it('lists the forms by name, marks a gone one and keeps the saved key', function
         $c->set('blocks.0.props.form_key', 'tat')->assertSee('Biểu mẫu không còn trên website');
 
         Form::query()->delete();
-        app()->forgetScopedInstances();
+        app()->forgetInstance(FormPicker::class);
         pickerBuilder()->set('blocks', [['type' => 'form', 'props' => ['form_key' => 'bao-gia']]])
             ->assertSee('Website chưa có biểu mẫu nào');
+    });
+});
+
+it('shows the contact form as chosen for an empty key without writing it', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        Form::query()->create(['key' => 'contact', 'status' => 'active', 'name' => ['vi' => 'Liên hệ']]);
+        $c = pickerBuilder()->set('blocks', [['type' => 'form', 'props' => ['form_key' => '']]])
+            ->assertSet('blocks.0.props.form_key', '');
+        expect($c->html())->toMatch('/value="contact"\s+checked/');
+    });
+});
+
+it('keeps a chosen form that is past the listed ones', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        for ($n = 0; $n <= FormPicker::LIMIT; $n++) {
+            Form::query()->create(['key' => "bm-{$n}", 'status' => 'active', 'name' => ['vi' => "Biểu mẫu số {$n}"]]);
+        }
+        pickerBuilder()->set('blocks', [['type' => 'form', 'props' => ['form_key' => 'bm-'.FormPicker::LIMIT]]])
+            ->assertSee('Biểu mẫu số '.FormPicker::LIMIT)
+            ->assertDontSee('Biểu mẫu không còn trên website');
+    });
+});
+
+it('names the icon the website draws for a missing or unknown value, and keeps the value', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = pickerBuilder()->set('blocks', [
+            ['type' => 'quick_links', 'props' => ['items' => [['label' => 'A'], ['label' => 'B', 'icon' => 'ri-khong-co']]]],
+            ['type' => 'features', 'props' => ['items' => [['title' => 'C', 'icon' => 'ri-khong-co']]]],
+        ])->assertSet('blocks.0.props.items.1.icon', 'ri-khong-co');
+
+        expect(substr_count($c->html(), 'aria-label="Chọn biểu tượng: '.__('entries.icon_name.link').'"'))->toBeGreaterThanOrEqual(2)
+            ->and($c->html())->toContain('aria-label="Chọn biểu tượng: '.__('entries.icon_none').'"')
+            ->not->toContain('aria-label="Chọn biểu tượng: Chọn biểu tượng"');
+        // one search box, there before any set of icons is, so the dialog can open on it
+        expect(preg_match_all('/<input\b[^<]*\sdata-icon-search/', $c->html()))->toBe(1)
+            ->and($c->html())->not->toMatch('/<template x-if="ip[^>]*>\s*<div[^>]*>\s*<input/');
     });
 });
 
