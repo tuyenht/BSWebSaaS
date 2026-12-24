@@ -3,7 +3,7 @@
 // `node --test tests/js/admin-rich-editor-text.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquote, pointInside } from '../../resources/js/admin-rich-editor-text.js';
+import { clearFormats, countWords, linkVerdict, moveInlineStyles, quoteOf, readMinutes, showBarOnAutoplay, unquote, pointInside } from '../../resources/js/admin-rich-editor-text.js';
 
 test('counts words across spaces, tabs and new lines, and nothing as zero', () => {
     assert.equal(countWords('Câu chuyện  An\tVinh\nhai mươi năm'), 7);
@@ -110,4 +110,42 @@ test('a caret told from the quote itself is told from what the quote holds', asy
     assert.deepEqual(pointInside(quote, quote, 2), [quote.lastChild, 1]);
     assert.deepEqual(pointInside(quote, quote.firstChild, 1), [quote.firstChild, 1]);
     assert.deepEqual(pointInside(empty, empty, 0), [empty, 0]);
+});
+
+test('clearing a whole text takes colours, sizes and alignments, and leaves what the text is made of', async () => {
+    const { JSDOM } = await import('jsdom');
+    const clear = (html) => {
+        const { body } = new JSDOM(`<!doctype html><body>${html}</body>`).window.document;
+        const gone = clearFormats(body);
+
+        return [gone, body.innerHTML];
+    };
+    assert.deepEqual(
+        clear('<h2 class="x" style="text-align: center;">a</h2><p align="right" style="margin-left: 20px;"><strong><span style="color: red;">b</span></strong> <span><font color="red">c</font></span> <a href="https://a.vn" style="color: red;">d</a></p>'),
+        [true, '<h2>a</h2><p><strong>b</strong> c <a href="https://a.vn">d</a></p>'],
+    );
+    // a table keeps its widths, a merged cell its reach
+    assert.deepEqual(
+        clear('<table style="width: 50%; background-color: red;"><tbody><tr><td colspan="2" style="color: red; width: 30%;">x</td></tr></tbody></table>'),
+        [true, '<table style="width: 50%;"><tbody><tr><td colspan="2" style="width: 30%;">x</td></tr></tbody></table>'],
+    );
+    // nothing to take: a picture with its size, side and caption, a table's width, a video as the storefront builds it
+    for (const same of [
+        '<figure><a href="/x"><img src="/a.jpg" alt="A" data-size="md" data-align="left"></a><figcaption>c</figcaption></figure>',
+        '<table style="width: 50%;"><tbody><tr><td>x</td></tr></tbody></table>',
+        '<div class="video-embed video-embed--4x3"><iframe src="https://www.youtube-nocookie.com/embed/x" style="width: 100%;"></iframe></div>',
+        '<blockquote><p>q <em>i</em></p></blockquote><ul><li>l</li></ul>',
+        '<p>a<span data-jodit-selection_marker="start" style="display: none;"></span>b</p>',
+    ]) {
+        assert.deepEqual(clear(same), [false, same]);
+    }
+});
+
+test('a caret in cleared text still stands on the same letters', async () => {
+    const { JSDOM } = await import('jsdom');
+    const { body } = new JSDOM('<!doctype html><body><p>a <span style="color: red;">bcd</span> e</p></body>').window.document;
+    const letters = body.querySelector('span').firstChild;
+    clearFormats(body);
+    assert.equal(body.contains(letters), true);
+    assert.equal(letters.data, 'bcd');
 });

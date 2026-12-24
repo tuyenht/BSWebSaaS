@@ -133,3 +133,42 @@ export function pointInside(quote, node, offset) {
 
     return [last, last.nodeType === 3 ? last.length : last.childNodes.length];
 }
+
+// What shapes a table or a picture is no formatting of the words: it stays when they are cleared.
+const SHAPE = ['width', 'height'];
+const SHAPED = 'table,thead,tbody,tr,td,th,col,colgroup,img';
+// A video with its frame, and what the writing area itself puts in the text while it works.
+const APART = '.video-embed,iframe,jodit,[data-jodit-temp],[data-jodit-selection_marker]';
+
+/**
+ * Take the formatting off a whole text, in place: colours, sizes, fonts and alignments, and the
+ * <span>/<font> that only carried them. What the text is made of stays: headings, bold, lists, links,
+ * quotes, tables with their widths, pictures with their size, side and caption, videos.
+ * Returns whether anything went.
+ */
+export function clearFormats(body) {
+    let gone = false;
+    for (const el of [...body.querySelectorAll('[style],[class],[align],span,font')]) {
+        if (el.closest(APART)) {
+            continue;
+        }
+        const kept = el.matches(SHAPED) ? SHAPE.map((k) => [k, el.style.getPropertyValue(k)]).filter(([, v]) => v !== '') : [];
+        const style = kept.map(([k, v]) => `${k}: ${v};`).join(' ');
+        gone = el.style.cssText !== style || gone;
+        if (style === '') {
+            el.removeAttribute('style');
+        } else {
+            el.setAttribute('style', style);
+        }
+        for (const name of ['class', 'align']) {
+            gone = el.hasAttribute(name) || gone;
+            el.removeAttribute(name);
+        }
+        if (el.matches('span,font')) {
+            gone = true;
+            el.replaceWith(...el.childNodes);
+        }
+    }
+
+    return gone;
+}
