@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Cms\Listeners\ForgetMemberCategoryScopes;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -29,6 +30,12 @@ const MCP_RIVAL = <<<'PHP'
     $with = json_decode($with, true);
     config(['mcp.connections.enabled' => true, 'tenancy.platform_host' => $platformHost]);
     Laravel\Passport\Passport::loadKeysFrom($keys);
+    if ($with['alone'] ?? false) {
+        $app->bind(App\Modules\Cms\Listeners\ForgetMemberCategoryScopes::class, fn () => new class
+        {
+            public function handle(object $event): void {}
+        });
+    }
     $held = $stopsAtCommit !== 'yes';
     Illuminate\Support\Facades\Event::listen(Illuminate\Database\Events\TransactionCommitting::class, function () use (&$held, $mark): void {
         if ($held) {
@@ -251,8 +258,14 @@ it('stops the connections when the last two roles are taken at the same moment, 
     app(Tenancy::class)->enter(1, fn () => grantRole($user, 'author', []));
     $client = mcpRegistered();
     mcpExchange(mcpCodeForm($client, mcpCode($user, $client)))->assertOk();
+    // The category limits hold a lock of their own on the same event and hide this one: left out on both sides,
+    // so what is shown here does not lean on them.
+    app()->bind(ForgetMemberCategoryScopes::class, fn () => new class
+    {
+        public function handle(object $event): void {}
+    });
 
-    $rival = mcpRival('last role', ['user' => $user->id, 'owner' => mcpOwner()->id]);
+    $rival = mcpRival('last role', ['user' => $user->id, 'owner' => mcpOwner()->id, 'alone' => true]);
     mcpTakeRole($user, 'author');
 
     expect(mcpRivalSaid($rival))->toBe('taken')
