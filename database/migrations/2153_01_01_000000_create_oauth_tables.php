@@ -52,8 +52,9 @@ use Illuminate\Support\Facades\DB;
  *
  * app_user gets what Passport's repositories do at runtime and nothing else: SELECT and INSERT on all four;
  * UPDATE of `revoked` on codes and tokens (and updated_at where there is one), so a stored token can never
- * be given another user, client, scope or end; on a client also its name, secret and addresses; DELETE on
- * codes and tokens, for the purge. No DELETE on oauth_clients: Passport only marks a client revoked, and
+ * be given another user, client, scope or end; on a client `revoked` and updated_at only: a new name, secret
+ * or return address needs a wider grant, given with the screen that asks for it; DELETE on codes and tokens,
+ * for the purge. No DELETE on oauth_clients: Passport only marks a client revoked, and
  * deleting one also deletes the website connection that names it, which app_user cannot see outside that
  * website, so a clean-up run as app_user could not tell a used client from an unused one. Personal access
  * tokens are not offered: Passport names one after issuing it, and app_user may not change a token's name.
@@ -144,7 +145,7 @@ return new class extends Migration
                 IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
                     REVOKE ALL ON oauth_clients, oauth_auth_codes, oauth_access_tokens, oauth_refresh_tokens FROM app_user;
                     GRANT SELECT, INSERT ON oauth_clients TO app_user;
-                    GRANT UPDATE (name, secret, redirect_uris, revoked, updated_at) ON oauth_clients TO app_user;
+                    GRANT UPDATE (revoked, updated_at) ON oauth_clients TO app_user;
                     GRANT SELECT, INSERT, DELETE ON oauth_auth_codes, oauth_access_tokens, oauth_refresh_tokens TO app_user;
                     GRANT UPDATE (revoked) ON oauth_auth_codes, oauth_refresh_tokens TO app_user;
                     GRANT UPDATE (revoked, updated_at) ON oauth_access_tokens TO app_user;

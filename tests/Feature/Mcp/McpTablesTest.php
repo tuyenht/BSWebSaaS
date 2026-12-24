@@ -117,7 +117,7 @@ it('builds Passport\'s tables platform-wide with real keys, ends that cannot be 
     }
 
     expect($shape['oauth_clients']['grants'])->toBe(['INSERT', 'SELECT'])
-        ->and($shape['oauth_clients']['updatable'])->toBe(['name', 'redirect_uris', 'revoked', 'secret', 'updated_at'])
+        ->and($shape['oauth_clients']['updatable'])->toBe(['revoked', 'updated_at'])
         ->and($shape['oauth_auth_codes']['grants'])->toBe(['DELETE', 'INSERT', 'SELECT'])
         ->and($shape['oauth_auth_codes']['updatable'])->toBe(['revoked'])
         ->and($shape['oauth_access_tokens']['grants'])->toBe(['DELETE', 'INSERT', 'SELECT'])
@@ -418,14 +418,11 @@ it('works with Passport\'s own classes as the app role, from the application to 
         ->and($found?->grant_types)->toBe(['authorization_code', 'refresh_token'])
         ->and($found?->confidential())->toBeFalse();
 
-    // a confidential one: its secret is stored as a hash only, and can be renewed
+    // a confidential one: its secret is stored as a hash only
     $confidential = $clients->createAuthorizationCodeGrantClient('Server', ['https://example.test/cb']);
-    $clients->regenerateSecret($confidential);
-    $clients->update($confidential, 'Server 2', ['https://example.test/cb2']);
     $stored = DB::table('oauth_clients')->where('id', $confidential->id)->first();
     expect(Hash::check((string) $confidential->plainSecret, $stored->secret))->toBeTrue()
-        ->and($stored->secret)->not->toContain((string) $confidential->plainSecret)
-        ->and($stored->name)->toBe('Server 2');
+        ->and($stored->secret)->not->toContain((string) $confidential->plainSecret);
 
     $entity = app(ClientEntityRepository::class)->getClientEntity($client->id);
     $ends = now()->addHour()->startOfSecond()->toDateTimeImmutable();
@@ -497,6 +494,9 @@ it('refuses the app role a changed owner, reach or end of a token, and deleting 
     'a longer refresh token' => ['oauth_refresh_tokens', ['expires_at' => '2099-01-01']],
     'a code of another user' => ['oauth_auth_codes', ['user_id' => 1]],
     'an application with more ways to ask' => ['oauth_clients', ['grant_types' => '["client_credentials"]']],
+    'an application with another return address' => ['oauth_clients', ['redirect_uris' => '["https://example.test/other"]']],
+    'an application with another secret' => ['oauth_clients', ['secret' => 'x']],
+    'an application with another name' => ['oauth_clients', ['name' => 'x']],
     'an application deleted' => ['oauth_clients', []],
 ]);
 
@@ -569,12 +569,14 @@ it('opens no address of Passport or of the MCP package', function (): void {
         if (preg_match('~^(passport|mcp|\.well-known/(oauth|openid))~', $address) === 1
             || preg_match('~^(passport|mcp)\b~', $name) === 1
             || preg_match('~^\\\\?Laravel\\\\(Passport|Mcp)\\\\~', $route->getActionName()) === 1
+            || preg_grep('~^\\\\?Laravel\\\\(Passport|Mcp)\\\\~', array_filter($route->gatherMiddleware(), is_string(...))) !== []
             || ((str_starts_with($address, 'oauth') || str_starts_with($name, 'oauth')) && ! $ours)) {
             $opened[] = implode(' ', [...$route->methods(), $address, $name, $route->getActionName()]);
         }
     }
 
     expect($opened)->toBe([])
+        ->and(base_path('routes/ai.php'))->not->toBeFile()    // the MCP package loads it by itself
         ->and(Route::has('oauth.callback'))->toBeTrue();    // the list was read
 });
 
