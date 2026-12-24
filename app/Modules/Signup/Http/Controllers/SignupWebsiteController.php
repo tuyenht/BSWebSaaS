@@ -186,50 +186,47 @@ final readonly class SignupWebsiteController
         }
 
         $stage = $this->stage->read($made['customer'], $owner['customer'], $made['user'], $owner['email']);
+        // a run queued or running this long was lost on the way: «Thử lại» takes it (RetrySignupWebsite)
+        $lost = $this->progress->stale($made['customer']);
+        $reason = $lost ? 'error' : $stage['reason'];
+        $retryable = ($lost || $stage['state'] === SignupProgress::FAILED) && in_array($reason, SignupProgress::RETRYABLE, true);
+        // with no record, only a website left half made reads as such a failure
+        $websites = match (true) {
+            ! $retryable => SignupStage::NO_WEBSITE,
+            $stage['recorded'] => SignupStage::websites($owner['customer'], $stage['input']['hostname'] ?? ''),
+            default => SignupStage::MADE,
+        };
+        if ($websites === SignupStage::ELSEWHERE) {
+            // the run that failed was for another address: the website there is speaks for itself, and
+            // RetrySignupWebsite finishes that one or none
+            $stage = $this->stage->ofWebsites($owner['customer'], $made['user'], $owner['email']);
+            [$lost, $reason, $retryable] = [false, $stage['reason'], $stage['input'] !== null];
+        } elseif ($websites === SignupStage::TRASHED) {
+            // no run makes another one (RetrySignupWebsite), so none is offered
+            [$reason, $retryable] = ['account_gone', false];
+        } elseif ($websites === SignupStage::MADE) {
+            // it keeps its own address, so there is none to choose
+            $reason = 'error';
+        }
         $input = $stage['input'];
         $notice = $session->get(self::NOTICE);
 
         if ($request->wantsJson()) {
             return self::json([
                 'state' => $stage['state'],
-                'reason' => $stage['reason'],
+                'reason' => $stage['state'] === SignupProgress::FAILED ? $reason : $stage['reason'],
                 'site' => $stage['site'],
                 'hostname' => $stage['hostname'],
                 // what step 3 asked for: the retry form starts from it
                 'input' => $input === null ? null : array_intersect_key($input, array_flip(['name', 'slug', 'type', 'template'])),
                 'notice' => $notice,
                 // queued or running for SignupProgress::STALE_MINUTES: lost on the way, «Thử lại» takes it
-                'stale' => $this->progress->stale($made['customer']),
+                'stale' => $lost,
             ]);
         }
 
-        ['state' => $state, 'reason' => $reason, 'hostname' => $hostname] = $stage;
-        // a run queued or running this long was lost on the way: «Thử lại» takes it (RetrySignupWebsite)
-        if (in_array($state, [SignupProgress::QUEUED, SignupProgress::RUNNING], true) && $this->progress->stale($made['customer'])) {
-            [$state, $reason] = [SignupProgress::FAILED, 'error'];
-        }
-        $retryable = $state === SignupProgress::FAILED && in_array($reason, SignupProgress::RETRYABLE, true);
-        // with no record, only a website left half made reads as such a failure
-        $websites = match (true) {
-            ! $retryable => SignupStage::NO_WEBSITE,
-            $stage['recorded'] => SignupStage::websites($owner['customer']),
-            default => SignupStage::MADE,
-        };
-        if ($websites === SignupStage::TRASHED) {
-            // no run makes another one (RetrySignupWebsite), so none is offered
-            [$reason, $retryable] = ['account_gone', false];
-        } elseif ($websites === SignupStage::MADE) {
-            if ($stage['recorded'] && ($input === null || ! $this->retry->holds($made['customer'], $input['hostname']))) {
-                // the run that failed was for another address: the website there is speaks for itself, and
-                // RetrySignupWebsite finishes that one or none
-                $stage = $this->stage->ofWebsites($owner['customer'], $made['user'], $owner['email']);
-                ['state' => $state, 'reason' => $reason, 'hostname' => $hostname, 'input' => $input] = $stage;
-                $retryable = $input !== null;
-            } else {
-                // it keeps its own address, so there is none to choose
-                $reason = 'error';
-            }
-        }
+        $state = $lost ? SignupProgress::FAILED : $stage['state'];
+        $hostname = $stage['hostname'];
         $none = $state === SignupStage::NONE;
         // the cards of a person who came back; with no record left they are the only ones that fit
         $back = $owner['returned'] || ! $stage['recorded'];

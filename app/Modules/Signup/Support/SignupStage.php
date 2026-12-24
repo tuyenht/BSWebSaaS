@@ -34,6 +34,8 @@ final readonly class SignupStage
 
     public const string MADE = 'made';
 
+    public const string ELSEWHERE = 'elsewhere';
+
     public const string TRASHED = 'trashed';
 
     public function __construct(private SignupProgress $progress, private TrialClaims $claims) {}
@@ -75,15 +77,19 @@ final readonly class SignupStage
      *
      *  - NO_WEBSITE: a run makes it with the name and address the person gives;
      *  - MADE: a run only finishes the website there is, under its own name and address, so none are asked for;
+     *  - ELSEWHERE: the same, and $hostname (the address the last run was for; '' when that is not known) is
+     *    not its address: only what the website itself says holds, never what that run was asked for;
      *  - TRASHED: a website of theirs, whatever its state was, is in the trash: no run makes another.
      */
-    public static function websites(int $customerId): string
+    public static function websites(int $customerId, ?string $hostname = null): string
     {
-        $sites = DB::table('sites')->where('tenant_id', $customerId)->selectRaw('count(*) as made, count(deleted_at) as trashed')->first();
+        $sites = DB::table('sites')->where('tenant_id', $customerId)
+            ->selectRaw('count(*) as made, count(deleted_at) as trashed, count(*) filter (where exists (select 1 from domains where domains.site_id = sites.id and domains.hostname = ?)) as held', [$hostname ?? ''])
+            ->first();
 
         return match (true) {
             Cast::int($sites->trashed ?? null, 0) > 0 => self::TRASHED,
-            Cast::int($sites->made ?? null, 0) > 0 => self::MADE,
+            Cast::int($sites->made ?? null, 0) > 0 => $hostname === null || Cast::int($sites->held ?? null, 0) > 0 ? self::MADE : self::ELSEWHERE,
             default => self::NO_WEBSITE,
         };
     }

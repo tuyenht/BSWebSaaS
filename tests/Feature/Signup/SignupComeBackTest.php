@@ -409,13 +409,23 @@ it('finishes the website again after a second run that failed: nothing is asked 
 it('goes by the website there is when the run that failed was for another address', function (string $status): void {
     $email = spEmail();
     $customer = sbAccount($email);
+    $input = app(SignupProgress::class)->input($customer);
     sbHalfMade($customer);
     sbReturn($email)->assertRedirect(route('signup.progress'));
     $admin = DB::connection('pgsql_admin');
     $admin->table('domains')->where('hostname', 'tanphat.platform.test')->update(['hostname' => 'tanphat-moi.platform.test']);
     $admin->table('sites')->where('id', '>', 2)->update(['status' => $status]);
+    app(SignupProgress::class)->queue($customer, (array) $input);
     app(SignupProgress::class)->failed($customer, 'error');
+    expect(spProgress($customer)['state'] ?? null)->toBe(SignupProgress::FAILED);
+    // the script is told what the page shows
+    sbSend('GET', '/dang-ky/tien-do', json: true)->assertOk()
+        ->assertJsonPath('state', $status === 'active' ? SignupProgress::READY : SignupProgress::FAILED)
+        ->assertJsonPath('reason', ['provisioning' => 'error', 'active' => null, 'paused' => 'paused'][$status])
+        ->assertJsonPath('hostname', $status === 'paused' ? null : 'tanphat-moi.platform.test');
     $page = sbPage();
+    // the owner, the websites, then the website there is and its address
+    expect(countQueries(fn () => sbPage()))->toBeLessThanOrEqual(6);
 
     if ($status === 'provisioning') {
         expect(sbText($page))->toContain('tanphat-moi.platform.test')->not->toContain('tanphat.platform.test')

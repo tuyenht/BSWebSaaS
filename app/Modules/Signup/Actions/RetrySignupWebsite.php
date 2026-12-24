@@ -136,16 +136,16 @@ final readonly class RetrySignupWebsite
             return null;
         }
 
-        $websites = SignupStage::websites($customerId);
+        $websites = SignupStage::websites($customerId, $kept['hostname'] ?? '');
         if ($websites === SignupStage::TRASHED) {
             return null;
         }
-        if ($websites === SignupStage::MADE) {
+        if ($websites !== SignupStage::NO_WEBSITE) {
             if ($failed && ! in_array($record['reason'], SignupProgress::RETRYABLE, true)) {
                 return null;
             }
 
-            return $kept !== null && $this->holds($customer, $kept['hostname']) ? $kept : SignupStage::halfMade($customerId, $userId);
+            return $websites === SignupStage::MADE ? $kept : SignupStage::halfMade($customerId, $userId);
         }
 
         // a run only thought lost may still be waiting in the queue: the new one makes the same
