@@ -20,6 +20,7 @@ use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Actions\ConfirmIdentity;
 use App\Modules\Identity\Actions\IdentityCheck;
+use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
@@ -466,6 +467,7 @@ final class Account extends Component
                 $others = $this->signOutOthersQuietly($user);
                 $user->forceFill(['password' => $hash])->save();
                 app(PasskeyService::class)->requirePasswordFirst($user);
+                event(new PasswordChanged($user));
 
                 return $others;
             });

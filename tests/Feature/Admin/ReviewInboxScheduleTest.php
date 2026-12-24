@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Admin\Livewire\Entries\ReviewInbox;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\PublishEntry;
@@ -17,6 +18,7 @@ use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Identity\Models\User;
 use App\Modules\Notifications\Models\SiteNotification;
@@ -220,9 +222,10 @@ it('keeps the post offline and back in the queue when the approver loses the rig
     [$author, $approver] = laterPeople();
     $categoryId = laterSection();
 
-    $post = app(Tenancy::class)->enter(1, function () use ($author, $approver, $categoryId): Entry {
+    $slot = now()->addHour()->startOfMinute()->toImmutable();
+    $post = app(Tenancy::class)->enter(1, function () use ($author, $approver, $categoryId, $slot): Entry {
         $post = laterPost($categoryId, $author);
-        app(ApproveEntryForLater::class)->approve($post, 'vi', $approver, 'approve', now()->addHour());
+        app(ApproveEntryForLater::class)->approve($post, 'vi', $approver, 'approve', $slot);
         // Their role is changed to review only.
         $approver->syncRoles([]);
         grantRole($approver, 'reviewer-only', ['entries.review']);
@@ -233,13 +236,22 @@ it('keeps the post offline and back in the queue when the approver loses the rig
     $this->travel(2)->hours();
     $this->artisan('entries:publish-due')->expectsOutputToContain('1 approved entr(y/ies) held back')->assertSuccessful();
 
-    app(Tenancy::class)->enter(1, function () use ($post): void {
+    app(Tenancy::class)->enter(1, function () use ($post, $slot): void {
         $fresh = $post->fresh();
         expect($fresh->status)->toBe('pending')
             ->and($fresh->workflow_state)->toBe('pending')
             ->and($fresh->scheduled_by)->toBeNull()
             ->and($fresh->published_at)->toBeNull()
             ->and(SiteRoute::query()->where('entry_id', $post->id)->exists())->toBeFalse();
+        // the trail keeps the time it was due, and the list says it
+        $line = AuditLog::query()->where('action', EntryStatusAudit::ACTION)->where('auditable_id', $post->id)->orderByDesc('id')->firstOrFail();
+        expect($line->meta)->toMatchArray(['held' => 'right', 'slot' => $slot->utc()->format(DATE_ATOM)]);
+        $editor = User::factory()->create();
+        grantRole($editor, 'editor', ['entries.view', 'entries.edit.any']);
+        $due = app(SiteTime::class)->forDisplay($slot)?->format('d/m/Y · H:i');
+        app()->setLocale('vi');
+        Livewire::actingAs($editor->fresh())->test(Index::class, ['section' => 'posts'])
+            ->assertSee("Chưa đăng được lúc {$due}: người duyệt không còn quyền đăng bài này. Cần duyệt lại.");
         // back where someone who may approve it sees it
         $other = User::factory()->create();
         grantRole($other, 'approver', ['entries.review', 'entries.approve']);

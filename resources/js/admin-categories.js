@@ -530,8 +530,17 @@ window.Alpine.data('bsCategories', (cfg) => {
             const at = delChoice(D);
             const turn = D.turn = (D.turn || 0) + 1;
             const old = () => this.del !== D || D.turn !== turn;   // closed, or a later choice has been asked about
+            const pick = D.items + '|' + at;
+            if (D.pick !== pick) {
+                D.changed = false;
+            }
+            D.pick = pick;
+            D.checking = !!D.p;
             try {
                 const r = await this.$wire.deletePreview(cfg.section, D.k, D.children, D.target || null, D.merge, D.items === 'detach' ? 'detach' : 'reassign');
+                if (D.turn === turn) {
+                    D.checking = false;
+                }
                 if (old()) {
                     return;
                 }
@@ -540,6 +549,8 @@ window.Alpine.data('bsCategories', (cfg) => {
                     return;
                 }
                 D.err = '';
+                const had = !!D.p;
+                const lost = had ? this.delLostLine : '';
                 D.p = r;
                 D.at = at;
                 if (D.target && !r.targets.some((g) => g.options.some((o) => o.key === D.target && o.ok))) {
@@ -549,10 +560,17 @@ window.Alpine.data('bsCategories', (cfg) => {
                 if (D.items === 'detach' && (r.governed || r.kindRequired || r.limitedMembers || !(r.items || r.held))) {
                     D.items = 'reassign';
                 }
+                if (had && this.delLostLine && this.delLostLine !== lost) {
+                    D.changed = true;   // what was read is no longer so: the button says it first
+                }
+                D.pick = D.items + '|' + delChoice(D);   // moved by the answer, not picked
                 if (delChoice(D) !== at) {
                     await this.delLoad();   // what is said must be about the choice that stands now
                 }
             } catch {
+                if (D.turn === turn) {
+                    D.checking = false;
+                }
                 if (!old()) {
                     D.err = t.netFail;
                 }
@@ -648,6 +666,32 @@ window.Alpine.data('bsCategories', (cfg) => {
             }
             return parts.length ? fill(t.delLead, { what: parts.join(t.and) }) : fill(t.delLeadNone, { none: (cfg.products ? t.noProducts : t.noPosts).toLowerCase() });
         },
+        // Whether the menu links follow the items: a place is picked, or one must be before anything is deleted.
+        get delFollows() {
+            return this.delMove && (!!this.del.target || this.delAsksPlace);
+        },
+        // The items visitors stop seeing when nothing takes the links, and how to keep them when there is a way.
+        get delLostLine() {
+            const p = this.del?.p;
+            if (!p?.menuLost || this.delFollows) {
+                return '';
+            }
+            const one = p.menuLost === 1;
+            const text = p.menuLostBelow ? (one ? t.fxMenuLostBelowOne : t.fxMenuLostBelow) : (one ? t.fxMenuLostOne : t.fxMenuLost);
+            const way = p.targets.some((g) => g.options.some((o) => o.ok)) ? ' ' + (this.delMove ? t.fxMenuMerge : t.fxMenuPick) : '';
+            return fill(text, { n: p.menuLost, m: p.menuLostBelow }) + way;
+        },
+        get delMenuLine() {
+            const D = this.del;
+            const n = D?.p?.menuLinks;
+            if (!D?.p || !this.delFollows) {
+                return this.delLostLine;
+            }
+            return n ? fill(n === 1 ? t.fxMenuOne : t.fxMenu, { n, name: D.target ? this.delTargetName : '…' }) : '';
+        },
+        get delMenuChecking() {
+            return !!this.del?.checking && !!this.delMenuLine;
+        },
         get delFx() {
             const D = this.del;
             const p = D.p;
@@ -665,8 +709,8 @@ window.Alpine.data('bsCategories', (cfg) => {
                 fx.push(this.delMove ? fill(t.fxItemsMove, { n: p.items, noun: this.delNoun, name: this.delTargetName || '…' }) : fill(t.fxItemsDetach, { n: p.items, noun: this.delNoun }));
             }
             fx.push(fill(t.fxRedirects, { n: p.categories }));
-            if (p.menuLinks && this.delMove && D.target) {
-                fx.push(fill(t.fxMenu, { n: p.menuLinks, name: this.delTargetName }));
+            if (this.delMenuLine) {
+                fx.push(this.delMenuLine);
             }
             if (!D.merge && D.children === 'lift' && p.children) {
                 fx.push(fill(t.fxKidsUp, { n: p.children, parent: parent && !parent.locked ? '"' + parent.name + '"' : parent ? '"' + parent.name + '"' : t.outer }));
@@ -693,21 +737,29 @@ window.Alpine.data('bsCategories', (cfg) => {
         },
         async delGo(confirm = false) {
             const D = this.del;
-            if (!D || D.busy) {
+            if (!D || D.busy || Date.now() < (D.reading || 0)) {
                 return;
             }
             const choice = delChoice(D);
-            if (choice !== D.at) {
+            if (choice !== D.at || D.checking) {
                 // The answer for this choice is on its way, or was lost: ask again, and go on only when
                 // the button still says what the person pressed.
                 const pressed = D.p ? this.delBtn : null;
+                D.at = null;   // answered again only by what comes now
                 D.busy = true;
                 await this.delLoad();
                 D.busy = false;
-                if (this.del !== D || delChoice(D) !== choice || D.at !== choice || this.delBtn !== pressed) {
+                if (this.del !== D || delChoice(D) !== choice || D.at !== choice || this.delBtn !== pressed || D.changed) {
                     return;
                 }
                 confirm = false;
+            }
+            if (D.changed) {
+                // the figures changed under the person's eyes: this press only takes them back to the lines
+                D.changed = false;
+                D.reading = Date.now() + 600;   // the second press of a double click is no answer to them
+                this.$nextTick(() => document.getElementById('cm-del-fx')?.focus());
+                return;
             }
             const p = D.p;
             if (p.limitedMembers && !p.mayMoveLimits) {

@@ -113,6 +113,7 @@ use App\Modules\Admin\Support\SecurityReminder;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
+use App\Modules\Admin\Support\SupportAccess;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Admin\Theme\AdminChromeResolver;
@@ -125,11 +126,13 @@ use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Events\PlatformStaffRemoved;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
+use App\Modules\Shared\Contracts\AdminAddressRule;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
 use App\Modules\Shared\Contracts\PriceFloor;
 use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Shared\Contracts\SignedInSession;
+use App\Modules\Shared\Contracts\SupportStaffRule;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlatformBrand;
@@ -192,6 +195,9 @@ final class AdminServiceProvider extends ServiceProvider
 
         // Per request (Octane-safe): where the website's admin may be opened from, read once.
         $this->app->scoped(AdminAddressLimit::class);
+        // Mcp asks the same rule for the applications connected to a website, through Shared.
+        $this->app->bind(AdminAddressRule::class, RestrictAdminAddress::class);
+        $this->app->bind(SupportStaffRule::class, SupportAccess::class);
 
         // What TenantMailer::apply() set up for the mail about to leave: per request / per job.
         $this->app->scoped(MailSendContext::class);

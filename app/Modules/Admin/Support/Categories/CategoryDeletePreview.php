@@ -11,6 +11,7 @@ use App\Modules\Cms\Enums\CategoryChildrenOnDelete;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Navigation\MenuLoss;
 use App\Modules\Cms\Routing\CategoryRelinker;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
@@ -32,8 +33,10 @@ use Illuminate\Support\Facades\Gate;
  *  - leavingItems: of those, the ones that end up in another section (or in none) with the chosen
  *    target, which the person confirms (sectionChange, which is also true for posts in the Trash
  *    alone: leavingItems is 0 then);
- *  - menuLinks: the menu links (in the menu trash too) that follow the items onto $target —
- *    none without a target, as DeleteTaxonomy moves them only then;
+ *  - menuLinks: the menu links (in the menu trash too) that the delete moves when it has a target;
+ *  - menuLost, menuLostBelow: what visitors stop seeing when nothing takes the links: the items
+ *    that point at what goes, and the other items under them (MenuLoss). All three whatever
+ *    $target is: the browser says the ones that fit the choice on screen;
  *  - limitedMembers: how many members, and open invitations, are limited to a category that goes (never
  *    who: the viewer may have no right to see the members); limitsWiden: whether $target lies
  *    above what goes, so that a limit moved there also covers the rest under it; mayMoveLimits: whether the delete may move
@@ -61,6 +64,7 @@ final readonly class CategoryDeletePreview
         private SiteLocale $locales,
         private SectionWrites $writes,
         private CategoryRelinker $relinker,
+        private MenuLoss $menuLoss,
     ) {}
 
     /**
@@ -137,14 +141,18 @@ final readonly class CategoryDeletePreview
         // open invitations limited to what goes count like members: their limit is the member's on accept
         $members = [...$this->delete->limitedMembers($taxonomy, $which), ...$this->delete->limitedInvitations($taxonomy, $which)];
 
+        $lost = $this->menuLoss->of($gone);
+
         return [
             'children' => count($forest->children($taxonomy->id)),
             'categories' => count($gone),
             'items' => $items,
             'leavingItems' => $leaves ? $items : 0,
             'sectionChange' => $leaves,
-            // Exactly what the delete moves: only onto a target, and the links in the menu trash too.
-            'menuLinks' => $target === null ? 0 : MenuItem::withTrashed()->where('routable_type', 'taxonomy')->whereIn('routable_id', $gone)->count(),
+            // exactly what the delete moves onto a target, the links in the menu trash too
+            'menuLinks' => MenuItem::withTrashed()->where('routable_type', 'taxonomy')->whereIn('routable_id', $gone)->count(),
+            'menuLost' => $lost['items'],
+            'menuLostBelow' => $lost['below'],
             'limitedMembers' => count($members),
             'limitsWiden' => $members !== [] && $target !== null && in_array($target->id, TaxonomyTree::ancestorsOf($taxonomy->id), true),
             'mayMoveLimits' => $members === [] || $this->delete->mayMoveLimitsOf($taxonomy, $which),
