@@ -498,9 +498,9 @@
                         if ($heldText !== null) {
                             $whenText = null;
                         }
-                        // visitors see only a published record, so only its views are named; none in a section the plan
+                        // visitors see only a published record, so only its views are named; none of a post the plan
                         // takes off the website
-                        $isLive = $status === 'published' && ! $trashed && $closed === null;
+                        $isLive = $status === 'published' && ! $trashed && ! $rowCan[$entry->ulid]['off'];
                         $slugLeaf = $t?->slug;
                         $slugPrefix = ($path !== null && $slugLeaf) ? \Illuminate\Support\Str::beforeLast($path, $slugLeaf) : '/';
                         $quickEdit = $closed === null && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
@@ -573,7 +573,7 @@
                                     }
                                 @endphp
                                 <div x-show="! editing">
-                                    <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit || $readOnlyEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed || $closed !== null ? null : $path)" :external="! $quickEdit && ! $readOnlyEdit" :tip="$readOnlyEdit ? __('entries.ro_open_title') : null"
+                                    <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit || $readOnlyEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed || $may['off'] ? null : $path)" :external="! $quickEdit && ! $readOnlyEdit" :tip="$readOnlyEdit ? __('entries.ro_open_title') : null"
                                         :quick-edit="$quickEdit ? __('entries.quick_edit_named', ['title' => $title]) : null" :grip="$grip">{!! $nameHtml !!}<x-slot:tag>@if ($homeChip)<span class="list-home"><x-bs-admin::icon name="ri-home-4" class="list-home-i" />{{ __('entries.kind_home') }}</span>@endif</x-slot:tag></x-bs-admin::list.name>
                                 </div>
                                 @if ($quickEdit)

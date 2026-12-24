@@ -1050,6 +1050,11 @@ describe('the posts screens over a section the plan does not give', function ():
         $form($live)->assertViewHas('publicUrl', null)->assertDontSee(__('entries.ed.pub_link'))->assertSeeHtml('data-opens="0"');
         $form($shown)->assertViewHas('publicUrl', fn (?string $url): bool => $url !== null)->assertSee(__('entries.ed.pub_link'))->assertSeeHtml('data-opens="1"');
 
+        // a section that covers no category lists every post: each is judged by the section it is filed in
+        pscIn(fn () => ContentSection::query()->create(['key' => 'moi-bai', 'label' => 'Mọi bài', 'entry_type' => 'post', 'taxonomy_id' => null, 'permission_prefix' => 'entries', 'sort_order' => 3]));
+        $list('moi-bai')->assertViewHas('closed', null)->assertSeeHtml($preview($live))->assertDontSeeHtml('href="/bai-'.$live->id.'"')
+            ->assertDontSeeHtml($preview($shown))->assertSeeHtml('href="/bai-'.$shown->id.'"');
+
         // a member who may only read the list has neither: the name is no link there, and one in an open section
         $this->member = pscMember(['entries.view']);
         $list('posts')->assertSee('Bài đã có')->assertDontSeeHtml('href="/bai-'.$live->id.'"')->assertDontSeeHtml($preview($live));
