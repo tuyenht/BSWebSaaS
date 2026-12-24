@@ -351,7 +351,8 @@ final readonly class SignedInDevices
     /**
      * The member's live entries, newest first (all of them when $limit is null); dead ones are
      * dropped from the index on the way. $failure is the first one met while ending a session signed in
-     * under an older password, null when there was none; the rest are read all the same.
+     * under an older password, null when there was none; the rest are read all the same. One that took the
+     * caller's transaction with it is thrown at once.
      *
      * @param-out Throwable|null $failure
      *
@@ -360,6 +361,7 @@ final readonly class SignedInDevices
     private function entries(User $user, string $currentKey, ?int $limit, ?Throwable &$failure = null): array
     {
         $failure = null;
+        $open = OpenTransaction::now();
         $uid = Cast::int($user->getKey());
         $set = self::setKey($uid);
         Redis::zremrangebyscore($set, '-inf', '('.(now()->getTimestamp() - self::ttl()));
@@ -392,6 +394,7 @@ final readonly class SignedInDevices
                     try {
                         $this->end($user, $key, $entry);
                     } catch (Throwable $e) {
+                        $open->goneThrows($e);
                         $failure ??= $e;
                     }
                 }

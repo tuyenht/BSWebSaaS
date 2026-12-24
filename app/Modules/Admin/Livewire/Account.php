@@ -469,6 +469,8 @@ final class Account extends Component
                 $user->forceFill(['password' => $hash])->save();
                 app(PasskeyService::class)->requirePasswordFirst($user);
                 event(new PasswordChanged($user));
+                // before this browser's session takes the new password: if this undoes the change, it stays signed in
+                Audit::record('auth.password.changed', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
 
                 return $others;
             });
@@ -480,7 +482,6 @@ final class Account extends Component
         // A new session id with the new password: an id copied before the change is worth nothing.
         session()->regenerate(true);
         session()->put('password_hash_'.Cast::string(config('auth.defaults.guard')), $user->getAuthPassword());
-        Audit::record('auth.password.changed', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
 
         $this->reset('current_password', 'password', 'password_confirmation');
         $this->passwordChanged = true;

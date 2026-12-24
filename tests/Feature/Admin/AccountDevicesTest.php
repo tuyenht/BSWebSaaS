@@ -622,13 +622,14 @@ it('changes the password even when signing the other devices out meets a lock co
     Exceptions::assertReported(DeadlockException::class);
 });
 
-it('neither changes the password nor signs anyone out when the connection is lost on the way', function (string $button): void {
+it('neither changes the password nor says that anything was done when the connection is lost on the way', function (string $button, string $lostAt): void {
     $user = dvMember();
     dvThisSession();
     $code = dvSupportCode($user, 1);
     $device = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $code]);
     $before = $user->fresh()->password;
-    $met = connectionLostOnce('insert into "audit_logs"', [SupportSessions::ENDED, $code]);
+    $here = session()->getId();
+    $met = connectionLostOnce('insert into "audit_logs"', [$lostAt]);
 
     // a fault the person sees, not a success for something that was undone
     expect(fn () => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->withQueryParams(['tab' => 'security'])->test(Account::class)
@@ -639,9 +640,33 @@ it('neither changes the password nor signs anyone out when the connection is los
 
     expect($met())->toBeTrue()
         ->and($user->fresh()->password)->toBe($before)
-        ->and(dvAlive($device))->toBeTrue()->and(dvEndRows($code))->toBe([])
+        // this browser goes on with the session it had
+        ->and(session()->getId())->toBe($here)
+        ->and(dvAlive($device))->toBe($lostAt === SupportSessions::ENDED)->and(dvEndRows($code))->toBe([])
         ->and(AuditLog::query()->whereIn('action', ['auth.password.changed', 'auth.session.signed_out'])->where('actor_id', $user->id)->exists())->toBeFalse();
-})->with(['changePassword', 'signOutOtherDevices']);
+})->with([
+    'a new password, while a support session ends' => ['changePassword', SupportSessions::ENDED],
+    'a new password, while its line in the log is written' => ['changePassword', 'auth.password.changed'],
+    'the button for every other device' => ['signOutOtherDevices', SupportSessions::ENDED],
+]);
+
+it('leaves no support session on record as ended when the connection is lost while one is', function (bool $newPassword): void {
+    $user = dvMember();
+    $codes = [dvSupportCode($user, 1), dvSupportCode($user, 1)];
+    foreach ($codes as $i => $code) {
+        dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $code], ago: $i + 1);
+    }
+    if ($newPassword) {
+        $user->forceFill(['password' => Hash::make('mua-ca-phe-luc-7-gio')])->save();
+    }
+    $met = connectionLostOnce('insert into "audit_logs"', [SupportSessions::ENDED]);
+
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => dvDevices()->signOutOthers($user, '')))->toThrow(PDOException::class);
+
+    // the second end row would have been saved on its own, for a change that is undone
+    expect($met())->toBeTrue()
+        ->and([...dvEndRows($codes[0]), ...dvEndRows($codes[1])])->toBe([]);
+})->with(['signed in under the password of now' => [false], 'signed in under an older password' => [true]]);
 
 it('ends the other devices when one support session meets a lock conflict, and only then says that it failed', function (bool $newPassword): void {
     $user = dvMember();
