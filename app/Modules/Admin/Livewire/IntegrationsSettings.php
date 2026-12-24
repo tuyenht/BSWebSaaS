@@ -13,6 +13,7 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Storefront\Tracking\AdPixels;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Storefront\Tracking\TestEvent;
@@ -328,7 +329,7 @@ final class IntegrationsSettings extends Component
             default => __('admin.int.test_'.$outcome->value, ['name' => $name]),
         };
         $tone = match (true) {
-            in_array($outcome, [TestEventOutcome::NotPrinted, TestEventOutcome::WaitingConsent], true) => 'info',
+            in_array($outcome, [TestEventOutcome::NotPrinted, TestEventOutcome::WaitingConsent, TestEventOutcome::ConsentOff, TestEventOutcome::NeedsOwnDomain], true) => 'info',
             $outcome->passed() => 'success',
             default => 'error',
         };
@@ -591,7 +592,9 @@ final class IntegrationsSettings extends Component
     /**
      * What the page draws from the draft: per tool its state and badges, and the summary column —
      * the data groups collected, the script weight estimate against the 30 KB budget and the hosts
-     * the website lets scripts load from. The weights are the catalog's estimates, as on the board.
+     * the website lets scripts load from. The weights are the catalog's estimates, as on the board. A tool
+     * that also sends from the server leaves the browser when the website's server switch is on, except Meta
+     * Pixel and TikTok Pixel: a page that carries them loads them either way, and they count only there.
      * Without the plan's tools nothing of theirs runs: a connected one is held, and none is summed.
      *
      * @return array{tools: array<string, array<string, mixed>>, marketingOn: bool, cats: list<string>, kb: int, over: bool, hint: string|null, origins: list<string>, dupGtm: bool}
@@ -607,6 +610,7 @@ final class IntegrationsSettings extends Component
         $marketingOn = $serverSide;   // the server row sends marketing events too
         $heavyNow = 0;
         $serverSavings = 0;
+        $printed = null;   // whether the website's pages carry its pixels, asked once and only for one switched on
         $tools = [];
         if ($serverSide) {
             $cats['marketing'] = true;
@@ -647,7 +651,11 @@ final class IntegrationsSettings extends Component
                 $cats[$tool['consent']] = true;
                 $marketingOn = $marketingOn || $tool['consent'] === 'marketing';
             }
-            if ($tool['server']) {
+            $pixel = in_array($key, AdPixels::TOOLS, true);
+            if ($pixel && ! ($connected && ($printed ??= $this->consentMode !== 'off' && AdPixels::runsOnMainAddress()))) {
+                continue;
+            }
+            if ($tool['server'] && ! $pixel) {
                 $serverSavings += $tool['kb'];
             }
             $deferrable = ! $tool['heavy'] && TrackingProviders::strategies($key) !== [];
@@ -657,7 +665,7 @@ final class IntegrationsSettings extends Component
             if ($tool['heavy'] && $strategy === 'now') {
                 $heavyNow += $tool['kb'] - 2;
             }
-            if ($serverRun) {
+            if ($serverRun && ! $pixel) {
                 $shared = true;
 
                 continue;
