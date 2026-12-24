@@ -23,7 +23,8 @@ use Throwable;
  *
  * Every mail a website sends through the shared outbox is counted on its day (`mail_daily`, the
  * website's time zone) and on the platform's day (a Valkey counter per UTC day). Only the ordinary
- * kinds (MailKinds::HOLDABLE) sent by a queued job under the MailQuota middleware are checked:
+ * kinds (MailKinds::HOLDABLE) and the bulk mails (MailKinds::PLATFORM_CAPPED, holdAtPlatformCap())
+ * sent by a queued job under the MailQuota middleware are checked. For the ordinary kinds:
  *  - reserve() takes the mail's place on the website's day in one statement that refuses to go past
  *    the abuse ceiling (allowance() × mail.quota.abuse_multiplier; an allowance of 0 gives no place at
  *    all), and refuses while the platform's day has reached its ceiling (platform setting
@@ -44,6 +45,9 @@ final readonly class MailQuotaGate
     public const string FEATURE = 'mail.platform_daily';
 
     private const int NOTICE_TTL_SECONDS = 172_800;
+
+    /** Between two websites' held bulk mails: ten a minute at most. */
+    private const int BULK_SLOT_SECONDS = 6;
 
     /** @throws MailHeld */
     public function reserve(MailSendContext $context): void
@@ -115,7 +119,7 @@ final readonly class MailQuotaGate
     }
 
     /**
-     * Holds a bulk mail back once the platform's day has reached its ceiling; no website's limit is read or
+     * Holds a bulk mail back once the platform's day has used its share of the ceiling; no website's limit is read or
      * used. Without the ceiling or the count, the mail leaves.
      *
      * @throws MailHeld
@@ -131,8 +135,8 @@ final readonly class MailQuotaGate
             return;
         }
 
-        if ($cap !== null && $sent >= $cap) {
-            throw new MailHeld('platform', $this->nextUtcMidnight());
+        if ($cap !== null && $sent >= intdiv($cap * self::bulkPercent(), 100)) {
+            throw new MailHeld('platform', $this->nextBulkSlot());
         }
     }
 
@@ -287,5 +291,21 @@ final readonly class MailQuotaGate
     private function nextUtcMidnight(): CarbonImmutable
     {
         return CarbonImmutable::now('UTC')->addDay()->startOfDay()->addSeconds(random_int(0, 900));
+    }
+
+    /** How much of the platform's ceiling bulk mail may see used before it waits; a wrong value: none. */
+    private static function bulkPercent(): int
+    {
+        $percent = filter_var(config('mail.quota.platform_bulk_percent'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 100]]);
+
+        return $percent === false ? 0 : $percent;
+    }
+
+    /** The website's own slot on the next UTC day, so that held bulk mails come due spread over it. */
+    private function nextBulkSlot(): CarbonImmutable
+    {
+        $slot = app(CurrentSite::class)->id() % intdiv(86_400, self::BULK_SLOT_SECONDS);
+
+        return CarbonImmutable::now('UTC')->addDay()->startOfDay()->addSeconds($slot * self::BULK_SLOT_SECONDS);
     }
 }

@@ -18,7 +18,7 @@ use Throwable;
  * and the others still go.
  *
  * The mails share their queue and outbox with sign-in codes and reset links, so a large run is spread out:
- * PER_MINUTE a minute, counted over the whole run, the last ones at the end of the same UTC day.
+ * PER_MINUTE a minute, counted over the whole run, into the following days when the run is that large.
  */
 final readonly class MailPausedSiteOwners
 {
@@ -35,7 +35,6 @@ final readonly class MailPausedSiteOwners
         $owners = User::query()->whereKey($sites->pluck('owner_user_id')->unique()->values()->all())
             ->get(['id', 'name', 'email', 'preferences'])->keyBy('id');
         $now = CarbonImmutable::now('UTC');
-        $latest = $now->endOfDay()->subMinutes(15)->max($now);
         $place = $event->before;
 
         foreach ($sites as $site) {
@@ -46,7 +45,7 @@ final readonly class MailPausedSiteOwners
             $siteId = Cast::int($site->id);
             try {
                 $mail = new PausedSiteNotification($siteId, $owner->name, Cast::string($site->name), $event->days, $event->at->format('U.u'));
-                $due = $now->addSeconds(intdiv($place++ * 60, self::PER_MINUTE))->min($latest);
+                $due = $now->addSeconds(intdiv($place++ * 60, self::PER_MINUTE));
                 $owner->notify($mail->locale(self::locale($owner))->delay($due));
             } catch (Throwable $e) {
                 report($e);

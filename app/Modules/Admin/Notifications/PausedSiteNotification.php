@@ -126,8 +126,12 @@ final class PausedSiteNotification extends Notification implements ShouldBeEncry
                 'https://'.$host.'/'.trim(Cast::string(config('admin.prefix', 'admin')), '/').'/login',
             );
 
-        $support = SupportChannels::all();
-        $contacts = implode(' · ', array_filter([$support['phone'], $support['email']]));
+        // the mailbox as set, never SupportChannels' fallback to the sender: here that is the outbox's own address
+        $mailbox = trim(Cast::string(config('support.mailbox')));
+        $contacts = implode(' · ', array_filter([
+            SupportChannels::all()['phone'],
+            filter_var($mailbox, FILTER_VALIDATE_EMAIL) !== false ? $mailbox : '',
+        ]));
 
         return $mail->line(__('notifications.paused_mail.ignore')
             .($contacts === '' ? '' : ' '.__('notifications.paused_mail.help', ['contacts' => $contacts])));
