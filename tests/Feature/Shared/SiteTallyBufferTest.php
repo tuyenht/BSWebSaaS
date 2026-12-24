@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Shared\Support\SiteTallyBuffer;
 use App\Modules\Shared\Support\SiteTallyFlush;
 use Illuminate\Console\Command;
@@ -103,6 +104,20 @@ it('drops a claimed buffer a run left behind instead of writing it again', funct
     expect($written)->toBe([])
         ->and($result)->toBe(['rows' => 0, 'sites' => 0, 'failed' => 0, 'gone' => 0])
         ->and(Redis::exists('visits:1', 'visits:flushing:1', 'visits:applying:1'))->toBe(0);
+});
+
+it('writes while the edge cache purges are paused, and only then', function (): void {
+    $buffer = new SiteTallyBuffer('visits:', 10);
+    $buffer->record(1, 'a', false);
+    $paused = [];
+
+    runSiteTallyFlush($buffer, function () use (&$paused): int {
+        $paused[] = app(EdgeCachePause::class)->active();
+
+        return 1;
+    });
+
+    expect($paused)->toBe([true])->and(app(EdgeCachePause::class)->active())->toBeFalse();
 });
 
 it('keeps a failed write and writes it once on the next run', function (): void {

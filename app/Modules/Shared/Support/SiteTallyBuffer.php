@@ -136,7 +136,7 @@ final class SiteTallyBuffer
      */
     public function claim(int $siteId): void
     {
-        // RENAME of a missing key returns false (it does not throw): another run took these taps.
+        // RENAME of a missing key returns false (it does not throw): another run took these counts.
         if (Redis::rename($this->workingKey($siteId), $this->applyingKey($siteId)) !== true) {
             throw new RuntimeException("The taken counts of site {$siteId} are gone: another run has them.");
         }
