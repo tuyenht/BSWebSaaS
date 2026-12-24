@@ -172,6 +172,11 @@ final readonly class FormAiItem implements AiFillsMissing
         Form::query()->whereKey($this->form->id)->lockForUpdate()->value('id');
     }
 
+    public function writeRefusal(array $codes): ?string
+    {
+        return null; // a form is never scheduled
+    }
+
     public function replaceRefusal(string $to): string
     {
         return 'entries.ai.err_language'; // the editor offers no «Dịch lại bản X»: only what is missing is filled
