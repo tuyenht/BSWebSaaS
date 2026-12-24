@@ -54,6 +54,7 @@ function tawk(w, { opened, closed, wanted }) {
             if (!api) wire();
             if (drawn) show();
         },
+        up: () => drawn && api.isChatMaximized?.() === true,
         shut() {
             given = true;
             if (drawn) api.hideWidget();
@@ -97,7 +98,7 @@ function zalo(w, c, { opened, closed, loaded }) {
             up = asked = false;
             w.addEventListener('message', heard); // the same listener is added once
             box = d.createElement('div');
-            box.className = 'zalo-chat-widget';
+            box.className = 'zalo-chat-widget sf-chat__zalo'; // theirs, and ours for its largest size (sf-chat.css)
             // until its window is open, Zalo's small button neither shows nor lies over the contact group
             box.style.opacity = 0;
             box.style.pointerEvents = 'none';
@@ -221,7 +222,7 @@ export function start(w, { wait = WAIT } = {}) {
         own ??= new Set(d.querySelectorAll('iframe'));
         panel(null);
         busy(true);
-        timer = w.setTimeout(fail, wait);
+        timer = w.setTimeout(() => (provider.up?.() ? opened() : fail()), wait); // open, and never said so: asked once more
         provider.open();
         load();
     };

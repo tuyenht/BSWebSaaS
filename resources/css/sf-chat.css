@@ -255,6 +255,14 @@ html:is([data-fs="l"], [data-fs="xl"]) .sf-chat__t {
     }
 }
 
+/* Zalo's page answers with the size it likes, and its script takes it: never more than the screen has, 52px
+   being kept free on the right and below (over the script's own inline sizes, hence !important) */
+.sf-chat__zalo iframe {
+    max-width: calc(100vw - 60px) !important;
+    max-height: calc(100vh - 60px) !important;
+    max-height: calc(100dvh - 60px) !important;
+}
+
 /* Room in the page flow after the footer, in its colour, so the end of the page scrolls clear of the button. */
 .sf-chat-room {
     height: calc(48px + 0.75rem);

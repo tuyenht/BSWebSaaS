@@ -235,6 +235,33 @@ test('Tawk.to drawn but never saying that it opened is a failure after the wait:
     assert.equal(p.failed.hidden, true);
 });
 
+test('Tawk.to whose window opened a moment later without a word is asked once more when the wait ends, and stays open', async () => {
+    const p = page(TAWK, said(TAWK));
+    p.press();
+    const calls = p.tawk({ answers: false });
+    p.w.Tawk_API.isChatMaximized = () => true;
+    await later(60);
+    assert.equal(p.failed.hidden, true);
+    assert.equal(p.button.hidden, true);
+    assert.equal(calls.includes('hide'), false);
+    assert.equal(p.group.hasAttribute('data-sf-chat-open'), true);
+});
+
+test('the look at the window’s place, taken again and again while it is open, ends when it closes', () => {
+    const p = page(TAWK, said(TAWK));
+    const running = new Set();
+    p.w.setInterval = () => {
+        running.add(running.size + 1);
+        return running.size;
+    };
+    p.w.clearInterval = (id) => running.delete(id);
+    p.press();
+    p.tawk();
+    assert.equal(running.size, 1);
+    p.w.Tawk_API.onChatMinimized();
+    assert.equal(running.size, 0);
+});
+
 test('Tawk.to opening by itself on a new message, after the visitor closed it, shows its window and moves the group', () => {
     const p = page(TAWK, said(TAWK));
     p.press();
