@@ -10,6 +10,7 @@ use App\Modules\Audit\Models\SiteActivity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\Site;
@@ -212,7 +213,7 @@ final readonly class AuditLogFilter
         // time are still read from the indexes
         $settled = DB::table('site_activity')->select(['id', 'ulid', 'created_at', 'action', 'site_id', 'meta'])
             ->selectRaw("CASE WHEN {$nobody} OR ({$byStaff}) THEN NULL ELSE actor_id END AS actor_id", $ofNobody)
-            ->selectRaw("CASE WHEN {$nobody} THEN NULL WHEN {$byStaff} THEN ? WHEN {$byHelper} THEN ? ELSE actor_label END AS actor_label", [...$ofNobody, Cast::string(config('admin.brand.name')), $staffWords])
+            ->selectRaw("CASE WHEN {$nobody} THEN NULL WHEN {$byStaff} THEN ? WHEN {$byHelper} THEN ? ELSE actor_label END AS actor_label", [...$ofNobody, app(PlatformBrand::class)->name(), $staffWords])
             ->selectRaw("CASE WHEN {$nobody} OR impersonator_id IS NULL THEN NULL ELSE ? END AS impersonator_label", [...$ofNobody, $staffWords]);
         foreach (['impersonator_id', 'support_session_ulid'] as $column) {
             $settled->selectRaw("CASE WHEN {$nobody} THEN NULL ELSE {$column} END AS {$column}", $ofNobody);

@@ -6,6 +6,7 @@ namespace App\Modules\Tenancy\Console;
 
 use App\Modules\Shared\Contracts\SitePlanHolder;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Events\PublicSiteChanged;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -94,7 +95,10 @@ final class BackfillSitePlans extends Command
         return self::SUCCESS;
     }
 
-    /** Fill the empty values batch by batch; how many were written. */
+    /**
+     * Fill the empty values batch by batch; how many were written. A website without a plan of its own is on
+     * its customer's already (Entitlement), so nothing it shows changes and its storefront is not told.
+     */
     private function fill(): int
     {
         $filled = 0;
@@ -102,7 +106,7 @@ final class BackfillSitePlans extends Command
             $filled += DB::transaction(static function () use ($from, $to): int {
                 self::lockCustomers($from, $to);
 
-                return DB::update(
+                return DB::affectingStatement(
                     'update sites s set plan_id = t.plan_id from tenants t
                      where t.id = s.tenant_id and s.plan_id is null and t.plan_id is not null and s.id between ? and ?',
                     [$from, $to],
@@ -111,6 +115,26 @@ final class BackfillSitePlans extends Command
         }
 
         return $filled;
+    }
+
+    /**
+     * Tell the storefront of every website a resync batch changed, after its commit, as SetSitePlan does: the
+     * plan decides what the website shows, so its page cache is emptied. One in the trash shows nothing, and one
+     * that had no plan of its own was on its customer's already.
+     *
+     * @param  array<array-key, mixed>  $changed  the rows written (id, deleted_at, had_plan)
+     * @return int how many were written
+     */
+    private static function announced(array $changed): int
+    {
+        foreach ($changed as $row) {
+            $row = (array) $row;
+            if (($row['deleted_at'] ?? null) === null && ($row['had_plan'] ?? null) !== null) {
+                event(new PublicSiteChanged(Cast::int($row['id'] ?? null)));
+            }
+        }
+
+        return count($changed);
     }
 
     /** Put every website whose plan is not its customer's on its customer's, batch by batch. */
@@ -134,12 +158,13 @@ final class BackfillSitePlans extends Command
                 DB::select('select id from sites where id between ? and ? order by id for no key update', [$from, $to]);
                 $apart = self::apartBetween($from, $to);
 
-                return DB::update(
-                    'update sites s set plan_id = t.plan_id from tenants t
-                     where t.id = s.tenant_id and s.plan_id is distinct from t.plan_id and s.id between ? and ?
-                       and s.id <> all(?::bigint[])',
+                return self::announced(DB::select(
+                    'update sites s set plan_id = t.plan_id from tenants t, sites was
+                     where t.id = s.tenant_id and was.id = s.id and s.plan_id is distinct from t.plan_id and s.id between ? and ?
+                       and s.id <> all(?::bigint[])
+                     returning s.id, s.deleted_at, was.plan_id as had_plan',
                     [$from, $to, self::pgArray([...$apart['paid'], ...$apart['free']])],
-                );
+                ));
             });
         }
 

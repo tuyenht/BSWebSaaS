@@ -10,7 +10,7 @@
     },
     "resources/css/admin-builder.css": {
       "js": 0,
-      "css": 6277
+      "css": 6479
     },
     "resources/css/storefront.css": {
       "js": 0,
@@ -98,7 +98,7 @@
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
-      "css": 1397
+      "css": 1519
     },
     "resources/js/app.js": {
       "js": 34410,
@@ -117,7 +117,7 @@
       "css": 0
     },
     "resources/js/sf-builder-bridge.js": {
-      "js": 3713,
+      "js": 4187,
       "css": 0
     },
     "resources/js/sf-footer-rot.js": {
@@ -263,7 +263,7 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 12596,
+      "js": 12700,
       "css": 0
     },
     "resources/js/admin-media-drawer.js": {
@@ -284,6 +284,10 @@
     },
     "resources/js/admin-floating-contact-icon.js": {
       "js": 735,
+      "css": 0
+    },
+    "resources/js/admin-passkey-first.js": {
+      "js": 3389,
       "css": 0
     },
     "_worker_assets/pbkdf2.js": {
