@@ -388,11 +388,24 @@ final class ConsentNotices
      */
     public function switchedOn(): array
     {
+        $saved = $this->saved();
+
+        return $saved['allowed'] ? $saved['on'] : [];
+    }
+
+    /**
+     * switchedOn() as saved, whatever the plan, and whether the plan has those tools (true with none saved):
+     * for a screen that names what was saved and does not run. One query.
+     *
+     * @return array{allowed: bool, on: array<string, array{id: string, now: bool}>}
+     */
+    public function saved(): array
+    {
         if (! app(CurrentSite::class)->hasId()) {
-            return [];
+            return ['allowed' => true, 'on' => []];
         }
         $asked = array_keys(array_filter(TrackingProviders::all(), fn (array $tool): bool => $tool['consent'] !== null));
-        // the plan's tracking.integrations rides the same read: without it no tool is printed, so none is asked for
+        // the plan's tracking.integrations rides the same read: without it no tool is printed
         [$allowed, $bindings] = SiteIntegrations::allowedColumn();
         $rows = SiteIntegration::query()
             ->select(['id', 'provider', 'public_id', 'load_strategy'])
@@ -401,11 +414,10 @@ final class ConsentNotices
             ->whereIn('provider', $asked)
             ->whereNotNull('public_id')
             ->get();
+        $plan = true;
         $on = [];
         foreach ($rows as $row) {
-            if (! SiteIntegrations::allowedFrom($row->getAttribute('integrations_allowed'))) {
-                return [];
-            }
+            $plan = SiteIntegrations::allowedFrom($row->getAttribute('integrations_allowed'));
             // checked again here, as GoogleTag does: a hand-edited row never asks for anything
             $id = (string) $row->public_id;
             if (TrackingProviders::accepts($row->provider, $id)) {
@@ -413,7 +425,7 @@ final class ConsentNotices
             }
         }
 
-        return $on;
+        return ['allowed' => $plan, 'on' => $on];
     }
 
     /**
