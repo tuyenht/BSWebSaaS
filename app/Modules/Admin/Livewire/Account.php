@@ -49,6 +49,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\View\View;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Throwable;
@@ -2415,12 +2416,17 @@ final class Account extends Component
         }
     }
 
+    /** The look panel saved a choice: draw «Giao diện» again from the same stored preferences. */
+    #[On('admin-look-saved')]
+    public function lookSaved(): void {}
+
     /** Repaint <html> at once with the member's new appearance (app.js `admin-chrome-changed`). */
     private function repaint(): void
     {
         $user = $this->member();
         UserPreferences::reload($user);
-        $this->dispatch('admin-chrome-changed', attributes: app(AdminChromeResolver::class)->attributes($user));
+        $this->dispatch('admin-chrome-changed', attributes: app(AdminChromeResolver::class)->attributes($user),
+            ownTextSize: $this->preferenceState($user)['ownTextSize']);
         $this->savedNote = 'ui';
     }
 

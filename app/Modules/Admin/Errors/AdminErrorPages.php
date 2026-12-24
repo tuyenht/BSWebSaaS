@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\AccessRequests;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Builder\BuilderFrameError;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\PlanOffer;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Admin\Theme\AdminChromeResolver;
@@ -307,6 +308,23 @@ final class AdminErrorPages
         return $max < 1 ? __('errors.paused.admin') : __('errors.paused.other_owner', ['max' => $max]);
     }
 
+    /**
+     * The upgrade offer of a section outside the plan, read in a savepoint: when it cannot be read, no
+     * plan is offered.
+     *
+     * @return array{title: string, benefit: string, href: string|null, ask: string|null}|null
+     */
+    private static function planOffer(string $module, string $name): ?array
+    {
+        try {
+            return DB::transaction(static fn (): ?array => app(PlanOffer::class)->for($module, $name));
+        } catch (QueryException $e) {
+            report($e);
+
+            return null;
+        }
+    }
+
     /** Whether the platform invites upgrades, read in a savepoint: when it cannot be read, no plan is offered. */
     private static function invitesUpgrades(): bool
     {
@@ -360,7 +378,16 @@ final class AdminErrorPages
             }
         }
 
-        return self::page('lock', __('errors.lock.title', ['module' => $name ?? __('errors.lock.this_item')]), __('errors.lock.line'), [
+        $name ??= __('errors.lock.this_item');
+        $offer = self::planOffer($module, $name);
+        if ($offer !== null) {
+            return self::page('lock', $offer['title'], $offer['benefit'], [
+                'icon' => 'ri-lock-2', 'inShell' => true, 'why' => $offer['ask'],
+                'primary' => $offer['href'] === null ? null : self::action(__('admin.plan_lock.cta'), 'ri-vip-crown-2', $offer['href']),
+            ]);
+        }
+
+        return self::page('lock', __('errors.lock.title', ['module' => $name]), __('errors.lock.line'), [
             'tone' => 'muted', 'icon' => 'ri-lock', 'inShell' => true, ...self::callSupport(),
         ]);
     }
@@ -532,7 +559,7 @@ final class AdminErrorPages
         $page = self::page('noperm', __('errors.noperm.title', ['screen' => $screen ?? __('errors.this_item')]),
             $role !== null ? __('errors.noperm.line', ['role' => $role]) : __('errors.noperm.line_plain'), [
                 'icon' => 'ri-shield-keyhole', 'inShell' => true,
-                'groups' => $member && $permission !== null ? $this->rolesHolding($permission) : [],
+                'groups' => $member && $permission !== null ? self::rolesHolding($permission) : [],
                 'primary' => $member ? self::action(__('errors.back_dashboard'), 'ri-dashboard', self::home()) : null,
             ]);
 
@@ -680,7 +707,7 @@ final class AdminErrorPages
      *
      * @return list<string>
      */
-    private function rolesHolding(string $permission): array
+    public static function rolesHolding(string $permission): array
     {
         $site = app(CurrentSite::class);
         if (! $site->hasId()) {

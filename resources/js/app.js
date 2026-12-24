@@ -355,24 +355,38 @@ document.addEventListener('alpine:init', () => {
     window.Alpine.store('adminTheme', {
         open: false,
         state: readThemeFromHtml(),
+        // "Theo máy": the device decides light/dark (state.scheme is what it chose)
+        schemeAuto: document.documentElement.hasAttribute('data-scheme-auto'),
+        // the member chose a text size of their own (else the website's applies)
+        ownTextSize: themeConfig().ownTextSize === true || readPendingTheme().text_size !== undefined,
         _queue: Promise.resolve(),
 
         set(field, value) {
             const { axes } = themeConfig();
             const spec = axes[field];
-            if (!spec || !spec.values.includes(value)) {
+            const auto = field === 'scheme' && value === 'auto';
+            if (!spec || !(auto || spec.values.includes(value))) {
                 return;
             }
-            this.state[field] = value;
             if (field === 'scheme') {
                 // An explicit light/dark pick ends "Theo máy" (the saved value replaces 'auto').
-                document.documentElement.removeAttribute('data-scheme-auto');
+                document.documentElement.toggleAttribute('data-scheme-auto', auto);
+                this.schemeAuto = auto;
+            }
+            if (field === 'text_size') {
+                this.ownTextSize = true;
             }
             if (field === 'contrast') {
                 // A contrast picked here is the member's own: the device no longer decides.
                 document.documentElement.removeAttribute('data-contrast-auto');
             }
-            document.documentElement.setAttribute(spec.attr, value);
+            if (auto) {
+                window.__adminSchemeAuto?.();
+                this.state.scheme = readThemeFromHtml().scheme;
+            } else {
+                this.state[field] = value;
+                document.documentElement.setAttribute(spec.attr, value);
+            }
             if (field === 'sidebar_size') {
                 // A size chosen on a settings page shows at once instead of under the fold.
                 this.unfolded = this.onSettings && value !== 'sm';
@@ -429,10 +443,37 @@ document.addEventListener('alpine:init', () => {
                     const { attributes } = await response.json();
                     const size = this.state.sidebar_size;
                     applyThemeAttributes(attributes);
-                    this.state = readThemeFromHtml();
+                    this.ownTextSize = false;
+                    this._read();
                     this._refold(size);
+                    window.Livewire?.dispatch('admin-look-saved');
                 }
             });
+        },
+
+        // "Về mặc định" under the text size: only that choice is given back.
+        resetTextSize() {
+            const { resetUrl, axes } = themeConfig();
+            const pending = readPendingTheme();
+            delete pending.text_size;
+            writePendingTheme(pending);
+            this._enqueue(async () => {
+                const response = await postTheme(resetUrl, 'DELETE', { axis: 'text_size' });
+                if (response.ok) {
+                    const { attributes } = await response.json();
+                    const spec = axes.text_size;
+                    document.documentElement.setAttribute(spec.attr, attributes[spec.attr]);
+                    this.ownTextSize = false;
+                    this._read();
+                    window.Livewire?.dispatch('admin-look-saved');
+                }
+            });
+        },
+
+        // what <html> shows now
+        _read() {
+            this.state = readThemeFromHtml();
+            this.schemeAuto = document.documentElement.hasAttribute('data-scheme-auto');
         },
 
         retryPending() {
@@ -472,8 +513,14 @@ document.addEventListener('alpine:init', () => {
                             document.documentElement.setAttribute(spec.attr, attributes[spec.attr]);
                         }
                     }
-                    this.state = readThemeFromHtml();
+                    // "Theo máy" is a flag of its own: the device decides again over the server's scheme.
+                    if (!('scheme' in pending)) {
+                        document.documentElement.toggleAttribute('data-scheme-auto', 'data-scheme-auto' in attributes);
+                    }
+                    window.__adminSchemeAuto?.();
+                    this._read();
                     this._refold(size);
+                    window.Livewire?.dispatch('admin-look-saved');
                 }
             });
         },
@@ -512,7 +559,10 @@ document.addEventListener('admin-chrome-changed', (event) => {
         const store = window.Alpine?.store('adminTheme');
         if (store) {
             const size = store.state.sidebar_size;
-            store.state = readThemeFromHtml();
+            if (typeof event.detail.ownTextSize === 'boolean') {
+                store.ownTextSize = event.detail.ownTextSize;
+            }
+            store._read();
             store._refold(size);
         }
     }

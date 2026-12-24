@@ -1,6 +1,8 @@
 <?php
 
 use App\Modules\Admin\Livewire\Catalog\Editor;
+use App\Modules\Admin\Livewire\Catalog\Index;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
@@ -83,6 +85,33 @@ describe('the cards in place of the form', function (): void {
             Livewire::actingAs($manager)->test(Editor::class)->assertSet('screen', 'plan');
         });
     });
+
+    it('offers the upgrade on the Products cards only while the platform invites upgrades', function (array $permissions, bool $maySee): void {
+        config(['support.mailbox' => 'help@example.test']);
+        $member = cesMember($permissions);
+        DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->update(['enabled' => false]);
+        app()->forgetInstance(Entitlement::class);
+
+        app(Tenancy::class)->enter(1, function () use ($member, $maySee): void {
+            foreach ([true, false] as $invites) {
+                app(UpgradeInvitation::class)->set($invites);
+                foreach ([Index::class, Editor::class] as $screen) {
+                    $html = Livewire::actingAs($member)->test($screen)->html();
+
+                    expect(str_contains($html, e(__('errors.lock.up_title', ['module' => __('catalog.title')]))))->toBe($invites)
+                        ->and(str_contains($html, e(__('catalog.plan_title'))))->toBe(! $invites)
+                        ->and(str_contains($html, e(__('admin.plan_lock.cta'))))->toBe($invites && $maySee)
+                        ->and(str_contains($html, 'data-plan-lock-cta'))->toBe($invites && $maySee)
+                        ->and(str_contains($html, e(__('catalog.plan_support'))))->toBe(! $invites);
+                    // whoever may not see the plan reads who can
+                    expect(str_contains($html, 'xem được gói'))->toBe($invites && ! $maySee);
+                }
+            }
+        });
+    })->with([
+        'may see the plan' => [['catalog.view', 'settings.manage'], true],
+        'may not' => [['catalog.view'], false],
+    ]);
 
     it('shows the no-permission card to a member without the right to see products, naming their role', function (): void {
         $member = cesMember(['media.view'], 'tro-ly');

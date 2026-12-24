@@ -61,6 +61,10 @@
             var pending = JSON.parse(localStorage.getItem('bs-admin-theme-pending') || 'null');
             if (!pending || typeof pending !== 'object') return;
             var axes = window.__adminTheme.axes;
+            // an unsaved scheme pick decides alone: "follow the device" turns the flag on, light or dark off
+            if (['auto', 'light', 'dark'].indexOf(pending.scheme) !== -1) {
+                document.documentElement.toggleAttribute('data-scheme-auto', pending.scheme === 'auto');
+            }
             Object.keys(axes).forEach(function (field) {
                 var value = pending[field];
                 if (typeof value === 'string' && axes[field].values.indexOf(value) !== -1) {
