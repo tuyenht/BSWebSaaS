@@ -138,7 +138,7 @@ class AiPostWriter extends Component
         $user = $this->user();
         $this->shown = true;
         $this->say('');
-        $view = $this->drafts()->open($user, $this->entryId(), $this->locale);
+        $view = $this->look();
         if ($view !== null) {
             $this->refusal = '';
             // the draft the person left open a moment ago goes on; one from another time is asked about first
@@ -223,6 +223,9 @@ class AiPostWriter extends Component
         if (! $this->mayStart($at)) {
             return;
         }
+        if ($this->ulid !== null && $this->seen !== null && ! $this->fresh) {
+            $this->look();   // the draft the new one takes the place of is this post's
+        }
         $result = $this->drafts()->start($user, $this->brief(), $this->entryId(), $this->seen);
         if (! $result['ok'] && $result['draft'] !== null && AiPostDrafts::state($result['draft']) === $this->seen) {
             // refused with the person's own draft as they know it: they stay at what they typed
@@ -259,7 +262,7 @@ class AiPostWriter extends Component
 
             return;
         }
-        $view = $this->drafts()->open($this->user(), $this->entryId(), $this->locale);
+        $view = $this->look();
         if ($view === null) {
             $this->forget();
             $this->say(AiPostDrafts::sentence('gone'));
@@ -424,16 +427,42 @@ class AiPostWriter extends Component
         if ($this->seen === null || $state['ulid'] !== $this->seen['ulid'] || $state['run'] !== $this->seen['run']) {
             // another run may hold other texts: none of them was handed over yet, and no question is about them
             $this->inserted = [];
+            $this->inPage = false;
             $this->handed = null;
             $this->closeQuestion();
         }
         $this->seen = $state;
     }
 
-    /** The draft as it is now, whatever changed it. */
+    /**
+     * The person's draft for the post, read anew. A new post may have been saved while the answer that brought its
+     * draft was still on its way: that save could not name the draft, so it goes to the post here (AiPostDrafts::tie).
+     * Only the one this panel stands on: none that waits to be asked about, and none another is to be started over.
+     *
+     * @return DraftView|null
+     */
+    private function look(): ?array
+    {
+        $user = $this->user();
+        $view = $this->drafts()->open($user, $this->entryId(), $this->locale);
+        if ($view !== null || $this->ulid === null || $this->seen === null || $this->asks || $this->fresh) {
+            return $view;
+        }
+        $entry = Entry::query()->where('ulid', $this->ulid)->first();
+        if ($entry === null || Gate::forUser($user)->denies('update', $entry)) {
+            return null;
+        }
+        $this->drafts()->tie($user, $this->seen['ulid'], $entry, $this->locale);
+
+        return $this->drafts()->open($user, $entry->id, $this->locale);
+    }
+
+    /** The draft as it is now, whatever changed it: the person goes on with it. */
     private function reload(): void
     {
-        $view = $this->drafts()->open($this->user(), $this->entryId(), $this->locale);
+        $this->asks = false;
+        $this->fresh = false;
+        $view = $this->look();
         if ($view === null) {
             $this->forget();
             $this->say(AiPostDrafts::sentence('gone'));
@@ -453,6 +482,7 @@ class AiPostWriter extends Component
         $this->queued = 0;
         $this->settling = 0;
         $this->inserted = [];
+        $this->inPage = false;
         $this->handed = null;
         $this->closeQuestion();
         $this->step = 'brief';
@@ -463,7 +493,7 @@ class AiPostWriter extends Component
     private function draft(): ?array
     {
         if ($this->draft === null && $this->seen !== null) {
-            $view = $this->drafts()->open($this->user(), $this->entryId(), $this->locale);
+            $view = $this->look();
             if ($view !== null && AiPostDrafts::state($view) !== $this->seen) {
                 $parted = AiPostDrafts::parted($this->seen, $view);
                 $this->show($view);

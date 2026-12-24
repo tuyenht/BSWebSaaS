@@ -229,15 +229,19 @@ final readonly class AiPostDrafts
 
     /**
      * The draft $ulid the person had made for a post not saved yet is now $entry's, saved for the first time. Any
-     * other draft (another person's, one of a saved post or of another language) stays as it is. Called inside
-     * the save's transaction, so a save undone leaves the draft with no post.
+     * other draft (another person's, one of a saved post or of another language) stays as it is, and so does this
+     * one where the post has a draft of theirs already. The save calls it inside its transaction, so a save undone
+     * leaves the draft with no post; the panel calls it for a draft that save could not name yet.
      */
     public function tie(User $user, mixed $ulid, Entry $entry, string $locale): void
     {
         if (! is_string($ulid) || ! Str::isUlid($ulid) || $entry->type !== 'post') {
             return;
         }
-        $this->alone($user, static function () use ($user, $ulid, $entry, $locale): null {
+        $this->alone($user, function () use ($user, $ulid, $entry, $locale): null {
+            if ($this->find($user, $entry->id, $locale) !== null) {
+                return null;
+            }
             AiPostDraft::query()->where('ulid', $ulid)->where('user_id', $user->id)->whereNull('entry_id')->where('locale', $locale)
                 ->lockForUpdate()->first()?->put(['entry_id' => $entry->id]);
 

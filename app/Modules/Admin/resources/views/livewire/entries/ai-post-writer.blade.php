@@ -15,8 +15,9 @@
         default => false,
     };
 @endphp
-{{-- leaving(): a draft that holds texts nobody put into the post is asked about before the panel closes; the
-     question comes after the key press that asked for it, or that same press would answer it. refocus(): a redraw
+{{-- leaving(): a draft that holds texts nobody put into the post is asked about before the panel closes, unless
+     the page was found to hold already all that was handed over; the question comes after the key press that
+     asked for it, or that same press would answer it. refocus(): a redraw
      that took the focused button away, or turned it off, leaves the focus in the panel. land(): the focus that comes
      into the panel as it opens goes on to the topic, where there is one. drawn(): the state of the draft shown at
      this moment, as a copy (an answer still on its way changes $wire.seen in place); every press that spends words
@@ -71,7 +72,7 @@
              this.$root.querySelector('#aw-topic')?.focus({ preventScroll: true });
          },
          leaving() {
-             if ($wire.step !== 'draft' || $wire.seen === null || $wire.asks || $wire.inserted.length > 0) return false;
+             if ($wire.step !== 'draft' || $wire.seen === null || $wire.asks || $wire.inserted.length > 0 || $wire.inPage) return false;
              setTimeout(() => { $wire.ask = 'close'; });
              return true;
          },

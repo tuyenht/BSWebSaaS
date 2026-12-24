@@ -54,6 +54,10 @@ trait WritesAiPost
     #[Locked]
     public array $inserted = [];
 
+    /** Whether the page held every part of the last hand-over already: nothing was put in, and nothing is left to put in. */
+    #[Locked]
+    public bool $inPage = false;
+
     /** @var array{no: int, parts: list<string>, shut: bool}|null what the editor was asked to put in and has not answered yet */
     #[Locked]
     public ?array $handed = null;
@@ -179,6 +183,7 @@ trait WritesAiPost
         [$done, $kept, $same] = [$among($done), $among($kept), $among($same)];
         $this->inserted = array_values(array_intersect(self::PARTS, [...$this->inserted, ...$done]));
         $left = array_values(array_diff($handed['parts'], $done, $kept, $same));
+        $this->inPage = $same === $handed['parts'];
         $this->say(implode(' ', array_filter([
             $kept === [] ? '' : Cast::string(__('entries.write_ai.insert_kept', ['parts' => self::partNames($kept)])),
             $same === [] ? '' : Cast::string(__('entries.write_ai.insert_same', ['parts' => self::partNames($same)])),
@@ -193,6 +198,7 @@ trait WritesAiPost
     #[On('ai-writer-undone')]
     public function wasUndone(mixed $part = null): void
     {
+        $this->inPage = false;
         $this->inserted = array_values(array_filter($this->inserted, static fn (string $in): bool => $in !== $part));
     }
 

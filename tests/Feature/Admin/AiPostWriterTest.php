@@ -732,6 +732,24 @@ it('never says a part went in that the page held already', function (): void {
         ->assertDontSee(__('entries.write_ai.inserted', ['parts' => mb_strtolower(__('entries.write_ai.part_excerpt'))]));
 });
 
+it('knows that the page holds all that was handed over, and only as long as that is so', function (): void {
+    $panel = awpWritten($this->user);
+    $all = ['title', 'excerpt', 'body'];
+    awpOn(fn () => $panel->assertSet('inPage', false)->call('insert', '', true));
+    awpAnswer($panel, [], same: $all)->assertSet('inPage', true)->assertSet('inserted', [])->assertSet('shown', true);
+    // one of them taken back out
+    awpOn(fn () => $panel->dispatch('ai-writer-undone', part: 'title')->assertSet('inPage', false));
+    // one of them kept back, or not answered for
+    foreach ([['title'], []] as $kept) {
+        awpOn(fn () => $panel->call('insert'));
+        awpAnswer($panel, [], $kept, same: ['excerpt', 'body'])->assertSet('inPage', false);
+    }
+    // another run may hold other texts
+    awpOn(fn () => $panel->call('insert', 'title'));
+    awpAnswer($panel, [], same: ['title'])->assertSet('inPage', true);
+    awpOn(fn () => $panel->call('rewrite', 0, $panel->get('seen'))->assertSet('inPage', false));
+});
+
 it('sends what the fields held when the question was put, not when it was answered', function (): void {
     $panel = awpWritten($this->user, ['filled' => ['title'], 'marks' => ['title' => 'm1', 'excerpt' => '', 'body' => '']]);
     awpOn(fn () => $panel->set('pick', ['title'])->call('insert')->assertSet('ask', 'conflict')->assertSet('askedAt', ['title' => 'm1', 'excerpt' => '', 'body' => ''])

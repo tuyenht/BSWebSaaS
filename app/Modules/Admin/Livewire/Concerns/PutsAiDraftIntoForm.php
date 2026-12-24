@@ -40,6 +40,7 @@ use Throwable;
  *  - The answer tells what went in from what the page holds already: nothing is called put in when nothing changed.
  *  - The undo of a part puts back what the field held, only while the text put there still stands as it was put.
  *    A second AI text over one that still stands keeps the first one's way back: the undo leads to the person's own.
+ *    What it keeps can be a whole body, sent with every request: it goes as soon as the text put there is changed.
  *  - A post not saved yet: its first save takes the draft its own panel shows along ($writerDraft), once.
  *
  * @phpstan-type Writer array{offer: string, at: string, lure: bool, filed: array{of: string|null, ulid: string|null, why: string}, on: bool, undo: array<string, array{was: mixed, put: string, of: string, under: bool}>}
@@ -190,6 +191,7 @@ trait PutsAiDraftIntoForm
         if ($writer['offer'] === '' && $writer['filed']['of'] !== $this->filedAnew()) {
             $writer['filed'] = $this->writerFiling();
         }
+        $writer['undo'] = array_filter($writer['undo'], $this->aiPartStands(...), ARRAY_FILTER_USE_KEY);
         $this->writer = $writer;
         $marks = $this->aiPartMarks();
 
@@ -203,7 +205,7 @@ trait PutsAiDraftIntoForm
             'filled' => array_keys(array_filter($marks, static fn (string $mark): bool => $mark !== '')),
             'marks' => $marks,
             'category' => $writer['filed']['ulid'],
-            'undo' => array_values(array_filter(array_keys($writer['undo']), $this->aiPartStands(...))),
+            'undo' => array_keys($writer['undo']),
         ];
     }
 

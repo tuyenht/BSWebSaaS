@@ -171,3 +171,14 @@ test('no draft yet is a state too', () => {
     $wire.seen = { run: 5 };
     assert.equal(data.drawn(), null);
 });
+
+test('closing asks about texts nobody put in, and not when the page holds them', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    for (const [state, asked] of [[{}, true], [{ inserted: ['title'] }, false], [{ inPage: true }, false], [{ step: 'outline' }, false]]) {
+        const { $wire, data } = panel();
+        Object.assign($wire, { step: 'draft', asks: false, inserted: [], inPage: false, ask: '', ...state });
+        assert.equal(data.leaving(), asked);
+        t.mock.timers.tick(1);
+        assert.equal($wire.ask, asked ? 'close' : '');
+    }
+});
