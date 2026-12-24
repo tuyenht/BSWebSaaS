@@ -100,10 +100,12 @@ final class PlanUsage extends Component
             'latest' => $latest,
             'sold' => is_array($sold) ? self::sold($sold['plans'], $current) : false,
             // «the plan still fits» is said only when it does: words enough now, and the 30 days take at most
-            // four fifths of what the plan gives in a month (never counting the bought words)
+            // four fifths of what this website's plan gives in a month: not the customer's other websites'
+            // share, nor the bought words
             'fits' => $name !== null && is_array($meter) && $words['state'] === 'ok'
-                && is_array($spent) && $spent['units'] > 0 && $spent['units'] * 5 <= $meter['limit'] * 4
+                && is_array($spent) && $spent['units'] > 0 && min($meter['limit'], $plan['words']) * 4 >= $spent['units'] * 5
                 ? Cast::string(__('admin.pu.fits', ['n' => PlanFeatureText::number($spent['units']), 'name' => $name])) : null,
+            'mayBuy' => $billing,
             'charge' => ['min' => PlanFeatureText::number(AiSeoRun::MIN_CHARGE), 'max' => PlanFeatureText::number(AiSeoRun::units())],
             'contact' => $support['mailto'] !== '' ? $support['mailto'] : $support['tel'],
         ]);

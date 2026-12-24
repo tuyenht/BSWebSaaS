@@ -143,7 +143,7 @@
                     @if ($words['state'] === 'out')
                         <p data-pu-note class="m-0 flex items-start gap-2 border-t border-border bg-danger/7 px-4 py-2.5 text-small text-danger-text">
                             <x-bs-admin::icon name="ri-error-warning" :class="$glyph.' mt-px'" />
-                            <span>{{ __($words['monthly'] ? 'admin.pu.words_note_out' : 'admin.pu.words_note_spent') }}</span>
+                            <span>{{ __(($words['monthly'] ? 'admin.pu.words_note_out' : 'admin.pu.words_note_spent').($mayBuy ? '' : '_ask')) }}</span>
                         </p>
                     @elseif ($words['days'] !== null)
                         <p data-pu-note class="m-0 flex items-start gap-2 border-t border-border bg-warning/10 px-4 py-2.5 text-small text-warning-text">

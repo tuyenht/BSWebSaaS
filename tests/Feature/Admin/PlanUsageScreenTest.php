@@ -13,6 +13,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 use App\Modules\Tenancy\Services\SiteCounters;
 use Carbon\CarbonImmutable;
 use Dom\Element;
@@ -377,7 +378,7 @@ it('reads the words meter in each state', function (int $limit, int $used, ?arra
     }
     pusPlan(['ai.words_monthly' => $limit]);
 
-    $html = pusHtml(pusMember());
+    $html = pusHtml(pusOwner());
     $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
 
     expect([
@@ -402,6 +403,19 @@ it('reads the words meter in each state', function (int $limit, int $used, ?arra
     // 700 of the 1,700 words came from the lot: 300 left of the 2,000 the month had
     'low counts the bought words this month spent' => [1000, 1700, [1000], ['low', '300', 'Gói tháng: 0/1.000 từ', 'Đã mua thêm: 300/1.000 từ', 'Với nhịp hiện tại, phần còn lại đủ khoảng 2 ngày.']],
     'low with nothing used this month: no pace to speak of' => [0, 0, [1000, 40], ['low', '40', 'Gói tháng: 0/0 từ', 'Đã mua thêm: 40/1.000 từ', null]],
+]);
+
+it('tells a member who does not handle the payments whom to ask for more words', function (int $limit, string $note): void {
+    pusLot(400, 0);
+    pusPlan(['ai.words_monthly' => $limit]);
+    if ($limit > 0) {
+        pusCharge($limit, limit: $limit);
+    }
+
+    expect(pusText(pusHtml(pusMember()), '[data-pu-note]'))->toBe($note);
+})->with([
+    'until the 1st' => [1000, 'Việc dịch và viết tiêu đề, mô tả Google tạm dừng tới ngày 1 tháng sau. Cần thêm ngay, hãy nhờ người quản lý thanh toán của website mua thêm từ AI. Bài đã viết vẫn còn nguyên.'],
+    'a plan with no words' => [0, 'Việc dịch và viết tiêu đề, mô tả Google đang tạm dừng. Cần thêm, hãy nhờ người quản lý thanh toán của website mua thêm từ AI. Bài đã viết vẫn còn nguyên.'],
 ]);
 
 it('gives the pace only when the words would run out before the month ends', function (int $daysToGo, int $perDay, int $more, ?string $note): void {
@@ -920,6 +934,20 @@ it('says the plan still fits only when 30 days take at most four fifths of what 
     'the month just turned, the last one used up' => [1000, 1000, null, null],
     'a small plan and a large live lot' => [1000, 1200, 5000, null],
     'bought words only' => [0, 100, 5000, null],
+]);
+
+it('compares the 30 days with this website’s own plan, not with what all the customer’s websites get', function (int $spent, ?string $said): void {
+    $now = pusLaterClock();
+    // each website of the customer brings its plan’s words: two of them share 2,000
+    pusPlan(['ai.words_monthly' => 1000, FeatureRegistry::pooled('ai.words_monthly') => true]);
+    pusEvent($now->subDays(25), $spent);
+    $html = pusLoaded(pusMember());
+
+    expect(pusText($html, '[data-pu-plan-line]'))->toBe('Gói tháng: 2.000/2.000 từ')
+        ->and(pusText($html, '[data-pu-fits]'))->toBe($said);
+})->with([
+    'fits the one plan' => [800, 'Với mức dùng 30 ngày qua (800 từ), gói Khởi nghiệp vẫn vừa.'],
+    'fits only the two together' => [1500, null],
 ]);
 
 it('prints no price on the customer’s own plan, where a new buyer’s price may differ from what it pays', function (): void {
