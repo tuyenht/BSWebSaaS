@@ -11,17 +11,20 @@ use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Shared\Contracts\EdgeCache;
+use App\Modules\Shared\Support\EdgePurgeAnswer;
 use App\Modules\Storefront\EdgeCache\CloudflareEdgeCache;
 use App\Modules\Storefront\EdgeCache\EdgeCachePurges;
+use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
 use App\Modules\Storefront\EdgeCache\EdgePurgeRefused;
 use App\Modules\Storefront\EdgeCache\NullEdgeCache;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
 use App\Modules\Storefront\Http\Middleware\EdgeCacheHeaders;
-use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
@@ -86,6 +89,12 @@ it('keeps a page private when its query string has a key outside the allow-list'
     'tracking key' => ['?utm_source=zalo', true],
     'unknown key' => ['?giá=rẻ', false],
     'cache buster' => ['?v=1', false],
+    'a value with no key' => ['?=1', false],
+    'empty pairs' => ['?&&', false],
+    'an empty pair after a known key' => ['?utm_source=zalo&', false],
+    'a known key twice' => ['?utm_source=a&utm_source=b', false],
+    'a known key spelled another way' => ['?utm%5Fsource=zalo', false],
+    'known keys, coded values' => ['?utm_campaign=a+b%26c&utm_source=zalo', true],
 ]);
 
 it('lets a route name its own edge rules, and shares nothing under a name with no rules', function (): void {
@@ -241,7 +250,7 @@ it('asks Cloudflare to purge by host, 100 names a call, and reports a refusal', 
     $edge = new CloudflareEdgeCache('zone-1', 'secret-purge-token');
     $hosts = array_map(static fn (int $n): string => "site-{$n}.platform.test", range(1, 101));
 
-    expect($edge->purgeHosts($hosts))->toBeTrue()
+    expect($edge->purgeHosts($hosts))->toBe(EdgePurgeAnswer::Done)
         ->and($edge->purgeUrls(['https://a.test/']))->toBeFalse();
 
     Http::assertSentCount(3);
@@ -250,6 +259,30 @@ it('asks Cloudflare to purge by host, 100 names a call, and reports a refusal', 
     Http::assertSent(fn (HttpRequest $request): bool => ($request['hosts'] ?? null) === ['site-101.platform.test']);
     Http::assertSent(fn (HttpRequest $request): bool => ($request['files'] ?? null) === ['https://a.test/']);
 });
+
+it('tells a purge Cloudflare could not take now from one it refused for what it names', function (Closure $answer, EdgePurgeAnswer $expected): void {
+    Http::fake(fn (HttpRequest $request) => $answer($request));
+    Log::spy();
+
+    expect((new CloudflareEdgeCache('zone-1', 'token'))->purgeHosts(['a.test']))->toBe($expected);
+
+    $said = ['Done' => null, 'NotNow' => 'could not', 'Refused' => 'refused an edge cache purge for what it names'][$expected->name];
+    $said === null
+        ? Log::shouldNotHaveReceived('warning')
+        : Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => str_contains($message, $said));
+})->with([
+    'taken' => [fn () => Http::response(['success' => true]), EdgePurgeAnswer::Done],
+    'refused in a 200' => [fn () => Http::response(['success' => false, 'errors' => []]), EdgePurgeAnswer::Refused],
+    '400' => [fn () => Http::response(['success' => false], 400), EdgePurgeAnswer::Refused],
+    '404' => [fn () => Http::response(['success' => false], 404), EdgePurgeAnswer::Refused],
+    '422' => [fn () => Http::response(['success' => false], 422), EdgePurgeAnswer::Refused],
+    'a 200 that is no answer of the API' => [fn () => Http::response('<html></html>'), EdgePurgeAnswer::NotNow],
+    '401' => [fn () => Http::response(['success' => false], 401), EdgePurgeAnswer::NotNow],
+    '403' => [fn () => Http::response(['success' => false], 403), EdgePurgeAnswer::NotNow],
+    '429' => [fn () => Http::response(['success' => false], 429), EdgePurgeAnswer::NotNow],
+    '503' => [fn () => Http::response('', 503), EdgePurgeAnswer::NotNow],
+    'no connection' => [fn (HttpRequest $request) => Http::failedConnection()($request), EdgePurgeAnswer::NotNow],
+]);
 
 it('keeps a page private when a proxy header names another host, port or path prefix', function (array $server, bool $shared): void {
     $response = $this->call('GET', 'http://a.test/', [], [], [], ['REMOTE_ADDR' => '172.16.0.5'] + $server)->assertOk();
@@ -307,14 +340,14 @@ it('purges the site after the category tree is rebuilt', function (): void {
     expect($edge->calls)->toBe([['hosts', ['a.test']]]);
 });
 
-it('purges only the hosts inside the platform zone, never a customer domain', function (): void {
+it('purges only the hosts inside the edge\'s zone, never a customer domain', function (): void {
     $edge = edgeCacheRecorder();
     DB::connection('pgsql_admin')->table('domains')->insert([
         ['site_id' => 1, 'hostname' => 'congty-an.vn', 'kind' => 'custom', 'is_primary' => false, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()],
     ]);
     config(['tenancy.base_domains' => ['test']]);
 
-    expect(PurgeSiteEdgeCache::inZone(['a.test', 'congty-an.vn', 'www.a.test', 'test', 'nottest']))->toBe(['a.test', 'www.a.test', 'test']);
+    expect(PurgeSiteEdgeCache::purgeable(['a.test', 'congty-an.vn', 'www.a.test', 'test', 'nottest']))->toBe(['a.test', 'www.a.test', 'test']);
 
     app(Tenancy::class)->enter(1, fn () => Product::query()->create(['status' => 'draft']));
     expect($edge->calls)->toBe([['hosts', ['a.test']]]);
@@ -353,6 +386,27 @@ it('keeps a page of a host inside the zone a day, cut at the site\'s midnight, n
     'midday: twelve hours to midnight' => ['2026-11-18 12:00:00', 43200],
     'just after midnight: a whole day, no more' => ['2026-11-18 00:00:00', 86400],
     'thirty seconds before midnight: the one-minute floor' => ['2026-11-18 23:59:30', 60],
+]);
+
+it('keeps the pages of a platform domain that is not the edge\'s zone like those of a customer\'s own domain, and never purges them', function (?string $zone, string $in, string $out): void {
+    $edge = edgeCacheRecorder();
+    config(['tenancy.base_domains' => ['a.test', 'b.test'], 'storefront.edge_cache.zone' => $zone]);
+    $this->travelTo(CarbonImmutable::parse('2026-11-18 12:00:00', 'Asia/Ho_Chi_Minh'));
+
+    expect($this->get("http://{$in}/")->assertOk()->headers->get('Cache-Control'))->toContain('s-maxage=43200,')
+        ->and($this->get("http://{$out}/")->assertOk()->headers->get('Cache-Control'))->toContain('s-maxage=300,')
+        ->and(PurgeSiteEdgeCache::purgeable(['a.test', 'x.a.test', 'b.test', 'x.b.test', 'xa.test']))->toBe([$in, "x.{$in}"])
+        ->and(PurgeSiteEdgeCache::inZone(['a.test', 'b.test', 'xa.test']))->toBe(['a.test', 'b.test']);
+
+    foreach ([1, 2] as $site) {
+        app(Tenancy::class)->enter($site, fn () => Product::query()->create(['status' => 'draft']));
+    }
+    $this->artisan('storefront:purge-edge', ['--all' => true])->assertSuccessful();
+
+    expect($edge->calls)->toBe([['hosts', [$in]], ['hosts', [$in]]]); // the write, then the sweep
+})->with([
+    'not configured: the first base domain' => [null, 'a.test', 'b.test'],
+    'configured' => [' B.test. ', 'b.test', 'a.test'],
 ]);
 
 it('reads the midnight on the site\'s own clock', function (): void {
@@ -399,71 +453,63 @@ it('leaves a route\'s own edge rules uncut by the midnight or the zone', functio
     expect($this->get('/_edge-probe-late')->headers->get('Cache-Control'))->toBe('max-age=0, public, s-maxage=600, stale-while-revalidate=3');
 });
 
-it('purges the homes at once when the edge refuses a host purge, then tries the hosts again later, a minute more each time', function (): void {
+it('purges the homes once when the edge refuses a host purge, and keeps the website waiting, a minute more each time', function (): void {
     $edge = edgeCacheRecorder(hostsAccepted: false);
+    Bus::fake([PurgeEdgeLine::class]);
     Log::spy();
+    app(EdgePurgeLine::class)->add(1);
 
-    $first = (new PurgeSiteEdgeCache(1))->withFakeQueueInteractions();
-    $first->handle($edge, app(SiteDirectory::class));
-    $first->assertReleased();
-    expect($first->job->releaseDelay)->toBeGreaterThanOrEqual(60)->toBeLessThanOrEqual(90);
+    runEdgeLine();
+    Bus::assertDispatched(PurgeEdgeLine::class, fn (PurgeEdgeLine $job): bool => $job->delay === 60);
 
-    $third = (new PurgeSiteEdgeCache(1))->withFakeQueueInteractions();
-    $third->job->attempts = 3;
-    $third->handle($edge, app(SiteDirectory::class));
-    $third->assertReleased();
-    expect($third->job->releaseDelay)->toBeGreaterThanOrEqual(180)->toBeLessThanOrEqual(210);
+    $this->travel(61)->seconds();
+    runEdgeLine();
+    Bus::assertDispatched(PurgeEdgeLine::class, fn (PurgeEdgeLine $job): bool => $job->delay === 120);
 
-    expect($first->tries)->toBe(5)
-        ->and($edge->calls)->toBe([['hosts', ['a.test']], ['urls', ['https://a.test/']], ['hosts', ['a.test']], ['urls', ['https://a.test/']]]);
+    expect($edge->calls)->toBe([['hosts', ['a.test']], ['urls', ['https://a.test/']], ['hosts', ['a.test']]])
+        ->and(edgeLineSites())->toBe([1]);
     Log::shouldNotHaveReceived('error');
 });
 
-it('logs an error naming the site and its hosts when the last try is still refused', function (): void {
-    $edge = edgeCacheRecorder(hostsAccepted: false);
+it('logs an error naming the hosts, and reports it, when a purge has waited more than ten minutes', function (): void {
+    edgeCacheRecorder(hostsAccepted: false);
+    Bus::fake([PurgeEdgeLine::class]);
     Exceptions::fake(); // the report would add a log line of its own
     Log::spy();
+    app(EdgePurgeLine::class)->add(1);
 
-    $last = (new PurgeSiteEdgeCache(1))->withFakeQueueInteractions();
-    $last->job->attempts = 5;
-    $last->handle($edge, app(SiteDirectory::class));
+    $this->travel(9)->minutes();
+    runEdgeLine();
+    $this->artisan('storefront:purge-edge-waiting');
+    Log::shouldNotHaveReceived('error');
+    Exceptions::assertReportedCount(0);
 
-    $last->assertNotReleased();
-    Log::shouldHaveReceived('error')->once()->withArgs(fn (string $message, array $context): bool => $context['site_id'] === 1 && $context['hosts'] === ['a.test']);
-});
-
-it('reports the refusal to the exception reporting after the last try, and the job still ends', function (): void {
-    Exceptions::fake();
-    $edge = edgeCacheRecorder(hostsAccepted: false);
-
-    $last = (new PurgeSiteEdgeCache(1))->withFakeQueueInteractions();
-    $last->job->attempts = 5;
-    $last->handle($edge, app(SiteDirectory::class));
-
-    $last->assertNotReleased();
+    $this->travel(2)->minutes();
+    $this->artisan('storefront:purge-edge-waiting');
+    $this->artisan('storefront:purge-edge-waiting');
+    Log::shouldHaveReceived('error')->once()->withArgs(fn (string $message, array $context): bool => $context['hosts'] === ['a.test']);
     Exceptions::assertReported(fn (EdgePurgeRefused $e): bool => $e->hosts === ['a.test'] && str_contains($e->getMessage(), 'a.test'));
-
-    $early = (new PurgeSiteEdgeCache(1))->withFakeQueueInteractions();
-    $early->handle($edge, app(SiteDirectory::class));
     Exceptions::assertReportedCount(1);
 });
 
 it('settles once the host purge goes through', function (): void {
     $edge = edgeCacheRecorder();
+    Bus::fake([PurgeEdgeLine::class]);
+    app(EdgePurgeLine::class)->add(1);
 
-    $job = (new PurgeSiteEdgeCache(1))->withFakeQueueInteractions();
-    $job->handle($edge, app(SiteDirectory::class));
+    runEdgeLine();
 
-    $job->assertNotReleased();
-    expect($edge->calls)->toBe([['hosts', ['a.test']]]);
+    Bus::assertNotDispatched(PurgeEdgeLine::class);
+    expect($edge->calls)->toBe([['hosts', ['a.test']]])->and(edgeLineMembers())->toBe([]);
 });
 
-it('purges the hosts a site no longer has with its own, and never merges such a purge with a plain one', function (): void {
+it('purges the hosts a site no longer has with its own, and never merges such a job with a plain one', function (): void {
     $edge = edgeCacheRecorder();
 
-    (new PurgeSiteEdgeCache(1, ['cu.a.test', 'congty-cu.vn']))->handle($edge, app(SiteDirectory::class));
+    (new PurgeSiteEdgeCache(1, ['cu.a.test', 'congty-cu.vn']))->handle(app(EdgePurgeLine::class));
 
-    expect($edge->calls)->toBe([['hosts', ['a.test', 'cu.a.test']]])
+    expect($edge->calls)->toHaveCount(1)
+        ->and($edge->calls[0][1])->toEqualCanonicalizing(['a.test', 'cu.a.test'])
         ->and((new PurgeSiteEdgeCache(1))->uniqueId())->toBe('1')
         ->and((new PurgeSiteEdgeCache(1, ['cu.a.test']))->uniqueId())->not->toBe('1')->toStartWith('1:')
         ->and((new PurgeSiteEdgeCache(1, ['x.test', 'CU.a.test']))->uniqueId())->toBe((new PurgeSiteEdgeCache(1, ['cu.a.test', 'x.test']))->uniqueId())

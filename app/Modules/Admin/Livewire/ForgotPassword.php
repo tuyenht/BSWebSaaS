@@ -7,8 +7,10 @@ use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\ClientAddress;
+use App\Modules\Admin\Support\SignInBotCheck;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\ResetLinks;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\LimiterGiveBack;
@@ -60,6 +62,9 @@ final class ForgotPassword extends Component
 
     public string $email = '';
 
+    /** The background check's answer, sent through a hidden wire:model field (send-check partial): only counted. */
+    public ?string $botCheck = '';
+
     /** The uniform "link sent" line shows; the view words it, so it follows a language switch. */
     public bool $sent = false;
 
@@ -107,6 +112,11 @@ final class ForgotPassword extends Component
 
     private function answer(): void
     {
+        // Counted, never decides; inside the reply floor, so it does not show in the reply time.
+        SignInBotCheck::observe($this->botCheck, SignInBotCheck::RESET);
+        $this->botCheck = '';
+        $this->dispatch('bs-check-spent');
+
         self::sendLink($this->email);
         $this->sentResponse();
     }
@@ -175,8 +185,9 @@ final class ForgotPassword extends Component
                 $notification = (new ResetPasswordLinkNotification(AdminPlane::accountRoute('password.reset', [
                     'token' => $token,
                     'email' => $user->getEmailForPasswordReset(),
-                ])))->forCurrentSite();
+                ])))->validUntil(now()->addMinutes(app(ResetLinks::class)->minutes()))->forCurrentSite();
                 $notification->actorId = $user->id;
+                $notification->locale(app()->getLocale()); // the language of the screen that asked
 
                 $user->notify($notification);
             });

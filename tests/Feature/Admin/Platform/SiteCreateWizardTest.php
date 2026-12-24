@@ -773,7 +773,9 @@ it('invites an owner the run makes, once, with a link that sets the password on 
     $site = Site::query()->where('name', 'Nha khoa Tâm Đức')->firstOrFail();
     $owner = User::query()->where('email', 'chu@tamduc.vn')->firstOrFail();
     Notification::assertSentToTimes($owner, SiteOwnerInvitationNotification::class, 1);
-    Notification::assertSentTo($owner, SiteOwnerInvitationNotification::class, fn (SiteOwnerInvitationNotification $mail): bool => $mail->tenantSiteId === $site->id && $mail->afterCommit === true && $mail->locale === 'en');
+    Notification::assertSentTo($owner, SiteOwnerInvitationNotification::class, fn (SiteOwnerInvitationNotification $mail): bool => $mail->tenantSiteId === $site->id && $mail->afterCommit === true && $mail->locale === 'en'
+        // never sent once the link is past its date
+        && abs($mail->validUntil - app(OwnerInvites::class)->expiresAt()->getTimestamp()) < 60);
 
     $link = scwInviteLink($owner);
     expect(parse_url($link['url'], PHP_URL_HOST))->toBe('nha-khoa.platform.test')
