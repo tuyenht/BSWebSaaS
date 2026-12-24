@@ -1,0 +1,424 @@
+<?php
+
+use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
+use App\Modules\Admin\Livewire\NotMe;
+use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Admin\Support\AccountRecoveryPages;
+use App\Modules\Admin\Support\AdminAddressLimit;
+use App\Modules\Admin\Support\EmailChangeReversals;
+use App\Modules\Admin\Support\SignedInDevices;
+use App\Modules\Admin\Support\SupportSignIn;
+use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Identity\Models\EmailChangeReversal;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
+use App\Modules\Tenancy\Models\Site;
+use App\Modules\Tenancy\Models\SiteSetting;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Route as RouteItem;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+
+/*
+ * The two pages where a person gets their own account back with a mailed link («Không phải tôi», «Đặt mật
+ * khẩu mới») work whatever sign-in the browser still holds, from every address and on a website that is
+ * not open. Everything here goes over HTTP, through the Livewire update route and its middleware, each
+ * request from its cookie alone. Everything after the sign-in stays as closed as it was.
+ */
+
+const RP_PASSWORD = 'Mot-mat-khau-moi-2468';
+const RP_OUTSIDE = '198.51.100.8';
+const RP_UA = 'Mozilla/5.0 (support desk)';
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    DB::connection('pgsql_admin')->statement('truncate email_change_reversals, audit_logs, password_reset_tokens, site_settings restart identity cascade');
+    DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->update(['kind' => 'subdomain']);
+    DB::table('users')->where('email', 'like', '%@recovery.example.com')->delete();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
+    Cache::flush();
+    forgetMonitoringKeys('signed_in_device');
+    fakePwnedVerifier();
+    app()->setLocale('vi');
+    config(['support.mailbox' => 'hotro@nentang.test']);
+    Notification::fake();
+    Mail::fake();
+});
+
+afterEach(function (): void {
+    forgetMonitoringKeys('signed_in_device');
+    DB::connection('pgsql_admin')->statement('truncate site_settings restart identity cascade');
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'active']);
+});
+
+/** A member of website 1 (or, with $role, platform staff without the authenticator app). */
+function rpPerson(string $name, ?string $role = null): User
+{
+    $user = User::factory()->create([
+        'email' => $name.'@recovery.example.com', 'password' => Hash::make('old-password-123'), 'two_factor_confirmed_at' => null,
+    ]);
+    $role === null
+        ? app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']))
+        : app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user->fresh();
+}
+
+/** Somebody else moved the account of $user to another address: the token of the notice's link. */
+function rpMoved(User $user): string
+{
+    return DB::transaction(function () use ($user): string {
+        $row = User::query()->findOrFail($user->id);
+        $old = $row->email;
+        $row->forceFill(['email' => 'nguoila@recovery.example.com'])->save();
+
+        return (string) app(EmailChangeReversals::class)->issue($row, $old, $row->email);
+    });
+}
+
+function rpUrl(string $plane, string $path): string
+{
+    return $plane === 'console' ? 'http://'.config('tenancy.platform_host').$path : 'http://a.test/admin'.$path;
+}
+
+/** The next request starts from its cookie alone, in a clean container, as every request does in production. */
+function rpForget(): void
+{
+    app('session.store')->flush();
+    Auth::forgetGuards();
+    app()->forgetScopedInstances();
+    foreach (app('router')->getRoutes() as $route) {
+        $route->flushController();
+    }
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
+}
+
+/** A browser signed in as $user on the plane's host, which has opened a page since: its session id. */
+function rpSignedIn(object $test, User $user, string $plane): string
+{
+    $store = app('session.store');
+    $store->flush();
+    $store->setId(Str::random(40));
+    $store->start();
+    $request = Request::create(rpUrl($plane, '/login'));
+    $request->setLaravelSession($store);
+    app()->instance('request', $request);
+    Auth::login($user);
+    $store->save();
+    $sid = $store->getId();
+    rpGet($test, $sid, rpUrl($plane, '/account'))->assertOk();
+
+    return $sid;
+}
+
+function rpGet(object $test, string $sid, string $url, string $ip = '203.0.113.5'): TestResponse
+{
+    rpForget();
+
+    return $test->flushHeaders()->withServerVariables(['REMOTE_ADDR' => $ip])->withCookie((string) config('session.cookie'), $sid)->get($url);
+}
+
+/**
+ * A Livewire update of the page drawn in $page, as its script sends it.
+ *
+ * @param  array<string, mixed>  $updates
+ */
+function rpPress(object $test, string $sid, TestResponse|array $page, string $url, string $method, array $updates = [], string $ip = '203.0.113.5'): TestResponse
+{
+    $snapshots = is_array($page) ? $page : [rpSnapshot($page)];
+    rpForget();
+    $parts = parse_url($url);
+
+    return $test->flushHeaders()->withHeader('X-Livewire', '1')->withServerVariables(['REMOTE_ADDR' => $ip])
+        ->withCredentials()->withCookie((string) config('session.cookie'), $sid)
+        ->postJson($parts['scheme'].'://'.$parts['host'].'/livewire/update', ['components' => array_map(fn (string $snapshot): array => [
+            'snapshot' => $snapshot, 'updates' => $updates, 'calls' => [['method' => $method, 'params' => [], 'metadata' => []]],
+        ], $snapshots)]);
+}
+
+function rpSnapshot(TestResponse $page): string
+{
+    expect(preg_match('/wire:snapshot="([^"]*)"/', (string) $page->assertOk()->getContent(), $found))->toBe(1);
+
+    return html_entity_decode($found[1], ENT_QUOTES);
+}
+
+function rpState(TestResponse $update): string
+{
+    return (string) json_decode((string) $update->assertOk()->json('components.0.snapshot'), true)['data']['state'];
+}
+
+function rpRedirect(TestResponse $update): string
+{
+    return (string) $update->assertOk()->json('components.0.effects.redirect');
+}
+
+/** The session the browser goes on with after $response. */
+function rpNextSid(TestResponse $response): string
+{
+    return (string) $response->getCookie((string) config('session.cookie'))?->getValue();
+}
+
+function rpStored(string $sid): string
+{
+    return (string) app('session.store')->getHandler()->read($sid);
+}
+
+/** @param list<string> $addresses */
+function rpLimit(array $addresses): void
+{
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(
+        ['group_name' => AdminAddressLimit::GROUP, 'key' => AdminAddressLimit::KEY],
+        ['value' => ['on' => true, 'entries' => array_map(fn (string $a): array => ['address' => $a, 'note' => ''], $addresses)]],
+    ));
+}
+
+/** From the open page to the new password: press, land on the reset page, set it. Returns the last answer. */
+function rpTakeBack(object $test, string $sid, string $plane, string $token, string $ip = '203.0.113.5'): TestResponse
+{
+    $url = rpUrl($plane, '/email/not-me?token='.$token);
+    $pressed = rpPress($test, $sid, rpGet($test, $sid, $url, $ip), $url, 'block', ip: $ip);
+    $to = rpRedirect($pressed);
+    expect($to)->toContain('/reset-password?token=');
+
+    $next = rpNextSid($pressed);
+    $page = rpGet($test, $next, $to, $ip)->assertSee('Đã chặn xong')->assertSee('Đặt mật khẩu mới để vào lại');
+
+    return rpPress($test, $next, $page, $to, 'resetPassword', ['password' => RP_PASSWORD, 'password_confirmation' => RP_PASSWORD], $ip);
+}
+
+// ── a browser that still holds a sign-in ────────────────────────────────────────────────
+
+it('takes the account back and sets the password in a browser still signed in as the member', function (Closure $since): void {
+    $member = rpPerson('quan');
+    $sid = rpSignedIn($this, $member, 'website');
+    $token = rpMoved($member);
+    $since($member, $sid);
+
+    $done = rpTakeBack($this, $sid, 'website', $token);
+
+    expect(rpRedirect($done))->toBe('http://a.test/admin/login')
+        ->and($member->fresh()->email)->toBe('quan@recovery.example.com')
+        ->and(Hash::check(RP_PASSWORD, (string) $member->fresh()->password))->toBeTrue()
+        // the sign-in this browser held is gone from the store, and the new session is a visitor's
+        ->and(rpStored($sid))->toBe('');
+    rpGet($this, rpNextSid($done), 'http://a.test/admin')->assertRedirect('http://a.test/admin/login');
+})->with([
+    'the address alone was changed' => [fn (User $member, string $sid) => null],
+    'the password was changed too' => [fn (User $member, string $sid) => $member->fresh()->forceFill(['password' => Hash::make('of-somebody-else')])->save()],
+    'the sign-in was ended from another device' => [fn (User $member, string $sid) => app(SignedInDevices::class)->forget($member->id, SignedInDevices::keyOf($sid))],
+]);
+
+it('takes the account back on the console, where staff without the authenticator app is signed in', function (): void {
+    $member = rpPerson('quan');
+    $sid = rpSignedIn($this, rpPerson('nhanvien', 'support'), 'console');
+
+    rpTakeBack($this, $sid, 'console', rpMoved($member));
+
+    expect($member->fresh()->email)->toBe('quan@recovery.example.com')
+        ->and(Hash::check(RP_PASSWORD, (string) $member->fresh()->password))->toBeTrue()
+        ->and(rpStored($sid))->toBe('');
+});
+
+it('blocks the account of signed-in staff without the authenticator app, and sends them to support', function (): void {
+    $staff = rpPerson('nhanvien', 'support');
+    $sid = rpSignedIn($this, $staff, 'console');
+    $url = rpUrl('console', '/email/not-me?token='.rpMoved($staff));
+
+    $pressed = rpPress($this, $sid, rpGet($this, $sid, $url), $url, 'block');
+
+    expect(rpState($pressed))->toBe('staff_without_app')
+        ->and($staff->fresh()->hasNoAddress())->toBeTrue()
+        ->and(rpStored($sid))->toBe('');
+    // the page still answers in the new session
+    rpPress($this, rpNextSid($pressed), [(string) $pressed->json('components.0.snapshot')], $url, 'keep')->assertOk();
+});
+
+it('ends whatever sign-in the browser holds, somebody else\'s too, only there', function (): void {
+    $other = rpPerson('lan');
+    $other->forceFill(['remember_token' => 'remembered-elsewhere'])->save();
+    $sid = rpSignedIn($this, $other, 'website');
+
+    rpTakeBack($this, $sid, 'website', rpMoved(rpPerson('quan')));
+
+    $key = SignedInDevices::keyOf($sid);
+    expect(rpStored($sid))->toBe('')
+        ->and(app(SignedInDevices::class)->exists($other->id, $key))->toBeFalse()
+        ->and($other->fresh()->remember_token)->toBe('remembered-elsewhere')
+        ->and($other->fresh()->password)->toBe($other->password);
+});
+
+it('leaves the sign-in alone when the page opens, for «Đúng là tôi đổi» and for a dead link', function (): void {
+    $other = rpPerson('lan');
+    $sid = rpSignedIn($this, $other, 'website');
+    $member = rpPerson('quan');
+    $token = rpMoved($member);
+    $url = rpUrl('website', '/email/not-me?token='.$token);
+
+    $page = rpGet($this, $sid, $url);
+    expect(rpState(rpPress($this, $sid, $page, $url, 'keep')))->toBe('kept')
+        ->and($member->fresh()->email)->toBe('nguoila@recovery.example.com');
+    rpGet($this, $sid, 'http://a.test/admin/account')->assertOk();
+
+    // used from another browser since this page opened
+    app(EmailChangeReversals::class)->use($token);
+    expect(rpState(rpPress($this, $sid, $page, $url, 'block')))->toBe('dead');
+    rpGet($this, $sid, rpUrl('website', '/email/not-me?token='.str_repeat('a', 64)))->assertSee('Liên kết không dùng được');
+    rpGet($this, $sid, 'http://a.test/admin/account')->assertOk();
+});
+
+it('keeps the language of the page after the sign-in is gone', function (): void {
+    $member = rpPerson('quan');
+    $member->forceFill(['preferences' => ['locale' => 'en']])->save();
+    $sid = rpSignedIn($this, $member->fresh(), 'website');
+    $url = rpUrl('website', '/email/not-me?token='.rpMoved($member));
+
+    $pressed = rpPress($this, $sid, rpGet($this, $sid, $url)->assertSee('Block and take my account back'), $url, 'block');
+
+    rpGet($this, rpNextSid($pressed), rpRedirect($pressed))->assertOk()->assertSee('Set a new password to get back in');
+});
+
+it('ends a support session in this browser on record, once', function (): void {
+    $staff = rpPerson('nhanvien', 'support');
+    $owner = blockLibraryUser(1, 'owner');
+    $token = app(SupportSignIn::class)->issue($staff, Site::query()->findOrFail(1), $owner, 'Khách cần giúp', 15, RP_UA);
+    rpForget();
+    $entered = $this->withHeader('User-Agent', RP_UA)->get('http://a.test/admin/support/enter?token='.$token)->assertStatus(303);
+
+    rpTakeBack($this, rpNextSid($entered), 'website', rpMoved(rpPerson('quan')));
+
+    $end = AuditLog::query()->where('action', 'support.session.ended')->sole();
+    expect($end->meta)->toBe(['why' => 'logged_out'])->and($end->site_id)->toBe(1);
+});
+
+it('sets the password of a mailed reset link in a browser signed in under the old password', function (): void {
+    $member = rpPerson('quan');
+    $sid = rpSignedIn($this, $member, 'website');
+    $member->fresh()->forceFill(['password' => Hash::make('of-somebody-else')])->save();
+    $url = rpUrl('website', '/reset-password?'.http_build_query(['token' => Password::broker()->createToken($member->fresh()), 'email' => $member->email]));
+
+    $done = rpPress($this, $sid, rpGet($this, $sid, $url), $url, 'resetPassword', ['password' => RP_PASSWORD, 'password_confirmation' => RP_PASSWORD]);
+
+    expect(rpRedirect($done))->toBe('http://a.test/admin/login')
+        ->and(Hash::check(RP_PASSWORD, (string) $member->fresh()->password))->toBeTrue();
+    // the old sign-in is worth no more than before
+    rpGet($this, $sid, 'http://a.test/admin/account')->assertRedirect('http://a.test/admin/login');
+});
+
+// ── the website's own locks ─────────────────────────────────────────────────────────────
+
+it('answers from an address the website\'s limit refuses, and leaves the rest behind it', function (): void {
+    rpLimit(['203.0.113.0/24']);
+    $member = rpPerson('quan');
+
+    $done = rpTakeBack($this, Str::random(40), 'website', rpMoved($member), RP_OUTSIDE);
+    expect(Hash::check(RP_PASSWORD, (string) $member->fresh()->password))->toBeTrue();
+
+    $sid = rpNextSid($done);
+    foreach (['/login', '/forgot-password'] as $path) {
+        rpGet($this, $sid, 'http://a.test/admin'.$path, RP_OUTSIDE)->assertForbidden()->assertSee('Không vào được trang quản trị từ nơi này');
+    }
+    // the new password opens nothing from there either
+    $sid = rpSignedIn($this, $member->fresh(), 'website');
+    rpGet($this, $sid, 'http://a.test/admin/account', RP_OUTSIDE)->assertForbidden();
+});
+
+it('refuses from there an update of any other page, alone or beside a recovery page', function (): void {
+    $sid = Str::random(40);
+    $login = rpSnapshot(rpGet($this, $sid, 'http://a.test/admin/login'));
+    $recovery = rpSnapshot(rpGet($this, $sid, 'http://a.test/admin/email/not-me'));
+    // a page that only calls itself one
+    $renamed = str_replace('"admin.login"', '"admin.not-me"', $login);
+    rpLimit(['203.0.113.0/24']);
+
+    $status = fn (array $snapshots): int => rpPress($this, $sid, $snapshots, 'http://a.test/admin', '$refresh', ip: RP_OUTSIDE)->status();
+    expect($status([$recovery]))->toBe(200)
+        ->and($status([$login]))->toBe(403)
+        ->and($status([$recovery, $login]))->toBe(403)
+        ->and($status([$login, $recovery]))->toBe(403)
+        ->and($status([]))->toBe(403)
+        ->and($renamed)->not->toBe($login)
+        // past the limit by its name, then refused by Livewire's own checksum
+        ->and($status([$renamed]))->toBeGreaterThanOrEqual(400);
+});
+
+it('answers on a website that is not open, and opens nothing else there', function (string $status): void {
+    $member = rpPerson('quan');
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => $status]);
+
+    $done = rpTakeBack($this, Str::random(40), 'website', rpMoved($member));
+
+    expect(Hash::check(RP_PASSWORD, (string) $member->fresh()->password))->toBeTrue()
+        ->and(DB::connection('pgsql_admin')->table('sites')->where('id', 1)->value('status'))->toBe($status);
+    if ($status === 'suspended') {
+        rpGet($this, rpNextSid($done), 'http://a.test/admin/login')->assertForbidden();
+    }
+})->with(['paused', 'suspended']);
+
+it('shows a visitor without a valid token the same from outside the limit as from inside', function (string $query): void {
+    rpPerson('quan');
+    rpLimit(['203.0.113.0/24']);
+    $text = function (string $ip) use ($query): string {
+        Cache::flush();
+        $html = (string) rpGet($this, Str::random(40), 'http://a.test/admin/reset-password'.$query, $ip)->assertOk()->getContent();
+
+        return trim((string) preg_replace('/\s+/', ' ', strip_tags((string) preg_replace('#<(script|style)\b.*?</\1>#s', '', $html))));
+    };
+
+    expect($text(RP_OUTSIDE))->toBe($text('203.0.113.5'))
+        ->toContain('Chưa đặt lại được mật khẩu')
+        ->not->toContain('quan@')->not->toContain('Đã chặn');
+})->with([
+    'no link' => '',
+    'a member\'s address' => '?token=abc&email=quan@recovery.example.com',
+    'an address without an account' => '?token=abc&email=khongco@recovery.example.com',
+]);
+
+it('names every page of a website\'s admin the address limit does not hold', function (): void {
+    $open = collect(Route::getRoutes()->getRoutes())
+        ->filter(fn (RouteItem $route): bool => str_starts_with((string) $route->getName(), 'admin.') && str_starts_with($route->uri(), 'admin'))
+        ->reject(fn (RouteItem $route): bool => in_array(RestrictAdminAddress::class, app('router')->gatherRouteMiddleware($route), true));
+
+    expect($open->map(fn (RouteItem $route): string => (string) $route->getName())->sort()->values()->all())->toBe([
+        'admin.email.not-me',
+        'admin.logout',
+        'admin.password.reset',
+        'admin.signup.enter',
+        'admin.support.enter',
+    ]);
+
+    // the two among them that are pages are the ones whose updates pass, and ask nothing of the website's state
+    $pages = $open->only($open->filter(fn (RouteItem $route): bool => in_array(ltrim((string) $route->getControllerClass(), '\\'), AccountRecoveryPages::COMPONENTS, true))->keys());
+    expect($pages->map(fn (RouteItem $route): string => (string) $route->getName())->sort()->values()->all())->toBe(['admin.email.not-me', 'admin.password.reset'])
+        ->and(AccountRecoveryPages::COMPONENTS)->toBe([NotMe::class, ResetPassword::class])
+        ->and($pages->filter(fn (RouteItem $route): bool => collect(app('router')->gatherRouteMiddleware($route))
+            ->contains(fn (mixed $m): bool => is_string($m) && str_starts_with($m, EnsureSiteActive::class)))->all())->toBe([]);
+});
+
+it('counts on the token alone: a wrong one changes nothing from anywhere', function (): void {
+    $member = rpPerson('quan');
+    rpMoved($member);
+    $url = rpUrl('website', '/email/not-me?token='.str_repeat('b', 64));
+    $sid = Str::random(40);
+
+    expect(rpState(rpPress($this, $sid, rpGet($this, $sid, $url), $url, 'block')))->toBe('dead')
+        ->and($member->fresh()->email)->toBe('nguoila@recovery.example.com')
+        ->and(EmailChangeReversal::query()->whereNull('used_at')->count())->toBe(1);
+});

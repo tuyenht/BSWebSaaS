@@ -871,6 +871,7 @@
     "auth.not_me_kept_text": "Tài khoản giữ email mới. Bạn có thể đóng trang này.",
     "auth.not_me_done_head": "Đã chặn xong",
     "auth.not_me_done_text": "Email đăng nhập đã về :email và tài khoản đã đăng xuất ở mọi thiết bị. Đặt mật khẩu mới để vào lại.",
+    "auth.not_me_elsewhere_text": "Email đăng nhập đã về :email và tài khoản đã đăng xuất ở mọi thiết bị. Bạn không còn là thành viên của website này, nên hãy đặt mật khẩu mới ở website bạn đang tham gia: mở trang đăng nhập ở đó rồi bấm «Quên mật khẩu».",
     "auth.not_me_blocked_title": "Đã chặn tài khoản",
     "auth.not_me_no_email_head": "Đã chặn, nhưng chưa trả được email",
     "auth.not_me_taken_text": "Tài khoản đã đăng xuất ở mọi thiết bị và mật khẩu cũ không dùng được nữa. Email đăng nhập chưa về được :email vì địa chỉ này đang thuộc một tài khoản khác.",

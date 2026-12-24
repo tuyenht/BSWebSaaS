@@ -101,7 +101,7 @@ final class ResetPassword extends Component
     #[Locked]
     public string $deadReason = 'broken';
 
-    /** The account was taken back a moment ago in this browser (NotMe): said above the form. */
+    /** This link was made as the account was taken back in this browser (NotMe): said above the form, never beside a dead link. */
     #[Locked]
     public bool $takenBack = false;
 
@@ -121,7 +121,8 @@ final class ResetPassword extends Component
         $this->email = self::clean(Cast::string(request('email')));
         $this->invite = Cast::string(request('invite')) === '1';
         $this->linkValid = $this->linkHoldsOnOpen();
-        $this->takenBack = session()->pull(NotMe::TAKEN_BACK) === true;
+        $takenBack = session()->pull(NotMe::TAKEN_BACK);
+        $this->takenBack = $this->linkValid && is_string($takenBack) && hash_equals($takenBack, hash('sha256', $this->token));
 
         if ($this->takenBack) {
             $this->focusField('rp-h');
@@ -403,7 +404,13 @@ final class ResetPassword extends Component
 
         $user = Password::broker()->getUser(['email' => $this->email]);
 
-        return ! $user instanceof User || app(EnsureTenantMember::class)->admits($user);
+        return ! $user instanceof User || self::serves($user);
+    }
+
+    /** Whether this host's reset page sets a password for $user: the console for anyone, a website for its members. */
+    public static function serves(User $user): bool
+    {
+        return ! app(CurrentSite::class)->hasId() || app(EnsureTenantMember::class)->admits($user);
     }
 
     public function render(): View

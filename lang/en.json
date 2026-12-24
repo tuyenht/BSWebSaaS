@@ -871,6 +871,7 @@
     "auth.not_me_kept_text": "The account keeps the new email. You can close this page.",
     "auth.not_me_done_head": "Blocked",
     "auth.not_me_done_text": "The sign-in email is :email again and the account is signed out on every device. Set a new password to get back in.",
+    "auth.not_me_elsewhere_text": "The sign-in email is :email again and the account is signed out on every device. You are no longer a member of this website, so set a new password on a website you belong to: open its sign-in page and press “Forgot password”.",
     "auth.not_me_blocked_title": "The account is blocked",
     "auth.not_me_no_email_head": "Blocked, but the email could not be set back yet",
     "auth.not_me_taken_text": "The account is signed out on every device and the old password no longer works. The sign-in email could not go back to :email because another account uses that address now.",

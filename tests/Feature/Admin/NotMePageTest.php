@@ -12,6 +12,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Livewire;
 
@@ -112,6 +113,7 @@ it('goes on to the reset page on the website\'s platform subdomain, and leaves t
         ->and(app(EmailChangeReversals::class)->find($token))->not->toBeNull();
 
     (clone $domains)->update(['kind' => 'subdomain']);
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
     $to = app(Tenancy::class)->enter(1, fn (): string => (string) (nmOpen($token)->call('block')->effects['redirect'] ?? ''));
     expect(parse_url($to, PHP_URL_HOST))->toBe('a.test')->and($to)->toContain('/admin/reset-password')
         ->and($user->fresh()->email)->toBe('quan@notme.example.com');
@@ -188,9 +190,50 @@ it('holds back presses that come too fast, changing nothing', function (): void 
     $page = nmOpen($token);
     RateLimiter::increment(ForgotPassword::fastKey('admin-not-me-ip-minute:'), 60, ForgotPassword::FLOORS_PER_IP_MINUTE);
 
-    $page->call('block')->assertHasErrors('block')->assertSet('state', 'ask');
+    $page->call('block')->assertHasErrors('block')->assertSet('state', 'ask')->assertDispatched('auth-focus', field: 'nm-block');
     expect($user->fresh()->email)->toBe('nguoila@notme.example.com');
     RateLimiter::clear(ForgotPassword::fastKey('admin-not-me-ip-minute:'));
+});
+
+it('says one thing to someone who is no longer a member of the website: the account is back, set the password elsewhere', function (): void {
+    [$user, $token] = nmMoved();
+
+    app(Tenancy::class)->enter(1, function () use ($token): void {
+        nmOpen($token)->call('block')->assertSet('state', 'set_elsewhere')->assertNoRedirect()
+            ->assertSee('Đã chặn tài khoản')->assertSee('Đã chặn xong')
+            ->assertSee('Email đăng nhập đã về qu***@notme.example.com')->assertSee('«Quên mật khẩu»')
+            ->assertDontSee('Liên kết không')->assertDontSee('Gửi liên kết mới')->assertDontSee('Về trang đăng nhập')
+            ->assertDispatched('auth-focus', field: 'rp-h');
+    });
+    expect($user->fresh()->email)->toBe('quan@notme.example.com');
+});
+
+it('never puts «Đã chặn xong» over a dead link, nor over a link of another reset', function (): void {
+    session()->put(NotMe::TAKEN_BACK, hash('sha256', 'the-token-made-then'));
+    Livewire::withQueryParams(['token' => 'the-token-made-then', 'email' => 'quan@notme.example.com'])->test(ResetPassword::class)
+        ->assertSet('linkValid', false)->assertDontSee('Đã chặn xong');
+
+    $user = User::factory()->create(['email' => 'quan@notme.example.com']);
+    session()->put(NotMe::TAKEN_BACK, hash('sha256', 'the-token-made-then'));
+    Livewire::withQueryParams(['token' => Password::broker()->createToken($user), 'email' => $user->email])->test(ResetPassword::class)
+        ->assertSet('linkValid', true)->assertDontSee('Đã chặn xong');
+});
+
+it('does nothing on a second press while the browser is on its way to the reset page', function (): void {
+    [$user, $token] = nmMoved();
+    $page = nmOpen($token)->call('block')->assertRedirect();
+    $password = $user->fresh()->password;
+
+    $page->call('block')->assertSet('state', 'ask')->assertDontSee('Liên kết không dùng được');
+    expect($user->fresh()->password)->toBe($password);
+});
+
+it('is busy without being disabled while it works, so the focus stays on it', function (): void {
+    [, $token] = nmMoved();
+    $html = (string) nmOpen($token)->html();
+
+    expect(preg_match('/<button[^>]*id="nm-block"[^>]*>/', $html, $button))->toBe(1)
+        ->and($button[0])->toContain('aria-busy="false"')->toContain('wire:loading.attr="aria-busy"')->not->toContain('disabled');
 });
 
 it('works on a website for a member and stays inside that website', function (): void {

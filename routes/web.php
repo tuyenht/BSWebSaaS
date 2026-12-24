@@ -327,6 +327,15 @@ if (($signupHost = SignupHost::host()) !== null) {
         });
 }
 
+// ── Tenant admin — getting one's own account back with a mailed link: no address limit and no state of the
+//    website stops these two pages (AccountRecoveryPages says why, and lets their updates through). ─────
+Route::prefix(config('admin.prefix', 'admin'))
+    ->middleware([OwnSpeculationRules::class, 'web', SetCurrentSite::class, EnforceSupportSession::class, SetLocale::class])
+    ->group(function (): void {
+        Route::get('/reset-password', ResetPassword::class)->name('admin.password.reset');
+        Route::get('/email/not-me', NotMe::class)->middleware([SecretLinkPage::class, 'throttle:30,1,not-me'])->name('admin.email.not-me');
+    });
+
 // ── Tenant admin — login (guest, tenant context). A free trial paused as idle keeps its sign-in pages
 //    (site.active:paused): its owner or an admin signing in opens it again (ResumePausedSite, below).
 //    The invitation and support links stay closed on it (their own site.active). ──────────────
@@ -335,8 +344,6 @@ Route::prefix(config('admin.prefix', 'admin'))
     ->group(function (): void {
         Route::get('/login', Login::class)->name('admin.login');
         Route::get('/forgot-password', ForgotPassword::class)->name('admin.password.request');
-        Route::get('/reset-password', ResetPassword::class)->name('admin.password.reset');
-        Route::get('/email/not-me', NotMe::class)->middleware([SecretLinkPage::class, 'throttle:30,1,not-me'])->name('admin.email.not-me');
         Route::get('/two-factor/challenge', TwoFactorChallenge::class)->name('admin.two-factor.challenge');
         // "Phiên làm việc đã hết" — where a request refused for an ended session lands.
         Route::get('/session-expired', [SessionController::class, 'expired'])->name('admin.session.expired');

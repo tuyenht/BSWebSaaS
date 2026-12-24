@@ -37,7 +37,8 @@ final class EmailChangedNotification extends Notification implements ShouldBeEnc
 
     /**
      * The link of the button, for this one change; null when the change gives no such right or no safe
-     * host could carry the link: the mail then goes without the button. Not a constructor argument, so
+     * host could carry the link: the mail then goes without the button, as it does while no platform
+     * outbox is stored. Not a constructor argument, so
      * a job queued before it existed still reads as null.
      */
     public ?string $notMeUrl = null;
@@ -79,7 +80,8 @@ final class EmailChangedNotification extends Notification implements ShouldBeEnc
 
     public function toMail(object $notifiable): MailMessage
     {
-        $this->applyPlatformMailer();
+        // with no outbox stored the mail reaches nobody and may end in a log, where no link belongs
+        $notMeUrl = $this->applyPlatformMailer() ? $this->notMeUrl : null;
         $support = SupportChannels::all();
         $contact = implode(' · ', array_filter([$support['email'], $support['phone']], static fn (string $way): bool => $way !== ''));
 
@@ -87,15 +89,15 @@ final class EmailChangedNotification extends Notification implements ShouldBeEnc
             ->subject(__('notifications.mail.email_changed_subject'))
             ->greeting(__('rbac.invitation.mail_greeting'))
             ->line(__('notifications.mail.email_changed_intro', ['email' => $this->maskedNewEmail, 'at' => $this->changedAt]));
-        if ($this->notMeUrl !== null) {
+        if ($notMeUrl !== null) {
             $mail->error()
                 ->line(__('notifications.mail.email_changed_not_me', ['hours' => EmailChangeReversals::TTL_HOURS]))
-                ->action(__('notifications.mail.email_changed_not_me_button'), $this->notMeUrl);
+                ->action(__('notifications.mail.email_changed_not_me_button'), $notMeUrl);
         }
         $mail->line($contact !== ''
                 ? __('notifications.mail.email_changed_action', ['contact' => $contact])
                 : __('notifications.mail.email_changed_action_admin'));
 
-        return $this->notMeUrl === null ? $mail : $mail->line(__('notifications.mail.email_changed_not_me_foot'));
+        return $notMeUrl === null ? $mail : $mail->line(__('notifications.mail.email_changed_not_me_foot'));
     }
 }

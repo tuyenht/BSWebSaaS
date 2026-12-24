@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Http\Middleware;
 
+use App\Modules\Admin\Support\AccountRecoveryPages;
 use App\Modules\Admin\Support\SessionHost;
 use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Identity\Models\User;
@@ -39,6 +40,9 @@ use Throwable;
  * Valkey trouble before the request lets it through (reported): the session store is Valkey too, so
  * such a request fails there anyway.
  *
+ * The updates of the account recovery pages (AccountRecoveryPages) are left alone, before and after: they
+ * use no sign-in, and must work in a browser whose own was ended.
+ *
  * Valkey trouble after the request never breaks the page (the index catches up on a later one).
  */
 final readonly class TrackSignedInDevice
@@ -56,7 +60,7 @@ final readonly class TrackSignedInDevice
      */
     public function handle(Request $request, Closure $next): Response
     {
-        if (! $request->hasSession()) {
+        if (! $request->hasSession() || AccountRecoveryPages::updatedBy($request)) {
             return $next($request);
         }
 

@@ -871,6 +871,7 @@
     "auth.not_me_kept_text": "账号保留新邮箱。您可以关闭此页面。",
     "auth.not_me_done_head": "已完成阻止",
     "auth.not_me_done_text": "登录邮箱已改回 :email，账号已在所有设备上退出。请设置新密码以重新登录。",
+    "auth.not_me_elsewhere_text": "登录邮箱已改回 :email，账号已在所有设备上退出。您已不是此网站的成员，请在您所属的网站设置新密码：打开该网站的登录页，点击「忘记密码」。",
     "auth.not_me_blocked_title": "账号已阻止",
     "auth.not_me_no_email_head": "已阻止，但邮箱尚未改回",
     "auth.not_me_taken_text": "账号已在所有设备上退出，旧密码已无法使用。由于 :email 目前属于另一个账号，登录邮箱尚未能改回。",

@@ -10,13 +10,19 @@ use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\EmailReversalOutcome;
+use App\Modules\Admin\Support\SignedInDevices;
+use App\Modules\Admin\Support\SupportSignIn;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
+use Throwable;
 
 /**
  * The page behind «Không phải tôi» in the notice an earlier sign-in address gets when the account's
@@ -26,8 +32,13 @@ use Livewire\Component;
  * Opening the link only reads (mail programs open links by themselves); the button alone takes the
  * account back (EmailChangeReversals::use()). When the address went back, the member goes on to the
  * reset page with the reset token that step made, and sets a new password there like after any reset
- * link. When it could not, the page sends them to support. A wrong, used or late link, on opening or on
- * the press, is one and the same answer.
+ * link; someone who is no longer a member of this website is told to do that on one they belong to, as
+ * the reset page here would refuse them. When the address could not go back, the page sends them to
+ * support. A wrong, used or late link, on opening or on the press, is one and the same answer.
+ *
+ * Whatever sign-in the browser still holds, stale or good, stops neither the page nor its updates
+ * (AccountRecoveryPages). It ends with the press that takes the account back, whoever is signed in, so the
+ * password is set in a clean browser; opening the page, «Đúng là tôi đổi» and a dead link leave it alone.
  */
 #[Layout('admin::layouts.auth')]
 final class NotMe extends Component
@@ -35,7 +46,7 @@ final class NotMe extends Component
     use FocusesAuthField;
     use SwitchesLocale;
 
-    /** Session key: the reset page opened next says that the account was just taken back. */
+    /** Session key: the SHA-256 of the reset token made as the account was taken back, whose page says so. */
     public const string TAKEN_BACK = 'account-taken-back';
 
     private const string LIMITER = 'admin-not-me-ip-minute:';
@@ -44,7 +55,7 @@ final class NotMe extends Component
     #[Locked]
     public string $token = '';
 
-    /** ask · kept · address_taken · staff_without_app · dead */
+    /** ask · kept · set_elsewhere · address_taken · staff_without_app · dead */
     #[Locked]
     public string $state = 'dead';
 
@@ -77,19 +88,26 @@ final class NotMe extends Component
     /** «Chặn và lấy lại tài khoản». */
     public function block(): mixed
     {
-        if ($this->state !== 'ask') {
+        // no token any more: a second press while the browser is on its way to the reset page
+        if ($this->state !== 'ask' || $this->token === '') {
             return null;
         }
         if (ForgotPassword::tooFast(self::LIMITER)) {
             $this->addError('block', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(ForgotPassword::fastKey(self::LIMITER))]));
+            $this->focusField('nm-block');
 
             return null;
         }
 
         // the reset page opens on the host account links are built on; without one the link stays unused
         $result = AdminPlane::hasAccountHost() ? app(EmailChangeReversals::class)->use($this->token) : null;
-        if ($result !== null && $result->outcome === EmailReversalOutcome::Restored) {
-            session()->put(self::TAKEN_BACK, true);
+        $this->token = '';
+        if ($result !== null) {
+            $this->endSignInHere();
+        }
+        $restored = $result !== null && $result->outcome === EmailReversalOutcome::Restored;
+        if ($restored && ResetPassword::serves($result->user)) {
+            session()->put(self::TAKEN_BACK, hash('sha256', (string) $result->resetToken));
 
             return $this->redirect(AdminPlane::accountRoute('password.reset', [
                 'token' => $result->resetToken,
@@ -97,11 +115,41 @@ final class NotMe extends Component
             ]), navigate: false);
         }
 
-        $this->token = '';
-        $this->state = $result === null ? 'dead' : $result->outcome->value;
+        $this->state = match (true) {
+            $result === null => 'dead',
+            $restored => 'set_elsewhere',
+            default => $result->outcome->value,
+        };
         $this->focusField('rp-h');
 
         return null;
+    }
+
+    /**
+     * This browser holds no sign-in any more and gets a new session and form token; only the language of
+     * the page stays. The updates of this page skip the middleware that keeps the device index, so the
+     * entry is dropped here, and a support session ends on record. The account is already back: trouble
+     * with either record never holds that up (reported).
+     */
+    private function endSignInHere(): void
+    {
+        $member = Auth::user();
+        if ($member instanceof User) {
+            try {
+                app(SignedInDevices::class)->forget($member->id, SignedInDevices::keyOf(session()->getId()));
+                $support = app(SupportSession::class)->current()['session_ulid'] ?? null;
+                if ($support !== null) {
+                    app(SupportSignIn::class)->endAsMember($member, $support, 'logged_out');
+                }
+            } catch (Throwable $e) {
+                report($e);
+            }
+            // not logout(): that writes the member's remember token and so signs out other browsers too
+            Auth::guard()->logoutCurrentDevice();
+        }
+        session()->invalidate();
+        session()->regenerateToken();
+        session()->put('locale', app()->getLocale());
     }
 
     /** «Đúng là tôi đổi»: nothing changes, the link keeps working until it expires. */

@@ -22,6 +22,7 @@ use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
+use App\Modules\Admin\Http\Middleware\AuthenticateUpdateSession;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
 use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\ResolveLivewireContext;
@@ -445,10 +446,11 @@ final class AdminServiceProvider extends ServiceProvider
         // Livewire's AJAX update endpoint must run inside the tenant context so component
         // interactions stay RLS-isolated (SetCurrentSite resolves the site by host —
         // the admin is on the tenant's own domain). Auth stays at the component/page
-        // level: the guest login and the authed admin share this single route. auth.session (a no-op
+        // level: the guest login and the authed admin share this single route. AuthenticateUpdateSession (a no-op
         // for a guest) signs out a session whose password changed elsewhere, as on the admin pages.
         // On the console, staff without an authenticator app may update only their account page.
+        // The address limit and those checks of the sign-in let the account recovery pages through (AccountRecoveryPages).
         Livewire::setUpdateRoute(fn (array $handle) => Route::post('/livewire/update', $handle)
-            ->middleware([AddServerTiming::class, 'web', ResolveLivewireContext::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'auth.session', TrackSignedInDevice::class, RequireConsoleAuthenticator::class]));
+            ->middleware([AddServerTiming::class, 'web', ResolveLivewireContext::class, EnforceSupportSession::class, RestrictAdminAddress::class, AuthenticateUpdateSession::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class]));
     }
 }

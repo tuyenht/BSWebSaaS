@@ -6,6 +6,9 @@ use App\Modules\Admin\Notifications\EmailChangedNotification;
 use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\EmailOtp;
+use App\Modules\Admin\Support\MailHostGuard;
+use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Identity\Models\EmailChangeReversal;
@@ -204,6 +207,13 @@ it('masks the new address in the notice to the old one and says how to reach sup
 });
 
 it('puts the undo button in the notice, with its hours, and leaves both out without a link', function (): void {
+    // the button goes only into a mail a stored outbox carries (UnsentMailLogTest has the other half)
+    config(['admin.encryption_key' => 'base64:'.base64_encode('0123456789abcdef0123456789abcdef')]);
+    app()->instance(MailHostGuard::class, new MailHostGuard(fn (string $host): array => ['93.184.216.34']));
+    app(PlatformSettings::class)->put('email', 'config', [
+        'method' => 'smtp_password', 'from_address' => 'no-reply@nen-tang.test',
+        'smtp' => ['host' => 'smtp.nen-tang.test', 'port' => 587, 'encryption' => 'tls', 'username' => 'relay', 'password' => SecretCipher::encrypt('pw')],
+    ]);
     $notice = new EmailChangedNotification('09:30 15/11/2026', 'n***@congty.vn');
     $draw = fn () => app(Tenancy::class)->enter(1, fn () => $notice->toMail(new AnonymousNotifiable));
     $without = $draw();
@@ -215,6 +225,7 @@ it('puts the undo button in the notice, with its hours, and leaves both out with
         ->and($with->actionText)->toBe('Không phải tôi')
         ->and(implode("\n", $with->introLines))->toContain(EmailChangeReversals::TTL_HOURS.' giờ')
         ->and((string) $with->render())->toContain('token=abc');
+    DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
 });
 
 it('writes the notice in the language the member saved, not the one this browser is switched to', function (): void {
