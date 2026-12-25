@@ -13,10 +13,12 @@
 #
 # What the people of a website see:
 #   - A link that names one thing opens that very place: the screen scrolls to it, a closed group opens, the caret stands in the
-#     field. «Nhập mã xác minh» on the overview leads to the field of the code. Arriving saves nothing.
+#     field. «Nhập mã xác minh» on the overview leads to the field of the code, and turns that tool's switch on in the unsaved
+#     draft when it was off. Arriving saves nothing.
 #   - A band under the top bar says how the payment of the website's first plan stands. A website without an order has none, and
-#     no website has one on prod (25/12). It costs one read on every page of a website's admin; when the read fails, the page
-#     comes without the band and the fault is in the app log (step 8 counts such lines).
+#     no website has one on prod (25/12; step 0 says the number). It costs one read on every page of a website's admin; when the read fails, the page
+#     comes without the band and the fault is in the app log (step 8 counts such lines), unless the connection itself is lost:
+#     then the page fails, as any page does.
 #   - «Tên miền»: once the website runs on a name of its own, ONE of its other names does not count toward the plan. The one
 #     rule also decides the plan page, the console's rows and the warnings of the plan editor. Only adding a name was ever
 #     refused; no name is removed.
@@ -35,7 +37,7 @@
 # Rollback to 4c88075f (code only), possible at any time:
 #   - A website that added a second name of its own on the new code keeps it, and both go on working. The old code counts it
 #     again: the screen says the limit is passed, and no further name can be added.
-#   - A link of a notice made by the new code opens the right screen, at its top.
+#   - A link to an exact place, kept from the new code, opens the right screen, at its top.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons. Further back than 4c88075f, texts of two blocks saved
 #   since then do not show either: the file 306e194c-4c88075f.sh says how to count them first.
 # Do not run 03:10–05:50, 06:55–07:15 or 09:35–10:55 VN (backups and the daily jobs). The job that measures the limits starts
@@ -81,7 +83,7 @@ REL_BACK='Lùi được bất cứ lúc nào: thêm "rollback" vào dòng tmux c
 # only a stored `true` lets customers open an order themselves
 REL_CHECKOUT_SQL="select count(*) from platform_settings where group_name = 'billing' and key = 'checkout_enabled' and value = 'true'::jsonb"
 # the tables the payment band reads that the app's own role may not read
-REL_BAND_SQL="select coalesce(string_agg(n, ' ' order by n), 'none') from unnest(array['sites', 'billing_checkouts', 'subscriptions', 'billing_items', 'billing_item_translations', 'billing_attention_items', 'einvoices', 'platform_settings']) n where not coalesce(has_table_privilege('app_user', to_regclass('public.' || n), 'SELECT'), false)"
+REL_BAND_SQL="select coalesce(string_agg(n, ' ' order by n), 'none') from unnest(array['sites', 'billing_checkouts', 'subscriptions', 'billing_items', 'billing_item_translations', 'billing_attention_items', 'einvoices', 'platform_settings', 'tenants', 'plans']) n where not coalesce(has_table_privilege('app_user', to_regclass('public.' || n), 'SELECT'), false)"
 # the names of the switches that a settings file turns on, never a value: written with or without `export`, spaces, quotes and
 # a remark behind; false, null, empty, 0 and nothing are off, as the code reads them
 REL_ENV_ON='s/^[[:space:]]*(export[[:space:]]+)?(AI_WRITE_POST_ENABLED|AI_REWRITE_ENABLED|AI_CHECK_ENABLED|MCP_CONNECTIONS_ENABLED)[[:space:]]*=[[:space:]]*/\2=/; t on; d; :on
@@ -210,9 +212,11 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
 release_before() { # read-only, step 0, old code serving: a stop here leaves prod as it was
     local n s
     rel_before
-    rel_is "bảng nào dải nhắc thanh toán cần mà ứng dụng không đọc được" "$REL_BAND_SQL" "none"
+    s=$(q "$REL_BAND_SQL") || die "không đọc được quyền của ứng dụng trên các bảng thanh toán. Website vẫn chạy bản cũ, chưa đổi gì; nhắn AI"
+    [ "$s" = none ] || die "ứng dụng chưa đọc được bảng ${s:-?}, mà dải nhắc thanh toán của bản mới cần. Website vẫn chạy bản cũ, chưa đổi gì; nhắn AI"
+    echo "OK   ứng dụng đọc được mọi bảng mà dải nhắc thanh toán cần"
     n=$(rel_count "đơn thanh toán" "select count(*) from billing_checkouts") || die "không đếm được đơn thanh toán"
-    note "đơn thanh toán đang có (khác 0: website của đơn đó có thể thấy dải nhắc ngay sau khi lên): $n"
+    note "đơn thanh toán đang có (khác 0 không phải lỗi: website của đơn đó có thể thấy dải nhắc ngay sau khi lên): $n"
     rel_cookies
     n=$(rel_horizon_running)
     expect "Horizon đang chạy (horizon:status) trước khi lên" "$n" "1"
@@ -282,7 +286,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     [ "$n" = 0 ] || rel_times "$REL_FAULT_MSG" "$out"
     note "dòng «$REL_FAULT_MSG» từ lúc nạp lại (khác 0: một trang vừa báo lỗi cho người dùng, nhắn AI xem): $n"
     n=$(grep -acF -- "$REL_BAND_MSG" <<<"$out" || true)
-    note "dòng lỗi có câu đọc của dải nhắc thanh toán từ lúc nạp lại (khác 0: dải không hiện ở vài trang quản trị, trang vẫn chạy; nhắn AI xem): $n"
+    note "dòng lỗi có câu đọc của dải nhắc thanh toán từ lúc nạp lại (khác 0: dải không hiện ở vài trang quản trị; trang vẫn mở được, trừ khi kết nối cơ sở dữ liệu rớt; nhắn AI xem): $n"
 
     # ---- the lists
     s=$(rel_lists) || die "không đọc được các danh sách"
@@ -298,12 +302,12 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "     Chưa kiểm, nhờ người thử (chỗ nào báo lỗi thì nhắn AI):"
     echo "       1. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó. Trên website dùng để thử thì đăng bài đó lên rồi gỡ xuống"
     echo "       2. trang liên hệ của website dùng để thử: gửi một tin, thấy lời cảm ơn, tin có trong trang quản trị"
-    echo "       3. «Tổng quan», nút «Nhập mã xác minh» (danh sách việc với Google): mở «Tích hợp» đúng chỗ, con trỏ đứng sẵn trong ô mã, chưa lưu gì"
-    echo "       4. mở thẳng https://$HOST/admin/settings/integrations#google-search-console: nhóm «Xác minh & Công cụ» tự mở"
+    echo "       3. «Tổng quan», nút «Nhập mã xác minh» (danh sách việc với Google; đã có mã thì nút là «Xem mã», xong hết thì không có nút): mở «Tích hợp» đúng chỗ, con trỏ đứng sẵn trong ô mã. Công tắc Google đang tắt thì tự bật trong bản nháp và thanh lưu báo có thay đổi: đúng như vậy, chưa có gì được lưu. Rời trang thì chọn bỏ thay đổi, KHÔNG lưu"
+    echo "       4. mở thẳng https://$HOST/admin/settings/integrations#google-search-console: nhóm «Xác minh & Công cụ» tự mở. Cũng không lưu, như việc 3"
     echo "       5. «Cài đặt», «Tên miền» và «Gói & mức dùng»: mở được, số tên miền đang dùng hợp lý (tên cũ giữ lại để chuyển hướng không tính)"
     echo "       6. trình dựng trang, một trang nháp có nút: bấm vào chữ của nút trên trang, thanh nhỏ hiện ra, «Liên kết tới…» đưa tới ô chọn liên kết ở bảng bên phải"
     echo "       7. không trang quản trị nào có dải nhắc thanh toán khi website chưa có đơn nào"
-    echo "       8. trang nền tảng, sửa một gói: ô số tên miền vẫn cảnh báo đúng các website vượt mức"
+    echo "       8. trang nền tảng, mở một gói, gõ thử số tên miền NHỎ HƠN: hiện cảnh báo nêu các website vượt mức (không website nào vượt thì không hiện). Rồi thoát, chọn bỏ thay đổi, KHÔNG LƯU: lưu là hạ mức thật của mọi website dùng gói đó"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
     for s in "${REL_LINES[@]}"; do
         echo "       grep -acF '$s' $PROD/storage/logs/laravel.log   (trước khi lên: $(rel_logged_before "$s"), lúc này: $(rel_logged "$s"))"
