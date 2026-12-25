@@ -323,76 +323,184 @@ it('takes a count written another way, and no word that only sounds like one', f
     'father, and a rucksack' => ['Quà cho ba mẹ là chiếc ba lô nhẹ.', 'Quà cho cha mẹ là chiếc balo nhẹ.'],
 ]);
 
-it('compares the days, months and quarters a passage names in words', function (string $source, string $answer, string $lost, string $new): void {
+it('refuses a date changed beyond doubt', function (string $source, string $answer, string $lost, string $new): void {
     expect(tarOne($source, $answer))->toContain('leaves out a figure');
     $told = tarRead(tarRequest([$source], EditInstruction::AnswerReader, questions: ['Khi nào?']), [1 => $answer])->edits[1][0];
     expect($told->lost)->toBe([$lost])->and(array_column($told->toRead, 'words'))->toBe([$new]);
 })->with([
-    'the end of a week' => ['Xưởng mở cửa từ thứ hai đến thứ sáu.', 'Xưởng mở cửa từ thứ hai đến thứ bảy.', 'thứ sáu', 'thứ bảy'],
-    'a day' => ['Xưởng nghỉ thứ bảy hằng tuần.', 'Xưởng nghỉ thứ sáu hằng tuần.', 'thứ bảy', 'thứ sáu'],
     'in digits' => ['Xưởng nghỉ thứ 7 hằng tuần.', 'Xưởng nghỉ thứ 6 hằng tuần.', 'thứ 7', 'thứ 6'],
-    'a day whose number counts something else' => ['Có 6 mẫu và 7 màu, giao thứ bảy.', 'Có 6 mẫu và 7 màu, giao vào thứ sáu.', 'thứ bảy', 'thứ sáu'],
-    'a day of the next week' => ['Xưởng giao Thứ Năm tuần sau.', 'Xưởng sẽ giao Thứ Tư tuần sau.', 'Thứ Năm', 'Thứ Tư'],
-    'Sunday' => ['Xưởng nghỉ chủ nhật hằng tuần.', 'Xưởng nghỉ thứ hai hằng tuần.', 'chủ nhật', 'thứ hai'],
-    'a month' => ['Xưởng khai trương vào tháng năm.', 'Xưởng khai trương vào tháng mười một.', 'tháng năm', 'tháng mười một'],
     'the first month' => ['Xưởng mở lại sau tháng giêng.', 'Xưởng sẽ mở lại sau tháng chạp.', 'tháng giêng', 'tháng chạp'],
-    'a month of this year' => ['Xưởng khai trương tháng sáu năm nay.', 'Xưởng khai trương tháng bảy năm nay.', 'tháng sáu', 'tháng bảy'],
     'a day and month' => ['Xưởng nghỉ ngày 20 tháng mười một.', 'Xưởng nghỉ ngày 20 tháng mười hai.', 'ngày 20 tháng mười một', 'ngày 20 tháng mười hai'],
-    'a quarter' => ['Hàng về trong quý hai năm nay.', 'Hàng sẽ về trong quý ba năm nay.', 'quý hai', 'quý ba'],
     'a quarter in Roman numerals' => ['Hàng về trong quý II.', 'Hàng sẽ về trong quý IV.', 'quý II', 'quý IV'],
-    'the month of a first day' => ['Xưởng nghỉ mồng một tháng giêng.', 'Xưởng sẽ nghỉ mồng một tháng chạp.', 'tháng giêng', 'tháng chạp'],
-    'the month of a day in words' => ['Xưởng nghỉ ngày một tháng năm.', 'Xưởng sẽ nghỉ ngày một tháng sáu.', 'tháng năm', 'tháng sáu'],
-    'a month and a whole date' => ['Xưởng khai trương vào tháng chín.', 'Xưởng khai trương ngày 5/10/2026.', 'tháng chín', '5/10/2026'],
-    'one month of two' => ['Xưởng nghỉ các tháng năm và tháng sáu.', 'Xưởng nghỉ tháng bảy và tháng sáu.', 'tháng năm', 'tháng bảy'],
-    'one day of a list' => ['Xưởng giao thứ hai, thứ tư, thứ sáu.', 'Xưởng giao thứ hai, thứ năm, thứ sáu.', 'thứ tư', 'thứ năm'],
-    'Sunday, short' => ['Xưởng mở từ thứ hai đến CN.', 'Xưởng mở cửa từ thứ hai đến thứ bảy.', 'CN', 'thứ bảy'],
-    'a day at the head of its hours' => ['Thứ hai, 8h đến 17h.', 'Thứ ba, 8h đến 17h.', 'Thứ hai', 'Thứ ba'],
-    'a day off' => ['Thứ hai là ngày nghỉ của xưởng.', 'Thứ ba là ngày nghỉ của xưởng.', 'Thứ hai', 'Thứ ba'],
-    'a day before a comma' => ['Xưởng nghỉ thứ hai, trừ dịp lễ.', 'Xưởng nghỉ thứ ba, trừ dịp lễ.', 'thứ hai', 'thứ ba'],
-    'a month behind a bare day' => ['Khai trương 5 tháng chín.', 'Khai trương 5 tháng mười.', 'chín', 'mười'],
-    'our day' => ['Thứ hai bên mình nghỉ.', 'Thứ ba bên mình nghỉ.', 'Thứ hai', 'Thứ ba'],
+    'the month of a first day' => ['Xưởng nghỉ mồng một tháng giêng.', 'Xưởng sẽ nghỉ mồng một tháng chạp.', 'mồng một tháng giêng', 'mồng một tháng chạp'],
+    'the month of a day in words' => ['Xưởng nghỉ ngày một tháng năm.', 'Xưởng sẽ nghỉ ngày một tháng sáu.', 'ngày một tháng năm', 'ngày một tháng sáu'],
     'how often in a month' => ['Bảo trì mỗi tháng hai lần.', 'Mỗi tháng bảo trì bốn lần.', 'hai lần', 'bốn lần'],
     'a price for a month' => ['Thuê máy mỗi tháng hai mươi triệu đồng.', 'Thuê máy mỗi tháng ba mươi triệu đồng.', 'hai mươi triệu đồng', 'ba mươi triệu đồng'],
+    'a whole date' => ['Khai trương ngày mười hai tháng tư năm 2026.', 'Khai trương ngày mười hai tháng năm năm 2026.', 'ngày mười hai tháng tư năm 2026', 'ngày mười hai tháng năm năm 2026'],
+    'a day in words for one in digits' => ['Xưởng nghỉ ngày mười lăm tháng tám.', 'Xưởng sẽ nghỉ ngày 16/8.', 'ngày mười lăm tháng tám', 'ngày 16/8'],
+    'a month and its year' => ['Khai trương tháng năm năm 2026.', 'Xưởng khai trương tháng sáu năm 2026.', 'tháng năm năm 2026', 'tháng sáu năm 2026'],
+    'a quarter and its year' => ['Hàng về quý hai năm 2026.', 'Hàng sẽ về quý ba năm 2026.', 'quý hai năm 2026', 'quý ba năm 2026'],
+    'a Roman quarter for one in digits' => ['Hàng về trong quý II.', 'Hàng sẽ về trong quý 3.', 'quý II', 'quý 3'],
+    'the day of a date' => ['Khai trương thứ hai ngày 5/10.', 'Khai trương thứ ba ngày 5/10.', 'thứ hai', 'thứ ba'],
+    'the day of a date, before a comma' => ['Khai trương thứ hai, ngày 5 tháng chín.', 'Khai trương thứ ba, ngày 5 tháng chín.', 'thứ hai', 'thứ ba'],
 ]);
 
-it('tells of a day, month or quarter in words that is only gone, and refuses nothing', function (string $source, string $answer, array $lost): void {
-    $reading = tarRead(tarRequest([$source]), [1 => $answer]);
+it('takes any other day, month, quarter or rank changed in words, and tells of both', function (string $source, string $answer, array $lost, array $new): void {
+    foreach ([[$source, $answer, $lost, $new], [$answer, $source, $new, $lost]] as [$from, $to, $gone, $came]) {
+        $reading = tarRead(tarRequest([$from]), [1 => $to]);
 
-    expect($reading->problems)->toBe([])->and($reading->edits[1][0]->lost)->toBe($lost)->and($reading->edits[1][0]->toRead)->toBe([]);
+        expect($reading->problems)->toBe([])
+            ->and($reading->edits[1][0]->lost)->toBe($gone)
+            ->and(array_column($reading->edits[1][0]->toRead, 'words'))->toBe($came);
+    }
+})->with([
+    'the end of a week' => ['Xưởng mở cửa từ thứ hai đến thứ sáu.', 'Xưởng mở cửa từ thứ hai đến thứ bảy.', ['thứ sáu'], ['thứ bảy']],
+    'a day' => ['Xưởng nghỉ thứ bảy hằng tuần.', 'Xưởng nghỉ thứ sáu hằng tuần.', ['thứ bảy'], ['thứ sáu']],
+    'a day whose number counts something else' => ['Có 6 mẫu và 7 màu, giao thứ bảy.', 'Có 6 mẫu và 7 màu, giao vào thứ sáu.', ['thứ bảy'], ['thứ sáu']],
+    'a day of the next week' => ['Xưởng giao Thứ Năm tuần sau.', 'Xưởng sẽ giao Thứ Tư tuần sau.', ['Thứ Năm'], ['Thứ Tư']],
+    'Sunday' => ['Xưởng nghỉ chủ nhật hằng tuần.', 'Xưởng nghỉ thứ hai hằng tuần.', ['chủ nhật'], ['thứ hai']],
+    'a month' => ['Xưởng khai trương vào tháng năm.', 'Xưởng khai trương vào tháng mười một.', ['tháng năm'], ['tháng mười một']],
+    'a month of this year' => ['Xưởng khai trương tháng sáu năm nay.', 'Xưởng khai trương tháng bảy năm nay.', ['tháng sáu'], ['tháng bảy']],
+    'a quarter' => ['Hàng về trong quý hai năm nay.', 'Hàng sẽ về trong quý ba năm nay.', ['quý hai'], ['quý ba']],
+    'one month of two' => ['Xưởng nghỉ các tháng năm và tháng sáu.', 'Xưởng nghỉ tháng bảy và tháng sáu.', ['tháng năm'], ['tháng bảy']],
+    'one day of a list' => ['Xưởng giao thứ hai, thứ tư, thứ sáu.', 'Xưởng giao thứ hai, thứ năm, thứ sáu.', ['thứ tư'], ['thứ năm']],
+    'Sunday, short' => ['Xưởng mở từ thứ hai đến CN.', 'Xưởng mở cửa từ thứ hai đến thứ bảy.', ['CN'], ['thứ bảy']],
+    'a day at the head of its hours' => ['Thứ hai, 8h đến 17h.', 'Thứ ba, 8h đến 17h.', ['Thứ hai'], ['Thứ ba']],
+    'a day off' => ['Thứ hai là ngày nghỉ của xưởng.', 'Thứ ba là ngày nghỉ của xưởng.', ['Thứ hai'], ['Thứ ba']],
+    'a day before a comma' => ['Xưởng nghỉ thứ hai, trừ dịp lễ.', 'Xưởng nghỉ thứ ba, trừ dịp lễ.', ['thứ hai'], ['thứ ba']],
+    'a month behind a bare day' => ['Khai trương 5 tháng chín.', 'Khai trương 5 tháng mười.', ['tháng chín'], ['tháng mười']],
+    'our day' => ['Thứ hai bên mình nghỉ.', 'Thứ ba bên mình nghỉ.', ['Thứ hai'], ['Thứ ba']],
+    'a third party and a second point' => ['Bên thứ ba không được xem dữ liệu.', 'Thứ hai, không ai khác được xem dữ liệu.', ['thứ ba'], ['Thứ hai']],
+    'a third party and a day' => ['Bên thứ ba không được xem dữ liệu.', 'Không ai khác được xem dữ liệu, kể cả vào thứ sáu.', ['thứ ba'], ['thứ sáu']],
+    'a point and a day' => ['Thứ hai, giao hàng nhanh trong tuần.', 'Giao hàng nhanh, kể cả vào thứ sáu trong tuần.', ['Thứ hai'], ['thứ sáu']],
+    'points numbered anew' => ['Thứ hai, thợ giỏi; thứ ba là giá rẻ.', 'Xưởng có thợ giỏi; thứ tư là giá rẻ.', ['Thứ hai', 'thứ ba'], ['thứ tư']],
+    'an owner from Japan and a day' => ['Máy của chủ Nhật còn tốt.', 'Máy của người Nhật còn tốt, giao vào thứ hai.', ['chủ Nhật'], ['thứ hai']],
+    'a branch and a day' => ['CN Hà Nội nhận đơn của khách.', 'Chi nhánh Hà Nội nhận đơn vào thứ hai.', ['CN'], ['thứ hai']],
+    'everything and a day' => ['Mọi thứ hai bên cần đều có.', 'Thứ ba có đủ đồ cho đôi bên.', ['thứ hai'], ['Thứ ba']],
+    'a month of advice and a month' => ['Miễn phí cả tháng tư vấn thiết kế.', 'Tư vấn thiết kế miễn phí từ tháng ba.', ['tháng tư'], ['tháng ba']],
+    'time passing and a month' => ['Tháng năm trôi qua, máy vẫn chạy tốt.', 'Từ tháng sáu máy vẫn chạy tốt.', ['Tháng năm'], ['tháng sáu']],
+    ['Xưởng nghỉ các thứ bảy trong tháng.', 'Xưởng sẽ nghỉ các thứ sáu trong tháng.', ['thứ bảy'], ['thứ sáu']],
+    ['Khách đặt thứ hai thì thứ tư nhận hàng.', 'Khách đặt thứ ba thì thứ tư nhận hàng.', ['thứ hai'], ['thứ ba']],
+    ['Đặt hàng thứ sáu thì thứ hai có hàng.', 'Nếu đặt hàng thứ năm thì thứ hai có hàng.', ['thứ sáu'], ['thứ năm']],
+    ['Thứ hai, xưởng nghỉ.', 'Thứ ba, xưởng sẽ nghỉ.', ['Thứ hai'], ['Thứ ba']],
+    ['Thứ hai: đóng cửa cả ngày.', 'Thứ ba: đóng cửa cả ngày.', ['Thứ hai'], ['Thứ ba']],
+    ['<ul><li>Thứ hai: nhận đơn</li><li>Thứ tư: giao hàng</li></ul>', '<ul><li>Thứ hai: nhận đơn</li><li>Thứ năm: giao hàng</li></ul>', ['Thứ tư'], ['Thứ năm']],
+    ['<ul><li>Thứ hai: nhận đơn của khách</li></ul>', '<ul><li>Thứ ba: nhận đơn của khách</li></ul>', ['Thứ hai'], ['Thứ ba']],
+    ['<table><tbody><tr><td>Thứ hai</td><td>Nghỉ</td></tr></tbody></table>', '<table><tbody><tr><td>Thứ ba</td><td>Nghỉ</td></tr></tbody></table>', ['Thứ hai'], ['Thứ ba']],
+    ['<table><tbody><tr><td>Thứ hai</td><td>8h đến 17h</td></tr></tbody></table>', '<table><tbody><tr><td>Thứ ba</td><td>8h đến 17h</td></tr></tbody></table>', ['Thứ hai'], ['Thứ ba']],
+    ['<table><tbody><tr><td>Tháng ba</td><td>120 bộ</td></tr></tbody></table>', '<table><tbody><tr><td>Tháng tư</td><td>120 bộ</td></tr></tbody></table>', ['Tháng ba'], ['Tháng tư']],
+    ['Thứ hai là hạn chót nhận hồ sơ.', 'Thứ ba là hạn chót nhận hồ sơ.', ['Thứ hai'], ['Thứ ba']],
+    ['Hạn chót nhận hồ sơ là thứ hai.', 'Hạn chót nhận hồ sơ là thứ ba.', ['thứ hai'], ['thứ ba']],
+    ['Thợ đến tận nhà thứ bảy hằng tuần.', 'Thợ đến tận nhà thứ sáu hằng tuần.', ['thứ bảy'], ['thứ sáu']],
+    ['Xưởng nghỉ chủ Nhật.', 'Xưởng sẽ nghỉ thứ Bảy.', ['chủ Nhật'], ['thứ Bảy']],
+    ['Xưởng nghỉ Chủ Nhật.', 'Xưởng sẽ nghỉ Thứ Bảy.', ['Chủ Nhật'], ['Thứ Bảy']],
+    ['Tháng ba người mua nhiều hơn.', 'Tháng tư người mua nhiều hơn.', ['Tháng ba'], ['Tháng tư']],
+    ['Tháng tư nhân dịp lễ, giảm giá cửa cuốn.', 'Tháng năm nhân dịp lễ, giảm giá cửa cuốn.', ['Tháng tư'], ['Tháng năm']],
+    ['Khóa 5 tháng chín khai giảng.', 'Khóa 5 tháng mười khai giảng.', ['tháng chín'], ['tháng mười']],
+    ['Hằng năm tháng ba xưởng bảo trì máy.', 'Hằng năm tháng tư xưởng bảo trì máy.', ['tháng ba'], ['tháng tư']],
+    ['Khai trương lúc 8 giờ 30 thứ bảy.', 'Khai trương lúc 8 giờ 30 thứ sáu.', ['thứ bảy'], ['thứ sáu']],
+    ['Giảm 10% tháng chín cho 20 khách đầu.', 'Giảm 10% tháng tám cho 20 khách đầu.', ['tháng chín'], ['tháng tám']],
+    ['Giao 50 bộ thứ tư, 30 bộ thứ sáu.', 'Giao 50 bộ thứ năm, 30 bộ thứ sáu.', ['thứ tư'], ['thứ năm']],
+    ['Bán 200 bộ trong quý hai, 300 bộ trong quý ba.', 'Bán 200 bộ trong quý hai, 300 bộ trong quý tư.', ['quý ba'], ['quý tư']],
+    ['Hội nghị vào thứ năm tuần tới.', 'Hội nghị vào thứ tư tuần tới.', ['thứ năm'], ['thứ tư']],
+    ['Xưởng nghỉ thứ bảy và chủ nhật.', 'Xưởng nghỉ thứ sáu và chủ nhật.', ['thứ bảy'], ['thứ sáu']],
+    ['Xưởng làm từ thứ hai đến thứ sáu.', 'Xưởng làm từ thứ hai đến thứ bảy.', ['thứ sáu'], ['thứ bảy']],
+    ['Tháng năm qua, xưởng giao 200 bộ cửa.', 'Tháng sáu qua, xưởng giao 200 bộ cửa.', ['Tháng năm'], ['Tháng sáu']],
+    ['Sáng thứ hai người thợ sẽ gọi cho bạn.', 'Sáng thứ ba người thợ sẽ gọi cho bạn.', ['thứ hai'], ['thứ ba']],
+    ['Thời gian giao: Thứ hai, thứ tư.', 'Thời gian giao: Thứ hai, thứ năm.', ['thứ tư'], ['thứ năm']],
+    ['Lịch nghỉ. Thứ bảy, chủ nhật.', 'Lịch nghỉ. Thứ sáu, chủ nhật.', ['Thứ bảy'], ['Thứ sáu']],
+    ['Công ty lớn thứ ba miền Bắc về cửa cuốn.', 'Công ty lớn thứ hai miền Bắc về cửa cuốn.', ['thứ ba'], ['thứ hai']],
+    ['Xưởng đã truyền đến đời thứ ba.', 'Xưởng đã truyền đến đời thứ tư.', ['thứ ba'], ['thứ tư']],
+    ['Giảm 10% cho lần thứ hai đặt hàng.', 'Giảm 10% cho lần thứ ba đặt hàng.', ['thứ hai'], ['thứ ba']],
+    ['Bảo hành đến hết năm thứ hai.', 'Bảo hành đến hết năm thứ ba.', ['thứ hai'], ['thứ ba']],
+    ['Đơn vị đứng thứ ba về sản lượng.', 'Đơn vị đứng thứ hai về sản lượng.', ['thứ ba'], ['thứ hai']],
+    ['Miễn phí từ tháng thứ hai.', 'Miễn phí từ tháng thứ ba.', ['thứ hai'], ['thứ ba']],
+    ['Miễn phí giao đơn hàng thứ hai.', 'Miễn phí giao đơn hàng thứ ba.', ['thứ hai'], ['thứ ba']],
+    ['Chiều thứ bảy người thợ vẫn làm việc.', 'Chiều thứ sáu người thợ vẫn làm việc.', ['thứ bảy'], ['thứ sáu']],
+    ['Thứ sáu bên bán giao hàng, bên mua thanh toán.', 'Thứ năm bên bán giao hàng, bên mua thanh toán.', ['Thứ sáu'], ['Thứ năm']],
+    ['Từ thứ hai người mua có thể đặt cọc.', 'Từ thứ tư người mua có thể đặt cọc.', ['thứ hai'], ['thứ tư']],
+    ['Từ tháng chín người lao động được tăng lương.', 'Từ tháng mười người lao động được tăng lương.', ['tháng chín'], ['tháng mười']],
+    ['Quý ba người mua nhà tăng mạnh.', 'Quý tư người mua nhà tăng mạnh.', ['Quý ba'], ['Quý tư']],
+    ['Tháng tám bên thuê bàn giao mặt bằng.', 'Tháng chín bên thuê bàn giao mặt bằng.', ['Tháng tám'], ['Tháng chín']],
+    ['Mỗi năm tháng tám là lúc xưởng bảo trì.', 'Mỗi năm tháng bảy là lúc xưởng bảo trì.', ['tháng tám'], ['tháng bảy']],
+    ['Đợt 2 tháng chín bắt đầu nhận hồ sơ.', 'Đợt 2 tháng mười bắt đầu nhận hồ sơ.', ['tháng chín'], ['tháng mười']],
+    ['Đợt một thứ hai, đợt hai thứ năm.', 'Đợt một thứ ba, đợt hai thứ năm.', ['thứ hai'], ['thứ ba']],
+    ['Xưởng nghỉ các thứ bảy, chủ nhật.', 'Xưởng nghỉ các thứ sáu, chủ nhật.', ['thứ bảy'], ['thứ sáu']],
+    ['Thứ bảy là ngày xưởng nghỉ.', 'Thứ sáu là ngày xưởng nghỉ.', ['Thứ bảy'], ['Thứ sáu']],
+    ['Thứ bảy là lịch bảo trì máy.', 'Thứ sáu là lịch bảo trì máy.', ['Thứ bảy'], ['Thứ sáu']],
+    ['Đặt trước 16h thứ sáu thì thứ bảy nhận hàng.', 'Đặt trước 16h thứ năm thì thứ bảy nhận hàng.', ['thứ sáu'], ['thứ năm']],
+    ['Giao thứ hai, tư, sáu.', 'Xưởng giao thứ hai, tư, bảy.', ['thứ hai, tư, sáu'], ['thứ hai, tư, bảy']],
+    ['Giao thứ hai, tư, sáu hằng tuần.', 'Xưởng giao thứ hai, năm, sáu hằng tuần.', ['thứ hai, tư, sáu'], ['thứ hai, năm, sáu']],
+    ['Khai trương tháng năm.', 'Xưởng khai trương tháng sáu.', ['tháng năm'], ['tháng sáu']],
+    ['Từ tháng ba đến tháng năm bán giảm giá.', 'Bán giảm giá từ tháng ba đến tháng sáu.', ['tháng năm'], ['tháng sáu']],
+    ['Nghỉ các tháng năm và tháng sáu.', 'Xưởng nghỉ tháng bảy và tháng sáu.', ['tháng năm'], ['tháng bảy']],
+    ['Mở cửa mỗi thứ năm.', 'Xưởng mở cửa mỗi thứ tư.', ['thứ năm'], ['thứ tư']],
+    ['Hạn cuối: thứ Năm này.', 'Hạn chót: thứ Sáu này.', ['thứ Năm'], ['thứ Sáu']],
+    ['Tháng Tư, tháng Năm giảm 5%.', 'Tháng Ba, tháng Năm giảm 5%.', ['Tháng Tư'], ['Tháng Ba']],
+]);
+
+it('takes a whole date for a month in words, and no month in words for a whole date', function (): void {
+    [$month, $date] = ['Xưởng khai trương vào tháng chín.', 'Xưởng khai trương ngày 5/10/2026.'];
+    $edit = tarRead(tarRequest([$month]), [1 => $date])->edits[1][0];
+
+    expect($edit->lost)->toBe(['tháng chín'])->and(array_column($edit->toRead, 'words'))->toBe(['5/10/2026'])
+        ->and(tarOne($date, $month))->toContain('leaves out a figure');
+});
+
+it('tells of a new day also when another passage names it', function (): void {
+    $edits = tarRead(tarRequest(['Xưởng nghỉ thứ bảy hằng tuần.', 'Thợ giao hàng vào thứ sáu.']), [1 => 'Xưởng nghỉ thứ sáu hằng tuần.', 2 => 'Thợ sẽ giao hàng vào thứ sáu.'])->edits;
+
+    expect(array_column($edits[1][0]->toRead, 'words'))->toBe(['thứ sáu'])->and($edits[2][0]->toRead)->toBe([]);
+});
+
+it('holds a passage to what is counted behind «mỗi tháng»', function (): void {
+    expect(tarOne('Mỗi tháng hai xưởng nghỉ.', 'Mỗi tháng ba xưởng nghỉ.'))->toContain('leaves out a figure');
+});
+
+it('takes a passage whose day, month, quarter or rank in words is only gone or only new, and tells of it', function (string $source, string $answer, array $lost, array $new = []): void {
+    foreach ([[$source, $answer, $lost, $new], [$answer, $source, $new, $lost]] as [$from, $to, $gone, $came]) {
+        $reading = tarRead(tarRequest([$from]), [1 => $to]);
+
+        expect($reading->problems)->toBe([])
+            ->and($reading->edits[1][0]->lost)->toBe($gone)
+            ->and(array_column($reading->edits[1][0]->toRead, 'words'))->toBe($came);
+    }
 })->with([
     'days of a weekend' => ['Xưởng nghỉ thứ bảy và chủ nhật.', 'Xưởng nghỉ cuối tuần.', ['thứ bảy', 'chủ nhật']],
     'one day of two' => ['Xưởng nghỉ thứ bảy và CN.', 'Xưởng chỉ nghỉ thứ bảy thôi.', ['CN']],
     'days of a week' => ['Xưởng mở cửa từ thứ hai đến thứ sáu.', 'Xưởng mở cửa các ngày trong tuần.', ['thứ hai', 'thứ sáu']],
     'a list of days' => ['Lớp học vào thứ hai, tư, sáu.', 'Lớp học đều đặn trong tuần.', ['thứ hai, tư, sáu']],
-    'the first month' => ['Xưởng nghỉ mồng một tháng giêng.', 'Xưởng nghỉ mồng một Tết.', ['tháng giêng']],
+    'the first month' => ['Xưởng nghỉ mồng một tháng giêng.', 'Xưởng nghỉ mồng một Tết.', ['mồng một tháng giêng']],
     'a quarter' => ['Sang quý II xưởng sẽ tăng ca.', 'Sắp tới xưởng sẽ tăng ca.', ['quý II']],
-    'points of a list' => ['Thứ nhất, thép bền. Thứ hai, giá tốt. Thứ ba, giao nhanh.', 'Trước hết, thép bền. Tiếp theo, giá tốt. Cuối cùng, giao nhanh.', ['Thứ hai', 'Thứ ba']],
-    'points counted' => ['Thứ nhất, thép bền. Thứ hai, giá tốt.', 'Một là thép bền. Hai là giá tốt.', ['Thứ hai']],
+    'the month of both days' => ['Nghỉ từ mồng 3 đến mồng 5 tháng giêng.', 'Xưởng nghỉ từ mồng ba tháng giêng đến mồng năm tháng giêng.', [], ['mồng ba tháng giêng']],
+    'points of a list' => ['Thứ nhất, thép bền. Thứ hai, giá tốt. Thứ ba, giao nhanh.', 'Trước hết, thép bền. Tiếp theo, giá tốt. Cuối cùng, giao nhanh.', ['Thứ nhất', 'Thứ hai', 'Thứ ba']],
+    'points counted' => ['Thứ nhất, thép bền. Thứ hai, giá tốt.', 'Một là thép bền. Hai là giá tốt.', ['Thứ nhất', 'Thứ hai']],
     'points drawn together' => ['Thứ nhất, thép bền. Thứ hai, giá tốt. Thứ ba, giao nhanh.', 'Thứ nhất, thép bền và giá tốt. Thứ hai, giao nhanh.', ['Thứ ba']],
     'one point' => ['Thứ hai, bạn nên hỏi giá.', 'Bạn cũng nên hỏi giá.', ['Thứ hai']],
     'a third party' => ['Bên thứ ba không được xem dữ liệu của bạn.', 'Không ai khác được xem dữ liệu của bạn.', ['thứ ba']],
     'a second home' => ['Đây là ngôi nhà thứ hai của thợ.', 'Thợ coi đây như nhà của mình.', ['thứ hai']],
     'the next order' => ['Đơn hàng thứ hai được miễn phí giao.', 'Đơn hàng tiếp theo được miễn phí giao.', ['thứ hai']],
     'an owner from Japan' => ['Máy của chủ Nhật giao lại còn tốt.', 'Máy do ông chủ người Nhật giao lại còn tốt.', ['chủ Nhật']],
+    'a whole date' => ['Khai trương ngày 20 tháng mười một năm 2026.', 'Xưởng khai trương ngày 20/11/2026.', ['tháng mười một']],
+    'day, month and year' => ['Hãy ghi ngày tháng năm sinh vào đơn.', 'Hãy điền ngày sinh vào đơn.', ['tháng năm']],
+    'everything parents need' => ['Xưởng có mọi thứ ba mẹ cần.', 'Xưởng có đủ đồ cho cha mẹ.', ['thứ ba']],
+    'everything two sides agreed on' => ['Xưởng lo mọi thứ hai bên đã thỏa thuận.', 'Xưởng lo tất cả những gì hai bên đã thỏa thuận.', ['thứ hai']],
+    'things kept' => ['Có những thứ ba tôi luôn giữ gìn.', 'Có những món đồ cha tôi luôn giữ gìn.', ['thứ ba']],
+    'everything for two years' => ['Khách mua đủ thứ hai năm nay.', 'Hai năm nay khách mua đủ loại.', ['thứ hai']],
+    'everything six people make' => ['Mọi thứ sáu người thợ làm đều đẹp.', 'Sáu người thợ làm gì cũng đẹp.', ['thứ sáu']],
+    'everything an adviser says' => ['Mọi thứ tư vấn viên nói đều đúng.', 'Tư vấn viên nói gì cũng đúng.', ['thứ tư']],
+    'every three months' => ['Thu phí ba tháng một kỳ.', 'Cứ ba tháng thu phí một kỳ.', ['tháng một']],
+    'after three months' => ['Sau ba tháng hai bên họp lại.', 'Hai bên họp lại sau ba tháng.', ['tháng hai']],
+    'within the month' => ['Trong tháng hai bên sẽ ký lại.', 'Đôi bên sẽ ký lại trong tháng.', ['tháng hai']],
+    'people within the month' => ['Trong tháng ba người thợ sẽ đến.', 'Ba người thợ sẽ đến trong tháng.', ['tháng ba']],
+    'a month of advice' => ['Miễn phí cả tháng tư vấn thiết kế.', 'Tư vấn thiết kế miễn phí cả tháng.', ['tháng tư']],
+    'time passing' => ['Tháng năm trôi qua, máy vẫn chạy tốt.', 'Thời gian trôi qua, máy vẫn chạy tốt.', ['Tháng năm']],
+    'time, at the end' => ['Máy bền theo tháng năm.', 'Máy bền theo thời gian.', ['tháng năm']],
+    'a kind of buyer' => ['Quý tư nhân cũng mua được.', 'Tư nhân cũng mua được.', ['Quý tư']],
+    'a Japanese owner' => ['Xưởng của ông chủ Nhật Bản rất sạch.', 'Xưởng của người Nhật Bản rất sạch.', ['chủ Nhật']],
 ]);
 
-it('takes a point, an ordinal or a phrase for no day or month, also beside another one', function (string $source, string $answer): void {
-    foreach ([[$source, $answer], [$answer, $source]] as [$from, $to]) {
-        expect(tarOne($from, $to))->toBe($to);
-    }
-})->with([
-    'a third party and a second point' => ['Bên thứ ba không được xem dữ liệu.', 'Thứ hai, không ai khác được xem dữ liệu.'],
-    'a third party and a day' => ['Bên thứ ba không được xem dữ liệu.', 'Không ai khác được xem dữ liệu, kể cả vào thứ sáu.'],
-    'a point and a day' => ['Thứ hai, giao hàng nhanh trong tuần.', 'Giao hàng nhanh, kể cả vào thứ sáu trong tuần.'],
-    'points numbered anew' => ['Thứ hai, thợ giỏi; thứ ba là giá rẻ.', 'Xưởng có thợ giỏi; thứ tư là giá rẻ.'],
-    'an owner from Japan and a day' => ['Máy của chủ Nhật còn tốt.', 'Máy của người Nhật còn tốt, giao vào thứ hai.'],
-    'a branch and a day' => ['CN Hà Nội nhận đơn của khách.', 'Chi nhánh Hà Nội nhận đơn vào thứ hai.'],
-    'everything and a day' => ['Mọi thứ hai bên cần đều có.', 'Thứ ba có đủ đồ cho đôi bên.'],
-    'a month of advice and a month' => ['Miễn phí cả tháng tư vấn thiết kế.', 'Tư vấn thiết kế miễn phí từ tháng ba.'],
-    'time passing and a month' => ['Tháng năm trôi qua, máy vẫn chạy tốt.', 'Từ tháng sáu máy vẫn chạy tốt.'],
-]);
-
-it('takes a day, month or quarter written another way, and no word that only sounds like one', function (string $source, string $answer): void {
+it('takes a day, month or quarter written another way or said elsewhere, and tells of none', function (string $source, string $answer): void {
     foreach ([[$source, $answer], [$answer, $source]] as [$from, $to]) {
         $reading = tarRead(tarRequest([$from]), [1 => $to]);
 
@@ -408,27 +516,43 @@ it('takes a day, month or quarter written another way, and no word that only sou
     'a day before another number' => ['Thứ hai 100 khách đầu tiên có quà.', 'Có quà cho 100 khách đầu tiên vào thứ hai.'],
     'a month in digits' => ['Xưởng khai trương tháng mười hai.', 'Xưởng sẽ khai trương tháng 12.'],
     'a month and its year' => ['Khai trương tháng năm năm 2026.', 'Xưởng khai trương tháng 5/2026.'],
-    'a whole date' => ['Khai trương ngày 20 tháng mười một năm 2026.', 'Xưởng khai trương ngày 20/11/2026.'],
     'a quarter and its year' => ['Hàng về quý hai năm 2026.', 'Hàng sẽ về quý II/2026.'],
     'once a month' => ['Bảo trì mỗi tháng một lần.', 'Bảo trì đều đặn hằng tháng.'],
-    'day, month and year' => ['Hãy ghi ngày tháng năm sinh vào đơn.', 'Hãy điền ngày sinh vào đơn.'],
-    'everything parents need' => ['Xưởng có mọi thứ ba mẹ cần.', 'Xưởng có đủ đồ cho cha mẹ.'],
-    'everything two sides agreed on' => ['Xưởng lo mọi thứ hai bên đã thỏa thuận.', 'Xưởng lo tất cả những gì hai bên đã thỏa thuận.'],
-    'things kept' => ['Có những thứ ba tôi luôn giữ gìn.', 'Có những món đồ cha tôi luôn giữ gìn.'],
-    'everything for two years' => ['Khách mua đủ thứ hai năm nay.', 'Hai năm nay khách mua đủ loại.'],
-    'everything six people make' => ['Mọi thứ sáu người thợ làm đều đẹp.', 'Sáu người thợ làm gì cũng đẹp.'],
-    'everything an adviser says' => ['Mọi thứ tư vấn viên nói đều đúng.', 'Tư vấn viên nói gì cũng đúng.'],
-    'every three months' => ['Thu phí ba tháng một kỳ.', 'Cứ ba tháng thu phí một kỳ.'],
-    'after three months' => ['Sau ba tháng hai bên họp lại.', 'Hai bên họp lại sau ba tháng.'],
-    'within the month' => ['Trong tháng hai bên sẽ ký lại.', 'Đôi bên sẽ ký lại trong tháng.'],
-    'people within the month' => ['Trong tháng ba người thợ sẽ đến.', 'Ba người thợ sẽ đến trong tháng.'],
-    'a month of advice' => ['Miễn phí cả tháng tư vấn thiết kế.', 'Tư vấn thiết kế miễn phí cả tháng.'],
-    'time passing' => ['Tháng năm trôi qua, máy vẫn chạy tốt.', 'Thời gian trôi qua, máy vẫn chạy tốt.'],
-    'time, at the end' => ['Máy bền theo tháng năm.', 'Máy bền theo thời gian.'],
-    'a kind of buyer' => ['Quý tư nhân cũng mua được.', 'Tư nhân cũng mua được.'],
     'a third party in digits' => ['Bên thứ 3 không được xem dữ liệu.', 'Dữ liệu này bên thứ ba không được xem.'],
     'the month of a first day in digits' => ['Xưởng nghỉ mồng một tháng giêng.', 'Xưởng sẽ nghỉ vào mồng một tháng 1.'],
-    'a Japanese owner' => ['Xưởng của ông chủ Nhật Bản rất sạch.', 'Xưởng của người Nhật Bản rất sạch.'],
+    ['Xưởng nhận đơn từ thứ hai đến thứ bảy, chủ nhật nghỉ.', 'Từ thứ hai đến thứ bảy xưởng đều nhận đơn, riêng chủ nhật thì nghỉ.'],
+    ['Công ty thành lập vào tháng ba năm 2010 tại Hà Nội.', 'Tháng 3/2010, công ty được thành lập tại Hà Nội.'],
+    ['Đến tháng sáu năm ngoái, xưởng có thêm hai dây chuyền mới.', 'Xưởng có thêm hai dây chuyền mới từ tháng sáu năm ngoái.'],
+    ['Quý ba là mùa cao điểm nên quý khách vui lòng đặt sớm.', 'Quý khách vui lòng đặt sớm vì quý ba là mùa cao điểm.'],
+    ['Trong quý IV, chúng tôi sẽ mở thêm chi nhánh tại Đà Nẵng.', 'Chúng tôi sẽ mở thêm chi nhánh tại Đà Nẵng trong quý bốn.'],
+    ['Sau ba tháng sử dụng, máy vẫn chạy êm.', 'Máy vẫn chạy êm sau ba tháng sử dụng.'],
+    ['Bảo hành sáu tháng cho mọi linh kiện.', 'Mọi linh kiện đều được bảo hành sáu tháng.'],
+    ['Chương trình kéo dài từ tháng mười đến hết tháng mười hai.', 'Từ tháng 10 đến hết tháng 12, chương trình vẫn diễn ra.'],
+    ['Lễ khai trương diễn ra vào sáng thứ sáu, ngày 12 tháng chín.', 'Sáng thứ sáu, ngày 12 tháng 9, chúng tôi tổ chức lễ khai trương.'],
+    ['Ngày mùng ba tháng giêng, xưởng mở cửa trở lại.', 'Xưởng mở cửa trở lại vào mùng 3 tháng giêng.'],
+    ['Đơn đặt trước 16h thứ sáu sẽ được giao trong thứ bảy.', 'Khách đặt trước 16h thứ sáu sẽ nhận hàng vào thứ bảy.'],
+    ['Khách đặt hàng vào thứ bảy sẽ nhận hàng vào thứ hai tuần sau.', 'Đơn đặt thứ bảy sẽ được giao vào thứ hai tuần sau.'],
+    ['Đội kỹ thuật có mười người, làm việc cả chủ nhật.', 'Đội kỹ thuật mười người của chúng tôi làm việc cả chủ nhật.'],
+    ['Mùa mưa từ tháng năm đến tháng mười dễ làm sắt bị gỉ.', 'Sắt dễ bị gỉ vào mùa mưa, từ tháng năm đến tháng mười.'],
+    ['Tháng tư hằng năm, công ty tổ chức hội nghị khách hàng.', 'Công ty tổ chức hội nghị khách hàng vào tháng tư hằng năm.'],
+    ['Báo giá có hiệu lực đến hết tháng này.', 'Quý khách dùng được báo giá này đến hết tháng.'],
+    ['Cuối quý một, chúng tôi giao xong lô hàng đầu tiên.', 'Lô hàng đầu tiên được giao xong vào cuối quý I.'],
+    ['Mọi thứ đều được kiểm tra trước khi giao.', 'Trước khi giao, chúng tôi kiểm tra tất cả.'],
+    ['Hội chợ mở cửa tự do vào chủ nhật cuối cùng của tháng tám.', 'Vào chủ nhật cuối cùng của tháng tám, hội chợ mở cửa tự do.'],
+    ['Hàng nhập về vào thứ ba hằng tuần, bán hết trong ngày.', 'Thứ ba hằng tuần hàng về, bán hết trong ngày.'],
+    ['Trong tháng năm, khách mua cửa cuốn được tặng công lắp đặt.', 'Khách mua cửa cuốn trong tháng năm được tặng công lắp đặt.'],
+    ['Tháng năm này, khách mua hai bộ được tặng một bộ.', 'Mua hai bộ tặng một bộ trong tháng năm này.'],
+    ['Công ty có hai xưởng, mỗi xưởng ba ca, nghỉ chủ nhật.', 'Hai xưởng của công ty chạy ba ca, chỉ nghỉ chủ nhật.'],
+    ['Thợ sẽ đến khảo sát trong vòng hai ngày, kể cả thứ bảy.', 'Trong vòng hai ngày, kể cả thứ bảy, thợ sẽ đến khảo sát.'],
+    ['Doanh thu quý hai tăng 15% so với quý một.', 'So với quý I, doanh thu quý II tăng 15%.'],
+    ['Chúng tôi nghỉ Tết từ hai mươi tám tháng chạp đến mùng sáu tháng giêng.', 'Từ 28 tháng chạp đến mùng 6 tháng giêng, chúng tôi nghỉ Tết.'],
+    ['Ngày một tháng năm, cửa hàng vẫn mở cửa.', 'Cửa hàng vẫn mở cửa vào ngày 1 tháng 5.'],
+    ['Mẫu thứ hai hợp với nhà nhỏ, mẫu thứ ba hợp với biệt thự.', 'Nhà nhỏ hợp với mẫu thứ hai, biệt thự hợp với mẫu thứ ba.'],
+    ['Nếu sản phẩm lỗi, chúng tôi đổi mới trong bảy ngày, kể cả chủ nhật.', 'Chúng tôi đổi mới trong bảy ngày, kể cả chủ nhật, nếu sản phẩm lỗi.'],
+    ['Tháng chín là tháng cao điểm xây dựng.', 'Tháng 9 là lúc xây dựng cao điểm.'],
+    ['Vào thứ Bảy và Chủ Nhật, phí giao hàng không đổi.', 'Phí giao hàng không đổi vào Thứ 7 và CN.'],
+    ['Quý khách sẽ nhận hóa đơn vào đầu tháng hai.', 'Hóa đơn sẽ được gửi tới quý khách vào đầu tháng 2.'],
+    ['Lớp đào tạo thợ hàn khai giảng thứ hai đầu tiên của mỗi tháng.', 'Thứ hai đầu tiên của mỗi tháng, lớp đào tạo thợ hàn lại khai giảng.'],
 ]);
 
 it('tells which figures and blanks a passage lost, where they may be left out', function (): void {

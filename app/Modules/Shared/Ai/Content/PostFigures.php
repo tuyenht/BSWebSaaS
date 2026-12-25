@@ -30,9 +30,9 @@ use RuntimeException;
  * step or part where a heading has it («Bước 2: …», "Step 2 is" at the start of a line), an item's number at
  * the start of a line, a small number in words with no unit («ba cách») and a few names (B2B, 3D, CO2). Of
  * these the counts are found too when asked for (unsupported(), $counts), as far as they are surely one: «một»
- * and «không» never are, «năm» and «chín» only before a counting word. With them a day of the week, a month and
- * a quarter are found by their name, in words or digits: «thứ bảy» is «thứ 7» and no other seven. swapped()
- * tells whether one of them stands for another.
+ * and «không» never are, «năm» and «chín» only before a counting word. With them a date with a month or quarter
+ * in words is a figure («ngày 5 tháng chín»), and «thứ 7» is no other seven. Any other day, month or quarter in
+ * words is told by names(): the words may mean something else.
  *
  * How it is compared: by value, however it is written: «1.500.000 đồng» and «1,5 triệu» are one price, «8h»
  * and «8:00» one time of day. A unit needs the same unit; none is converted («24 tháng», «2 năm»). A number
@@ -68,12 +68,6 @@ final class PostFigures
 
     /** Those of them that Unicode gives no plain form. */
     private const array PLAIN = ["\u{2044}" => '/', "\u{2011}" => '-', "\u{066A}" => '%'];
-
-    /** What makes «thứ hai» a second and no Monday: the noun it numbers. */
-    private const string SECOND = '/(?<![\p{L}\p{M}])(?:bên|lần|người|nhà|điều|bước|lý do|lí do|cách|phần|loại|nhóm|chiếc|cái|con|đời|thế hệ|tầng|hạng|đứng|vị trí|lớn|các|năm|tuần|tháng)\s+\z/iu';
-
-    /** The head of a sentence or line, where «Thứ hai, …» is a point of a list. */
-    private const string LISTED = '/(?:\A|[.!?;…\n]|\n\s*[\-–•*])\s*\z/u';
 
     /** Stands where blanked() took a figure out. */
     private const string BLANK = '…';
@@ -172,7 +166,7 @@ final class PostFigures
         .'|\s?(?:つ|個の|ステップ|種類|項目|个|种|步|点|项|条))';
 
     /** What follows a «ba» that is no three: father, a rucksack, a cut of pork, a cart. */
-    public const string NO_THREE = '\s(?:mẹ|má|lô|rọi|gác)(?![\p{L}\p{M}])';
+    private const string NO_THREE = '\s(?:mẹ|má|lô|rọi|gác)(?![\p{L}\p{M}])';
 
     /** The words that number a step or a part of a text; those of ORDINAL count nothing else. */
     private const string NUMBERED = '(?:bước|mục|phần|cách|mẹo|ý|câu|điều|lý do|lí do|giai đoạn|bài|chương|khâu|step|part|phase|stage|tip|section|chapter|option|method|reason)';
@@ -245,6 +239,21 @@ final class PostFigures
         ['dn', '~(?<![\d.,])(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?'.self::MONTH.'~u'],
     ];
 
+    /**
+     * The dates of DATES that may have words in them, and the day of the week before a date. No other words leave
+     * no doubt that a day, a month or a quarter is named, so no others are figures: names() tells of them.
+     */
+    private const array CALENDAR = [
+        ['w', '~(?<![\p{L}\p{M}\d])thứ\s+(hai|ba|tư|năm|sáu|bảy|bẩy)(?=,?\s+ngày\s+(?:(?:mùng|mồng)\s+)?'.self::DAY_SAID.')~iu'],
+        ['dmy', '~(?<![\p{L}\p{M}\d])(?:ngày|mùng|mồng)\s+('.self::DAY_SAID.')(?:\s+tháng\s+|/(?='.self::MONTH_SAID.'(?![\d/])))('.self::MONTH_SAID.')(?|\s+năm\s+'.self::SHORT_YEAR.'|\s*[/,]\s*'.self::YEAR.'|(?![\d/]))~iu'],
+        ['my', '~(?<![\p{L}\p{M}])tháng\s+(?|('.self::MONTH_SAID.')(?:\s+năm\s+|\s*/\s*)'.self::SHORT_YEAR.'|(giêng|chạp)(?![\p{L}\p{M}]))~iu'],
+        ['qy', '~(?<![\p{L}\p{M}])quý\s+(?|('.self::MONTH_SAID.')(?:\s+năm\s+|\s*/\s*)'.self::SHORT_YEAR.'|(i{1,3}|iv)(?![\p{L}\p{M}]))~iu'],
+    ];
+
+    private const string DAY_SAID = '(?:'.SpokenNumbers::DAY.'|'.SpokenNumbers::DIGITS.')';
+
+    private const string MONTH_SAID = '(?:'.SpokenNumbers::MONTH.'|'.SpokenNumbers::DIGITS.')';
+
     /** «3/4», «15/3», «24/7», «12/24»: a fraction, a day and month or two sizes, by what stands behind it. */
     private const string PAIR = '(?<![\p{L}\d\/]|\d[.,])(?<first>\d{1,3})\/(?<second>\d{1,3})(?![\d\/]|[.,]\d)';
 
@@ -280,8 +289,8 @@ final class PostFigures
 
     /**
      * What a person has to read again in $texts, whose own material is $material: each once per text, in the
-     * order they stand. With $counts the small counts and the days, months and quarters in words as well,
-     * for a text made from another.
+     * order they stand. With $counts the small counts and the dates with words in them as well, for a text
+     * made from another.
      *
      * @param  list<string>  $texts
      * @return list<PostFigure>
@@ -316,19 +325,18 @@ final class PostFigures
     }
 
     /**
-     * Whether $text names another day of the week, month or quarter than $source: of one kind it has a new name
-     * and lacks one of the source's. One that is only gone or only new is no swap.
+     * The days of the week and ranks, months and quarters that $from has in words, and more often than $in has
+     * them in words or digits. «mọi thứ hai bên cần» is among them: whether it means a day is for a person.
+     *
+     * @return list<string> the words as they stand in $from
      */
-    public static function swapped(string $source, string $text): bool
+    public static function names(string $from, string $in): array
     {
-        [$had, $has] = array_map(static fn (string $of): array => array_keys(array_filter(self::known($of, true)['values'], static fn (array $units): bool => isset($units[self::DATE]))), [$source, $text]);
-        foreach (['/\Aday \w+\z/', '/\Amonth \d+\z/', '/\Aquarter \d\z/'] as $kind) {
-            if (preg_grep($kind, array_diff($had, $has)) && preg_grep($kind, array_diff($has, $had))) {
-                return true;
-            }
-        }
+        $names = SpokenNumbers::names(self::composed($from));
+        $had = array_count_values(array_column($names, 'name'));
+        $has = array_count_values(array_column(SpokenNumbers::names(self::composed($in)), 'name'));
 
-        return false;
+        return array_values(array_unique(array_column(array_filter($names, static fn (array $name): bool => ! $name['digits'] && $had[$name['name']] > ($has[$name['name']] ?? 0)), 'words')));
     }
 
     /**
@@ -376,7 +384,24 @@ final class PostFigures
             }
         }
 
-        return ['values' => $values, 'words' => self::read($material)[0], 'read' => $figures !== null];
+        $plain = self::read($material)[0];
+        if ($named) {
+            foreach (SpokenNumbers::names($plain) as ['name' => $name, 'digits' => $digits]) {
+                [$kind, $number] = explode(' ', $name);
+                if (! $digits || $kind === 'day') {
+                    $values[$name] = [self::BOUND => true, self::DATE => true];
+                }
+                if (! $digits && $kind !== 'month') {
+                    $values[$number][self::BOUND] = true; // «thứ hai đến thứ sáu» holds the 6 of «thứ 2 – 6»
+                }
+            }
+            $left = $plain; // «5 tháng chín» holds the 9 of «5 tháng 9», «trong tháng ba người» may be three men
+            foreach (self::take($left, '/(?|\d\s+tháng\s+('.SpokenNumbers::MONTH.')|tháng\s+('.SpokenNumbers::MONTH.')(?=\s+(?:bên|người)(?![\p{L}\p{M}])))/iu') as [, $m]) {
+                $values[SpokenNumbers::number($m[1])][self::BOUND] = true;
+            }
+        }
+
+        return ['values' => $values, 'words' => $plain, 'read' => $figures !== null];
     }
 
     /**
@@ -466,8 +491,8 @@ final class PostFigures
     /**
      * Every figure of a text, in order: what it is, where (in characters), its values with their units,
      * or the pattern that finds the same name in the material. Each kind takes its part of the text away
-     * from the ones after it, so a phone number is never read as an amount. With $named the days, months and
-     * quarters by their name. Null when a pattern gave up.
+     * from the ones after it, so a phone number is never read as an amount. With $named the dates with words in
+     * them too, and «thứ 7» by its name. Null when a pattern gave up.
      *
      * @return list<Figure>|null
      */
@@ -484,16 +509,15 @@ final class PostFigures
     private static function inOrder(string $text, bool $named): array
     {
         [$text, $places] = self::read($text);
-        [$text, $places, $ends] = $named ? self::numbered($text, $places) : [$text, $places, $places];
         $left = $text;
         $found = [];
-        $add = static function (FigureKind $kind, int $offset, string $words, array $parts, ?string $pattern = null, bool $counted = false, array $also = [], bool $count = false) use (&$found, $places, $ends): void {
+        $add = static function (FigureKind $kind, int $offset, string $words, array $parts, ?string $pattern = null, bool $counted = false, array $also = [], bool $count = false) use (&$found, $places): void {
             /**
              * @var list<array{string, string}> $parts
              * @var list<array{string, string}> $also
              */
             $start = $places[$offset];
-            $found[$offset] = ['kind' => $kind, 'start' => $start, 'length' => $ends[$offset + strlen($words) - 1] + 1 - $start, 'parts' => $parts, 'pattern' => $pattern, 'counted' => $counted, 'count' => $count, 'also' => $also];
+            $found[$offset] = ['kind' => $kind, 'start' => $start, 'length' => $places[$offset + strlen($words) - 1] + 1 - $start, 'parts' => $parts, 'pattern' => $pattern, 'counted' => $counted, 'count' => $count, 'also' => $also];
         };
         $unit = self::unitPattern();
 
@@ -505,11 +529,14 @@ final class PostFigures
                 $add(FigureKind::Contact, $offset, $m[0], [], '~(?:'.($pattern === self::EMAIL ? '(?<=/)|' : '').PostText::ADDRESS_BEGINS.')'.$name);
             }
         }
-        foreach (self::DATES as [$order, $pattern]) {
+        foreach ($named ? [...self::CALENDAR, ...self::DATES] : self::DATES as [$order, $pattern]) {
             foreach (self::take($left, $pattern) as [$offset, $m]) {
                 $dates = self::date($order, $m);
                 if ($named && $order === 'qy') {
-                    $dates[] = ["quarter {$m[1]}", self::DATE];
+                    $dates[] = self::date('q', $m)[0];
+                }
+                if ($named && $order[0] === 'd' && preg_match('/\A(?:ngày\s+)?\d/iu', $m[0]) !== 1) {
+                    $dates[] = [(string) SpokenNumbers::number($m[1]), self::BOUND]; // «từ mồng ba đến mồng năm tháng giêng»
                 }
                 $add(FigureKind::Year, $offset, $m[0], array_slice($dates, 0, 1), also: $dates);
             }
@@ -566,6 +593,9 @@ final class PostFigures
             $add(FigureKind::Number, $offset, $m[0], [], self::sameName($m[0]));
         }
         self::digits($left, $unit, $add);
+        foreach ($named ? self::take($text, SpokenNumbers::SPOKEN) : [] as [$offset, $m]) {
+            $left = substr_replace($left, str_repeat("\x01", strlen($m[0])), $offset, strlen($m[0]));
+        }
         self::words($left, $unit, $add, $named);
         ksort($found);
 
@@ -573,94 +603,44 @@ final class PostFigures
     }
 
     /**
-     * A text read() with the days, months and quarters it names in words in digits («thứ 7»), and for each byte
-     * the first and the last character it stands for.
-     *
-     * @param  list<int>  $places
-     * @return array{string, list<int>, list<int>}
-     */
-    private static function numbered(string $text, array $places): array
-    {
-        $plain = '';
-        $starts = $ends = [];
-        $from = 0;
-        foreach ([...SpokenNumbers::names($text), [strlen($text), strlen($text), null]] as [$start, $end, $number]) {
-            $plain .= substr($text, $from, $start - $from).$number;
-            $kept = array_slice($places, $from, $start - $from);
-            $digits = strlen((string) $number);
-            $starts[] = $kept;
-            $ends[] = $kept;
-            if ($digits > 0) {
-                $starts[] = array_fill(0, $digits, $places[$start]);
-                $ends[] = array_fill(0, $digits, $places[$end - 1]);
-            }
-            $from = $end;
-        }
-
-        return [$plain, array_merge(...$starts), array_merge(...$ends)];
-    }
-
-    /**
-     * The days of the week and the quarters of a text, and the months that need more than their number, by their
+     * The days of the week and the quarters in digits, and the months that need more than their number, by their
      * name. The number alone is kept for the material: «thứ 2 đến thứ 6» holds the 6 of «thứ 2 – 6 hằng tuần».
-     * What is surely a day has the unit DATE too, as months and quarters have.
      *
      * @param  callable(FigureKind, int, string, list<array{string, string}>, string|null, bool, list<array{string, string}>=, bool=): void  $add
      */
     private static function named(string &$left, callable $add): void
     {
-        $text = $left;
         $day = '(?:0?[1-9]|1[0-2])(?![\d%]|[.,:\/]\d)';
         foreach (self::take($left, '/(?<![\p{L}\d])thứ\s+'.$day.'(?:'.SpokenNumbers::DAYS_BETWEEN.$day.SpokenNumbers::DAYS_END.')*/iu') as [$offset, $m]) {
             preg_match_all('/\d+/', $m[0], $days);
             $numbers = array_map(static fn (string $number): string => self::value($number), $days[0]);
-            $names = array_map(static fn (string $number): array => ['day '.$number, self::BOUND], $numbers);
-            $sure = count($numbers) > 1 || ! self::isOrdinal($text, $offset, $offset + strlen($m[0]));
-            $add(FigureKind::Number, $offset, $m[0], $names, null, false, [
-                ...array_map(static fn (string $number): array => [$number, self::BOUND], $numbers),
-                ...($sure ? array_map(static fn (array $name): array => [$name[0], self::DATE], $names) : []),
-            ]);
-        }
-        // «chủ Nhật» may be an owner from Japan, «CN Hà Nội» is a branch
-        foreach (self::take($left, '/(?<![\p{L}\d])(?:(?:chủ|chúa)\s+nhật(?![\p{L}\p{M}]|\s+bản(?![\p{L}\p{M}]))|(?-i:CN)(?![\p{L}\d]|\s+(?-i:\p{Lu})))/iu') as [$offset, $m]) {
-            $add(FigureKind::Number, $offset, $m[0], [['day sunday', self::BOUND]], null, false, preg_match('/\Achủ\s+N/u', $m[0]) === 1 ? [] : [['day sunday', self::DATE]]);
+            $add(FigureKind::Number, $offset, $m[0], array_map(static fn (string $number): array => ['day '.$number, self::BOUND], $numbers), null, false, array_map(static fn (string $number): array => [$number, self::BOUND], $numbers));
         }
         $once = '(?<!mỗi\s)(?<!một\s)(?<!hàng\s)(?<!hằng\s)(?<!\d\s)(?<![\p{L}\d])';
         foreach (self::take($left, '/'.$once.'quý\s+([1-4])(?![\d\/%]|[.,]\d)(?!\s+lần(?![\p{L}\p{M}]))/iu') as [$offset, $m]) {
             $add(FigureKind::Year, $offset, $m[0], self::date('q', $m), null, false, [[$m[1], self::BOUND]]);
         }
-        $month = 'tháng\s+(0?[1-9]|1[0-2])';
-        foreach (self::take($left, '/'.SpokenNumbers::DAY_OF_MONTH.'\K'.$month.'(?![\d\/%]|[.,]\d)|'.$once.$month.'(?=\s+năm\s+(?:nay|ngoái|trước|sau|tới)(?![\p{L}\p{M}]))/iu') as [$offset, $m]) {
-            $add(FigureKind::Year, $offset, $m[0], self::date('m', [1 => $m[2] ?? $m[1]]), null, false);
+        foreach (self::take($left, '/'.$once.'tháng\s+(0?[1-9]|1[0-2])(?=\s+năm\s+(?:nay|ngoái|trước|sau|tới)(?![\p{L}\p{M}]))/iu') as [$offset, $m]) {
+            $add(FigureKind::Year, $offset, $m[0], self::date('m', $m), null, false);
         }
-    }
-
-    /** Whether the one «thứ 2» between $start and $end numbers a thing or a point («bên thứ 2», «Thứ 2, giá tốt»), and may be no day. */
-    private static function isOrdinal(string $text, int $start, int $end): bool
-    {
-        $before = mb_strcut($text, max(0, $start - 40), min(40, $start), 'UTF-8');
-
-        return preg_match(self::SECOND, $before) === 1
-            || preg_match('/\G\s*(?:là|thì)(?!\s+ngày)(?![\p{L}\p{M}])/iu', $text, offset: $end) === 1
-            || (preg_match('/\G\s*[,:](?!\s*(?:\d|thứ\s|chủ\s+nhật|CN))/iu', $text, offset: $end) === 1 && preg_match(self::LISTED, $before) === 1);
     }
 
     /**
      * The dates that a date holds, itself first: a whole one its day and month, its month and its year too.
      *
-     * @param  array<array-key, string>  $groups  the match of a pattern of DATES
+     * @param  array<array-key, string>  $groups  the match of a pattern of DATES or CALENDAR
      * @return list<array{string, string}>
      */
     private static function date(string $order, array $groups): array
     {
-        $of = ['d' => 0, 'm' => 0, 'q' => 0, 'y' => 0];
+        $of = ['w' => 0, 'd' => 0, 'm' => 0, 'q' => 0, 'y' => 0];
         foreach (str_split($order) as $i => $name) {
             $group = $groups[$i + 1] ?? '';
             if ($name === 'n') {
                 $of['m'] = intdiv((int) strpos('JanFebMarAprMayJunJulAugSepOctNovDec', substr($group, 0, 3)), 3) + 1;
-            } else {
+            } elseif ($group !== '') {
                 // «3/5/24» is of this century, «3/5/98» of the last
-                $of[$name] = (int) $group + ($name !== 'y' || strlen($group) > 2 ? 0 : ((int) $group < 50 ? 2_000 : 1_900));
+                $of[$name] = SpokenNumbers::number($group) + ($name !== 'y' || strlen($group) > 2 ? 0 : ((int) $group < 50 ? 2_000 : 1_900));
             }
         }
         ['d' => $day, 'm' => $month, 'q' => $quarter, 'y' => $year] = $of;
@@ -671,6 +651,7 @@ final class PostFigures
         $behind = $year > 0 ? "/{$year}" : '';
 
         return array_map(static fn (string $date): array => [$date, self::DATE], array_values(array_unique([
+            ...($of['w'] > 0 ? ["day {$of['w']}"] : []),
             ...($day > 0 ? ["{$day}/{$month}{$behind}", "{$day}/{$month}"] : []),
             ...($quarter > 0 ? ["quarter {$quarter}{$behind}"] : []),
             ...($month > 0 ? ["month {$month}{$behind}", "month {$month}"] : []),
@@ -806,9 +787,7 @@ final class PostFigures
             [$own, $also] = $name === 'hour' ? self::hours([self::plain($value)], $written) : [$name ?? ($value < 1_000 ? self::BOUND : self::noUnit($left, $end)), []];
             // the «ten» of «{{ten_khach}}» is no ten
             $inName = in_array($left[$from - 1] ?? '', ['_', '{'], true) || in_array($left[$end] ?? '', ['_', '}'], true);
-            // «mọi thứ hai bên cần», «trong tháng ba người thợ đến»: read as no name, and no count to hold a text to
-            $behind = $named && preg_match('/\G(?<!thứ\s)(?<!(?<!mỗi\s|một\s|hàng\s|hằng\s)(?:tháng|quý)\s)/iu', $left, offset: $from) !== 1;
-            $count = ! $figure && $name === null && $value >= 2 && ! $inName && ! $behind && (preg_match('/\G'.self::COUNTED.'/iu', $left, offset: $end) === 1
+            $count = ! $figure && $name === null && $value >= 2 && ! $inName && (preg_match('/\G'.self::COUNTED.'/iu', $left, offset: $end) === 1
                 || ! ($spoken === ['năm'] || $spoken === ['chín'] || ($spoken === ['ba'] && preg_match('/\G'.self::NO_THREE.'/iu', $left, offset: $end) === 1)));
             $add($kind, $from, substr($left, $from, $end - $from), [[self::plain($value), $own]], null, ! $figure, $also, $count);
         }

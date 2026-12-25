@@ -20,27 +20,35 @@ final class EditFigures
     /** The words that claim a certificate without naming one. */
     private const string CLAIM = '/chứng nhận|chứng chỉ|certif|認証|认证|認證/iu';
 
-    /** A day, month or quarter named in words alone. */
-    private const string NAME = '/\A(?:(?:thứ|tháng|quý|chủ|chúa)\s[^\p{N}]*|CN)\z/iu';
+    /** A day, month or quarter in words alone, by itself or in a date. */
+    private const string NAME = '/\A(?:(?:ngày|mùng|mồng|thứ|tháng|quý|chủ|chúa)\s\P{N}*|CN)\z/iu';
 
     /**
-     * The figures of $text that $known does not hold, for a person to read again.
+     * The figures of $text that $known does not hold, for a person to read again, and every day, month and
+     * quarter in words that $source, the text it was made from, has less often.
      *
      * @return list<PostFigure>
      */
-    public static function added(string $known, string $text): array
+    public static function added(string $known, string $text, ?string $source = null): array
     {
         $names = array_map(self::name(...), self::certificates($known));
-
-        return array_values(array_filter(
+        $figures = array_values(array_filter(
             PostFigures::unsupported($known, [$text], counts: true),
             static fn (PostFigure $figure): bool => ! self::isCertificate($figure) || ! in_array(self::name($figure), $names, true),
         ));
+        $told = implode("\n", array_column($figures, 'words'));
+        foreach (PostFigures::names($text, $source ?? $known) as $words) {
+            if (! str_contains($told, $words)) {
+                $figures[] = new PostFigure(FigureKind::Year, $words, 0);
+            }
+        }
+
+        return $figures;
     }
 
     /**
-     * The figures, certificates, standards and blanks to fill in of $source that are gone from $text, as they are
-     * written there. A claim said in other words is still there.
+     * What added() tells of $source against $text, and the blanks to fill in that are gone, as they are written
+     * there. A claim of a certificate said in other words is still there.
      *
      * @return list<string>
      */
@@ -57,14 +65,20 @@ final class EditFigures
     }
 
     /**
-     * Whether what lost() told may be gone: only names of days, months and quarters in words, with no other named
-     * in their place. A list, a third party and a phrase that only sounds like one are written another way.
+     * Whether what lost() told may be gone: only days, months and quarters in words, and no date among them for
+     * which $text has a new one. What other words mean is for the person who reads what was told.
      *
      * @param  list<string>  $lost
      */
     public static function mayLose(array $lost, string $source, string $text): bool
     {
-        return $lost === [] || (preg_grep(self::NAME, $lost, PREG_GREP_INVERT) === [] && ! PostFigures::swapped($source, $text));
+        return $lost === [] || (preg_grep(self::NAME, $lost, PREG_GREP_INVERT) === [] && ! (self::dated($text, $source) && self::dated($source, $text)));
+    }
+
+    /** Whether $text has a date, or a day of the week in digits, that $known does not hold. */
+    private static function dated(string $known, string $text): bool
+    {
+        return array_filter(PostFigures::unsupported($known, [$text], counts: true), static fn (PostFigure $figure): bool => $figure->kind === FigureKind::Year || preg_match('/\Athứ\s/iu', $figure->words) === 1) !== [];
     }
 
     /** @return list<PostFigure> */

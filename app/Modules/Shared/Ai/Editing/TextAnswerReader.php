@@ -15,9 +15,9 @@ use App\Modules\Shared\Support\PlainText;
  * Reads what a text editor's provider answered, trusting none of it. An edit: the exact shape; a passage nobody
  * asked for is dropped; a new text has the tags of its source and no other, holds no mark, link or address the
  * request does not, is in the language asked, names no AI service, is of a sensible length, by itself and with
- * all the others, and keeps the source's figures where the instruction says so; a day, month or quarter in words
- * may be left out there, not changed. A text that fails fails alone.
- * Figures the request does not hold, and those of the source that are gone, are listed beside the text. A
+ * all the others, and keeps the source's figures where the instruction says so. A text that fails fails alone.
+ * Figures the request does not hold, and those of the source that are gone, are listed beside the text; so is
+ * every day, month or quarter in words that came or went, which is refused only in a date changed beyond doubt. A
  * verdict: closed codes and known numbers only. Deterministic, no AI. Pure and stateless.
  */
 final class TextAnswerReader
@@ -158,7 +158,7 @@ final class TextAnswerReader
             default => self::said($request, $plain, $known, $source),
         };
 
-        return $problem ?? [new EditedPassage($passage->number, EditPlace::Instead, $passage->kind, $kept, EditFigures::added($known, $plain), $lost)];
+        return $problem ?? [new EditedPassage($passage->number, EditPlace::Instead, $passage->kind, $kept, EditFigures::added($known, $plain, $source), $lost)];
     }
 
     /** The part of its words a passage may keep: an opening is written down to the words wanted when it has more. */
