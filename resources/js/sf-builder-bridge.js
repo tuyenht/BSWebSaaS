@@ -90,6 +90,111 @@ if (nonce && window.parent !== window && error) {
         }
     };
 
+    // the editor tries a colour set on block i (`look`, null: as before): the block is drawn as the page
+    // will draw it once the set is chosen (StyleProps::wrapper, the sf-section partial), and put back
+    // exactly. A photo behind the block keeps its own colours, as the page does
+    const SETS = ['light', 'soft', 'brand', 'dark'];
+    let looked = [];
+    let left = null; // puts back a block whose wrapper waits for the focus to leave it
+    const paint = (el, set) => {
+        const add = ['sf-s', `sf-s--sch-${set}`].filter((c) => !el.classList.contains(c));
+        const drop = SETS.map((s) => `sf-s--sch-${s}`).filter((c) => c !== `sf-s--sch-${set}` && el.classList.contains(c));
+        el.classList.remove(...drop);
+        el.classList.add(...add);
+        looked.push(() => {
+            el.classList.remove(...add);
+            el.classList.add(...drop);
+        });
+    };
+    // the older `bg` values a block's view paints itself go once a set is chosen
+    const bare = (root) => {
+        for (const el of [root, ...root.children]) {
+            for (const [name, plain] of [['sf-band--surface', 'sf-band--none'], ['sf-band--tint', 'sf-band--none'], ['sf-band--dark', 'sf-band--none'], ['about-band--surface', null], ['about-band--tint', null]]) {
+                if (el.classList.contains(name)) {
+                    el.classList.remove(name);
+                    if (plain) {
+                        el.classList.add(plain);
+                    }
+                    looked.push(() => {
+                        if (plain) {
+                            el.classList.remove(plain);
+                        }
+                        el.classList.add(name);
+                    });
+                }
+            }
+        }
+    };
+    // moveBefore, where the browser has it, keeps what a plain move loses: a scrolled rail, a running animation, the focus
+    const shift = (to, el, before) => (to.moveBefore ? to.moveBefore(el, before) : to.insertBefore(el, before));
+    // a block with no wrapper of its own gets the one the page will print, which takes over its place
+    const wrap = (el, set) => {
+        const box = document.createElement('div');
+        box.className = `sf-s sf-s--sch-${set}`;
+        const marks = ['data-pb-i', 'data-pb-hidden'].filter((a) => el.hasAttribute(a));
+        const move = (from, to) => marks.forEach((a) => {
+            to.setAttribute(a, from.getAttribute(a));
+            from.removeAttribute(a);
+        });
+        // the room of the block's name goes with its place, or the page would creep by it (keep)
+        const hand = (from, to) => {
+            const own = roomed.get(from);
+            if (own) {
+                roomed.set(to, [to.style.marginTop, to.style.minHeight]);
+                to.style.marginTop = from.style.marginTop;
+                to.style.minHeight = from.style.minHeight;
+                [from.style.marginTop, from.style.minHeight] = own;
+                roomed.delete(from);
+            }
+        };
+        el.before(box);
+        hand(el, box);
+        move(el, box);
+        shift(box, el, null);
+        const unwrap = () => {
+            if (!box.moveBefore && box.contains(document.activeElement)) {
+                // words are being typed in it: only the colours go, the box once the focus has left
+                box.className = '';
+                left = unwrap;
+                box.addEventListener('focusout', () => setTimeout(() => {
+                    if (left === unwrap) {
+                        unwrap();
+                        keep(strips);
+                        later();
+                    }
+                }), { once: true });
+
+                return;
+            }
+            left = null;
+            move(box, el);
+            hand(box, el);
+            shift(box.parentNode, el, box);
+            box.remove();
+        };
+        looked.push(unwrap);
+    };
+    const look = (i, set) => {
+        while (looked.length > 0) {
+            looked.pop()();
+        }
+        left?.();
+        for (const el of set === null ? [] : document.querySelectorAll(`[data-pb-i="${i}"]`)) {
+            if (el.hasAttribute('data-pb-empty') || el.classList.contains('sf-s--image')) {
+                continue;
+            }
+            const has = el.classList.contains('sf-s');
+            const moves = !has && !el.matches('iframe') && el.querySelector('iframe') === null && !el.contains(document.activeElement);
+            // moving a map would load it again: a plain band looks the same with the classes on itself
+            if (has || moves || el.matches('.sf-band, .about-band')) {
+                bare(el);
+                (moves ? wrap : paint)(el, set);
+            }
+        }
+        keep(strips);
+        later();
+    };
+
     const layer = document.createElement('div');
     layer.className = 'pbx';
     // room for «Thêm khối vào cuối trang» under the last block (board 27: the box comes after the
@@ -753,6 +858,8 @@ if (nonce && window.parent !== window && error) {
             // the editor asked: it always hears where the block is seen, nothing included (a new page)
             told = '';
             choose(d.i, d.show === true, Number.isInteger(d.over) && d.over >= 0 ? Math.min(300, d.over) : 0);
+        } else if (d.type === 'look' && whole(d.i) && (d.set === null || SETS.includes(d.set))) {
+            look(d.i, d.set);
         } else if (d.type === 'focus' && Number.isInteger(d.i) && d.i >= 0 && d.i <= count) {
             // back to a block's own button, or to «Chèn khối vào đây» at that place (`ins`)
             const to = layer.querySelector(`.${d.ins === true ? 'pbx-ins' : 'pbx-pick'}[data-i="${d.i}"]`);

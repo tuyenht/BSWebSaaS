@@ -185,9 +185,14 @@ it('shows what the page draws as chosen on a list saved before its settings, wit
     'news' => ['entry_grid', ['variant' => 'news-cards'], ['layout' => 'grid', 'columns' => '4', 'mobile' => 'one', 'view_all' => 'show']],
 ]);
 
-it('says a colour set is readable or not only when it is not', function (): void {
+it('says on every colour set that it reads well, with colours that do', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
-        bpfOpen([['type' => 'cta', 'props' => []]])->assertDontSee('Dễ đọc');
+        $c = bpfOpen([['type' => 'cta', 'props' => []]]);
+        $sets = $c->viewData('schemeColours');
+
+        expect(array_column($sets, 'readable'))->each->toBeTrue()
+            ->and(substr_count($c->html(), 'block-look__read text-success-text'))->toBe(count($sets));
+        $c->assertDontSeeHtml('block-look__read text-text');
     });
 });
 
