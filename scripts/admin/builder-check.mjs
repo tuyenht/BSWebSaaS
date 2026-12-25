@@ -1688,6 +1688,49 @@ async function panelsPart() {
     await sleep(300);
     const blurred = await evaluate(wears);
     check('the keyboard\'s focus on a colour set shows it, and leaving restores it', focused === 'soft' && blurred === rest && (await calls()).length === 0, { rest, focused, blurred });
+
+    // a block without a wrapper of its own gets one while a set is tried, and is back in its place when it ends:
+    // the same box, parent and neighbour, the page scrolled where it was
+    await open(1366, 768, { screen: 'editor-add', blocks: 8 });
+    const plain = 2;
+    check('the page band has no wrapper of its own', await evaluate(`!${FRAME}.contentDocument.querySelector('[data-pb-i="${plain}"]').classList.contains('sf-s')`));
+    const tile = `[data-pb-look="${plain}"][data-pb-set="dark"]`;
+    const away = () => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
+    const point = async () => {
+        const p = await center(tile);
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
+        await sleep(300);
+    };
+    const stands = `(()=>{const f=${FRAME},w=f.contentWindow,e=f.contentDocument.querySelector('[data-pb-i="${plain}"]'),r=e.getBoundingClientRect();const name=(x)=>x?x.tagName+'.'+x.className:null;return {rect:[r.x,r.y,r.width,r.height].map(v=>Math.round(v*10)/10),self:name(e),room:e.style.marginTop,parent:name(e.parentElement),next:name(e.nextElementSibling),kids:e.parentElement.children.length,scroll:[w.scrollX,w.scrollY]}})()`;
+    const dressed = `${FRAME}.contentDocument.querySelector('[data-pb-i="${plain}"]').classList.contains('sf-s--sch-dark')`;
+    await pb(`sel = ${plain}`);
+    await until(`(${shown})(document.querySelector('#pb-itab-look-${plain}'))`, 'the tabs of the block without a wrapper');
+    await click(`#pb-itab-look-${plain}`);
+    await until(`(${shown})(document.querySelector('${tile}'))`, 'the colour sets of the block without a wrapper');
+    await away();
+    await sleep(400);
+    const before = await evaluate(stands);
+    await point();
+    const tried = await evaluate(stands);
+    const worn = await evaluate(dressed);
+    await away();
+    await sleep(300);
+    const after = await evaluate(stands);
+    check('a set tried on a block without a wrapper leaves it exactly where it stood', worn && tried.rect.join() === before.rect.join() && JSON.stringify(after) === JSON.stringify(before), { before, tried, after });
+
+    // pressed: every frame drawn from the press until the next page is on screen shows the pressed set, also
+    // once the pointer has left. The static copy changes no colour, so the block's own field is changed with
+    // the press, as the editor does, and the page that then comes in ends the watch
+    await point();
+    await evaluate(`(()=>{const f=${FRAME};window.__old=0;window.__drawn=0;window.__next=false;const tick=()=>{if(${FRAME}!==f){window.__next=true;return}window.__drawn++;if(!f.contentDocument.querySelector('[data-pb-i="${plain}"]').classList.contains('sf-s--sch-dark'))window.__old++;requestAnimationFrame(tick)};document.querySelector('${tile}').addEventListener('click',()=>{const h=document.querySelector('[data-pb-host]');Alpine.$data(h).$wire.$set('blocks.${plain}.props.scheme','dark');requestAnimationFrame(tick)},{once:true});return true})()`);
+    const spot2 = await center(tile);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+        await send('Input.dispatchMouseEvent', { type, x: spot2.x, y: spot2.y, button: 'left', clickCount: 1 });
+    }
+    await away();
+    await until('window.__next', 'the page drawn after the press');
+    const seen = await evaluate('({old:window.__old,drawn:window.__drawn})');
+    check('a pressed colour set never gives way to the old one before the new page is in', seen.old === 0 && seen.drawn > 0, seen);
 }
 
 async function addingPart() {

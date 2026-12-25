@@ -1,12 +1,16 @@
 <?php
 
+use App\Modules\Admin\Livewire\Blocks\Editor as BlockEditor;
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Cms\Models\ContentBlock;
+use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Theme\Components\StyleProps;
+use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -270,6 +274,8 @@ it('says on every colour set card whether it reads, shows both buttons and marks
 
             expect($first[$k])
                 ->toContain('title="'.e(__("entries.look_scheme_{$set}_desc").' · '.$read).'"')
+                // read out after the name, which says already whether it reads
+                ->toContain('aria-description="'.e(__("entries.look_scheme_{$set}_desc")).'"')
                 ->toContain('data-pb-look="0" data-pb-set="'.$set.'"')
                 ->toContain('class="block-look__read')
                 ->toContain($read)
@@ -278,6 +284,30 @@ it('says on every colour set card whether it reads, shows both buttons and marks
                 ->not->toContain('block-look__hint')
                 // behind a photo a set changes nothing on the page: no preview
                 ->and($photo[$k])->not->toContain('data-pb-look');
+        }
+    });
+});
+
+it('says what a colour set is like in words under its name in a shared block\'s form, where no page shows it', function (): void {
+    DB::connection('pgsql_admin')->table('site_modules')->insert([
+        'site_id' => 1, 'module_key' => 'blocks', 'enabled' => true, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = User::factory()->create();
+        grantRole($user, 'look-library', ['entries.view', 'blocks.manage']);
+        $block = ContentBlock::query()->create(['key' => 'vi-sao', 'name' => 'Vì sao', 'region' => 'inline', 'status' => 'draft']);
+        ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => [['type' => 'richtext', 'props' => ['heading' => 'Một']]]]]);
+
+        $cards = [];
+        preg_match_all('~<button type="button" class="block-look__scheme".*?</button>~s', Livewire::actingAs($user->fresh() ?? $user)->test(BlockEditor::class, ['ulid' => $block->ulid])->assertOk()->html(), $cards);
+
+        expect($cards[0])->toHaveCount(count(StyleProps::SCHEMES));
+        foreach (StyleProps::SCHEMES as $k => $set) {
+            expect($cards[0][$k])
+                ->toContain('<span class="block-look__hint">'.e(__("entries.look_scheme_{$set}_desc")).'</span>')
+                ->not->toContain('title=')
+                ->not->toContain('aria-description')
+                ->not->toContain('data-pb-look');
         }
     });
 });

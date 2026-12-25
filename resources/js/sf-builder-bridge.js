@@ -95,7 +95,6 @@ if (nonce && window.parent !== window && error) {
     // exactly. A photo behind the block keeps its own colours, as the page does
     const SETS = ['light', 'soft', 'brand', 'dark'];
     let looked = [];
-    let rewrapped = false;
     const paint = (el, set) => {
         const add = ['sf-s', `sf-s--sch-${set}`].filter((c) => !el.classList.contains(c));
         const drop = SETS.map((s) => `sf-s--sch-${s}`).filter((c) => c !== `sf-s--sch-${set}` && el.classList.contains(c));
@@ -125,6 +124,8 @@ if (nonce && window.parent !== window && error) {
             }
         }
     };
+    // moveBefore, where the browser has it, keeps what a plain move loses: a scrolled rail, a running animation, the focus
+    const shift = (to, el, before) => (to.moveBefore ? to.moveBefore(el, before) : to.insertBefore(el, before));
     // a block with no wrapper of its own gets the one the page will print, which takes over its place
     const wrap = (el, set) => {
         const box = document.createElement('div');
@@ -136,16 +137,26 @@ if (nonce && window.parent !== window && error) {
         });
         el.before(box);
         move(el, box);
-        box.append(el);
-        rewrapped = true;
-        looked.push(() => {
+        shift(box, el, null);
+        const unwrap = () => {
+            if (!box.moveBefore && box.contains(document.activeElement)) {
+                // words are being typed in it: only the colours go, the box once the focus has left
+                box.className = '';
+                box.addEventListener('focusout', () => setTimeout(() => {
+                    unwrap();
+                    keep(strips);
+                    later();
+                }), { once: true });
+
+                return;
+            }
             move(box, el);
-            box.replaceWith(el);
-            rewrapped = true;
-        });
+            shift(box.parentNode, el, box);
+            box.remove();
+        };
+        looked.push(unwrap);
     };
     const look = (i, set) => {
-        rewrapped = false;
         while (looked.length > 0) {
             looked.pop()();
         }
@@ -153,20 +164,16 @@ if (nonce && window.parent !== window && error) {
             if (el.hasAttribute('data-pb-empty') || el.classList.contains('sf-s--image')) {
                 continue;
             }
-            bare(el);
-            if (el.classList.contains('sf-s')) {
-                paint(el, set);
-            } else if (!el.matches('iframe') && el.querySelector('iframe') === null && !el.contains(document.activeElement)) {
-                wrap(el, set);
-            } else if (el.classList.contains('sf-band')) {
-                // moving it would load its map again; a plain band looks the same with the classes on itself
-                paint(el, set);
+            const has = el.classList.contains('sf-s');
+            const moves = !has && !el.matches('iframe') && el.querySelector('iframe') === null && !el.contains(document.activeElement);
+            // moving a map would load it again: a plain band looks the same with the classes on itself
+            if (has || moves || el.matches('.sf-band, .about-band')) {
+                bare(el);
+                (moves ? wrap : paint)(el, set);
             }
         }
-        if (rewrapped) {
-            keep(strips);
-            later();
-        }
+        keep(strips);
+        later();
     };
 
     const layer = document.createElement('div');

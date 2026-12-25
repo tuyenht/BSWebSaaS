@@ -255,20 +255,27 @@ test('a set tried from the editor is drawn as the page will draw it, and put bac
     p.tell({ type: 'init', names: ['a', 'b', 'c', 'd'], say: SAY });
     await new Promise((r) => setTimeout(r, 30));
     const main = p.doc.querySelector('main');
-    // every block's attributes and classes, in no order (the strips' own inline styles aside)
-    const shape = () => [...main.querySelectorAll('*')].map((el) => [el.tagName, [...el.classList].sort().join(' '), el.getAttributeNames().filter((n) => n !== 'class' && n !== 'style').sort().map((n) => `${n}=${el.getAttribute(n)}`)]);
+    // every block's attributes and classes, in no order (a style emptied is none)
+    const shape = () => [...main.querySelectorAll('*')].map((el) => [el.tagName, [...el.classList].sort().join(' '), el.getAttributeNames().filter((n) => n !== 'class' && el.getAttribute(n) !== '').sort().map((n) => `${n}=${el.getAttribute(n)}`)]);
     const before = shape();
     const at = (i) => p.doc.querySelector(`[data-pb-i="${i}"]`);
     // a block with no wrapper gets the one the page prints, which takes its place; an older band goes plain
     const faq = p.doc.querySelector('.sf-faq');
+    // jsdom lays nothing out: the wrapper is as large as what it holds
+    p.w.Element.prototype.getBoundingClientRect = () => ({ top: 0, left: 0, right: 1000, bottom: 100, width: 1000, height: 100 });
+    const room = faq.style.marginTop;
     p.tell({ type: 'look', i: 0, set: 'brand' });
     assert.equal(at(0).className, 'sf-s sf-s--sch-brand');
     assert.equal(at(0).firstElementChild, faq);
     assert.equal(faq.hasAttribute('data-pb-i'), false);
+    // the room of its name goes above the wrapper, and back
+    assert.equal(room, '36px');
+    assert.deepEqual([at(0).style.marginTop, faq.style.marginTop], [room, '']);
     assert.deepEqual([faq.classList.contains('sf-band--dark'), faq.classList.contains('sf-band--none')], [false, true]);
     // the next set ends the one before
     p.tell({ type: 'look', i: 1, set: 'dark' });
     assert.equal(faq.parentElement, main);
+    assert.equal(faq.style.marginTop, room);
     assert.equal(at(1).className, 'sf-s sf-s--pt-l sf-s--sch-dark');
     p.tell({ type: 'look', i: 3, set: 'light' });
     assert.equal(at(3).className, 'sf-s sf-s--sch-light');
@@ -301,6 +308,73 @@ test('a block holding a frame is not moved: a plain band wears the set itself, a
     p.tell({ type: 'look', i: 1, set: 'soft' });
     assert.equal(band.className, 'sf-band sf-band--none');
     assert.equal(p.doc.querySelector('[data-pb-i="1"]').className, 'richtext');
+    assert.equal(p.doc.querySelector('.sf-s'), null);
+});
+
+test('an older band under its wrapper goes plain; one that cannot be moved wears the set itself, and a block that takes no set keeps its band', async (t) => {
+    const p = await bridge(t, [], { html: '<main><div data-pb-i="0" class="sf-s sf-s--pt-l"><section class="sf-band sf-band--tint">F</section></div>'
+        + '<div data-pb-i="1" class="about-band about-band--tint"><iframe></iframe></div>'
+        + '<div data-pb-i="2" class="about-band about-band--surface">A</div>'
+        + '<div data-pb-i="3" class="other"><div class="sf-band--dark"><iframe></iframe></div></div></main>' });
+    p.tell({ type: 'init', names: ['a', 'b', 'c', 'd'], say: SAY });
+    const main = p.doc.querySelector('main');
+    const at = (i) => p.doc.querySelector(`[data-pb-i="${i}"]`);
+    const names = () => [...main.querySelectorAll('*')].map((el) => [...el.classList].sort().join(' '));
+    const before = names();
+    p.tell({ type: 'look', i: 0, set: 'dark' });
+    assert.equal(at(0).className, 'sf-s sf-s--pt-l sf-s--sch-dark');
+    assert.equal(at(0).firstElementChild.className, 'sf-band sf-band--none');
+    p.tell({ type: 'look', i: 1, set: 'dark' });
+    assert.equal(at(1).className, 'about-band sf-s sf-s--sch-dark');
+    p.tell({ type: 'look', i: 2, set: 'dark' });
+    assert.equal(at(2).className, 'sf-s sf-s--sch-dark');
+    assert.equal(at(2).firstElementChild.className, 'about-band');
+    p.tell({ type: 'look', i: 3, set: 'dark' });
+    assert.deepEqual(names(), before, 'no set can be shown on it: it stays as it is');
+});
+
+test('a block holding the focus is not moved into a wrapper, nor out of one before the focus has left it', async (t) => {
+    const p = await bridge(t, [], { html: '<main><div data-pb-i="0" class="hero"><p tabindex="-1">Gõ</p></div><p id="other" tabindex="-1">x</p></main>' });
+    p.tell({ type: 'init', names: ['a'], say: SAY });
+    p.doc.querySelector('main').inert = false;
+    const main = p.doc.querySelector('main');
+    const hero = p.doc.querySelector('.hero');
+    const words = hero.firstElementChild;
+    const other = p.doc.querySelector('#other');
+    words.focus();
+    p.tell({ type: 'look', i: 0, set: 'dark' });
+    assert.equal(hero.parentElement, main);
+    assert.equal(p.doc.querySelector('.sf-s'), null);
+    assert.equal(p.doc.activeElement, words);
+    // typed in while the set shows: the colours go at once, the block once the focus has left
+    other.focus();
+    p.tell({ type: 'look', i: 0, set: 'dark' });
+    assert.equal(hero.parentElement.className, 'sf-s sf-s--sch-dark');
+    words.focus();
+    p.tell({ type: 'look', i: 0, set: null });
+    assert.equal(p.doc.activeElement, words);
+    assert.equal(p.doc.querySelector('.sf-s'), null);
+    other.focus();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(hero.parentElement, main);
+    assert.equal(hero.dataset.pbI, '0');
+});
+
+test('where the browser can move a block without taking it off the page, it is moved so both ways, the focus in it or not', async (t) => {
+    const p = await bridge(t, [], { html: '<main><div data-pb-i="0" class="hero"><p tabindex="-1">Gõ</p></div></main>' });
+    const main = p.doc.querySelector('main');
+    const hero = p.doc.querySelector('.hero');
+    const moves = [];
+    p.w.Element.prototype.moveBefore = function (el, before) {
+        moves.push([this.className || this.tagName, el.className]);
+        this.insertBefore(el, before);
+    };
+    p.tell({ type: 'init', names: ['a'], say: SAY });
+    p.tell({ type: 'look', i: 0, set: 'dark' });
+    hero.firstElementChild.focus();
+    p.tell({ type: 'look', i: 0, set: null });
+    assert.deepEqual(moves, [['sf-s sf-s--sch-dark', 'hero'], ['MAIN', 'hero']]);
+    assert.equal(hero.parentElement, main);
     assert.equal(p.doc.querySelector('.sf-s'), null);
 });
 
@@ -3414,7 +3488,7 @@ test('the frame opens at the phone\'s size in a window as narrow as one, unless 
 
 // a colour set card of the right panel as the editor's listeners see it
 const card = (set, { i = 1, keyboard = false } = {}) => {
-    const el = { dataset: { pbLook: String(i), pbSet: set }, matches: () => keyboard };
+    const el = { dataset: { pbLook: String(i), pbSet: set }, matches: () => keyboard, isConnected: true };
     el.closest = () => el;
     el.contains = (to) => to === el;
 
@@ -3422,7 +3496,7 @@ const card = (set, { i = 1, keyboard = false } = {}) => {
 };
 const hear = (b, type, target, more = {}) => b.lookHear({ type, target, relatedTarget: null, pointerType: 'mouse', ...more });
 
-test('a colour set under the mouse shows on the chosen block of the page until the pointer leaves or a card is pressed', (t) => {
+test('a colour set under the mouse shows on the chosen block of the page until the pointer leaves', (t) => {
     const { b, told } = liveBuilder(t);
     let asked = 0;
     b.$wire = new Proxy({}, { get: () => () => { asked++; } });
@@ -3433,8 +3507,11 @@ test('a colour set under the mouse shows on the chosen block of the page until t
     hear(b, 'pointerover', soft, { relatedTarget: soft }); // from one part of the card to another
     assert.deepEqual(looks(), [[1, 'soft']]);
     hear(b, 'pointerout', soft);
-    hear(b, 'pointerover', card('dark'));
-    hear(b, 'click', card('dark'));
+    const dark = card('dark');
+    hear(b, 'pointerover', dark);
+    hear(b, 'focusout', soft, { relatedTarget: dark }); // the focus left on a card pressed before goes
+    assert.deepEqual(looks().slice(1), [[1, null], [1, 'dark']]);
+    hear(b, 'pointerover', { closest: () => null }); // its leave was not heard: the card is gone, or changed
     assert.deepEqual(looks().slice(1), [[1, null], [1, 'dark'], [1, null]]);
     hear(b, 'pointerout', soft); // nothing is shown: nothing to end
     hear(b, 'pointerover', soft, { pointerType: 'touch' }); // a tap only chooses
@@ -3447,7 +3524,152 @@ test('a colour set under the mouse shows on the chosen block of the page until t
     assert.equal(asked, 0, 'the editor is not asked');
 });
 
-test('the keyboard’s focus previews a set as the mouse does; a focus by press does not; Escape and a page drawn anew end it', (t) => {
+// the same with the editor's updates: each one sent is ended by hand, the blocks as `blocks` leaves them
+const trying = (t) => {
+    const live = liveBuilder(t);
+    const { b, told } = live;
+    globalThis.requestAnimationFrame = (f) => f();
+    t.after(() => { delete globalThis.requestAnimationFrame; });
+    b.$wire = { $id: 'ed', locale: 'vi', title: 'T', prose: false, blocks: ['hero', 'cta', 'faq'] };
+    b.track = () => {};
+    b.readNames = () => {};
+    b.askStale = () => {};
+    b.open = true;
+    b.sel = 1;
+    b.frames.a.print = b.printNow();
+    const update = () => {
+        const cb = {};
+        b.committing({ component: { id: 'ed' }, succeed: (f) => (cb.s = f), respond: (f) => (cb.r = f) });
+
+        return { lost: () => cb.r(), done: (blocks = b.$wire.blocks) => { b.$wire.blocks = blocks; cb.r(); cb.s(); } };
+    };
+    // the next page, drawn from the blocks as they are
+    const drawn = () => {
+        live.ready();
+        b.frames.a.print = b.printNow();
+    };
+
+    return { b, update, drawn, looks: () => told.filter((m) => m.type === 'look').map((m) => m.set) };
+};
+
+test('a pressed set stays on the page until the page drawn with it is in, wherever the pointer, the focus and the choice go', (t) => {
+    const { b, update, drawn, looks } = trying(t);
+    const dark = card('dark', { keyboard: true });
+    hear(b, 'pointerover', dark);
+    hear(b, 'click', dark);
+    const u = update();
+    hear(b, 'pointerout', dark);
+    hear(b, 'focusin', dark);
+    hear(b, 'focusout', dark);
+    hear(b, 'pointerover', { closest: () => null });
+    b.lookOff(); // another block chosen, a drawer
+    u.done(['hero', 'cta dark', 'faq']);
+    assert.deepEqual(looks(), ['dark'], 'saved: the page on its way shows it');
+    b.failed(0, 0);
+    assert.deepEqual(looks(), ['dark'], 'the page did not come: what is saved stays shown');
+    drawn();
+    assert.equal(b.looking, null);
+    assert.deepEqual(looks(), ['dark']);
+    // no preview on (a tap): the press holds nothing
+    hear(b, 'click', dark);
+    assert.equal(b.looking, null);
+});
+
+test('a set pressed for nothing ends once the page is right again: at once when the pointer has left, else when it leaves', (t) => {
+    for (const end of ['lost', 'done']) {
+        const { b, update, looks } = trying(t);
+        const dark = card('dark');
+        hear(b, 'pointerover', dark);
+        hear(b, 'click', dark);
+        const u = update();
+        const other = update();
+        hear(b, 'pointerout', dark);
+        other[end]();
+        assert.deepEqual(looks(), ['dark'], 'another update ended: the press is still on its way');
+        u[end]();
+        assert.deepEqual(looks(), ['dark', null], end);
+
+        hear(b, 'pointerover', dark);
+        hear(b, 'click', dark);
+        update()[end]();
+        assert.deepEqual(looks().slice(2), ['dark'], 'still pointed at: not sent again');
+        hear(b, 'pointerout', dark);
+        assert.deepEqual(looks().slice(2), ['dark', null]);
+    }
+});
+
+test('closing the builder ends a pressed set too', (t) => {
+    const { b, looks } = trying(t);
+    window.history = { state: { bsBuilder: 1 }, back() {} };
+    b.startOff = () => {};
+    b.pvOff = () => {};
+    b.disarm = () => {};
+    hear(b, 'pointerover', card('dark'));
+    hear(b, 'click', card('dark'));
+    b.close();
+    assert.deepEqual(looks(), ['dark', null]);
+    assert.equal(b.looking, null);
+});
+
+test('a card reached while the page waits for the editor shows its set once the page is right, if it is still pointed at', (t) => {
+    const { b, update, drawn, looks } = trying(t);
+    const soft = card('soft');
+    const dark = card('dark', { keyboard: true });
+    hear(b, 'pointerover', soft);
+    hear(b, 'click', soft);
+    let u = update();
+    hear(b, 'pointerout', soft, { relatedTarget: dark });
+    hear(b, 'pointerover', dark, { relatedTarget: soft });
+    u.done(['hero', 'cta soft', 'faq']);
+    assert.deepEqual(looks(), ['soft']);
+    drawn();
+    assert.deepEqual(looks(), ['soft', 'dark']);
+    hear(b, 'pointerout', dark);
+    // the keyboard's focus, on an update that changes nothing
+    u = update();
+    hear(b, 'focusin', dark);
+    assert.deepEqual(looks().slice(2), [null]);
+    u.done();
+    assert.deepEqual(looks().slice(3), ['dark']);
+    // pressed and drawn, then undone under a still pointer: the old colours are seen, not the card's
+    hear(b, 'click', dark);
+    update().done(['hero', 'cta dark', 'faq']);
+    drawn();
+    update().done(['hero', 'cta soft', 'faq']);
+    drawn();
+    assert.deepEqual(looks().slice(4), []);
+    // left meanwhile, or taken away by the redraw: nothing to show
+    u = update();
+    hear(b, 'pointerover', soft);
+    hear(b, 'pointerout', soft);
+    u.lost();
+    u = update();
+    hear(b, 'pointerover', soft);
+    soft.isConnected = false;
+    u.lost();
+    assert.deepEqual(looks().slice(4), []);
+});
+
+test('choosing another block or a drawer ends a set being tried', (t) => {
+    const { b, looks } = trying(t);
+    const watch = {};
+    Object.assign(window, { addEventListener() {}, innerWidth: 1366, localStorage: { getItem: () => null } });
+    b.preview = null;
+    b.watchSave = () => {};
+    b.$watch = (key, f) => { watch[key] = f; };
+    b.typeTell = () => {};
+    b.init();
+    for (const [key, to] of [['sel', 2], ['drawer', 'left']]) {
+        b.sel = 1;
+        hear(b, 'pointerover', card('dark'));
+        b[key] = to;
+        watch[key](to);
+        assert.deepEqual(looks().splice(-2), ['dark', null], key);
+        assert.equal(b.looking, null, key);
+    }
+});
+
+test('the keyboard’s focus previews a set as the mouse does; a focus by press does not; Escape ends it, and a page drawn anew is told it again', (t) => {
     const { b, told, ready } = liveBuilder(t);
     b.sel = 1;
     const looks = () => told.filter((m) => m.type === 'look').map((m) => m.set);
@@ -3461,9 +3683,11 @@ test('the keyboard’s focus previews a set as the mouse does; a focus by press 
     b.deselect = () => {};
     b.escape();
     assert.deepEqual(looks().slice(2), ['brand', null]);
+    ready();
+    assert.deepEqual(looks().slice(4), [], 'ended by Escape: the next page is not told');
     hear(b, 'focusin', brand);
     ready();
-    assert.equal(b.looking, null, 'the new page shows the blocks as they are');
+    assert.deepEqual(looks().slice(4), ['brand', 'brand'], 'the new page shows the blocks as they are, the focus is still on the card');
 });
 
 test('«Nhân bản» pressed in a row gives the focus to the same button of the copy, whose row is the chosen one', async (t) => {

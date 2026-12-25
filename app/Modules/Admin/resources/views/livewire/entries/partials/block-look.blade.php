@@ -59,10 +59,11 @@
             @foreach (\App\Modules\Theme\Components\StyleProps::SCHEMES as $set)
                 @php
                     $c = $schemeColours[$set];
+                    $desc = __('entries.look_scheme_'.$set.'_desc');
                     // null: the colours cannot be measured, so the card says nothing either way
                     $read = $c['readable'] === null ? null : __($c['readable'] ? 'entries.look_easy_to_read' : 'entries.look_hard_to_read');
                 @endphp
-                <button type="button" class="block-look__scheme" wire:click="setLook({{ $i }}, 'scheme', '{{ $set }}')" aria-pressed="{{ $look['scheme'] === $set ? 'true' : 'false' }}" title="{{ __('entries.look_scheme_'.$set.'_desc') }}{{ $read !== null ? ' · '.$read : '' }}"@if ($inPanel && ! $look['image']) data-pb-look="{{ $i }}" data-pb-set="{{ $set }}"@endif>
+                <button type="button" class="block-look__scheme" wire:click="setLook({{ $i }}, 'scheme', '{{ $set }}')" aria-pressed="{{ $look['scheme'] === $set ? 'true' : 'false' }}"@if ($inPanel) title="{{ $desc }}{{ $read !== null ? ' · '.$read : '' }}" aria-description="{{ $desc }}"@endif @if ($inPanel && ! $look['image']) data-pb-look="{{ $i }}" data-pb-set="{{ $set }}"@endif>
                     <span class="block-look__sample" style="background:{{ $c['bg'] }};color:{{ $c['head'] }}" aria-hidden="true">
                         <b>{{ __('entries.look_sample_title') }}</b>
                         <span style="color:{{ $c['body'] }}">{{ __('entries.look_sample_body') }}</span>
@@ -73,10 +74,14 @@
                     </span>
                     <span>{{ __('entries.look_scheme_'.$set) }}</span>
                     @if ($read !== null)
-                        <span @class(['block-look__read', 'text-success-text' => $c['readable'], 'text-warning-text' => ! $c['readable']])>
-                            <x-bs-admin::icon :name="$c['readable'] ? 'ri-checkbox-circle-line' : 'ri-error-warning'" class="size-[calc(0.75rem+var(--user-text-boost))] shrink-0" />{{ $read }}
+                        {{-- the warning colour is too light for words on the chosen card: it is the glyph's only --}}
+                        <span @class(['block-look__read', 'text-success-text' => $c['readable'], 'text-text' => ! $c['readable']])>
+                            <x-bs-admin::icon :name="$c['readable'] ? 'ri-checkbox-circle-line' : 'ri-error-warning'" :class="'size-[calc(0.75rem+var(--user-text-boost))] shrink-0'.($c['readable'] ? '' : ' text-warning-text')" />{{ $read }}
                         </span>
                     @endif
+                    @unless ($inPanel)
+                        <span class="block-look__hint">{{ $desc }}</span>
+                    @endunless
                 </button>
             @endforeach
         </div>

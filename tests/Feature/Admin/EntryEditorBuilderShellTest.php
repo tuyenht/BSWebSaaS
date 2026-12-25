@@ -310,7 +310,7 @@ it('says under each colour set whether its heading, text and button are easy or 
         Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
             ->call('openBuilder')
             ->assertViewHas('schemeColours', fn (array $sets): bool => $sets['light']['readable'] === false && $sets['dark']['readable'] === true)
-            ->assertSeeHtmlInOrder(['block-look__read text-warning-text', 'Khó đọc'])
+            ->assertSeeHtmlInOrder(['block-look__read text-text', 'text-warning-text', 'Khó đọc'])
             ->assertSeeHtmlInOrder(['data-pb-set="dark"', 'block-look__read text-success-text', 'Dễ đọc']);
     });
 });
