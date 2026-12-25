@@ -213,7 +213,28 @@ class User extends Authenticatable implements HasLocalePreference, MustVerifyEma
      */
     public function lockUnderSamePassword(): self
     {
-        $stored = $this->newQuery()->whereKey($this->getKey())->lockForUpdate()->first();
+        return $this->underSamePassword($this->newQuery()->lockForUpdate());
+    }
+
+    /**
+     * lockUnderSamePassword() for a step that writes nothing on this account: the lock is shared, so such
+     * steps do not wait for one another, only for whoever changes the account.
+     *
+     * @throws PasswordReplaced the account has another password now, or is gone
+     */
+    public function shareUnderSamePassword(): self
+    {
+        return $this->underSamePassword($this->newQuery()->sharedLock());
+    }
+
+    /**
+     * @param  Builder<static>  $locking  takes the lock it reads this account's row with
+     *
+     * @throws PasswordReplaced
+     */
+    private function underSamePassword(Builder $locking): self
+    {
+        $stored = $locking->whereKey($this->getKey())->first();
 
         return $stored instanceof self && hash_equals(Cast::string($this->getAuthPassword()), Cast::string($stored->getAuthPassword()))
             ? $stored

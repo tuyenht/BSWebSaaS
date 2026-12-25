@@ -6,6 +6,7 @@ namespace App\Modules\Rbac\Support;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Exceptions\PlatformStaffRejectedException;
@@ -100,6 +101,7 @@ final readonly class PlatformStaffRoster
      *
      * @throws AuthorizationException
      * @throws PlatformStaffRejectedException whatever $change refuses with
+     * @throws PasswordReplaced from $change too
      */
     public function change(User $actor, Closure $change): mixed
     {
@@ -122,6 +124,7 @@ final readonly class PlatformStaffRoster
      * @return T
      *
      * @throws PlatformStaffRejectedException whatever $change refuses with
+     * @throws PasswordReplaced from $change too
      */
     public function alone(Closure $change): mixed
     {
