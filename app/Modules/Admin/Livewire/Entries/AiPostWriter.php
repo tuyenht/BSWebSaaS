@@ -13,11 +13,6 @@ use App\Modules\Admin\Support\Ai\AiPostDraftStatus;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Admin\Support\Ai\AiWordsShort;
 use App\Modules\Cms\Models\Entry;
-use App\Modules\Cms\Models\Taxonomy;
-use App\Modules\Cms\Routing\SectionResolver;
-use App\Modules\Cms\Support\CategoryScopes;
-use App\Modules\Cms\Support\LegalDocumentSection;
-use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Contracts\View\View;
@@ -32,10 +27,13 @@ use Livewire\Component;
  * The panel of «Trợ lý viết bài» for one post and language: the brief, the outline, the draft. Every read and
  * write goes through AiPostDrafts, which asks who may in each call; nothing here changes a post.
  *
- *  - The host mounts it once and keeps it mounted, so what was typed stays when the panel is closed. The browser
- *    event `ai-writer-open` shows it. Closed, it draws and reads nothing.
- *  - The host hands over the title, the chosen category (its ulid) and the fields that hold text; the browser
- *    cannot change them. The category of a post not saved yet is asked again before every start.
+ *  - The host mounts it at the first press on its button ($atOnce: it opens as it comes into the page) and keeps
+ *    it mounted, so what was typed stays when the panel is closed. The browser event `ai-writer-open` shows it.
+ *    Closed, it draws nothing; after the first save it reads whether the post was given its draft, until that is
+ *    settled.
+ *  - The host hands over the post (its ulid once it is saved), the title, the category (its ulid) of a post not
+ *    saved yet or filed anew in the form, the fields that hold text and a mark of each; the browser cannot change
+ *    them. That category is asked again before every start.
  *  - $seen is the state of the draft this person was last shown, and is what every action names. It moves only
  *    when that state is drawn in the same answer, so a draft that went on elsewhere is shown, never overwritten.
  *  - A press that spends AI words (start, write, goOn, rewrite, and runStep for them) names the state it was made
@@ -59,8 +57,11 @@ class AiPostWriter extends Component
     private const int SETTLE_POLLS = 24;
 
     /** The post's ulid; null: a post not saved yet. */
-    #[Locked]
+    #[Reactive]
     public ?string $ulid = null;
+
+    #[Locked]
+    public bool $atOnce = false;
 
     #[Locked]
     public string $locale = 'vi';
@@ -68,13 +69,17 @@ class AiPostWriter extends Component
     #[Reactive]
     public string $title = '';
 
-    /** The ulid of the category chosen for the post. */
+    /** The ulid of the category chosen in the form; null too for a saved post that stays where it is filed. */
     #[Reactive]
     public ?string $category = null;
 
     /** @var list<string> the fields of the post that already hold text: title, excerpt, body */
     #[Reactive]
     public array $filled = [];
+
+    /** @var array<string, string> what each field of the post holds, as a mark ('' for an empty one); the host's own form, only handed back */
+    #[Reactive]
+    public array $marks = [];
 
     public bool $shown = false;
 
@@ -89,6 +94,17 @@ class AiPostWriter extends Component
     /** @var array{ulid: string, run: int, status: string, words_charged: int}|null */
     #[Locked]
     public ?array $seen = null;
+
+    /** «Bắt đầu bài mới» was chosen over the draft $seen and nothing has started since: that draft is not this post's. */
+    #[Locked]
+    public bool $fresh = false;
+
+    /**
+     * This panel was used while the post had never been saved, and no look since has settled which draft is the
+     * post's: only then may one that belongs to no post be this one's, also one whose start was never answered here.
+     */
+    #[Locked]
+    public bool $unfiled = false;
 
     /** The first run from which every change of the draft up to $seen is an outline edit made in this panel. */
     #[Locked]
@@ -119,6 +135,9 @@ class AiPostWriter extends Component
     /** @var DraftView|null the draft as this request read it */
     private ?array $draft = null;
 
+    /** Whether the draft look() found belongs to no post while this one is saved: it may be another new post's. */
+    private bool $loose = false;
+
     public function mount(): void
     {
         $this->form = AiPostBriefForm::blank();
@@ -130,13 +149,13 @@ class AiPostWriter extends Component
         $user = $this->user();
         $this->shown = true;
         $this->say('');
-        $view = $this->drafts()->open($user, $this->entryId(), $this->locale);
+        $view = $this->look();
         if ($view !== null) {
             $this->refusal = '';
             // the draft the person left open a moment ago goes on; one from another time is asked about first
             $this->asks = $this->seen === null || $this->asks || $this->seen['ulid'] !== $view['ulid'];
             if ($this->asks) {
-                $this->saw($view);
+                $this->askAbout($view);
             } elseif ($this->step !== 'brief') {
                 $this->show($view);
             }
@@ -171,6 +190,7 @@ class AiPostWriter extends Component
     {
         $this->say('');
         $this->asks = false;
+        $this->fresh = $this->seen !== null;
         if ($this->step !== 'brief') {
             $this->form = AiPostBriefForm::blank();
         }
@@ -214,8 +234,22 @@ class AiPostWriter extends Component
         if (! $this->mayStart($at)) {
             return;
         }
-        $result = $this->drafts()->start($user, $this->brief(), $this->entryId(), $this->seen);
-        if (! $result['ok'] && $result['draft'] !== null && self::state($result['draft']) === $this->seen) {
+        $saw = $this->seen;
+        if ($this->ulid !== null && ($saw !== null || $this->unfiled)) {
+            // the draft the new one takes the place of is this post's; one started here whose answer was lost is asked about
+            $view = $this->look();
+            if ($view !== null && $this->loose) {
+                $this->askAbout($view);
+                // none was known here, or the same one could not go to the post, and «Tiếp tục bản nháp» tries again
+                $this->say($saw === null || $view['ulid'] === $saw['ulid'] ? '' : AiPostDrafts::sentence(AiPostDrafts::parted($saw, $view)));
+
+                return;
+            }
+            // «Bắt đầu bài mới» was chosen over one that is not this post's: there is none to take the place of
+            $saw = $this->fresh && $view === null ? null : $saw;
+        }
+        $result = $this->drafts()->start($user, $this->brief(), $this->entryId(), $saw);
+        if (! $result['ok'] && $result['draft'] !== null && AiPostDrafts::state($result['draft']) === $this->seen) {
             // refused with the person's own draft as they know it: they stay at what they typed
             $this->answer($result);
 
@@ -250,14 +284,14 @@ class AiPostWriter extends Component
 
             return;
         }
-        $view = $this->drafts()->open($this->user(), $this->entryId(), $this->locale);
+        $view = $this->look();
         if ($view === null) {
             $this->forget();
             $this->say(AiPostDrafts::sentence('gone'));
 
             return;
         }
-        if (self::state($view) !== $seen) {
+        if (AiPostDrafts::state($view) !== $seen) {
             $step = $this->step;
             $this->show($view);
             $parted = AiPostDrafts::parted($seen, $view);
@@ -283,6 +317,9 @@ class AiPostWriter extends Component
 
     public function render(): View
     {
+        if ($this->unfiled && $this->ulid !== null && ! $this->asks) {
+            $this->look();   // whatever is drawn: once the post has its own draft, no other is offered to it
+        }
         if (! $this->shown) {
             return view('admin::livewire.entries.ai-post-writer', ['open' => false]);
         }
@@ -317,8 +354,8 @@ class AiPostWriter extends Component
     }
 
     /**
-     * Whether a press that spends AI words counts: it was made at the state of the draft shown here, and a post not
-     * saved yet may be filed where it stands. If not, the reason is said and nothing may start.
+     * Whether a press that spends AI words counts: it was made at the state of the draft shown here, and the post
+     * may be filed where the form has it. If not, the reason is said and nothing may start.
      */
     private function mayStart(mixed $at): bool
     {
@@ -355,7 +392,7 @@ class AiPostWriter extends Component
     {
         $gone = ! $result['ok'] && $result['draft'] === null && $result['message'] === AiPostDrafts::sentence('gone');
         if ($result['draft'] !== null) {
-            $this->show($result['draft'], $sameRows, $sameRows || (! $result['ok'] && self::state($result['draft']) === $this->seen));
+            $this->show($result['draft'], $sameRows, $sameRows || (! $result['ok'] && AiPostDrafts::state($result['draft']) === $this->seen), own: $result['ok']);
         } elseif ($gone) {
             $this->forget();
         }
@@ -381,10 +418,23 @@ class AiPostWriter extends Component
         }
     }
 
-    /** @param  DraftView  $view */
-    private function show(array $view, bool $sameRows = false, bool $sameStep = false): void
+    /**
+     * Stand on a draft. One with no post may be that of another new post, open elsewhere, which the first save here
+     * would take away: unless it is the one this panel stands on or has just started ($own), it is asked about first,
+     * and what was typed in the brief stays.
+     *
+     * @param  DraftView  $view
+     */
+    private function show(array $view, bool $sameRows = false, bool $sameStep = false, bool $own = false): void
     {
+        $here = $this->seen !== null && $this->seen['ulid'] === $view['ulid'] && ! $this->fresh;
+        if (! $own && ! $here && ($this->ulid === null || $this->loose)) {
+            $this->askAbout($view);
+
+            return;
+        }
         $this->asks = false;
+        $this->fresh = false;
         $this->refusal = '';
         $moved = $this->seen === null || $this->seen['ulid'] !== $view['ulid'] || $this->seen['run'] !== $view['run'];
         $this->saw($view);
@@ -401,11 +451,27 @@ class AiPostWriter extends Component
         }
     }
 
+    /**
+     * «Bạn có bản nháp từ lần trước»: known, but not stood on; nothing of the one before it stays, its rows included.
+     * The person is at the brief, with what was typed in it.
+     *
+     * @param  DraftView  $view
+     */
+    private function askAbout(array $view): void
+    {
+        $this->saw($view);
+        $this->loadRows([]);
+        $this->closeQuestion();
+        $this->fresh = false;
+        $this->asks = true;
+        $this->step = 'brief';
+    }
+
     /** @param  DraftView  $view */
     private function saw(array $view): void
     {
         $this->draft = $view;
-        $state = self::state($view);
+        $state = AiPostDrafts::state($view);
         if ($state !== $this->seen) {
             $this->queued = 0;
             $this->settling = 0;
@@ -414,15 +480,63 @@ class AiPostWriter extends Component
         if ($this->seen === null || $state['ulid'] !== $this->seen['ulid'] || $state['run'] !== $this->seen['run']) {
             // another run may hold other texts: none of them was handed over yet, and no question is about them
             $this->inserted = [];
+            $this->inPage = false;
+            $this->handed = null;
             $this->closeQuestion();
         }
         $this->seen = $state;
+        $this->unfiled = $this->unfiled || $this->ulid === null;
     }
 
-    /** The draft as it is now, whatever changed it. */
+    /**
+     * The person's draft for the post, read anew. A new post may have been saved while the answer that brought its
+     * draft was still on its way: that save could not name the draft, so it goes to the post here (AiPostDrafts::tie).
+     * Only the one this panel stands on: none that waits to be asked about, and none another is to be started over.
+     * One that could not go to the post for a fault is still shown, and goes at the next look. Where another waits
+     * instead (the answer to a start was lost, or another new post started over in it), it is that one, to be asked
+     * about (show). A post that had a draft of its own is offered no other, and none is offered that the person has
+     * just chosen not to go on with.
+     *
+     * @return DraftView|null
+     */
+    private function look(): ?array
+    {
+        $user = $this->user();
+        $view = $this->drafts()->open($user, $this->entryId(), $this->locale);
+        if ($view !== null || $this->ulid === null) {
+            $this->unfiled = $this->unfiled && $this->ulid === null;
+
+            return $view;
+        }
+        if (! $this->unfiled) {
+            return null;
+        }
+        $entry = Entry::query()->where('ulid', $this->ulid)->first();
+        if ($entry === null || Gate::forUser($user)->denies('update', $entry)) {
+            return null;
+        }
+        if ($this->seen !== null && ! $this->asks && ! $this->fresh) {
+            $this->drafts()->tie($user, $this->seen['ulid'], $entry, $this->locale);
+            $view = $this->drafts()->open($user, $entry->id, $this->locale);
+            if ($view !== null) {
+                $this->unfiled = false;
+
+                return $view;
+            }
+        }
+        $waits = $this->drafts()->waiting($user, $this->locale);
+        $this->unfiled = $waits !== null;   // none waits: one that comes later is another post's
+        $this->loose = $waits !== null && ! ($this->fresh && $waits['ulid'] === ($this->seen['ulid'] ?? null));
+
+        return $this->loose ? $waits : null;
+    }
+
+    /** The draft as it is now, whatever changed it: the person goes on with it. */
     private function reload(): void
     {
-        $view = $this->drafts()->open($this->user(), $this->entryId(), $this->locale);
+        $this->asks = false;
+        $this->fresh = false;
+        $view = $this->look();
         if ($view === null) {
             $this->forget();
             $this->say(AiPostDrafts::sentence('gone'));
@@ -437,21 +551,29 @@ class AiPostWriter extends Component
     {
         $this->draft = null;
         $this->seen = null;
+        $this->unfiled = $this->ulid === null;
         $this->asks = false;
+        $this->fresh = false;
         $this->queued = 0;
         $this->settling = 0;
         $this->inserted = [];
+        $this->inPage = false;
+        $this->handed = null;
         $this->closeQuestion();
         $this->step = 'brief';
         $this->loadRows([]);
     }
 
-    /** @return DraftView|null */
+    /**
+     * The draft this panel stands on; null when it is gone, and when another came up to be asked about first.
+     *
+     * @return DraftView|null
+     */
     private function draft(): ?array
     {
-        if ($this->draft === null && $this->seen !== null) {
-            $view = $this->drafts()->open($this->user(), $this->entryId(), $this->locale);
-            if ($view !== null && self::state($view) !== $this->seen) {
+        if ($this->draft === null && $this->seen !== null && ! $this->asks) {
+            $view = $this->look();
+            if ($view !== null && AiPostDrafts::state($view) !== $this->seen) {
                 $parted = AiPostDrafts::parted($this->seen, $view);
                 $this->show($view);
                 $this->say(AiPostDrafts::sentence($parted));
@@ -459,13 +581,13 @@ class AiPostWriter extends Component
             $this->draft = $view;
         }
 
-        return $this->draft;
+        return $this->asks ? null : $this->draft;
     }
 
     /** Whether a person may write this post at all, as the card drawn instead of the brief. */
     private function refused(User $user): void
     {
-        $code = $this->drafts()->refusal($user, $this->entryId());
+        $code = $this->drafts()->refusal($user, $this->entryId(), $this->locale);
         $this->refusalText = $code !== null ? AiPostDrafts::sentence($code) : ($this->filingRefusal($user) ?? '');
         $this->refusal = match (true) {
             $code === 'plan' => 'plan',
@@ -474,29 +596,15 @@ class AiPostWriter extends Component
         };
     }
 
-    /**
-     * Why a post not saved yet may not be written for the category chosen: AiPostDrafts knows a saved post's
-     * category only. Null for a saved post.
-     */
+    /** Why the post may not be written for the category the form holds (AiPostDrafts::filingRefusal); null when it may. */
     private function filingRefusal(User $user): ?string
     {
-        if ($this->ulid !== null) {
-            return null;
-        }
-        $category = $this->category === null ? null
-            : Taxonomy::query()->where('vocabulary', 'post_cat')->where('ulid', $this->category)->first();
-        $scopes = app(CategoryScopes::class);
-        if (! $scopes->coversId($user, $category?->id)) {
-            return $scopes->refusal($user);
-        }
-        if ($category === null) {
-            return $this->category === null ? null : Cast::string(__('entries.write_ai.err_category'));
-        }
-        if ((app(SectionResolver::class)->forCategory($category)['key'] ?? null) === LegalDocumentSection::KEY) {
-            return AiPostDrafts::sentence('legal');
+        $entry = $this->ulid === null || $this->category === null ? null : Entry::query()->where('ulid', $this->ulid)->first();
+        if ($this->ulid !== null && $entry === null) {
+            return null;   // filed as it is stored, or gone: refusal() answers for both
         }
 
-        return app(SectionWrites::class)->filingRefusal(null, [$category->id]);
+        return $this->drafts()->filingRefusal($user, $entry, $this->category);
     }
 
     /** @return list<string> the steps the head may lead to from here */
@@ -542,15 +650,6 @@ class AiPostWriter extends Component
     private function entryId(): ?int
     {
         return $this->ulid === null ? null : Cast::int(Entry::query()->where('ulid', $this->ulid)->value('id'));
-    }
-
-    /**
-     * @param  DraftView  $view
-     * @return array{ulid: string, run: int, status: string, words_charged: int}
-     */
-    private static function state(array $view): array
-    {
-        return ['ulid' => $view['ulid'], 'run' => $view['run'], 'status' => $view['status'], 'words_charged' => $view['words_charged']];
     }
 
     private function drafts(): AiPostDrafts
