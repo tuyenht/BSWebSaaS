@@ -38,6 +38,7 @@ use App\Modules\Admin\Listeners\EndOlderSessionsOfNewStaff;
 use App\Modules\Admin\Listeners\EndRemovedStaffSessions;
 use App\Modules\Admin\Listeners\MailPausedSiteOwners;
 use App\Modules\Admin\Listeners\NoteAutomaticPrimaryDomain;
+use App\Modules\Admin\Listeners\NoteMoveForGoogle;
 use App\Modules\Admin\Listeners\RecordTenantMail;
 use App\Modules\Admin\Listeners\ReserveMailQuota;
 use App\Modules\Admin\Listeners\RingStaffForAiTopup;
@@ -160,6 +161,7 @@ use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Events\DomainMadePrimary;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
+use App\Modules\Tenancy\Events\PrimaryDomainMoved;
 use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Rendering\LayoutSlots;
@@ -483,6 +485,8 @@ final class AdminServiceProvider extends ServiceProvider
         Event::listen(DomainNeedsAttention::class, TellSiteAboutDomain::class);
         // A primary the platform chose on its own goes on the site's trail like one chosen by hand.
         Event::listen(DomainMadePrimary::class, NoteAutomaticPrimaryDomain::class);
+        // A website that moved to another domain of its own is asked to tell Google, in the same transaction.
+        Event::listen(PrimaryDomainMoved::class, NoteMoveForGoogle::class);
         // A visitor's form reached the website: their «Xác nhận đã nhận liên hệ» mail (template `contact`).
         Event::listen(LeadReceived::class, SendLeadAcknowledgement::class);
         Event::listen(IdleSitesPaused::class, MailPausedSiteOwners::class);

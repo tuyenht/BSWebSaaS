@@ -42,7 +42,7 @@
         default => null,
     };
 
-    // The four tasks: [key, icon, title, text, the main button (link or copy), the external link, markable].
+    // The tasks: [key, icon, title, text, the address line, the main button (link or copy), the external link, markable].
     $ggRows = [];
     if ($ggList) {
         $integ = route('admin.settings.integrations');
@@ -66,6 +66,12 @@
                 'b1' => ['href' => $integ.'#bing-webmaster', 'label' => __($ggDone['b'] ? 'admin.gsteps.view_code' : 'admin.gsteps.b_enter'), 'aria' => __($ggDone['b'] ? 'admin.gsteps.b_view_aria' : 'admin.gsteps.b_enter_aria'), 'icon' => 'ri-arrow-right'],
                 'lk' => null, 'mk' => false],
         ];
+        // The website moved to another domain of its own: Google is told first. The steps go once it is done.
+        if ($gg['old'] !== null) {
+            array_unshift($ggRows, ['k' => 'm', 'icon' => 'ri-arrow-left-right', 'title' => __('admin.gsteps.m_title'), 'sub' => __('admin.gsteps.m_text'), 'url' => $gg['old'].' → '.$ggDom,
+                'steps' => $ggDone['m'] ? [] : [__('admin.gsteps.m_step1', ['old' => $gg['old']]), __('admin.gsteps.m_step2'), __('admin.gsteps.m_step3', ['new' => $ggDom])],
+                'b1' => null, 'lk' => ['href' => 'https://search.google.com/search-console', 'label' => __('admin.gsteps.s_open'), 'aria' => __('admin.gsteps.s_open_aria')], 'mk' => true]);
+        }
     }
 @endphp
 @if ($ggAway)
@@ -109,7 +115,7 @@
                     </x-bs-admin::alert>
                 @endif
                 @if ($ggList)
-                    <div class="mb-1 {{ $ggSub }}"><strong class="text-text-strong">{{ $gg['all'] ? __('admin.gsteps.prog_all') : __('admin.gsteps.prog', ['n' => $gg['n']]) }}</strong> {{ $gg['all'] ? __('admin.gsteps.intro_all') : __('admin.gsteps.intro') }}</div>
+                    <div class="mb-1 {{ $ggSub }}"><strong class="text-text-strong">{{ $gg['all'] ? __('admin.gsteps.prog_all', ['t' => $gg['t']]) : __('admin.gsteps.prog', ['n' => $gg['n'], 't' => $gg['t']]) }}</strong> {{ $gg['all'] ? __('admin.gsteps.intro_all') : __('admin.gsteps.intro') }}</div>
                     <div role="list" class="flex flex-col gap-2">
                         @foreach ($ggRows as $w)
                             @php
@@ -133,6 +139,14 @@
                                     <p class="mt-0.5 {{ $ggSub }}">{{ $w['sub'] }}</p>
                                     @if ($w['url'] !== null)
                                         <p class="mt-0.5 font-mono text-small leading-normal text-text-strong [overflow-wrap:anywhere]">{{ $w['url'] }}</p>
+                                    @endif
+                                    @if (($w['steps'] ?? []) !== [])
+                                        <ol class="mt-1 flex list-decimal flex-col gap-0.5 pl-5 {{ $ggSub }}">
+                                            @foreach ($w['steps'] as $step)
+                                                <li>{{ $step }}</li>
+                                            @endforeach
+                                        </ol>
+                                        <p class="mt-0.5 {{ $ggSub }}">{{ __('admin.gsteps.m_note') }}</p>
                                     @endif
                                 </div>
                                 <div class="col-start-2 flex flex-wrap gap-2 @min-[40.0625rem]:col-start-auto">

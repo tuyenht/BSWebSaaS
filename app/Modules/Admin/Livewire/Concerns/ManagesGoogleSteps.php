@@ -13,12 +13,15 @@ use Livewire\Attributes\Authorize;
  * admin::partials.google-steps), for each screen that shows it. Only whoever runs the website's
  * settings sees the list, and every action checks settings.manage again. The host says the
  * outcome in its own toast (googleStepsSay).
+ *
+ * @phpstan-import-type GoogleList from GoogleSteps
  */
 trait ManagesGoogleSteps
 {
     /**
-     * «Đánh dấu đã xong» / «Bỏ đánh dấu» on the sitemap or the see-on-Google task. The sitemap task
-     * has neither while the sitemap is off, so a call then changes nothing.
+     * «Đánh dấu đã xong» / «Bỏ đánh dấu» on the tell-Google, the sitemap or the see-on-Google task. A
+     * call for a task that does not show, or for the sitemap task while the sitemap is off (it has
+     * neither button then), changes nothing.
      */
     #[Authorize('settings.manage')]
     public function markGoogleStep(string $step, bool $done): void
@@ -27,10 +30,16 @@ trait ManagesGoogleSteps
         if ($step === 's' && ($this->googleStepsRead()['sitemap'] ?? false) !== true) {
             return;
         }
+        if ($step === 'm') {
+            $read = $this->googleStepsRead();
+            if ($read === null || $read['state'] !== 'list' || $read['old'] === null) {
+                return;
+            }
+        }
         app(GoogleSteps::class)->mark($step, $done);
     }
 
-    /** «Ẩn danh sách này»: only once the three main tasks are done (the button shows only then). */
+    /** «Ẩn danh sách này»: only once every main task is done (the button shows only then). */
     #[Authorize('settings.manage')]
     public function hideGoogleSteps(): void
     {
@@ -81,7 +90,7 @@ trait ManagesGoogleSteps
      * The list as this screen shows it (the settings page follows its draft switches), so the
      * actions check what the member sees.
      *
-     * @return array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, s_marked: bool, all: bool, n: int, put_away: bool, kept_away: bool}|null
+     * @return GoogleList|null
      */
     protected function googleStepsRead(): ?array
     {

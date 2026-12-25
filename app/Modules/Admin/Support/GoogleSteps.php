@@ -10,6 +10,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\SiteVerification;
 use App\Modules\Theme\Theming\SiteSeo;
@@ -19,28 +20,35 @@ use Illuminate\Support\Facades\Gate;
 
 /**
  * «Đưa website lên Google»: the short list of what puts a website on Google, shown on «Tổng quan»
- * and at the top of «Google & mạng xã hội». Four tasks:
+ * and at the top of «Google & mạng xã hội». Its tasks:
+ *   m — tell Google that the website changed its address: only for a website that moved from one
+ *       domain name of its own to another (noteMove), and only while the old name is still its own,
+ *       since Google's tool needs it to send visitors on. The member marks it;
  *   v — verify the website with Google Search Console: done once a Google code is saved and on in
  *       «Tích hợp & Theo dõi» (site_settings storefront / verification, SiteVerification);
  *   s — send the sitemap to Google, and g — see the website on Google: the member marks these;
  *   b — add the website to Bing (optional): done once a Bing code is saved and on there.
  * The member's marks and «Ẩn danh sách này» are kept per website (site_settings seo /
- * google_steps: {marks: {s: bool, g: bool}, hidden: bool}); the list may be put away only once
- * v, s and g are done, and comes back by itself if one of them is undone.
+ * google_steps: {marks: {s: bool, g: bool, m?: bool}, hidden: bool, moved?: {from: hostname,
+ * at: ISO time in UTC}}, the last two of a website that moved); the list may be put away only once
+ * v, s, g and, while it shows, m are done, and comes back by itself if one of them is undone.
  *
  * What the list says, in order: the website runs only on the platform's address (no own domain
  * is its primary one) → «Cần tên miền riêng trước»; «Cho Google tìm thấy website» is off →
  * «Website đang ẩn với Google»; else the list. With «Tạo sitemap.xml tự động» off there is no
  * sitemap address to give: the sitemap task reads as not done (its mark is kept for when the
  * switch is on again) and asks for the switch instead. Two reads: the three settings rows in one
- * query and the primary domain in another.
+ * query, the website's own domains in another.
+ *
+ * @phpstan-type GoogleList array{state: 'nodom'|'hidden'|'list', domain: string|null, old: string|null, sitemap: bool, done: array{m: bool, v: bool, s: bool, g: bool, b: bool}, s_marked: bool, all: bool, n: int, t: int, put_away: bool, kept_away: bool}
+ * @phpstan-type Kept array{marks: array{s: bool, g: bool, m?: bool}, hidden: bool, moved?: array{from: string, at: string}}
  */
 final class GoogleSteps
 {
     /** The tasks the member marks by hand. */
-    public const array MARKABLE = ['s', 'g'];
+    public const array MARKABLE = ['m', 's', 'g'];
 
-    /** The three tasks that must be done before the list may be put away. */
+    /** The tasks that must be done before the list may be put away; m joins them while it shows. */
     public const array MAIN = ['v', 's', 'g'];
 
     public const string GROUP = 'seo';
@@ -51,7 +59,7 @@ final class GoogleSteps
      * The list for the current website, read in a savepoint of the request's transaction: null when
      * it cannot be read (the screen says so and offers «Thử lại»).
      *
-     * @return array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, s_marked: bool, all: bool, n: int, put_away: bool, kept_away: bool}|null
+     * @return GoogleList|null
      */
     public function read(): ?array
     {
@@ -95,13 +103,39 @@ final class GoogleSteps
         return 'https://search.google.com/search-console/sitemaps?resource_id='.rawurlencode($property);
     }
 
-    /** Mark task $step (s or g) done or not done. */
+    /** Mark task $step (one of MARKABLE) done or not done. */
     public function mark(string $step, bool $done): void
     {
         $this->write(static function (array $kept) use ($step, $done): array {
-            $kept['marks'][$step] = $done;
+            if ($step !== 'm' || isset($kept['moved'])) {
+                $kept['marks'][$step] = $done;
+            }
 
             return $kept;
+        });
+    }
+
+    /**
+     * The website moved from its own domain $from to its own domain $to: Google is to be told, and what
+     * was marked about the address it left (its sitemap, its results) is to be done again. While an
+     * earlier move is not marked done, the results on Google are still those of the address that move
+     * started from: that one stays the old address as long as it is the website's, and a return to it
+     * leaves nothing to tell. Called inside the transaction of the change, with the site's row locked.
+     */
+    public function noteMove(string $from, string $to): void
+    {
+        $this->write(static function (array $kept) use ($from, $to): array {
+            $fresh = ['marks' => ['s' => false, 'g' => false], 'hidden' => false];
+            $first = isset($kept['moved']) && ($kept['marks']['m'] ?? false) === false ? $kept['moved']['from'] : null;
+            if ($first !== null && DomainName::pairKey($first) === DomainName::pairKey($to)) {
+                return $fresh;
+            }
+            if ($first !== null && in_array($first, app(SiteDirectory::class)->ownDomainsOf(app(CurrentSite::class)->id())['others'], true)) {
+                $from = $first;
+            }
+            $fresh['marks']['m'] = false;
+
+            return $fresh + ['moved' => ['from' => $from, 'at' => now()->utc()->toIso8601ZuluString()]];
         });
     }
 
@@ -119,16 +153,21 @@ final class GoogleSteps
      * Rewrite the kept marks under the row's lock. Only the admin reads them: no page a visitor sees
      * changes, so nothing is purged at the edge (site_settings is a public table to the purge hook).
      *
-     * @param  callable(array{marks: array{s: bool, g: bool}, hidden: bool}): array<string, mixed>  $change
+     * The site's row comes first, as in a change of its primary domain (SetPrimaryDomain, which calls
+     * noteMove with that row locked): a first mark, whose new row refers to the site, and a move made at
+     * the same moment then wait for each other in one order.
+     *
+     * @param  callable(Kept): array<string, mixed>  $change
      */
     private function write(callable $change): void
     {
+        Site::query()->whereKey(app(CurrentSite::class)->id())->lock('for key share')->value('id');
         app(EdgeCachePause::class)->during(static fn (): ?array => app(SettingsRepository::class)
             ->change(self::GROUP, self::KEY, static fn (?array $value): array => $change(self::stored($value))));
     }
 
     /**
-     * @return array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, s_marked: bool, all: bool, n: int, put_away: bool, kept_away: bool}
+     * @return GoogleList
      */
     private function load(): array
     {
@@ -145,16 +184,19 @@ final class GoogleSteps
         $codes = array_column(SiteVerification::tags($value('storefront', 'verification')), 'name');
 
         // Only a domain of the website's own counts; the platform's address is never on Google.
-        $domain = app(SiteDirectory::class)->ownPrimaryOf(app(CurrentSite::class)->id());
+        $from = $kept['moved']['from'] ?? null;
+        ['primary' => $domain, 'others' => $others] = app(SiteDirectory::class)->ownDomainsOf(app(CurrentSite::class)->id());
+        $old = $from !== null && $domain !== null && in_array($from, $others, true) && DomainName::pairKey($from) !== DomainName::pairKey($domain) ? $from : null;
 
         $done = [
+            'm' => $old !== null && ($kept['marks']['m'] ?? false),
             'v' => in_array(SiteVerification::PROVIDERS['google']['meta'], $codes, true),
             's' => $kept['marks']['s'],
             'g' => $kept['marks']['g'],
             'b' => in_array(SiteVerification::PROVIDERS['bing']['meta'], $codes, true),
         ];
 
-        return self::withIndexable(['state' => 'list', 'domain' => $domain, 'sitemap' => $seo['sitemap'], 'done' => $done, 's_marked' => $done['s'], 'all' => false, 'n' => 0, 'put_away' => false, 'kept_away' => $kept['hidden']], $seo['indexable']);
+        return self::withIndexable(['state' => 'list', 'domain' => $domain, 'old' => $old, 'sitemap' => $seo['sitemap'], 'done' => $done, 's_marked' => $done['s'], 'all' => false, 'n' => 0, 't' => 0, 'put_away' => false, 'kept_away' => $kept['hidden']], $seo['indexable']);
     }
 
     /**
@@ -162,38 +204,49 @@ final class GoogleSteps
      * «Tạo sitemap.xml tự động»): the settings page follows its switches as they stand in the draft,
      * before they are saved.
      *
-     * @param  array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, s_marked: bool, all: bool, n: int, put_away: bool, kept_away: bool}  $read
-     * @return array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, s_marked: bool, all: bool, n: int, put_away: bool, kept_away: bool}
+     * @param  GoogleList  $read
+     * @return GoogleList
      */
     public static function withIndexable(array $read, bool $indexable, ?bool $sitemap = null): array
     {
         $read['sitemap'] = $sitemap ?? $read['sitemap'];
         // No sitemap, nothing to have sent: the mark counts only while the switch is on.
         $read['done']['s'] = $read['sitemap'] && $read['s_marked'];
-        $read['n'] = count(array_filter(self::MAIN, static fn (string $k): bool => $read['done'][$k]));
+        $main = $read['old'] !== null ? ['m', ...self::MAIN] : self::MAIN;
+        $read['t'] = count($main);
+        $read['n'] = count(array_filter($main, static fn (string $k): bool => $read['done'][$k]));
         $state = match (true) {
             $read['domain'] === null => 'nodom',
             ! $indexable => 'hidden',
             default => 'list',
         };
-        $all = $state === 'list' && $read['n'] === count(self::MAIN);
+        $all = $state === 'list' && $read['n'] === $read['t'];
 
         return ['state' => $state, 'all' => $all, 'put_away' => $all && $read['kept_away']] + $read;
     }
 
     /**
-     * Any stored value in the checked shape (a missing or odd one reads as nothing marked).
+     * Any stored value in the checked shape (a missing or odd one reads as nothing marked, and no move).
      *
-     * @return array{marks: array{s: bool, g: bool}, hidden: bool}
+     * @return Kept
      */
     private static function stored(mixed $value): array
     {
         $value = Cast::arr($value);
         $marks = Cast::arr($value['marks'] ?? null);
 
-        return [
+        $moved = Cast::arr($value['moved'] ?? null);
+        $from = Cast::string($moved['from'] ?? null);
+
+        $kept = [
             'marks' => ['s' => ($marks['s'] ?? false) === true, 'g' => ($marks['g'] ?? false) === true],
             'hidden' => ($value['hidden'] ?? false) === true,
         ];
+        if ($from !== '') {
+            $kept['marks']['m'] = ($marks['m'] ?? false) === true;
+            $kept['moved'] = ['from' => $from, 'at' => Cast::string($moved['at'] ?? null)];
+        }
+
+        return $kept;
     }
 }
