@@ -1,9 +1,13 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\ButtonActions;
+use App\Modules\Cms\Actions\OpenLegalDocumentSection;
+use App\Modules\Cms\Models\ContentSection;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
@@ -214,6 +218,36 @@ it('offers only the pages and posts whose version in this language visitors may 
             ->assertSet('blocks.0.props.button_url_do', ['k' => 'page'])
             ->call('pickButtonPage', '0.props.button_url', $open->ulid)
             ->assertSet('blocks.0.props.button_url_do', ['k' => 'page', 'page' => $open->ulid]);
+    });
+});
+
+it('offers no document of a section the plan has closed, and keeps showing the one a button already leads to', function (): void {
+    $plan = static fn (string $on) => DB::connection('pgsql_admin')->table('site_features')->upsert(
+        [['site_id' => 1, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => $on, 'created_at' => now(), 'updated_at' => now()]],
+        ['site_id', 'feature_key'],
+        ['value', 'updated_at'],
+    );
+    $plan('true');
+    $ulid = app(Tenancy::class)->enter(1, function (): string {
+        app(OpenLegalDocumentSection::class)->handle();
+        $document = actionPage('Nghị định mẫu', '/nghi-dinh-mau', 'post');
+        $document->taxonomies()->attach(ContentSection::query()->where('key', LegalDocumentSection::KEY)->sole()->taxonomy_id, ['site_id' => 1, 'position' => 0]);
+        expect(app(ButtonActions::class)->mayPick((string) $document->ulid, 'vi'))->toBeTrue()
+            // written in one language only: a page in another has no such document to lead to
+            ->and(app(ButtonActions::class)->mayPick((string) $document->ulid, 'en'))->toBeFalse();
+
+        return (string) $document->ulid;
+    });
+
+    $plan('false');
+    app()->forgetScopedInstances();
+    app(Tenancy::class)->enter(1, function () use ($ulid): void {
+        expect(app(ButtonActions::class)->mayPick($ulid, 'vi'))->toBeFalse();
+
+        actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A', 'button_url_do' => ['k' => 'page', 'page' => $ulid]]]])
+            ->assertSee('Nghị định mẫu')
+            ->assertSet('blocks.0.props.button_url_do', ['k' => 'page', 'page' => $ulid]);
     });
 });
 
