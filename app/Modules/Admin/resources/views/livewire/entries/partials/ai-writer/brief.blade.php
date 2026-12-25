@@ -6,11 +6,14 @@
     $say = fn (string $key): string => (string) __('entries.write_ai.'.$key);
     $words = fn (PostLength $length): string => (string) __('entries.write_ai.about_words', ['n' => AiSeoRun::number($kind->words($length))]);
     $chips = [
-        'kind' => ['ri-article', $say('chip_kind'), array_map(fn (PostKind $case): array => [$case->value, $say('kind_'.$case->value), $say('kind_'.$case->value.'_hint')], PostKind::cases())],
+        'kind' => ['ri-article', $say('chip_kind'), [...array_map(fn (PostKind $case): array => [$case->value, $say('kind_'.$case->value), $say('kind_'.$case->value.'_hint')], PostKind::cases()), ['seo', $say('kind_seo'), $say('kind_seo_hint')]]],
         'audience' => ['ri-group', $say('chip_audience'), array_map(fn (PostAudience $case): array => [$case->value, $say('audience_'.$case->value), $say('audience_'.$case->value.'_hint')], PostAudience::cases())],
         'tone' => ['ri-mic-line', $say('chip_tone'), array_map(fn (PostTone $case): array => [$case->value, $say('tone_'.$case->value), $say('tone_'.$case->value.'_hint')], PostTone::cases())],
         'length' => ['ri-text-wrap', $say('chip_length'), array_map(fn (PostLength $case): array => [$case->value, $words($case), $say('length_'.$kind->value.'_'.$case->value)], PostLength::cases())],
     ];
+    // the suggestion for Google reads the text of the post and nothing of the brief: only its kind is left to choose
+    $chips = $seoOnly ? ['kind' => $chips['kind']] : $chips;
+    $chosen = $seoOnly ? ['kind' => 'seo'] : $form;
     $extraIcons = ['tldr' => 'ri-flashlight', 'def' => 'ri-chat-check', 'tbl' => 'ri-table-2', 'chk' => 'ri-list-check', 'faq' => 'ri-question-answer', 'take' => 'ri-bookmark-line', 'src' => 'ri-verified-badge-line', 'cta' => 'ri-cursor'];
     $ruleIcons = ['cliche' => 'ri-scissors-cut-line', 'hype' => 'ri-volume-down-line', 'data' => 'ri-file-list-3', 'short' => 'ri-text-spacing', 'ans' => 'ri-paragraph', 'we' => 'ri-user-voice-line'];
     // some kinds of post have a name of their own for a part
@@ -19,6 +22,7 @@
     $bad = fn (string ...$fields): string => in_array($problem['field'] ?? '', $fields, true) ? $problem['text'] : '';
     $pill = fn (bool $on): string => 'hit-area inline-flex min-h-control-row items-center gap-1.5 rounded-full border px-2.5 text-caption font-medium '.($on ? 'border-primary-text bg-primary-soft text-primary-text' : 'border-dashed border-border-input bg-surface text-text-muted hover:text-text');
 @endphp
+@if (! $seoOnly)
 <div class="flex flex-col gap-1.5">
     <div class="flex flex-wrap items-center gap-2">
         <label for="aw-topic" class="text-small font-semibold text-text-strong">{{ __('entries.write_ai.topic') }}</label>
@@ -28,10 +32,11 @@
     @if ($bad('topic') !== '')<x-bs-admin::field-error id="aw-topic-bad">{{ $bad('topic') }}</x-bs-admin::field-error>@endif
     <span id="aw-topic-help" class="text-caption text-text-muted">{{ __('entries.write_ai.topic_help') }}</span>
 </div>
+@endif
 
 <div class="flex flex-wrap gap-1.5">
     @foreach ($chips as $field => [$icon, $label, $options])
-        @php($now = collect($options)->firstWhere(0, $form[$field]) ?? $options[0])
+        @php($now = collect($options)->firstWhere(0, $chosen[$field]) ?? $options[0])
         <x-bs-admin::dropdown wire:key="aw-chip-{{ $field }}" x-on:keydown.escape.capture="if (open) { open = false; $event.stopPropagation(); $el.querySelector('button').focus() }">
             <x-slot:trigger>
                 <x-bs-admin::button variant="outline" color="neutral" size="sm" data-aw-chip="{{ $field }}" :title="__('entries.write_ai.chip_'.$field.'_tip')">
@@ -39,10 +44,10 @@
                 </x-bs-admin::button>
             </x-slot:trigger>
             @foreach ($options as [$value, $name, $hint])
-                <button type="button" wire:click="choose('{{ $field }}', '{{ $value }}')" x-on:click="open = false; $root.querySelector('button').focus()" aria-pressed="{{ $value === $form[$field] ? 'true' : 'false' }}"
+                <button type="button" wire:click="choose('{{ $field }}', '{{ $value }}')" x-on:click="open = false; $root.querySelector('button').focus()" aria-pressed="{{ $value === $chosen[$field] ? 'true' : 'false' }}"
                         class="w-64 max-w-[calc(100vw-3rem)] gap-2 px-3 py-1.5 text-start hover:bg-surface-hover">
                     <span class="flex min-w-0 flex-1 flex-col"><span class="text-small font-medium text-text-strong">{{ $name }}</span>@if ($hint !== '')<span class="text-caption text-text-muted">{{ $hint }}</span>@endif</span>
-                    @if ($value === $form[$field])<x-bs-admin::icon name="ri-check" :class="$sm.' text-primary-text'" />@endif
+                    @if ($value === $chosen[$field])<x-bs-admin::icon name="ri-check" :class="$sm.' text-primary-text'" />@endif
                 </button>
             @endforeach
         </x-bs-admin::dropdown>
@@ -53,6 +58,12 @@
     <span title="{{ __('entries.write_ai.language_tip') }}" class="inline-flex min-h-control-row items-center gap-1.5 rounded border border-dashed border-border-input bg-surface-muted px-2.5 text-caption text-text-muted"><x-bs-admin::icon name="ri-translate-2" :class="$sm" />{{ $languageName }}</span>
 </div>
 
+@if ($seoOnly)
+    <div data-aw-seo-only class="flex items-start gap-2 rounded-lg border border-border bg-surface-muted px-3 py-2.5 text-caption text-text-muted">
+        <x-bs-admin::icon name="ri-information" :class="$sm.' mt-0.5'" />
+        <span class="flex min-w-0 flex-col gap-0.5"><span>{{ $say('seo_only') }}</span><span>{{ __('entries.seo_ai.intro') }}</span></span>
+    </div>
+@else
 <section class="overflow-hidden rounded-lg border border-border" aria-labelledby="aw-parts">
     <div class="flex flex-wrap items-center gap-2 border-b border-border bg-surface-muted px-3 py-2">
         <x-bs-admin::icon name="ri-robot-2" class="size-(--icon-md) shrink-0 text-primary-text" />
@@ -119,3 +130,4 @@
         </div>
     </div>
 </section>
+@endif

@@ -1,12 +1,12 @@
 @php
     // One card above the step: a draft from an earlier time, no writer for this website, a step that waits
-    // or runs, or one that failed or was stopped before there was an outline.
+    // or runs, or one that failed or was stopped before there was an outline. The suggestion for Google drops no draft.
     $status = $seen['status'] ?? '';
     $before = $step === 'outline' && $order === [];
     $kind = match (true) {
         $asks => 'waiting',
         $refusal !== '' => $refusal,
-        $step === 'brief' && $seen !== null => 'waiting_brief',
+        $step === 'brief' && $seen !== null && ! $seoOnly => 'waiting_brief',
         $step === 'brief' && $left < 1 => 'out',
         $before && $active => $busy ? 'busy' : 'outlining',
         $before && $status === 'stopped' => 'stopped',
