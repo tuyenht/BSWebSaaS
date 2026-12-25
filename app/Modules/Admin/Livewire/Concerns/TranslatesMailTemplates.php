@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Admin\Support\Ai\AiWordsShort;
 use App\Modules\Admin\Support\Ai\ConsentNoticeAiRun;
 use App\Modules\Admin\Support\Ai\MailTemplateAiRun;
+use App\Modules\Admin\Support\LangName;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\Mail\MailTemplateCatalog;
 use App\Modules\Admin\Support\Mail\MailTemplateCopies;
@@ -337,7 +338,7 @@ trait TranslatesMailTemplates
         }
         $short = count(array_filter($progress, static fn (array $p): bool => in_array($p['kind'], ['partial', 'empty'], true)));
 
-        return ['tone' => 'plain', 'icon' => 'ri-star-fill', 'text' => Cast::string(__('admin.mt_ln_src', ['code' => strtoupper($lang), 'count' => count($progress) - 1]))
+        return ['tone' => 'plain', 'icon' => 'ri-star-fill', 'text' => Cast::string(__('admin.mt_ln_src', ['lang' => LangName::short($lang), 'count' => count($progress) - 1]))
             .($short > 0 ? Cast::string(__('admin.mt_ln_src_miss', ['count' => $short])) : '')];
     }
 }

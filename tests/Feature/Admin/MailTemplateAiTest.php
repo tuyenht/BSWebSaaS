@@ -840,7 +840,7 @@ it('draws the note under the editor\'s languages: how far the open one is, else 
         mtAiPut();
         mtAiPut('team_invite', 'vi', 'Mời bạn', '<p><a href="{accept_url}">Nhận</a></p>');
         mtAiPut('contact', 'en', 'Thanks', '<p>Thanks</p>');
-        $c->call('open', 'contact')->assertSee(__('admin.mt_ln_src', ['code' => 'VI', 'count' => 2]).__('admin.mt_ln_src_miss', ['count' => 2]))
+        $c->call('open', 'contact')->assertSee(__('admin.mt_ln_src', ['lang' => 'Việt', 'count' => 2]).__('admin.mt_ln_src_miss', ['count' => 2]))
             // the open mail has its English version: its button has nothing to do, so no line says to press it
             ->call('pickLang', 'en')->assertSee('Mẫu này đã có đủ bản dịch')
             ->assertSee(__('admin.mt_ln_has', ['lang' => $en]).__('admin.mt_ln_others', ['count' => 1]))
@@ -995,7 +995,7 @@ it('says that few words are left before how far the open language is', function 
     }, $member);
     aiWordsPlan($words + 1);
     mtAiOpen(fn (Testable $c) => expect(mtAiReturned($c->call('aiPart', 'contact', 'en')))->toMatchArray(['ok' => true, 'left' => 1]), $member);
-    mtAiOpen(fn (Testable $c) => $c->call('open', 'contact')->assertSee(__('admin.mt_ln_low', ['left' => 1]))->assertDontSee(__('admin.mt_ln_src', ['code' => 'VI', 'count' => 2])), $member);
+    mtAiOpen(fn (Testable $c) => $c->call('open', 'contact')->assertSee(__('admin.mt_ln_low', ['left' => 1]))->assertDontSee(__('admin.mt_ln_src', ['lang' => 'Việt', 'count' => 2])), $member);
 });
 
 it('reads the marks with the switches: no query more for them', function (): void {
