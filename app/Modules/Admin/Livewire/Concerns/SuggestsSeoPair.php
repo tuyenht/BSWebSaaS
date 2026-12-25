@@ -61,10 +61,10 @@ trait SuggestsSeoPair
      * What the button says of the month's words, read by the browser beside what is typed, and whether the
      * form holds no text the AI would read (`blank`, seoBlank()) as the server last drew it.
      *
-     * @var array{off: string|null, short: string|null, shortTip: string, fill: string, again: string, quota: string|null, quotaTip: string|null, blank: bool}
+     * @var array{off: string|null, short: string|null, shortTip: string, fill: string, again: string, quota: string|null, quotaTip: string|null, blank: bool, out: array{may: bool, url: string|null}|null}
      */
     #[Locked]
-    public array $seoAi = ['off' => null, 'short' => null, 'shortTip' => '', 'fill' => '', 'again' => '', 'quota' => null, 'quotaTip' => null, 'blank' => false];
+    public array $seoAi = ['off' => null, 'short' => null, 'shortTip' => '', 'fill' => '', 'again' => '', 'quota' => null, 'quotaTip' => null, 'blank' => false, 'out' => null];
 
     /** «Gợi ý tiêu đề & mô tả», «Gợi ý khác», «Thử lại». */
     public function suggestSeo(): void
@@ -185,7 +185,7 @@ trait SuggestsSeoPair
         $blank = $this->seoBlank();
         $on = AiGateway::enabled(AiTask::SeoPair);
         if (! $on) {
-            $this->seoAi = ['off' => Cast::string(__('entries.seo_ai.off')), 'short' => null, 'shortTip' => '', 'fill' => '', 'again' => '', 'quota' => null, 'quotaTip' => null, 'blank' => $blank];
+            $this->seoAi = ['off' => Cast::string(__('entries.seo_ai.off')), 'short' => null, 'shortTip' => '', 'fill' => '', 'again' => '', 'quota' => null, 'quotaTip' => null, 'blank' => $blank, 'out' => null];
 
             return;
         }
@@ -205,6 +205,8 @@ trait SuggestsSeoPair
             'quota' => Cast::string(__('entries.ai.quota', ['left' => AiSeoRun::number($left)])),
             'quotaTip' => $this->seoAiQuotaTip,
             'blank' => $blank,
+            // no word at all: the line that says so takes the place of the reason under the button
+            'out' => $left <= 0 ? $this->aiWordsOut() : null,
         ];
     }
 
@@ -219,6 +221,13 @@ trait SuggestsSeoPair
     {
         return Cast::string(__('entries.seo_ai.no_body', ['doc' => $this->docNoun()]));
     }
+
+    /**
+     * TranslatesWithAi::aiWordsOut, shared so that the card and the language bar ask once.
+     *
+     * @return array{may: bool, url: string|null}
+     */
+    abstract private function aiWordsOut(): array;
 
     /** The editor's gate of a change to the item (403 / 404 otherwise). */
     abstract private function seoAuthorize(): void;
