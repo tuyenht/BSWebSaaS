@@ -74,7 +74,7 @@ it('puts the search on the console\'s bar, at the console\'s own addresses', fun
         ->and($trigger->previousElementSibling)->toBeNull();
 })->with(['super_admin', 'support', 'billing']);
 
-it('speaks of what the console searches: customers, websites and screens', function (): void {
+it('speaks of what the console searches: customers, websites, staff and screens', function (): void {
     $dom = ctsDom($this, ctsOperator(), '/notifications');
 
     $input = ctsOne($dom, 'header input[x-ref="input"]');
@@ -82,7 +82,7 @@ it('speaks of what the console searches: customers, websites and screens', funct
         ->and(explode('|', (string) $input->getAttribute('data-placeholders')))->toBe(['Ví dụ: tên khách hàng, tên miền', 'Tìm kiếm…', 'Tìm…']);
 
     $hint = ctsOne($dom, 'header [x-show="drop"] [x-show="status === \'hint\'"]');
-    expect(trim((string) $hint->textContent))->toBe('Tìm trong khách hàng, website và các màn của nền tảng. Ví dụ: tên khách hàng, tên miền.');
+    expect(trim((string) $hint->textContent))->toBe('Tìm trong khách hàng, website, nhân sự vận hành và các màn của nền tảng. Ví dụ: tên khách hàng, tên miền.');
 
     $words = json_decode((string) ctsOne($dom, '[x-data="bsTopSearch"]')->getAttribute('data-quick-text'), true);
     expect($words['sites'])->toBe([
@@ -92,7 +92,7 @@ it('speaks of what the console searches: customers, websites and screens', funct
         ->and($words)->not->toHaveKey('status')->not->toHaveKey('post');
 
     // every tile and state icon a console row can ask for is drawn once
-    foreach (['screen', 'customer', 'site', 'loading', 'offline', 'retry', 'wait'] as $kind) {
+    foreach (['screen', 'customer', 'site', 'staff', 'loading', 'offline', 'retry', 'wait'] as $kind) {
         expect($dom->querySelectorAll('symbol#admin-search-ic-'.$kind.' > path')->length)->toBeGreaterThan(0, $kind);
     }
 });
