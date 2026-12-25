@@ -546,6 +546,8 @@ export function sessionGuard(cfg) {
                 } else {
                     this.extend();
                 }
+            } else if (event.key !== 'Tab') {
+                event.stopPropagation(); // no shortcut of the page behind answers a key pressed here
             }
         },
 
@@ -817,6 +819,8 @@ export function siteClosed() {
                 event.preventDefault();
                 event.stopPropagation(); // a drawer behind must not close on what was typed in it
                 this.close();
+            } else if (event.key !== 'Tab') {
+                event.stopPropagation(); // nor a shortcut of the page answer, such as «Ctrl + Enter» of the AI writer
             }
         },
     };

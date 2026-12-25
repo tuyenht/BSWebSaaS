@@ -152,6 +152,18 @@ test('Escape closes, without reaching what listens behind', () => {
     g.destroy();
 });
 
+test('no shortcut of the page behind answers a key pressed in the box; Tab still moves inside it', () => {
+    const { g } = box();
+    refused(poll);
+    const stopped = [];
+    for (const key of ['Enter', '/', 'a', 'Delete', 'Tab']) {
+        g.onKey({ key, ctrlKey: key === 'Enter', preventDefault: () => assert.fail('the browser keeps its own keys'), stopPropagation: () => stopped.push(key) });
+    }
+    assert.deepEqual(stopped, ['Enter', '/', 'a', 'Delete']);
+    assert.equal(g.shut, false);
+    g.destroy();
+});
+
 for (const ending of ['pointerup', 'dragend', 'drop']) {
     test(`a drag held for longer than a second, ended by ${ending}, is the person’s action`, () => {
         const { g } = box();
