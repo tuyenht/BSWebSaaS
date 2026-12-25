@@ -54,11 +54,11 @@ trait WritesAiPost
     #[Locked]
     public array $inserted = [];
 
-    /** Whether the page held every part of the last hand-over already: nothing was put in, and nothing is left to put in. */
+    /** Whether the last hand-over was of every part the draft holds, and the page held them all already: nothing is left to put in. */
     #[Locked]
     public bool $inPage = false;
 
-    /** @var array{no: int, parts: list<string>, shut: bool}|null what the editor was asked to put in and has not answered yet */
+    /** @var array{no: int, parts: list<string>, all: bool, shut: bool}|null what the editor was asked to put in and has not answered yet; all: every part the draft holds */
     #[Locked]
     public ?array $handed = null;
 
@@ -183,7 +183,7 @@ trait WritesAiPost
         [$done, $kept, $same] = [$among($done), $among($kept), $among($same)];
         $this->inserted = array_values(array_intersect(self::PARTS, [...$this->inserted, ...$done]));
         $left = array_values(array_diff($handed['parts'], $done, $kept, $same));
-        $this->inPage = $same === $handed['parts'];
+        $this->inPage = $handed['all'] && $same === $handed['parts'];
         $this->say(implode(' ', array_filter([
             $kept === [] ? '' : Cast::string(__('entries.write_ai.insert_kept', ['parts' => self::partNames($kept)])),
             $same === [] ? '' : Cast::string(__('entries.write_ai.insert_same', ['parts' => self::partNames($same)])),
@@ -214,7 +214,7 @@ trait WritesAiPost
             $parts[$part] = ['mode' => $mode] + ($part === 'title' ? ['at' => $this->chosenTitle($draft)] : []);
         }
         $this->say('');
-        $this->handed = ['no' => ++$this->handNo, 'parts' => array_keys($parts), 'shut' => $shut];
+        $this->handed = ['no' => ++$this->handNo, 'parts' => array_keys($parts), 'all' => array_diff(self::held($draft), array_keys($parts)) === [], 'shut' => $shut];
         $this->dispatch('ai-writer-insert', no: $this->handNo, draft: AiPostDrafts::state($draft), parts: $parts, saw: array_intersect_key($marks, $parts));
     }
 

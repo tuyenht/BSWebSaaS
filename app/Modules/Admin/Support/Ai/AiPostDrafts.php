@@ -36,6 +36,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * The one door to the posts AI writes for a person («Trợ lý viết bài»): starting a draft from a brief, its
@@ -228,25 +229,40 @@ final readonly class AiPostDrafts
     }
 
     /**
-     * The draft $ulid the person had made for a post not saved yet is now $entry's, saved for the first time. Any
-     * other draft (another person's, one of a saved post or of another language) stays as it is, and so does this
-     * one where the post has a draft of theirs already. The save calls it inside its transaction, so a save undone
-     * leaves the draft with no post; the panel calls it for a draft that save could not name yet.
+     * The draft the person had made for a post not saved yet is now $entry's, saved for the first time. Any other
+     * draft (another person's, one of a saved post or of another language) stays as it is, and so does this one
+     * where the post has a draft of theirs already. It is named by its ulid and its run: another new post of theirs
+     * may have been started over in the same draft, which is then that post's. The save calls it inside its
+     * transaction, so a save undone leaves the draft with no post; the panel calls it for a draft that save could
+     * not name. In a savepoint of its own: whatever goes wrong here is reported, the request goes on, and the draft
+     * stays with no post.
+     *
+     * @param  mixed  $saw  the draft and the run its panel stood at (a state(), or these two of it), as the browser may send it
      */
-    public function tie(User $user, mixed $ulid, Entry $entry, string $locale): void
+    public function tie(User $user, mixed $saw, Entry $entry, string $locale): void
     {
-        if (! is_string($ulid) || ! Str::isUlid($ulid) || $entry->type !== 'post') {
+        [$ulid, $run] = is_array($saw) ? [$saw['ulid'] ?? null, $saw['run'] ?? null] : [null, null];
+        if (! is_string($ulid) || ! Str::isUlid($ulid) || ! is_int($run) || $entry->type !== 'post') {
             return;
         }
-        $this->alone($user, function () use ($user, $ulid, $entry, $locale): null {
-            if ($this->find($user, $entry->id, $locale) !== null) {
-                return null;
-            }
-            AiPostDraft::query()->where('ulid', $ulid)->where('user_id', $user->id)->whereNull('entry_id')->where('locale', $locale)
-                ->lockForUpdate()->first()?->put(['entry_id' => $entry->id]);
+        $db = $entry->getConnection();
+        $level = $db->transactionLevel();
+        try {
+            $db->beginTransaction();
+            $this->alone($user, function () use ($user, $ulid, $run, $entry, $locale): null {
+                $draft = AiPostDraft::query()->where('ulid', $ulid)->where('user_id', $user->id)->whereNull('entry_id')->where('locale', $locale)
+                    ->lockForUpdate()->first();
+                if ($draft?->run === $run && $this->find($user, $entry->id, $locale) === null) {
+                    $draft->put(['entry_id' => $entry->id]);
+                }
 
-            return null;
-        });
+                return null;
+            });
+            $db->commit();
+        } catch (Throwable $e) {
+            $db->rollBack($level);
+            report($e);
+        }
     }
 
     /**

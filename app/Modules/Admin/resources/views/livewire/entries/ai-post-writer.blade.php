@@ -16,7 +16,7 @@
     };
 @endphp
 {{-- leaving(): a draft that holds texts nobody put into the post is asked about before the panel closes, unless
-     the page was found to hold already all that was handed over; the question comes after the key press that
+     the page was found to hold already all the draft holds; the question comes after the key press that
      asked for it, or that same press would answer it. refocus(): a redraw
      that took the focused button away, or turned it off, leaves the focus in the panel. land(): the focus that comes
      into the panel as it opens goes on to the topic, where there is one. drawn(): the state of the draft shown at
@@ -27,7 +27,8 @@
      down or the window lost the focus, and its coming up may never be told. from(): what a click made now comes
      from, said by every sign of a key or pointer and only for a while after it, as its click follows at once: a click
      with no press of its own (a screen reader's) names the state of the moment. claim(): the draft a new post takes
-     along at its first save; none once the person chose to start another one, until that one is there.
+     along at its first save, by its run too, as another tab may start over in it; none once the person chose to
+     start another one, until that one is there.
      toSuggestion(): the panel closes and the focus goes to the editor's own suggestion for Google. --}}
 <div x-data="{
          wide: false, rules: false, opening: false,
@@ -55,7 +56,8 @@
              return press ? press.at : this.state();
          },
          claim() {
-             if ($wire.$parent && ($wire.ulid ?? null) === null) $wire.$parent.writerDraft = $wire.asks || $wire.fresh ? null : ($wire.seen?.ulid ?? null);
+             const seen = $wire.asks || $wire.fresh ? null : ($wire.seen ?? null);
+             if ($wire.$parent && ($wire.ulid ?? null) === null) $wire.$parent.writerDraft = seen && { ulid: seen.ulid, run: seen.run };
          },
          toSuggestion() {
              $wire.shown = false;

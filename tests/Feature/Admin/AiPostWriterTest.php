@@ -732,7 +732,7 @@ it('never says a part went in that the page held already', function (): void {
         ->assertDontSee(__('entries.write_ai.inserted', ['parts' => mb_strtolower(__('entries.write_ai.part_excerpt'))]));
 });
 
-it('knows that the page holds all that was handed over, and only as long as that is so', function (): void {
+it('knows that the page holds all the draft holds, and only as long as that is so', function (): void {
     $panel = awpWritten($this->user);
     $all = ['title', 'excerpt', 'body'];
     awpOn(fn () => $panel->assertSet('inPage', false)->call('insert', '', true));
@@ -744,9 +744,12 @@ it('knows that the page holds all that was handed over, and only as long as that
         awpOn(fn () => $panel->call('insert'));
         awpAnswer($panel, [], $kept, same: ['excerpt', 'body'])->assertSet('inPage', false);
     }
-    // another run may hold other texts
+    // the title alone: the page was not found to hold the other two
     awpOn(fn () => $panel->call('insert', 'title'));
-    awpAnswer($panel, [], same: ['title'])->assertSet('inPage', true);
+    awpAnswer($panel, [], same: ['title'])->assertSet('inPage', false)->assertSet('inserted', []);
+    // another run may hold other texts
+    awpOn(fn () => $panel->call('insert'));
+    awpAnswer($panel, [], same: $all)->assertSet('inPage', true);
     awpOn(fn () => $panel->call('rewrite', 0, $panel->get('seen'))->assertSet('inPage', false));
 });
 
