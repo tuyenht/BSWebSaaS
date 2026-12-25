@@ -1,7 +1,8 @@
 @php
     // One field of the payment dialogs: its name, the control, then the hint or, while it is refused, the reason.
     // $id, $model, $label · $hint, $hintWhen (an Alpine condition the hint is shown on), $type (text, email, datetime-local, textarea), $mono,
-    // $must, $auto (autocomplete), $digits (a keyboard of digits), $bad (refused by the dialog's own message, #pay-failure)
+    // $must, $auto (autocomplete), $digits (a keyboard of digits), $bad (refused by the dialog's own message, #pay-failure),
+    // $latest (the last time a datetime-local offers; now unless given)
     $type ??= 'text';
     $hint ??= null;
     $must ??= true;
@@ -19,7 +20,7 @@
             @if ($invalid) aria-invalid="true" @endif @if ($told !== '') aria-describedby="{{ $told }}" @endif class="field {{ $box }} min-h-22 resize-y py-2"></textarea>
     @else
         <input id="{{ $id }}" type="{{ $type }}" wire:model="{{ $model }}" autocomplete="{{ $auto ?? 'off' }}" @if ($must) aria-required="true" @endif
-            @if ($type === 'datetime-local') max="{{ now(\App\Modules\Admin\Livewire\Platform\Payments\Index::ZONE)->format('Y-m-d\TH:i') }}" @endif
+            @if ($type === 'datetime-local') max="{{ ($latest ?? now(\App\Modules\Admin\Livewire\Platform\Payments\Index::ZONE))->format('Y-m-d\TH:i') }}" @endif
             @if ($model === 'amount' || ($digits ?? false)) inputmode="numeric" @endif
             @if ($invalid) aria-invalid="true" @endif @if ($told !== '') aria-describedby="{{ $told }}" @endif class="field {{ $box }}">
     @endif
