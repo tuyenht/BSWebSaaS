@@ -140,5 +140,12 @@ it('gives a live sub-page\'s unpublished text no address when its parent moves',
         $child->translations()->where('locale', 'en')->update(['status' => 'published']);
         app(RouteSync::class)->syncDescendants($parent->fresh(), 'en');
         expect(SiteRoute::query()->where('entry_id', $child->id)->orderBy('locale')->pluck('locale')->all())->toBe(['en', 'vi']);
+
+        // and still does once it has an address, rewritten or not
+        $child->translations()->where('locale', 'vi')->update(['status' => 'draft']);
+        $parent->translationFor('vi')->update(['slug' => 'dich-vu-moi']);
+        app(RouteSync::class)->sync($parent->fresh(), 'vi', 'dich-vu-moi');
+        app(RouteSync::class)->syncDescendants($parent->fresh(), 'vi');
+        expect(SiteRoute::query()->where('entry_id', $child->id)->where('locale', 'vi')->value('path'))->toBe('/dich-vu-moi/thiet-ke-web');
     });
 });

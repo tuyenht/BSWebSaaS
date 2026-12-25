@@ -4,6 +4,7 @@ namespace App\Modules\Cms\Routing;
 
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
@@ -50,6 +51,18 @@ final readonly class RouteSync
         }
 
         return $path;
+    }
+
+    /**
+     * The address of a live entry's text after its link, or a page above it, changed: moved for a published text
+     * and for one that has an address. A text that is neither gets its address when it is published.
+     */
+    public function follow(Entry $entry, EntryTranslation $text): void
+    {
+        if ($text->status === 'published'
+            || SiteRoute::query()->where('entry_id', $entry->id)->where('locale', $text->locale)->exists()) {
+            $this->sync($entry, $text->locale, $text->slug);
+        }
     }
 
     /**
@@ -110,9 +123,8 @@ final readonly class RouteSync
 
                 if ($child->status === 'published') {
                     $translation = $child->translationFor($locale);
-                    if ($translation !== null && ($translation->status === 'published'
-                        || SiteRoute::query()->where('entry_id', $child->id)->where('locale', $locale)->exists())) {
-                        $this->sync($child, $locale, $translation->slug);
+                    if ($translation !== null) {
+                        $this->follow($child, $translation);
                     }
                 }
             }

@@ -16,9 +16,9 @@ use App\Modules\Tenancy\Context\SiteLocale;
  * website from another language takes its default-language text along when that text was never there.
  *
  * One that was on the website and is off it now goes back only by being published itself
- * (TranslationStatus). It was there when it has an address and its entry a publication date or a version kept
- * at a publication (a cancelled schedule clears the date). Neither tells alone: a page of a content pack has
- * its address while it is a draft, and a schedule or a member dates an entry that was never live.
+ * (TranslationStatus). It was there when it has an address and its entry a publication date already past or a
+ * version kept at a publication (a cancelled schedule clears the date). Neither tells alone: a page of a content
+ * pack has its address while it is a draft, and a schedule or a member dates an entry that was never live.
  */
 final readonly class DefaultLanguageText
 {
@@ -46,6 +46,6 @@ final readonly class DefaultLanguageText
     private function wasOnWebsite(Entry $entry, string $locale): bool
     {
         return SiteRoute::query()->where('entry_id', $entry->id)->where('locale', $locale)->exists()
-            && ($entry->published_at !== null || $this->revisions->keptAtPublication($entry, $locale));
+            && (($entry->published_at !== null && ! $entry->published_at->isFuture()) || $this->revisions->keptAtPublication($entry, $locale));
     }
 }

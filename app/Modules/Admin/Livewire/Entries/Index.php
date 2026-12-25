@@ -1183,7 +1183,7 @@ final class Index extends Component
                 $translation->save();
                 if ($entry->status === 'published') {
                     $routes = app(RouteSync::class);
-                    $routes->sync($entry, $locale, $slug);
+                    $routes->follow($entry, $translation);
                     $routes->syncDescendants($entry, $locale);
                 }
                 $this->recordLiveEdit($entry, $translation);
