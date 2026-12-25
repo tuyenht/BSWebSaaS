@@ -97,6 +97,11 @@ it('names the tools the website’s pages tell of a tap, and those saved that th
     'only a pixel, no domain of its own' => [['meta'], 'mode', fn () => DB::connection('pgsql_admin')->table('domains')->where('hostname', 'a.test')->update(['kind' => 'subdomain']), 'Đã lưu Meta Pixel nhưng chưa chạy trên website; lượt bấm vẫn được đếm tại đây.', 'Xem lý do', '#meta'],
     'a plan without the tools' => [['ga4', 'meta'], 'mode', fn () => DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', SiteIntegrations::FEATURE_INTEGRATIONS)->update(['value' => 'false']), 'Đã lưu GA4, Meta Pixel nhưng chưa chạy trên website; lượt bấm vẫn được đếm tại đây.', 'Xem lý do', ''],
     'a plan without the tools, another one saved' => [['gads'], 'mode', fn () => DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', SiteIntegrations::FEATURE_INTEGRATIONS)->update(['value' => 'false']), FCT_NONE, 'Kết nối', ''],
+    'a plan without the tools, none saved' => [[], 'mode', fn () => DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', SiteIntegrations::FEATURE_INTEGRATIONS)->update(['value' => 'false']), FCT_NONE, 'Kết nối', ''],
+    'a plan without the tools, the tracking setting never saved' => [[], 'mode', function (): void {
+        DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->where('feature_key', SiteIntegrations::FEATURE_INTEGRATIONS)->update(['value' => 'false']);
+        DB::connection('pgsql_admin')->table('site_settings')->where('site_id', 1)->where('group_name', 'tracking')->delete();
+    }, FCT_NONE, 'Kết nối', ''],
     'an id no page would print' => [['ga4'], 'mode', fn () => DB::connection('pgsql_admin')->table('site_integrations')->where('site_id', 1)->update(['public_id' => 'UA-1']), FCT_NONE, 'Kết nối', '#tools-analytics'],
     'a tool switched off' => [['ga4'], 'mode', fn () => DB::connection('pgsql_admin')->table('site_integrations')->where('site_id', 1)->update(['enabled' => false]), FCT_NONE, 'Kết nối', '#tools-analytics'],
     'a tracking setting never saved: no page carries a tag' => [['ga4'], 'mode', fn () => DB::connection('pgsql_admin')->table('site_settings')->where('site_id', 1)->where('group_name', 'tracking')->delete(), FCT_NONE, 'Kết nối', '#tools-analytics'],
