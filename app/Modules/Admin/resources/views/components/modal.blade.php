@@ -90,7 +90,7 @@
                      'h-full overflow-hidden min-[600px]:rounded-md' => $work,
                      $sheetMax.' rounded-t-xl min-[600px]:max-h-[calc(100dvh-2rem)] '.$sheetBox.' min-[600px]:rounded-md' => ! $work,
                  ])>
-                <div @class(['flex items-start border-b border-border', 'gap-3 px-5 py-4' => ! $work, 'flex-wrap gap-2.5 px-3 py-2.5 min-[600px]:px-4 min-[600px]:py-3' => $work])>
+                <div @class(['flex items-start border-b border-border', 'gap-3 px-5 py-4' => ! $work, 'max-[599.98px]:flex-wrap' => ! $work && isset($tools), 'flex-wrap gap-2.5 px-3 py-2.5 min-[600px]:px-4 min-[600px]:py-3' => $work])>
                     {{ $lead ?? '' }}
                     <div class="min-w-0 flex-1">
                         <h2 id="{{ $tid }}" @class(['m-0 font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]', 'text-[calc(1.125rem+var(--user-text-boost))]' => ! $work, 'text-body' => $work])>{{ $heading ?? $title }}</h2>
