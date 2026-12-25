@@ -28,13 +28,15 @@ final readonly class TellAiTopupAsker
     /** The notice's kind (NotificationKinds). */
     public const string KIND = 'system.ai_topup_done';
 
-    public function __construct(private Tenancy $tenancy) {}
-
     public function handle(AiTopupClosed $event): void
     {
+        // taken here, not in a constructor: under Octane a listener is built by the application that
+        // booted, whose current website is never this request's
+        $tenancy = app(Tenancy::class);
+
         try {
             $asker = $event->askerId === null ? null : User::query()->find($event->askerId);
-            if ($asker instanceof User && ! $this->tenancy->enter($event->siteId, static fn (): bool => self::mayRead($asker, $event->siteId))) {
+            if ($asker instanceof User && ! $tenancy->enter($event->siteId, static fn (): bool => self::mayRead($asker, $event->siteId))) {
                 $asker = null;
             }
         } catch (Throwable $e) {
@@ -45,7 +47,7 @@ final readonly class TellAiTopupAsker
 
         try {
             // the staff work on the console: the notice is the website's row, written in its own context
-            $this->tenancy->enter($event->siteId, static function () use ($asker, $event): void {
+            $tenancy->enter($event->siteId, static function () use ($asker, $event): void {
                 $facts = self::facts($event->request, $event->code, $event->kind, $event->result, $asker instanceof User);
                 if ($asker instanceof User) {
                     $asker->notify(new SiteNotice(self::KIND, $facts));
