@@ -161,7 +161,7 @@ it('asks a product grid its source first, then what narrows it, in what order an
     $schema = app(ComponentRegistry::class)->schemaFor('product_grid');
     $members = array_column(FieldGroups::build(['type' => 'product_grid', 'props' => []], $schema, 'vi'), 'places', 'key');
 
-    expect($members['src'])->toBe(['source', 'taxonomy_key', 'product_keys', 'featured_only', 'on_sale_only', 'sort', 'limit', 'offset']);
+    expect($members['src'])->toBe(['source', 'taxonomy_key', 'product_keys', 'featured_only', 'on_sale_only', 'out_of_stock', 'sort', 'limit', 'offset']);
 });
 
 it('shows what the page draws as chosen on a list saved before its settings, without writing it', function (string $type, array $look, array $drawn): void {

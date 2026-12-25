@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support\Builder;
 
 use App\Modules\Admin\Support\Categories\CategorySections;
 use App\Modules\Admin\Support\Entries\PostCategoryChoices;
+use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\TaxonomyTranslation;
@@ -96,7 +97,8 @@ final class BoundSources
                     $kind === 'post' => __('entries.pb.bd_src_posts'),
                     $source === 'picked' => __('entries.pb.bd_src_picked'),
                     SectionProps::choice($props, 'sort', SectionProps::PRODUCT_SORTS) === 'newest'
-                        && ($props['featured_only'] ?? null) !== true && ($props['on_sale_only'] ?? null) !== true => __('entries.pb.bd_src_newest'),
+                        && ($props['featured_only'] ?? null) !== true && ($props['on_sale_only'] ?? null) !== true
+                        && ProductGridComponent::soldOut($props) === 'show' => __('entries.pb.bd_src_newest'),
                     default => __('entries.pb.bd_src_products'),
                 }])),
                 'edit' => Cast::string(__('entries.pb.bd_edit', ['name' => $kind === 'product'

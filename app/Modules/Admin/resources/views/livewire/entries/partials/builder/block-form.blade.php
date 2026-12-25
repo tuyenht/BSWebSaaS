@@ -103,6 +103,8 @@
             @include('admin::livewire.entries.partials.builder.entry-source')
         @elseif (in_array($block['type'], ['entry_grid', 'product_grid'], true) && $prop === 'offset')
             @include('admin::livewire.entries.partials.builder.list-offset')
+        @elseif ($block['type'] === 'product_grid' && $prop === 'out_of_stock')
+            @include('admin::livewire.entries.partials.builder.list-stock')
         @elseif (\App\Modules\Admin\Support\Builder\FieldGroups::filters($prop, $spec))
             @include('admin::livewire.entries.partials.builder.list-filter')
         @elseif (($spec['type'] ?? 'text') === 'list')
@@ -247,14 +249,24 @@
                     : $spec['options'] ?? [],
                 'min' => $spec['min'] ?? null, 'max' => $spec['max'] ?? null, 'live' => in_array($block['type'], ['entry_grid', 'product_grid'], true) && in_array($prop, ['source', 'sort'], true),
                 // board 27: what the chosen source of a product grid puts in the list; sorted oldest first, a
-                // new product comes last and may find no room; sorted by price, where that puts it
+                // new product comes last and may find no room; another order, what it puts first
                 'hint' => ($grouped ?? false) && $block['type'] === 'product_grid' && $prop === 'source'
                     ? __('entries.pb.src_hint_'.\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES)
                         .(\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES) === 'picked' ? '' : match (\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'sort', \App\Modules\Theme\Components\SectionProps::PRODUCT_SORTS)) {
                             'oldest' => '_oldest',
-                            'price_asc', 'price_desc' => app(\App\Modules\Catalog\Support\CatalogMode::class)->showsPrice() ? '_price' : '',
+                            'price_asc', 'price_desc' => match (true) {
+                                ! app(\App\Modules\Catalog\Support\CatalogMode::class)->showsPrice() => '',
+                                \App\Modules\Catalog\Components\ProductGridComponent::soldOut($block['props'] ?? []) === 'last' => '_price_last',
+                                default => '_price',
+                            },
+                            'featured' => '_featured',
+                            'title' => '_title',
                             default => '',
                         }))
+                        // an order by price says where they stand in its own sentence
+                        .(\App\Modules\Catalog\Components\ProductGridComponent::soldOut($block['props'] ?? []) === 'last'
+                            && ! in_array($block['props']['sort'] ?? null, \App\Modules\Theme\Components\SectionProps::PRICE_SORTS, true)
+                            ? ' '.__('entries.pb.src_hint_out_of_stock_last') : '')
                     : ''])
             @if ($block['type'] === 'about' && $prop === 'image_url' && ! in_array($block['props'][$prop] ?? null, [null, '', 0], true))
                 @include('admin::livewire.entries.partials.builder.picture-frame')
