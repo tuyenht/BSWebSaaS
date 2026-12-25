@@ -1514,6 +1514,53 @@ function trade(e) {
     });
 }
 
+// slide 2 is removed: slide 3 has its place
+function leave(e) {
+    e.props.slides.splice(1, 1);
+    e.field(e.paths[1]).value = e.props.slides[1].cta_label;
+}
+
+test('slide 2 removed while its words are typed or sent: the slide that has its place now is left alone', async (t) => {
+    const open = async () => {
+        const e = slides(t);
+        const first = e.field(e.paths[0]);
+        first.value = 'Khác';
+        first.dispatchEvent(new e.w.Event('input'));
+        const picked = [];
+        e.w.addEventListener('bs-icon-pick', () => picked.push(1));
+
+        return { e, picked, edit: await e.press(1, { of: 2, paths: e.paths.slice(1) }) };
+    };
+    const a = await open();
+    leave(a.e);
+    a.e.from({ type: 'done', ask: a.edit.ask, text: 'Đặt lịch', back: false });
+    await wait(20);
+    assert.deepEqual(a.e.labels(), ['Khác', 'Xem thêm']);
+    assert.equal(a.e.b.toast.text, a.e.b.say('ie_lost'));
+    const b = await open();
+    const commit = b.e.b.$wire.$commit;
+    b.e.b.$wire.$commit = async () => {
+        leave(b.e);
+        await commit();
+    };
+    b.e.b.dirty = b.e.b.typing.dirty = true;
+    b.e.from({ type: 'done', ask: b.edit.ask, text: 'Xem thêm', back: false, icon: true });
+    await wait(60);
+    assert.deepEqual(b.picked, []);
+});
+
+test('words nothing else says are written whatever else of the block changes meanwhile', async (t) => {
+    const e = slides(t);
+    const own = e.field(e.paths[1]);
+    own.value = 'Xem máy';
+    own.dispatchEvent(new e.w.Event('input'));
+    const edit = await e.click('Xem máy', { path: e.paths[1] });
+    e.props.slides[0].image = 'may-phay.webp';
+    e.from({ type: 'done', ask: edit.ask, text: 'Đặt lịch', back: false });
+    await wait(20);
+    assert.deepEqual(e.labels(), ['Xem thêm', 'Đặt lịch', 'Xem thêm']);
+});
+
 test('slides with equal words that trade places while one is typed in: nothing is written, and that is said', async (t) => {
     const e = slides(t);
     const edit = await e.press(1);
@@ -1559,7 +1606,7 @@ test('a button that takes another place while its words are sent opens neither i
         const commit = e.b.$wire.$commit;
         e.b.$wire.$commit = async () => {
             if (trades) {
-                trade(e);
+                (trades === true ? trade : trades)(e);
             }
             await commit();
         };
@@ -1580,6 +1627,14 @@ test('a button that takes another place while its words are sent opens neither i
         assert.deepEqual(await go('Xem máy', false, { icon: true }, { typed }), ['icon'], typed);
         assert.deepEqual(await go('Xem máy', true, { icon: true }, { typed }), [], typed);
         assert.deepEqual(await go('Xem máy', true, { link: true }, { typed }), [], typed);
+    }
+    // a slide that was not there before takes the place, with words of its own or the same ones
+    for (const said of ['Mới', 'Xem máy']) {
+        const comes = (e) => {
+            e.props.slides.splice(1, 0, { cta_label: said });
+            e.field(e.paths[1]).value = said;
+        };
+        assert.deepEqual(await go('Xem máy', comes, { icon: true }), [], said);
     }
     // three slides that all say something else, and a slide whose button never had words
     assert.deepEqual(await go('Xem máy', true, { icon: true }, { third: 'Gọi ngay' }), []);

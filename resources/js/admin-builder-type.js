@@ -345,14 +345,16 @@ export function typeParts({ mark }) {
         },
 
         // The field is still the one that was opened. Words said once in the block tell that by themselves; for
-        // words another field says too, or none at all, the rest of the block has to be as it was: an item that
-        // takes another place meanwhile puts the same words under the same name
+        // words another field says too, or said when it was opened (its item may be gone since), or for none at
+        // all, the rest of the block has to be as it was: an item that takes another place meanwhile puts the
+        // same words under the same name
         typeSame(t) {
             const props = this.typeProps(t.i)?.props ?? {};
             const [box, key] = holder(props, t.path);
             const words = clean(box?.[key]);
 
-            return (words !== '' && holders(props, words).length < 2) || restOf(props, t.path) === t.rest;
+            return (words !== '' && holders(props, words).length < 2 && holders(JSON.parse(t.rest), words).length === 0)
+                || restOf(props, t.path) === t.rest;
         },
 
         // the field being typed in, if it is still there and holds what was typed
