@@ -32,6 +32,9 @@ final readonly class AiTextPlacing
     /** How many passages a text may have moved by itself. */
     private const int NEAR = 3;
 
+    /** Up to how many words a text is short: one of them changed leaves few of the others side by side. */
+    private const int FEW = 8;
+
     /**
      * @param  list<Passage>  $now
      * @param  array<array-key, int>  $standing  their numbers by place
@@ -180,9 +183,12 @@ final readonly class AiTextPlacing
     }
 
     /**
-     * Whether a person went on with an added text of $lines: the new passages among $passages hold most of it
-     * between them (half of a heading, which is looked for in headings alone), or one of their lines is made of it
-     * for the most part, or begins with a whole line of it. Told by the words that stand side by side. The other texts of the run are not taken for it.
+     * Whether a person went on with an added text of $lines, told by its words that stand side by side: the new
+     * passages among $passages hold most of it between them, or one of their lines is made of it for the most part or
+     * begins with a whole line of it. A heading, looked for in headings alone, and a text of a few words are known
+     * by half of their words too, wherever these stand. The other texts of the run are not taken for it.
+     *
+     * A text of which less is left, as one sentence of it in a long paragraph of the person's own, counts as gone.
      *
      * @param  list<Passage>  $passages
      * @param  list<string>  $lines
@@ -191,40 +197,55 @@ final readonly class AiTextPlacing
     private function wentOn(array $passages, array $lines, bool $heading, array $others): bool
     {
         $known = array_merge(...array_map(static fn (array $other): array => self::linesOf($other['now']), array_values($others)));
-        $each = array_map(self::pairsOf(...), $lines);
-        $own = array_merge(...$each);
+        $each = array_map(self::wordsOf(...), $lines);
+        $words = array_merge(...$each);
+        $few = $heading || count($words) <= self::FEW;
+        $own = array_merge(...array_map(self::pairsOf(...), $each));
         $held = [];
         foreach ($passages as $passage) {
             if (! $this->isNew($passage) || ($heading && $passage->kind !== PassageKind::Heading)) {
                 continue;
             }
             foreach (array_diff(self::linesOf($passage->text), $known) as $line) {
-                $pairs = self::pairsOf($line);
+                $has = self::wordsOf($line);
+                $pairs = self::pairsOf($has);
                 $of = array_intersect_key($pairs, $own);
-                $goesOn = array_any($each, static fn (array $whole): bool => count($whole) > 1 && array_diff_key($whole, $pairs) === []);
-                if ($goesOn || (count($of) > 1 && 2 * count($of) >= count($pairs))) {
+                if ((count($of) > 1 && 2 * count($of) >= count($pairs))
+                    || array_any($each, static fn (array $whole): bool => count($whole) > 1 && array_slice($has, 0, count($whole)) === $whole)
+                    || ($few && $has !== [] && 2 * count(array_unique(array_intersect($has, $words))) >= max(count(array_unique($has)), count(array_unique($words))))) {
                     return true;
                 }
                 $held += $of;
             }
         }
 
-        return $held !== [] && ($heading ? 2 * count($held) >= count($own) : 2 * count($held) > count($own));
+        return 2 * count($held) > count($own);
     }
 
     /**
-     * The words of a line by twos, as keys; the first word stands alone too, so that a line of one word has a key. A
-     * sign of a language written without spaces is a word.
+     * The words of a line; a sign of a language written without spaces is a word.
      *
-     * @return array<string, true>
+     * @return list<string>
      */
-    private static function pairsOf(string $line): array
+    private static function wordsOf(string $line): array
     {
         $signs = '\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}';
         preg_match_all("/[{$signs}]|(?:(?![{$signs}])[\\p{L}\\p{M}\\p{N}])+/u", mb_strtolower($line), $found);
+
+        return $found[0];
+    }
+
+    /**
+     * Words by twos, as keys.
+     *
+     * @param  list<string>  $words
+     * @return array<string, true>
+     */
+    private static function pairsOf(array $words): array
+    {
         $pairs = [];
-        foreach ($found[0] as $i => $word) {
-            $pairs[($found[0][$i - 1] ?? '').' '.$word] = true;
+        foreach (array_slice($words, 1) as $i => $word) {
+            $pairs[$words[$i].' '.$word] = true;
         }
 
         return $pairs;

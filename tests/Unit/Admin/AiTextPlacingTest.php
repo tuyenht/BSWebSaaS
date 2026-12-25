@@ -113,12 +113,31 @@ it('knows an added text a person went on with in a language without spaces', fun
     'th' => ['บริการซ่อมแอร์ถึงบ้าน', 'บริการซ่อมแอร์ด่วนถึงบ้าน'],
 ]);
 
-it('takes no paragraph with the words of a heading for that heading', function (): void {
+/** The heading $text put in before the paragraph «cuối», in a form that holds the person's $own heading or text there. */
+function atlHeading(string $text, PostBlockKind $kind, string $own): array
+{
     $read = ['mở', 'cuối'];
-    $changes = [['heading' => true, ...array_diff_key(atlChange($read, 0, 'Bảo hành sáu tháng', 'headings'), ['heading' => 0])]];
+    $change = ['heading' => true] + atlChange($read, 0, $text, 'headings');
+    $form = AiTextSource::draft([['heading' => 'Mục', 'blocks' => [new PostBlock(PostBlockKind::Paragraph, text: 'mở'), new PostBlock($kind, text: $own), new PostBlock(PostBlockKind::Paragraph, text: 'cuối')]]]);
+    $reader = (new ReflectionClass(EntryPassages::class))->newInstanceWithoutConstructor();
+    $done = AiTextPlacing::of($reader, atlText($read), $form)->put([$change]);
 
-    expect(atlPut($read, ['mở', 'cuối, với bảo hành sáu tháng cho mọi máy'], $changes))->toMatchArray(['put' => ['0'], 'left' => []]);
-});
+    return [$done['put'], array_column($done['left'], 'why')];
+}
+
+it('looks for an added heading in headings alone, and knows it reworded', function (string $text, PostBlockKind $kind, string $own, array $wanted): void {
+    expect(atlHeading($text, $kind, $own))->toBe($wanted);
+})->with([
+    'reworded' => ['Vì sao nên chọn thép hộp', PostBlockKind::Heading, 'Lý do chọn thép hộp', [[], ['changed']]],
+    'of two words' => ['Kết luận', PostBlockKind::Heading, 'Lời kết', [[], ['changed']]],
+    'said at more length' => ['Bảo hành sáu tháng', PostBlockKind::Heading, 'Chính sách bảo hành 6 tháng', [[], ['changed']]],
+    "the person's own" => ['Kết luận', PostBlockKind::Heading, 'Kết quả thử máy', [['0'], []]],
+    'its words in a paragraph' => ['Bảo hành sáu tháng', PostBlockKind::Paragraph, 'Với bảo hành sáu tháng cho mọi máy', [['0'], []]],
+]);
+
+it('knows a short added text a person reworded', function (string $text, string $own): void {
+    expect(atlPut($read = ['mở', 'cuối'], [...$read, $own], [atlChange($read, 1, $text, 'outro')])['left'])->toBe([['key' => '0', 'why' => 'changed']]);
+})->with([['Gọi ngay', 'Hãy gọi ngay'], ['Gọi ngay hôm nay', 'Hãy gọi chúng tôi hôm nay']]);
 
 it('names a text given back after it was taken, and not one that never went in', function (): void {
     $read = ['mở', 'cuối'];
