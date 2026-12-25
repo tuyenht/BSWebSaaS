@@ -590,7 +590,7 @@ export function followSort(sel, from, to) {
 export function builder(cfg) {
     return {
         // typing on the page itself (admin-builder-type.js)
-        ...typeParts({ mark: { hint: markHint, item: markItem } }),
+        ...typeParts({ mark: { hint: markHint, item: markItem, open: openAt } }),
         ...addParts({ on: cfg.adds?.on === true, pics: cfg.adds?.pics === true, max: cfg.adds?.max ?? 0 }),
         typeCfg: cfg.texts ?? {},
         open: false,

@@ -8,6 +8,8 @@
 // other value of the block holds them, and they stand once in the block on the page. Anything else — the same
 // words twice, words the theme says by itself — leaves the page as it was, the field only marked.
 // The cards of a list the website fills by itself (posts, products) answer with where they come from.
+// While a button's words are typed the page shows a small bar; its «Liên kết tới…» ends the typing and
+// leads here to that button's «Khi bấm nút» control in the right panel.
 
 import { CAP, clean } from './builder-words.js';
 
@@ -24,7 +26,7 @@ export function typeShape(d, blocks) {
         return d.text.length <= CAP;
     }
     if (d.type === 'done') {
-        return d.text.length <= CAP && typeof d.back === 'boolean';
+        return d.text.length <= CAP && typeof d.back === 'boolean' && (d.link === undefined || d.link === true);
     }
 
     return count(d.i, 0, blocks - 1) && d.text.length <= CAP && typeof d.card === 'boolean' && count(d.y, -BIG, BIG)
@@ -87,6 +89,14 @@ export function inputOf(panel, i, path) {
         .find((x) => Array.from(x.attributes).some((a) => a.name.startsWith('wire:model') && a.value === want));
 
     return el && !el.disabled && !el.readOnly ? el : null;
+}
+
+// a button's words: the path of its link control (`slides.2.cta_url` for `slides.2.cta_label`), else null
+const linkOf = (path) => (/(^|\.)(cta|button)\w*_label$/.test(path) ? path.replace(/_label$/, '_url') : null);
+
+/** The «Khi bấm nút» control of block i's button at `path` in the right panel (its data-pb-btn), or null. */
+function buttonOf(panel, i, path) {
+    return Array.from(panel?.querySelectorAll('[data-pb-btn]') ?? []).find((x) => x.dataset.pbBtn === `${i}.props.${path}`) ?? null;
 }
 
 // the field's name as its label says it
@@ -221,10 +231,14 @@ export function typeParts({ mark }) {
                 return;
             }
             const item = /^([a-z_]+)\.(\d+)/.exec(path);
-            this.typing = { ask: d.ask, i: d.i, id, path, pre, was: value, last: el.value, said: value, next: null, dirty: this.dirty, sent: false, late: false, held: null, go: null, timer: null };
+            const link = linkOf(path);
+            const button = link !== null && buttonOf(panel, d.i, link) ? link : null;
+            this.typing = { ask: d.ask, i: d.i, id, path, button, pre, was: value, last: el.value, said: value, next: null, dirty: this.dirty, sent: false, late: false, held: null, go: null, timer: null };
             this.tell('edit', {
                 ask: d.ask, value, multi: pre === '' && el.tagName === 'TEXTAREA' && !own, max: el.maxLength > 0 ? el.maxLength - pre.length : null,
                 name: nameOf(el), ph: this.say(emptyKey(path)),
+                // the bar's words; it stands under a block's own button and over one of a list (board 27)
+                ...(button === null ? {} : { bar: { name: this.say('tx_tools'), link: this.say('ie_link'), done: this.say('ie_done'), tip: this.say('ie_done_tip'), under: !path.includes('.') } }),
             });
             if (item) {
                 mark.item(panel, d.i, item[1], Number(item[2]), still);
@@ -277,8 +291,41 @@ export function typeParts({ mark }) {
             if (d.type === 'typed') {
                 this.typeWrite(t, d.text);
             } else {
+                const to = d.link && !d.back && t.button !== null ? { i: t.i, id: t.id, path: t.button } : null;
                 this.typeEnd(d.back ? null : d.text, d.back);
+                if (to) {
+                    this.typeLink(to);
+                }
             }
+        },
+
+        // «Liên kết tới…»: once what was typed is sent and the panel drawn again, the button's control,
+        // its group, tab and item opened, scrolled to, the focus on its current kind; in its drawer on a phone
+        async typeLink({ i, id, path }) {
+            const turn = this.asks;
+            const still = () => turn === this.asks && this.sel === i && (this.ids[i] ?? null) === id && !this.typing && !this.busy && !this.writing;
+            if (!still()) {
+                return;
+            }
+            await this.flush();
+            if (!still()) {
+                return;
+            }
+            if (this.drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
+                this.openDrawer('right', this.$refs['frame_' + this.shown]);
+            }
+            await new Promise((go) => this.$nextTick(() => requestAnimationFrame(go)));
+            const panel = this.typePanel();
+            const control = still() ? buttonOf(panel, i, path) : null;
+            if (!control) {
+                return;
+            }
+            mark.open(panel, i, control);
+            // once its group shows
+            await new Promise((go) => this.$nextTick(() => requestAnimationFrame(go)));
+            const current = control.querySelector('.btn-act__cur');
+            current?.scrollIntoView({ block: 'nearest' });
+            current?.focus({ preventScroll: true });
         },
 
         // the typing ends with `text` (null: as last typed), or with the words from before (`back`): the field

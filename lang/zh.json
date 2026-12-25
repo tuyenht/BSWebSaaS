@@ -12384,6 +12384,8 @@
     "entries.pb.ie_kept": "标题不能为空 — 已保留原文字",
     "entries.pb.ie_lost": "您刚输入的文字未能保留，因为此区块刚刚发生了变化（被删除、移动或撤销）。请点击页面上的文字后重新输入。",
     "entries.pb.ie_off": "该功能尚未加载完成，暂时无法直接在页面上修改文字。您仍可在右侧的“内容”选项卡中修改，或重新加载页面后再试。",
+    "entries.pb.ie_link": "链接到…",
+    "entries.pb.ie_done_tip": "完成 (Enter)",
     "entries.pb.add_btn": "添加按钮",
     "entries.pb.add_btn2": "添加次要按钮",
     "entries.pb.add_line": "添加项目",

@@ -302,6 +302,78 @@ test('a press outside ends the typing, and its click asks about what it landed o
     assert.equal(click.defaultPrevented, true, 'a link never opens');
 });
 
+const BTN = `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,100,400,300"><a href="/x" data-r="100,200,100,40">Gọi ngay${mark('cta_label')}</a></section></main>`;
+const BAR = { name: 'Định dạng chữ', link: 'Liên kết tới…', done: 'Xong', tip: 'Xong (Enter)', under: true };
+const barOf = (p) => p.doc.querySelector('.pbx .pbx-bar');
+const downOn = (p, el) => {
+    const e = new p.w.MouseEvent('pointerdown', { bubbles: true, cancelable: true });
+    el.dispatchEvent(e);
+
+    return e;
+};
+
+test('a button’s words have the bar, other words none', async (t) => {
+    const p = await page(t, BTN);
+    p.open(150, 220);
+    assert.equal(barOf(p), null, 'no words for it: no bar');
+    p.key(p.doc.querySelector('.pbx-type'), 'Escape');
+    const el = p.open(150, 220, { bar: BAR });
+    const bar = barOf(p);
+    assert.deepEqual([bar.getAttribute('role'), bar.getAttribute('aria-label')], ['toolbar', 'Định dạng chữ']);
+    const [link, done] = bar.querySelectorAll('button');
+    assert.deepEqual([link.textContent, done.textContent, done.title, done.getAttribute('aria-label')], ['Liên kết tới…', '', 'Xong (Enter)', 'Xong']);
+    assert.equal(downOn(p, link).defaultPrevented, true, 'the focus stays in the box');
+    assert.equal(el.isConnected && !!p.doc.querySelector('.pbx-type'), true, 'a press on the bar is not a press outside');
+    p.key(el, 'Escape');
+    assert.equal(barOf(p), null);
+    assert.equal(p.last('done').back, true);
+    p.open(150, 220, { bar: { ...BAR, link: 5 } });
+    assert.equal(barOf(p), null, 'words of another shape');
+});
+
+test('«Xong» ends as Enter does; «Liên kết tới…» keeps the words and says so once', async (t) => {
+    const p = await page(t, BTN);
+    let el = p.open(150, 220, { bar: BAR });
+    p.type(el, 'Gọi liền');
+    barOf(p).querySelector('.pbx-bar__done').click();
+    assert.deepEqual(p.last('done'), { type: 'done', ask: p.last('done').ask, text: 'Gọi liền', back: false, nonce: NONCE });
+    assert.equal(p.doc.activeElement, p.pick(), 'the focus goes where Enter puts it');
+    assert.equal(barOf(p), null);
+    el = p.open(150, 220, { bar: BAR });
+    p.type(el, 'Gọi nhé');
+    const [link] = barOf(p).querySelectorAll('button');
+    link.click();
+    link.click();
+    assert.equal(p.sent.filter((m) => m.type === 'done').length, 1);
+    assert.deepEqual([p.last('done').text, p.last('done').link, p.last('done').back], ['Gọi nhé', true, false]);
+    assert.equal(barOf(p), null);
+    assert.notEqual(p.doc.activeElement, p.pick());
+});
+
+test('the bar goes with every way the typing ends, and stays through a page built again', async (t) => {
+    const p = await page(t, BTN);
+    let asked = 0;
+    const said = (data) => {
+        asked = data.ask;
+    };
+    for (const how of ['Enter', 'Tab', 'blur', 'outside', 'stop']) {
+        said(p.click(150, 220));
+        const el = p.open(150, 220, { bar: BAR });
+        if (how === 'blur') {
+            el.blur();
+        } else if (how === 'outside') {
+            downOn(p, p.doc.body);
+        } else if (how === 'stop') {
+            p.tell({ type: 'init', names: ['Banner', 'Lưới'], say: { pick: 'Chọn :name' } });
+            assert.notEqual(barOf(p), null, 'the buttons built again keep it');
+            p.tell({ type: 'stop', ask: asked + 1 });
+        } else {
+            p.key(el, how);
+        }
+        assert.equal(barOf(p), null, how);
+    }
+});
+
 test('the mouse rings only words the editor said can be typed in', async (t) => {
     const p = await page(t, HTML);
     const over = async (x, y) => {
@@ -756,4 +828,76 @@ test('only an input the member may type in counts as the field', () => {
     assert.equal(inputOf(doc, 1, 'b'), null);
     assert.equal(inputOf(doc, 1, 'c').tagName, 'TEXTAREA');
     assert.equal(inputOf(null, 1, 'c'), null);
+});
+
+// a slider's second slide and a second button, their link controls as the right panel draws them
+function buttons(t) {
+    const e = editor(t);
+    const doc = e.w.document;
+    e.w.Element.prototype.scrollIntoView = () => {};
+    const panel = doc.getElementById('pb-right');
+    const paths = ['slides.1.cta_label', 'cta2_label'];
+    e.props.slides = [{}, { cta_label: 'Xem máy' }];
+    e.props.cta2_label = 'Dịch vụ';
+    const add = (path, value, at) => {
+        panel.insertAdjacentHTML('beforeend', `<label>Chữ<input type="text" wire:model="blocks.0.props.${path}"></label>
+            <div data-pb-btn="0.props.${path.replace(/_label$/, '_url')}"><button type="button" class="btn-act__cur">Trang</button></div>`);
+        const el = e.field(path);
+        el.value = value;
+        el.addEventListener('input', () => at(el.value));
+    };
+    add(paths[0], 'Xem máy', (v) => (e.props.slides[1].cta_label = v));
+    add(paths[1], 'Dịch vụ', (v) => (e.props.cta2_label = v));
+    e.b.typeCfg.cta.push('slides.*.cta_label', 'cta2_label');
+    e.b.track();
+    const shown = [];
+    e.b.openDrawer = (side) => shown.push(side);
+    const current = (path) => doc.querySelector(`[data-pb-btn="0.props.${path}"] button`);
+
+    return { ...e, current, shown };
+}
+
+test('only a button’s words are sent the bar’s words: over one of a list, under the block’s own', async (t) => {
+    const e = buttons(t);
+    assert.equal((await e.click('Cũ')).bar, undefined, 'a heading');
+    e.from({ type: 'done', ask: e.ask(), text: 'Cũ', back: false });
+    const slide = await e.click('Xem máy', { path: 'slides.1.cta_label' });
+    assert.deepEqual([slide.bar.link, slide.bar.done, slide.bar.under], ['', '', false], 'the words are the editor’s own');
+    e.from({ type: 'done', ask: slide.ask, text: 'Xem máy', back: false });
+    const second = await e.click('Dịch vụ', { path: 'cta2_label' });
+    assert.equal(second.bar.under, true);
+});
+
+test('«Liên kết tới…»: what was typed is sent first, one step, then the focus on that button’s control', async (t) => {
+    const e = buttons(t);
+    const edit = await e.click('Xem máy', { path: 'slides.1.cta_label' });
+    e.from({ type: 'typed', ask: edit.ask, text: 'Xem xưởng' });
+    e.from({ type: 'done', ask: edit.ask, text: 'Xem xưởng', back: false, link: true });
+    await wait(60);
+    assert.equal(e.props.slides[1].cta_label, 'Xem xưởng');
+    assert.equal(e.b.hist.past.length, 1);
+    assert.equal(e.w.document.activeElement, e.current('slides.1.cta_url'));
+    assert.deepEqual(e.shown, [], 'a wide screen has no drawer to open');
+    const other = await e.click('Dịch vụ', { path: 'cta2_label' });
+    e.w.matchMedia = () => ({ matches: true });
+    e.from({ type: 'done', ask: other.ask, text: 'Dịch vụ', back: false, link: true });
+    await wait(60);
+    assert.equal(e.w.document.activeElement, e.current('cta2_url'));
+    assert.deepEqual(e.shown, ['right']);
+    assert.equal(e.b.hist.past.length, 1, 'nothing changed: no step');
+});
+
+test('«Liên kết tới…» goes nowhere for another block, words that are no button’s, or a request of another shape', async (t) => {
+    const e = buttons(t);
+    let edit = await e.click('Cũ');
+    e.from({ type: 'done', ask: edit.ask, text: 'Cũ', back: false, link: true });
+    await wait(60);
+    assert.equal(e.w.document.activeElement, e.w.document.body);
+    edit = await e.click('Dịch vụ', { path: 'cta2_label' });
+    e.b.sel = 1;
+    e.from({ type: 'done', ask: edit.ask, text: 'Dịch vụ', back: false, link: true });
+    await wait(60);
+    assert.equal(e.w.document.activeElement, e.w.document.body);
+    assert.equal(typeShape({ type: 'done', ask: 1, text: '', back: false, link: 'x' }, 2), false);
+    assert.equal(typeShape({ type: 'done', ask: 1, text: '', back: false, link: true }, 2), true);
 });

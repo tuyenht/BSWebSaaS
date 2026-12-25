@@ -467,7 +467,7 @@ if (nonce && window.parent !== window && error) {
         for (const el of layer.children) {
             const i = Number(el.dataset.i);
             const box = boxes[i] ?? null;
-            if (el.classList.contains('pbx-ring') || el.classList.contains('pbx-add')) {
+            if (el.classList.contains('pbx-ring') || el.classList.contains('pbx-add') || el.classList.contains('pbx-bar')) {
                 continue;
             }
             if (el.classList.contains('pbx-end')) {
@@ -506,6 +506,7 @@ if (nonce && window.parent !== window && error) {
         marks();
         near();
         add?.place();
+        type?.place();
         tell();
     };
 
@@ -713,8 +714,8 @@ if (nonce && window.parent !== window && error) {
     layer.addEventListener('click', (e) => {
         const b = e.target.closest('button');
         // a slider's own arrows and dots answer by themselves (sliderControls)
-        // and so do the ones that add (sf-builder-add.js)
-        if (!b || !layer.contains(b) || b.closest('.pbx-sl, .pbx-add')) {
+        // and so do the ones that add (sf-builder-add.js) and the bar over typed words (sf-builder-type.js)
+        if (!b || !layer.contains(b) || b.closest('.pbx-sl, .pbx-add, .pbx-bar')) {
             return;
         }
         const i = Number(b.dataset.i);

@@ -582,6 +582,70 @@ html :is(.site-header, .sf-header--sticky) {
     box-shadow: none;
 }
 
+/*
+ | The bar over a button's words while they are typed (sf-builder-type.js, board 27 .pb3-iebar, .pb3-ieb):
+ | drawn at its real size from its top left corner.
+ */
+.pbx-bar {
+    position: absolute;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    box-sizing: border-box;
+    width: max-content;
+    padding: 4px 6px;
+    border: 1px solid #d9dee8;
+    border-radius: 9px;
+    background: #fff;
+    box-shadow: 0 6px 18px rgb(20 30 50 / 0.18);
+    color: #1f2b4d;
+    font-weight: 400;
+    font-size: calc(13px + var(--pbx-b, 0px));
+    transform: scale(var(--pbx-i, 1));
+    transform-origin: 0 0;
+
+    & button {
+        position: static;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        min-width: 44px;
+        min-height: 44px;
+        padding: 0 8px;
+        border-radius: 6px;
+        text-align: center;
+    }
+
+    & button:hover {
+        background: #eef3fb;
+    }
+
+    & button:focus-visible {
+        outline: 3px solid #2050a0;
+        outline-offset: 1px;
+    }
+
+    & .pbx-bar__done {
+        flex: none;
+        margin-left: 2px;
+        background: #2050a0;
+        color: #fff;
+        font-weight: 600;
+    }
+
+    & .pbx-bar__done:hover {
+        background: #1a4387;
+    }
+
+    & svg {
+        flex: none;
+        width: 1.15em;
+        height: 1.15em;
+    }
+}
+
 @media (forced-colors: active) {
     .pbx-type.pbx-type {
         outline: 2px solid Highlight;

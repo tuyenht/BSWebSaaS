@@ -598,6 +598,22 @@ it('keeps the search of one button apart from the second button of the same bloc
     });
 });
 
+it('names each button control by its path, and gives the page the words of its bar', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        actionBuilder()
+            ->set('blocks', [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Một'], ['heading' => 'Hai', 'cta_label' => 'Xem máy']]]], ['type' => 'hero', 'props' => ['heading' => 'Xin chào', 'cta2_label' => 'Gọi ngay']]])
+            ->assertSeeHtml('data-pb-btn="0.props.slides.1.cta_url"')
+            ->assertSeeHtml('data-pb-btn="1.props.cta2_url"')
+            ->assertSee(['ie_link', 'ie_done_tip', 'tx_tools', 'ie_done']);
+    });
+});
+
+it('has the words of the bar over a button’s words in every language', function (string $locale): void {
+    foreach (['entries.pb.ie_link', 'entries.pb.ie_done_tip', 'entries.pb.tx_tools', 'entries.filter_done'] as $key) {
+        expect(__($key, [], $locale))->not->toBe($key);
+    }
+})->with(['vi', 'en', 'ja', 'zh']);
+
 it('ties the notice of a gone product to its field in plain text, not as an alert', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         actionBuilder()

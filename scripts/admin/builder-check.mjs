@@ -38,7 +38,9 @@
 //     words back and sends nothing; a button's text is typed without its link opening; words said
 //     twice in a block, and the words the theme says for a missing price, open no text box and leave every field as
 //     it was; a double click opens the text it was on; a text of several lines keeps its lines and ends when left; a space in
-//     a question types a space and folds nothing; pasted formatting comes in as plain words; a card of a list
+//     a question types a space and folds nothing; a button's words have their small bar (a heading none), «Xong»
+//     and «Liên kết tới…» (to the button's control in the right panel) keep the words as one step, at 1366, 390
+//     and 320 with the largest text; pasted formatting comes in as plain words; a card of a list
 //     the website fills says «Nội dung lấy tự động», «Đổi nguồn lấy bài» goes to its field;
 //   - on a page like a member's own (editor-builder-panel) at 1536 with touch, 1366, 1024 and 390, at the
 //     default and the largest text size: the frame fits its column before and after the editor is drawn
@@ -1239,6 +1241,40 @@ try {
     await over();
     await until('window.__ups.length>0', 'the button text sent', 20);
     check('the button’s words are sent whole, once', (await ups()).filter((u) => 'blocks.0.props.cta_label' in u).map((u) => u['blocks.0.props.cta_label']).join('|') === 'Gọi ngay nhé', { ups: await ups() });
+
+    // the small bar over a button's words while they are typed (board 27 .pb3-iebar), in real pixels
+    const barIn = () => evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const b=d.querySelector('.pbx-bar');const t=d.querySelector('.pbx-type');if(!b||!t)return null;const k=f.getBoundingClientRect().width/f.contentWindow.innerWidth;const fr=f.getBoundingClientRect();const box=(e)=>{const r=e.getBoundingClientRect();return {x:fr.x+r.x*k,y:fr.y+r.y*k,w:r.width*k,h:r.height*k,left:r.left,right:r.right,top:r.top,bottom:r.bottom}};const r=box(b);const w=box(t);const buttons=[...b.querySelectorAll('button')].map((e)=>({...box(e),text:e.textContent,name:e.getAttribute('aria-label'),cut:e.scrollWidth>e.clientWidth+1}));return {role:b.getAttribute('role'),name:b.getAttribute('aria-label'),inside:r.left>=0&&r.right<=d.documentElement.clientWidth+1,clear:r.bottom<=w.top+1||r.top>=w.bottom-1,buttons}})()`);
+    const press2 = (b) => tapAt({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+    for (const [w, h, opts] of [[1366, 900, {}], [390, 844, {}], [320, 700, { size: 'xxl', theme: 'dark' }]]) {
+        for (const which of ['done', 'link']) {
+            await typePage(w, h, 0, opts);
+            if (w < 1024) {
+                await evaluate(`(()=>{const d=${HOST};d.closeDrawer?.();return true})()`);
+                await sleep(300);
+            }
+            await typed(0, H);
+            check(`at ${stage} a heading has no bar`, await barIn() === null);
+            await press('Escape');
+            await over();
+            await typed(0, 'Nhận báo giá');
+            const bar = await barIn();
+            check(`at ${stage} a button's words have the bar: two buttons of 44px, inside the page, clear of the words, nothing cut`,
+                !!bar && bar.role === 'toolbar' && bar.buttons.length === 2 && bar.inside && bar.clear && bar.buttons.every((b) => b.w >= 43.5 && b.h >= 43.5 && !b.cut), bar);
+            await shot(`type-bar-${which}-${stage}`);
+            await selectAll();
+            await send('Input.insertText', { text: 'Gọi ngay' });
+            await sleep(100);
+            await press2((await barIn()).buttons[which === 'done' ? 1 : 0]);
+            await over();
+            await until('window.__ups.length>0', 'the button text sent', 20);
+            await idle();
+            await sleep(500);
+            const after = await evaluate(`(()=>{const a=document.activeElement;return {cur:!!a?.matches('[data-pb-btn="0.props.cta_url"] .btn-act__cur'),seen:(${shown})(a),frame:a?.tagName==='IFRAME',steps:${HOST}.hist.past.length,bar:!!(${FRAME}).contentDocument.querySelector('.pbx-bar')}})()`);
+            const kept = await field('blocks.0.props.cta_label') === 'Gọi ngay';
+            check(which === 'done' ? `at ${stage} «Xong» keeps the words as one step and leaves the focus on the page` : `at ${stage} «Liên kết tới…» keeps the words as one step and puts the focus on the button's control`,
+                kept && after.steps === 1 && !after.bar && (which === 'done' ? after.frame : after.cur && after.seen), { ...after, kept });
+        }
+    }
 
     await typePage(1366, 900, 1);
     const none = async (i, text, n = 0) => {

@@ -9,10 +9,17 @@
 // words back, leaving ends. Every change goes up as `typed`, all of the text each time, so letters put
 // together by an input method (Vietnamese Telex, VNI) are never added twice; `done` says the last of it.
 // Text goes in and out as text only. When it ends the page is put back as it was: the same nodes, inert.
+// An `edit` that carries `bar` (a button's words; the editor decides and gives its words) has a small bar
+// by the text box (board 27, .pb3-iebar): «Xong» ends as Enter does, «Liên kết tới…» ends as a press
+// outside does and its `done` says `link`.
 
 import { CAP, clean } from './builder-words.js';
 
 const ASK = 5000; // the longest text asked about
+// the bar's glyphs (Remix Icon: link, check-line)
+const LINK = 'M18.36 15.54 16.95 14.12l1.41-1.41a5 5 0 1 0-7.07-7.07L9.88 7.05 8.46 5.64l1.42-1.42a7 7 0 0 1 9.9 9.9zm-2.82 2.82-1.42 1.42a7 7 0 0 1-9.9-9.9l1.42-1.42 1.41 1.41-1.41 1.41a5 5 0 1 0 7.07 7.07l1.41-1.41zm-.71-10.6 1.41 1.41-7.07 7.07-1.41-1.41z';
+const DONE = 'M10 15.17 19.19 5.98 20.61 7.39 10 18 3.64 11.64 5.05 10.22z';
+const glyph = (d) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
 
 // the text nodes a visitor reads in `root` (the words only a screen reader hears are not typed in)
 function words(root) {
@@ -168,6 +175,7 @@ export function typing({ layer, send, press, field }) {
             on.last = text;
             send({ type: 'typed', ask: on.ask, text });
         }
+        placeBar();
     };
 
     // the text box is over: the page's own nodes back, inert, with the new words when they changed
@@ -187,8 +195,9 @@ export function typing({ layer, send, press, field }) {
             t.el.replaceChildren(...t.kids);
         }
         t.undo.forEach((go) => go());
+        t.bar?.remove();
         pickOf(t.i)?.classList.remove('pbx-pass');
-        send({ type: 'done', ask: t.ask, text, back });
+        send({ type: 'done', ask: t.ask, text, back, ...(t.link ? { link: true } : {}) });
         if (t.focus) {
             pickOf(t.i)?.focus({ preventScroll: true });
         }
@@ -205,6 +214,78 @@ export function typing({ layer, send, press, field }) {
             on.el.blur();
         }
         finish();
+    };
+
+    // the bar by the text box, at real size: centred on the block, under a block's own button (so the
+    // title stays in sight) and over one of a list (board 27 ieTopOf); the other side when only that one is
+    // in view, or the page ends there
+    const placeBar = () => {
+        const bar = on?.bar;
+        if (!bar) {
+            return;
+        }
+        const s = Number(layer.style.getPropertyValue('--pbx-i')) || 1;
+        const wide = document.documentElement.clientWidth;
+        bar.style.maxWidth = `${wide / s - 8}px`;
+        const at = on.el.getBoundingClientRect();
+        const block = (on.el.closest('[data-pb-i]') ?? on.el).getBoundingClientRect();
+        const size = bar.getBoundingClientRect();
+        const over = at.top - 6 * s - size.height;
+        const under = at.bottom + 6 * s;
+        const inView = (y) => y >= 0 && y + size.height <= window.innerHeight;
+        let [top, other] = on.under ? [under, over] : [over, under];
+        if (top + window.scrollY < 0 || (!inView(top) && inView(other) && other + window.scrollY >= 0)) {
+            top = other;
+        }
+        const left = Math.max(4 * s, Math.min(block.left + block.width / 2 - size.width / 2, wide - size.width - 4 * s));
+        Object.assign(bar.style, { left: left + window.scrollX + 'px', top: top + window.scrollY + 'px' });
+    };
+
+    const barButton = (path, name, press) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.innerHTML = glyph(path);
+        if (name !== '') {
+            b.append(name);
+        }
+        b.addEventListener('click', () => {
+            // the second press of a double click lands on what the bar covered: it does nothing there
+            const once = new AbortController();
+            document.addEventListener('click', (c) => {
+                once.abort();
+                if (c.detail > 1) {
+                    c.stopPropagation();
+                }
+            }, { capture: true, signal: once.signal });
+            press();
+        });
+
+        return b;
+    };
+
+    const barFor = (words) => {
+        if (!words || !['name', 'link', 'done', 'tip'].every((k) => typeof words[k] === 'string')) {
+            return null;
+        }
+        const bar = document.createElement('div');
+        bar.className = 'pbx-bar';
+        bar.setAttribute('role', 'toolbar');
+        bar.setAttribute('aria-label', words.name);
+        const done = barButton(DONE, '', () => end(false, true));
+        done.className = 'pbx-bar__done';
+        done.title = words.tip;
+        done.setAttribute('aria-label', words.done);
+        bar.append(barButton(LINK, words.link, () => {
+            if (on) {
+                on.link = true;
+                end(false, false);
+            }
+        }), done);
+        // a press on it leaves the focus, and the letters an input method is putting together, in the box
+        bar.addEventListener('pointerdown', (e) => e.preventDefault());
+        bar.addEventListener('mousedown', (e) => e.preventDefault());
+
+        return bar;
     };
 
     // how many letters still fit, the selected ones being replaced
@@ -262,7 +343,7 @@ export function typing({ layer, send, press, field }) {
     // a press outside ends the typing; its click then does what a click there does (the box had taken the
     // block's own button away from under the pointer)
     const outside = (e) => {
-        if (on.el.contains(e.target)) {
+        if (on.el.contains(e.target) || on.bar?.contains(e.target)) {
             return;
         }
         const i = on.i;
@@ -343,7 +424,11 @@ export function typing({ layer, send, press, field }) {
         on = {
             ask: w.ask, i: w.i, el, node: w.node, data, kids, wrap, text: w.text, last: w.text, undo, off,
             multi: d.multi, max: Math.min(Math.max(d.max ?? CAP, w.text.length), CAP), nbsp: d.value.includes('\u00a0'),
+            bar: barFor(d.bar), under: d.bar?.under === true,
         };
+        if (on.bar) {
+            layer.append(on.bar);
+        }
         pickOf(w.i)?.classList.add('pbx-pass');
         const opt = { signal: off.signal };
         el.addEventListener('keydown', keys, opt);
@@ -374,6 +459,7 @@ export function typing({ layer, send, press, field }) {
         } else if (on) {
             caret(el, w.x, w.y);
         }
+        placeBar();
     };
 
     // the words of the chosen block that can be typed in, as the editor told: a ring around them under the
@@ -413,10 +499,17 @@ export function typing({ layer, send, press, field }) {
                 list = { i: d.i, texts: d.list.filter((s) => typeof s === 'string') };
             }
         },
-        // the buttons were built again (their words changed): the one over the text lets it through still
+        // the page moved or changed its size
+        place: placeBar,
+        // the buttons were built again (their words changed): the one over the text lets it through still,
+        // and the bar goes back on the layer
         built: () => {
             if (on) {
                 pickOf(on.i)?.classList.add('pbx-pass');
+                if (on.bar) {
+                    layer.append(on.bar);
+                    placeBar();
+                }
             }
         },
     };

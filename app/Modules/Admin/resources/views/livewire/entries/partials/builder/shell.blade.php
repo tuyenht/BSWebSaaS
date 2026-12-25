@@ -26,9 +26,10 @@
     $pbSay['pick'] = __('entries.pb.pick');
     $pbSay['float_over'] = __('entries.pb.float_over');
     // typing on the page itself: the words of an emptied text and which fields are plain words
-    foreach (['ie_title', 'ie_sub', 'ie_desc', 'ie_cta', 'ie_cta2', 'ie_para', 'ie_label', 'ie_all', 'ie_any', 'ie_kept', 'ie_lost', 'ie_off'] as $pbKey) {
+    foreach (['ie_title', 'ie_sub', 'ie_desc', 'ie_cta', 'ie_cta2', 'ie_para', 'ie_label', 'ie_all', 'ie_any', 'ie_kept', 'ie_lost', 'ie_off', 'ie_link', 'ie_done_tip', 'tx_tools'] as $pbKey) {
         $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
     }
+    $pbSay['ie_done'] = __('entries.filter_done');
     // adding on the page itself: the words on its buttons and what a press puts in; none for a member who
     // may not save here, no picture for one who may not open the library
     foreach (['add_btn', 'add_btn2', 'add_line', 'add_bg', 'add_bg_on', 'add_slide', 'add_pic', 'add_photo', 'add_avatar', 'new_btn', 'new_btn2', 'new_line'] as $pbKey) {
