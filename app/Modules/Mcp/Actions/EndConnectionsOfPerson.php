@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Mcp\Actions;
 
+use App\Modules\Mcp\Support\WorkingApplications;
 use App\Modules\Shared\Contracts\OutsideConnections;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -27,13 +28,8 @@ final readonly class EndConnectionsOfPerson implements OutsideConnections
     #[\Override]
     public function countOf(int $userId): int
     {
-        $good = static fn (Builder $token): Builder => $token->where('revoked', false)->where('expires_at', '>', now());
-        $held = Passport::token()->newQuery()->select('client_id')->where('user_id', $userId)
-            ->where(static fn (Builder $either): Builder => $either
-                ->where($good)
-                ->orWhereExists($good(Passport::refreshToken()->newQuery())->whereColumn('access_token_id', 'oauth_access_tokens.id')));
-
-        return Passport::client()->newQuery()->where('revoked', false)->whereIn('id', $held)->count();
+        return Passport::client()->newQuery()->where('revoked', false)
+            ->whereIn('id', WorkingApplications::tokens()->select('client_id')->where('user_id', $userId))->count();
     }
 
     #[\Override]
