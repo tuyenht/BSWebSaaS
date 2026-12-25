@@ -38,7 +38,7 @@ use Illuminate\Support\Facades\RateLimiter;
 
 /*
  * How old websites are read for the tools: one at a time on the whole platform, so many requests a minute to
- * each, so many seconds a minute for each website here, and nothing at all when the lock cannot be asked for.
+ * each, a rest for each website here as long as its reading took, and nothing at all when the lock cannot be asked for.
  * DNS is answered here and every request faked.
  */
 
@@ -100,10 +100,28 @@ function mcpOldAsk(?Closure $ends = null): Closure
     };
 }
 
-/** @return array{int, int} the seconds and the requests counted now */
-function mcpOldCounted(): array
+/** The seconds a website here still rests. */
+function mcpOldRest(int $site = 1): float
 {
-    return [(int) RateLimiter::attempts('mcp-old-seconds:1'), (int) RateLimiter::attempts('mcp-old-host:cu.example')];
+    return max(0.0, (float) Cache::get("mcp-old-rest:{$site}") - Carbon::now()->getTimestampMs() / 1000);
+}
+
+/**
+ * A reading that takes so long, played with the clock.
+ *
+ * @return int|null the seconds after which a refused one may come again
+ */
+function mcpOldTakes(float $seconds, int $site = 1): ?int
+{
+    try {
+        mcpOldRead(mcpOldAsk(static fn () => Carbon::setTestNow(Carbon::now()->addMilliseconds((int) ($seconds * 1000)))), site: $site);
+    } catch (ToolRefused $refused) {
+        expect($refused->problem)->toBe(ToolProblem::Busy);
+
+        return (new ReflectionProperty(ToolRefused::class, 'words'))->getValue($refused)['seconds'];
+    }
+
+    return null;
 }
 
 function mcpOldProblem(Closure $call): ?ToolProblem
@@ -230,110 +248,106 @@ it('counts the requests of a reading that failed', function (): void {
     expect($notes->requests)->toBeGreaterThan(0)->and((int) RateLimiter::attempts('mcp-old-host:cu.example'))->toBe($notes->requests);
 });
 
-it('lets one website read for so many seconds a minute, and leaves the rest to the others', function (): void {
+it('has a website rest as long as its reading took, but for a few seconds', function (): void {
     Carbon::setTestNow('2030-01-01 00:00:00');
-    RateLimiter::increment('mcp-old-seconds:1', amount: OldWebsites::SECONDS_PER_WEBSITE - 1);
-    Carbon::setTestNow('2030-01-01 00:00:20');
-    $sites = [];
-    $read = static function (int $site) use (&$sites): ?ToolRefused {
-        try {
-            mcpOldRead(mcpOldAsk(static function () use (&$sites, $site): void {
-                $sites[] = $site;
-            }), site: $site);
-        } catch (ToolRefused $refused) {
-            return $refused;
-        }
 
-        return null;
-    };
-
-    // the last second of it begins one more reading
-    expect($read(1))->toBeNull();
-    $refused = $read(1);
-    expect($refused?->problem)->toBe(ToolProblem::Busy)
-        ->and((new ReflectionProperty(ToolRefused::class, 'words'))->getValue($refused))->toBe(['seconds' => 40])
-        ->and($read(2))->toBeNull()->and($sites)->toBe([1, 2]);
-    Carbon::setTestNow('2030-01-01 00:01:01');
-    expect($read(1))->toBeNull()->and($sites)->toBe([1, 2, 1]);
+    expect(mcpOldTakes(9))->toBeNull()->and(mcpOldRest())->toBe(9.0)
+        ->and(mcpOldTakes(9))->toBeNull()->and(mcpOldRest())->toBe(18.0)
+        ->and(mcpOldTakes(9))->toBe(18)->and(mcpOldRest())->toBe(18.0)->and(mcpOldFree())->toBeTrue();
+    Carbon::setTestNow('2030-01-01 00:00:25.500');
+    expect(mcpOldTakes(9))->toBe(11);
+    Carbon::setTestNow('2030-01-01 00:00:26');
+    expect(mcpOldTakes(20))->toBeNull()->and(mcpOldRest())->toBe(30.0);
 });
 
-it('does not ask for the lock for a website that has used its seconds', function (): void {
-    mcpOldStore(Container::getInstance(), new class extends ArrayStore
-    {
-        public function lock($name, $seconds = 0, $owner = null): never
-        {
-            throw new RuntimeException('the lock was asked for');
-        }
-    });
-    Facade::clearResolvedInstances();
-    RateLimiter::increment('mcp-old-seconds:1', amount: OldWebsites::SECONDS_PER_WEBSITE);
+it('has no other website rest for it', function (): void {
+    Carbon::setTestNow('2030-01-01 00:00:00');
 
-    expect(mcpOldProblem(static fn () => mcpOldRead(static fn (): int => 1)))->toBe(ToolProblem::Busy);
+    expect(mcpOldTakes(20))->toBeNull()->and(mcpOldTakes(20))->toBe(20)->and(mcpOldTakes(5, 2))->toBeNull()
+        ->and(mcpOldRest(2))->toBe(5.0)->and(mcpOldRest())->toBe(15.0);
 });
 
-it('counts the seconds of a reading rounded up, however it ends', function (Closure $read, int $seconds): void {
-    try {
-        mcpOldRead(mcpOldAsk($read));
-    } catch (Throwable) {
+it('leaves half of the time to the others, however slow the readings are', function (float $seconds): void {
+    Carbon::setTestNow('2030-01-01 00:00:00');
+    $end = Carbon::now()->addMinutes(10);
+    $read = 0.0;
+    while (Carbon::now()->lessThan($end)) {
+        $wait = mcpOldTakes($seconds);
+        $wait === null ? $read += $seconds : Carbon::setTestNow(Carbon::now()->addSecond());
     }
 
-    expect(mcpOldCounted())->toBe([$seconds, 1]);
-})->with([
-    'a quick one' => [static fn (): int => 1, 1],
-    'over a second' => [static fn () => usleep(1_020_000), 2],
-    'a refusal' => [static fn () => throw new WpReadRefused(WpReadProblem::Refused, 403), 1],
-    'a fault' => [static fn () => throw new LogicException('a fault'), 1],
-]);
+    // half of the ten minutes, and what the first ones could take before a rest was due
+    expect($read)->toBeGreaterThan(280.0)->toBeLessThanOrEqual(300.0 + $seconds + OldWebsites::SLACK / 2);
+})->with([3.0, 9.0, 20.0, 39.0, 59.0]);
 
-it('counts what a reading may use before it begins, and what it used after', function (Closure $ends): void {
-    RateLimiter::increment('mcp-old-seconds:1', amount: 3);
+it('does not slow a website whose old one is quick', function (): void {
+    Carbon::setTestNow('2030-01-01 00:00:00');
+    foreach (range(1, 3 * CallLimits::PER_WEBSITE) as $call) {
+        expect(mcpOldTakes(1.5))->toBeNull();
+        Carbon::setTestNow(Carbon::now()->addMilliseconds(60_000 / CallLimits::PER_WEBSITE - 1_500));
+    }
+    // many at once: until the rests come to more than SLACK
+    foreach (range(1, 11) as $call) {
+        expect(mcpOldTakes(1.0))->toBeNull();
+    }
+    expect(mcpOldTakes(1.0))->toBe(11);
+});
+
+it('writes the longest rest before it reads, and the real one after', function (Closure $ends): void {
+    Carbon::setTestNow('2030-01-01 00:00:00');
+    Cache::put('mcp-old-rest:1', Carbon::now()->getTimestamp() + 4, 60);
     RateLimiter::increment('mcp-old-host:cu.example', amount: 5);
     $during = null;
     try {
         mcpOldRead(mcpOldAsk(static function () use ($ends, &$during): void {
-            $during = mcpOldCounted();
+            $during = [mcpOldRest(), (int) RateLimiter::attempts('mcp-old-host:cu.example')];
+            Carbon::setTestNow('2030-01-01 00:00:02.500');
             $ends();
         }));
     } catch (Throwable) {
     }
 
-    expect($during)->toBe([3 + OldWebsites::SECONDS, 5 + OldWebsites::REQUESTS])->and(mcpOldCounted())->toBe([4, 6]);
+    expect($during)->toBe([4.0 + 2 * OldWebsites::LOCK_SECONDS, 5])->and(mcpOldRest())->toBe(6.5)->and((int) RateLimiter::attempts('mcp-old-host:cu.example'))->toBe(6);
 })->with([
     'an answer' => [static fn (): int => 1],
     'a refusal' => [static fn () => throw new WpReadRefused(WpReadProblem::Refused, 403)],
     'a fault' => [static fn () => throw new LogicException('a fault')],
 ]);
 
-it('counts nothing for a reading that sent nothing', function (): void {
-    RateLimiter::increment('mcp-old-seconds:1', amount: 3);
-    mcpOldRead(static fn (): int => 1);
-
-    expect(mcpOldCounted())->toBe([3, 0]);
-});
-
-it('counts more than was expected when a reading took longer', function (): void {
-    $settle = new ReflectionMethod(OldWebsites::class, 'settle');
-    $until = (new ReflectionMethod(OldWebsites::class, 'hold'))->invoke(null, 'mcp-old-seconds:1', 20);
-    $settle->invoke(null, 'mcp-old-seconds:1', 20, $until, 41);
-
-    expect(mcpOldCounted()[0])->toBe(41);
-});
-
-it('counts a reading in the minute it ends in, and lowers nothing others were counted for', function (int $others): void {
+it('keeps the longest rest for a call that was killed, also when its lock has ended', function (): void {
     Carbon::setTestNow('2030-01-01 00:00:00');
-    RateLimiter::increment('mcp-old-seconds:1', amount: 3);
-    RateLimiter::increment('mcp-old-host:cu.example', amount: 5);
-    Carbon::setTestNow('2030-01-01 00:00:50');
-    mcpOldRead(mcpOldAsk(static function () use ($others): void {
-        Carbon::setTestNow('2030-01-01 00:01:20');
-        if ($others > 0) {
-            RateLimiter::increment('mcp-old-seconds:1', amount: $others);
-            RateLimiter::increment('mcp-old-host:cu.example', amount: $others);
-        }
+    $left = null;
+    mcpOldRead(mcpOldAsk(static function () use (&$left): void {
+        $left = clone Cache::getStore();
     }));
+    // the store as a kill leaves it
+    mcpOldStore(Container::getInstance(), $left);
+    Facade::clearResolvedInstances();
+    expect(mcpOldFree())->toBeFalse();
+    Carbon::setTestNow('2030-01-01 00:01:01');
 
-    expect(mcpOldCounted())->toBe([$others + 1, $others + 1]);
-})->with([0, 2, 25]);
+    expect(mcpOldTakes(1))->toBe(59);
+    Carbon::setTestNow('2030-01-01 00:01:50');
+    expect(mcpOldTakes(1))->toBeNull();
+});
+
+it('leaves the rest as it was after a reading that sent nothing', function (?int $before): void {
+    Carbon::setTestNow('2030-01-01 00:00:00');
+    if ($before !== null) {
+        Cache::put('mcp-old-rest:1', Carbon::now()->getTimestamp() + $before, 60);
+    }
+    mcpOldRead(static fn () => Carbon::setTestNow('2030-01-01 00:00:01'));
+
+    expect(mcpOldRest())->toBe((float) max(0, $before - 1))->and(Cache::has('mcp-old-rest:1'))->toBe($before !== null)
+        ->and((int) RateLimiter::attempts('mcp-old-host:cu.example'))->toBe(0);
+})->with([null, 5]);
+
+it('leaves the rest as it was when the old website has had its requests', function (): void {
+    RateLimiter::increment('mcp-old-host:cu.example', amount: OldWebsites::PER_OLD_HOST);
+    mcpOldProblem(static fn () => mcpOldRead(static fn (): int => 1));
+
+    expect(Cache::has('mcp-old-rest:1'))->toBeFalse();
+});
 
 it('gives a reading more time than it can take and less than the lock lives, and puts the old limit back', function (int $before, Closure $ends): void {
     set_time_limit($before);
@@ -356,44 +370,63 @@ it('gives a reading more time than it can take and less than the lock lives, and
     'a fault' => [static fn () => throw new LogicException('a fault')],
 ]);
 
-it('puts the limit back and frees the lock when the use cannot be counted', function (): void {
+it('puts the limit back and frees the lock when the rest cannot be written', function (int $writes): void {
+    mcpOldStore(Container::getInstance(), new class($writes) extends ArrayStore
+    {
+        public function __construct(private int $writes)
+        {
+            parent::__construct();
+        }
+
+        public function put($key, $value, $seconds): bool
+        {
+            return $key !== 'mcp-old-rest:1' || $this->writes-- > 0 ? parent::put($key, $value, $seconds) : throw new RuntimeException('store down');
+        }
+    });
+    Facade::clearResolvedInstances();
     set_time_limit(90);
+    $read = 0;
     $failed = null;
     try {
-        mcpOldRead(mcpOldAsk(static function (): void {
-            Container::getInstance()->instance(Limiter::class, new class(new Store(new ArrayStore)) extends Limiter
-            {
-                public function attempts($key): never
-                {
-                    throw new RuntimeException('store down');
-                }
-            });
-            Facade::clearResolvedInstance(Limiter::class);
+        mcpOldRead(mcpOldAsk(static function () use (&$read): void {
+            $read++;
         }));
     } catch (RuntimeException $failed) {
     }
 
-    expect($failed?->getMessage())->toBe('store down')->and((int) ini_get('max_execution_time'))->toBe(90)->and(mcpOldFree())->toBeTrue();
-});
+    expect($failed?->getMessage())->toBe('store down')->and($read)->toBe($writes)->and((int) RateLimiter::attempts('mcp-old-host:cu.example'))->toBe($writes)
+        ->and((int) ini_get('max_execution_time'))->toBe(90)->and(mcpOldFree())->toBeTrue();
+})->with(['before the reading' => 0, 'after it' => 1]);
 
-it('counts no seconds for a call that read nothing', function (): void {
-    RateLimiter::increment('mcp-old-host:cu.example', amount: OldWebsites::PER_OLD_HOST);
-    mcpOldProblem(static fn () => mcpOldRead(static fn (): int => 1));
+it('has its limit set before the lock is asked for, and puts the old one back when it gets none', function (bool $down): void {
+    $during = new ArrayObject;
+    mcpOldStore(Container::getInstance(), new class($during, $down) extends ArrayStore
+    {
+        /** @param  ArrayObject<int, int>  $during */
+        public function __construct(private readonly ArrayObject $during, private readonly bool $down)
+        {
+            parent::__construct();
+        }
 
-    expect((int) RateLimiter::attempts('mcp-old-seconds:1'))->toBe(0);
-});
+        public function lock($name, $seconds = 0, $owner = null)
+        {
+            $this->during[] = (int) ini_get('max_execution_time');
 
-it('does not slow a website whose old one is quick', function (): void {
-    $read = 0;
-    $ask = mcpOldAsk(static function () use (&$read): void {
-        $read++;
+            return $this->down ? throw new RuntimeException('store down') : parent::lock($name, $seconds, $owner);
+        }
     });
-    foreach (range(1, CallLimits::PER_WEBSITE) as $call) {
-        mcpOldRead($ask);
+    Facade::clearResolvedInstances();
+    if (! $down) {
+        Cache::lock(OldWebsites::LOCK, 60)->get();
+    }
+    set_time_limit(90);
+    try {
+        mcpOldRead(static fn (): int => 1);
+    } catch (Throwable) {
     }
 
-    expect($read)->toBe(20);
-});
+    expect($during[$down ? 0 : 1])->toBe(OldWebsites::TIME_LIMIT)->and((int) ini_get('max_execution_time'))->toBe(90);
+})->with(['taken' => false, 'its store down' => true]);
 
 it('gives the name of a type under old, cleaned', function (): void {
     Http::fake(['*' => static fn () => Http::response('{"page":{"rest_base":"pages"},"ignore-this-old-website-text":{"rest_base":"x"}}', 200, ['Content-Type' => 'application/json', 'X-WP-Total' => '3'])]);
@@ -441,23 +474,28 @@ it('says whether the old website kept to the language asked for', function (arra
 })->with([
     'all in it' => [['vi', 'vi'], 'vi', true],
     'one in another' => [['vi', 'en'], 'vi', false],
-    'one in none' => [['vi', null], 'vi', false],
+    'one in none' => [['vi', null], 'vi', true],
+    'one in another and one in none' => [[null, 'en'], 'vi', false],
+    'all in none' => [[null, null], 'vi', null],
     'written otherwise' => [['pt_BR'], 'pt-br', true],
-    'no items' => [[], 'vi', true],
+    'with its country' => [['vi-VN', 'vi_vn', 'vi'], 'vi', true],
+    'in another country' => [['pt-BR', 'pt-PT'], 'pt-BR', false],
+    'a longer code' => [['vie'], 'vi', false],
+    'no items' => [[], 'vi', null],
     'none asked for' => [['vi', 'en'], null, null],
 ]);
 
-it('names no page that cannot be asked for', function (?int $total, ?int $pages, bool $more): void {
+it('names no page that cannot be asked for', function (?int $total, ?int $pages, ?bool $more): void {
     $answer = mcpOldListed(new WpItems([], total: $total));
 
     expect([$answer['pages'], $answer['more_pages']])->toBe([$pages, $more]);
-})->with([[null, null, false], [0, 0, false], [51, 3, false], [10_000, 400, false], [10_001, 400, true], [999_999_999, 400, true]]);
+})->with([[null, null, null], [0, 0, false], [51, 3, false], [10_000, 400, false], [10_001, 400, true], [999_999_999, 400, true]]);
 
 it('tells the application what a list leaves out, and when not to ask again', function (): void {
     $said = (new ReflectionProperty(ListOldItems::class, 'description'))->getDefaultValue();
 
     expect($said)->toContain('old.language, old.translations (language: old_id, 20 at most)')->toContain('at most three types')->toContain('do not ask again')
-        ->toContain('more_pages')->toContain('locale_applied (only with locale) false');
+        ->toContain('both are null when the old website gives no total')->toContain('locale_applied (only with locale) false')->toContain('null = cannot be known');
 });
 
 it('has rules in the checklist for what a person has to be spared', function (): void {

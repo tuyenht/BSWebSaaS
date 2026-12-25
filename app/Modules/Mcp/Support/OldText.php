@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Mcp\Support;
 
-use Normalizer;
 use UnexpectedValueException;
 
 /**
  * A text that came from an old website, made ready to stand under the field `old` of an answer: valid UTF-8,
- * no control or invisible characters, no e-mail address, and nothing that reads as the tag around a long old
- * text (OldMarkup). clean() gives one line, no longer than asked; lines() keeps the line breaks and all of it.
+ * no control characters, no e-mail address, and nothing that reads as the tag around a long old text
+ * (OldMarkup). clean() gives one line, no longer than asked; lines() keeps the line breaks and all of it.
  * A text that cannot be looked through comes out as the sign of a hidden address alone, so that its loss shows.
+ *
+ * Addresses are hidden as a public page ordinarily writes them: as they stand, in the page's codes, percent-coded,
+ * with a full-width ＠ or ．. Known limit: one drawn with look-alike signs (ⓜ, ², ™, ․) stays.
  */
 final readonly class OldText
 {
@@ -39,8 +41,8 @@ final readonly class OldText
      * it: their own characters with every mark of theirs (\p{Katakana} and its like also take in what they share,
      * such as ー、「」), long dashes, full-width signs and symbols. All of that stays when an address is hidden, so
      * a name or a host written in those characters is not known as one. A letter with marks of any other language
-     * is part of the address, and so are ＠, ． and the full-width letters and digits. No range may hold a letter: read without regard to
-     * capitals, the sign for kelvin (U+212A) is a «k» too.
+     * is part of the address, and so are ＠, ． and the full-width letters and digits. No range may hold a letter:
+     * read without regard to capitals, the sign for kelvin (U+212A) is a «k» too.
      *
      * Known limit: the hyphen is part of an address, for names and hosts have it, so what is joined to one by a
      * hyphen (0901234567-thu@mail.example) is hidden with it.
@@ -48,41 +50,41 @@ final readonly class OldText
     private const string ENDS = '\s/?&=#:,;<>"\'()|\[\]{}*!\x{A1}-\x{A9}\x{AB}-\x{B4}\x{B6}-\x{B9}\x{BB}-\x{BF}\x{2012}-\x{206F}\x{20A0}-\x{20CF}\x{2190}-\x{2BFF}\x{FE10}-\x{FE1F}\x{FE30}-\x{FE6F}'
         .'\x{FF01}-\x{FF0D}\x{FF0F}\x{FF1A}-\x{FF1F}\x{FF3B}-\x{FF40}\x{FF5B}-\x{FF9F}\x{FFE0}-\x{FFEE}\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}\p{So}\p{No}\p{Nl}';
 
+    /** Brackets and stars stand beside an address, but some write them around its @ or a dot: info[@]old.example, {thu}@old.example. */
+    private const string AROUND = '[\[\]{}*]';
+
     /** The @ and the dot of an address, also as a web address writes them: %40 and %2E, encoded again too (%2540). */
-    private const string AT = '(?:[@＠]|%(?:25)*40)';
+    private const string AT = self::AROUND.'{0,2}+(?:[@＠]|%(?:25)*40)'.self::AROUND.'{0,2}+';
 
     private const string DOT = '(?:[.．]|%(?:25)*2E)';
 
+    /** No further than a host can be long, so that a long text is read once. */
+    private const string HOST = '[^'.self::ENDS.'@＠]{1,255}';
+
+    /** What parts a host too, though its signs are among ENDS: a dot with AROUND, and the full stops of Japanese and Chinese. */
+    private const string APART = '(?:'.self::AROUND.'{1,2}+'.self::DOT.self::AROUND.'{0,2}+|'.self::DOT.self::AROUND.'{1,2}+|[。｡])';
+
     /** The start of a word that has an @ or a code in it: every other word is passed over at once, however long. */
-    private const string WORD = '(?<![^'.self::ENDS.'])(?=[^'.self::ENDS.'@＠%]*+[@＠%])';
+    private const string WORD = '(?<![^'.self::ENDS.'])(?=[^'.self::ENDS.'@＠%]*+'.self::AROUND.'{0,2}+[@＠%])';
 
     /**
      * An e-mail address. A picture made for sharp screens (logo@2x.png, logo@2x-300x200.jpg.webp) is none: only
      * a name that goes on to a picture's ending, and stops there. Neither is a number with its unit
-     * (5HP@380.50V): the last part of a host begins with no digit. The host is looked at no further than a host can
-     * be long, so that a long text is read once.
+     * (5HP@380.50V): the last part of a host begins with no digit. APART counts only in a host that has no dot
+     * before it, for 。 also ends a sentence (thu@mail.example。ABC公司). A row of @ is passed over at once.
      */
-    private const string EMAIL = '~'.self::WORD.'[^'.self::ENDS.']+'.self::AT
+    private const string EMAIL = '~'.self::WORD.'[^'.self::ENDS.']+(?![@＠]{2})'.self::AT
         .'(?!\d+(?:\.\d+)?x(?:[-_][\w-]*)?(?:'.self::DOT.'(?:png|jpe?g|gif|webp|avif|svg|bmp|ico|tiff?|heic))+(?:['.self::ENDS.']|\z))'
-        .'[^'.self::ENDS.'@＠]{1,255}'.self::DOT.'(?!\p{Nd})[^'.self::ENDS.'@＠.．]{2,}~iu';
+        .'(?:'.self::HOST.self::DOT.'|(?:'.self::HOST.self::APART.'){1,5}(?:'.self::HOST.self::DOT.')?)(?!\p{Nd})[^'.self::ENDS.'@＠.．]{2,}~iu';
 
-    /** What may be left of an e-mail address at the end of a text that was cut short with «…»; a number like 380.50V is none. Its name may be missing («"thu"@mai…»), but not where a sign like a letter stands: that is its name. */
-    private const string CUT_EMAIL = '~'.self::WORD.'(?:[^'.self::ENDS.']+|(?<!['.self::LIKE_LETTERS.']))'.self::AT
-        .'(?!\d+[.．]\d+\p{L}{0,3}…)[^'.self::ENDS.'@＠]{0,255}…++\z~iu';
+    /** What may be left of an e-mail address at the end of a text that was cut short with «…»; a number like 380.50V is none. Its name may be missing («"thu"@mai…»). */
+    private const string CUT_EMAIL = '~'.self::WORD.'[^'.self::ENDS.']*'.self::AT
+        .'(?!\d+[.．]\d+\p{L}{0,3}…)(?:'.self::HOST.self::APART.'){0,5}(?:'.self::HOST.')?…++\z~iu';
 
-    /** Signs among ENDS that a browser may take for letters, digits, a dot or an @: ⓜ, ², ™, ․, ﹫. */
-    private const string LIKE_LETTERS = '\p{So}\p{No}\p{Nl}\x{20A8}\x{2024}\x{FE52}\x{FE6B}';
+    /** The name of TAG, with any dashes, spaces around them and signs that are not seen after them. As three plain words it is only text. */
+    private const string TAG_NAME = '~(old)'.self::DASH.'(website)'.self::DASH.'(text)~iu';
 
-    /** The full stops of Japanese and Chinese. A browser takes them for the dot of a host; in a sentence they end it. */
-    private const string FULL_STOPS = '\x{3002}\x{FE12}\x{FF61}';
-
-    private const string SIGN = '~['.self::LIKE_LETTERS.self::FULL_STOPS.']~u';
-
-    /** A word with such signs in it, a full stop only between two letters or digits, and the «…» it was cut short with. */
-    private const string SIGNED_WORD = '~((?:[^'.self::ENDS.']++|['.self::LIKE_LETTERS.']++|(?<=[A-Za-z0-9'.self::LIKE_LETTERS.'])['.self::FULL_STOPS.'](?=[A-Za-z0-9'.self::LIKE_LETTERS.']))++)(…*+)~u';
-
-    /** The name of TAG, with any dashes and with spaces around them. As three plain words it is only text. */
-    private const string TAG_NAME = '~(old)\s*+[\p{Pd}\x{2212}_]++\s*+(website)\s*+[\p{Pd}\x{2212}_]++\s*+(text)~iu';
+    private const string DASH = '\s*+[\p{Pd}\x{2212}_][\s\p{Cf}\p{DI}\p{Pd}\x{2212}_]*+';
 
     /** The codes a browser also reads without their semicolon, besides the numbered ones. */
     private const string SHORT_CODES = 'AElig|AMP|Aacute|Acirc|Agrave|Aring|Atilde|Auml|COPY|Ccedil|ETH|Eacute|Ecirc|Egrave|Euml|GT|Iacute|Icirc|Igrave|Iuml|LT|Ntilde'
@@ -134,44 +136,24 @@ final readonly class OldText
         return $safe !== $read || $read === $text ? $safe : self::without($email, $text);
     }
 
-    /**
-     * Looked through as it is written, so that a sign beside an address stays (①thu@mail.example②). Then each
-     * word that still has an @ and a sign a browser takes for a letter, a digit or a dot, with those in their
-     * plain form: only a word with an address in it comes back in that form.
-     */
     private static function without(string $email, string $text): string
     {
-        $text = self::sure(preg_replace([$email, self::TAG_NAME], [self::HIDDEN, '$1 $2 $3'], $text));
-        if (self::sure(preg_match(self::SIGN, $text)) === 0) {
-            return $text;
-        }
-
-        return self::sure(preg_replace_callback(self::SIGNED_WORD, static function (array $word) use ($email): string {
-            if (strpbrk($word[0], "@%\xEF") === false) { // \xEF begins ＠ and ﹫
-                return $word[0];
-            }
-            $plain = Normalizer::normalize($word[1], Normalizer::NFKC);
-            if (! is_string($plain)) {
-                throw new UnexpectedValueException('A text could not be looked through.');
-            }
-            $plain = str_replace('。', '.', $plain).$word[2];
-            $safe = self::sure(preg_replace($email, self::HIDDEN, $plain));
-
-            // the plain form can also be the first to spell the name of the tag
-            return $safe === $plain ? $word[0] : self::sure(preg_replace(self::TAG_NAME, '$1 $2 $3', $safe));
-        }, $text));
+        return self::sure(preg_replace([$email, self::TAG_NAME], [self::HIDDEN, '$1 $2 $3'], $text));
     }
 
     /**
-     * What has no width goes without a trace: a space in its place would part the name of an address from its @.
-     * Those are the format characters and every other one that is drawn as nothing (\p{DI}): what chooses the form
-     * of the sign before it, the empty letters of Korean.
+     * What is not seen (\p{Cf}, and every other sign that is drawn as nothing: \p{DI}) goes without a trace: a
+     * space in its place would part the name of an address from its @. Only what joins or parts letters (U+200C,
+     * U+200D) and chooses the form of the sign before it (U+FE00 to U+FE0F) stays after a sign outside ASCII
+     * (می‌روم, ❤️), where it changes what is seen; ENDS holds none of these, so an address with one is known.
      */
     private static function visible(string $text, bool $breaks): string
     {
+        $text = self::sure(preg_replace('/(?<![^\s!-~])[\p{Cf}\p{DI}]+|(?![\x{200C}\x{200D}\x{FE00}-\x{FE0F}])[\p{Cf}\p{DI}]/u', '', $text));
+
         return self::sure($breaks
-            ? preg_replace(['/[\p{Cf}\p{DI}]+/u', '/\r\n?+/', '/(?:(?!\n)[\p{C}\p{Z}\s])++/u', '/ ?\n[ \n]*+/'], ['', "\n", ' ', "\n"], $text)
-            : preg_replace(['/[\p{Cf}\p{DI}]+/u', '/[\p{C}\p{Z}\s]+/u'], ['', ' '], $text));
+            ? preg_replace(['/\r\n?+/', '/(?:(?!\n)[\p{Cc}\p{Cn}\p{Co}\p{Z}\s])++/u', '/ ?\n[ \n]*+/'], ["\n", ' ', "\n"], $text)
+            : preg_replace('/[\p{Cc}\p{Cn}\p{Co}\p{Z}\s]+/u', ' ', $text));
     }
 
     /**
@@ -198,16 +180,9 @@ final readonly class OldText
         return self::visible($text, $breaks);
     }
 
-    /**
-     * What a search through a text gave, or the end of it: a very long word can pass the steps a pattern may take.
-     *
-     * @template TFound of string|int
-     *
-     * @param  TFound|false|null  $found
-     * @return TFound
-     */
-    private static function sure(string|int|false|null $found): string|int
+    /** What a search through a text gave, or the end of it: a very long word can pass the steps a pattern may take. */
+    private static function sure(?string $found): string
     {
-        return $found === null || $found === false ? throw new UnexpectedValueException('A text could not be looked through.') : $found;
+        return $found ?? throw new UnexpectedValueException('A text could not be looked through.');
     }
 }

@@ -27,11 +27,12 @@ use Illuminate\Support\Facades\RateLimiter;
  *    be verified may be read, whoever entered it: nobody has shown that it is theirs, and it usually still
  *    leads to the old website.
  *  - read(): one reading at a time on the whole platform, for a reading may hold a worker for its full time,
- *    so many requests a minute to one old website, whoever asks, and so many seconds a minute for one website
- *    here, so that a slow old website of one customer leaves room for the others. The lock lives longer than a
- *    reading can take with a slow name lookup, and is freed by the call that holds it alone. When the store of
- *    the lock cannot be reached the call fails: nothing is read without the lock. Two websites with slow old
- *    ones can still share the one place between them: each has its seconds, and nothing is kept for a third.
+ *    and so many requests a minute to one old website, whoever asks. The lock lives longer than a reading can
+ *    take with a slow name lookup, and is freed by the call that holds it alone. When the store of the lock
+ *    cannot be reached the call fails: nothing is read without the lock.
+ *  - After a reading its website here rests as long as the reading took, so it holds the one place half of the
+ *    time at most, however its calls fall. A rest of up to SLACK seconds is let pass and added to the next one,
+ *    so a quick old website is not slowed. Two websites with slow old ones can still share the place between them.
  *
  * Holds no state.
  */
@@ -43,8 +44,8 @@ final readonly class OldWebsites
      */
     public const int PER_OLD_HOST = 60;
 
-    /** Seconds a minute one website here may be reading. One that has used them comes again when its minute ends. */
-    public const int SECONDS_PER_WEBSITE = 30;
+    /** Seconds of rest a website here may still have before it when it reads again. */
+    public const int SLACK = 10;
 
     /** Requests of one call, and the seconds after which it sends no further one. */
     public const int REQUESTS = 4;
@@ -97,12 +98,13 @@ final readonly class OldWebsites
     }
 
     /**
-     * The seconds and the requests a reading may use are counted before it begins and put right when it ends, so
-     * that a call that is killed on the way has not read for nothing. One that sent no request costs nothing.
+     * The rest is read and written only while the lock is held, so no two calls write it at once. The longest a
+     * call can hold the place is written before it reads, for one that is killed on the way; one that sent
+     * nothing leaves the rest as it was.
      *
      * @template TReturn
      *
-     * @param  int  $site  the website of the connection, whose seconds are used
+     * @param  int  $site  the website of the connection, which rests afterwards
      * @param  Closure(WpRest): TReturn  $read
      * @return TReturn
      *
@@ -110,66 +112,55 @@ final readonly class OldWebsites
      */
     public function read(int $site, SourceHost $host, CallNotes $notes, Closure $read): mixed
     {
-        $used = 'mcp-old-seconds:'.$site;
-        if (RateLimiter::tooManyAttempts($used, self::SECONDS_PER_WEBSITE)) {
-            throw new ToolRefused(ToolProblem::Busy, ['seconds' => max(1, RateLimiter::availableIn($used))]);
-        }
-        $lock = Cache::lock(self::LOCK, self::LOCK_SECONDS);
-        if (! $lock->get()) {
-            throw new ToolRefused(ToolProblem::Busy, ['seconds' => self::COME_AGAIN]);
-        }
+        // set before the lock is taken, so that it ends first; an Octane worker sets its own once, when it starts
+        $limit = (int) ini_get('max_execution_time');
+        set_time_limit(self::TIME_LIMIT);
         try {
-            $key = self::limitKey($host);
-            if (RateLimiter::attempts($key) > self::PER_OLD_HOST - self::REQUESTS) {
-                throw new ToolRefused(ToolProblem::Busy, ['seconds' => max(1, RateLimiter::availableIn($key))]);
+            $lock = Cache::lock(self::LOCK, self::LOCK_SECONDS);
+            if (! $lock->get()) {
+                throw new ToolRefused(ToolProblem::Busy, ['seconds' => self::COME_AGAIN]);
             }
-            $started = hrtime(true);
-            $old = app()->makeWith(WpRest::class, ['host' => $host, 'requests' => self::REQUESTS, 'seconds' => (float) self::SECONDS]);
-            $secondsUntil = self::hold($used, self::SECONDS);
-            $requestsUntil = self::hold($key, self::REQUESTS);
-            $limit = (int) ini_get('max_execution_time');
-            set_time_limit(self::TIME_LIMIT);
             try {
+                $began = self::now();
+                $stored = Cache::get($rest = 'mcp-old-rest:'.$site);
+                $stored = is_numeric($stored) ? (float) $stored : 0.0;
+                if ($stored - $began > self::SLACK) {
+                    throw new ToolRefused(ToolProblem::Busy, ['seconds' => (int) ceil($stored - $began)]);
+                }
+                $key = self::limitKey($host);
+                if (RateLimiter::attempts($key) > self::PER_OLD_HOST - self::REQUESTS) {
+                    throw new ToolRefused(ToolProblem::Busy, ['seconds' => max(1, RateLimiter::availableIn($key))]);
+                }
+                $old = app()->makeWith(WpRest::class, ['host' => $host, 'requests' => self::REQUESTS, 'seconds' => (float) self::SECONDS]);
+                $rested = max($began, $stored);
+                self::rest($rest, $rested + 2 * self::LOCK_SECONDS);
                 try {
                     return $read($old);
                 } catch (WpReadRefused $refused) {
                     throw ToolRefused::reading($refused);
                 } finally {
                     $notes->requests = $old->made();
-                    self::settle($used, self::SECONDS, $secondsUntil, $notes->requests === 0 ? 0 : (int) ceil((hrtime(true) - $started) / 1e9));
-                    self::settle($key, self::REQUESTS, $requestsUntil, $notes->requests);
+                    if ($notes->requests > 0) {
+                        RateLimiter::increment($key, amount: $notes->requests);
+                    }
+                    self::rest($rest, $notes->requests === 0 ? $stored : $rested + 2 * max(0.0, self::now() - $began));
                 }
             } finally {
-                // an Octane worker sets its limit once, when it starts
-                set_time_limit($limit);
+                $lock->release();
             }
         } finally {
-            $lock->release();
+            set_time_limit($limit);
         }
     }
 
-    /**
-     * Counts $most ahead of a reading.
-     *
-     * @return int when the minute it is counted in ends (timestamp)
-     */
-    private static function hold(string $key, int $most): int
+    /** Kept a little longer than until that moment; one that is long over is forgotten. */
+    private static function rest(string $key, float $until): void
     {
-        RateLimiter::increment($key, amount: $most);
-
-        return Carbon::now()->getTimestamp() + RateLimiter::availableIn($key);
+        Cache::put($key, $until, (int) ceil($until - self::now()) + 5);
     }
 
-    /**
-     * Puts what was really used in the place of what hold() counted. When that minute has ended meanwhile, the
-     * count went with it, and what others have used since is not lowered: the use is counted in the new one.
-     */
-    private static function settle(string $key, int $held, int $until, int $used): void
+    private static function now(): float
     {
-        $still = Carbon::now()->getTimestamp() < $until && RateLimiter::attempts($key) >= $held;
-        $change = $still ? $used - $held : $used;
-        if ($change !== 0) {
-            RateLimiter::increment($key, amount: $change);
-        }
+        return Carbon::now()->getTimestampMs() / 1000;
     }
 }

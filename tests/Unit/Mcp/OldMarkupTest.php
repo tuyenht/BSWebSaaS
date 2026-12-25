@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 use App\Modules\Import\Support\OldHtmlLimit;
+use App\Modules\Import\WordPress\WpHtml;
 use App\Modules\Mcp\Support\AnswerLength;
 use App\Modules\Mcp\Support\OldMarkup;
+use App\Modules\Mcp\Support\OldText;
 use App\Modules\Mcp\Support\OldTextParts;
 
 /*
@@ -73,6 +75,21 @@ it('reads many links with a picture alone in one go', function (): void {
     expect(mcpOldMarkup('<p>'.implode('', array_map($link, range(1, 12_000))).'</p>') === '<p>'.rtrim(str_repeat('[…] ', 12_000)).'</p>')->toBeTrue();
 });
 
+it('reads half a million characters of accents on one letter in no time', function (string $accents): void {
+    $began = hrtime(true);
+    $pieces = OldMarkup::pieces(WpHtml::of('<p>²@a'.$accents.'</p>', ['old.example'])->html);
+    $page = (hrtime(true) - $began) / 1e9;
+    $began = hrtime(true);
+    OldText::clean('²@a'.$accents, OldText::EXCERPT);
+
+    expect($pieces)->toBeArray()->and(strlen(implode('', (array) $pieces)))->toBeGreaterThan(300_000)
+        ->and($page)->toBeLessThan(2.0)->and((hrtime(true) - $began) / 1e9)->toBeLessThan(2.0);
+})->with([
+    'with a sign that is not seen between them' => fn (): string => str_repeat(str_repeat("\u{301}\u{323}", 4)."\u{200B}", 27_000),
+    'with an empty tag between them' => fn (): string => str_repeat(str_repeat("\u{301}\u{323}", 4).'<b></b>', 22_000),
+    'coded twice' => fn (): string => str_repeat('&amp;#769;&amp;#803;', 26_000),
+]);
+
 it('loses nothing beside an address in a text without spaces', function (string $html, string $simple): void {
     expect(mcpOldMarkup($html))->toBe($simple);
 })->with([
@@ -87,6 +104,7 @@ it('gives no e-mail address, wherever it is hidden', function (string $html): vo
     'plain' => ['<p>Hỏi thu@mail.example</p>'],
     'in the page\'s code' => ['<p>Hỏi thu&#64mail&#46;example</p>'],
     'coded twice' => ['<p>Hỏi thu&amp;#64;mail.example</p>'],
+    'in brackets' => ['<p>Hỏi thu[@]<b>mail</b>.example</p>'],
     'in bold in part' => ['<p>Hỏi <b>thu</b>@<i>mail</i>.example</p>'],
     'a link in part' => ['<p>Hỏi <a href="/a">thu</a>@mail.example</p>'],
     'two links' => ['<p>Hỏi <a href="/a">thu@</a><a href="/b">mail.example</a></p>'],

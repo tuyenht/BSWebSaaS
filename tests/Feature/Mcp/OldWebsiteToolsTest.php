@@ -184,8 +184,8 @@ it('lists a page of items with what was imported of them here', function (): voi
 
     expect(array_keys($answer))->toBe(['total', 'pages', 'more_pages', 'items', 'not_shown', 'unreadable', 'texts_read', 'locale_applied'])
         ->and([$answer['total'], $answer['pages'], $answer['not_shown'], $answer['unreadable'], $answer['texts_read'], $answer['more_pages']])->toBe([51, 3, [], 1, true, false])
-        // the second one has no language
-        ->and($answer['locale_applied'])->toBeFalse()
+        // the second one names no language
+        ->and($answer['locale_applied'])->toBeTrue()
         ->and($answer['items'][0])->toBe([
             'old_id' => 7, 'parent_old_id' => 3,
             'words' => 4, 'pictures' => 1, 'forms' => 1, 'leftover_codes' => 1, 'imported' => ['en' => 'created', 'vi' => 'created'],
@@ -423,21 +423,21 @@ it('limits the requests to one old website over every website here', function ()
     expect($seen)->toHaveCount(1);
 });
 
-it('lets a website read for so many seconds a minute, and another one after it', function (string $tool): void {
+it('has a website rest after a slow reading, and no other one', function (string $tool): void {
     $seen = mcpOldFake([mcpOldEntry(7)]);
-    RateLimiter::increment('mcp-old-seconds:1', amount: OldWebsites::SECONDS_PER_WEBSITE);
+    Cache::put('mcp-old-rest:1', now()->getTimestamp() + OldWebsites::SLACK + 20, 60);
     $other = mcpToken($this->user, mcpRegistered(), MCP_SITE_B);
 
     expect(mcpToolRefused(mcpOldCall($this->token, $tool), 'busy'))->toMatch('/wait \d+ seconds/')->and($seen)->toHaveCount(0);
     mcpAnswer(mcpOldCall($other, $tool, ulid: MCP_SITE_B));
-    expect((int) RateLimiter::attempts('mcp-old-seconds:2'))->toBe(1);
+    expect(Cache::has('mcp-old-rest:2'))->toBeTrue();
 })->with('tools that read an old website');
 
-it('counts the seconds of a reading that was refused or failed', function (Closure $answer, string $code): void {
+it('has a website rest after a reading that was refused or failed', function (Closure $answer, string $code): void {
     Http::fake(['*' => $answer]);
     mcpToolRefused(mcpOldCall($this->token, 'read_old_item'), $code);
 
-    expect((int) RateLimiter::attempts('mcp-old-seconds:1'))->toBe(1);
+    expect(Cache::has('mcp-old-rest:1'))->toBeTrue()->and((float) Cache::get('mcp-old-rest:1'))->toBeLessThan(now()->getTimestamp() + OldWebsites::LOCK_SECONDS);
 })->with([
     'refused' => [static fn () => Http::response('{}', 403, ['Content-Type' => 'application/json']), 'old_site_refused'],
     'a fault' => [static fn () => throw new LogicException('a fault'), 'fault'],
