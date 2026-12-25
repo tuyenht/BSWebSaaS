@@ -443,8 +443,47 @@ it('leaves a field out with an @if, so the fields after it keep their places on 
     // Livewire marks an @if's place and matches the page by it; after a @continue there is no mark, and the
     // next field takes over the input of the one left out
     expect((string) file_get_contents(app_path('Modules/Admin/resources/views/livewire/entries/partials/builder/block-form.blade.php')))
-        ->toMatch('/@if \(! .*ProductPicker::idle/')
-        ->not->toMatch('/@continue\(.*ProductPicker::idle/');
+        ->toMatch('/@if \(! .*FieldGroups::idle/')
+        ->not->toMatch('/@continue\(.*FieldGroups::idle/');
+});
+
+it('says on a plan without products that the chosen ones are kept, with no search and nothing to drop them for', function (): void {
+    config(['tenancy.writes_by_plan' => true]);   // the test website is on no plan, which gives no products
+    app(Tenancy::class)->enter(1, function (): void {
+        $live = pickerProduct('Trục vít');
+        $draft = pickerProduct('Bánh răng', 'draft');
+        $keys = [strtoupper($live->ulid), strtoupper($draft->ulid)];
+
+        $c = pickerBuilder()->set('blocks', pickerGrid($keys))
+            ->assertSee('Trục vít')
+            ->assertSee(__('entries.pick_products_plan'))
+            // a draft would not come back with the plan: only its own row says so
+            ->assertSeeHtml('id="pb-gone-0-1">'.e(__('entries.product_pick_gone')))
+            ->assertDontSeeHtml('id="pb-gone-0-0">'.e(__('entries.product_pick_gone')))
+            ->assertDontSee('Sản phẩm không còn')
+            ->assertDontSeeHtml('productQuery.0')
+            ->call('openProductSearch', 0)
+            ->assertDontSee(__('entries.pick_products_no_match'))
+            ->call('removePickedProduct', 0, 1)
+            ->assertSet('blocks.0.props.product_keys', [$keys[0]]);
+        expect(pickerJs($c))->toContain('pb-pp-0-0-del');
+
+        // the only one left: no row and no search to go to, so the list itself takes the focus
+        $c->call('removePickedProduct', 0, 0)->assertSeeHtml('id="pb-pp-0-list"');
+        expect(pickerJs($c))->toContain('pb-pp-0-list');
+
+        // a member who may not see products is told that, not that the product is gone (no plan gives one
+        // page, which the builder above has taken: this one's is made before the plan counts)
+        config(['tenancy.writes_by_plan' => false]);
+        $other = pickerBuilder(['entries.create', 'entries.edit.any']);
+        config(['tenancy.writes_by_plan' => true]);
+        // a product nobody has read yet: the picker remembers one member's answers for the length of a
+        // request, and a test is one request for both members
+        $other->set('blocks', pickerGrid([strtoupper(pickerProduct('Vòng bi')->ulid)]))
+            ->assertSee('Sản phẩm bạn không có quyền xem')
+            ->assertDontSee('Vòng bi')
+            ->assertDontSee('Sản phẩm không còn');
+    });
 });
 
 it('closes the product search when another block form is opened', function (): void {
