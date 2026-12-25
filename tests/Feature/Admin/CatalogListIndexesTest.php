@@ -72,18 +72,25 @@ function productPageQuery(array $params): array
 
 /**
  * The index scans Postgres plans for $sql, in the current tenancy context, when a full table read
- * is ruled out: [index name, index condition] each.
+ * is ruled out: [index name, index condition] each. With $inOrder a sort is ruled out too wherever an index gives
+ * the order (on a small table Postgres may rightly sort instead), and each sort left is listed as ['Sort', ''].
  *
  * @param  array<int, mixed>  $bindings
  * @return list<array{0: string, 1: string}>
  */
-function productPlannedScans(string $sql, array $bindings): array
+function productPlannedScans(string $sql, array $bindings, bool $inOrder = false): array
 {
-    return DB::transaction(function () use ($sql, $bindings): array {
+    return DB::transaction(function () use ($sql, $bindings, $inOrder): array {
         DB::statement('SET LOCAL enable_seqscan = off');
+        if ($inOrder) {
+            DB::statement('SET LOCAL enable_sort = off');
+        }
         $plan = json_decode((string) array_values((array) DB::selectOne('EXPLAIN (FORMAT JSON) '.$sql, $bindings))[0], true);
         $scans = [];
-        $walk = function (array $node) use (&$walk, &$scans): void {
+        $walk = function (array $node) use (&$walk, &$scans, $inOrder): void {
+            if ($inOrder && in_array($node['Node Type'], ['Sort', 'Incremental Sort'], true)) {
+                $scans[] = ['Sort', ''];
+            }
             if (isset($node['Index Name'])) {
                 $scans[] = [(string) $node['Index Name'], (string) ($node['Index Cond'] ?? '')];
             }
@@ -193,7 +200,7 @@ it('plans the lists of a product block on the index of their order, one walk for
     app(Tenancy::class)->enter(1, function (): void {
         SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'mode'], ['value' => ['value' => 'commerce']]); // with prices shown
         // how many times the statement reads each index
-        $plans = static function (array $props): array {
+        $plans = static function (array $props, bool $inOrder = false): array {
             $sent = null;
             DB::listen(function (QueryExecuted $query) use (&$sent): void {
                 if ($sent === null && str_contains($query->sql, '"products"') && str_contains($query->sql, 'limit ')) {
@@ -203,17 +210,18 @@ it('plans the lists of a product block on the index of their order, one walk for
             app(ProductGridComponent::class)->data($props + ['limit' => 6, 'locale' => 'vi']);
             expect($sent)->not->toBeNull('The block sent no list query.');
 
-            return array_count_values(array_column(productPlannedScans($sent['sql'], $sent['bindings']), 0));
+            return array_count_values(array_column(productPlannedScans($sent['sql'], $sent['bindings'], $inOrder), 0));
         };
 
         // by price: the products at their own price and those without one; by sale price: those on sale and the next change
         expect($plans(['sort' => 'price_asc']))->toMatchArray(['products_live_price_idx' => 2, 'products_live_sale_price_idx' => 2])
             ->and($plans(['sort' => 'price_asc', 'on_sale_only' => true]))->toMatchArray(['products_live_sale_price_idx' => 2])
+            // each part below can be read in its index's order: the one sort left puts the few rows of the parts together
             // by name: one walk of the names, and one more for the products out of stock
-            ->and($plans(['sort' => 'title']))->toMatchArray(['product_translations_name_icu_idx' => 1])
-            ->and($plans(['sort' => 'title', 'out_of_stock' => 'last']))->toMatchArray(['product_translations_name_icu_idx' => 2])
+            ->and($plans(['sort' => 'title'], true))->toMatchArray(['product_translations_name_icu_idx' => 1, 'Sort' => 1])
+            ->and($plans(['sort' => 'title', 'out_of_stock' => 'last'], true))->toMatchArray(['product_translations_name_icu_idx' => 2, 'Sort' => 1])
             // by date: the featured and the others; each of those in stock and out of it
-            ->and($plans(['sort' => 'featured']))->toMatchArray(['products_site_id_status_published_at_id_index' => 2])
-            ->and($plans(['sort' => 'featured', 'out_of_stock' => 'last']))->toMatchArray(['products_site_id_status_published_at_id_index' => 4]);
+            ->and($plans(['sort' => 'featured'], true))->toMatchArray(['products_site_id_status_published_at_id_index' => 2, 'Sort' => 1])
+            ->and($plans(['sort' => 'featured', 'out_of_stock' => 'last'], true))->toMatchArray(['products_site_id_status_published_at_id_index' => 4, 'Sort' => 1]);
     });
 });

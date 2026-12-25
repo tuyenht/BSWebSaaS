@@ -235,6 +235,8 @@ it('asks what to do with products that are out of stock where the website lists 
 
         $c->set('blocks.0.props.out_of_stock', 'last')->assertHasNoErrors();
         expect(blfStock($c))->toBe(['show' => false, 'last' => true, 'hide' => false]);
+        // a value that is none of the three draws as «Vẫn hiện», so that is the one ticked
+        expect(blfStock(blfBuilder('product_grid', ['out_of_stock' => 'gone'])))->toBe(['show' => true, 'last' => false, 'hide' => false]);
         $c->set('blocks.0.props.source', 'picked');
         expect(blfStock($c))->toBe([])->and($c->get('blocks.0.props'))->toHaveKey('out_of_stock', 'last');
 
@@ -277,3 +279,19 @@ it('says the order of the list in its source\'s sentence and in the closed group
     'a category by name' => ['product_grid', ['sort' => 'title', 'source' => 'category'], 'entries.pb.src_hint_category_title', 'A→Z'],
     'articles by title' => ['entry_grid', ['sort' => 'title'], 'entries.pb.src_hint_posts_category_title', 'A→Z'],
 ]);
+
+it('says where products without a price and those out of stock stand in an order by price', function (string $source): void {
+    app(Tenancy::class)->enter(1, function () use ($source): void {
+        blfCommerce();
+        $props = ['source' => $source, 'taxonomy_key' => blfCategory(), 'sort' => 'price_asc'];
+        [$plain, $last] = [__("entries.pb.src_hint_{$source}_price"), __("entries.pb.src_hint_{$source}_price_last")];
+
+        blfBuilder('product_grid', $props)->assertSee($plain)->assertDontSee($last)
+            ->set('blocks.0.props.out_of_stock', 'last')->assertSee($last)->assertDontSee($plain);
+    });
+})->with(['latest', 'category']);
+
+it('names the order by title of an article list the same in its choice and its sentence', function (string $locale, string $words): void {
+    expect(__('entries.opt_sort_title', [], $locale))->toContain($words)
+        ->and(__('entries.pb.src_hint_posts_category_title', [], $locale))->toContain($words);
+})->with([['en', 'ame A → Z'], ['ja', '名前順（A → Z）'], ['zh', '名称 A → Z']]);

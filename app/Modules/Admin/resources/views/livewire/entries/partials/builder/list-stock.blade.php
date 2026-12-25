@@ -1,12 +1,13 @@
 {{-- What a product grid does with a product that is out of stock (board 27): three choices in a row, as an article
-     grid's source is (entry-source). A block saved without the key shows «Vẫn hiện» chosen, as the page draws it.
+     grid's source is (entry-source). A block saved without the key, or with a value that is none of the three,
+     shows «Vẫn hiện» chosen, as the page draws it.
      A website that hides such products everywhere leaves nothing to choose: one line says so. Takes $i, $block
      and $idp from block-form. --}}
 @if (app(\App\Modules\Catalog\Support\CatalogMode::class)->hidesOutOfStock())
 <p class="m-0 text-caption text-text-muted" wire:key="ls-{{ $i }}-site">{{ __('entries.pb.out_of_stock_site') }}</p>
 @else
 @php
-    $lsUnsaved = ! isset($block['props']['out_of_stock']);
+    $lsUnsaved = ! in_array($block['props']['out_of_stock'] ?? null, \App\Modules\Theme\Components\SectionProps::PRODUCT_OUT_OF_STOCK, true);
     $lsId = ($idp ?? '').'ls-'.$i;
 @endphp
 <fieldset class="m-0 min-w-0 border-0 p-0" role="radiogroup" aria-labelledby="{{ $lsId }}-label" wire:key="ls-{{ $i }}">

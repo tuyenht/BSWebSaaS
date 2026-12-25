@@ -15485,6 +15485,8 @@
     "entries.pb.offset_hint_products": "Dùng khi trang có hai khối cùng danh mục, để khối sau không lặp lại sản phẩm của khối trước.",
     "entries.pb.src_hint_latest_price": "Hiện sản phẩm của website theo giá khách thấy. Sản phẩm chưa có giá xếp cuối.",
     "entries.pb.src_hint_category_price": "Chỉ hiện sản phẩm trong danh mục chọn bên dưới, theo giá khách thấy. Sản phẩm chưa có giá xếp cuối.",
+    "entries.pb.src_hint_latest_price_last": "Hiện sản phẩm của website theo giá khách thấy. Sản phẩm chưa có giá đứng sau sản phẩm có giá, sản phẩm hết hàng xếp cuối cùng.",
+    "entries.pb.src_hint_category_price_last": "Chỉ hiện sản phẩm trong danh mục chọn bên dưới, theo giá khách thấy. Sản phẩm chưa có giá đứng sau sản phẩm có giá, sản phẩm hết hàng xếp cuối cùng.",
     "entries.pb.src_hint_latest_featured": "Hiện sản phẩm nổi bật trước, rồi đến các sản phẩm còn lại. Trong mỗi nhóm, sản phẩm mới nhất đứng trước.",
     "entries.pb.src_hint_category_featured": "Chỉ hiện sản phẩm trong danh mục chọn bên dưới: sản phẩm nổi bật trước, rồi đến các sản phẩm còn lại.",
     "entries.pb.src_hint_latest_title": "Hiện sản phẩm của website theo tên, từ A → Z.",

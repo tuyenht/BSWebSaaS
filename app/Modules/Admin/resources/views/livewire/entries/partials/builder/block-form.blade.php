@@ -254,7 +254,11 @@
                     ? __('entries.pb.src_hint_'.\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES)
                         .(\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES) === 'picked' ? '' : match (\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'sort', \App\Modules\Theme\Components\SectionProps::PRODUCT_SORTS)) {
                             'oldest' => '_oldest',
-                            'price_asc', 'price_desc' => app(\App\Modules\Catalog\Support\CatalogMode::class)->showsPrice() ? '_price' : '',
+                            'price_asc', 'price_desc' => match (true) {
+                                ! app(\App\Modules\Catalog\Support\CatalogMode::class)->showsPrice() => '',
+                                \App\Modules\Catalog\Components\ProductGridComponent::soldOut($block['props'] ?? []) === 'last' => '_price_last',
+                                default => '_price',
+                            },
                             'featured' => '_featured',
                             'title' => '_title',
                             default => '',

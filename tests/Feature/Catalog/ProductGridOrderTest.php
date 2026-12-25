@@ -276,14 +276,15 @@ it('reads the clock once for a draw, and once for a product\'s own offer', funct
             app()->forgetInstance(NextPriceChange::class);
             $asked = 0;
             CarbonImmutable::setTestNow(static function () use (&$asked, $starts): CarbonImmutable {
+                // who asks: the first caller behind Carbon, now() and the Date facade. A stored date read by Eloquent
+                // asks the test clock too, and is no reading of the time.
                 foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) as $frame) {
                     $file = $frame['file'] ?? '';
-                    if ($file === '' || $file === __FILE__ || str_contains($file, '/vendor/')) {
-                        continue;
-                    }
-                    $asked += str_contains($file, '/Modules/Catalog/') ? 1 : 0;
+                    if ($file !== '' && preg_match('#/vendor/nesbot/carbon/|/Illuminate/(?:Foundation/helpers|Support/(?:functions|DateFactory|Facades/(?:Date|Facade)))\.php$#', $file) !== 1) {
+                        $asked += str_contains($file, '/app/Modules/Catalog/') ? 1 : 0;
 
-                    break;
+                        break;
+                    }
                 }
 
                 return $asked > 1 ? $starts->addMinute() : $starts->subMinute();
