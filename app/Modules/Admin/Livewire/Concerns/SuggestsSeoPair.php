@@ -9,8 +9,10 @@ use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\SeoPair;
 use App\Modules\Shared\Ai\SeoSource;
 use App\Modules\Shared\Support\Cast;
+use Closure;
 use Livewire\Attributes\Locked;
 
 /**
@@ -76,17 +78,20 @@ trait SuggestsSeoPair
     /**
      * Ask the AI for a pair and keep it as the preview. ok: there is a new one, charged; failed: the AI was asked and
      * gave none; said: the sentence for the person. A refusal before the call leaves a preview already there.
+     * $given and $keep: AiSeoRun::run.
      *
+     * @param  (Closure(): bool)|null  $given
+     * @param  (Closure(SeoPair, int): void)|null  $keep
      * @return array{ok: bool, failed: bool, said: string}
      */
-    private function seoAsk(): array
+    private function seoAsk(?Closure $given = null, ?Closure $keep = null): array
     {
         $this->seoAuthorize();
         $locked = $this->seoLocked();
         if ($locked !== null) {
             return ['ok' => false, 'failed' => false, 'said' => $locked];
         }
-        $result = app(AiSeoRun::class)->run($this->seoSource(), $this->locale, $this->seoJob(), $this->seoNoContent());
+        $result = app(AiSeoRun::class)->run($this->seoSource(), $this->locale, $this->seoJob(), $this->seoNoContent(), $given, $keep);
         if ($result['state'] !== null) {
             $this->seoWordsRead($result['state']);
             $this->aiQuotaShown($result['state']);

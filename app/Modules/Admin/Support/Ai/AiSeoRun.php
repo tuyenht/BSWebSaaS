@@ -12,6 +12,7 @@ use App\Modules\Shared\Ai\SeoPair;
 use App\Modules\Shared\Ai\SeoSource;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use Closure;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -72,9 +73,11 @@ final readonly class AiSeoRun
      * refused before the call, with the reason in `message`.
      *
      * @param  string  $noContent  the sentence for an item with no text yet
+     * @param  (Closure(): bool)|null  $given  asked once this job is held by nobody else: whether its pair came meanwhile, so that none is asked for (a refusal with no message)
+     * @param  (Closure(SeoPair, int): void)|null  $keep  told of the pair and its words once the charge is committed, before the job is let go
      * @return Result
      */
-    public function run(SeoSource $source, string $locale, string $job, string $noContent): array
+    public function run(SeoSource $source, string $locale, string $job, string $noContent, ?Closure $given = null, ?Closure $keep = null): array
     {
         $why = match (true) {
             ! AiGateway::enabled(AiTask::SeoPair) => __('entries.seo_ai.off'),
@@ -106,6 +109,9 @@ final readonly class AiSeoRun
         $reached = false;
         $charged = false;
         try {
+            if ($given !== null && $given()) {
+                return self::refuse('');
+            }
             // built before anything is held: a fault reading the website's own data is not the AI's
             $source = $source->withBrand($this->brief->site($locale, $locale)['brand']);
             $why = match ($this->ai->reserve($slot, $units, $state['limit'])) {
@@ -151,7 +157,13 @@ final readonly class AiSeoRun
         // the charge commits with the request; should its transaction roll back, the hold row is back and
         // goes at once, and the paid call counts toward the pause
         $ai = $this->ai;
-        DB::afterCommit(static fn () => $slot->release());
+        DB::afterCommit(static function () use ($slot, $keep, $pair, $words): void {
+            try {
+                $keep !== null && $keep($pair, $words);
+            } finally {
+                $slot->release();
+            }
+        });
         DB::afterRollBack(static function () use ($ai, $slot): void {
             $ai->failed(AiTask::SeoPair, $slot->siteId);
             $slot->unsettled();

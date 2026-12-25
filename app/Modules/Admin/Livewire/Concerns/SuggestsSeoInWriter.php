@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Concerns;
 
+use App\Modules\Admin\Support\Ai\AiSeoRun;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Shared\Ai\SeoPair;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
@@ -39,14 +40,23 @@ trait SuggestsSeoInWriter
         if ($at !== $this->seoPairMark()) {
             return ['ok' => $this->seoProposal !== null, 'said' => ''];
         }
-        $key = $this->seoPressKey($press);
-        if ($key !== null && $this->seoShowKept(Cache::get($key))) {
-            return ['ok' => true, 'said' => ''];
+        $key = $this->seoPressKey($press, $at);
+        $kept = $key === null ? null : Cache::get($key);
+        if (is_array($kept)) {
+            return $this->seoShowKept($kept);
         }
-        $answer = $this->seoAsk();
+        // the first press may still be at work: its suggestion is looked for once more when no other run holds the job
+        $answer = $key === null ? $this->seoAsk() : $this->seoAsk(
+            static function () use ($key, &$kept): bool {
+                return is_array($kept = Cache::get($key));
+            },
+            static fn (SeoPair $pair, int $words) => self::seoKeep($key, $pair, $words),
+        );
+        if (is_array($kept)) {
+            return $this->seoShowKept($kept);
+        }
         if ($answer['ok']) {
             $this->seoSay($answer['said']);
-            $this->seoKeep($key, $answer['said']);
         }
 
         return ['ok' => $answer['ok'], 'said' => $answer['ok'] ? '' : $answer['said']];
@@ -96,45 +106,47 @@ trait SuggestsSeoInWriter
     /**
      * Where the suggestion of one press is kept: for this person, website, language and title only; a text renamed since
      * may be about something else, and asks anew. One whose body alone changed is shown what was paid for: the person
-     * reads it before using it, and may ask for another. Null: a press with no name.
+     * reads it before using it, and may ask for another. $at: the suggestion that stood there at the press, so that
+     * one asked for in the Google card since is not replaced. Null: a press with no name.
      */
-    private function seoPressKey(mixed $press): ?string
+    private function seoPressKey(mixed $press, mixed $at): ?string
     {
         return is_string($press) && $press !== ''
-            ? implode(':', ['admin:writer-seo', app(CurrentSite::class)->id(), $this->user()->id, $this->locale, hash('sha256', $press."\n".trim($this->title))])
+            ? implode(':', ['admin:writer-seo', app(CurrentSite::class)->id(), $this->user()->id, $this->locale, hash('sha256', implode("\n", [$press, is_string($at) ? $at : '', trim($this->title)]))])
             : null;
     }
 
-    /** Keep the new suggestion under its press once its charge is committed, never one whose charge was taken back; best effort. */
-    private function seoKeep(?string $key, string $said): void
+    /** Keep a suggestion under its press; best effort. */
+    private static function seoKeep(string $key, SeoPair $pair, int $words): void
     {
-        $pair = $this->seoProposal;
-        if ($key === null || $pair === null) {
-            return;
+        try {
+            Cache::put($key, ['title' => $pair->title, 'description' => $pair->description, 'words' => $words], self::SEO_KEPT_SECONDS);
+        } catch (Throwable $e) {
+            report($e);
         }
-        DB::afterCommit(static function () use ($key, $pair, $said): void {
-            try {
-                Cache::put($key, ['title' => $pair['title'], 'description' => $pair['description'], 'said' => $said], self::SEO_KEPT_SECONDS);
-            } catch (Throwable $e) {
-                report($e);
-            }
-        });
     }
 
-    /** Show a kept suggestion as its own answer would have, with the words left as they are now. False: there is none. */
-    private function seoShowKept(mixed $kept): bool
+    /**
+     * Show a kept suggestion as its own answer would have, with the words left as they are now. A post that takes no
+     * edit any more is refused, as it is for a new one.
+     *
+     * @param  array<array-key, mixed>  $kept
+     * @return array{ok: bool, said: string}
+     */
+    private function seoShowKept(array $kept): array
     {
-        if (! is_array($kept)) {
-            return false;
+        $locked = $this->seoLocked();
+        if ($locked !== null) {
+            return ['ok' => false, 'said' => $locked];
         }
         $this->seoProposal = ['locale' => $this->locale, 'title' => Cast::string($kept['title'] ?? null), 'description' => Cast::string($kept['description'] ?? null)];
         $this->seoAiFailed = false;
         $state = app(AiWordQuota::class)->state();
         $this->seoWordsRead($state);
         $this->aiQuotaShown($state);
-        $this->seoSay(Cast::string($kept['said'] ?? null));
+        $this->seoSay(Cast::string(__('entries.seo_ai.done', ['words' => AiSeoRun::number(Cast::int($kept['words'] ?? null, 0)), 'left' => AiSeoRun::number($state['left'])])));
 
-        return true;
+        return ['ok' => true, 'said' => ''];
     }
 
     private function seoPairMark(): ?string

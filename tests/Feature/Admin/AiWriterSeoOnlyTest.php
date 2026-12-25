@@ -11,7 +11,9 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Ai\SeoPair;
 use App\Modules\Shared\Ai\SeoPairAgent;
+use App\Modules\Shared\Ai\SeoSource;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
@@ -278,8 +280,46 @@ it('shows a suggestion whose answer was lost at the next press, with the words l
     expect($this->asked)->toBe(2)->and(awsUsed())->toBe($charged * 2);
 
     // the same press after the post took another title: the suggestion about the old one is not shown as an answer
-    awsOn(fn () => $here->set('title', 'Bảo dưỡng mái tôn')->call('suggestSeoInWriter', awsHanded($here)['at'], 'press-2'));
+    awsOn(fn () => $lost->set('title', 'Bảo dưỡng mái tôn')->call('suggestSeoInWriter', awsHanded($lost)['at'], 'press-2'));
     expect($this->asked)->toBe(3)->and(awsUsed())->toBe($charged * 3);
+});
+
+it('says of a kept suggestion what it took and what is left now, and puts it over no other one asked for since', function (): void {
+    awsFake();
+    $lost = awsEditor($this->user);
+    $open = fn (): Testable => awsOn(fn (): Testable => Livewire::actingAs($this->user)->test(Editor::class, ['type' => 'post', 'ulid' => $lost->get('ulid')])->call('openWriter'));
+    [$here, $card] = [$open(), $open()];
+    awsOn(fn () => $lost->call('suggestSeoInWriter', null, 'press-1'));
+    $charged = awsUsed();
+
+    // another one, asked for in the Google card of a page that never heard the first
+    awsFake('Bảng giá thép hình cho nhà xưởng mới nhất');
+    awsOn(fn () => $card->call('suggestSeo'));
+    $spent = awsUsed();
+    $newer = $card->get('seoProposal');
+    expect($this->asked)->toBe(2)->and($newer['title'])->toBe('Bảng giá thép hình cho nhà xưởng mới nhất');
+
+    awsOn(fn () => $here->call('suggestSeoInWriter', null, 'press-1'))
+        ->assertDispatched('bs-toast', text: __('entries.seo_ai.done', ['words' => AiSeoRun::number($charged), 'left' => AiSeoRun::number(10_000 - $spent)]));
+    expect($this->asked)->toBe(2)->and($here->get('seoProposal')['title'])->toBe(AWS_TITLE);
+
+    awsOn(fn () => $card->call('suggestSeoInWriter', awsHanded($card)['at'], 'press-1'));
+    expect($this->asked)->toBe(3)->and($card->get('seoProposal')['title'])->not->toBe(AWS_TITLE);
+});
+
+it('looks for the first press\'s suggestion once more when it has the job, and hands a new one over before it lets the job go', function (): void {
+    awsFake();
+    $source = new SeoSource('post', 'Chọn thép', body: 'Thép hình chịu tải theo nhịp và khoảng cách cột.');
+    $run = fn (Closure $given, Closure $keep): array => awsOn(fn (): array => app(AiSeoRun::class)->run($source, 'vi', 'job-1', 'none', $given, $keep));
+
+    $answer = $run(fn (): bool => true, fn () => throw new RuntimeException('nothing to keep'));
+    expect($answer['pair'])->toBeNull()->and($answer['message'])->toBe('')->and($this->asked)->toBe(0)->and(awsUsed())->toBe(0);
+
+    $busy = null;
+    $answer = $run(fn (): bool => false, function (SeoPair $pair, int $words) use (&$busy, $source): void {
+        $busy = [$pair->title, $words, awsOn(fn (): array => app(AiSeoRun::class)->run($source, 'vi', 'job-1', 'none'))['message']];
+    });
+    expect($busy)->toBe([AWS_TITLE, $answer['words'], __('entries.seo_ai.err_busy')])->and($this->asked)->toBe(1);
 });
 
 it('keeps no suggestion for a press whose charge was taken back, and none for anybody else', function (): void {
@@ -313,7 +353,7 @@ it('keeps a suggestion for its own website and language only', function (): void
         $page = $editor->instance();
         $page->locale = $locale;
 
-        return (new ReflectionMethod($page, 'seoPressKey'))->invoke($page, 'press-1');
+        return (new ReflectionMethod($page, 'seoPressKey'))->invoke($page, 'press-1', null);
     }, $site);
 
     expect(cache()->has((string) $key(1, 'vi')))->toBeTrue()
@@ -381,7 +421,8 @@ it('refuses both with the reason while the post takes no edit, asking and chargi
     awsFake();
     $author = awsMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.submit'], 'author-aws');
     $editor = awsEditor($author);
-    awsOn(fn () => $editor->call('suggestSeoInWriter', null));
+    awsOn(fn () => $editor->call('suggestSeoInWriter', null, 'press-1'));
+    $lost = awsOn(fn (): Testable => Livewire::actingAs($author)->test(Editor::class, ['type' => 'post', 'ulid' => $editor->get('ulid')])->call('openWriter'));
     [$charged, $at, $saw, $pair] = [awsUsed(), awsHanded($editor)['at'], awsHanded($editor)['saw'], $editor->get('seoProposal')];
     expect($charged)->toBeGreaterThan(0);
 
@@ -409,6 +450,8 @@ it('refuses both with the reason while the post takes no edit, asking and chargi
     awsOn(fn () => $editor->call('acceptSeoInWriter', $saw))->assertReturned(['ok' => false, 'said' => $why]);
     $editor->assertSet('seoTitle', '')->assertSet('seoDescription', '');
     awsOn(fn () => $editor->call('suggestSeoInWriter', $at))->assertReturned(['ok' => false, 'said' => $why]);
+    // the suggestion kept for a press whose answer was lost is not shown over such a post either
+    awsOn(fn () => $lost->call('suggestSeoInWriter', null, 'press-1'))->assertReturned(['ok' => false, 'said' => $why])->assertSet('seoProposal', null);
     expect($this->asked)->toBe(1)->and(awsUsed())->toBe($charged)->and($editor->get('seoProposal'))->toBe($pair);
 })->with(['scheduled', 'a change under review']);
 
