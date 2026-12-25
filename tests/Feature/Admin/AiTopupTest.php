@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Notifications\AiTopupDoneNotification;
 use App\Modules\Admin\Support\Ai\AskForMoreAi;
-use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
 use App\Modules\Admin\Support\NotificationLink;
 use App\Modules\Billing\Actions\CloseAiTopupRequest;
 use App\Modules\Billing\Actions\RequestAiTopup;
@@ -28,6 +27,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Spatie\Permission\PermissionRegistrar;
 
 /*
  * «Liên hệ để mua thêm»: a member asks for more AI words or images for a website, staff take the request and
@@ -103,14 +103,15 @@ it('keeps a request with what was left, tells every member of staff who handles 
 
 it('gives back the open request instead of a second one, and asks each kind and website on its own', function (): void {
     atStaff();
-    $asker = atMember();
+    $asker = atMember(with: ['name' => 'Lê Thu']);
     $first = atAsk($asker, message: 'Một');
 
     $again = atAsk(atMember(), message: 'Hai');
     $images = atAsk($asker, kind: AiTopupKind::Images);
     $elsewhere = atAsk(atMember(2), 2);
 
-    expect($again)->toEqual(['sent' => false, 'request' => $first['request']])
+    expect($again)->toEqual(['sent' => false, 'request' => [...$first['request'], 'own' => false]])
+        ->and([$first['request']['own'], $first['request']['asker']])->toBe([true, 'Lê Thu'])
         ->and($images['sent'])->toBeTrue()->and($elsewhere['sent'])->toBeTrue()
         ->and(atBells('platform_notifications'))->toHaveCount(3)
         ->and(DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'settings.ai_topup.requested')->count())->toBe(3)
@@ -509,31 +510,17 @@ it('lists the requests newest first in pages, in as many statements for twenty r
         ->and($desk->page($staff, AiTopupFilter::All, (string) Str::ulid())['rows'])->toBe([]);
 });
 
-it('leads the staff\'s bell nowhere while the AI screen has no list of requests', function (string $role): void {
-    $notice = (new PlatformNotification)->forceFill(['kind' => 'ai.topup_requested', 'data' => ['request' => (string) Str::ulid()]]);
-    $this->actingAs(atStaff($role));
-
-    expect(NotificationLink::for($notice))->toBeNull();
-})->with(['super_admin', 'billing', 'support']);
-
-it('leads the staff\'s bell to the request once the screen has the list, only for those who may open it', function (): void {
-    [$opens, $cannot] = [atStaff('support'), atStaff('billing')];
-    // the screen's own answer to «which tabs», with the list open to one of the two
-    app()->bind(AiConsoleAccess::class, fn (): object => new class($opens->id)
-    {
-        public function __construct(private int $opens) {}
-
-        /** @return list<string> */
-        public function tabs(User $user): array
-        {
-            return $user->id === $this->opens ? [AiConsoleAccess::REQUESTS] : [AiConsoleAccess::OVERVIEW];
-        }
-    });
+it('leads the staff\'s bell to the request on the screen\'s list, only for those who may open it', function (): void {
     $ulid = (string) Str::ulid();
     $notice = (new PlatformNotification)->forceFill(['kind' => 'ai.topup_requested', 'data' => ['request' => $ulid]]);
 
-    $this->actingAs($opens);
-    expect(NotificationLink::for($notice))->toBe(['url' => route('platform.ai.index', ['tab' => 'requests', 'yeu-cau' => $ulid], false), 'act' => 'Xem yêu cầu']);
-    $this->actingAs($cannot);
+    foreach (['super_admin', 'billing', 'support'] as $role) {
+        $this->actingAs(atStaff($role));
+        expect(NotificationLink::for($notice))->toBe(['url' => route('platform.ai.index', ['tab' => 'requests', 'yeu-cau' => $ulid], false), 'act' => 'Xem yêu cầu']);
+    }
+
+    DB::connection('pgsql_admin')->table('permissions')->where('name', 'platform.ai.requests')->delete();
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    $this->actingAs(atStaff('billing'));
     expect(NotificationLink::for($notice))->toBeNull();
 });

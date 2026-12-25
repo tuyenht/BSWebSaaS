@@ -6,6 +6,7 @@ namespace App\Modules\Cms\Support;
 
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlatformBrand;
+use App\Modules\Theme\Components\SectionText;
 use RuntimeException;
 
 /**
@@ -44,6 +45,25 @@ final class TemplateSamples
     public static function brand(): string
     {
         return app(PlatformBrand::class)->name();
+    }
+
+    /**
+     * The texts $value says, as a template writes them: a formatted text is read paragraph by paragraph
+     * without its marks, so sample paragraphs stay known once they are stored as one formatted text.
+     *
+     * @return list<string>
+     */
+    public function lines(string $value): array
+    {
+        if (! str_starts_with($value, '<') || isset($this->data()['texts'][$value])) {
+            return [$value];
+        }
+        $lines = array_map(
+            static fn (array $part): string => trim(html_entity_decode(strip_tags(str_replace(['<br />', '<br>'], "\n", $part['html'])), ENT_QUOTES | ENT_HTML5, 'UTF-8')),
+            SectionText::parts($value),
+        );
+
+        return array_values(array_filter($lines, static fn (string $line): bool => $line !== ''));
     }
 
     /** A whole text a template invents, still word for word. */
@@ -95,8 +115,8 @@ final class TemplateSamples
     {
         $count = 0;
         array_walk_recursive($blocks, function (mixed $value) use (&$count): void {
-            if (is_string($value) && $value !== '' && ($this->isErr($value) || $this->placeholdersIn($value) !== [])) {
-                $count++;
+            foreach (is_string($value) && $value !== '' ? $this->lines($value) : [] as $line) {
+                $count += $this->isErr($line) || $this->placeholdersIn($line) !== [] ? 1 : 0;
             }
         });
 
@@ -146,7 +166,10 @@ final class TemplateSamples
         if (is_string($value)) {
             if (mb_strlen($value) >= 8 && preg_match('/\p{L}/u', $value) === 1 && preg_match('/(url|image|icon|href)$/i', $key) !== 1
                 && preg_match('#^[/\#]|^https?:#', $value) !== 1) {
-                $into[str_replace(self::BRAND, $brand, $value)] = true;
+                $text = str_replace(self::BRAND, $brand, $value);
+                $into[$text] = true;
+                // a formatted text has the bold itself in place of its asterisks
+                $into[str_replace('**', '', $text)] = true;
             }
 
             return;

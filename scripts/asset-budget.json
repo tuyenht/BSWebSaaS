@@ -2,7 +2,7 @@
   "entries": {
     "resources/css/app.css": {
       "js": 0,
-      "css": 67254
+      "css": 69330
     },
     "resources/css/admin-account.css": {
       "js": 0,
@@ -26,7 +26,7 @@
     },
     "resources/css/sf-about.css": {
       "js": 0,
-      "css": 1490
+      "css": 1620
     },
     "resources/css/sf-cta.css": {
       "js": 0,
@@ -54,7 +54,7 @@
     },
     "resources/css/sf-prose.css": {
       "js": 0,
-      "css": 2642
+      "css": 2748
     },
     "resources/css/sf-post.css": {
       "js": 0,
@@ -223,7 +223,7 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 55514,
+      "js": 57140,
       "css": 0
     },
     "resources/js/admin-categories.js": {
@@ -283,7 +283,7 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 20480,
+      "js": 20490,
       "css": 0
     },
     "resources/js/sf-builder-add.js": {
@@ -360,6 +360,10 @@
     },
     "resources/js/admin-views-chart.js": {
       "js": 1161,
+      "css": 0
+    },
+    "resources/js/admin-text-area.js": {
+      "js": 1700,
       "css": 0
     }
   }

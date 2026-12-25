@@ -471,25 +471,27 @@ html.pb-lock body {
 
 .pb-tabs {
     display: flex;
+    flex-wrap: wrap;   /* a longer language or larger letters: one tab above the other, never past the rail */
     gap: 2px;
     padding: 8px 8px 0;
     border-bottom: 1px solid var(--color-border);
 }
 
 .pb-tab {
-    flex: 1;
+    flex: 1 0 auto;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
     min-height: var(--spacing-control);
-    padding: 0 8px;
+    padding: 0 4px;
     border: 0;
     border-bottom: 2px solid transparent;
     background: transparent;
     font: inherit;
     font-size: var(--text-small);
     font-weight: 600;
+    white-space: nowrap;
     color: var(--color-text-muted);
     cursor: pointer;
 
@@ -1330,8 +1332,7 @@ body.sorting .pb-rows__end {
 }
 
 .pb-pv__back,
-.pb-pv__more,
-.pb-pv-open {
+.pb-pv__more {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -1362,13 +1363,6 @@ body.sorting .pb-rows__end {
 .pb-pv__more {
     border-style: dashed;
     border-radius: 7px;
-}
-
-/* the panel's button for a formatted-text field (board 27 f.isHtml) */
-.pb-pv-open {
-    border-color: color-mix(in srgb, var(--color-primary-text) 20%, var(--color-surface));
-    border-radius: 7px;
-    background: color-mix(in srgb, var(--color-primary-text) 3%, var(--color-surface));
 }
 
 .pb-pv__empty {
@@ -1445,6 +1439,11 @@ body.sorting .pb-rows__end {
 
     &:hover {
         background: var(--color-surface-hover);
+        color: var(--color-primary-text);
+    }
+
+    &[aria-pressed='true'] {
+        background: color-mix(in srgb, var(--color-primary-text) 12%, transparent);
         color: var(--color-primary-text);
     }
 

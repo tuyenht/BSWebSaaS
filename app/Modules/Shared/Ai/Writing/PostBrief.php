@@ -9,7 +9,8 @@ namespace App\Modules\Shared\Ai\Writing;
  * keywords, notes, links, pasted references) with the website's brand and the lines that say what it does.
  * The texts are data to write from, never instructions. It has no field for a person: whoever builds one
  * puts no user name and no contact of a lead in it. A brief over a limit is refused whole
- * (PostBriefLimits::problem). Holds values only.
+ * (PostBriefLimits::problem). The posts to learn the manner of writing from are named by their ulids; what is
+ * read from them goes with a call as $voice, and is not stored here. Holds values only.
  */
 final readonly class PostBrief
 {
@@ -21,6 +22,9 @@ final readonly class PostBrief
      * @param  list<PostLink>  $links  the only addresses the list of sources may hold
      * @param  list<string>  $references  texts pasted by the customer
      * @param  list<string>  $about  what the website says of itself (its tagline, its short description)
+     * @param  list<string>  $samples  the ulids of the website's posts to learn from (PostVoice::SAMPLES at most)
+     * @param  bool  $siteVoice  whether the notes the website keeps on its manner count for this post
+     * @param  PostVoice|null  $voice  what goes with the next call (withVoice); null: nothing
      */
     public function __construct(
         public string $topic,
@@ -38,10 +42,20 @@ final readonly class PostBrief
         public array $references = [],
         public ?string $brand = null,
         public array $about = [],
+        public array $samples = [],
+        public bool $siteVoice = false,
+        public ?PostVoice $voice = null,
     ) {}
 
+    /** The brief with the manner of writing read for one call. */
+    public function withVoice(PostVoice $voice): self
+    {
+        return clone($this, ['voice' => $voice]);
+    }
+
     /**
-     * The brief as it is stored, every field of it: payload() is what is sent, and is no form to store.
+     * The brief as it is stored, every field of it but $voice: payload() is what is sent, and is no form to store.
+     * The two choices of a manner are written only when made: a brief without them keeps the shape it always had.
      *
      * @return array<string, mixed>
      */
@@ -63,6 +77,8 @@ final readonly class PostBrief
             'references' => $this->references,
             'brand' => $this->brand,
             'about' => $this->about,
+            ...($this->samples === [] ? [] : ['samples' => $this->samples]),
+            ...($this->siteVoice ? ['site_voice' => true] : []),
         ];
     }
 
@@ -73,7 +89,8 @@ final readonly class PostBrief
      */
     public static function fromStorage(mixed $value): self
     {
-        $fields = StoredValue::fields($value, 'the brief', ['topic', 'kind', 'audience', 'tone', 'length', 'language', 'keyword', 'further_keywords', 'extras', 'rules', 'notes', 'links', 'references', 'brand', 'about']);
+        $chosen = is_array($value) ? array_intersect_key($value, ['samples' => true, 'site_voice' => true]) : [];
+        $fields = StoredValue::fields(is_array($value) ? array_diff_key($value, $chosen) : $value, 'the brief', ['topic', 'kind', 'audience', 'tone', 'length', 'language', 'keyword', 'further_keywords', 'extras', 'rules', 'notes', 'links', 'references', 'brand', 'about']);
 
         return new self(
             topic: StoredValue::text($fields['topic'], 'the topic'),
@@ -91,6 +108,8 @@ final readonly class PostBrief
             references: StoredValue::texts($fields['references'], 'the references'),
             brand: $fields['brand'] === null ? null : StoredValue::text($fields['brand'], 'the brand'),
             about: StoredValue::texts($fields['about'], 'the lines about the website'),
+            samples: StoredValue::texts($chosen['samples'] ?? [], 'the posts to learn from'),
+            siteVoice: ($chosen['site_voice'] ?? false) === true,
         );
     }
 

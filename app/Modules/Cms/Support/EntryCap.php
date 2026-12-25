@@ -8,6 +8,7 @@ use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Entitlement\TrialRules;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -38,6 +39,14 @@ final readonly class EntryCap
         }
 
         return $type === 'page' ? $this->pages->refusal($kind, planned: $plannedPages) : null;
+    }
+
+    /** How many more pages and posts fit under the cap; null when there is none. Takes no lock, so no write goes by it. */
+    public function left(): ?int
+    {
+        $cap = $this->trial->entriesMax();
+
+        return $cap >= FeatureRegistry::LIMIT_MAX ? null : max(0, $cap - $this->held($cap));
     }
 
     /** The rows that count against the cap, the Trash included, never counted past $cap. No lock: refusal() takes it first. */

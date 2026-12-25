@@ -8,6 +8,8 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Queries\PageAnchors;
 use App\Modules\Cms\Support\AnchorHost;
+use App\Modules\Cms\Support\HiddenSections;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
@@ -367,14 +369,14 @@ final class ButtonActions
     }
 
     /**
-     * Published pages and posts whose title holds $query (accents and case ignored), pages first,
-     * newest first; the newest ones with nothing typed. One query.
+     * The pages and posts a button may lead to (public()) whose title holds $query (accents and case
+     * ignored), pages first, newest first; the newest ones with nothing typed. One query.
      *
      * @return list<array{ulid: string, title: string, meta: string, icon: string}>
      */
     private function search(string $query, string $locale): array
     {
-        $rows = $this->entryRows($locale)->where('entries.status', 'published');
+        $rows = $this->public($locale);
         $needle = VietnameseFold::text($query);
         if ($needle !== '') {
             $rows->whereRaw(VietnameseFold::sql('entry_translations.title').' LIKE ?', [VietnameseFold::like($needle)]);
@@ -386,6 +388,26 @@ final class ButtonActions
         }
 
         return $found;
+    }
+
+    /** Whether a button may lead to this page or post: one the search offers in this language. */
+    public function mayPick(string $ulid, string $locale): bool
+    {
+        return $this->public($locale)->where('entries.ulid', $ulid)->exists();
+    }
+
+    /**
+     * The pages and posts visitors may read in this language: published, this version of them too, and not a
+     * post that the website's plan or a closed document section keeps from them.
+     *
+     * @return Builder<EntryTranslation>
+     */
+    private function public(string $locale): Builder
+    {
+        $rows = $this->entryRows($locale)->where('entries.status', 'published')->where('entry_translations.status', 'published');
+        app(HiddenSections::class)->exceptPosts($rows);
+
+        return $rows->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'));
     }
 
     /**

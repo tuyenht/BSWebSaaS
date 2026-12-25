@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Ai;
 
+use App\Modules\Billing\Support\AiTopupAccess;
+use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 
@@ -20,7 +23,8 @@ use LogicException;
  *
  * The figures are the customer's, all its websites together: nothing here says which website used what.
  * The units a running part holds are not «used» here: AiGateway::reserve() checks them. Without a tenant
- * context every method throws. Resolves its request-scoped collaborators at each call; holds no state.
+ * context every method but leftOfCustomers() throws. Resolves its request-scoped collaborators at each
+ * call; holds no state.
  */
 final readonly class AiBookMeter
 {
@@ -51,6 +55,43 @@ final readonly class AiBookMeter
         $figures = self::figures($row, $book);
 
         return [...$figures, 'lots_total' => max($figures['lots_left'], Cast::int($row['lots_total'] ?? 0))];
+    }
+
+    /**
+     * What each customer named in $ulids has left of $book in the running month (pool()'s `left`), by ulid, in
+     * one statement. For the staff who handle customers' requests for more, on the console: no website's context
+     * is read. The tables it reads are platform-wide ones with no row-level security, so it asks for $staff's
+     * right itself.
+     *
+     * @param  list<string>  $ulids
+     * @return array<string, int>
+     *
+     * @throws AuthorizationException without the right to handle the requests (AiTopupAccess)
+     */
+    public function leftOfCustomers(User $staff, string $book, array $ulids): array
+    {
+        app(AiTopupAccess::class)->authorize($staff);
+        if ($ulids === []) {
+            return [];
+        }
+        [$limitSql, $bindings] = app(Entitlement::class)->pooledValueExpression(self::feature($book), 'c.id');
+        $of = $book === 'images' ? 'images' : 'words';
+        $in = implode(', ', array_fill(0, count($ulids), '?'));
+        $rows = DB::select(
+            "SELECT c.ulid, ({$limitSql}) AS lim, m.{$of}_used AS used, m.{$of}_from_lots AS from_lots,
+                (SELECT coalesce(sum(l.units_left), 0) FROM public.ai_credit_lots l
+                    WHERE l.tenant_id = c.id AND l.book = ? AND l.units_left > 0 AND l.expires_at > clock_timestamp()) AS lots_left
+            FROM public.tenants c LEFT JOIN public.ai_usage_monthly m ON m.tenant_id = c.id AND m.period = ?::date
+            WHERE c.ulid IN ({$in})",
+            [...$bindings, $book, app(AiUsageBook::class)->period(), ...$ulids],
+        );
+        $left = [];
+        foreach ($rows as $row) {
+            $row = (array) $row;
+            $left[Cast::string($row['ulid'] ?? '')] = self::figures($row, $book)['left'];
+        }
+
+        return $left;
     }
 
     /** What is left to use: what the allowance has not paid yet, plus the lots. The allowance pays first. */

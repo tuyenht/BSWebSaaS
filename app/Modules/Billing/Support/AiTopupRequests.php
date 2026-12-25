@@ -20,9 +20,10 @@ use Spatie\Permission\PermissionRegistrar;
  * way in. The table has no row-level security, so the website is taken from the context here and never from
  * a caller; with no website in context every method throws. A request holds what the member wrote and what the
  * staff answered, so every reader here asks authorize() first. What the staff keep for themselves (who handles
- * it, what was left when it was sent) is not given, nor any bigint id.
+ * it, what was left when it was sent) is not given, nor any bigint id. `own` says that the reader sent it;
+ * `asker` is the name of the member who did, null once their account is gone.
  *
- * @phpstan-type OwnAiTopup array{ulid: string, code: string, kind: AiTopupKind, status: AiTopupStatus, message: string|null, result: string|null, sent_at: CarbonImmutable, closed_at: CarbonImmutable|null}
+ * @phpstan-type OwnAiTopup array{ulid: string, code: string, kind: AiTopupKind, status: AiTopupStatus, message: string|null, result: string|null, sent_at: CarbonImmutable, closed_at: CarbonImmutable|null, own: bool, asker: string|null}
  */
 final readonly class AiTopupRequests
 {
@@ -30,7 +31,7 @@ final readonly class AiTopupRequests
     public const int MOST = 20;
 
     /** The columns view() needs. */
-    public const array COLUMNS = ['id', 'ulid', 'code', 'kind', 'status', 'message', 'result', 'created_at', 'closed_at'];
+    public const array COLUMNS = ['id', 'ulid', 'code', 'kind', 'status', 'message', 'result', 'requested_by', 'created_at', 'closed_at'];
 
     public function __construct(
         private CurrentSite $site,
@@ -67,7 +68,7 @@ final readonly class AiTopupRequests
         $this->authorize($member);
         $request = $this->own()->where('kind', $kind->value)->whereRaw("status <> 'done'")->first();
 
-        return $request === null ? null : self::view($request);
+        return $request === null ? null : self::view($request, $member);
     }
 
     /**
@@ -81,24 +82,25 @@ final readonly class AiTopupRequests
     {
         $this->authorize($member);
 
-        return array_values($this->own()->orderByDesc('id')->limit(max(1, min($limit, self::MOST)))->get()->map(self::view(...))->all());
+        return array_values($this->own()->orderByDesc('id')->limit(max(1, min($limit, self::MOST)))->get()->map(static fn (AiTopupRequest $request): array => self::view($request, $member))->all());
     }
 
     /** @return Builder<AiTopupRequest> */
     private function own(): Builder
     {
         return AiTopupRequest::query()
-            ->select(self::COLUMNS)
+            ->select(self::COLUMNS)->with('requester:id,name')
             ->where('site_id', $this->site->id());
     }
 
-    /** @return OwnAiTopup a request already read (COLUMNS), as its website may see it */
-    public static function view(AiTopupRequest $request): array
+    /** @return OwnAiTopup a request already read (COLUMNS), as $reader of its website may see it */
+    public static function view(AiTopupRequest $request, User $reader): array
     {
         return [
             'ulid' => $request->ulid, 'code' => $request->code, 'kind' => $request->kind, 'status' => $request->status,
             'message' => $request->message, 'result' => $request->result,
             'sent_at' => $request->created_at, 'closed_at' => $request->closed_at,
+            'own' => $request->requested_by === $reader->getKey(), 'asker' => $request->requester?->name,
         ];
     }
 }

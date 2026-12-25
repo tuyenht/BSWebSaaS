@@ -383,6 +383,22 @@ it('helps with a post whose change is open, until that change is sent for review
     eawAnswered(eawInsert($editor, $draft, EAW_ALL), []);
 });
 
+it('gives the section as the reason once the plan closes it under a post that takes no text already', function (): void {
+    [$author, $post] = eawGoverned();
+    config(['tenancy.writes_by_plan' => true]);
+    eawFeature('sections.news', true);
+    eawOn(fn () => Livewire::actingAs($author)->test(Editor::class, ['ulid' => $post])->set('title', 'Bản sửa')->call('save')->call('submitChange')->assertHasNoErrors());
+    $editor = eawOpened($author, ['ulid' => $post]);
+    expect($editor->viewData('aiWriter')['why'])->toBe(__('entries.write_ai.err_change_locked'));
+    // the bar offers no save before and after, and the post's status stays: the section alone is another
+    eawFeature('sections.news', false);
+    cache()->flush();
+    eawOn(fn () => $editor->call('takeNewer'));
+    expect($editor->get('sectionShut'))->not->toBeNull();
+
+    expect($editor->viewData('aiWriter')['why'])->toBe(__('entries.write_ai.err_section'));
+});
+
 it('is off while the form files the post where it takes no text, and refuses an insert decided before', function (bool $saved): void {
     eawSection('news');
     $legal = eawSection(LegalDocumentSection::KEY);

@@ -35,6 +35,7 @@ use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Components\BlockLists;
+use App\Modules\Theme\Components\SectionText;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
@@ -347,7 +348,7 @@ trait EditsPendingChange
      * The live body as this form would store it unchanged: a body shown in the rich editor goes through
      * the same reading and writing as the form's (older plain-text blocks come back as one formatted-text
      * block), so opening it and saving changes nothing visible and writes no change. A layout is compared
-     * as it is stored.
+     * as it is stored, a text kept as plain paragraphs as the same text formatted (SectionText).
      *
      * @return list<mixed>
      */
@@ -355,13 +356,13 @@ trait EditsPendingChange
     {
         $blocks = BlockLists::blocks(Cast::arr($live->body['blocks'] ?? []));
         if (! $this->prose) {
-            return $blocks;
+            return array_values(SectionText::settleAll($blocks));
         }
         $prose = app(EntryProseBody::class);
         /** @var list<array{type: string, props: array<string, mixed>}> $blocks */
         $shown = $prose->read($blocks);
         if ($shown === null) {
-            return $blocks;
+            return array_values(SectionText::settleAll($blocks));
         }
         $written = $prose->write(PlainText::lines($shown['html'], trim: false), $shown['look'])['blocks'];
 

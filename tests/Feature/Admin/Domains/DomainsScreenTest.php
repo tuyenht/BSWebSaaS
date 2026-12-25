@@ -729,8 +729,9 @@ it('reads the screen on a flat query budget and never asks DNS while drawing it'
     // entitlement (2, remembered for the request: the page and the admin nav share it), the settings
     // menu's read of whether Email and Tích hợp are set up (its «Chưa cấu hình» dot; measured +1 here),
     // the shell's read of the plan's domain limit (a screen with «Thêm tên miền» sits as a top-level
-    // screen; measured +1) — never one per name.
-    expect($one)->toBeLessThanOrEqual(15) // +1: the account menu's security reminder (one passkey lookup on this address)
+    // screen; measured +1), and for who may read what the website pays (the owner here) whether they still may
+    // and whether there is anything to pay (2) — never one per name.
+    expect($one)->toBeLessThanOrEqual(17) // +1: the account menu's security reminder (one passkey lookup on this address)
         ->and($four)->toBe($one)
         ->and($this->dns->lookups)->toBe(0);
 });

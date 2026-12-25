@@ -9,6 +9,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Validation\ValidPageJson;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\SectionProps;
@@ -469,11 +470,13 @@ describe('product source', function (): void {
 
             // The site's settings (does it hide what is sold out?) are read once per page, by its header already.
             app(StorefrontSettings::class)->get(CatalogMode::GROUP, 'mode');
-            // Products, translations, images, then the routes: no query per product, whatever the source.
-            expect($count([]))->toBe(4)
-                ->and($count(['source' => 'category', 'taxonomy_key' => $cat->ulid]))->toBe(4)
-                ->and($count(['source' => 'picked', 'product_keys' => $keys]))->toBe(4)
-                ->and($count(['source' => 'picked', 'product_keys' => array_slice($keys, 0, 1)]))->toBe(4);
+            // So is its first language, which the page's language is held against.
+            app(SiteLocale::class)->default();
+            // Products (with their addresses), translations, images: no query per product, whatever the source.
+            expect($count([]))->toBe(3)
+                ->and($count(['source' => 'category', 'taxonomy_key' => $cat->ulid]))->toBe(3)
+                ->and($count(['source' => 'picked', 'product_keys' => $keys]))->toBe(3)
+                ->and($count(['source' => 'picked', 'product_keys' => array_slice($keys, 0, 1)]))->toBe(3);
         });
     });
 });

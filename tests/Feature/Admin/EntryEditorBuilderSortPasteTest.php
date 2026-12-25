@@ -88,7 +88,7 @@ function espEditor(User $member, Entry $page): Testable
 /** A block without the block id a page gives it. */
 function espBare(mixed $block): mixed
 {
-    return is_array($block) ? array_diff_key($block, ['id' => true]) : $block;
+    return is_array($block) ? array_diff_key($block, ['id' => true, 'form_id' => true]) : $block;
 }
 
 /** @return list<mixed> */
@@ -579,7 +579,7 @@ it('pastes a copied block into a category\'s band at the end, its form open, for
             ->assertDispatched('bs-toast', text: 'Đã dán khối: Kêu gọi')
             ->assertSet('openBlock', 0);
 
-        expect($band->get('blocks'))->toBe([espCta('Ứng tuyển ngay')])
+        expect(array_map(espBare(...), $band->get('blocks')))->toBe([espCta('Ứng tuyển ngay')])
             ->and($band->get('layoutVersion'))->toBe($v + 1);
         $band->call('save')->assertHasNoErrors();
     });

@@ -95,7 +95,7 @@ it('opens for the administrators and the billing staff, and gives the support st
         ->assertDontSee(__('admin.aic.split_title'))->assertDontSee(__('admin.aic.kpi_calls'));
 
     // platform staff whose group holds no right on the screen
-    DB::connection('pgsql_admin')->table('permissions')->whereIn('name', ['platform.ai.manage', 'platform.ai.view'])->delete();
+    DB::connection('pgsql_admin')->table('permissions')->whereIn('name', ['platform.ai.manage', 'platform.ai.view', 'platform.ai.requests'])->delete();
     app(PermissionRegistrar::class)->forgetCachedPermissions();
     $this->flushSession();
     $this->actingAs(aicPerson('support'))->get($path)->assertOk()
@@ -116,9 +116,9 @@ it('gives each staff group its own tabs and refuses the others, whatever is aske
     $access = app(AiConsoleAccess::class);
     $billing = aicPerson('billing');
     $support = aicPerson('support');
-    expect($access->tabs($this->admin))->toBe(['overview', 'providers', 'models', 'routes', 'logs'])
-        ->and($access->tabs($billing))->toBe(['overview', 'logs'])
-        ->and($access->tabs($support))->toBe(['logs'])
+    expect($access->tabs($this->admin))->toBe(['overview', 'providers', 'models', 'routes', 'logs', 'requests'])
+        ->and($access->tabs($billing))->toBe(['overview', 'logs', 'requests'])
+        ->and($access->tabs($support))->toBe(['logs', 'requests'])
         ->and($access->maySeeCost($support))->toBeFalse();
 
     aicScreen($billing, 'providers')->assertSet('tab', 'overview')->assertDontSee(__('admin.aic.keys_note'));
@@ -145,7 +145,35 @@ it('counts a permission the database does not hold yet as not given', function (
     DB::connection('pgsql_admin')->table('permissions')->whereIn('name', ['platform.ai.manage', 'platform.ai.view'])->delete();
     app(PermissionRegistrar::class)->forgetCachedPermissions();
 
+    // the right to handle requests opens their tab and no other
+    expect(app(AiConsoleAccess::class)->tabs(aicPerson('billing')))->toBe(['requests']);
+
+    DB::connection('pgsql_admin')->table('permissions')->where('name', 'platform.ai.requests')->delete();
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
     expect(app(AiConsoleAccess::class)->tabs(aicPerson('billing')))->toBe([]);
+});
+
+it('gives staff who only handle customers\' requests that tab alone, whatever is asked', function (): void {
+    $this->travelTo('2026-12-20 05:00:00');
+    $this->seed(AiCatalogSeeder::class);
+    aicMonthly(1, '2026-12-01', 7_770_000);
+    DB::connection('pgsql_admin')->table('permissions')->whereIn('name', ['platform.ai.manage', 'platform.ai.view'])->delete();
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    $staff = aicPerson('billing');
+
+    foreach (['overview', 'providers', 'models', 'routes', 'logs', 'requests'] as $tab) {
+        $screen = aicScreen($staff, $tab)->assertSet('tab', 'requests')->assertSee(__('admin.aic.rq_title'))
+            ->assertViewHas('tabs', ['requests'])->assertViewHas('catalog', fn (mixed $value): bool => $value === null)->assertViewHas('cost', 0)->assertViewHas('split', [])
+            ->assertViewHas('today', fn (mixed $value): bool => $value === null)->assertViewHas('calls', fn (mixed $value): bool => $value === null)->assertDontSee(' USD')->assertDontSee('Claude');
+        // set from the page, not by its button
+        $screen->set('tab', $tab)->assertSet('tab', 'requests')->assertViewHas('catalog', fn (mixed $value): bool => $value === null)->assertViewHas('calls', fn (mixed $value): bool => $value === null);
+        if ($tab !== 'requests') {
+            aicScreen($staff)->call('openTab', $tab)->assertForbidden();
+        }
+    }
+    aicScreen($staff)->call('splitBy', 'job')->assertForbidden();
+    $this->actingAs($staff)->get($this->host.'/ai?tab=models')->assertOk()->assertSee(__('admin.aic.rq_title'))
+        ->assertDontSee(__('admin.aic.readonly_note'))->assertDontSee(__('admin.aic.support_note'))->assertDontSee(' USD');
 });
 
 it('says there is no provider yet, on every tab, with nothing to press', function (string $tab): void {
@@ -420,8 +448,11 @@ it('reads each tab in a fixed number of queries, however much is stored', functi
         DB::flushQueryLog();
         DB::enableQueryLog();
         aicScreen($this->admin, $tab)->assertOk();
-        $catalog = array_filter(DB::getQueryLog(), fn (array $q): bool => str_contains($q['query'], 'ai_'));
+        $reads = array_filter(DB::getQueryLog(), fn (array $q): bool => str_contains($q['query'], 'ai_'));
         DB::disableQueryLog();
+        // the tab's number of customers' new requests is one read of its own
+        $catalog = array_filter($reads, fn (array $q): bool => ! str_contains($q['query'], 'ai_topup_requests'));
+        expect(count($reads) - count($catalog))->toBe(1);
 
         return count($catalog);
     };

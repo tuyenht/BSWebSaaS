@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Theme\Components;
 
+use App\Modules\Shared\Support\RichTextSanitizer;
+
 /**
  * Finds and rewrites the `html`-typed props of a section's §E7 schema — the props whose value is
  * formatted text printed without escaping (ADR-19). The same walk serves the data layer (every
@@ -57,11 +59,22 @@ final class SchemaHtml
     }
 
     /**
-     * $props with every string html leaf replaced by $fn's return; every other prop untouched.
+     * A value of an html prop cleaned as its schema says: the simple kind (`simple`) or the whole set.
+     *
+     * @param  array<array-key, mixed>  $spec
+     */
+    public static function clean(RichTextSanitizer $sanitizer, string $html, array $spec): string
+    {
+        return ($spec['simple'] ?? false) === true ? $sanitizer->simple($html) : $sanitizer->cms($html);
+    }
+
+    /**
+     * $props with every string html leaf replaced by $fn's return (it gets the value and the leaf's
+     * schema); every other prop untouched.
      *
      * @param  array<array-key, mixed>  $props
      * @param  array<array-key, mixed>  $schema
-     * @param  callable(string): string  $fn
+     * @param  callable(string, array<array-key, mixed>): string  $fn
      * @return array<array-key, mixed>
      */
     public static function map(array $props, array $schema, callable $fn): array
@@ -75,7 +88,7 @@ final class SchemaHtml
 
             if ($type === 'html') {
                 if (is_string($props[$prop] ?? null)) {
-                    $props[$prop] = $fn($props[$prop]);
+                    $props[$prop] = $fn($props[$prop], $spec);
                 }
 
                 continue;
@@ -93,7 +106,7 @@ final class SchemaHtml
             foreach ($items as $i => $item) {
                 if ($scalarOf) {
                     if ($of['type'] === 'html' && is_string($item)) {
-                        $items[$i] = $fn($item);
+                        $items[$i] = $fn($item, $of);
                     }
                 } elseif (is_array($item)) {
                     $items[$i] = self::map($item, $of, $fn);

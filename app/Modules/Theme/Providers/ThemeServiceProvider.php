@@ -51,7 +51,9 @@ final class ThemeServiceProvider extends ServiceProvider
         ],
         'richtext' => [
             'heading' => ['type' => 'text'],
-            'paragraphs' => ['type' => 'list', 'of' => ['type' => 'textarea']],
+            'html' => ['type' => 'html', 'simple' => true],
+            // The text of a block saved before `html` (SectionText): read and printed, never drawn in a form.
+            'paragraphs' => ['type' => 'list', 'of' => ['type' => 'textarea'], 'replaced' => true],
         ],
         'features' => [
             'heading' => ['type' => 'text'],
@@ -69,7 +71,8 @@ final class ThemeServiceProvider extends ServiceProvider
         ] + SectionProps::LIST_LAYOUT,
         'about' => [
             'heading' => ['type' => 'text'],
-            'paragraphs' => ['type' => 'list', 'of' => ['type' => 'textarea']],
+            'html' => ['type' => 'html', 'simple' => true],
+            'paragraphs' => ['type' => 'list', 'of' => ['type' => 'textarea'], 'replaced' => true],
             'image_url' => ['type' => 'image'],
             'cta_label' => ['type' => 'text'],
             'cta_url' => ['type' => 'url', 'action' => 'cta_label'],
@@ -276,7 +279,8 @@ final class ThemeServiceProvider extends ServiceProvider
             'variant' => ['type' => 'enum', 'options' => SectionProps::STATS_VARIANTS, 'default' => 'default'],
         ],
         // Formatted text ("Văn bản có định dạng", ADR-19): `html` is the one prop type printed without
-        // escaping, allowed on this block only. Every write runs it through RichTextSanitizer::cms (the
+        // escaping. `simple` on it (the texts of `richtext` and `about`) keeps paragraphs, lists, links,
+        // quotes and small headings only (SchemaHtml::clean). Every write runs it through RichTextSanitizer::cms (the
         // body casts); images name a library picture by id and get their address when the page is drawn.
         'richtext_html' => [
             'html' => ['type' => 'html'],

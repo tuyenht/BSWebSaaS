@@ -12,12 +12,16 @@
     $head = 'flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3';
     $sub = 'm-0 text-small text-text-muted [overflow-wrap:anywhere]';
     $glyph = 'size-[1.15em] shrink-0';
-    $icons = [Access::OVERVIEW => 'ri-dashboard-3', Access::PROVIDERS => 'ri-building', Access::MODELS => 'ri-cpu', Access::ROUTES => 'ri-route', Access::LOG => 'ri-file-list-3'];
+    $icons = [Access::OVERVIEW => 'ri-dashboard-3', Access::PROVIDERS => 'ri-building', Access::MODELS => 'ri-cpu', Access::ROUTES => 'ri-route', Access::LOG => 'ri-file-list-3', Access::REQUESTS => 'ri-customer-service-2'];
     $jobIcons = ['translate' => 'ri-translate-2', 'seo' => 'ri-search-eye', 'label' => 'ri-quill-pen', 'post' => 'ri-article', 'research' => 'ri-global', 'image' => 'ri-image-ai'];
     $capIcons = ['text' => 'ri-text', 'text_long' => 'ri-article', 'image_gen' => 'ri-image-ai', 'web_search' => 'ri-global'];
     $attention = $catalog?->attention($cost) ?? [];
+    if ($waiting > 0) {
+        array_unshift($attention, ['kind' => 'requests', 'subject' => (string) Number::format($waiting, locale: app()->getLocale()), 'channel' => null]);
+    }
     $tabRow = array_map(fn (string $key): array => ['key' => $key, 'label' => __('admin.aic.tab_'.$key), 'icon' => $icons[$key]]
-        + ($key === Access::OVERVIEW && $attention !== [] ? ['count' => count($attention)] : []), $tabs);
+        + ($key === Access::OVERVIEW && $attention !== [] ? ['count' => count($attention)] : [])
+        + ($key === Access::REQUESTS && $waiting > 0 ? ['count' => $waiting] : []), $tabs);
     $date = fn (?\DateTimeInterface $at): string => $time->forDisplay($at)?->format('d/m/Y') ?? '—';
     $priceText = function (?AiModelPrice $p): string {
         if ($p === null) {
@@ -38,7 +42,7 @@
     };
     // the AI may already run on the connection of the server's own settings, with no provider entered here:
     // what it has cost is shown before the first steps are
-    $empty = $catalog !== null && $manages && $catalog->providers->isEmpty() && $tab !== Access::LOG && ($tab !== Access::OVERVIEW || $cost === 0);
+    $empty = $catalog !== null && $manages && $catalog->providers->isEmpty() && ! in_array($tab, [Access::LOG, Access::REQUESTS], true) && ($tab !== Access::OVERVIEW || $cost === 0);
     // tenths of a second or of a percent, from whole numbers, as the reader's language writes them
     $tenths = fn (int $n): string => (string) Number::format($n / 10, maxPrecision: 1, locale: app()->getLocale());
 @endphp
@@ -54,7 +58,7 @@
     @else
         <x-bs-admin::screen-head :title="__('admin.aic.title')" :crumb="[['label' => __('admin.aic.title')]]" :desc="__('admin.aic.desc')" />
         <x-bs-admin::count-tabs :tabs="$tabRow" :active="$tab" action="openTab" panel="ai-panel" :label="__('admin.aic.tabs_label')" />
-        @if ($manages || $tabs === [Access::LOG])
+        @if ($manages || ($seesLog && ! $seesCost))
             <x-bs-admin::alert color="info" icon="ri-eye" role="note">{{ __($manages ? 'admin.aic.readonly_note' : 'admin.aic.support_note') }}</x-bs-admin::alert>
         @endif
 
@@ -165,6 +169,7 @@
                             @foreach ($attention as $item)
                                 @php
                                     [$icon, $ink, $goes] = match ($item['kind']) {
+                                        'requests' => ['ri-customer-service-2', 'text-primary-text', Access::REQUESTS],
                                         'no_provider' => ['ri-plug', 'text-warning-text', Access::PROVIDERS],
                                         'data' => ['ri-shield-keyhole', 'text-primary-text', null],
                                         'data_running' => ['ri-shield-keyhole', 'text-warning-text', Access::PROVIDERS],
@@ -191,6 +196,8 @@
                         </div>
                     </section>
                 </div>
+            @elseif ($tab === Access::REQUESTS)
+                @livewire(\App\Modules\Admin\Livewire\Platform\Ai\Requests::class, [], key('ai-requests'))
             @elseif ($tab === Access::LOG)
                 <section class="{{ $card }}" aria-labelledby="ai-log-t">
                     <div class="{{ $head }}">
