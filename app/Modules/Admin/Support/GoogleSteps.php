@@ -30,10 +30,11 @@ use Illuminate\Support\Facades\Gate;
  *   s — send the sitemap to Google, and g — see the website on Google: the member marks these;
  *   b — add the website to Bing (optional): done once a Bing code is saved and on there.
  * The member's marks and «Ẩn danh sách này» are kept per website (site_settings seo /
- * google_steps: {marks: {s: bool, g: bool}, hidden: bool, moved?: {from: hostname, at: ISO time in
- * UTC, told?: hostname}}, the last one of a website that moved, `told` the address the member told
- * Google of); the list may be put away only once v, s, g and, while it shows, m are done, and comes
- * back by itself if one of them is undone.
+ * google_steps: {marks: {s: bool, g: bool}, hidden: bool, for?: hostname, moved?: {from: hostname,
+ * at: ISO time in UTC, told?: hostname}}). The marks and «hidden» count only for the address they were
+ * set on (`for`; a value kept without it counts for the current one); `moved` is there for a website
+ * that moved, `told` being the address the member told Google of. The list may be put away only once
+ * v, s, g and, while it shows, m are done, and comes back by itself if one of them is undone.
  *
  * What the list says, in order: the website runs only on the platform's address (no own domain
  * is its primary one) → «Cần tên miền riêng trước»; «Cho Google tìm thấy website» is off →
@@ -43,7 +44,7 @@ use Illuminate\Support\Facades\Gate;
  * query, the website's own domains in another.
  *
  * @phpstan-type GoogleList array{state: 'nodom'|'hidden'|'list', domain: string|null, old: string|null, sitemap: bool, done: array{m: bool, v: bool, s: bool, g: bool, b: bool}, s_marked: bool, all: bool, n: int, t: int, put_away: bool, kept_away: bool}
- * @phpstan-type Kept array{marks: array{s: bool, g: bool}, hidden: bool, moved?: array{from: string, at: string, told?: string}}
+ * @phpstan-type Kept array{marks: array{s: bool, g: bool}, hidden: bool, for?: string, moved?: array{from: string, at: string, told?: string}}
  */
 final class GoogleSteps
 {
@@ -105,16 +106,23 @@ final class GoogleSteps
         return 'https://search.google.com/search-console/sitemaps?resource_id='.rawurlencode($property);
     }
 
-    /** Mark task $step (one of MARKABLE) done or not done. */
-    public function mark(string $step, bool $done): void
+    /**
+     * Mark task $step (one of MARKABLE) done or not done. $shown is the address the member's page
+     * showed: when the website goes by another one meanwhile, nothing is marked for it.
+     */
+    public function mark(string $step, bool $done, ?string $shown = null): void
     {
-        $this->write(static function (array $kept) use ($step, $done): array {
+        $this->write(static function (array $kept) use ($step, $done, $shown): array {
+            ['primary' => $domain, 'others' => $others] = app(SiteDirectory::class)->ownDomainsOf(app(CurrentSite::class)->id());
+            if ($shown !== null && ($domain === null || DomainName::pairKey($shown) !== DomainName::pairKey($domain))) {
+                return $kept;
+            }
             if ($step !== 'm') {
+                $kept = self::on($kept, $domain);
                 $kept['marks'][$step] = $done;
 
                 return $kept;
             }
-            ['primary' => $domain, 'others' => $others] = app(SiteDirectory::class)->ownDomainsOf(app(CurrentSite::class)->id());
             $move = self::move($kept, $domain, $others);
             if ($move === null || $move['done'] === $done || ! isset($kept['moved'])) {
                 return $kept;
@@ -171,10 +179,32 @@ final class GoogleSteps
             : null;
     }
 
+    /**
+     * What is kept, as it counts for the address $domain: marks and «hidden» set on another address (a
+     * website that came here by way of the platform's address) are not about this one.
+     *
+     * @param  Kept  $kept
+     * @return Kept
+     */
+    private static function on(array $kept, ?string $domain): array
+    {
+        if ($domain === null) {
+            return $kept;
+        }
+        if (isset($kept['for']) && DomainName::pairKey($kept['for']) !== DomainName::pairKey($domain)) {
+            $kept['marks'] = ['s' => false, 'g' => false];
+            $kept['hidden'] = false;
+        }
+        $kept['for'] = $domain;
+
+        return $kept;
+    }
+
     /** Put the list away («Ẩn danh sách này») or bring it back. */
     public function putAway(bool $away): void
     {
         $this->write(static function (array $kept) use ($away): array {
+            $kept = self::on($kept, app(SiteDirectory::class)->ownDomainsOf(app(CurrentSite::class)->id())['primary']);
             $kept['hidden'] = $away;
 
             return $kept;
@@ -218,6 +248,7 @@ final class GoogleSteps
         // Only a domain of the website's own counts; the platform's address is never on Google.
         ['primary' => $domain, 'others' => $others] = app(SiteDirectory::class)->ownDomainsOf(app(CurrentSite::class)->id());
         $move = self::move($kept, $domain, $others);
+        $kept = self::on($kept, $domain);
 
         $done = [
             'm' => $move['done'] ?? false,
@@ -273,6 +304,10 @@ final class GoogleSteps
             'marks' => ['s' => ($marks['s'] ?? false) === true, 'g' => ($marks['g'] ?? false) === true],
             'hidden' => ($value['hidden'] ?? false) === true,
         ];
+        $for = Cast::string($value['for'] ?? null);
+        if ($for !== '') {
+            $kept['for'] = $for;
+        }
         if ($from !== '') {
             $told = Cast::string($moved['told'] ?? null);
             $kept['moved'] = ['from' => $from, 'at' => Cast::string($moved['at'] ?? null)] + ($told !== '' ? ['told' => $told] : []);

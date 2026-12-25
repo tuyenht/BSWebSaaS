@@ -18,6 +18,7 @@
 @php
     use App\Modules\Admin\Livewire\Concerns\ManagesGoogleSteps;
     use App\Modules\Admin\Support\GoogleSteps;
+    use App\Modules\Tenancy\Domains\DomainName;
     use Illuminate\Support\Js;
 
     $ggCard = 'min-w-0 rounded-md border border-border bg-surface shadow-card @container';
@@ -68,8 +69,9 @@
         ];
         // The website moved to another domain of its own: Google is told first. The steps go once it is done.
         if ($gg['old'] !== null) {
-            array_unshift($ggRows, ['k' => 'm', 'icon' => 'ri-arrow-left-right', 'title' => __('admin.gsteps.m_title'), 'sub' => __('admin.gsteps.m_text'), 'url' => $gg['old'].' → '.$ggDom,
-                'steps' => $ggDone['m'] ? [] : [__('admin.gsteps.m_step1', ['old' => $gg['old']]), __('admin.gsteps.m_step2'), __('admin.gsteps.m_step3', ['new' => $ggDom])],
+            [$ggOld, $ggNew] = [DomainName::display($gg['old']), DomainName::display($ggDom)];
+            array_unshift($ggRows, ['k' => 'm', 'icon' => 'ri-arrow-left-right', 'title' => __('admin.gsteps.m_title'), 'sub' => __('admin.gsteps.m_text'), 'url' => $ggOld.' → '.$ggNew,
+                'steps' => $ggDone['m'] ? [] : [__('admin.gsteps.m_step1', ['old' => $ggOld]), __('admin.gsteps.m_step2'), __('admin.gsteps.m_step3', ['new' => $ggNew])],
                 'b1' => null, 'lk' => ['href' => 'https://search.google.com/search-console', 'label' => __('admin.gsteps.s_open'), 'aria' => __('admin.gsteps.s_open_aria')], 'mk' => true]);
         }
     }
@@ -170,7 +172,7 @@
                                         </x-bs-admin::button>
                                     @endif
                                     @if ($w['mk'])
-                                        <button type="button" wire:click="markGoogleStep({{ Js::from($w['k']) }}, {{ $d ? 'false' : 'true' }})" wire:loading.attr="disabled" wire:target="markGoogleStep"
+                                        <button type="button" wire:click="markGoogleStep({{ Js::from($w['k']) }}, {{ $d ? 'false' : 'true' }}, {{ Js::from($ggDom) }})" wire:loading.attr="disabled" wire:target="markGoogleStep"
                                                 class="{{ $ggGhost }}" aria-label="{{ __($d ? 'admin.gsteps.unmark_aria' : 'admin.gsteps.mark_aria', ['task' => $w['title']]) }}">
                                             <x-bs-admin::icon :name="$d ? 'ri-arrow-go-back' : 'ri-check'" class="size-ic" /><span>{{ __($d ? 'admin.gsteps.unmark' : 'admin.gsteps.mark') }}</span>
                                         </button>

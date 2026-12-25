@@ -21,10 +21,10 @@ trait ManagesGoogleSteps
     /**
      * «Đánh dấu đã xong» / «Bỏ đánh dấu» on the tell-Google, the sitemap or the see-on-Google task. A
      * call for a task that does not show, or for the sitemap task while the sitemap is off (it has
-     * neither button then), changes nothing.
+     * neither button then), changes nothing. $shown is the address the page showed.
      */
     #[Authorize('settings.manage')]
-    public function markGoogleStep(string $step, bool $done): void
+    public function markGoogleStep(string $step, bool $done, ?string $shown = null): void
     {
         abort_unless(in_array($step, GoogleSteps::MARKABLE, true), 404);
         if ($step === 's' && ($this->googleStepsRead()['sitemap'] ?? false) !== true) {
@@ -36,7 +36,7 @@ trait ManagesGoogleSteps
                 return;
             }
         }
-        app(GoogleSteps::class)->mark($step, $done);
+        app(GoogleSteps::class)->mark($step, $done, $shown);
     }
 
     /** «Ẩn danh sách này»: only once every main task is done (the button shows only then). */

@@ -136,7 +136,7 @@ it('marks and unmarks the sitemap and see-on-Google tasks, for this website only
             ->assertNotFound();
     });
 
-    expect(ggStored())->toEqual(['marks' => ['s' => false, 'g' => true], 'hidden' => false])
+    expect(ggStored())->toEqual(['marks' => ['s' => false, 'g' => true], 'hidden' => false, 'for' => 'anvinh.test'])
         ->and(app(Tenancy::class)->enter(2, fn () => SiteSetting::query()->where('key', 'google_steps')->exists()))->toBeFalse();
 
     // the settings page reads the same marks
@@ -425,7 +425,7 @@ it('purges nothing at the edge when the list is marked, put away or brought back
             ->call('markGoogleStep', 'g', false);
     });
 
-    expect(ggStored())->toEqual(['marks' => ['s' => true, 'g' => false], 'hidden' => false])
+    expect(ggStored())->toEqual(['marks' => ['s' => true, 'g' => false], 'hidden' => false, 'for' => 'anvinh.test'])
         ->and($edge->calls)->toBe([]);
 
     // the recorder does see a write a visitor's page reads
@@ -652,6 +652,63 @@ it('asks again when the website goes on to another domain by way of the platform
     expect(ggStored()['moved'])->toMatchArray(['from' => 'anvinh.test', 'told' => 'anvinh-moi.test']);
     $html = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->getContent();
     expect(ggMoveRow($html))->toContain('data-done="true"')->toContain('>anvinh.test → anvinh-moi.test</p>');
+});
+
+it('starts every hand-marked task again on an address reached by way of the platform\'s address', function (string $screen): void {
+    $admin = ggMember();
+    ggMoved();
+    ggSetting('storefront', 'verification', ['google' => ['on' => true, 'token' => str_repeat('a', 24)]]);
+    app(Tenancy::class)->enter(1, function () use ($admin, $screen): void {
+        Livewire::actingAs($admin)->test($screen)
+            ->call('markGoogleStep', 'm', true, 'anvinh.test')
+            ->call('markGoogleStep', 's', true, 'anvinh.test')
+            ->call('markGoogleStep', 'g', true, 'anvinh.test')
+            ->call('hideGoogleSteps')
+            ->assertDontSee('Gửi sitemap cho Google');
+    });
+    ggAttach('anvinh-moi.test');
+    ggMakePrimary('a.test');
+    ggMakePrimary('anvinh-moi.test');
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $screen): void {
+        Livewire::actingAs($admin)->test($screen)
+            ->assertSee('Đã xong 1/4 việc chính.')
+            ->call('markGoogleStep', 'm', true, 'anvinh-moi.test')
+            ->assertSee('Đã xong 2/4 việc chính.')
+            ->assertSee('Gửi sitemap cho Google');
+    });
+
+    // back on the address they were set for, they count again
+    ggMakePrimary('a.test');
+    ggMakePrimary('anvinh.test');
+    $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->assertSee('Đã xong 3/4 việc chính.');
+})->with(['dashboard' => Dashboard::class, 'settings' => SeoSettings::class]);
+
+it('marks nothing from a page that still shows the address the website went by before', function (): void {
+    $admin = ggMember();
+    ggMoved();
+    ggAttach('anvinh-moi.test');
+    ggMakePrimary('anvinh-moi.test');
+    $before = ggStored();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $page = Livewire::actingAs($admin)->test(Dashboard::class);
+        foreach (['m', 's', 'g'] as $step) {
+            $page->call('markGoogleStep', $step, true, 'anvinh.test')->assertSee('anvinhgroup.test → anvinh-moi.test')->assertSee('Đã xong 0/4 việc chính.');
+        }
+    });
+    expect(ggStored())->toEqual($before);
+});
+
+it('writes a domain name with diacritics the way people read it', function (): void {
+    $admin = ggMember();
+    ggOwnDomain('xn--bo-sn-xob2903c.vn');
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'xn--bo-sn-xob2903c.vn')->update(['ssl_status' => 'active']);
+    ggAttach('anvinh.test');
+    ggMakePrimary('anvinh.test');
+
+    $html = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->getContent();
+    expect(ggMoveRow($html))->toContain('bảo-sơn.vn → anvinh.test')->not->toContain('xn--');
 });
 
 it('keeps the mark when only the spelling of the new address changes', function (): void {
