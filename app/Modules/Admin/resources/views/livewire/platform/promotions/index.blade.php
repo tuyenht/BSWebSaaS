@@ -36,8 +36,8 @@
                 @endif
 
                 <div wire:loading.delay.flex wire:target="{{ $busy }}" class="flex-col gap-2.5">
-                    <div class="h-4 w-[70%] animate-pulse rounded bg-surface-muted" aria-hidden="true"></div>
-                    <div class="h-4 w-[55%] animate-pulse rounded bg-surface-muted" aria-hidden="true"></div>
+                    <x-bs-admin::skeleton ground="bg-surface-muted" class="h-4 w-[70%]" />
+                    <x-bs-admin::skeleton ground="bg-surface-muted" class="h-4 w-[55%]" />
                     <p class="sr-only">{{ __('admin.promo_loading') }}</p>
                 </div>
 
