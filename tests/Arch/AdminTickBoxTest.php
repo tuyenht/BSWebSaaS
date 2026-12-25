@@ -13,7 +13,9 @@ use Illuminate\Support\Facades\File;
 function adminTicksOffTheSharedLook(string $view): array
 {
     // a tag ends at the first `>` that is neither inside a quoted value nor part of `->` / `=>`
-    preg_match_all('/<input\b(?:"[^"]*"|\'[^\']*\'|(?<=[-=])>|[^>"\'])*>/', $view, $inputs);
+    // (a comment may hold a lone apostrophe, a directive a comparison: `@checked($q > 0)`)
+    $view = (string) preg_replace('/\{\{--.*?--\}\}/s', '', $view);
+    preg_match_all('/<input\b(?:"[^"]*"|\'[^\']*\'|(\((?:[^()"\']++|"[^"]*"|\'[^\']*\'|(?1))*\))|(?<=[-=])>|[^>"\'()])*>/', $view, $inputs);
 
     return array_values(array_filter($inputs[0], function (string $input): bool {
         if (preg_match('/\stype=(["\'])(?:(?!\1).)*\b(?:checkbox|radio)\b/s', $input) !== 1) {
@@ -59,6 +61,8 @@ it('finds a tick without the shared look, also after an arrow or on several line
     'a comparison before the type' => ['<input x-bind:disabled="n > 0" type="checkbox">', 1],
     'single quotes' => ["<input type='checkbox'>", 1],
     'an own size on one screen width' => ['<input type="radio" class="tick-box sm:size-5">', 1],
+    'a comment with an apostrophe inside the tag' => ["<input {{-- the row's own --}} type=\"checkbox\"><input type=\"radio\">", 2],
+    'a comparison in a directive before the type' => ['<input @checked($q > 0) type="checkbox">', 1],
     'the shared look' => ['<input type="radio" value="{{ $t->id }}" class="tick-box mt-0.5">', 0],
     'a card in front of it' => ['<input type="radio" class="peer sr-only">', 0],
     'a text field' => ['<input type="text" class="h-control w-full">', 0],
