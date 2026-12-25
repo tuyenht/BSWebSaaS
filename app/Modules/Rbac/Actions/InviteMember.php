@@ -7,6 +7,7 @@ namespace App\Modules\Rbac\Actions;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Rbac\Exceptions\InvitationRejectedException;
 use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Models\Role;
@@ -47,6 +48,14 @@ use Illuminate\Support\Str;
  *    cap and the people limit are counted and then written, so two invites for different addresses
  *    at the same moment cannot both pass them — and the pending-invitation unique index is never hit
  *    by a race. Accepting an invitation takes the same lock (AcceptInvitation).
+ *  - An invitation goes out only while the inviter's account still has the password this request was
+ *    signed in with: from an account taken back meanwhile (Admin\Support\EmailChangeReversals) none is
+ *    sent any more. One sent just before is waited for, and is then among those its owner may withdraw.
+ *
+ * Lock order: the category tree (InviteMemberWithCategories only), the inviter's users row (shared), the
+ * website's invitation lock, the roles given, the invitation row. Whoever changes an account (taking it
+ * back, a new password) holds its users row and waits for none of the others; an accept holds the
+ * invitation lock and waits for no users row an inviter shares.
  *
  * Returns the plain token for the caller that owns mail delivery; only its hash is stored.
  */
@@ -74,6 +83,7 @@ final readonly class InviteMember
      * @param  list<Role>  $roles
      *
      * @throws AuthorizationException the actor may not invite, or a role is not theirs to grant
+     * @throws PasswordReplaced the actor's account has another password than this request was signed in with; nothing is written
      * @throws InvitationRejectedException no_roles · already_member · resend_too_soon · address_daily_limit · daily_limit · user_limit
      */
     public function handle(User $actor, string $email, array $roles, ?string $message = null): IssuedInvitation
@@ -95,6 +105,7 @@ final readonly class InviteMember
         $token = Str::random(64);
 
         return DB::transaction(function () use ($actor, $email, $roles, $message, $siteId, $token): IssuedInvitation {
+            $actor->shareUnderSamePassword();
             DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [self::lockKey($siteId)]);
             $this->guard->lockLive($roles);   // none moved to the trash since it was read
 

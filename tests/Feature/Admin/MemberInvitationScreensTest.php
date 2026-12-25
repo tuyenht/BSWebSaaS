@@ -17,9 +17,11 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\URL;
 use Livewire\Livewire;
@@ -398,16 +400,53 @@ it('sends invitations on a fixed number of queries per address: the screen reads
 
     // each further address costs only what InviteMember needs plus the category tree lock (limits
     // are written under it, and a new invitation reads no limits): the level check per role (2), the
-    // account lookup, the lock, the roles still out of the trash (one share lock), the open
+    // account lookup, the inviter's account under a share lock, the lock, the roles still out of the trash (one share lock), the open
     // invitation, the two mail counts, the website's people and
     // their limit (one statement), the invitation, its role rows (read + one insert per role) and the
     // audit row — nothing the screen reads again. The fixed
     // part includes the page's two tab counts: the invitations per state (one statement) and the
     // mails of the last 24 hours behind the near-limit note. The "actor holds every permission" check
     // reads spatie's cached catalog, so it costs nothing per permission the invited roles carry.
-    expect($twenty - $one)->toBe(19 * 15)
+    expect($twenty - $one)->toBe(19 * 16)
         // + 4 once per send for "Phạm vi làm việc": whether the inviter is limited, may set limits
         // (membership and level), and what the roles ticked may write
-        ->and($one)->toBe(34);
+        ->and($one)->toBe(35);
     Notification::assertSentOnDemandTimes(MemberInvitationNotification::class, 22);
 });
+
+it('ends the whole list, as a session that is over, when the sender\'s password is another by now', function (int $address): void {
+    Notification::fake();
+    $owner = screensMember('owner');
+    screensInvite('vua-gui@example.test');   // too soon to mail again: a refusal of that one address
+    $locks = 0;
+
+    app(Tenancy::class)->enter(1, function () use ($owner, $address, &$locks): void {
+        $page = Livewire::actingAs($owner->fresh())
+            ->test(Index::class)
+            ->set('inviteEmail', 'vua-gui@example.test, moi@example.test, moi-nua@example.test')
+            ->set('inviteRoles', ['viewer']);
+        // the password changes on another connection just as the account is asked for the $address-th time
+        DB::connection('pgsql')->beforeExecuting(function (string $sql) use ($owner, $address, &$locks): void {
+            if (preg_match('/ from "users" where .* for share$/', $sql) !== 1 || ++$locks !== $address) {
+                return;
+            }
+            $elsewhere = DB::connection('pgsql_admin');
+            $elsewhere->statement("set lock_timeout = '3s'");
+            try {
+                $elsewhere->table('users')->where('id', $owner->id)->update(['password' => Hash::make('mat-khau-khac-13579')]);
+            } finally {
+                $elsewhere->statement('reset lock_timeout');
+            }
+        });
+
+        expect(fn () => $page->call('sendInvites'))->toThrow(AuthenticationException::class)
+            ->and(Invitation::query()->pluck('email')->all())->toBe(['vua-gui@example.test'])
+            ->and(DB::table('audit_logs')->where('action', 'rbac.invitation.sent')->count())->toBe(1);
+    });
+
+    expect($locks)->toBe($address);
+    Notification::assertNothingSent();
+})->with([
+    'at the first address' => 1,
+    'after an address that was refused' => 2,
+]);
