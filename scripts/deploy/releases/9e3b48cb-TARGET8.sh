@@ -74,6 +74,7 @@
 #   Signing in: a page left open while its session changed takes the new form token, so the next press works. When one device
 #   cannot be signed out the others still are, and the screen says so. A connection lost half-way undoes a change of password
 #   or an account taken back as a whole.
+#   «Duyệt bài» keeps the keyboard's place while its list is read again.
 #   An admin tab opened before the reload keeps the old script: the list for people says to load it again.
 # What the platform's staff see on the console: «Tổng quan» as the first page (a guest still gets the public introduction),
 #   and «Điều phối AI», read only, with the log of AI calls and its download. The search finds the platform's staff too, by
