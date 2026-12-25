@@ -130,6 +130,7 @@ it('looks for an added heading in headings alone, and knows it reworded', functi
 })->with([
     'reworded' => ['Vì sao nên chọn thép hộp', PostBlockKind::Heading, 'Lý do chọn thép hộp', [[], ['changed']]],
     'of two words' => ['Kết luận', PostBlockKind::Heading, 'Lời kết', [[], ['changed']]],
+    'of one word, written on' => ['Conclusion', PostBlockKind::Heading, 'Conclusion and next steps', [[], ['changed']]],
     'said at more length' => ['Bảo hành sáu tháng', PostBlockKind::Heading, 'Chính sách bảo hành 6 tháng', [[], ['changed']]],
     "the person's own" => ['Kết luận', PostBlockKind::Heading, 'Kết quả thử máy', [['0'], []]],
     'its words in a paragraph' => ['Bảo hành sáu tháng', PostBlockKind::Paragraph, 'Với bảo hành sáu tháng cho mọi máy', [['0'], []]],

@@ -186,7 +186,8 @@ final readonly class AiTextPlacing
      * Whether a person went on with an added text of $lines, told by its words that stand side by side: the new
      * passages among $passages hold most of it between them, or one of their lines is made of it for the most part or
      * begins with a whole line of it. A heading, looked for in headings alone, and a text of a few words are known
-     * by half of their words too, wherever these stand. The other texts of the run are not taken for it.
+     * too when half the words of the longer of the two are in both, wherever these stand. The other texts of the run
+     * are not taken for it, and one word alone that begins a line is a line of it only in a heading or a short text.
      *
      * A text of which less is left, as one sentence of it in a long paragraph of the person's own, counts as gone.
      *
@@ -211,7 +212,7 @@ final readonly class AiTextPlacing
                 $pairs = self::pairsOf($has);
                 $of = array_intersect_key($pairs, $own);
                 if ((count($of) > 1 && 2 * count($of) >= count($pairs))
-                    || array_any($each, static fn (array $whole): bool => count($whole) > 1 && array_slice($has, 0, count($whole)) === $whole)
+                    || array_any($each, static fn (array $whole): bool => count($whole) > ($few ? 0 : 1) && array_slice($has, 0, count($whole)) === $whole)
                     || ($few && $has !== [] && 2 * count(array_unique(array_intersect($has, $words))) >= max(count(array_unique($has)), count(array_unique($words))))) {
                     return true;
                 }
