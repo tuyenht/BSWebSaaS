@@ -192,9 +192,11 @@
     .sf-rail__list--m-two { --sf-c: 2; }
     .sf-rail__list--m-one { --sf-c: 1; }
     .sf-rail__list--m-slider { --sf-c: 3; }
-    /* Partner logos: two in view between the arrows, so a long logo is drawn about 100px wide at 390px
-       (three left it about 57px, its lettering about 6px tall). */
-    .partners .sf-rail__list--m-slider { --sf-c: 2; }
+    /* Partner logos, sliding or swiped: two whole ones between the arrows and a part of the next, so it is
+       seen that the row goes on; a long logo is still drawn about 90px wide at 390px (three left it about
+       57px, its lettering about 6px tall). */
+    .partners .sf-rail__list--m-slider,
+    .partners .sf-rail__list--m-swipe { --sf-c: 2.3; }
 
     .sf-rail__list--m-swipe,
     .sf-rail__list--m-slider {

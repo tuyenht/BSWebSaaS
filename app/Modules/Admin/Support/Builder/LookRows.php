@@ -256,7 +256,7 @@ final class LookRows
             'swipe' => 'swipe',
             'one' => $slides ? 'slide_one' : 'one',
             'two' => $slides ? 'slide' : 'two',
-            default => 'slide',
+            default => 'peek',
         };
 
         return self::line('logo_size', 'entries.disp_logo_size', rtrim(Cast::string(__('entries.disp_logo_size_note', [
