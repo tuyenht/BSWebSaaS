@@ -7,6 +7,7 @@ namespace App\Modules\Rbac\Actions;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Rbac\Exceptions\PlatformStaffRejectedException;
 use App\Modules\Rbac\Models\PlatformInvitation;
 use App\Modules\Rbac\Registry\PermissionRegistry;
@@ -25,6 +26,12 @@ use Illuminate\Support\Str;
  * limits count: DAILY_LIMIT mails in 24 hours, ADDRESS_DAILY_LIMIT to one address, and
  * RESEND_COOLDOWN_SECONDS between two mails of one invitation. Mailing again makes a new token (the
  * old link is dead at once), a new expiry, and the sender the one who answers for it.
+ *
+ * What sends a mail (handle, resend) goes on only while the sender's account still has the password this
+ * request was signed in with: an account taken back meanwhile (Admin\Support\EmailChangeReversals), whose
+ * open invitations were withdrawn then, sends no more of them. Lock order: the staff list, the sender's
+ * users row (shared), the invitation row. Taking an account back holds the users row and then withdraws
+ * its invitations, so the users row always comes before the invitation's.
  *
  * Returns the plain token for the caller that sends the mail; only its hash is stored.
  */
@@ -46,11 +53,13 @@ final readonly class InvitePlatformStaff
 
     /**
      * @throws AuthorizationException
+     * @throws PasswordReplaced
      * @throws PlatformStaffRejectedException invalid_email · unknown_role · already_staff · website_account · already_invited · address_daily_limit · daily_limit
      */
     public function handle(User $actor, string $email, string $role, ?string $name = null): IssuedPlatformInvitation
     {
         return $this->roster->change($actor, function () use ($actor, $email, $role, $name): IssuedPlatformInvitation {
+            $actor->shareUnderSamePassword();
             $email = Str::lower(trim($email));
             if (mb_strlen($email) > 255 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
                 throw new PlatformStaffRejectedException('invalid_email');
@@ -77,11 +86,13 @@ final readonly class InvitePlatformStaff
 
     /**
      * @throws AuthorizationException
+     * @throws PasswordReplaced
      * @throws PlatformStaffRejectedException invalid · used · revoked · already_staff · website_account · account_unconfirmed · resend_too_soon · address_daily_limit · daily_limit
      */
     public function resend(User $actor, string $ulid): IssuedPlatformInvitation
     {
         return $this->roster->change($actor, function () use ($actor, $ulid): IssuedPlatformInvitation {
+            $actor->shareUnderSamePassword();
             $invitation = $this->lockOpen($ulid);
             $this->roster->authorizeRole($actor, $invitation->role);
             $this->assertInvitable($invitation->email);
