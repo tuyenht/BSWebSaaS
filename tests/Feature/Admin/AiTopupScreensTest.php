@@ -397,22 +397,24 @@ it('keeps the dialog standing while what was asked before cannot be read', funct
     });
 });
 
-it('draws no more than the most rows, the newest leaving the top as older ones are shown', function (): void {
+it('keeps every row on screen down to the last page, the one opened from the bell in its place', function (): void {
     $user = User::factory()->create();
-    $total = Requests::ON_SCREEN + 5;
     $ulids = [];
-    foreach (range(1, $total) as $n) {
+    foreach (range(1, 225) as $n) {
         $ulids[] = $ulid = (string) Str::ulid();
         DB::connection('pgsql_admin')->table('ai_topup_requests')->insert(['ulid' => $ulid, 'code' => 'MT-'.strtr(str_pad((string) $n, 6, 'A', STR_PAD_LEFT), '01', 'XY'), 'site_id' => 1, 'tenant_id' => 1,
             'kind' => 'words', 'requested_by' => $user->id, 'status' => 'done', 'handled_by' => $user->id, 'handled_at' => now(), 'closed_at' => now(), 'result' => 'Xong']);
     }
     $newest = array_reverse($ulids);
-    $page = atsList(atsStaff())->call('pick', 'done');
-    while ($page->get('next') !== null) {
-        $page->call('showMore');
-    }
+    $bell = $newest[150];
+    $page = Livewire::withQueryParams(['yeu-cau' => $bell])->actingAs(atsStaff())->test(Requests::class)->assertSet('filter', 'done');
+    $drawn = fn (): array => array_column($page->viewData('rows'), 'ulid');
+    expect($drawn())->toBe([...array_slice($newest, 0, 20), $bell]);
 
-    expect($page->get('shown'))->toBe(array_slice($newest, -Requests::ON_SCREEN));
-    $page->call('pick', 'done');
-    expect($page->get('shown'))->toBe(array_slice($newest, 0, 20));
+    foreach (range(2, 12) as $pages) {
+        $page->call('showMore');
+        $rows = array_slice($newest, 0, 20 * $pages);
+        expect($drawn())->toBe(in_array($bell, $rows, true) ? $rows : [...$rows, $bell]);
+    }
+    $page->assertSet('next', null)->assertSee('Đã hiện hết yêu cầu.')->assertSeeHtml('id="ai-rq-'.$bell.'"');
 });

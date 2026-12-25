@@ -41,9 +41,6 @@ final class Requests extends Component
     /** Told to the AI screen once a request may have changed hands: its tab counts the new ones. */
     public const string CHANGED = 'ai-requests-changed';
 
-    /** The most rows kept on screen: each request reads and draws every one of them. */
-    public const int ON_SCREEN = 200;
-
     /** The id of this tab's button (Index): where the focus goes when the pressed control leaves the page. */
     private const string TAB = 'ai-panel-tab-requests';
 
@@ -122,8 +119,8 @@ final class Requests extends Component
             return;
         }
         $added = array_column($page['rows'], 'ulid');
-        // past the most, the newest leave the top; a filter chip reads from the newest again
-        $this->shown = array_slice(array_values(array_unique([...$this->shown, ...$added])), -self::ON_SCREEN);
+        // no row leaves the screen for older ones: the list grows by one page a press, in a fixed number of statements
+        $this->shown = array_values(array_unique([...$this->shown, ...$added]));
         $this->next = $page['next'];
         $this->more = $page['next'] === null ? 'end' : '';
         if ($page['next'] === null) {
