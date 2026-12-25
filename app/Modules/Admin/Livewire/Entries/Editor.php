@@ -17,6 +17,7 @@ use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
 use App\Modules\Admin\Livewire\Concerns\SuggestsSeoPair;
 use App\Modules\Admin\Livewire\Concerns\TranslatesPageCode;
 use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
+use App\Modules\Admin\Livewire\Concerns\UpgradesTextWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Support\Ai\AiTranslatable;
 use App\Modules\Admin\Support\Builder\ClientLayout;
@@ -196,6 +197,7 @@ final class Editor extends Component
     use SuggestsSeoPair;
     use TranslatesPageCode;
     use TranslatesWithAi;
+    use UpgradesTextWithAi;
     use WithMediaLibraryPicker;
 
     /** How many trail rows the block shows before "Xem thêm" (design: 3, +3 per load). */

@@ -278,11 +278,28 @@
                                 <x-bs-admin::ai-undo part="body" to="entry-ai-write" class="my-1" />
                             @endif
                             @if ($aiWriter['button'])
-                                {{-- off, it stays reachable: its reason stands under the bar, and a press asks anew --}}
-                                <x-bs-admin::button id="entry-ai-write" variant="outline" size="sm" class="my-1" wire:click="openWriter" aria-haspopup="dialog" :aria-label="__('entries.write_ai.open_label')" :title="$aiWriter['why'] ?? __('entries.write_ai.open_label')"
-                                                    :aria-disabled="$aiWriter['why'] !== null ? 'true' : null" :aria-describedby="$aiWhyRef">
-                                    <x-bs-admin::icon name="ri-quill-pen" class="size-(--icon-sm) shrink-0" />{{ __('entries.write_ai.open') }}
-                                </x-bs-admin::button>
+                                {{-- off, it stays reachable: its reason stands under the bar, and a press asks anew. With a
+                                     text it opens the box for it, without one the writer: its words follow the typing without a
+                                     request, and the server decides at the press. A page without text has no writer, so no button. --}}
+                                @php
+                                    $aiEdits = $aiWriter['edits'];
+                                    $aiFull = $aiEdits && $aiWriter['marks']['body'] !== '';
+                                    $aiName = $aiFull ? __('entries.upgrade_ai.open_label', ['noun' => \App\Modules\Admin\Support\Ai\AiTextOffer::noun($type)]) : __('entries.write_ai.open_label');
+                                    $aiHas = $prose ? '! bsBlankText($wire.bodyHtml)' : ($aiFull ? 'true' : 'false');
+                                @endphp
+                                @if ($aiEdits)
+                                    <x-bs-admin::button id="entry-ai-write" variant="outline" size="sm" :class="'my-1'.($isPage && ! $aiFull ? ' hidden' : '')" wire:click="openBodyAi" aria-haspopup="dialog" :title="$aiWriter['why'] ?? $aiName"
+                                                        :aria-disabled="$aiWriter['why'] !== null ? 'true' : null" :aria-describedby="$aiWhyRef" :x-bind:class="$isPage ? '{ hidden: ! ('.$aiHas.') }' : null">
+                                        <x-bs-admin::icon name="ri-quill-pen" class="size-(--icon-sm) shrink-0" />
+                                        <span @class(['hidden' => $aiFull]) x-bind:class="{ hidden: {{ $aiHas }} }">{{ __('entries.write_ai.open') }}<span class="sr-only"> ({{ __('entries.upgrade_ai.by_ai') }})</span></span>
+                                        <span @class(['hidden' => ! $aiFull]) x-bind:class="{ hidden: ! ({{ $aiHas }}) }">{{ __('entries.upgrade_ai.open') }}<span class="sr-only"> ({{ __('entries.upgrade_ai.by_ai') }})</span></span>
+                                    </x-bs-admin::button>
+                                @else
+                                    <x-bs-admin::button id="entry-ai-write" variant="outline" size="sm" class="my-1" wire:click="openWriter" aria-haspopup="dialog" :aria-label="__('entries.write_ai.open_label')" :title="$aiWriter['why'] ?? __('entries.write_ai.open_label')"
+                                                        :aria-disabled="$aiWriter['why'] !== null ? 'true' : null" :aria-describedby="$aiWhyRef">
+                                        <x-bs-admin::icon name="ri-quill-pen" class="size-(--icon-sm) shrink-0" />{{ __('entries.write_ai.open') }}
+                                    </x-bs-admin::button>
+                                @endif
                             @endif
                         @endif
                     </div>
@@ -318,7 +335,7 @@
                             <div class="px-5 py-4" data-writer-area>
                                 {{-- «Bắt đầu bài» and the card of an empty post (design 07), never both. They are drawn with a
                                      text too and only hidden, so they follow the typing without a request. --}}
-                                @if ($aiWriter['button'] ?? false)
+                                @if (! $isPage && ($aiWriter['button'] ?? false))
                                     @php
                                         $startHere = $ulid === null && ! $sharedLock;
                                         $writeTip = $aiWriter['why'] ?? __('entries.write_ai.open_label');
@@ -1137,6 +1154,9 @@
      <x-bs-admin::toast :message="$formToast" :seq="$formToastSeq" dismiss="closeFormToast" :undo="$formUndo !== null ? 'undoFormClear' : null" :raised="true" />
     <x-bs-admin::toast :message="$coverToast" :seq="$coverToastSeq" dismiss="closeCoverToast" :undo="$coverUndo !== null ? 'undoCoverRemoval' : null" :raised="true" />
     @include('admin::partials.video-embed-modal')
+    @if ($upgrade !== null)
+        <livewire:admin.entries.ai-text-upgrade :ulid="$ulid" :locale="$locale" :type="$type" :answer="$upgrade" :at-once="true" wire:key="ai-upgrade" />
+    @endif
     @if ($aiWriter['on'] ?? false)
         <livewire:admin.entries.ai-post-writer :ulid="$ulid" :locale="$locale" :title="$title" :category="$aiWriter['category']" :filled="$aiWriter['filled']" :marks="$aiWriter['marks']" :at-once="true" wire:key="ai-writer" />
     @endif

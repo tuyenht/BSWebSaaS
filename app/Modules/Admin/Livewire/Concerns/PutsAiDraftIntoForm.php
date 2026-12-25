@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\Ai\AiPostBody;
 use App\Modules\Admin\Support\Ai\AiPostDrafts;
+use App\Modules\Admin\Support\Ai\AiTextOffer;
 use App\Modules\Admin\Support\Ai\AiWordsShort;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\UpgradeInvitation;
@@ -43,12 +44,12 @@ use Livewire\Attributes\On;
  *    later, and a way back to the person's own text is worth what it adds to each request.
  *  - A post not saved yet: its first save takes the draft its own panel shows along ($writerDraft), once.
  *
- * @phpstan-type Writer array{offer: string, at: string, lure: bool, filed: array{of: string|null, ulid: string|null, why: string}, on: bool, undo: array<string, array{was: mixed, put: string, of: string, under: bool}>}
+ * @phpstan-type Writer array{offer: string, at: string, lure: bool, filed: array{of: string|null, ulid: string|null, why: string}, on: bool, undo: array<string, array{was: mixed, put: string, of: string, under: bool, prior?: array<string, mixed>|null}>}
  */
 trait PutsAiDraftIntoForm
 {
     /**
-     * Null while AI writing is off, and on a page. offer: why the post takes no text of the writer (a code of
+     * Null while AI writing is off, and on a page while AI edits no texts. offer: why the post takes no text of the writer (a code of
      * AiPostDrafts::sentence, '' when it does), asked at the opening of the editor and again when at, the facts it
      * turns on in this form, is another; lure: the plan has no writer and the website shows the invitation to
      * upgrade; filed: the category the form files the post under anew, and why that one takes no text; on: the
@@ -70,7 +71,7 @@ trait PutsAiDraftIntoForm
             return;
         }
         $writer = $this->writer = $this->askWriter($this->writer);
-        $why = self::writerWhy($writer);
+        $why = $this->writerWhy($writer);
         if ($why !== null) {
             $this->dispatch('bs-toast', text: $why, icon: 'error', stay: true, close: Cast::string(__('admin.close')));
 
@@ -145,6 +146,12 @@ trait PutsAiDraftIntoForm
             return;
         }
         unset($this->writer['undo'][$part]);
+        if (($undo['prior'] ?? null) !== null) {
+            $this->writer['undo'][$part] = $undo['prior'];   // the writer's text that stood there has its own way back
+        }
+        if ($part === 'body' && $this->upgrade !== null) {
+            $this->upgrade['passed'] = '';   // its texts are out of the form: the box shows them again
+        }
         $was = $undo['was'];
         if ($part === 'title') {
             $this->title = Cast::string($was);
@@ -167,16 +174,17 @@ trait PutsAiDraftIntoForm
 
     /**
      * What the view draws, or null for nothing: button: whether there is one (AI buttons outside the plan are
-     * hidden while the website shows no invitation to upgrade); ai: whether the plan has the writer; why: the sentence it is off with; plan: the line
+     * hidden while the website shows no invitation to upgrade); edits: whether AI edits a text that is there (UpgradesTextWithAi); ai: whether the plan has the writer; why: the sentence it is off with; plan: the line
      * about a plan without the writer on an empty post, with the way to the plans for who may buy; category: the
      * one the form files the post under anew; marks and filled: what the fields hold; undo: the fields whose AI
      * text still stands. $shut: the bar offers no save. No query while nothing the offer turns on has changed.
      *
-     * @return array{button: bool, ai: bool, why: string|null, plan: array{url: string|null}|null, on: bool, filled: list<string>, marks: array<string, string>, category: string|null, undo: list<string>}|null
+     * @return array{button: bool, ai: bool, edits: bool, why: string|null, plan: array{url: string|null}|null, on: bool, filled: list<string>, marks: array<string, string>, category: string|null, undo: list<string>}|null
      */
     private function writerCard(bool $shut): ?array
     {
-        if ($this->type !== 'post' || ! AiGateway::enabled(AiTask::WritePost)) {
+        $edits = $this->ulid !== null && AiGateway::enabled(AiTask::Rewrite);
+        if ($this->type === 'post' ? ! AiGateway::enabled(AiTask::WritePost) : ! ($this->type === 'page' && $edits)) {
             return null;
         }
         $writer = $this->writer ?? ['offer' => '', 'at' => '', 'lure' => false, 'filed' => ['of' => null, 'ulid' => null, 'why' => ''], 'on' => false, 'undo' => []];
@@ -196,8 +204,9 @@ trait PutsAiDraftIntoForm
         return [
             'button' => $writer['offer'] !== 'plan' || $writer['lure'],
             'ai' => $writer['offer'] !== 'plan',
-            'why' => self::writerWhy($writer),
-            'plan' => $writer['lure'] && $marks['body'] === ''
+            'why' => $this->writerWhy($writer),
+            'edits' => $edits,
+            'plan' => $this->type === 'post' && $writer['lure'] && $marks['body'] === ''
                 ? ['url' => AiWordsShort::mayBuy() && Gate::allows('settings.manage') ? route('admin.settings.plan-usage') : null] : null,
             'on' => $writer['on'],
             'filled' => array_keys(array_filter($marks, static fn (string $mark): bool => $mark !== '')),
@@ -246,10 +255,10 @@ trait PutsAiDraftIntoForm
      *
      * @param  Writer  $writer
      */
-    private static function writerWhy(array $writer): ?string
+    private function writerWhy(array $writer): ?string
     {
         return match (true) {
-            $writer['offer'] !== '' => AiPostDrafts::sentence($writer['offer']),
+            $writer['offer'] !== '' => $this->type === 'post' ? AiPostDrafts::sentence($writer['offer']) : AiTextOffer::sentence($writer['offer'], $this->type),
             $writer['filed']['why'] !== '' => $writer['filed']['why'],
             default => null,
         };
@@ -258,6 +267,9 @@ trait PutsAiDraftIntoForm
     /** Why the post takes no text of the writer, '' when it does: the website first, then the post, read once. */
     private function writerRefusal(): string
     {
+        if ($this->type === 'page') {
+            return $this->pageRefusal();
+        }
         $drafts = app(AiPostDrafts::class);
         $why = $drafts->siteRefusal();
         if ($why === null && $this->ulid === null && $this->sectionKey === LegalDocumentSection::KEY) {
@@ -306,7 +318,7 @@ trait PutsAiDraftIntoForm
         }
         $writer = $this->writer = $this->askWriter($this->writer);
 
-        return self::writerWhy($writer);
+        return $this->writerWhy($writer);
     }
 
     private function aiStoredPost(): ?Entry
