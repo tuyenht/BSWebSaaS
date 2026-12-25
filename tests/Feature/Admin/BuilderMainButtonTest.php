@@ -12,6 +12,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
+use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -159,6 +160,14 @@ it('says that errors do not stop the publication where the website does not stop
         bmbOpen($publisher, $draft)->assertSeeHtml('data-pb-soft="1"')->assertSeeHtml('data-pb-fault="1"')
             ->assertSeeHtml('data-pb-parts="1 lỗi · 1 mục nên xem"')
             ->assertSee(__('entries.pb.arm_note_err', ['what' => 'còn lỗi và mục nên xem', 'button' => __('entries.publish')]));
+    });
+
+    // an error in the other language alone: the message carries the error's icon, the setting is not spoken of
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+    app(Tenancy::class)->enter(1, function () use ($publisher): void {
+        $draft = bmbPage($publisher, [['type' => 'cta', 'props' => ['heading' => 'Một']]]);
+        $draft->translations()->create(['locale' => 'en', 'title' => 'About', 'slug' => 'about-'.$draft->id, 'status' => 'draft', 'body' => ['blocks' => [['type' => 'cta', 'props' => ['heading' => 'One', 'text' => 'Call [Mã số doanh nghiệp]']]]]]);
+        bmbOpen($publisher, $draft)->assertSeeHtml('data-pb-soft="0"')->assertSeeHtml('data-pb-fault="1"');
     });
 
     $item = fn (string $level, string $locale): array => ['level' => $level, 'locale' => $locale, 'index' => 0, 'text' => 'x', 'code' => 'x', 'block' => null];
