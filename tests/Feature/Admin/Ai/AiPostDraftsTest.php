@@ -985,7 +985,8 @@ it('gives a post the draft named, never one started over since, and no second on
         $tie($free, $other);
         expect($of($waits))->toBeNull();
     }
-    $started = apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Bài khác'), null, apdView($this->user)));
+    $seen = apdView($this->user);
+    $started = apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Bài khác'), null, $seen));
     expect($started['ok'])->toBeTrue();
     $now = $started['draft']['ulid'];
     $tie($free, $waits);
