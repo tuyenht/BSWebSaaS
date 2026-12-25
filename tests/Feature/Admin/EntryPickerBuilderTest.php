@@ -4,10 +4,13 @@ use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\BoundSources;
 use App\Modules\Admin\Support\Builder\EntryPicker;
 use App\Modules\Admin\Support\Search\SearchContext;
+use App\Modules\Cms\Actions\OpenLegalDocumentSection;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
+use App\Modules\Cms\Models\ContentSection;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -426,5 +429,32 @@ it('finds an older post of the member\'s categories by a common word, however ma
         Auth::login($user);
 
         expect(array_column(app(EntryPicker::class)->results('truc', [], 'vi'), 'name'))->toBe(['Trục trong chuyên mục']);
+    });
+});
+
+it('finds a post by a common word behind any number of newer documents the plan leaves out', function (): void {
+    $plan = static fn (string $on) => DB::connection('pgsql_admin')->table('site_features')->upsert(
+        [['site_id' => 1, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => $on, 'created_at' => now(), 'updated_at' => now()]],
+        ['site_id', 'feature_key'],
+        ['value', 'updated_at'],
+    );
+    $plan('true');
+    app(Tenancy::class)->enter(1, function (): void {
+        app(OpenLegalDocumentSection::class)->handle();
+        $documents = ContentSection::query()->where('key', LegalDocumentSection::KEY)->sole()->taxonomy_id;
+        $seen = epkPost('Trục vẫn thấy');
+        $seen->forceFill(['published_at' => now()->subMonth()])->save();
+        epkCommonWord($seen);
+        DB::statement("with made as (insert into entries (ulid, site_id, type, status, created_at, updated_at, published_at)
+                select 'H' || lpad(g::text, 25, '0'), 1, 'post', 'published', now(), now(), now() - g * interval '1 second' from generate_series(1, ?) as g returning id)
+            insert into entry_taxonomies (site_id, entry_id, taxonomy_id, position) select 1, id, ?, 0 from made", [EntryPicker::WALK, $documents]);
+    });
+
+    $plan('false');
+    app()->forgetScopedInstances();
+    app(Tenancy::class)->enter(1, function (): void {
+        Auth::login(epkMember());
+
+        expect(array_column(app(EntryPicker::class)->results('truc', [], 'vi'), 'name'))->toBe(['Trục vẫn thấy']);
     });
 });
