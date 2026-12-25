@@ -442,7 +442,7 @@ it('leaves the editor no picture that was not listed', function (string $html): 
 ]);
 
 it('refuses a text with a picture that is longer than it may be once it is written out', function (): void {
-    expect(TextPictures::of('<img src="/a.png"><p>'.str_repeat('& ', 400_000).'</p>'))->toBe(OldHtmlLimit::Copied);
+    expect(TextPictures::of('<img src="/a.png"><p>'.str_repeat('& ', 200_000).'</p>'))->toBe(OldHtmlLimit::Bytes);
 });
 
 it('gives a text without pictures back as it was, coded signs too', function (string $html): void {
@@ -467,6 +467,21 @@ it('keeps the frame of a video, and the words around what it empties', function 
 
     expect(TextPictures::of($text)->with(['https://anh.example/a']))->toBe('<p>Trước</p><iframe src="https://www.youtube.com/embed/x"></iframe>Giữa<img src="https://anh.example/a"><p>Sau</p>');
 });
+
+it('shows a visitor the words of an old text and none of its codes', function (string $html, string $shown): void {
+    foreach ([$html, WpHtml::of($html, ['cu.example'])->html] as $text) {
+        $found = TextPictures::of($text);
+        assert($found instanceof TextPictures);
+
+        expect(trim(html_entity_decode(strip_tags((new RichTextSanitizer)->cms($found->with(array_fill(0, count($found->written()), 'https://anh.example/a')))))))->toBe($shown);
+    }
+})->with([
+    'a code to copy beside a comment' => ['<p>Mã: </p><!-- x --><textarea>Sao <b>chép</b></textarea><p> hết</p>', 'Mã: Sao <b>chép</b> hết'],
+    'an example beside a comment' => ['<p>Mã: </p><!--more--><xmp>dòng 1</xmp><p> hết</p>', 'Mã: dòng 1 hết'],
+    'what Word leaves, beside a picture' => ['<p>A<?xml:namespace prefix = o ns = "urn:schemas-microsoft-com:office:office" /></p><p><img src="/a.png"></p>', 'A'],
+    'a program beside a picture' => ['<p>A</p><?php echo 1; ?><p><img src="/a.png"></p>', 'A'],
+    'an odd end of a tag beside a picture' => ['<p>A </3 b > c</p><img src="/a.png">', 'A  c'],
+]);
 
 it('shortens an excerpt WordPress cut itself at a word, and says so when words were lost', function (string $old, string $kept, bool $shortened): void {
     $round = mcpDraftRound([['old_id' => 7]], [$item = mcpDraftOld(7, ['excerpt' => $old])]);

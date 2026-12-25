@@ -41,10 +41,11 @@ final readonly class TextPictures
 
     /**
      * What makes the editor's cleaning (HTMLPurifier_Lexer::normalize) take letters out of a text before it looks for
-     * tags, in the value of an attribute too: CDATA and comments, a script, the start and end of a page. The letters
-     * around what it took out may then join to a picture nobody saw here.
+     * tags, in the value of an attribute too: CDATA, the start and end of a page, and with settings that are off today a
+     * script and `<?…?>`. The letters around what it took out may then join to a picture nobody saw here. `<?…>` and
+     * `</3 …>` are comments to the parser, which writes them as such, so a text that holds one is cleared too.
      */
-    private const string TAKEN_OUT = '~<(?=!|/?(?:script|body)(?![a-z]))~i';
+    private const string TAKEN_OUT = '~<(?=[!?]|/(?![a-z])|/?(?:script|body)(?![a-z]))~i';
 
     /** @param list<Element> $images */
     private function __construct(private string $given, private HTMLElement $body, private array $images, private bool $changed) {}
@@ -132,6 +133,10 @@ final readonly class TextPictures
             $name = $node instanceof Element ? strtolower($node->localName) : '';
             if ($node instanceof Comment || $node instanceof ProcessingInstruction || isset(self::LETTERS[$name])) {
                 $next = self::after($node, $body);
+                if ($node instanceof Element && ($name === 'textarea' || $name === 'xmp')) {
+                    // a visitor reads what stands in these two; as text its signs are written coded
+                    $node->before(Cast::string($node->textContent));
+                }
                 $node->parentNode?->removeChild($node);
             } elseif ($name !== 'img' && (str_starts_with($name, 'img') || str_contains($name, self::TAG))) {
                 // <img-slider>, <p<img>: elements of their own to the parser; what stands in them stays

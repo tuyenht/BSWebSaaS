@@ -38,7 +38,7 @@ final readonly class OldHtml
     {
         $html = $body->innerHTML;
 
-        return strlen($html) > OldHtmlScan::MAX_WRITTEN ? OldHtmlLimit::Copied : $html;
+        return strlen($html) > OldHtmlScan::MAX_BYTES ? OldHtmlLimit::Bytes : $html;
     }
 
     /**

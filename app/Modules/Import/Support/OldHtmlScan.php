@@ -31,9 +31,6 @@ final readonly class OldHtmlScan
     /** Different names in the whole text: of tags, and as many of attributes. */
     public const int MAX_NAMES = 2_000;
 
-    /** A text may grow a little when it is written out again: signs in it are coded, ends of tags added. */
-    public const int MAX_WRITTEN = 2 * self::MAX_BYTES;
-
     /** Bytes of formatting opened again in later blocks, counted as they are written out. */
     public const int MAX_COPIED = 40_000_000;
 

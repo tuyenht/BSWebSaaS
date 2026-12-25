@@ -3,6 +3,7 @@
 use App\Modules\Import\Support\OldHtml;
 use App\Modules\Import\Support\OldHtmlLimit;
 use App\Modules\Import\Support\OldHtmlScan;
+use App\Modules\Import\Support\SourceAddress;
 use App\Modules\Import\Text\TextComparer;
 use App\Modules\Import\WordPress\WpHtml;
 
@@ -60,12 +61,10 @@ it('refuses a text that would cost the parser too much, at once and in both read
 ]);
 
 it('refuses a text that is longer than it may be once it is written out', function (): void {
-    $html = '<p>'.str_repeat('& ', 400_000).'</p>';
+    $html = '<p>'.str_repeat('& ', 200_000).'</p>';
 
-    expect(WpHtml::of($html, [])->notRead)->toBe(OldHtmlLimit::Copied)->and(WpHtml::of($html, [])->html)->toBe('')
-        ->and(WpHtml::of('<p>'.str_repeat('& ', 100_000).'</p>', [])->notRead)->toBeNull()
-        // an ordinary long page grows a little: hard spaces are coded, ends of tags added
-        ->and(WpHtml::of(str_repeat("<li>Máy tiện\u{A0}CNC", 45_000), [])->notRead)->toBeNull();
+    expect(WpHtml::of($html, [])->notRead)->toBe(OldHtmlLimit::Bytes)->and(WpHtml::of($html, [])->html)->toBe('')
+        ->and(WpHtml::of('<p>'.str_repeat('& ', 100_000).'</p>', [])->notRead)->toBeNull();
 });
 
 it('looks an address up once, however many blocks the link stands in', function (): void {
@@ -73,13 +72,16 @@ it('looks an address up once, however many blocks the link stands in', function 
     foreach ([$host, mb_substr($host, 0, 250)] as $name) {
         $html = '<p><a href="//'.$name.'">'.str_repeat('<p>a', 14_000);
         $from = hrtime(true);
-        $compared = TextComparer::compare($html, $html, ['cu.example']);
-
         // looked up first, then refused for its length
-        expect(WpHtml::of($html, ['cu.example'])->notRead)->toBe(OldHtmlLimit::Copied)
-            ->and($compared->tooLong)->toBeTrue()->and($compared->factsMissing)->toBe([])
-            ->and((hrtime(true) - $from) / 1e9)->toBeLessThan(6.0);
+        expect(WpHtml::of($html, ['cu.example'])->notRead)->toBe(OldHtmlLimit::Bytes)->and((hrtime(true) - $from) / 1e9)->toBeLessThan(2.0);
+
+        $from = hrtime(true);
+        $compared = TextComparer::compare($html, $html, ['cu.example']);
+        expect($compared->tooLong)->toBeTrue()->and($compared->factsMissing)->toBe([])->and((hrtime(true) - $from) / 1e9)->toBeLessThan(4.0);
     }
+    // a longer one is not looked up at all, whatever would be left of it
+    expect(SourceAddress::host('cu'.str_repeat("\u{AD}", 100).'.example'))->toBe('cu.example')
+        ->and(SourceAddress::host('cu'.str_repeat("\u{AD}", 300).'.example'))->toBeNull();
 });
 
 it('is not fooled by tags that only look closed', function (string $unit): void {
