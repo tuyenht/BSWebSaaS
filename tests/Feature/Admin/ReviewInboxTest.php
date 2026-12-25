@@ -1166,7 +1166,13 @@ it('keeps the search box in the page while the list is read again, so typing goe
         $html = Livewire::actingAs($reviewer->fresh())->test(ReviewInbox::class)->set('tab', 'queue')->html();
         expect(preg_match('/<div\b[^>]*\bdata-inbox-panes\b[^>]*>/', $html, $panes))->toBe(1)
             ->and($panes[0])->toContain('wire:loading.delay.class="sr-only"')->not->toContain('.remove')
-            ->and(strpos($html, 'type="search"'))->toBeGreaterThan((int) strpos($html, $panes[0]));
+            ->and(strpos($html, 'type="search"'))->toBeGreaterThan((int) strpos($html, $panes[0]))
+            ->and(strpos($html, 'data-inbox-loading'))->toBeGreaterThan((int) strpos($html, 'data-inbox-post'));
+        // what could move or open a post goes for real, so no key reaches it unseen
+        foreach (['data-inbox-rows', 'data-inbox-post'] as $part) {
+            expect(preg_match('/<div\b[^>]*\b'.$part.'\b[^>]*>/', $html, $tag))->toBe(1)
+                ->and($tag[0])->toContain('wire:loading.delay.class="hidden"');
+        }
     });
 });
 
