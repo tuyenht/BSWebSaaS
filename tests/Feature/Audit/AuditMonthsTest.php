@@ -732,11 +732,11 @@ it('schedules the months daily and the prune on the 1st of each month, in UTC', 
 // --- reading the log -----------------------------------------------------------------------------
 
 it('reads an older page from the months up to the anchor only', function (): void {
+    $operator = amOperator('support'); // seeds, which clears the trail: before the lines
     foreach (range(1, 12) as $n) {
         amRow(amMonth(-1).sprintf('-%02d 10:00:00+00', $n), ['actor_label' => 'x@example.test']);
     }
     amRow(amMonth(0).'-01 10:00:00+00');
-    $operator = amOperator('support');
     $anchor = AuditLog::query()->orderBy('created_at')->orderBy('id')->skip(5)->first(['ulid']);
     $page = null;
     DB::listen(function (QueryExecuted $query) use (&$page): void {
