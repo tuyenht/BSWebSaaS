@@ -87,7 +87,10 @@ final readonly class Tenancy
                     $this->current->clear();
                 }
 
-                if ($failedBefore === null || $this->failedStatements($connection) !== $failedBefore) {
+                // a lost transaction answers no question: transaction() itself throws, unless the result is
+                // a fault's own page or its maker told the person that nothing was saved
+                $lost = $connection instanceof TrackedPostgresConnection && $connection->transactionLost();
+                if (! $lost && ($failedBefore === null || $this->failedStatements($connection) !== $failedBefore)) {
                     $this->throwIfAborted($connection, $result);
                 }
 
