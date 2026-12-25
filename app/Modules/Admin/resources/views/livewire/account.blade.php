@@ -768,20 +768,20 @@
                                             @endforeach
                                         </div>
                                     </div>
-                                    <div class="flex min-w-0 flex-col gap-2">
+                                    <div class="fs-box flex min-w-0 flex-col gap-2">
                                         <span class="ac-lab m-0" id="ac-l-fs">{{ $t('text_size') }}</span>
-                                        <div class="seg" role="group" aria-labelledby="ac-l-fs" aria-describedby="ac-fs-h">
-                                            @foreach (['md' => [$t('fs_md'), '0.875rem'], 'lg' => [$t('fs_lg'), '1rem'], 'xl' => [$t('fs_xl'), '1.125rem'], 'xxl' => [$t('fs_xxl'), '1.25rem']] as $value => [$label, $size])
+                                        <div class="seg fs-four" role="group" aria-labelledby="ac-l-fs" aria-describedby="ac-fs-h">
+                                            @foreach (['md' => $t('fs_md'), 'lg' => $t('fs_lg'), 'xl' => $t('fs_xl'), 'xxl' => $t('fs_xxl')] as $value => $label)
                                                 <button type="button" aria-pressed="{{ $prefs['textSize'] === $value ? 'true' : 'false' }}"
-                                                        style="font-size: {{ $size }}" wire:click="setTextSize('{{ $value }}')" @disabled($readOnly)>
-                                                    {{ $label }}@if (! $prefs['ownTextSize'] && $prefs['siteTextSize'] === $value)<span class="whitespace-nowrap">&nbsp;{{ $t('fs_site') }}</span>@endif
-                                                </button>
+                                                        wire:click="setTextSize('{{ $value }}')" @disabled($readOnly)>{{ $label }}</button>
                                             @endforeach
                                         </div>
                                         <p class="ac-hint m-0" id="ac-fs-h">{{ $t('fs_hint') }}</p>
-                                        @if ($prefs['ownTextSize'])
+                                        {{-- only while the size in use is not the website's; pressed, it leaves and the size now chosen takes focus --}}
+                                        @if ($prefs['textSize'] !== $prefs['siteTextSize'])
                                             <div>
-                                                <x-bs-admin::button variant="ghost" wire:click="resetTextSize" :disabled="$readOnly">
+                                                <x-bs-admin::button variant="ghost" :disabled="$readOnly"
+                                                                    x-on:click="const box = $el.closest('.fs-box'); $wire.resetTextSize().then(() => $nextTick(() => box.querySelector('[aria-pressed=true]')?.focus()))">
                                                     <x-bs-admin::icon name="ri-arrow-go-back" class="{{ $small }}" />{{ $t('fs_reset') }}
                                                 </x-bs-admin::button>
                                             </div>

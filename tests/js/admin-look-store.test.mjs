@@ -91,7 +91,7 @@ function page({ own = {}, pending, deviceDark = false, deviceContrast = false } 
     for (const query of Object.keys(media)) delete media[query];
     window.matchMedia('(prefers-color-scheme: dark)').matches = deviceDark;
     window.matchMedia('(prefers-contrast: more)').matches = deviceContrast;
-    window.__adminTheme = { axes: AXES, saveUrl: '/theme', resetUrl: '/theme', ownTextSize: own.text_size !== undefined };
+    window.__adminTheme = { axes: AXES, saveUrl: '/theme', resetUrl: '/theme', ownTextSize: own.text_size !== undefined, siteTextSize: 'lg' };
     window.eval(boot);
     document.dispatchEvent(new window.Event('alpine:init'));
     return stores.adminTheme;
@@ -149,6 +149,33 @@ test('a reset with nothing picked after it gives the website size back', async (
 
     assert.equal(store.state.text_size, 'lg');
     assert.equal(store.ownTextSize, false);
+});
+
+test('"back to the default" has nothing to do while the size in use is the website\'s', () => {
+    assert.equal(page().textSizeDiffers, false, 'no size of their own');
+    assert.equal(page({ own: { text_size: 'lg' } }).textSizeDiffers, false, 'their own choice is the website size');
+    assert.equal(page({ own: { text_size: 'xl' } }).textSizeDiffers, true);
+});
+
+test('it follows the size picked, and a website size changed later', async () => {
+    const store = page({ own: { text_size: 'xl' } });
+    store.set('text_size', 'lg');
+    await done(store);
+    assert.equal(store.textSizeDiffers, false);
+
+    document.dispatchEvent(new window.CustomEvent('admin-chrome-changed', { detail: { attributes: answer(), siteTextSize: 'md' } }));
+    assert.equal(store.textSizeDiffers, true);
+    assert.equal(saved.text_size, 'lg', 'the stored choice stays');
+});
+
+test('a reset tells the panel the website size of now', async () => {
+    const store = page({ own: { text_size: 'xl' } });
+    store.siteTextSize = 'md'; // read before the website changed it
+    store.resetTextSize();
+    await done(store);
+
+    assert.equal(store.siteTextSize, 'lg');
+    assert.equal(store.textSizeDiffers, false);
 });
 
 test('picking a size keeps the contrast the device asked for', async () => {
