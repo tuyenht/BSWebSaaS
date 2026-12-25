@@ -260,11 +260,15 @@
                 @include('admin::partials.topbar-user')
             </div>
         </header>
+        {{-- How the payment of the website's plan stands; an error page keeps only the menu and the top bar. --}}
+        @if (empty($errorFrame))
+            <livewire:admin.payment-band />
+        @endif
 
         {{-- Page content --}}
         {{-- «Đang mở trang…» while a wire:navigate page is on its way: the bar here, the layer over <main> (admin-nav-loading.js). --}}
         <x-bs-admin::nav-loading />
-        <main data-nav-area @class(['flex-1 p-4 lg:p-6', 'max-[599.98px]:pt-3 [@media(max-height:500px)]:pt-3' => $topLevel]) @if ($topLevel) data-top-level @endif>
+        <main data-nav-area {{-- focus-ring-ok: no control; a script puts the reader here once the band they pressed is gone --}} @class(['flex-1 p-4 outline-none lg:p-6', 'max-[599.98px]:pt-3 [@media(max-height:500px)]:pt-3' => $topLevel]) @if ($topLevel) data-top-level @endif>
             <x-bs-admin::nav-loading part="veil" />
             @include('admin::partials.session-guard')
             @include('admin::partials.site-closed')

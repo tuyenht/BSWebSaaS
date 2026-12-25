@@ -29,7 +29,7 @@
             if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || this.inboxAsking || ! ['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) { return }
             if ([...document.querySelectorAll('[role=dialog], [role=alertdialog], [role=menu]')].some((d) => ! d.matches('[data-inbox-reader]') && d.getClientRects().length > 0)) { return }
             const t = e.target instanceof Element ? e.target : null;
-            if (t && t !== document.body && t !== document.documentElement && ! $root.contains(t)) { return }
+            if (t && ! t.contains($root) && ! $root.contains(t)) { return }
             if (t?.closest('input, textarea, select, [contenteditable]:not([contenteditable=false])')) { return }
             if (e.key !== 'Enter') {
                 const rows = [...$root.querySelectorAll('[data-inbox-open]')];

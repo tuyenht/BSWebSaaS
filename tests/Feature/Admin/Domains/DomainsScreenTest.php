@@ -731,7 +731,7 @@ it('reads the screen on a flat query budget and never asks DNS while drawing it'
     // the shell's read of the plan's domain limit (a screen with «Thêm tên miền» sits as a top-level
     // screen; measured +1), and for who may read what the website pays (the owner here) whether they still may
     // and whether there is anything to pay (2) — never one per name.
-    expect($one)->toBeLessThanOrEqual(17) // +1: the account menu's security reminder (one passkey lookup on this address)
+    expect($one)->toBeLessThanOrEqual(18) // +1: the account menu's security reminder (one passkey lookup on this address); +1: the payment band under the top bar, one read
         ->and($four)->toBe($one)
         ->and($this->dns->lookups)->toBe(0);
 });
