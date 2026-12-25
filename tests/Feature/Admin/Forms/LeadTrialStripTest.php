@@ -288,11 +288,11 @@ it('keeps the owner\'s page on a trial website within the inbox budget, warm and
     $cold = countQueries(fn () => expect(ltsPage($owner))->toContain('data-k="near"', 'data-plan-lock-cta'));
     $warm = countQueries(fn () => expect(ltsPage($owner))->toContain('data-k="near"', 'data-plan-lock-cta'));
 
-    // LeadInboxTest's limits for a website without a cap (cold ≤ 27, warm ≤ 15, the read of the open contact's
+    // LeadInboxTest's limits for a website without a cap (cold ≤ 28, warm ≤ 16, the read of the open contact's
     // source included), plus the strip's two counts stopped at the cap: the plan's cap, the trial and the upgrade
     // invitation ride on the tab counts' statement and the owner's role on the shell's
     expect($noCap)->toBeLessThanOrEqual(16) // +1: the payment band under the top bar, one read
-        ->and($cold)->toBeLessThanOrEqual(27)
-        ->and($warm)->toBeLessThanOrEqual(15 + 2)
+        ->and($cold)->toBeLessThanOrEqual(28)
+        ->and($warm)->toBeLessThanOrEqual(16 + 2)
         ->and($warm)->toBeLessThanOrEqual($noCap + 2);
 });

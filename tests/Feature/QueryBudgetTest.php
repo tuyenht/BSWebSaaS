@@ -672,7 +672,7 @@ it('renders the member\'s own account page within its query budget', function ()
     // Measured at 17 with two-step sign-in on, one linked account and every notification group
     // shown (16 + the top bar bell's unread count, one read on every admin page): the linked
     // accounts are one read and the notification rows add none per kind.
-    $budget = 19; // +1: the account menu's security reminder (one passkey lookup on this address); +1: the payment band under the top bar, one read
+    $budget = 18; // +1: the account menu's security reminder (one passkey lookup on this address)
     truncateRbac();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -691,7 +691,7 @@ it('renders the member\'s own account page within its query budget', function ()
     // website's switch that decides what the passkey card says (+1).
     $security = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=security')->assertOk());
 
-    expect($count)->toBeLessThanOrEqual($budget)->and($security)->toBeLessThanOrEqual($budget + 2);
+    expect($count)->toBeLessThanOrEqual($budget)->and($security)->toBeLessThanOrEqual($budget + 3); // +1: the payment band under the top bar, one read
 });
 
 it('reads the account page\'s passkeys in one query, however many there are', function (): void {

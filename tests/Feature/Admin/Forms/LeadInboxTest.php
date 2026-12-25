@@ -202,7 +202,7 @@ it('lists leads on a flat query budget (no N+1 across rows or forms)', function 
     // +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day).
     // +1: «Khách đến từ đâu» of the open contact (one read of its source row, lead_attributions).
     expect($cold)->toBeLessThanOrEqual(28) // +1: the account menu's security reminder (one passkey lookup on this address); +1: the payment band under the top bar, one read
-        ->and($many)->toBe($few)->toBeLessThanOrEqual(15);
+        ->and($many)->toBe($few)->toBeLessThanOrEqual(16);
 });
 
 it('names a form by the site default language in the inbox, its toast and the dashboard when the form has no text in the reader language', function (): void {

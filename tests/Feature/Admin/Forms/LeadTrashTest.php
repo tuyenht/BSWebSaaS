@@ -368,7 +368,7 @@ it('shows the Trash on a flat query budget (no N+1 across rows)', function (): v
     // +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day)
     // +1: «Khách đến từ đâu» of the open contact (one read of its source row, lead_attributions).
     expect($cold)->toBeLessThanOrEqual(28) // +1: the account menu's security reminder (one passkey lookup on this address); +1: the payment band under the top bar, one read
-        ->and($many)->toBe($few)->toBeLessThanOrEqual(15);
+        ->and($many)->toBe($few)->toBeLessThanOrEqual(16);
 });
 
 it('never lets support staff signed in for a member move a lead to the Trash', function (): void {
