@@ -65,6 +65,7 @@ use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryReviewReach;
 use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\PageCap;
@@ -3705,6 +3706,7 @@ final class Index extends Component
         $rowCovered = [];
         $rowEditable = [];
         $rowCan = [];
+        $hidden = app(HiddenSections::class);
         // «Xem trước» for a reviewer who may not edit every row: whether a row waits at their step is read
         // for the whole page at once (their stages once, the sections of the rows on those stages in one go)
         if (! $editAny && $user->can('review', Entry::class)) {
@@ -3718,13 +3720,16 @@ final class Index extends Component
             $edit = $user->can('update', $entry);
             $publish = $edit && $user->can('publish', $entry);
             $own = $entry->author_id !== null && $entry->author_id === $user->id;
+            // judged by the row's own main category (loaded with the page): a section that covers no category lists every post
+            $main = $type === 'post' ? $entry->taxonomies->first() : null;
+            $off = $main instanceof Taxonomy && $hidden->hidesPostsOf($main->id);
             $rowCovered[$ulid] = $covered;
             $rowEditable[$ulid] = $edit;
             $rowCan[$ulid] = [
                 'publish' => $publish,
-                'send' => $closed === null && $edit && ! $publish && $entry->status === EntryStatus::Draft->value && $user->can('submit', $entry),
+                'send' => $closed === null && ! $off && $edit && ! $publish && $entry->status === EntryStatus::Draft->value && $user->can('submit', $entry),
                 'delete' => $user->can('delete', $entry),
-                'duplicate' => $canCreate && $covered && $pagesFull === null,
+                'duplicate' => $canCreate && ! $off && $covered && $pagesFull === null,
                 'out' => ! $covered && ($editAny || ($editOwn && $own))
                     ? EntryRefusal::scopeWhy($type, $scopeRefusal) : null,
                 // a locked Thùng rác is shown on such a row only to a role that could otherwise remove it
@@ -3741,8 +3746,11 @@ final class Index extends Component
                 // «Thêm trang con»: the editor's address with this page as the parent, or the reason it is locked
                 'child' => null,
                 'childWhy' => null,
-                // «Xem trước» of a row visitors cannot see yet (admin.entries.preview), for who may open it
-                'preview' => ! $entry->trashed() && $entry->status !== EntryStatus::Published->value && $user->can('preview', $entry)
+                // the website's plan keeps this post from visitors: no link to its page
+                'off' => $off,
+                // «Xem trước» of a row visitors cannot see (not published yet, or in a section the plan takes off
+                // the website: admin.entries.preview), for who may open it
+                'preview' => ! $entry->trashed() && ($off || $entry->status !== EntryStatus::Published->value) && $user->can('preview', $entry)
                     ? route('admin.entries.preview', ['ulid' => $ulid]) : null,
             ];
             if ($type === 'page' && $canCreate && $pagesFull === null && ! $entry->trashed() && ! $rowCan[$ulid]['home'] && ($levels[$ulid] ?? 1) < PageRules::MAX_DEPTH) {
@@ -3855,6 +3863,12 @@ final class Index extends Component
                 if (isset($rowMoves[$ulid])) {
                     $rowMoves[$ulid] = array_values(array_filter($rowMoves[$ulid], static fn (array $move): bool => $move['off']));
                 }
+            }
+        }
+        // a post of a closed section in a list of every post is moved from its own section's list or its form
+        foreach (array_keys($rowMoves) as $ulid) {
+            if ($closed === null && ($rowCan[$ulid]['off'] ?? false)) {
+                $rowMoves[$ulid] = [];
             }
         }
         $roleNote = $roleShows ? PostRoleNote::with($user, $workflow, $postSection->localizedLabel(), $scoped, $this->section) : null;

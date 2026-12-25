@@ -918,8 +918,9 @@ final class Editor extends Component
         $this->saved = $this->tracked();
         $this->guideDue = true;
         $this->readLangBar($entry);
-        // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder)
-        $this->builderOpen = $this->ulid !== null && request()->query('builder') === '1';
+        // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder);
+        // a post of a section the plan does not give is read in the form, where nothing can be changed
+        $this->builderOpen = $this->ulid !== null && $this->sectionShut === null && request()->query('builder') === '1';
         // a page band led text opens there as its layout, as openBuilder opens it: the band and the text
         // (design 07), so the first draw already holds the builder's forms
         if ($this->builderOpen && $this->prose && $this->proseHead !== null) {
@@ -1677,6 +1678,11 @@ final class Editor extends Component
     public function openBuilder(): ?string
     {
         $this->authorizeEditing();
+        if ($this->sectionShut !== null) {
+            $this->builderOpen = false;
+
+            return null;
+        }
         if ($this->ulid === null) {
             if (trim($this->title) === '') {
                 $this->builderOpen = false;
@@ -3867,9 +3873,12 @@ final class Editor extends Component
         if ($this->prose) {
             $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: $this->bodyHtml);
         }
-        $this->dispatch('bs-toast', text: $name !== null
-            ? __('entries.ed.stale_taken', ['name' => $name])
-            : __('entries.ed.stale_taken_anon'));
+        $this->dispatch('bs-toast', text: match (true) {
+            // closed by the plan meanwhile: the form is only read now, and offers no kept text back
+            $this->sectionShut !== null => __('entries.err_plan_section_read_only', ['section' => $this->sectionShut]),
+            $name !== null => __('entries.ed.stale_taken', ['name' => $name]),
+            default => __('entries.ed.stale_taken_anon'),
+        });
     }
 
     /**
@@ -5326,14 +5335,15 @@ final class Editor extends Component
 
     /**
      * The live address visitors can open (no scheme): the live one, unless the language is switched on
-     * for editors only, where it answers 404 to everyone («Xem trước» shows it). The address field and
+     * for editors only or the plan takes the post's section off the website, where it answers 404 to
+     * everyone («Xem trước» shows it). The address field and
      * the band keep the live one: the version is published and routed (a slug change still leaves a 301).
      */
     private function publicUrl(): ?string
     {
         $live = $this->liveUrl();
 
-        return $live !== null && app(SiteLocale::class)->isPublic($this->locale) ? $live : null;
+        return $live !== null && $this->sectionShut === null && app(SiteLocale::class)->isPublic($this->locale) ? $live : null;
     }
 
     /**
