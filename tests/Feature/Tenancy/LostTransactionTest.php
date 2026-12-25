@@ -131,6 +131,46 @@ it('drops the work left for after the commit, and runs once each what was left f
     expect(array_slice($ran, 4))->toBe(['next']);
 });
 
+it('drops the work left for after the commit when a part of the work caught the loss and went on', function (bool $answered): void {
+    $ran = [];
+    $say = function (string $what) use (&$ran): Closure {
+        return function () use ($what, &$ran): void {
+            $ran[] = $what;
+        };
+    };
+    $part = function () use ($answered, $say): string {
+        lostTxSwallowed();
+        DB::afterCommit($say('commit, in the part'));
+        DB::connection()->afterRollBack($say('undo'));
+        if ($answered) {
+            $connection = DB::connection();
+            assert($connection instanceof TrackedPostgresConnection);
+            $connection->answerLoss();
+        }
+
+        return 'the part\'s answer';
+    };
+    $work = function () use ($part, $say, $answered): string {
+        $answer = '';
+        try {
+            $answer = DB::transaction($part);
+        } catch (LostConnectionException) {
+            expect($answered)->toBeFalse();   // the part does not pass for done
+        }
+        DB::afterCommit($say('commit, after the part'));
+
+        return $answer;
+    };
+
+    $answered
+        ? expect(DB::transaction($work))->toBe('the part\'s answer')
+        : expect(fn () => DB::transaction($work))->toThrow(LostConnectionException::class);
+
+    expect($ran)->toBe(['undo']);
+    DB::transaction(fn () => DB::afterCommit($say('next')));
+    expect($ran)->toBe(['undo', 'next']);
+})->with(['refused' => [false], 'answered' => [true]]);
+
 it('reports work left for a rollback that throws, runs the rest, and leaves nothing of the transaction behind', function (bool $lost): void {
     Exceptions::fake();
     $ran = [];

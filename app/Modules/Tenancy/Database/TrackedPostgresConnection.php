@@ -115,20 +115,24 @@ final class TrackedPostgresConnection extends PostgresConnection implements Coun
     #[\Override]
     public function transaction(Closure $callback, $attempts = 1): mixed
     {
+        // a part of the work that caught the loss must not pass for done either
+        $work = function () use ($callback): mixed {
+            $result = $callback($this);
+            if (! $this->lossAnswered) {
+                $this->refuseOnceLost();
+            }
+
+            return $result;
+        };
         if ($this->transactionLevel() > 0 || $this->lost !== null) {
-            return parent::transaction($callback, $attempts);
+            return parent::transaction($work, $attempts);
         }
 
-        return parent::transaction(function () use ($callback): mixed {
+        return parent::transaction(function () use ($work): mixed {
             $before = $this->running;
             $this->running = true;
             try {
-                $result = $callback($this);
-                if (! $this->lossAnswered) {
-                    $this->refuseOnceLost();
-                }
-
-                return $result;
+                return $work();
             } finally {
                 $this->running = $before;
                 $lost = $this->lost !== null;
