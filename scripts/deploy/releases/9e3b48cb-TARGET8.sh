@@ -391,7 +391,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "     Chưa kiểm, nhờ người thử (chỗ nào báo lỗi thì nhắn AI):"
     echo "       1. trình dựng trang, trên một trang nháp: ở khối đầu trang hoặc băng ảnh chưa có nút, bấm «Thêm nút» ngay trên trang rồi gõ chữ; ở bảng giá bấm «Thêm hạng mục»"
     echo "       2. cũng trang nháp đó: khối sản phẩm và khối tin có phần «Hiện trên mỗi thẻ»; bỏ chọn một mục thì thẻ trên trang mất đúng phần đó, chọn lại thì hiện lại"
-    echo "       3. trang nền tảng, đăng nhập bằng tài khoản của nền tảng: trang đầu là «Tổng quan», có số khách hàng, số website và phần «Cần chú ý»"
+    echo "       3. trang nền tảng, đăng nhập bằng tài khoản của nền tảng: trang đầu là «Tổng quan», có số khách hàng và số website; phần «Cần chú ý», nếu có, mở đúng website cần xem"
     echo "       4. trang nền tảng, «Điều phối AI» › «Nhật ký»: có các lượt gọi AI (chưa ai dùng AI trong những ngày đang chọn thì danh sách trống), lọc được, tải được tệp"
     echo "       5. «Tổng quan» của một website: thẻ «Lượt xem website» có biểu đồ; những ngày trước khi bắt đầu đếm ghi là chưa đếm, không phải 0"
     echo "       6. gửi một bài cho người khác duyệt: chuông của người duyệt có thông báo, ghi đúng tên người gửi; người của nền tảng làm thì ghi «Nhân viên hỗ trợ»"
