@@ -615,7 +615,7 @@ it('renders the admin "Tổng quan" with every card on a flat query budget', fun
         // the website's views of the last 7 days in one (43 → 44), and the newest five rows of the log:
         // the rows, the people's names in one, and the three statements that set and put back its time
         // limit (44 → 49). Every list is capped, so the count does not grow with the website's size.
-        ->and($count)->toBeLessThanOrEqual(49); // +1: the account menu's security reminder (one passkey lookup on this address)
+        ->and($count)->toBeLessThanOrEqual(50); // +1: the account menu's security reminder (one passkey lookup on this address); +1: the payment band under the top bar, one read
 });
 
 it('keeps the admin "Tổng quan" flat however many sub-categories its rows are filed under', function (): void {
@@ -691,7 +691,7 @@ it('renders the member\'s own account page within its query budget', function ()
     // website's switch that decides what the passkey card says (+1).
     $security = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=security')->assertOk());
 
-    expect($count)->toBeLessThanOrEqual($budget)->and($security)->toBeLessThanOrEqual($budget + 2);
+    expect($count)->toBeLessThanOrEqual($budget)->and($security)->toBeLessThanOrEqual($budget + 3); // +1: the payment band under the top bar, one read
 });
 
 it('reads the account page\'s passkeys in one query, however many there are', function (): void {

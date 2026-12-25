@@ -18,6 +18,7 @@ use App\Modules\Admin\Livewire\Concerns\SuggestsSeoInWriter;
 use App\Modules\Admin\Livewire\Concerns\SuggestsSeoPair;
 use App\Modules\Admin\Livewire\Concerns\TranslatesPageCode;
 use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
+use App\Modules\Admin\Livewire\Concerns\UpgradesTextWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Support\Ai\AiTranslatable;
@@ -199,6 +200,7 @@ final class Editor extends Component
     use SuggestsSeoPair;
     use TranslatesPageCode;
     use TranslatesWithAi;
+    use UpgradesTextWithAi;
     use WithMediaLibraryPicker;
 
     /** How many trail rows the block shows before "Xem thêm" (design: 3, +3 per load). */
@@ -933,6 +935,7 @@ final class Editor extends Component
         $this->loadLegal($entry);
         $this->saved = $this->tracked();
         $this->guideDue = true;
+        $this->aiEntry = $entry;   // as stored: the first draw asks its AI rules of this one, not of a second read
         $this->readLangBar($entry);
         // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder);
         // a post of a section the plan does not give is read in the form, where nothing can be changed
@@ -2159,6 +2162,7 @@ final class Editor extends Component
      */
     private function openBody(array $blocks, bool $whole = true): void
     {
+        $this->showUpgradeAgain();
         if ($whole) {
             $this->layoutEpoch++;
             $this->converted = false;
@@ -2352,6 +2356,7 @@ final class Editor extends Component
             return null;
         }
 
+        $this->showUpgradeAgain();
         $wasProse = $this->prose;
         $wasBlank = $wasProse && EntryProseBody::isBlank($this->bodyHtml);
         $layout = $this->normalizeBlocks($stored);
@@ -2473,6 +2478,7 @@ final class Editor extends Component
             return;
         }
         $this->bodyHtml = '';
+        $this->showUpgradeAgain();
         $this->resetErrorBag(['bodyHtml', 'blocks']);
         $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: '');
         $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.block_removed')));
@@ -3885,6 +3891,7 @@ final class Editor extends Component
     {
         $this->resetErrorBag();
         $this->saveFailed = false;
+        $this->showUpgradeAgain();
         // A language with no saved version yet loads nothing back: start from an empty form.
         $preset = $this->ulid === null ? $this->parentLoaded : null;
         $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'productQuery', 'productOpen', 'entryQuery', 'entryOpen', 'openBlock',
@@ -4000,6 +4007,7 @@ final class Editor extends Component
         $this->restoreKeptLegal($kept);
         if ($this->prose && is_string($kept['bodyHtml'] ?? null)) {
             $this->bodyHtml = $kept['bodyHtml'];
+            $this->showUpgradeAgain();
             $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: $this->bodyHtml);
             // the text put back whole: «Hoàn tác» starts from it
             $this->layoutEpoch++;
@@ -4012,6 +4020,7 @@ final class Editor extends Component
             /** @var list<array<string, mixed>> $layout only a slider's props change */
             $layout = SlideButtons::moveAll($layout)['blocks'];
             $this->blocks = $layout;
+            $this->showUpgradeAgain();
             // a layout put back whole: «Hoàn tác» starts from it
             $this->layoutEpoch++;
         }
