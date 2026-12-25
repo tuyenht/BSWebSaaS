@@ -815,7 +815,8 @@ it('lists the plans on sale at their public price, month by month or a year ahea
         ->toContain('333.000 ₫ mỗi tháng trả trước 3.990.000 ₫ cho 12 tháng · chưa gồm VAT')->toEndWith('Hợp với Sản phẩm Liên hệ hỗ trợ')
         ->and($rows[3])->toEndWith('Sắp có')
         ->and(pusTexts($html, '[data-pu-pay]'))->toBe(['Trả hằng tháng', 'Trả trước 12 tháng · giảm 17%'])
-        ->and($html)->not->toContain('5432')->not->toContain('5.432')->not->toContain('Đã ngừng bán')->not->toContain('Chưa có giá');
+        // the cost as a number of its own: a page's random tokens may hold the same four digits
+        ->and($html)->not->toMatch('/(?<![0-9a-z])5\.?432(?![0-9a-z])/i')->not->toContain('Đã ngừng bán')->not->toContain('Chưa có giá');
 });
 
 it('offers no year ahead when no plan sells one, and no table when no plan is on sale', function (): void {

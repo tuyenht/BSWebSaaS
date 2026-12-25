@@ -16,7 +16,7 @@
     };
 @endphp
 {{-- «Ghi nhận tiền» (board 2): the order, three fields copied from the bank's statement, and the amount typed
-     compared with the amount due as it is typed. The browser and the server (PaymentDesk::amount) read it by one
+     compared with the amount due as it is typed; not for an order paid already, which takes none of it. The browser and the server (PaymentDesk::amount) read it by one
      pattern, PaymentDesk::AMOUNT, and to one limit. --}}
 <x-bs-admin::modal model="recording" size="form" :close-label="__('admin.payments.close')" wire:loading.attr="aria-busy" wire:target="record">
     <x-slot:heading>
@@ -38,7 +38,8 @@
                      const n = read === null ? 0 : Number((read[1] ?? read[3]).replace(/[^0-9]+/g, ''));
                      return n > 0 && n <= {{ ConfirmPayment::RECEIVED_MAX }} ? n : null;
                  },
-                 gap() { const n = this.typed(); return n === null ? null : n - this.due; },
+                 paid: {{ Js::from($open['status'] === 'paid') }},
+                 gap() { const n = this.paid ? null : this.typed(); return n === null ? null : n - this.due; },
                  money(n) { return new Intl.NumberFormat('vi-VN').format(Math.abs(n)) + ' ₫'; },
                  words() {
                      const g = this.gap();

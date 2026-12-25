@@ -1097,14 +1097,14 @@ describe('the posts screens over a section the plan does not give', function ():
                 ->set('selected', [$live->ulid, $draft->ulid])
                 ->assertViewHas('bulk', fn (array $bulk): bool => array_column($bulk, 'key') === ['unpublish', 'trash']);
             $open('services')
-                ->assertViewHas('closed', null)
+                ->assertViewHas('closed', fn (mixed $value): bool => $value === null)
                 ->assertViewHas('canCreate', true)
                 ->assertDontSeeHtml('data-read-only-strip');
         });
 
         config(['tenancy.writes_by_plan' => false]);
         pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])
-            ->assertViewHas('closed', null)->assertViewHas('canCreate', true)->assertDontSeeHtml('data-read-only-strip'));
+            ->assertViewHas('closed', fn (mixed $value): bool => $value === null)->assertViewHas('canCreate', true)->assertDontSeeHtml('data-read-only-strip'));
     });
 
     it('lead to the preview of a live post, not to its page the plan took off the website', function (): void {
@@ -1117,12 +1117,12 @@ describe('the posts screens over a section the plan does not give', function ():
 
         $list('posts')->assertSeeHtml($preview($live));
         $list('services')->assertDontSeeHtml($preview($shown));
-        $form($live)->assertViewHas('publicUrl', null)->assertDontSee(__('entries.ed.pub_link'))->assertSeeHtml('data-opens="0"');
+        $form($live)->assertViewHas('publicUrl', fn (mixed $value): bool => $value === null)->assertDontSee(__('entries.ed.pub_link'))->assertSeeHtml('data-opens="0"');
         $form($shown)->assertViewHas('publicUrl', fn (?string $url): bool => $url !== null)->assertSee(__('entries.ed.pub_link'))->assertSeeHtml('data-opens="1"');
 
         // a section that covers no category lists every post: each is judged by the section it is filed in
         pscIn(fn () => ContentSection::query()->create(['key' => 'moi-bai', 'label' => 'Mọi bài', 'entry_type' => 'post', 'taxonomy_id' => null, 'permission_prefix' => 'entries', 'sort_order' => 3]));
-        $list('moi-bai')->assertViewHas('closed', null)->assertSeeHtml($preview($live))->assertDontSeeHtml('href="/bai-'.$live->id.'"')
+        $list('moi-bai')->assertViewHas('closed', fn (mixed $value): bool => $value === null)->assertSeeHtml($preview($live))->assertDontSeeHtml('href="/bai-'.$live->id.'"')
             ->assertDontSeeHtml($preview($shown))->assertSeeHtml('href="/bai-'.$shown->id.'"')
             ->assertViewHas('rowCan', fn (array $rows): bool => ! $rows[$live->ulid]['duplicate'] && $rows[$shown->ulid]['duplicate'])
             // quick edit and the status menu: on the open one alone; both may still go to the Trash
@@ -1274,7 +1274,7 @@ describe('the posts screens over a section the plan does not give', function ():
         $live = pscPost($this->news, 'published', ['workflow_state' => 'published']);
         $form = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid]));
 
-        $form()->assertViewHas('changeBand', null)->assertDontSeeHtml('data-change-band');
+        $form()->assertViewHas('changeBand', fn (mixed $value): bool => $value === null)->assertDontSeeHtml('data-change-band');
         config(['tenancy.writes_by_plan' => false]);
         $form()->assertSeeHtml('data-change-band')->assertSee(__('entries.chg.sub_editing_wf', ['noun' => __('entries.chg.noun_post')]));
     });
@@ -1469,7 +1469,7 @@ it('offers only a legal page at the plan\'s number of pages, and locks the add b
     // the plan of website 1 names no number of pages, so the default holds: one
     pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class)
         ->assertViewHas('pagesFull', 1)
-        ->assertViewHas('closed', null)
+        ->assertViewHas('closed', fn (mixed $value): bool => $value === null)
         ->assertSee(__('entries.ro_pages_title', ['max' => 1]))
         ->assertSee(__('entries.ro_legal_too'))
         ->assertSee(__('entries.ro_legal_add'))
@@ -1500,7 +1500,7 @@ it('offers only a legal page at the plan\'s number of pages, and locks the add b
 
     config(['tenancy.writes_by_plan' => false]);
     pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class)
-        ->assertViewHas('pagesFull', null)->assertDontSeeHtml('data-read-only-strip')
+        ->assertViewHas('pagesFull', fn (mixed $value): bool => $value === null)->assertDontSeeHtml('data-read-only-strip')
         ->assertViewHas('rowCan', fn (array $rows): bool => $rows[$page->ulid]['duplicate'])
         ->set('selected', [$page->ulid])
         ->assertViewHas('bulk', fn (array $bulk): bool => in_array('duplicate', array_column($bulk, 'key'), true)));

@@ -1,6 +1,7 @@
 @php
     // One field of the payment dialogs: its name, the control, then the hint or, while it is refused, the reason.
-    // $id, $model, $label · $hint, $type (text, datetime-local, textarea), $mono, $must, $bad (refused by the dialog's own message, #pay-failure)
+    // $id, $model, $label · $hint, $hintWhen (an Alpine condition the hint is shown on), $type (text, email, datetime-local, textarea), $mono,
+    // $must, $auto (autocomplete), $digits (a keyboard of digits), $bad (refused by the dialog's own message, #pay-failure)
     $type ??= 'text';
     $hint ??= null;
     $must ??= true;
@@ -17,15 +18,15 @@
         <textarea id="{{ $id }}" wire:model="{{ $model }}" rows="3" maxlength="{{ \App\Modules\Billing\Actions\ConfirmPayment::NOTE_MAX }}" @if ($must) aria-required="true" @endif
             @if ($invalid) aria-invalid="true" @endif @if ($told !== '') aria-describedby="{{ $told }}" @endif class="field {{ $box }} min-h-22 resize-y py-2"></textarea>
     @else
-        <input id="{{ $id }}" type="{{ $type }}" wire:model="{{ $model }}" autocomplete="off" @if ($must) aria-required="true" @endif
+        <input id="{{ $id }}" type="{{ $type }}" wire:model="{{ $model }}" autocomplete="{{ $auto ?? 'off' }}" @if ($must) aria-required="true" @endif
             @if ($type === 'datetime-local') max="{{ now(\App\Modules\Admin\Livewire\Platform\Payments\Index::ZONE)->format('Y-m-d\TH:i') }}" @endif
-            @if ($model === 'amount') inputmode="numeric" @endif
+            @if ($model === 'amount' || ($digits ?? false)) inputmode="numeric" @endif
             @if ($invalid) aria-invalid="true" @endif @if ($told !== '') aria-describedby="{{ $told }}" @endif class="field {{ $box }}">
     @endif
     @if ($error !== '')
         <x-bs-admin::field-error id="{{ $id }}-e" class="mt-1.5">{{ $error }}</x-bs-admin::field-error>
     @endif
     @if ($hint !== null)
-        <p id="{{ $id }}-h" class="m-0 mt-1.5 text-small text-text-muted">{{ $hint }}</p>
+        <p id="{{ $id }}-h" @isset($hintWhen) x-show="{{ $hintWhen }}" @endisset class="m-0 mt-1.5 text-small text-text-muted">{{ $hint }}</p>
     @endif
 </div>
