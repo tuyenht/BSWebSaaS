@@ -1,0 +1,166 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Import\Support;
+
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Redirects\RedirectBook;
+use App\Modules\Import\Models\ImportItem;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteLocale;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Query\JoinClause;
+
+/**
+ * What was imported into the current website, a page of it at a time in the order it was first imported,
+ * and what stands here now for each item: its page or post, that one's state and address, and whether the
+ * old address still needs a redirect. Each page costs the same number of reads whatever it holds. Read
+ * only, inside the website's context. Holds no state.
+ *
+ * @phpstan-type Item array{kind: string, locale: string, link: string, outcome: string, problem: string|null, entry: string|null, state: string|null, path: string|null, redirect: 'none'|'needed'|'there'}
+ * @phpstan-type Standing array{ulid: string, state: string, path: string|null}
+ */
+final readonly class ImportedItems
+{
+    public const int PER_PAGE = 50;
+
+    public function __construct(private SiteLocale $locales, private RedirectBook $book, private SiteAddresses $addresses) {}
+
+    /**
+     * The items after the one numbered $after, and the number to go on from: null after the last item. The
+     * number is the row's own id: it must not leave the server as it is.
+     *
+     * @return array{items: list<Item>, next: int|null}
+     */
+    public function page(?string $kind, ?string $outcome, ?string $locale, int $after): array
+    {
+        $found = ImportItem::query()
+            ->when($kind !== null, static fn (Builder $items): Builder => $items->where('item_kind', $kind))
+            ->when($outcome !== null, static fn (Builder $items): Builder => $items->where('status', $outcome))
+            ->when($locale !== null, static fn (Builder $items): Builder => $items->where('locale', $locale))
+            ->where('id', '>', $after)->orderBy('id')->limit(self::PER_PAGE + 1)
+            ->get(['id', 'item_kind', 'locale', 'source_url', 'status', 'problem', 'entry_id']);
+        $rows = $found->take(self::PER_PAGE);
+        $here = $this->here($rows);
+        $redirects = $this->redirects($rows, $here);
+
+        $items = [];
+        foreach ($rows as $row) {
+            $stands = $here[$row->id] ?? null;
+            $items[] = [
+                'kind' => $row->item_kind,
+                'locale' => $row->locale,
+                'link' => $row->source_url,
+                'outcome' => $row->status,
+                'problem' => $row->problem,
+                'entry' => $stands['ulid'] ?? null,
+                'state' => $stands['state'] ?? null,
+                'path' => ($stands['path'] ?? null) === null ? null : $this->opened($row->locale, $stands['path']),
+                'redirect' => $redirects[$row->id] ?? 'none',
+            ];
+        }
+
+        return ['items' => $items, 'next' => $found->count() > self::PER_PAGE ? $rows->last()?->id : null];
+    }
+
+    /**
+     * The page or post each item is here now, in the item's own language, one in the Trash included. Its
+     * state is `trash`, the status of the page or post, or `draft` while only this language of a published
+     * one is not published.
+     *
+     * @param  Collection<int, ImportItem>  $rows
+     * @return array<int, Standing> by item
+     */
+    private function here(Collection $rows): array
+    {
+        $ids = $rows->pluck('entry_id')->filter()->unique()->values()->all();
+        if ($ids === []) {
+            return [];
+        }
+        $entries = Entry::withTrashed()->whereIn('entries.id', $ids)
+            ->leftJoin('entry_translations as text', static fn (JoinClause $join) => $join
+                ->on('text.entry_id', '=', 'entries.id')->on('text.site_id', '=', 'entries.site_id'))
+            ->leftJoin('routes', static fn (JoinClause $join) => $join
+                ->on('routes.entry_id', '=', 'entries.id')->on('routes.site_id', '=', 'entries.site_id')->on('routes.locale', '=', 'text.locale'))
+            ->toBase()->get(['entries.id', 'entries.ulid', 'entries.status', 'entries.deleted_at', 'text.locale', 'text.status as text_status', 'routes.path']);
+
+        $found = [];
+        $texts = [];
+        foreach ($entries as $entry) {
+            $id = Cast::int($entry->id);
+            $found[$id] = $entry;
+            $texts[$id][Cast::string($entry->locale)] = $entry;
+        }
+
+        $here = [];
+        foreach ($rows as $row) {
+            $entry = $found[$row->entry_id] ?? null;
+            if ($entry === null) {
+                continue;
+            }
+            $text = $texts[$row->entry_id][$row->locale] ?? null;
+            $status = Cast::string($entry->status);
+            $here[$row->id] = [
+                'ulid' => Cast::string($entry->ulid),
+                'state' => match (true) {
+                    $entry->deleted_at !== null => 'trash',
+                    $status === 'published' && ($text === null || $text->text_status !== 'published') => 'draft',
+                    default => $status,
+                },
+                'path' => $text === null ? null : Cast::stringOrNull($text->path),
+            ];
+        }
+
+        return $here;
+    }
+
+    /**
+     * `there`: a redirect in service starts from the old address. `needed`: the item is live here at
+     * another address and nothing answers at the old one. Else `none`. The old address is where the storefront looks
+     * when a visitor opens it here; a redirect that was itself imported is looked for in its own language.
+     *
+     * @param  Collection<int, ImportItem>  $rows
+     * @param  array<int, Standing>  $here
+     * @return array<int, 'none'|'needed'|'there'> by item
+     */
+    private function redirects(Collection $rows, array $here): array
+    {
+        $old = [];
+        $new = [];
+        foreach ($rows as $row) {
+            if ($row->item_kind === 'media') {
+                continue;
+            }
+            $language = $row->item_kind === 'redirect' ? $row->locale : $this->locales->default();
+            $path = $this->book->oldPath('/'.ltrim((string) preg_replace('~\Ahttps?://[^/?#]*~i', '', $row->source_url), '/'), $language, []);
+            if ($path !== null) {
+                $old[$row->id] = $row->item_kind === 'redirect' ? [$language, $path] : $this->addresses->place($language, $path);
+            }
+            if (isset($here[$row->id]['path'])) {
+                $new[$row->id] = [$row->locale, $here[$row->id]['path']];
+            }
+        }
+        $held = $this->addresses->redirected(array_values($old));
+        $live = $this->addresses->live([...array_values($old), ...array_values($new)]);
+
+        $redirects = [];
+        foreach ($old as $id => $place) {
+            $key = SiteAddresses::key(...$place);
+            $redirects[$id] = match (true) {
+                isset($held[$key]) => 'there',
+                isset($new[$id], $live[SiteAddresses::key(...$new[$id])]) && ! isset($live[$key]) => 'needed',
+                default => 'none',
+            };
+        }
+
+        return $redirects;
+    }
+
+    /** The path a visitor opens: every language but the default one stands in front of its own. */
+    private function opened(string $locale, string $path): string
+    {
+        return $locale === $this->locales->default() ? $path : '/'.$locale.($path === '/' ? '' : $path);
+    }
+}

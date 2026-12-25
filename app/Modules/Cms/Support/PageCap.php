@@ -71,6 +71,18 @@ final readonly class PageCap
         return max(0, $legal - self::LEGAL_FREE) + $other < $max ? null : ['max' => $max, 'legal' => $legal < self::LEGAL_FREE];
     }
 
+    /** How many more plain pages fit in the plan's number of pages; null when it has none. Takes no lock, so no write goes by it. */
+    public function left(): ?int
+    {
+        $max = $this->plan->pagesMax();
+        if ($max === null) {
+            return null;
+        }
+        ['legal' => $legal, 'other' => $other] = $this->counts($max, null);
+
+        return max(0, $max - max(0, $legal - self::LEGAL_FREE) - $other);
+    }
+
     /** What a member reads for fits()'s answer; null when it fits. */
     private function say(?bool $fits): ?string
     {
