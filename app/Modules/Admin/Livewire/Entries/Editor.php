@@ -2364,7 +2364,7 @@ final class Editor extends Component
             if ($wasProse && ! in_array($this->proseId, array_map(self::idOf(...), $this->blocks), true)) {
                 $this->proseId = $wasBlank
                     ? self::idOf(array_find($this->blocks, static fn (array $block): bool => in_array($block['type'], [EntryProseBody::TYPE, EntryProseBody::PLAIN_TYPE], true)
-                        && EntryProseBody::isBlank(Cast::string($block['props']['html'] ?? ''))))
+                        && EntryProseBody::isBlank(Cast::string(data_get($block, 'props.html')))))
                     : self::textIdIn($this->blocks, [EntryProseBody::TYPE]);
             }
         }
