@@ -41,14 +41,14 @@ final readonly class OldText
      * it: their own characters, what they share (ー、「」), long dashes, full-width signs and symbols. All of that
      * stays when an address is hidden, so a name or a host written in those characters is not known as one. A
      * letter with marks of any other language is part of the address, and so are ＠, ． and the full-width letters
-     * and digits. No range may hold a letter: read without regard to capitals, the sign for kelvin (U+212A) is a
-     * «k» too. The scripts are named by their own characters (sc:): \p{Katakana} alone also takes in what others
-     * share with it, and in newer versions of Unicode that is the marks of ã and ạ.
+     * and digits. No range may hold a letter that has capitals: read without regard to them, the sign for kelvin
+     * (U+212A) is a «k» too. The scripts are named by their own characters (sc:): \p{Katakana} and \p{Thai} alone
+     * also take in what others share with them, in newer versions of Unicode the marks of ạ and ã.
      *
      * Known limit: the hyphen is part of an address, for names and hosts have it, so what is joined to one by a
      * hyphen (0901234567-thu@mail.example) is hidden with it.
      */
-    private const string ENDS = '\s/?&=#:,;<>"\'()|\[\]{}*!\x{A1}-\x{A9}\x{AB}-\x{B4}\x{B6}-\x{B9}\x{BB}-\x{BF}\x{2012}-\x{206F}\x{20A0}-\x{20CF}\x{2190}-\x{2BFF}\x{3000}-\x{303F}\x{3099}-\x{309C}\x{30A0}\x{30FB}\x{30FC}\x{A700}-\x{A707}\x{FE10}-\x{FE1F}\x{FE30}-\x{FE6F}'
+    private const string ENDS = '\s/?&=#:,;<>"\'()|\[\]{}*!\x{A1}-\x{A9}\x{AB}-\x{B4}\x{B6}-\x{B9}\x{BB}-\x{BF}\x{2012}-\x{206F}\x{20A0}-\x{20CF}\x{2190}-\x{2BFF}\x{3000}-\x{303F}\x{3099}-\x{309C}\x{30A0}\x{30FB}\x{30FC}\x{A700}-\x{A707}\x{A92E}\x{FE10}-\x{FE1F}\x{FE30}-\x{FE6F}'
         .'\x{FF01}-\x{FF0D}\x{FF0F}\x{FF1A}-\x{FF1F}\x{FF3B}-\x{FF40}\x{FF5B}-\x{FF9F}\x{FFE0}-\x{FFEE}\p{sc:Han}\p{sc:Hiragana}\p{sc:Katakana}\p{sc:Hangul}\p{sc:Thai}\p{sc:Lao}\p{sc:Khmer}\p{sc:Myanmar}\p{So}\p{No}\p{Nl}';
 
     /** Brackets and stars stand beside an address, but some write them around its @ or a dot: info[@]old.example, {thu}@old.example. */
@@ -74,7 +74,7 @@ final readonly class OldText
      * Chinese. Not right after a dot: a row of dots and brackets has to be parted in one way only, or every way of
      * parting it is tried.
      */
-    private const string APART = '(?<![.．]|%2E|%252E|%25252E)(?:'.self::AROUND.'{1,2}+'.self::DOT.self::AROUND.'{0,2}+|'.self::DOT.self::AROUND.'{1,2}+|[。｡])';
+    private const string APART = '(?<![.．]|%2E|%252E|%25252E|%2525252E)(?:'.self::AROUND.'{1,2}+'.self::DOT.self::AROUND.'{0,2}+|'.self::DOT.self::AROUND.'{1,2}+|[。｡])';
 
     /** The start of a word that has an @ or a code in it: every other word is passed over at once, however long. */
     private const string WORD = '(?<![^'.self::ENDS.'])(?=[^'.self::ENDS.'@＠%]*+'.self::AROUND.'{0,2}+[@＠%])';
