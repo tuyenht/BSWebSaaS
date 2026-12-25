@@ -108,6 +108,9 @@ final class InvoiceRefused extends RuntimeException
 
     public const string NOT_WITHDRAWABLE = 'not_withdrawable';
 
+    /** The request was withdrawn, and whoever records it did not say they know (RecordInvoiceIssued). */
+    public const string WITHDRAWN = 'withdrawn';
+
     public const string REASON_REQUIRED = 'reason_required';
 
     public const string NOT_WRITTEN = 'not_written';

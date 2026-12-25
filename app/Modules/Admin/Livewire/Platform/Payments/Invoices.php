@@ -44,9 +44,6 @@ final class Invoices extends Component
     /** Told to Index when an invoice may have left the list, so that its tab counts again. */
     public const string CHANGED = 'payments-invoices-changed';
 
-    /** `failure.reason` when the request was withdrawn while its dialog was open. */
-    public const string WITHDRAWN = 'withdrawn';
-
     #[Locked]
     public int $pages = 1;
 
@@ -139,16 +136,6 @@ final class Invoices extends Component
             return;
         }
 
-        // withdrawn while the dialog was open: said once, then recorded, for Bkav may really have issued it
-        if (self::withdrawn($row) && ! $this->toldWithdrawn) {
-            $this->toldWithdrawn = true;
-            $this->failure = ['reason' => self::WITHDRAWN, 'text' => __('admin.payments.inv_withdrawn_meanwhile')];
-            $this->changed();
-            $this->focusFirstError();
-
-            return;
-        }
-
         // every field that cannot be read is named at once
         $at = Index::typedTime($this->issuedAt);
         if ($at === null) {
@@ -174,8 +161,10 @@ final class Invoices extends Component
         }
 
         try {
-            $mailed = app(RecordInvoiceIssued::class)->handle($user, $row['invoice'], $this->series, $this->number, $at, $this->lookupCode, $this->lookupUrl);
+            $mailed = app(RecordInvoiceIssued::class)->handle($user, $row['invoice'], $this->series, $this->number, $at, $this->lookupCode, $this->lookupUrl, $this->toldWithdrawn);
         } catch (InvoiceRefused $e) {
+            // withdrawn while the dialog was open: said once, then recorded, for Bkav may really have issued it
+            $this->toldWithdrawn = $this->toldWithdrawn || $e->reason === InvoiceRefused::WITHDRAWN;
             $this->refused($e);
             $this->focusFirstError();
 

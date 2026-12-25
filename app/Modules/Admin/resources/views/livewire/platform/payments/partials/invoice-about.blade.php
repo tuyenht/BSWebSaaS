@@ -1,13 +1,12 @@
 {{-- The head of an invoice dialog: why the last press changed nothing, then which invoice it is ($open; null once there is none). --}}
 @php
-    use App\Modules\Admin\Livewire\Platform\Payments\Invoices;
     use App\Modules\Billing\Exceptions\InvoiceRefused;
 
     [$tone, $sign] = match ($failure['reason']) {
         InvoiceRefused::NUMBER_TAKEN => ['danger', 'ri-file-copy-2'],
         InvoiceRefused::NOT_WRITTEN => ['danger', 'ri-tools'],
         InvoiceRefused::ALREADY_ISSUED => ['info', 'ri-checkbox-circle'],
-        Invoices::WITHDRAWN => ['warning', 'ri-error-warning'],
+        InvoiceRefused::WITHDRAWN => ['warning', 'ri-error-warning'],
         default => ['danger', 'ri-error-warning'],
     };
 @endphp

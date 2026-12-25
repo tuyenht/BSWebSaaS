@@ -4,7 +4,9 @@
     @if ($withdrawing && $invoice !== '')
         <div wire:key="inv-withdraw-{{ $invoice }}" class="flex flex-col gap-3.5">
             @include('admin::livewire.platform.payments.partials.invoice-about')
-            <x-bs-admin::alert color="warning" icon="ri-error-warning" role="note">{{ __(($open['why'] ?? '') === '' ? 'admin.payments.inv_withdraw_check' : 'admin.payments.inv_withdraw_check_waiting') }}</x-bs-admin::alert>
+            @if ($open['can']['withdraw'] ?? false)
+                <x-bs-admin::alert color="warning" icon="ri-error-warning" role="note">{{ __($open['why'] === '' ? 'admin.payments.inv_withdraw_check' : 'admin.payments.inv_withdraw_check_waiting') }}</x-bs-admin::alert>
+            @endif
             @include('admin::livewire.platform.payments.partials.field', ['id' => 'inv-reason', 'model' => 'reason', 'type' => 'textarea', 'label' => __('admin.payments.inv_f_reason'), 'hint' => __('admin.payments.inv_f_reason_hint')])
         </div>
     @endif

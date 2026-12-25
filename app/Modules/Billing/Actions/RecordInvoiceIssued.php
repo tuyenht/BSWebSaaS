@@ -26,7 +26,8 @@ use Illuminate\Auth\Access\AuthorizationException;
  * What staff type is put in one spelling (InvoiceDesk) and refused with a plain reason otherwise; an issue
  * time more than 5 minutes ahead is refused (a time read in the wrong zone). Under the checkout's and the
  * invoice's locks (InvoiceLocks) the invoice must be requested or failed: an issued one is refused
- * (already_issued), its number is never typed again; and an issue time before the minute the money came in
+ * (already_issued), its number is never typed again; a withdrawn replacement or adjustment is recorded, for Bkav
+ * may really have issued it, but refused (withdrawn) to a caller that asks to be told first ($evenWithdrawn false); and an issue time before the minute the money came in
  * (the bank's received time on the order, or its opening when later) is refused (issued_before_order: the
  * wrong zone or day, which the frozen issue time would keep; not the confirm clock, since staff may confirm
  * after issuing on Bkav). A series and number already on
@@ -48,7 +49,7 @@ final readonly class RecordInvoiceIssued
      * @throws InvoiceRefused
      */
     public function handle(User $actor, string $invoiceUlid, string $series, int|string $number, DateTimeInterface $issuedAt,
-        ?string $lookupCode = null, ?string $lookupUrl = null): bool
+        ?string $lookupCode = null, ?string $lookupUrl = null, bool $evenWithdrawn = true): bool
     {
         $this->support->forbid();
         $this->access->authorize($actor);
@@ -56,10 +57,13 @@ final readonly class RecordInvoiceIssued
         $result = new EInvoiceResult(EInvoiceStatus::Issued, null, InvoiceDesk::series($series), InvoiceDesk::number($number),
             InvoiceDesk::lookupCode($lookupCode), InvoiceDesk::lookupUrl($lookupUrl), $at);
 
-        $next = InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $result, $at): ?string {
+        $next = InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $result, $at, $evenWithdrawn): ?string {
             $invoice = $locks->invoice($invoiceUlid) ?? throw new InvoiceRefused(InvoiceRefused::INVOICE_NOT_FOUND);
             if ($invoice->status === 'issued') {
                 throw new InvoiceRefused(InvoiceRefused::ALREADY_ISSUED);
+            }
+            if (! $evenWithdrawn && $invoice->status === 'failed' && $invoice->kind !== 'original') {
+                throw new InvoiceRefused(InvoiceRefused::WITHDRAWN);
             }
             $checkoutId = Cast::int($invoice->checkout_id);
             InvoiceDesk::notBeforeOrder($checkoutId, $at);

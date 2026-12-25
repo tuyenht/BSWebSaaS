@@ -394,7 +394,9 @@ it('withdraws a request with a reason, once, and never an original', function ()
     expect(pivStatus($ulid))->toBe('failed')
         ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.invoice.withdrawn')->sole()->meta, true)['reason'])->toBe('Nhập nhầm số tiền');
 
-    $late->call('withdraw')->assertSet('withdrawing', true)->assertSet('failure.reason', 'not_withdrawable')->assertSet('reason', 'Nhập nhầm');
+    // the note to check Bkav first no longer applies to it
+    $late->call('withdraw')->assertSet('withdrawing', true)->assertSet('failure.reason', 'not_withdrawable')->assertSet('reason', 'Nhập nhầm')
+        ->assertDontSee(__('admin.payments.inv_withdraw_check'));
     $original = pivInvoice(pivOrder('K7M2QX9P'));
     Livewire::actingAs($staff)->test(Invoices::class)->call('openWithdraw', $original)->assertSet('withdrawing', false)->assertSee(__('billing.invoice.refusal.not_withdrawable'));
     expect(pivStatus($original))->toBe('requested');
@@ -414,10 +416,15 @@ it('tells who enters the number that the request was withdrawn: before opening, 
             ->assertDontSeeHtml('inv-row-'.$ulid)->assertDispatched(Invoices::CHANGED);
     }
 
-    $page->call('record')->assertSet('issuing', true)->assertSet('failure.reason', Invoices::WITHDRAWN)->assertSee(__('admin.payments.inv_withdrawn_meanwhile'))
+    $page->call('record')->assertSet('issuing', true)->assertSet('failure.reason', 'withdrawn')->assertSee(__('billing.invoice.refusal.withdrawn'))
         ->assertSet('number', '00001301')->assertDispatched('payments-focus', id: 'inv-failure')->assertDispatched(Invoices::CHANGED);
     expect(pivStatus($ulid))->toBe('failed');
     Notification::assertNothingSent();
+
+    // told of this one, not of the next opened in the same place
+    $next = pivInvoice(pivOrder('K7M2QX9P'));
+    $again = clone $page;
+    $again->call('openIssue', $next)->assertSet('issuing', true)->assertSet('toldWithdrawn', false);
 
     // it was issued on Bkav all the same: the next press records it
     $page->call('record')->assertSet('issuing', false)->assertHasNoErrors();
@@ -490,7 +497,7 @@ it('shows support staff the list and no button, and refuses every write to them,
 it('takes no invoice or page count from the browser, and prints what a buyer is called as text', function (): void {
     pivInvoice(pivOrder('K7M2QX9P'), buyer: '<script>alert(1)</script>');
     $page = Livewire::actingAs(pivStaff())->test(Invoices::class)->assertDontSee('<script>alert(1)</script>', false)->assertSee('<script>alert(1)</script>');
-    foreach (['invoice' => '01JFX0000000000000000000AA', 'pages' => 9, 'failure' => ['reason' => 'x', 'text' => 'x'], 'result' => ['color' => 'info', 'icon' => '', 'text' => 'x']] as $property => $value) {
+    foreach (['invoice' => '01JFX0000000000000000000AA', 'pages' => 9, 'failure' => ['reason' => 'x', 'text' => 'x'], 'result' => ['color' => 'info', 'icon' => '', 'text' => 'x'], 'toldWithdrawn' => true] as $property => $value) {
         expect(fn () => $page->set($property, $value))->toThrow(CannotUpdateLockedPropertyException::class);
     }
 });
