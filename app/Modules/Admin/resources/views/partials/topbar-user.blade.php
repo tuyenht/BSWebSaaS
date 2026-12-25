@@ -55,7 +55,7 @@
             @endif
         </span>
         <span class="hidden text-start leading-tight lg:block">
-            <span class="block text-small leading-tight font-semibold text-topbar-fg-strong">{{ $shortName }}</span>
+            <span class="block whitespace-nowrap text-small leading-tight font-semibold text-topbar-fg-strong">{{ $shortName }}</span>
             @if (! empty($roleLabel))
                 <span class="block text-caption leading-tight text-topbar-fg">{{ $roleLabel }}</span>
             @endif

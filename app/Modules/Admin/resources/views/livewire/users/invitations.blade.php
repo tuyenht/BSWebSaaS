@@ -124,7 +124,7 @@
                         <span class="flex flex-col items-start gap-1">
                             <span>{{ $at($endAt) }}</span>
                             @if ($soon)
-                                <x-bs-admin::badge color="warning" soft pill><x-bs-admin::icon name="ri-time" class="size-3.5" />{{ $soonText }}</x-bs-admin::badge>
+                                <x-bs-admin::badge color="warning" soft pill class="whitespace-nowrap"><x-bs-admin::icon name="ri-time" class="size-3.5" />{{ $soonText }}</x-bs-admin::badge>
                             @endif
                         </span>
                     </x-bs-admin::list.cell>

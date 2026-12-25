@@ -2252,6 +2252,34 @@
         }
     }
 
+    /* A table this narrow (the menu beside it on a small laptop) has no room for whole times and the waiting button on
+       one line: both take a second line, so the row stays inside the list. */
+    @container list (48rem <= width < 56.25rem) {
+        .list-rows[data-kind='facts'][data-cols='invites'] .list-c-main {
+            min-width: 9rem;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='invites'] .list-c-f2 {
+            flex: 0 0 calc(6.2 * var(--text-body));
+            white-space: normal;
+        }
+
+        /* as wide as its «Còn 20 giờ» */
+        .list-rows[data-kind='facts'][data-cols='invites'] .list-c-f3 {
+            flex: 0 0 calc(7.2 * var(--text-body));
+            white-space: normal;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='invites'] .list-c-act {
+            flex: 0 0 calc(var(--spacing-control-row) + 8.4 * var(--text-body));
+        }
+
+        .list-rows[data-kind='facts'][data-cols='invites'] .list-c-act [data-row-btn] {
+            white-space: normal;
+            text-align: left;
+        }
+    }
+
     /* «Cột» on the members screen: a column turned off (data-hide) leaves the table with its header,
        cells and track, and so does its copy under the name. Only from 900, where the menu is: the
        narrower forms always show every field. */
