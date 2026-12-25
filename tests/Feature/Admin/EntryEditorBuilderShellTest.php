@@ -422,7 +422,7 @@ it('draws each block’s form once, in the builder, with ids of its own', functi
     });
 });
 
-it('keeps the size the script gave the page’s column when the editor is drawn again, and heads the panel with two icon buttons', function (): void {
+it('keeps the size the script gave the page’s column when the editor is drawn again, and heads the panel with two buttons', function (): void {
     $editor = User::factory()->create();
 
     app(Tenancy::class)->enter(1, function () use ($editor): void {
@@ -438,8 +438,9 @@ it('keeps the size the script gave the page’s column when the editor is drawn 
         $head = substr($html, (int) strpos($html, 'class="pb-sel"'));
         $head = substr($head, 0, (int) strpos($head, 'class="pb-form"'));
         preg_match_all('~<button[^>]*class="([^"]*)"[^>]*>(.*?)</button>~s', $head, $buttons);
-        expect($buttons[1])->toBe(['pb-ib pb-ib--sq', 'pb-ib pb-ib--sq'])
-            ->and(array_map(fn (string $inside): string => trim(strip_tags($inside)), $buttons[2]))->toBe(['', ''])
+        // the second one has its word for narrow screens, where the drawer's ✕ is the only ✕
+        expect($buttons[1])->toBe(['pb-ib pb-ib--sq', 'pb-ib pb-ib--sq pb-desel'])
+            ->and(array_map(fn (string $inside): string => trim(strip_tags($inside)), $buttons[2]))->toBe(['', __('entries.pb.deselect')])
             ->and($head)->toContain('title="'.e(__('entries.pb.copy')).'"', 'aria-label="'.e(__('entries.pb.copy_label')).'"')
             ->and($head)->toContain('title="'.e(__('entries.pb.deselect_tip')).'"', 'aria-label="'.e(__('entries.pb.deselect_label')).'"');
     });

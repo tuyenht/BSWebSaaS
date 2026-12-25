@@ -2019,7 +2019,8 @@ export function builder(cfg) {
         deselect() {
             const was = this.sel;
             this.sel = null;
-            this.$nextTick(() => this.$root.querySelector(`[data-pb-pick="${was}"]`)?.focus());
+            // in the drawer of a narrow screen the block's row is out of sight: the focus stays in the drawer
+            this.$nextTick(() => (this.drawer === 'right' ? this.$refs.rightClose : this.$root.querySelector(`[data-pb-pick="${was}"]`))?.focus());
         },
 
         // «Mở trình soạn đầy đủ» on a formatted-text block's panel: «Soạn thảo» in place of the page, the

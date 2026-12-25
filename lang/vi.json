@@ -662,6 +662,7 @@
     "entries.pb.panel": "Thuộc tính khối",
     "entries.pb.deselect_tip": "Bỏ chọn (Esc) — quay về Cài đặt trang",
     "entries.pb.deselect_label": "Bỏ chọn khối",
+    "entries.pb.deselect": "Bỏ chọn",
     "entries.pb.page": "Trang này",
     "entries.pb.page_blocks": "Số khối",
     "entries.pb.page_size": "Dung lượng nội dung trang",

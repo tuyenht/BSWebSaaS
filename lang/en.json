@@ -662,6 +662,7 @@
     "entries.pb.panel": "Block properties",
     "entries.pb.deselect_tip": "Deselect (Esc) — back to the page settings",
     "entries.pb.deselect_label": "Deselect the block",
+    "entries.pb.deselect": "Deselect",
     "entries.pb.page": "This page",
     "entries.pb.page_blocks": "Blocks",
     "entries.pb.page_size": "Page content size",

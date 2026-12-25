@@ -662,6 +662,7 @@
     "entries.pb.panel": "ブロックのプロパティ",
     "entries.pb.deselect_tip": "選択を解除 (Esc) — ページ設定に戻る",
     "entries.pb.deselect_label": "ブロックの選択を解除",
+    "entries.pb.deselect": "選択を解除",
     "entries.pb.page": "このページ",
     "entries.pb.page_blocks": "ブロック数",
     "entries.pb.page_size": "ページ内容の容量",

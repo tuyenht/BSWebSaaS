@@ -1566,6 +1566,10 @@ body.sorting .pb-rows__end {
     margin-inline-start: auto;
 }
 
+.pb-desel__t {
+    display: none;
+}
+
 .pb-sel__n {
     flex: 1 1 0;
     min-width: 0;
@@ -2218,6 +2222,22 @@ body.sorting .pb-rows__end {
 
     .pb-tabs .pb-dclose {
         padding: 0;
+    }
+
+    .pb-ib.pb-desel {
+        padding: 0 10px;
+        font-size: calc(0.75rem + var(--user-text-boost));
+        color: var(--color-text-strong);
+    }
+
+    .pb-desel__x {
+        display: none;
+    }
+
+    .pb-desel__t {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
     }
 
     .pb-center {
