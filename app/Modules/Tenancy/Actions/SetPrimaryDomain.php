@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Domains\DomainName;
+use App\Modules\Tenancy\Events\PrimaryDomainMoved;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
 use App\Modules\Tenancy\Models\Domain;
@@ -26,7 +27,9 @@ use Illuminate\Support\Facades\DB;
  *    of a site's own domain comes on while the site still goes by its platform subdomain and that
  *    name (with its other spelling) is the site's only own domain: the default primary is the
  *    customer's own name. A site whose primary is already one of its own domains keeps it, and a
- *    site with more than one own name has its primary chosen by the owner.
+ *    site with more than one own name has its primary chosen by the owner;
+ *  - a move from one own name to another one (PrimaryDomainMoved) is told inside the transaction,
+ *    so what is noted about it never outlives a change that was undone.
  *
  * Who may manage a site's domains is the caller's check. Runs inside the tenant context.
  */
@@ -104,11 +107,17 @@ final readonly class SetPrimaryDomain
             }
 
             if (! $domain->is_primary) {
+                $previous = $rows->firstWhere('is_primary', true);
                 // Clear first: the database allows one primary per site at any moment.
                 Domain::query()->where('site_id', $siteId)->where('is_primary', true)->update(['is_primary' => false]);
                 $domain->forceFill(['is_primary' => true])->save();
                 // its other hosts now send visitors to the new primary instead of showing pages
                 event(new PublicSiteChanged($siteId));
+
+                if ($previous?->kind === 'custom' && $domain->kind === 'custom'
+                    && DomainName::pairKey($previous->hostname) !== DomainName::pairKey($domain->hostname)) {
+                    event(new PrimaryDomainMoved($siteId, $previous->hostname, $domain->hostname));
+                }
             }
 
             return [$domain, Cast::strings($rows->pluck('hostname')->all())];

@@ -18,6 +18,7 @@
 @php
     use App\Modules\Admin\Livewire\Concerns\ManagesGoogleSteps;
     use App\Modules\Admin\Support\GoogleSteps;
+    use App\Modules\Tenancy\Domains\DomainName;
     use Illuminate\Support\Js;
 
     $ggCard = 'min-w-0 rounded-md border border-border bg-surface shadow-card @container';
@@ -42,7 +43,7 @@
         default => null,
     };
 
-    // The four tasks: [key, icon, title, text, the main button (link or copy), the external link, markable].
+    // The tasks: [key, icon, title, text, the address line, the main button (link or copy), the external link, markable].
     $ggRows = [];
     if ($ggList) {
         $integ = route('admin.settings.integrations');
@@ -61,11 +62,18 @@
                     'b1' => ['href' => $ggSitemapUrl, 'label' => __('admin.gsteps.s_off_btn'), 'aria' => __('admin.gsteps.s_off_btn_aria'), 'icon' => 'ri-arrow-right'],
                     'lk' => null, 'mk' => false],
             ['k' => 'g', 'icon' => 'ri-search-eye', 'title' => __('admin.gsteps.g_title'), 'sub' => __('admin.gsteps.g_text'), 'url' => null, 'b1' => null,
-                'lk' => ['href' => 'https://www.google.com/search?q=site:'.rawurlencode($ggDom), 'label' => __('admin.gsteps.g_open'), 'aria' => __('admin.gsteps.g_open_aria', ['domain' => $ggDom])], 'mk' => true],
+                'lk' => ['href' => 'https://www.google.com/search?q=site:'.rawurlencode($ggDom), 'label' => __('admin.gsteps.g_open'), 'aria' => __('admin.gsteps.g_open_aria', ['domain' => DomainName::display($ggDom)])], 'mk' => true],
             ['k' => 'b', 'icon' => 'ri-search', 'title' => __('admin.gsteps.b_title'), 'sub' => __('admin.gsteps.b_text'), 'url' => null,
                 'b1' => ['href' => $integ.'#bing-webmaster', 'label' => __($ggDone['b'] ? 'admin.gsteps.view_code' : 'admin.gsteps.b_enter'), 'aria' => __($ggDone['b'] ? 'admin.gsteps.b_view_aria' : 'admin.gsteps.b_enter_aria'), 'icon' => 'ri-arrow-right'],
                 'lk' => null, 'mk' => false],
         ];
+        // The website moved to another domain of its own: Google is told first. The steps go once it is done.
+        if ($gg['old'] !== null) {
+            [$ggOld, $ggNew] = [DomainName::display($gg['old']), DomainName::display($ggDom)];
+            array_unshift($ggRows, ['k' => 'm', 'icon' => 'ri-arrow-left-right', 'title' => __('admin.gsteps.m_title'), 'sub' => __('admin.gsteps.m_text'), 'url' => $ggOld.' → '.$ggNew,
+                'steps' => $ggDone['m'] ? [] : [__('admin.gsteps.m_step1', ['old' => $ggOld]), __('admin.gsteps.m_step2'), __('admin.gsteps.m_step3', ['new' => $ggNew])],
+                'b1' => null, 'lk' => ['href' => 'https://search.google.com/search-console', 'label' => __('admin.gsteps.s_open'), 'aria' => __('admin.gsteps.s_open_aria')], 'mk' => true]);
+        }
     }
 @endphp
 @if ($ggAway)
@@ -109,7 +117,7 @@
                     </x-bs-admin::alert>
                 @endif
                 @if ($ggList)
-                    <div class="mb-1 {{ $ggSub }}"><strong class="text-text-strong">{{ $gg['all'] ? __('admin.gsteps.prog_all') : __('admin.gsteps.prog', ['n' => $gg['n']]) }}</strong> {{ $gg['all'] ? __('admin.gsteps.intro_all') : __('admin.gsteps.intro') }}</div>
+                    <div class="mb-1 {{ $ggSub }}"><strong class="text-text-strong">{{ $gg['all'] ? __('admin.gsteps.prog_all', ['t' => $gg['t']]) : __('admin.gsteps.prog', ['n' => $gg['n'], 't' => $gg['t']]) }}</strong> {{ $gg['all'] ? __('admin.gsteps.intro_all') : __('admin.gsteps.intro') }}</div>
                     <div role="list" class="flex flex-col gap-2">
                         @foreach ($ggRows as $w)
                             @php
@@ -134,6 +142,14 @@
                                     @if ($w['url'] !== null)
                                         <p class="mt-0.5 font-mono text-small leading-normal text-text-strong [overflow-wrap:anywhere]">{{ $w['url'] }}</p>
                                     @endif
+                                    @if (($w['steps'] ?? []) !== [])
+                                        <ol class="mt-1 flex list-decimal flex-col gap-0.5 pl-5 {{ $ggSub }}">
+                                            @foreach ($w['steps'] as $step)
+                                                <li>{{ $step }}</li>
+                                            @endforeach
+                                        </ol>
+                                        <p class="mt-0.5 {{ $ggSub }}">{{ __('admin.gsteps.m_note') }}</p>
+                                    @endif
                                 </div>
                                 <div class="col-start-2 flex flex-wrap gap-2 @min-[40.0625rem]:col-start-auto">
                                     @if ($w['b1'] !== null && isset($w['b1']['copy']))
@@ -156,7 +172,7 @@
                                         </x-bs-admin::button>
                                     @endif
                                     @if ($w['mk'])
-                                        <button type="button" wire:click="markGoogleStep({{ Js::from($w['k']) }}, {{ $d ? 'false' : 'true' }})" wire:loading.attr="disabled" wire:target="markGoogleStep"
+                                        <button type="button" wire:click="markGoogleStep({{ Js::from($w['k']) }}, {{ $d ? 'false' : 'true' }}, {{ Js::from($ggDom) }})" wire:loading.attr="disabled" wire:target="markGoogleStep"
                                                 class="{{ $ggGhost }}" aria-label="{{ __($d ? 'admin.gsteps.unmark_aria' : 'admin.gsteps.mark_aria', ['task' => $w['title']]) }}">
                                             <x-bs-admin::icon :name="$d ? 'ri-arrow-go-back' : 'ri-check'" class="size-ic" /><span>{{ __($d ? 'admin.gsteps.unmark' : 'admin.gsteps.mark') }}</span>
                                         </button>

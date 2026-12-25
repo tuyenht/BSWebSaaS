@@ -273,7 +273,7 @@ it('gives back the text size alone, and the website\'s size shows again', functi
         ->assertStatus(422);
 });
 
-it('draws the text size steps and "follow the device" in the panel, in the website\'s size until the member chooses', function (): void {
+it('draws the four text sizes and the looks as cards in the panel, telling it the website\'s size', function (): void {
     $user = prefMember();
     app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('admin_theme', 'config', ['text_size' => 'lg']));
 
@@ -281,10 +281,46 @@ it('draws the text size steps and "follow the device" in the panel, in the websi
 
     expect(lookHtmlTag($html))->toContain('data-text-size="lg"')
         ->and($html)->toContain('role="radiogroup" aria-labelledby="ct-fs-h"', ':data-size="opt[0]"', (string) Js::from([
-            ['md', '0.875rem', __('admin.account.fs_md')], ['lg', '1rem', __('admin.account.fs_lg')],
-            ['xl', '1.125rem', __('admin.account.fs_xl')], ['xxl', '1.25rem', __('admin.account.fs_xxl')],
+            ['md', __('admin.account.fs_md')], ['lg', __('admin.account.fs_lg')],
+            ['xl', __('admin.account.fs_xl')], ['xxl', __('admin.account.fs_xxl')],
         ]))
-        ->toContain(e(__('admin.account.fs_site')), e(__('admin.account.fs_reset')), 'name="ct-scheme" value="auto"', 'ownTextSize: false', 'data-look-meta');
+        ->toContain('name="ct-scheme"', (string) Js::from([
+            ['light', __('admin.theme_light')], ['dark', __('admin.theme_dark')], ['auto', __('admin.account.scheme_auto')],
+        ]))
+        ->toContain('name="ct-layout_width"', 'name="ct-position"', 'name="ct-sidebar_size"', 'name="ct-sidebar"', 'name="ct-sidebar_image"', 'name="ct-topbar"')
+        ->toContain(e(__('admin.look_note')), e(__('admin.look_done')), 'ownTextSize: false', "siteTextSize: 'lg'", 'data-look-meta')
+        // only the size in use differing from the website's shows the button, not merely having one's own
+        ->toContain('x-show="$store.adminTheme.textSizeDiffers"', '<meta name="bs-text-size" data-site="lg" data-own="0">')
+        // two buttons read «Về mặc định»: the one under the size is described by its heading, the footer's says more
+        ->toContain('aria-describedby="ct-fs-h"', 'aria-label="'.e(__('admin.look_reset_all')).'"', e(__('admin.theme_text_size_desc')));
+
+    // a size of their own does not move the website's
+    $user->preferences = ['theme' => ['text_size' => 'xl']];
+    $user->save();
+
+    expect((string) $this->actingAs($user->fresh())->get('http://a.test/admin')->getContent())->toContain('ownTextSize: true', "siteTextSize: 'lg'", '<meta name="bs-text-size" data-site="lg" data-own="1">');
+});
+
+it('offers "back to the default" in My account only while the size in use is not the website\'s', function (): void {
+    $user = prefMember();
+    $user->preferences = ['theme' => ['text_size' => 'md']];
+    $user->save();
+    app()->instance('request', Request::create('http://a.test/admin/account'));
+    $page = fn () => Livewire::actingAs($user->fresh())->test(Account::class, ['tab' => 'prefs']);
+
+    app(Tenancy::class)->enter(1, function () use ($page): void {
+        // their own choice is the website's size: nothing to go back to
+        $page()->assertDontSeeHtml('resetTextSize()');
+
+        // the website takes another size: the same stored choice now differs
+        app(SettingsRepository::class)->put('admin_theme', 'config', ['text_size' => 'lg']);
+        $page()->assertSeeHtml('resetTextSize()')
+            ->call('setTextSize', 'lg')
+            ->assertDontSeeHtml('resetTextSize()')
+            ->assertDispatched('admin-chrome-changed', fn (string $name, array $params): bool => $params['siteTextSize'] === 'lg' && $params['ownTextSize']);
+    });
+
+    expect($user->fresh()->preferences['theme']['text_size'])->toBe('lg');
 });
 
 it('shows only the text size and the scheme in the console\'s panel', function (): void {
@@ -295,8 +331,10 @@ it('shows only the text size and the scheme in the console\'s panel', function (
 
     $html = (string) $this->actingAs($operator->fresh())->get("http://{$host}/tenants")->assertOk()->getContent();
 
-    expect($html)->toContain('data-look-text-size', 'name="ct-scheme" value="auto"')
-        ->not->toContain('name="ct-topbar"')->not->toContain('name="ct-sidebar"');
+    expect($html)->toContain('data-look-text-size', 'name="ct-scheme"', "siteTextSize: 'md'")
+        ->not->toContain('name="ct-topbar"')->not->toContain('name="ct-sidebar"')->not->toContain(e(__('admin.look_note')))
+        // no website here: the line under «Cỡ chữ» does not speak of one
+        ->toContain(e(__('admin.theme_text_size_desc_platform')))->not->toContain(e(__('admin.theme_text_size_desc')));
 
     $this->actingAs($operator->fresh())->postJson("http://{$host}/theme-preference", ['text_size' => 'xl', 'scheme' => 'auto'])
         ->assertOk()->assertJsonPath('attributes.data-text-size', 'xl')->assertJsonPath('attributes.data-scheme-auto', 'true');
