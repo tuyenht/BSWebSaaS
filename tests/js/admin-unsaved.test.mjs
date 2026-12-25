@@ -410,6 +410,9 @@ test('once the record is gone (moved to the Trash from the editor), leaving asks
     const e = new window.Event('beforeunload', { cancelable: true });
     window.dispatchEvent(e);
     assert.equal(e.defaultPrevented, false);
+    // the list could not be opened and the member stays: what is typed from now on is guarded again
+    window.dispatchEvent(new window.CustomEvent('bs-nav-stay'));
+    assert.equal(await navigate('/admin/content?section=posts'), false);
     // another page's guard is its own: a fresh one asks again
     page(1);
     assert.equal(await navigate('/admin/posts'), false);

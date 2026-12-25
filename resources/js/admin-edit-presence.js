@@ -99,6 +99,14 @@ export function editPresence({ beatUrl, leaveUrl, kind, ulid, onOthers = () => {
             });
             window.bsSessionTouch?.(response); // it renewed the sign-in: the session dialog counts from here
             if (!response.ok) {
+                // it ended a support session because the website is not open: the page's box says so, before
+                // the next click finds the person signed out
+                const reader = response.status === 403 ? response.headers?.get('X-Bs-Site-Closed') : null;
+                if (reader) {
+                    window.dispatchEvent(new window.CustomEvent('bs-site-closed', {
+                        cancelable: true, detail: { reader, person: false, from: document.activeElement },
+                    }));
+                }
                 if (request === mine && REFUSED.includes(response.status)) {
                     onOthers([], null);
                 }

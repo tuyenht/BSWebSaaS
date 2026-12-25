@@ -336,6 +336,17 @@ test('every failed try of «Xoá và thoát» shows the red line again: it goes 
     assert.equal(store.getItem(KEPT), '{}');
 });
 
+test('no shortcut of the page behind answers a key pressed in the session dialog; Tab still moves inside it', () => {
+    const { g } = guard();
+    ended(g);
+    const stopped = [];
+    for (const key of ['Enter', '/', 'a', 'Delete', 'Tab']) {
+        g.onKey({ key, ctrlKey: key === 'Enter', preventDefault: () => assert.fail('the browser keeps its own keys'), stopPropagation: () => stopped.push(key) });
+    }
+    assert.deepEqual(stopped, ['Enter', '/', 'a', 'Delete']);
+    assert.equal(g.open, true);
+});
+
 test('«Quay lại», Esc and asking again drop the red line; a successful try never shows it', async () => {
     store.clear();
     store.setItem(KEPT, '{}');

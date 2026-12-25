@@ -2,7 +2,7 @@
   "entries": {
     "resources/css/app.css": {
       "js": 0,
-      "css": 67254
+      "css": 69330
     },
     "resources/css/admin-account.css": {
       "js": 0,
@@ -105,7 +105,7 @@
       "css": 3067
     },
     "resources/js/app.js": {
-      "js": 35528,
+      "js": 36215,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -223,11 +223,11 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 55514,
+      "js": 57140,
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 46406,
+      "js": 47758,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -235,11 +235,11 @@
       "css": 0
     },
     "resources/js/admin-rich-editor.js": {
-      "js": 233700,
+      "js": 233779,
       "css": 36159
     },
     "resources/js/admin-edit-presence-strip.js": {
-      "js": 1548,
+      "js": 1666,
       "css": 0
     },
     "resources/js/admin-unsaved.js": {

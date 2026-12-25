@@ -209,11 +209,17 @@ it('offers only the pages and posts whose version in this language visitors may 
         $open = actionPage('Trang đã đăng', '/da-dang');
         $draft = actionPage('Thông báo nội bộ', '/thong-bao-noi-bo', 'post');
         $draft->translations()->update(['status' => 'draft']);
+        // the page itself is taken down; its text still says published
+        $down = actionPage('Trang đã gỡ', '/da-go');
+        $down->update(['status' => 'draft']);
+        expect($down->translations()->pluck('status')->all())->toBe(['published'])
+            ->and(app(ButtonActions::class)->mayPick((string) $down->ulid, 'vi'))->toBeFalse();
 
         actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A', 'button_url_do' => ['k' => 'page'], 'button2_label' => 'B', 'button2_url_do' => ['k' => 'tel']]]])
             ->assertSee('Trang đã đăng')
             ->assertDontSee('Thông báo nội bộ')
+            ->assertDontSee('Trang đã gỡ')
             ->call('pickButtonPage', '0.props.button_url', $draft->ulid)
             ->assertSet('blocks.0.props.button_url_do', ['k' => 'page'])
             ->call('pickButtonPage', '0.props.button_url', $open->ulid)
