@@ -153,6 +153,12 @@ it('offers the colour in force first when it is not one of the six', function ()
     expect(array_keys($page->viewData('choices')))->toBe(['navy', ...Branding::COLORS]);
     $page->set('form.color', 'green')->set('form.color', 'navy')->call('save')->assertHasNoErrors();
     expect(pbsRow())->toBeNull();
+
+    // another colour saved: the server's stays within reach
+    $page->set('form.color', 'green')->call('save')->assertHasNoErrors();
+    $again = pbsForm();
+    expect(array_keys($again->viewData('choices')))->toBe(['navy', ...Branding::COLORS]);
+    $again->set('form.color', 'navy')->call('save')->assertHasNoErrors()->assertSet('form.color', 'navy');
 });
 
 it('stores only the changed field, the others still following the server, and notes who changed what', function (): void {

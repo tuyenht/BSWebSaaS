@@ -185,10 +185,17 @@ final class Branding extends Component
         return $out;
     }
 
-    /** @return list<string> */
+    /**
+     * The page's colours, after any other one that is in force or that the server is set to: whoever
+     * tries another colour can always go back.
+     *
+     * @return list<string>
+     */
     private function offered(): array
     {
-        return in_array($this->inForce, self::COLORS, true) ? self::COLORS : [$this->inForce, ...self::COLORS];
+        $server = AdminBrandColor::pick(PlatformBrand::resolveLook([])['color'])['key'] ?? $this->inForce;
+
+        return array_values(array_unique([...array_diff([$this->inForce, $server], self::COLORS), ...self::COLORS]));
     }
 
     /** The values in force, and the save bar's baseline with them. */
