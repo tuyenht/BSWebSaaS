@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Navigation\NavItem;
 use App\Modules\Admin\Navigation\NavSection;
 use App\Modules\Admin\Navigation\PlatformNav;
 use App\Modules\Identity\Models\User;
@@ -181,6 +182,13 @@ it('keeps the logo and a way home in the topbar at every width when the member h
         $operator->roles()->firstOrFail()->revokePermissionTo('platform.billing.view');
         $operator->roles()->firstOrFail()->revokePermissionTo('platform.ai.view');
     });
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    app(PlatformAccess::class)->forgetMemo();
+    // the right to handle customers' requests for more AI still opens the AI screen, and no other
+    $items = fn (NavSection $s): array => array_map(fn (NavItem $i): string => $i->key, $s->items);
+    expect(array_merge(...array_map($items, app(PlatformNav::class)->sections($operator->fresh(), null))))->toBe(['dashboard', 'ai']);
+
+    app(PlatformAccess::class)->onPlatform(fn () => $operator->roles()->firstOrFail()->revokePermissionTo('platform.ai.requests'));
     app(PermissionRegistrar::class)->forgetCachedPermissions();
     app(PlatformAccess::class)->forgetMemo();
     $operator = $operator->fresh();

@@ -153,6 +153,29 @@ it('counts a permission the database does not hold yet as not given', function (
     expect(app(AiConsoleAccess::class)->tabs(aicPerson('billing')))->toBe([]);
 });
 
+it('gives staff who only handle customers\' requests that tab alone, whatever is asked', function (): void {
+    $this->travelTo('2026-12-20 05:00:00');
+    $this->seed(AiCatalogSeeder::class);
+    aicMonthly(1, '2026-12-01', 7_770_000);
+    DB::connection('pgsql_admin')->table('permissions')->whereIn('name', ['platform.ai.manage', 'platform.ai.view'])->delete();
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    $staff = aicPerson('billing');
+
+    foreach (['overview', 'providers', 'models', 'routes', 'logs', 'requests'] as $tab) {
+        $screen = aicScreen($staff, $tab)->assertSet('tab', 'requests')->assertSee(__('admin.aic.rq_title'))
+            ->assertViewHas('tabs', ['requests'])->assertViewHas('catalog', null)->assertViewHas('cost', 0)->assertViewHas('split', [])
+            ->assertViewHas('today', null)->assertViewHas('calls', null)->assertDontSee(' USD')->assertDontSee('Claude');
+        // set from the page, not by its button
+        $screen->set('tab', $tab)->assertSet('tab', 'requests')->assertViewHas('catalog', null)->assertViewHas('calls', null);
+        if ($tab !== 'requests') {
+            aicScreen($staff)->call('openTab', $tab)->assertForbidden();
+        }
+    }
+    aicScreen($staff)->call('splitBy', 'job')->assertForbidden();
+    $this->actingAs($staff)->get($this->host.'/ai?tab=models')->assertOk()->assertSee(__('admin.aic.rq_title'))
+        ->assertDontSee(__('admin.aic.readonly_note'))->assertDontSee(__('admin.aic.support_note'))->assertDontSee(' USD');
+});
+
 it('says there is no provider yet, on every tab, with nothing to press', function (string $tab): void {
     $screen = aicScreen($this->admin, $tab)->assertSee(__('admin.aic.empty_title'))->assertSee(__('admin.aic.empty_text'))
         ->assertDontSee(__('admin.aic.split_title'))->assertDontSee(__('admin.aic.attn_no_provider'))->assertDontSeeHtml('<ol');

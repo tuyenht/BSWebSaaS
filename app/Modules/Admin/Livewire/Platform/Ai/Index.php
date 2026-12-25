@@ -188,7 +188,8 @@ final class Index extends Component
                 }
             } catch (QueryException $e) {
                 report($e);
-                $this->failed = true;
+                // the requests' tab shows none of these figures: its list stays, with the result being written in it
+                $this->failed = $this->tab !== AiConsoleAccess::REQUESTS;
                 $catalog = null;
             }
         }

@@ -222,7 +222,7 @@ final class Requests extends Component
         return view('admin::livewire.platform.ai.requests', [
             'counts' => $read['counts'] ?? null,
             'rows' => $rows,
-            'left' => $this->leftNow($rows),
+            'left' => $this->leftNow($staff, $rows),
             'dialog' => array_values(array_filter($rows, fn (array $row): bool => $row['ulid'] === $this->closing))[0] ?? null,
             'opensCustomers' => app(CustomerPermissions::class)->canView($staff),
             'time' => app(SiteTime::class),
@@ -261,7 +261,7 @@ final class Requests extends Component
      * @param  list<AiTopupRow>  $rows
      * @return array<string, array<string, int>>
      */
-    private function leftNow(array $rows): array
+    private function leftNow(User $staff, array $rows): array
     {
         $customers = [];
         foreach ($rows as $row) {
@@ -272,7 +272,7 @@ final class Requests extends Component
 
         $left = [];
         foreach ($customers as $kind => $ulids) {
-            $left[$kind] = $this->read(static fn (): array => app(AiBookMeter::class)->leftOfCustomers($kind, array_values(array_unique($ulids)))) ?? [];
+            $left[$kind] = $this->read(static fn (): array => app(AiBookMeter::class)->leftOfCustomers($staff, $kind, array_values(array_unique($ulids)))) ?? [];
         }
 
         return $left;

@@ -339,8 +339,8 @@ function aiWordsPlan(int $words, int $tenant = 1): void
     $admin->table('sites')->where('tenant_id', $tenant)->update(['plan_id' => $plan]);
 }
 
-/** $units AI words customer $tenant bought beside its plan's, usable for 30 more days (committed at once). */
-function aiWordsBought(int $units, int $tenant = 1): void
+/** $units AI words customer $tenant bought beside its plan's, usable for $days more days; expired when negative (committed at once). */
+function aiWordsBought(int $units, int $tenant = 1, int $days = 30): void
 {
     $admin = DB::connection('pgsql_admin');
     $ulid = (string) Str::ulid();
@@ -365,7 +365,7 @@ function aiWordsBought(int $units, int $tenant = 1): void
     $admin->table('ai_credit_lots')->insert([
         'ulid' => $ulid, 'tenant_id' => $tenant, 'checkout_id' => $checkout, 'book' => 'words',
         'units_total' => $units, 'units_left' => $units,
-        'expires_at' => now('UTC')->addDays(30)->format('Y-m-d H:i:s.uP'),
+        'expires_at' => now('UTC')->addDays($days)->format('Y-m-d H:i:s.uP'),
         'created_at' => now('UTC')->subDays(60)->format('Y-m-d H:i:s.uP'),
     ]);
 }

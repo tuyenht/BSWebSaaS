@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Ai;
 
+use App\Modules\Billing\Support\AiTopupAccess;
+use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 
@@ -20,7 +23,8 @@ use LogicException;
  *
  * The figures are the customer's, all its websites together: nothing here says which website used what.
  * The units a running part holds are not «used» here: AiGateway::reserve() checks them. Without a tenant
- * context every method throws. Resolves its request-scoped collaborators at each call; holds no state.
+ * context every method but leftOfCustomers() throws. Resolves its request-scoped collaborators at each
+ * call; holds no state.
  */
 final readonly class AiBookMeter
 {
@@ -55,14 +59,18 @@ final readonly class AiBookMeter
 
     /**
      * What each customer named in $ulids has left of $book in the running month (pool()'s `left`), by ulid, in
-     * one statement. For the platform's staff, on the console: no website's context is read and the caller has
-     * asked for their right. The tables it reads are platform-wide ones, keyed by the customer.
+     * one statement. For the staff who handle customers' requests for more, on the console: no website's context
+     * is read. The tables it reads are platform-wide ones with no row-level security, so it asks for $staff's
+     * right itself.
      *
      * @param  list<string>  $ulids
      * @return array<string, int>
+     *
+     * @throws AuthorizationException without the right to handle the requests (AiTopupAccess)
      */
-    public function leftOfCustomers(string $book, array $ulids): array
+    public function leftOfCustomers(User $staff, string $book, array $ulids): array
     {
+        app(AiTopupAccess::class)->authorize($staff);
         if ($ulids === []) {
             return [];
         }
