@@ -161,6 +161,22 @@ test('a send the anti-spam check holds is not shown as going, and its resend goe
     assert.deepEqual(sent, ['lead-form__form']);
 });
 
+test('a send with files keeps the button off for as long as a slow line needs to take them', async () => {
+    const { doc, sent, submit } = await start({ value: true });
+    const box = doc.createElement('input');
+    box.type = 'file';
+    Object.defineProperty(box, 'files', { value: [{ size: 3 * 1024 * 1024 }, { size: 1024 * 1024 }] });
+    doc.querySelector('.lead-form__form').append(box);
+
+    submit('send');
+    mock.timers.tick(93000);
+    assert.deepEqual(state(doc), going);
+    submit('send');
+    assert.deepEqual(sent, ['lead-form__form'], 'a second press starts nothing while the files go out');
+    mock.timers.tick(1000);
+    assert.deepEqual(state(doc), idle);
+});
+
 test('a send stopped with no new page gives the form back after 30 seconds', async () => {
     const { doc, sent, submit } = await start({ value: true });
 
