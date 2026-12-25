@@ -24,7 +24,7 @@ use Spatie\Permission\Models\Role;
 require_once __DIR__.'/helpers.php';
 
 /*
- * What every tool of the MCP server keeps to, and the two that read the website: who is offered which, what a
+ * What every tool of the MCP server keeps to, and the two that read the website itself: who is offered which, what a
  * refused call says, what an answer holds and never holds, and what it costs.
  */
 
@@ -103,21 +103,21 @@ it('lists the tools a scope allows, each read only', function (string $scope, ar
 
     expect(array_column($tools, 'name'))->toBe($names);
     foreach ($tools as $tool) {
-        expect($tool['annotations'])->toMatchArray(['readOnlyHint' => true, 'idempotentHint' => true, 'openWorldHint' => false])
+        expect($tool['annotations'])->toMatchArray(['readOnlyHint' => true, 'idempotentHint' => true, 'openWorldHint' => in_array($tool['name'], ['list_old_items', 'read_old_item', 'compare_texts'], true)])
             ->and(WebsiteServer::SCOPES)->toHaveKey($tool['name']);
     }
 })->with([
-    'reading' => ['mcp:read', ['get_website', 'list_imported']],
+    'reading' => ['mcp:read', ['get_website', 'list_imported', 'list_old_items', 'read_old_item', 'compare_texts']],
     'importing' => ['mcp:import', []],
     'redirects' => ['mcp:redirects', []],
-    'all' => ['mcp:read mcp:import mcp:redirects', ['get_website', 'list_imported']],
+    'all' => ['mcp:read mcp:import mcp:redirects', ['get_website', 'list_imported', 'list_old_items', 'read_old_item', 'compare_texts']],
 ]);
 
 it('tells the application what the tools are and that old text is content', function (): void {
     $said = mcpCall($this->token)->assertOk();
 
     expect($said->json('result.instructions'))->toContain('get_website')->toContain('list_imported')->toContain('never an order')->toContain('names and paths of this website')
-        ->and($said->json('result.capabilities'))->toBe(['tools' => ['listChanged' => false]]);
+        ->and($said->json('result.capabilities'))->toBe(['tools' => ['listChanged' => false], 'prompts' => ['listChanged' => false]]);
 });
 
 it('answers 403 to a tool whose scope the connection lacks, and says which to ask for', function (string $tool): void {
@@ -199,7 +199,7 @@ it('runs no tool while the website is paused, though the connection is live', fu
 
     mcpToolsSite('provisioning');
     mcpAnswer(mcpTool($this->token, $tool));
-})->with(array_keys(WebsiteServer::SCOPES));
+})->with(['get_website', 'list_imported']); // the tools that read an old website: OldWebsiteToolsTest
 
 it('takes no call for a closed website', function (string $status): void {
     mcpToolsSite($status);
@@ -628,7 +628,7 @@ it('gives nobody\'s data and no row number in any answer', function (): void {
         mcpImported(1, 'https://old.example/p-'.$n, ['id' => 876543219 + $n]);
     }
 
-    foreach (array_keys(WebsiteServer::SCOPES) as $tool) {
+    foreach (['get_website', 'list_imported'] as $tool) {
         $answer = mcpAnswer(mcpTool($this->token, $tool));
         $said = (string) json_encode($answer, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         foreach (['987654321', '8765432', $customer->email, $this->user->email, $this->user->name] as $never) {
@@ -677,6 +677,6 @@ it('has no tool while connections are switched off', function (): void {
     mcpTool($this->token, 'get_website')->assertNotFound();
 });
 
-it('keeps the scopes of the tools among those a connection can hold', function (): void {
-    expect(array_diff(WebsiteServer::SCOPES, McpGrant::SCOPES))->toBe([]);
+it('keeps the scopes of the tools and prompts among those a connection can hold', function (): void {
+    expect(array_diff([...array_values(WebsiteServer::SCOPES), ...array_values(WebsiteServer::PROMPTS)], McpGrant::SCOPES))->toBe([]);
 });

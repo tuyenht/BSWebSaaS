@@ -568,7 +568,16 @@ final readonly class ImportEntryDrafts
     /** The old text an import is compared by later: the caller's hash of it, else SHA-256 (hex) of the fields a person reads. */
     private static function textHash(ImportedEntry $item): string
     {
-        return $item->sourceHash ?? hash('sha256', implode("\0", [$item->title, $item->html, $item->excerpt, $item->seoDescription]));
+        return $item->sourceHash ?? self::hashOf($item->title, $item->html, $item->excerpt, $item->seoDescription);
+    }
+
+    /**
+     * SHA-256 (hex) of the fields a person reads: what an import keeps of an old text, and what a later reading of it is compared by.
+     * Whoever hashes an old text itself (ImportedEntry::$sourceHash) has to do it with this call, over the same fields, or it is told as changed.
+     */
+    public static function hashOf(string $title, string $html, string $excerpt, string $seoDescription): string
+    {
+        return hash('sha256', implode("\0", [$title, $html, $excerpt, $seoDescription]));
     }
 
     private static function key(ImportedKind $kind, string $locale, string $sourceUrl): string
