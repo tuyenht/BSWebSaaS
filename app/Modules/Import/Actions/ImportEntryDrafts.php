@@ -571,7 +571,10 @@ final readonly class ImportEntryDrafts
         return $item->sourceHash ?? self::hashOf($item->title, $item->html, $item->excerpt, $item->seoDescription);
     }
 
-    /** SHA-256 (hex) of the fields a person reads: what an import keeps of an old text, and what a later reading of it is compared by. */
+    /**
+     * SHA-256 (hex) of the fields a person reads: what an import keeps of an old text, and what a later reading of it is compared by.
+     * Whoever hashes an old text itself (ImportedEntry::$sourceHash) has to do it with this call, over the same fields, or it is told as changed.
+     */
     public static function hashOf(string $title, string $html, string $excerpt, string $seoDescription): string
     {
         return hash('sha256', implode("\0", [$title, $html, $excerpt, $seoDescription]));

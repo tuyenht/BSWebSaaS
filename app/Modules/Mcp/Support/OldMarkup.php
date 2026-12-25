@@ -15,7 +15,7 @@ use Dom\Text;
  * breaks and links, no attribute but href, every other text escaped. Written anew from what was read, so that
  * nothing of the old page's own markup is passed on; hidden e-mail addresses and the name of the tag around the
  * text are taken out before (OldText::lines), of a link's address too. A link that writes an e-mail goes, and
- * leaves the sign of a hidden address after its text. Given as pieces, a tag or a block each, that put together
+ * leaves the sign of a hidden address after its text, or in its place when it has none (a picture). Given as pieces, a tag or a block each, that put together
  * are the whole text. Nothing is fetched.
  */
 final readonly class OldMarkup
@@ -59,6 +59,8 @@ final readonly class OldMarkup
         $heading = null;
         /** @var Element|null $link */
         $link = null;
+        // whether the link has words in it
+        $said = false;
         $end = static function () use (&$pieces, &$run, &$open, &$heading): void {
             $text = self::inline($run);
             $run = [];
@@ -80,6 +82,7 @@ final readonly class OldMarkup
         while ($node !== null) {
             if ($node instanceof Text) {
                 $run[] = [$node->data, $link === null ? null : Cast::string($link->getAttribute('href'))];
+                $said = $said || preg_match('/[^\p{C}\p{Z}\s]/u', $node->data) === 1;
             } elseif ($node instanceof Element) {
                 $tag = strtolower($node->localName);
                 if ($tag === 'br') {
@@ -97,13 +100,14 @@ final readonly class OldMarkup
                         $heading = $tag;
                     } elseif ($tag === 'a' && $node->hasAttribute('href')) {
                         $link = $node;
+                        $said = false;
                     }
                     if ($node->firstChild !== null) {
                         $node = $node->firstChild;
 
                         continue;
                     }
-                    self::close($node, $tag, $end, $pieces, $open, $heading, $link);
+                    self::close($node, $tag, $end, $pieces, $open, $heading, $link, $run, $said);
                 }
             }
             while ($node->nextSibling === null) {
@@ -112,7 +116,7 @@ final readonly class OldMarkup
                     break 2;
                 }
                 if ($node instanceof Element) {
-                    self::close($node, strtolower($node->localName), $end, $pieces, $open, $heading, $link);
+                    self::close($node, strtolower($node->localName), $end, $pieces, $open, $heading, $link, $run, $said);
                 }
             }
             $node = $node->nextSibling;
@@ -150,8 +154,10 @@ final readonly class OldMarkup
      * @param  callable(): void  $end
      * @param  list<string>  $pieces
      * @param  list<string>  $open
+     * @param  list<array{string, string|null}>  $run
+     * @param  bool  $said  whether $link has words in it
      */
-    private static function close(Element $element, string $tag, callable $end, array &$pieces, array &$open, ?string &$heading, ?Element &$link): void
+    private static function close(Element $element, string $tag, callable $end, array &$pieces, array &$open, ?string &$heading, ?Element &$link, array &$run, bool $said): void
     {
         if (self::endsText($tag)) {
             $end();
@@ -162,6 +168,9 @@ final readonly class OldMarkup
         } elseif (in_array($tag, self::HEADINGS, true)) {
             $heading = null;
         } elseif ($element === $link) {
+            if (! $said && self::writesTo((string) OldText::clean($link->getAttribute('href'), OldText::ADDRESS))) {
+                $run[] = [' '.OldText::HIDDEN, null];
+            }
             $link = null;
         }
     }
@@ -202,7 +211,7 @@ final readonly class OldMarkup
         $html = '';
         foreach ($joined as $place => [$text, $href]) {
             $address = $href === null ? '' : (string) OldText::clean($href, OldText::ADDRESS);
-            if (trim($text) !== '' && ! str_contains($text, OldText::HIDDEN) && preg_match(self::MAIL, str_replace(' ', '', $address)) === 1 && ! self::goesOn($joined, $place)) {
+            if (trim($text) !== '' && ! str_contains($text, OldText::HIDDEN) && self::writesTo($address) && ! self::goesOn($joined, $place)) {
                 $said = rtrim($text);
                 $text = $said.' '.OldText::HIDDEN.substr($text, strlen($said));
             }
@@ -212,6 +221,12 @@ final readonly class OldMarkup
         }
 
         return trim($html);
+    }
+
+    /** Whether a link's cleaned address writes an e-mail to someone. */
+    private static function writesTo(string $address): bool
+    {
+        return preg_match(self::MAIL, str_replace(' ', '', $address)) === 1;
     }
 
     /**

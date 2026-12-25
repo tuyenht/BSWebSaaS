@@ -14,6 +14,7 @@ use App\Modules\Mcp\Exceptions\ToolRefused;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use Closure;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
@@ -29,7 +30,8 @@ use Illuminate\Support\Facades\RateLimiter;
  *    so many requests a minute to one old website, whoever asks, and so many seconds a minute for one website
  *    here, so that a slow old website of one customer leaves room for the others. The lock lives longer than a
  *    reading can take with a slow name lookup, and is freed by the call that holds it alone. When the store of
- *    the lock cannot be reached the call fails: nothing is read without the lock.
+ *    the lock cannot be reached the call fails: nothing is read without the lock. Two websites with slow old
+ *    ones can still share the one place between them: each has its seconds, and nothing is kept for a third.
  *
  * Holds no state.
  */
@@ -51,7 +53,16 @@ final readonly class OldWebsites
 
     public const string LOCK = 'mcp-old-website-reading';
 
-    private const int LOCK_SECONDS = 60;
+    /**
+     * The worker's time limit during a reading. A call that passes its limit is killed and runs no `finally`: the
+     * lock would stay taken and the worker be lost. So it is longer than a reading can take: SECONDS, and a
+     * last request begun just before their end whose two name lookups (A, AAAA) the resolver holds for some 10
+     * seconds each. And it is shorter than the lock lives, so that a call that is killed has never read beside
+     * another one.
+     */
+    public const int TIME_LIMIT = 55;
+
+    public const int LOCK_SECONDS = 60;
 
     /** Seconds until a call that found another one reading is to come again. */
     private const int COME_AGAIN = 10;
@@ -86,6 +97,9 @@ final readonly class OldWebsites
     }
 
     /**
+     * The seconds and the requests a reading may use are counted before it begins and put right when it ends, so
+     * that a call that is killed on the way has not read for nothing. One that sent no request costs nothing.
+     *
      * @template TReturn
      *
      * @param  int  $site  the website of the connection, whose seconds are used
@@ -111,19 +125,51 @@ final readonly class OldWebsites
             }
             $started = hrtime(true);
             $old = app()->makeWith(WpRest::class, ['host' => $host, 'requests' => self::REQUESTS, 'seconds' => (float) self::SECONDS]);
+            $secondsUntil = self::hold($used, self::SECONDS);
+            $requestsUntil = self::hold($key, self::REQUESTS);
+            $limit = (int) ini_get('max_execution_time');
+            set_time_limit(self::TIME_LIMIT);
             try {
-                return $read($old);
-            } catch (WpReadRefused $refused) {
-                throw ToolRefused::reading($refused);
-            } finally {
-                $notes->requests = $old->made();
-                RateLimiter::increment($used, amount: (int) ceil((hrtime(true) - $started) / 1e9));
-                if ($notes->requests > 0) {
-                    RateLimiter::increment($key, amount: $notes->requests);
+                try {
+                    return $read($old);
+                } catch (WpReadRefused $refused) {
+                    throw ToolRefused::reading($refused);
+                } finally {
+                    $notes->requests = $old->made();
+                    self::settle($used, self::SECONDS, $secondsUntil, $notes->requests === 0 ? 0 : (int) ceil((hrtime(true) - $started) / 1e9));
+                    self::settle($key, self::REQUESTS, $requestsUntil, $notes->requests);
                 }
+            } finally {
+                // an Octane worker sets its limit once, when it starts
+                set_time_limit($limit);
             }
         } finally {
             $lock->release();
+        }
+    }
+
+    /**
+     * Counts $most ahead of a reading.
+     *
+     * @return int when the minute it is counted in ends (timestamp)
+     */
+    private static function hold(string $key, int $most): int
+    {
+        RateLimiter::increment($key, amount: $most);
+
+        return Carbon::now()->getTimestamp() + RateLimiter::availableIn($key);
+    }
+
+    /**
+     * Puts what was really used in the place of what hold() counted. When that minute has ended meanwhile, the
+     * count went with it, and what others have used since is not lowered: the use is counted in the new one.
+     */
+    private static function settle(string $key, int $held, int $until, int $used): void
+    {
+        $still = Carbon::now()->getTimestamp() < $until && RateLimiter::attempts($key) >= $held;
+        $change = $still ? $used - $held : $used;
+        if ($change !== 0) {
+            RateLimiter::increment($key, amount: $change);
         }
     }
 }

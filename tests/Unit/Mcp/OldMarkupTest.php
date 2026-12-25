@@ -51,9 +51,27 @@ it('leaves the sign of a hidden address where a link that writes an e-mail was',
     'over two lines' => ['<p><a href="mailto:thu@mail.example">Viết<br>cho Thu</a></p>', '<p>Viết<br>cho Thu […]</p>'],
     'two people' => ['<p><a href="mailto:thu@mail.example">Thu</a> <a href="mailto:ha@mail.example">Hà</a></p>', '<p>Thu […] Hà […]</p>'],
     'in its parameters' => ['<p><a href="mailto:?cc=thu@mail.example">Gửi</a></p>', '<p>Gửi […]</p>'],
+    'a picture alone' => ['<p>Email: <a href="mailto:thu@mail.example"><img src="/a.png" alt="x"></a> hoặc gọi</p>', '<p>Email: […] hoặc gọi</p>'],
+    'a picture and nothing else' => ['<div><a href="mailto:thu@mail.example"> <span><img src="/a.png"></span>&nbsp;</a></div>', '<p>[…]</p>'],
+    'a drawing' => ['<ul><li><a href="mailto:thu@mail.example"><svg><text>x</text></svg></a></li></ul>', '<ul><li>[…]</li></ul>'],
+    'a picture in a block of its own' => ['<a href="mailto:thu@mail.example"><div><img src="/a.png"></div></a><p>Hai</p>', '<p>[…]</p><p>Hai</p>'],
+    'a picture beside words' => ['<p><a href="mailto:thu@mail.example"><img src="/a.png"> Thu</a></p>', '<p>Thu […]</p>'],
+    'words in one block and a picture in the next' => ['<a href="mailto:thu@mail.example"><div>Thu</div><div><img src="/a.png"></div></a>', '<p>Thu […]</p>'],
+    'a picture, to nobody' => ['<p>Chia <a href="mailto:?subject=Hay"><img src="/a.png"></a>sẻ</p>', '<p>Chia sẻ</p>'],
+    'a picture that leads to a page' => ['<p>Xem <a href="/a"><img src="/a.png"></a></p>', '<p>Xem</p>'],
     'to nobody' => ['<p><a href="mailto:?subject=Hay&amp;body=https://old.example/">Chia sẻ</a></p>', '<p>Chia sẻ</p>'],
     'a phone number' => ['<p><a href="tel:0901234567">Gọi</a></p>', '<p><a href="tel:0901234567">Gọi</a></p>'],
 ]);
+
+it('gives a word that cannot be looked through as the sign, and the blocks around it', function (): void {
+    expect(mcpOldMarkup('<p>Giờ mở cửa</p><p>8h '.str_repeat('a@', 262_000).'</p><p>Cuối</p>'))->toBe('<p>Giờ mở cửa</p><p>[…]</p><p>Cuối</p>');
+});
+
+it('reads many links with a picture alone in one go', function (): void {
+    $link = static fn (int $n): string => "<a href=\"mailto:a{$n}@b.cd\"><img></a>";
+
+    expect(mcpOldMarkup('<p>'.implode('', array_map($link, range(1, 12_000))).'</p>') === '<p>'.rtrim(str_repeat('[…] ', 12_000)).'</p>')->toBeTrue();
+});
 
 it('loses nothing beside an address in a text without spaces', function (string $html, string $simple): void {
     expect(mcpOldMarkup($html))->toBe($simple);

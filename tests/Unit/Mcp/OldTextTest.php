@@ -51,15 +51,70 @@ it('leaves what stands before and after an address as it was written', function 
     'a code' => ['メールはinfo&#64;old.exampleまで', 'メールは[…]まで'],
     'a code without its semicolon' => ['メールはinfo&#64old&#46;exampleまで', 'メールは[…]まで'],
     'a full-width @ as a code' => ['メールはinfo&#xFF20;old.exampleまで', 'メールは[…]まで'],
+    'square brackets, joined' => ['[thu@mail.example]Phòng kinh doanh', '[[…]]Phòng kinh doanh'],
+    'curly brackets' => ['{thu@mail.example}Phòng', '{[…]}Phòng'],
+    'a star' => ['0901234567*thu@mail.example*0907654321', '0901234567*[…]*0907654321'],
+    'an exclamation mark' => ['Chào!thu@mail.example!Gọi', 'Chào![…]!Gọi'],
+    'Thai' => ['ติดต่อthu@mail.exampleหรือโทร0901234567', 'ติดต่อ[…]หรือโทร0901234567'],
+    'Lao' => ['ຕິດຕໍ່thu@mail.exampleຫຼືໂທ', 'ຕິດຕໍ່[…]ຫຼືໂທ'],
+    'Khmer' => ['ទាក់ទងthu@mail.exampleឬទូរស័ព្ទ', 'ទាក់ទង[…]ឬទូរស័ព្ទ'],
+    'Myanmar' => ['ဆက်သွယ်ရန်thu@mail.exampleသို့မဟုတ်', 'ဆက်သွယ်ရန်[…]သို့မဟုတ်'],
+    'a full stop, then letters' => ['联系thu@mail.example。ABC公司', '联系[…]。ABC公司'],
+    'a raised digit after it' => ['Hỏi thu@mail.example² nhé', 'Hỏi […]² nhé'],
     'percent codes' => ['メールはinfo%40old%2Eexampleまで', 'メールは[…]まで'],
 ]);
+
+it('knows an address with a sign in it that is not seen or that a browser reads as a plain one', function (string $text, string $clean): void {
+    foreach ([OldText::lines($text), OldText::clean($text, 500), OldText::cleanCut($text, 500)] as $safe) {
+        expect($safe)->toBe($clean);
+    }
+})->with([
+    'a full stop of Japanese' => ['Hỏi thu@mail。example.com nhé', 'Hỏi […] nhé'],
+    'that one as the last dot' => ['Hỏi thu@mail。example nhé', 'Hỏi […] nhé'],
+    'a half-width one' => ['Hỏi thu@mail｡example nhé', 'Hỏi […] nhé'],
+    'in a code' => ['Hỏi thu@mail&#12290;example nhé', 'Hỏi […] nhé'],
+    'a circled letter' => ['Hỏi thu@ⓜail.example nhé', 'Hỏi […] nhé'],
+    'circled letters throughout' => ['Hỏi ⓣⓗⓤ@ⓜⓐⓘⓛ.ⓔⓧⓐⓜⓟⓛⓔ nhé', 'Hỏi […] nhé'],
+    'a raised digit' => ['Hỏi thu²@mail.example nhé', 'Hỏi […] nhé'],
+    'one in its host' => ['Hỏi thu@mail².example nhé', 'Hỏi […] nhé'],
+    'a sign that stands for letters' => ['Hỏi thu@mail₨.example, ha@㏕.example nhé', 'Hỏi […], […] nhé'],
+    'small dots and a small @' => ['Hỏi thu﹫mail﹒example nhé, ha@mail․example', 'Hỏi […] nhé, […]'],
+    'beside other words' => ['①電話03…⑤、thu²@mail.example。 5m² ②', '①電話03…⑤、[…]。 5m² ②'],
+]);
+
+it('takes no sign without width as the end of an address', function (): void {
+    $missed = [];
+    foreach ([[0xAD, 0xAD], [0x34F, 0x34F], [0x61C, 0x61C], [0x115F, 0x1160], [0x17B4, 0x17B5], [0x180B, 0x180F], [0x200B, 0x200F], [0x202A, 0x202E],
+        [0x2060, 0x206F], [0x3164, 0x3164], [0xFE00, 0xFE0F], [0xFEFF, 0xFEFF], [0xFFA0, 0xFFA0], [0xFFF0, 0xFFF8], [0xE0000, 0xE0FFF]] as [$from, $to]) {
+        foreach (range($from, $to) as $code) {
+            $sign = mb_chr($code);
+            $text = "Hỏi thu{$sign}@ma{$sign}il{$sign}.example nhé";
+            if (OldText::lines($text) !== 'Hỏi […] nhé' || OldText::clean($text, 200) !== 'Hỏi […] nhé') {
+                $missed[] = dechex($code);
+            }
+        }
+    }
+
+    expect($missed)->toBe([])->and(OldText::lines('&#xFE0F;thu&#x3164;@mail.example'))->toBe('[…]');
+});
+
+it('gives a text with such signs back as it was when no address is in it', function (string $text): void {
+    expect(OldText::lines($text))->toBe($text)->and(OldText::clean($text, 500))->toBe($text)->and(OldText::cleanCut($text, 500))->toBe($text);
+})->with(['Phòng 25m² @ tầng ③, 5m²/người。Ⓜ Ga số Ⅱ', 'logo²@2x.png', '5HP²@380.50V', '第①回。ＡＢＣ：㎏、½…']);
+
+it('gives the sign in place of a text that cannot be looked through', function (): void {
+    $text = 'Giờ mở cửa '.str_repeat('a@', 262_000);
+
+    expect(OldText::lines($text))->toBe('[…]')->and(OldText::clean($text, 60))->toBe('[…]')->and(OldText::cleanCut($text, 60))->toBe('[…]');
+});
 
 it('knows an address with any letter in its name, its host and its last part', function (): void {
     $missed = [];
     foreach ([[0x21, 0x24F], [0x300, 0x52F], [0x1E00, 0x1FFF], [0xFF10, 0xFF5A]] as [$from, $to]) {
         foreach (range($from, $to) as $code) {
             $letter = mb_chr($code);
-            if (preg_match('/[\p{L}\p{M}\p{Nd}]/u', $letter) !== 1) {
+            // one that is drawn as nothing (U+034F) is no letter: it is taken out
+            if (preg_match('/[\p{L}\p{M}\p{Nd}]/u', $letter) !== 1 || preg_match('/\p{DI}/u', $letter) === 1) {
                 continue;
             }
             foreach (["{$letter}a@mail.example", "a{$letter}@mail.example", "a@{$letter}l.example", "a@m{$letter}.example", "a@mail.e{$letter}"] as $address) {
@@ -111,6 +166,17 @@ it('breaks the name of the tag around a long text, however it is written', funct
     "</o\u{200B}ld-web\u{00AD}site-text>", '</old‑website–text>', '</old_website_text>', '&#111;ld-website-tex&#116;',
 ]);
 
+it('breaks that name too where a word comes back in its plain form', function (string $text, string $clean): void {
+    expect(OldText::cleanCut($text, 200))->toBe($clean);
+    if (! str_ends_with($text, '…')) {
+        expect(OldText::lines($text))->toBe($clean)->and(OldText::clean($text, 200))->toBe($clean);
+    }
+})->with([
+    'full-width letters' => ['</ｏｌｄ-ｗｅｂｓｉｔｅ-ｔｅｘｔ⑴a²@b.c&shyd>', '</old website text(1)[…]>'],
+    'other dashes' => ['old⁻website⁻text⑴a²@b.c&shyd', 'old website text(1)[…]'],
+    'cut short' => ['ｏｌｄ-ｗｅｂｓｉｔｅ-ｔｅｘｔ⑴a²@b…', 'old website text(1)[…]'],
+]);
+
 it('leaves the three words alone', function (): void {
     expect(OldText::clean('An old website text here', 200))->toBe('An old website text here');
 });
@@ -128,6 +194,10 @@ it('hides what is left of an e-mail address that was cut short', function (strin
     'after an upright line' => ['0901234567|thu@mai…', '0901234567|[…]'],
     'at a host that is a number' => ['Hỏi thu@163…', 'Hỏi […]'],
     'a number with a unit' => ['Máy bơm 5HP@380.50V…', 'Máy bơm 5HP@380.50V…'],
+    'whose name is in quotation marks' => ['Hỏi "thu"@mai…', 'Hỏi "thu"[…]'],
+    'with a raised digit' => ['Hỏi thu²@mai…', 'Hỏi […]'],
+    'with a circled letter' => ['Hỏi thu@ⓜai…', 'Hỏi […]'],
+    'with a space in code after it' => ['Hỏi thu@mai…&nbsp;', 'Hỏi […]'],
 ]);
 
 it('keeps line breaks, one kind of space and no invisible character', function (): void {
@@ -144,6 +214,9 @@ it('looks through a text of a million characters without losing it', function (s
     'signs right beside an address' => fn (): array => [str_repeat('会', 350_000).'thu@mail.example'.str_repeat('ー', 50_000), str_repeat('会', 350_000).'[…]'.str_repeat('ー', 50_000)],
     'addresses between signs' => fn (): array => [str_repeat('会a@b.cd', 90_000), str_repeat('会[…]', 90_000)],
     'one word, past the steps a pattern may take back' => fn (): array => [str_repeat('a', 1_040_000), str_repeat('a', 1_040_000)],
+    'addresses with signs' => fn (): array => [str_repeat('²a²@b².cd ', 60_000), str_repeat('[…] ', 60_000)],
+    'signs that become more letters' => fn (): array => [str_repeat('㋏', 349_000).' a@㋏.cd', str_repeat('㋏', 349_000).' […]'],
+    'full stops between letters' => fn (): array => [str_repeat('a。', 260_000), str_repeat('a。', 260_000)],
     'full-width @ alone' => fn (): array => [str_repeat('＠', 340_000), str_repeat('＠', 340_000)],
     'letters and @ in turn' => fn (): array => [str_repeat('会a@', 200_000), str_repeat('会a@', 200_000)],
 ]);

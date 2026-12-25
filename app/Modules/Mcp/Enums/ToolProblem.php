@@ -45,7 +45,7 @@ enum ToolProblem: string
             self::Fault => 'send the same call again later; after three times, stop and tell the person.',
             self::SourceHostInvalid => 'ask the person for the address of the old website; send only its host name, such as www.example.com, without https://, port or path.',
             self::SourceIsThisWebsite => 'ask the person for the address of the old website; a website that runs here cannot be read as one.',
-            self::SourceMoved => 'tell the person; if :host is their old website too, call again with it as source_host.',
+            self::SourceMoved => 'tell the person this name and ask whether it is their old website; call again with it as source_host only after they say yes.',
             self::OldSiteUnreachable, self::OutOfTime => 'send the same call again after a minute; after three times, stop and tell the person.',
             self::OldSiteRefused => 'stop and tell the person: whoever looks after the old website has to open its public WordPress REST API to visitors.',
             self::OldSiteBusy => 'wait some minutes, then send the same call again; after three times, stop and tell the person.',

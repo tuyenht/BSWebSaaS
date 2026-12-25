@@ -182,12 +182,14 @@ it('lists a page of items with what was imported of them here', function (): voi
     $said = mcpOldCall($this->token, 'list_old_items', ['page' => 2, 'locale' => 'vi']);
     $answer = mcpAnswer($said);
 
-    expect(array_keys($answer))->toBe(['total', 'pages', 'items', 'not_shown', 'unreadable', 'texts_read'])
-        ->and([$answer['total'], $answer['pages'], $answer['not_shown'], $answer['unreadable'], $answer['texts_read']])->toBe([51, 3, [], 1, true])
+    expect(array_keys($answer))->toBe(['total', 'pages', 'more_pages', 'items', 'not_shown', 'unreadable', 'texts_read', 'locale_applied'])
+        ->and([$answer['total'], $answer['pages'], $answer['not_shown'], $answer['unreadable'], $answer['texts_read'], $answer['more_pages']])->toBe([51, 3, [], 1, true, false])
+        // the second one has no language
+        ->and($answer['locale_applied'])->toBeFalse()
         ->and($answer['items'][0])->toBe([
-            'old_id' => 7, 'parent_old_id' => 3, 'language' => 'vi', 'translations' => ['vi' => 7, 'en' => 8],
+            'old_id' => 7, 'parent_old_id' => 3,
             'words' => 4, 'pictures' => 1, 'forms' => 1, 'leftover_codes' => 1, 'imported' => ['en' => 'created', 'vi' => 'created'],
-            'old' => ['title' => 'Trang 7', 'link' => 'https://cu.example/trang-7/', 'slug' => 'trang-7'],
+            'old' => ['title' => 'Trang 7', 'link' => 'https://cu.example/trang-7/', 'slug' => 'trang-7', 'language' => 'vi', 'translations' => ['vi' => 7, 'en' => 8]],
         ])
         ->and($answer['items'][1]['parent_old_id'])->toBeNull()
         ->and($answer['items'][1]['imported'])->toBe(['vi' => 'failed'])
