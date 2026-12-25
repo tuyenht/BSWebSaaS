@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Ai;
 
 use App\Modules\Shared\Ai\Content\TranslationRules;
+use App\Modules\Shared\Support\ScriptSigns;
 use Normalizer;
 
 /**
@@ -42,7 +43,7 @@ final class MailAnswerLanguage
     private const array HAN_LANGUAGES = ['ja', 'zh'];
 
     /** A Han character or a kana (a letter: PCRE counts some punctuation as Han too). */
-    private const string HAN = '/(?=\p{L})[\p{Han}\p{Hiragana}\p{Katakana}\x{30FC}]/u';
+    private const string HAN = '/(?=\p{L})['.ScriptSigns::HAN.'\p{sc:Hiragana}'.ScriptSigns::KATAKANA.'\x{30FC}]/u';
 
     private const string WORD = '/[\p{L}\p{M}]+/u';
 
@@ -212,7 +213,7 @@ final class MailAnswerLanguage
         $text = self::composed(html_entity_decode($text, ENT_QUOTES | ENT_HTML5));
 
         // ASCII only: a Japanese or Chinese sentence goes on right after an address, with no space
-        return (string) preg_replace('/https?:\/\/[!-~]+|[!-~]+@[!-~]+|(?<![\p{Latin}\p{N}])(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[!-~]*)?/u', ' ', $text);
+        return (string) preg_replace('/https?:\/\/[!-~]+|[!-~]+@[!-~]+|(?<![\p{sc:Latin}\p{N}])(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[!-~]*)?/u', ' ', $text);
     }
 
     /**
@@ -230,7 +231,7 @@ final class MailAnswerLanguage
             }
             $parts = array_map(static fn (string $part): string => preg_quote($part, '/'), preg_split('/\s+/u', $name) ?: [$name]);
             // whole words, but a name right beside a Japanese or Chinese sentence has no space
-            $text = (string) preg_replace('/(?<![\p{Latin}\p{N}])'.implode('\s+', $parts).'(?![\p{Latin}\p{N}])/iu', ' ', $text);
+            $text = (string) preg_replace('/(?<![\p{sc:Latin}\p{N}])'.implode('\s+', $parts).'(?![\p{sc:Latin}\p{N}])/iu', ' ', $text);
         }
 
         return $text;

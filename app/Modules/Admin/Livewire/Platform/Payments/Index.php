@@ -6,41 +6,56 @@ namespace App\Modules\Admin\Livewire\Platform\Payments;
 
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\RequestOriginalAfterAccountFix;
 use App\Modules\Billing\Actions\ResolveAttention;
 use App\Modules\Billing\Actions\ResolveAttentionItem;
+use App\Modules\Billing\Actions\SaveBillingAccount;
+use App\Modules\Billing\Exceptions\BillingAccountRefused;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
+use App\Modules\Billing\Exceptions\InvoiceRefused;
 use App\Modules\Billing\Notifications\PaymentReceived;
+use App\Modules\Billing\Support\BillingAccounts;
+use App\Modules\Billing\Support\BillingRefusal;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\PaymentDesk;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\BoundedRead;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
 use Carbon\CarbonImmutable;
 use Carbon\Exceptions\InvalidFormatException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\MessageBag;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
+use RuntimeException;
+use Throwable;
 
 /**
  * «Xác nhận tiền đã về» in the platform console: the orders waiting for a bank transfer, «Ghi nhận tiền» for the
  * money seen on the statement, and what waits for staff to settle («Cần xem lại»). Reading needs
  * platform.billing.view, recording and settling platform.billing.manage as well; an operator without the
  * first sees the no-right line and nothing is read. Every action checks its right again, and the writing is the
- * Actions' alone (ConfirmPayment, ResolveAttention, ResolveAttentionItem), which check it too and refuse a
- * support session.
+ * Actions' alone (ConfirmPayment, ResolveAttention, ResolveAttentionItem, SaveBillingAccount with
+ * RequestOriginalAfterAccountFix), which check it too; none is open to a support session.
  *
  * The screen says what an Action returned or refused and decides nothing itself: a refusal that names a field
  * stands under that field, any other in the dialog, and what a recorded payment did stands above the list. Orders
  * and things to settle are named by their ulid, held in locked properties. Dates are Vietnam time, as on the
  * bank's statement. The switch that opens checkout to customers (CheckoutSwitch) does not matter here: an order
  * that exists can be paid.
+ *
+ * A customer's invoice details are personal data: they are read when their form opens, kept only while it is
+ * open (closeBuyer()), and an error in saving them is reported by its kind alone. The console's requests run in
+ * no database transaction, so they are saved in the request (SaveBillingAccount asks the payment gateway).
  */
 #[Layout('admin::layouts.platform')]
 final class Index extends Component
@@ -61,6 +76,8 @@ final class Index extends Component
 
     private const string DISMISS = 'dismiss';
 
+    private const string MOVE = 'move';
+
     #[Url(except: PaymentDesk::WAITING)]
     public string $tab = PaymentDesk::WAITING;
 
@@ -75,6 +92,10 @@ final class Index extends Component
 
     #[Locked]
     public string $order = '';
+
+    /** That order was paid already when «Ghi nhận tiền» opened. */
+    #[Locked]
+    public bool $openedPaid = false;
 
     /** When the bank credited the money, as the date field gives it (Vietnam time, «2026-12-24T09:42»). */
     public string $receivedAt = '';
@@ -95,8 +116,21 @@ final class Index extends Component
     #[Locked]
     public string $settling = '';
 
-    /** REFUND or DISMISS. */
+    /** REFUND, MOVE or DISMISS. */
     public string $way = self::REFUND;
+
+    /** The order chosen to take the money (a ulid), for MOVE. */
+    public string $target = '';
+
+    /** «Sửa thông tin» is open, for the thing $settling. */
+    public bool $buyerOpen = false;
+
+    /** @var array<string, string|null> the customer's invoice details as typed, by SaveBillingAccount::FIELDS */
+    public array $buyer = [];
+
+    /** The details stored when the form opened make no invoice. */
+    #[Locked]
+    public bool $unreadable = false;
 
     /**
      * Why the open dialog's last press changed nothing, when no single field is to blame; '' = none.
@@ -160,6 +194,7 @@ final class Index extends Component
             return;
         }
         $this->order = $order['ulid'];
+        $this->openedPaid = $order['status'] === 'paid';
         $this->recording = true;
     }
 
@@ -181,12 +216,7 @@ final class Index extends Component
 
         // every field that cannot be read is named at once
         $amount = PaymentDesk::amount($this->amount);
-        $received = self::typedTime($this->receivedAt);
-        if ($received === null) {
-            $this->addError('receivedAt', __('catalog.ed.sale_when_invalid'));
-        } elseif ($received->isFuture()) {
-            $this->refused(CheckoutRefused::RECEIVED_IN_FUTURE);
-        }
+        $received = $this->receivedTime();
         if ($amount === null || $amount < 1 || $amount > ConfirmPayment::RECEIVED_MAX) {
             $this->refused(CheckoutRefused::AMOUNT_INVALID);
         }
@@ -210,8 +240,12 @@ final class Index extends Component
             return;
         }
 
+        // the transaction paid the order before the dialog opened: nobody has just recorded it
+        $lines = $done->result === ConfirmedPayment::ALREADY_APPLIED && $this->openedPaid
+            ? [['color' => 'info', 'icon' => 'ri-information', 'lead' => '', 'text' => __('admin.payments.result_paid_by_it')]]
+            : self::outcome($done, $order, $amount, $received);
         $this->resetDialog();
-        $this->say(self::outcome($done, $order, $amount, $received));
+        $this->say($lines);
     }
 
     public function openSettle(string $key): void
@@ -245,6 +279,11 @@ final class Index extends Component
             return;
         }
         $this->clearFailure();
+        if ($row['kind'] === 'transfer' && $this->way === self::MOVE) {
+            $this->move($user, $row);
+
+            return;
+        }
         $note = $this->shortNote();
 
         try {
@@ -257,20 +296,111 @@ final class Index extends Component
         } catch (AuthorizationException) {
             abort(403);
         } catch (CheckoutRefused $e) {
-            if ($e->reason === CheckoutRefused::ALREADY_RESOLVED) {
-                $this->resetDialog();
-                $this->say([self::refusal($e->reason)]);
-
-                return;
-            }
-            $this->refused($e->reason, $e->text());
-            $this->focusFirstError();
+            $this->notSettled($user, $e);
 
             return;
         }
 
         $this->resetDialog();
-        $this->say([['color' => 'success', 'icon' => 'ri-checkbox-circle', 'lead' => '', 'text' => __('admin.saved')]]);
+        $this->say([self::done($row['kind'] === 'overpaid' ? __('admin.payments.result_refunded', ['amount' => PaymentReceived::vnd($row['amount_vnd'])]) : __('admin.saved'))]);
+    }
+
+    /** «Sửa thông tin»: the invoice details of the customer whose order waits for them, as they are stored now. */
+    public function openBuyer(string $key): void
+    {
+        $user = $this->corrector();
+        $row = app(PaymentDesk::class)->waitingFor($user, $key);
+        $this->resetDialog();
+        if ($row === null) {
+            $this->say([self::refusal(CheckoutRefused::ALREADY_RESOLVED)]);
+
+            return;
+        }
+        if ($row['kind'] !== 'buyer_details') {
+            return;
+        }
+        $stored = app(BillingAccounts::class)->find($user, $row['tenant']);
+        foreach (SaveBillingAccount::FIELDS as $field) {
+            $this->buyer[$field] = $stored[$field] ?? ($field === 'buyer_kind' ? 'person' : '');
+        }
+        try {
+            SaveBillingAccount::buyer($row['tenant'], $this->buyer);
+            $this->unreadable = false;
+        } catch (ValidationException) {
+            $this->unreadable = true;
+        }
+        $this->settling = $row['key'];
+        $this->buyerOpen = true;
+    }
+
+    /** The form was closed in the browser: what it held is not kept. */
+    #[Renderless]
+    public function closeBuyer(): void
+    {
+        $this->reader();
+        $this->resetDialog(keepResults: true);
+    }
+
+    /**
+     * «Lưu thông tin»: the details are saved, then the order's invoice is requested. The second may be refused
+     * though the details are saved, and the words then say only what was done.
+     */
+    public function saveBuyer(): void
+    {
+        $user = $this->corrector();
+        if ($this->settling === '') {
+            return;
+        }
+        $row = app(PaymentDesk::class)->waitingFor($user, $this->settling);
+        if ($row === null || $row['kind'] !== 'buyer_details') {
+            $this->resetDialog();
+            $this->say([self::refusal(CheckoutRefused::ALREADY_RESOLVED)]);
+
+            return;
+        }
+        $this->clearFailure();
+
+        try {
+            app(SaveBillingAccount::class)->handle($user, $row['tenant'], $this->typedBuyer($user, $row['tenant']));
+        } catch (AuthorizationException) {
+            abort(403);
+        } catch (ValidationException $e) {
+            foreach ($e->validator->errors()->messages() as $field => $messages) {
+                $this->addError('buyer.'.$field, Cast::string($messages[0] ?? ''));
+            }
+            $this->focusFirstError();
+
+            return;
+        } catch (BillingAccountRefused $e) {
+            $this->failure = ['reason' => $e->reason, 'text' => $e->text()];
+            $this->focusFirstError();
+
+            return;
+        } catch (Throwable $e) {
+            // a database error names the values it refused
+            report(new RuntimeException('A customer\'s invoice details could not be saved: '.BillingRefusal::kind($e)));
+            $this->failure = ['reason' => 'failed', 'text' => __('admin.payments.buyer_not_saved')];
+            $this->focusFirstError();
+
+            return;
+        }
+
+        $saved = __('admin.bl.saved');
+        try {
+            app(RequestOriginalAfterAccountFix::class)->handle($user, $row['order']);
+            $lines = [self::done($saved.' '.__('admin.payments.buyer_requested', ['code' => $row['code']]))];
+        } catch (AuthorizationException) {
+            abort(403);
+        } catch (InvoiceRefused $e) {
+            $lines = [self::done($saved), $e->reason === InvoiceRefused::NOTHING_WAITING
+                ? ['text' => __('admin.payments.buyer_requested_before', ['code' => $row['code']])] + self::refusal(CheckoutRefused::ALREADY_RESOLVED)
+                : self::notRequested($row['code'])];
+        } catch (Throwable $e) {
+            report(new RuntimeException('An invoice could not be requested after its details were saved: '.BillingRefusal::kind($e)));
+            $lines = [self::done($saved), self::notRequested($row['code'])];
+        }
+        $this->resetDialog();
+        $this->say($lines);
     }
 
     public function render(): View
@@ -279,13 +409,15 @@ final class Index extends Component
         $this->search = mb_substr($this->search, 0, self::SEARCH_MAX);
         $user = $this->member();
         $allowed = $this->may($user, 'platform.billing.view');
-        $data = ['counts' => ['waiting' => 0, 'review' => 0], 'rows' => [], 'more' => false, 'cut' => false, 'open' => null, 'thing' => null];
+        $data = ['counts' => ['waiting' => 0, 'review' => 0], 'rows' => [], 'more' => false, 'cut' => false, 'open' => null, 'thing' => null, 'paid' => null, 'targets' => [], 'fix' => null];
         $failed = false;
 
         if ($allowed) {
             $desk = app(PaymentDesk::class);
             try {
                 $data = app(BoundedRead::class)->run(function () use ($desk, $user): array {
+                    $thing = ($this->settleOpen || $this->buyerOpen) && $this->settling !== '' ? $desk->waitingFor($user, $this->settling) : null;
+                    $settle = $this->settleOpen ? $thing : null;
                     $list = $this->tab === self::REVIEW ? $desk->review($user, $this->pages) : $desk->orders($user, $this->tab, $this->search, $this->pages);
 
                     return [
@@ -295,7 +427,11 @@ final class Index extends Component
                         // the list stops at PAGES_MAX with more behind it: the screen says so
                         'cut' => $list['more'] && $this->pages >= PaymentDesk::PAGES_MAX,
                         'open' => $this->recording && $this->order !== '' ? $desk->order($user, $this->order) : null,
-                        'thing' => $this->settleOpen && $this->settling !== '' ? $desk->waitingFor($user, $this->settling) : null,
+                        'thing' => $settle,
+                        // the order an excess was paid for, and those the money of any other can be moved to
+                        'paid' => $settle !== null && $settle['kind'] === 'overpaid' ? $desk->order($user, $settle['order']) : null,
+                        'targets' => $settle !== null && $settle['kind'] === 'transfer' ? $desk->targets($user, (string) $settle['item']) : [],
+                        'fix' => $this->buyerOpen ? $thing : null,
                     ];
                 });
             } catch (QueryException $e) {
@@ -304,6 +440,10 @@ final class Index extends Component
                 }
                 $failed = true;
             }
+        }
+        // the one order that can take the money is chosen already
+        if ($this->target === '' && count($data['targets']) === 1) {
+            $this->target = $data['targets'][0]['ulid'];
         }
 
         $view = view('admin::livewire.platform.payments.index', $data + [
@@ -364,43 +504,151 @@ final class Index extends Component
         if ($done->result === ConfirmedPayment::RECORDED) {
             $kept = self::line('warning', 'ri-close-circle', 'review');
 
-            // the money of an order paid already or whose plan ended or changed since waits for staff too: the lead
-            // names none of these, so it is left out
-            return [in_array($done->why, ['cancelled', 'late'], true) ? $kept : ['lead' => ''] + $kept];
+            // the money of an order paid already or whose plan ended or changed since waits for staff too: no lead
+            // names these
+            return [match (true) {
+                in_array($done->why, ['cancelled', 'late'], true) => $kept,
+                $done->overdue => ['lead' => __('admin.payments.result_change_late_lead')] + $kept,
+                default => ['lead' => ''] + $kept,
+            }];
         }
 
         $with = ['code' => $done->code, 'amount' => PaymentReceived::vnd($amount)];
+        // the customer's mail is named only when it was handed over, each line having its words with and without it
+        $told = $done->mailed ? '' : '_no_mail';
         $lines = [];
         if ($amount > $order['amount_vnd']) {
-            $lines[] = self::line('warning', 'ri-coins', 'over', $with + ['excess' => PaymentReceived::vnd($amount - $order['amount_vnd'])]);
+            $lines[] = ['text' => __('admin.payments.result_over'.$told, $with + ['excess' => PaymentReceived::vnd($amount - $order['amount_vnd'])])] + self::line('warning', 'ri-coins', 'over');
         }
         if ($received->greaterThan($order['pay_until']) && $received->lessThanOrEqualTo($order['late_until'])) {
-            $lines[] = self::line('info', 'ri-time', 'late', $with + [
+            $lines[] = ['text' => __('admin.payments.result_late'.$told, $with + [
                 'due' => $order['pay_until']->setTimezone(self::ZONE)->format('d/m'), 'received' => $received->setTimezone(self::ZONE)->format('d/m'),
-            ]);
+            ])] + self::line('info', 'ri-time', 'late');
         }
 
         if ($lines === []) {
-            $full = self::line('info', 'ri-checkbox-circle', 'full', $with);
-            $lines[] = $done->mailed ? $full : ['text' => __('admin.payments.result_full_no_mail', $with)] + $full;
+            $lines[] = ['text' => __('admin.payments.result_full'.$told, $with)] + self::line('info', 'ri-checkbox-circle', 'full');
         }
 
         return $lines;
     }
 
-    /**
-     * @param  array<string, string>  $with
-     * @return array{color: string, icon: string, lead: string, text: string}
-     */
-    private static function line(string $color, string $icon, string $key, array $with = []): array
+    /** @return array{color: string, icon: string, lead: string, text: string} */
+    private static function line(string $color, string $icon, string $key): array
     {
-        return ['color' => $color, 'icon' => $icon, 'lead' => __('admin.payments.result_'.$key.'_lead'), 'text' => __('admin.payments.result_'.$key, $with)];
+        return ['color' => $color, 'icon' => $icon, 'lead' => __('admin.payments.result_'.$key.'_lead'), 'text' => __('admin.payments.result_'.$key)];
+    }
+
+    /** @return array{color: string, icon: string, lead: string, text: string} */
+    private static function done(string $text): array
+    {
+        return ['color' => 'success', 'icon' => 'ri-checkbox-circle', 'lead' => '', 'text' => $text];
     }
 
     /** @return array{color: string, icon: string, lead: string, text: string} */
     private static function refusal(string $reason): array
     {
         return ['color' => 'info', 'icon' => 'ri-refresh', 'lead' => '', 'text' => (new CheckoutRefused($reason))->text()];
+    }
+
+    /** @return array{color: string, icon: string, lead: string, text: string} */
+    private static function notRequested(string $code): array
+    {
+        return ['color' => 'warning', 'icon' => 'ri-error-warning', 'lead' => '', 'text' => __('admin.payments.buyer_not_requested', ['code' => $code])];
+    }
+
+    /**
+     * «Chuyển sang đơn khác của cùng khách»: the money of $row pays the order chosen, told as a recorded payment is.
+     * Whether that order is the same customer's and still takes money is the Action's to say, under its locks.
+     *
+     * @param  array{item: string|null, code: string, amount_vnd: int}  $row
+     */
+    private function move(User $user, array $row): void
+    {
+        $received = $this->receivedTime();
+        $order = $this->target === '' ? null : app(PaymentDesk::class)->order($user, $this->target);
+        if ($order === null) {
+            $this->addError('target', $this->target === '' ? __('admin.payments.target_required') : (new CheckoutRefused(CheckoutRefused::CHECKOUT_NOT_FOUND))->text());
+        } elseif ($order['amount_vnd'] !== $row['amount_vnd']) {
+            // the whole transfer pays an order due exactly that: a smaller one would leave an excess (what an order is due never changes)
+            $this->addError('target', (new CheckoutRefused(CheckoutRefused::REFERENCE_WAITING, null, ['code' => $row['code']]))->text());
+        }
+        if ($received === null || $order === null || $this->errors()->isNotEmpty()) {
+            $this->focusFirstError();
+
+            return;
+        }
+
+        try {
+            $done = app(ResolveAttentionItem::class)->move($user, (string) $row['item'], $order['ulid'], $received, $this->shortNote());
+        } catch (AuthorizationException) {
+            abort(403);
+        } catch (CheckoutRefused $e) {
+            $this->notSettled($user, $e);
+
+            return;
+        }
+
+        $this->resetDialog();
+        $this->say(self::outcome($done, $order, $row['amount_vnd'], $received));
+    }
+
+    /** The open «Xử lý» after a refusal: closed when someone else settled the thing meanwhile, else it says why. */
+    private function notSettled(User $user, CheckoutRefused $e): void
+    {
+        // the refusal may name what the other person did instead (the transfer pays another order now)
+        if ($e->reason === CheckoutRefused::ALREADY_RESOLVED || app(PaymentDesk::class)->waitingFor($user, $this->settling) === null) {
+            $this->resetDialog();
+            $this->say([self::refusal(CheckoutRefused::ALREADY_RESOLVED)]);
+
+            return;
+        }
+        $this->refused($e->reason, $e->text());
+        $this->focusFirstError();
+    }
+
+    /**
+     * What is saved for the customer. A person's invoice needs no tax code or address and the form does not ask for
+     * them: those of a company are left out, and those stored for a person are kept while they can be read.
+     *
+     * @return array<string, string|null>
+     */
+    private function typedBuyer(User $user, string $tenant): array
+    {
+        $input = [];
+        foreach (SaveBillingAccount::FIELDS as $field) {
+            $value = $this->buyer[$field] ?? null;
+            $input[$field] = is_string($value) ? $value : null;
+        }
+        if ($input['buyer_kind'] === 'company') {
+            return $input;
+        }
+        $stored = app(BillingAccounts::class)->find($user, $tenant);
+        $kept = $stored !== null && $stored['buyer_kind'] === 'person' ? $stored : null;
+        $input['tax_code'] = $kept['tax_code'] ?? null;
+        $input['address'] = $kept['address'] ?? null;
+        try {
+            SaveBillingAccount::buyer($tenant, $input);
+        } catch (ValidationException $e) {
+            foreach (['tax_code', 'address'] as $field) {
+                $input[$field] = $e->validator->errors()->has($field) ? null : $input[$field];
+            }
+        }
+
+        return $input;
+    }
+
+    /** The time typed in the date field, in UTC; null, with the reason under the field, when it cannot be read or is still to come. */
+    private function receivedTime(): ?CarbonImmutable
+    {
+        $received = self::typedTime($this->receivedAt);
+        if ($received === null) {
+            $this->addError('receivedAt', __('catalog.ed.sale_when_invalid'));
+        } elseif ($received->isFuture()) {
+            $this->refused(CheckoutRefused::RECEIVED_IN_FUTURE);
+        }
+
+        return $received;
     }
 
     /** Puts a refusal where the screen shows it: under its field, or in the dialog. */
@@ -412,6 +660,9 @@ final class Index extends Component
             CheckoutRefused::REFERENCE_INVALID => 'reference',
             CheckoutRefused::RECEIVED_IN_FUTURE, CheckoutRefused::RECEIVED_BEFORE_ORDER => 'receivedAt',
             CheckoutRefused::NOTE_REQUIRED => 'note',
+            // of a move, what the order chosen cannot take stands under the orders to choose from
+            CheckoutRefused::REFERENCE_WAITING, CheckoutRefused::MOVE_SAME_ORDER, CheckoutRefused::CHECKOUT_NOT_FOUND,
+            CheckoutRefused::PAID_THROUGH_GATEWAY => $this->settleOpen ? 'target' : null,
             default => null,
         };
         if ($field !== null) {
@@ -433,7 +684,14 @@ final class Index extends Component
     private function focusFirstError(): void
     {
         $id = null;
-        foreach (['receivedAt' => 'pay-received', 'amount' => 'pay-amount', 'reference' => 'pay-reference', 'note' => $this->settleOpen ? 'pay-settle-note' : 'pay-note'] as $field => $input) {
+        $inputs = [
+            'target' => 'pay-target', 'receivedAt' => $this->settleOpen ? 'pay-moved-received' : 'pay-received', 'amount' => 'pay-amount',
+            'reference' => 'pay-reference', 'note' => $this->settleOpen ? 'pay-settle-note' : 'pay-note',
+            // in the order the form shows them
+            'buyer.buyer_kind' => 'pay-buyer-kind', 'buyer.buyer_name' => 'pay-buyer-name', 'buyer.tax_code' => 'pay-buyer-tax',
+            'buyer.invoice_email' => 'pay-buyer-email', 'buyer.address' => 'pay-buyer-address',
+        ];
+        foreach ($inputs as $field => $input) {
             $id ??= $this->errors()->has($field) ? $input : null;
         }
         $this->dispatch('payments-focus', id: $id ?? 'pay-failure');
@@ -453,13 +711,14 @@ final class Index extends Component
         $this->failure = ['reason' => '', 'text' => ''];
     }
 
-    private function resetDialog(): void
+    private function resetDialog(bool $keepResults = false): void
     {
         $this->clearFailure();
-        $this->recording = $this->settleOpen = $this->needsNote = false;
-        $this->order = $this->settling = $this->receivedAt = $this->amount = $this->reference = $this->note = '';
+        $this->recording = $this->settleOpen = $this->buyerOpen = $this->needsNote = $this->unreadable = $this->openedPaid = false;
+        $this->order = $this->settling = $this->receivedAt = $this->amount = $this->reference = $this->note = $this->target = '';
+        $this->buyer = [];
         $this->way = self::REFUND;
-        $this->results = [];
+        $this->results = $keepResults ? $this->results : [];
     }
 
     private function shortNote(): string
@@ -508,6 +767,15 @@ final class Index extends Component
     {
         $user = $this->reader();
         abort_unless($this->may($user, 'platform.billing.manage'), 403);
+
+        return $user;
+    }
+
+    /** The member, who may put a customer's invoice details right: as recorder(), never in a support session. */
+    private function corrector(): User
+    {
+        $user = $this->recorder();
+        abort_if(app(SupportSession::class)->active(), 403);
 
         return $user;
     }
