@@ -28,8 +28,11 @@ use Illuminate\Support\Facades\DB;
  *   a category of 5,000, lowest first       27 -> 8.5    116 -> 110
  *   a category of 5, lowest first          0.4 -> 0.4    0.5 -> 0.4
  *
- * With most products on sale the time goes into reading the whole second index for the next change. The category
- * is named by its id: matched by its ulid inside the statement, the one of 20,000 took 410.
+ * The category is named by its id: matched by its ulid inside the statement, the one of 20,000 took 410. With most
+ * products on sale, the next change reads the whole second index, and in a category of thousands the planner
+ * expects few products on sale and sorts them all. That limit is known: about 100 ms, on a page the edge keeps. Look
+ * again when a website passes 50,000 published products with most on sale; first idea: walk the second index for
+ * large categories only (for small ones it is slower, 32-47 ms against under 1).
  *
  * Size (110,000 products, table 15 MB): 6.4 MB, and 0.4 to 3.1 MB. Write cost: updated_at is indexed too
  * (products_live_updated_idx), so an ordinary edit is no heap-only update and writes a new entry in each of

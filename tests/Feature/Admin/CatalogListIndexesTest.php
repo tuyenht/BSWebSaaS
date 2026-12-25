@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Catalog\Index;
 use App\Modules\Admin\Support\Catalog\ProductListQuery;
+use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -110,6 +111,8 @@ it('defines each index of the products list as measured', function (string $inde
 })->with([
     'live products by last edit' => ['products_live_updated_idx', '(site_id, updated_at NULLS FIRST, id) WHERE (deleted_at IS NULL)'],
     'live products of one status by last edit' => ['products_live_status_idx', '(site_id, status, updated_at NULLS FIRST, id) WHERE (deleted_at IS NULL)'],
+    'live products of one status by price' => ['products_live_price_idx', '(site_id, status, price, id) WHERE (deleted_at IS NULL)'],
+    'live products with a sale price by it' => ['products_live_sale_price_idx', '(site_id, status, sale_price, id) WHERE ((deleted_at IS NULL) AND (sale_price IS NOT NULL))'],
     'the Trash by deletion time' => ['products_trash_idx', '(site_id, deleted_at NULLS FIRST, id) WHERE (deleted_at IS NOT NULL)'],
 ]);
 
@@ -167,5 +170,30 @@ it('plans the nightly purge of the Trash on the Trash index', function (): void 
     expect($chunk)->not->toBeNull('The purge sent no chunk query.');
     app(Tenancy::class)->enter(1, function () use ($chunk): void {
         expect(productPlannedIndexes($chunk['sql'], $chunk['bindings']))->toBe(['products_trash_idx']);
+    });
+});
+
+it('plans the lists of a product block that follow the price on the two price indexes', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement("update products set published_at = created_at, sale_price = case when id % 100 = 0 then price / 2 end, sale_ends_at = case when id % 200 = 0 then timestamptz '2027-06-01 00:00:00+00' end");
+    $admin->statement('analyze products');
+    $this->travelTo(Carbon::parse('2027-01-15 10:00:00', 'UTC'));
+
+    app(Tenancy::class)->enter(1, function (): void {
+        $plans = static function (array $props): array {
+            $sent = null;
+            DB::listen(function (QueryExecuted $query) use (&$sent): void {
+                if ($sent === null && str_contains($query->sql, '"products"') && str_contains($query->sql, 'limit ')) {
+                    $sent = ['sql' => $query->sql, 'bindings' => $query->connection->prepareBindings($query->bindings)];
+                }
+            });
+            app(ProductGridComponent::class)->data($props + ['limit' => 6, 'locale' => 'vi']);
+            expect($sent)->not->toBeNull('The block sent no list query.');
+
+            return productPlannedIndexes($sent['sql'], $sent['bindings']);
+        };
+
+        expect($plans(['sort' => 'price_asc']))->toContain('products_live_price_idx')->toContain('products_live_sale_price_idx')
+            ->and($plans(['sort' => 'price_asc', 'on_sale_only' => true]))->toContain('products_live_sale_price_idx');
     });
 });
