@@ -91,7 +91,7 @@ final class AtrEditor implements TextEditor
 const ATR_HTML = '<p>mở bài cũ nhé</p><h2>Mục một</h2><p>đoạn hai cũ</p><p>đoạn ba cũ</p>';
 
 /** @param  list<string>  $can */
-function atrMember(int $site = 1, array $can = ['entries.view', 'entries.create', 'entries.edit.any']): User
+function atxrMember(int $site = 1, array $can = ['entries.view', 'entries.create', 'entries.edit.any']): User
 {
     $user = User::factory()->create();
     app(Tenancy::class)->enter($site, fn () => grantRole($user, 'editor-atr-'.count($can), $can));
@@ -100,7 +100,7 @@ function atrMember(int $site = 1, array $can = ['entries.view', 'entries.create'
     return $user;
 }
 
-function atrOn(Closure $do, int $site = 1): mixed
+function atxrOn(Closure $do, int $site = 1): mixed
 {
     try {
         return app(Tenancy::class)->enter($site, fn (): mixed => $do(app(AiTextRuns::class)));
@@ -109,7 +109,7 @@ function atrOn(Closure $do, int $site = 1): mixed
     }
 }
 
-function atrSwitch(bool $on, int $site = 1, string $key = 'ai.write_post'): void
+function atxrSwitch(bool $on, int $site = 1, string $key = 'ai.write_post'): void
 {
     DB::connection('pgsql_admin')->table('site_features')->upsert(
         [['site_id' => $site, 'feature_key' => $key, 'value' => json_encode($on), 'created_at' => now(), 'updated_at' => now()]],
@@ -118,12 +118,12 @@ function atrSwitch(bool $on, int $site = 1, string $key = 'ai.write_post'): void
     app()->forgetScopedInstances();
 }
 
-function atrEntry(int $site = 1, string $type = 'post'): int
+function atxrEntry(int $site = 1, string $type = 'post'): int
 {
     return app(Tenancy::class)->enter($site, fn (): int => Entry::query()->create(['type' => $type, 'status' => 'draft', 'meta' => []])->id);
 }
 
-function atrJob(EditTextStep $job): void
+function atxrJob(EditTextStep $job): void
 {
     app()->forgetScopedInstances();
     app()->call([$job, 'handle']);
@@ -131,7 +131,7 @@ function atrJob(EditTextStep $job): void
 }
 
 /** Run the jobs queued and not run yet, the ones they queue too, at most $most of them; how many ran. */
-function atrWork(int $most = 50): int
+function atxrWork(int $most = 50): int
 {
     static $done = null;
     $done ??= new WeakMap;
@@ -141,42 +141,42 @@ function atrWork(int $most = 50): int
             break;
         }
         $done[$next] = true;
-        atrJob($next);
+        atxrJob($next);
     }
 
     return $ran;
 }
 
 /** Start the jobs of $what over the text; the answer of the door. */
-function atrStart(User $user, int $entry, array $what = [EditInstruction::Intro, EditInstruction::Polish], mixed $saw = null, string $html = ATR_HTML): array
+function atxrStart(User $user, int $entry, array $what = [EditInstruction::Intro, EditInstruction::Polish], mixed $saw = null, string $html = ATR_HTML): array
 {
     $jobs = array_map(static fn (EditInstruction $one): AiTextJob => new AiTextJob($one, words: $one->needsWords() ? 40 : 0), $what);
 
-    return atrOn(fn (AiTextRuns $d): array => $d->start($user, AiTextSubject::entry($entry, 'vi'), AiTextSource::written($html), $jobs, $saw));
+    return atxrOn(fn (AiTextRuns $d): array => $d->start($user, AiTextSubject::entry($entry, 'vi'), AiTextSource::written($html), $jobs, $saw));
 }
 
-function atrView(User $user, int $entry, string $kind = 'edit'): ?array
+function atxrView(User $user, int $entry, string $kind = 'edit'): ?array
 {
-    return atrOn(fn (AiTextRuns $d): ?array => $d->open($user, AiTextSubject::entry($entry, 'vi'), $kind));
+    return atxrOn(fn (AiTextRuns $d): ?array => $d->open($user, AiTextSubject::entry($entry, 'vi'), $kind));
 }
 
-function atrTake(User $user, array $view, string $html): array
+function atxrTake(User $user, array $view, string $html): array
 {
-    return atrOn(fn (AiTextRuns $d): array => $d->take($user, $view['ulid'], $view['run'], AiTextSource::written($html)));
+    return atxrOn(fn (AiTextRuns $d): array => $d->take($user, $view['ulid'], $view['run'], AiTextSource::written($html)));
 }
 
-function atrRow(): ?stdClass
+function atxrRow(): ?stdClass
 {
     return DB::connection('pgsql_admin')->table('ai_text_runs')->orderBy('id')->first();
 }
 
-function atrUsed(): int
+function atxrUsed(): int
 {
     return (int) DB::connection('pgsql_admin')->table('ai_usage_monthly')->sum('words_used');
 }
 
 /** @return list<string> every call recorded: «task status words error» */
-function atrEvents(): array
+function atxrEvents(): array
 {
     return DB::connection('pgsql_admin')->table('ai_usage_events')->orderBy('id')->get()
         ->map(fn (stdClass $e): string => trim("{$e->task} {$e->status} {$e->units_charged} {$e->error_code}"))->all();
@@ -191,119 +191,119 @@ beforeEach(function (): void {
     cache()->flush();
     config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key', 'bs-ai.rewrite.enabled' => true, 'bs-ai.check.enabled' => true]);
     aiWordsPlan(10_000);
-    atrSwitch(true);
+    atxrSwitch(true);
     Queue::fake();
     $this->editor = new AtrEditor;
     app()->instance(TextEditor::class, $this->editor);
-    $this->user = atrMember();
-    $this->entry = atrEntry();
+    $this->user = atxrMember();
+    $this->entry = atxrEntry();
 });
 
 it('runs its jobs part by part, charges what it stores, and asks with no transaction open', function (): void {
-    $price = atrOn(fn (AiTextRuns $d): array => $d->price(AiTextSource::written(ATR_HTML), [new AiTextJob(EditInstruction::Intro), new AiTextJob(EditInstruction::Polish)], 'vi'));
-    $view = atrStart($this->user, $this->entry)['run'];
+    $price = atxrOn(fn (AiTextRuns $d): array => $d->price(AiTextSource::written(ATR_HTML), [new AiTextJob(EditInstruction::Intro), new AiTextJob(EditInstruction::Polish)], 'vi'));
+    $view = atxrStart($this->user, $this->entry)['run'];
     // 4 words of opening, then 2 + 3 + 3, six AI words each
     expect($price)->toBe(['most' => 72, 'jobs' => ['intro' => 24, 'polish' => 48]])
         ->and($view)->toMatchArray(['status' => 'queued', 'most' => 72, 'words_charged' => 0, 'changes' => []]);
-    atrWork();
-    $view = atrView($this->user, $this->entry);
+    atxrWork();
+    $view = atxrView($this->user, $this->entry);
 
     expect($view)->toMatchArray(['status' => 'done', 'error' => '', 'words_charged' => 24])
         ->and(array_column($view['jobs'], 'charged', 'key'))->toBe(['intro' => 6, 'polish' => 18])
         ->and(array_map(null, array_column($view['changes'], 'was'), array_column($view['changes'], 'now')))->toBe([['mở bài cũ nhé', 'mới1'], ['Mục một', 'mới2'], ['đoạn hai cũ', 'mới3'], ['đoạn ba cũ', 'mới4']])
-        ->and(atrUsed())->toBe(24)->and(atrRow()->words_charged)->toBe(24)
-        ->and(atrEvents())->toBe(['rewrite ok 6', 'rewrite ok 18'])
+        ->and(atxrUsed())->toBe(24)->and(atxrRow()->words_charged)->toBe(24)
+        ->and(atxrEvents())->toBe(['rewrite ok 6', 'rewrite ok 18'])
         ->and(array_unique($this->editor->levels))->toBe([0])
         ->and(json_encode($view))->not->toContain('"id"')->not->toContain('site_id');
 });
 
 it('never charges more than was held, whatever comes back', function (): void {
     $this->editor->words = 50;
-    atrStart($this->user, $this->entry, [EditInstruction::Intro]);
-    atrWork();
+    atxrStart($this->user, $this->entry, [EditInstruction::Intro]);
+    atxrWork();
 
-    expect(atrUsed())->toBe(24)->and(atrView($this->user, $this->entry)['words_charged'])->toBe(24);
+    expect(atxrUsed())->toBe(24)->and(atxrView($this->user, $this->entry)['words_charged'])->toBe(24);
 });
 
 it('keeps another website and another person out of a run', function (): void {
-    $view = atrStart($this->user, $this->entry)['run'];
-    $other = atrMember();
-    $away = atrMember(2);
-    $press = fn (User $who, int $site): array => atrOn(fn (AiTextRuns $d): array => $d->stop($who, $view['ulid'], $view['run']), $site);
+    $view = atxrStart($this->user, $this->entry)['run'];
+    $other = atxrMember();
+    $away = atxrMember(2);
+    $press = fn (User $who, int $site): array => atxrOn(fn (AiTextRuns $d): array => $d->stop($who, $view['ulid'], $view['run']), $site);
 
-    expect(atrView($other, $this->entry))->toBeNull()
+    expect(atxrView($other, $this->entry))->toBeNull()
         ->and($press($other, 1))->toMatchArray(['ok' => false, 'code' => 'changed', 'run' => null])
         ->and($press($away, 2))->toMatchArray(['ok' => false, 'code' => 'changed', 'run' => null])
         ->and(app(Tenancy::class)->enter(2, fn (): int => AiTextRun::query()->count()))->toBe(0)
         // the database alone, past the model's scope
         ->and(app(Tenancy::class)->enter(2, fn (): int => DB::table('ai_text_runs')->count()))->toBe(0)
-        ->and(atrRow()->status)->toBe('queued');
+        ->and(atxrRow()->status)->toBe('queued');
     expect(fn () => app(Tenancy::class)->enter(2, fn () => DB::table('ai_text_runs')->insert([
         'ulid' => (string) Str::ulid(), 'site_id' => 1, 'user_id' => $away->id, 'locale' => 'vi', 'kind' => 'edit', 'status' => 'done', 'source' => '{}', 'jobs' => '[]', 'expires_at' => now(),
     ])))->toThrow(QueryException::class, 'row-level security');
 });
 
 it('starts, stores and charges once for a double press and a job handed out twice', function (): void {
-    expect(atrStart($this->user, $this->entry, [EditInstruction::Intro])['ok'])->toBeTrue()
-        ->and(atrStart($this->user, $this->entry, [EditInstruction::Intro]))->toMatchArray(['ok' => false, 'code' => 'one'])
-        ->and(atrStart($this->user, atrEntry(), [EditInstruction::Intro])['code'])->toBe('one');
+    expect(atxrStart($this->user, $this->entry, [EditInstruction::Intro])['ok'])->toBeTrue()
+        ->and(atxrStart($this->user, $this->entry, [EditInstruction::Intro]))->toMatchArray(['ok' => false, 'code' => 'one'])
+        ->and(atxrStart($this->user, atxrEntry(), [EditInstruction::Intro])['code'])->toBe('one');
     $job = Queue::pushed(EditTextStep::class)->first();
     // the second worker comes while the first one's call is under way: it finds no slot and is put back
     $this->editor->during = function () use ($job): void {
         $this->editor->during = null;
         app()->call([$job, 'handle']);
     };
-    atrWork();
-    atrJob($job);
+    atxrWork();
+    atxrJob($job);
 
-    expect($this->editor->asked)->toBe(['intro'])->and(atrUsed())->toBe(6)
-        ->and(count(json_decode(atrRow()->results, true)))->toBe(1);
+    expect($this->editor->asked)->toBe(['intro'])->and(atxrUsed())->toBe(6)
+        ->and(count(json_decode(atxrRow()->results, true)))->toBe(1);
 });
 
 it('starts over no run but the one the person saw', function (): void {
-    atrStart($this->user, $this->entry, [EditInstruction::Intro]);
-    $queued = atrView($this->user, $this->entry);
-    atrWork();
-    $done = atrView($this->user, $this->entry);
+    atxrStart($this->user, $this->entry, [EditInstruction::Intro]);
+    $queued = atxrView($this->user, $this->entry);
+    atxrWork();
+    $done = atxrView($this->user, $this->entry);
 
-    expect(atrStart($this->user, $this->entry, [EditInstruction::Intro], AiTextRuns::state($queued)))->toMatchArray(['ok' => false, 'code' => 'changed'])
-        ->and(atrView($this->user, $this->entry)['changes'])->toHaveCount(1);
-    $again = atrStart($this->user, $this->entry, [EditInstruction::Intro], AiTextRuns::state($done));
+    expect(atxrStart($this->user, $this->entry, [EditInstruction::Intro], AiTextRuns::state($queued)))->toMatchArray(['ok' => false, 'code' => 'changed'])
+        ->and(atxrView($this->user, $this->entry)['changes'])->toHaveCount(1);
+    $again = atxrStart($this->user, $this->entry, [EditInstruction::Intro], AiTextRuns::state($done));
     expect($again['ok'])->toBeTrue()->and($again['run']['ulid'])->not->toBe($done['ulid'])->and($again['run']['changes'])->toBe([]);
 });
 
 it('charges nothing when it is stopped while it waits, and stores and charges what was running', function (): void {
-    $view = atrStart($this->user, $this->entry)['run'];
-    $stopped = atrOn(fn (AiTextRuns $d): array => $d->stop($this->user, $view['ulid'], $view['run']));
-    atrWork();
-    expect($stopped['run'])->toMatchArray(['status' => 'stopped'])->and($this->editor->asked)->toBe([])->and(atrUsed())->toBe(0);
+    $view = atxrStart($this->user, $this->entry)['run'];
+    $stopped = atxrOn(fn (AiTextRuns $d): array => $d->stop($this->user, $view['ulid'], $view['run']));
+    atxrWork();
+    expect($stopped['run'])->toMatchArray(['status' => 'stopped'])->and($this->editor->asked)->toBe([])->and(atxrUsed())->toBe(0);
 
     $run = $stopped['run']['run'];
-    atrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $run));
-    $this->editor->during = fn () => atrOn(fn (AiTextRuns $d): array => $d->stop($this->user, $view['ulid'], $run + 1));
-    atrWork();
-    $now = atrView($this->user, $this->entry);
-    expect($this->editor->asked)->toBe(['intro'])->and(atrUsed())->toBe(6)
+    atxrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $run));
+    $this->editor->during = fn () => atxrOn(fn (AiTextRuns $d): array => $d->stop($this->user, $view['ulid'], $run + 1));
+    atxrWork();
+    $now = atxrView($this->user, $this->entry);
+    expect($this->editor->asked)->toBe(['intro'])->and(atxrUsed())->toBe(6)
         ->and($now)->toMatchArray(['status' => 'stopped', 'words_charged' => 6])
         ->and(array_column($now['jobs'], 'state', 'key'))->toBe(['intro' => 'done', 'polish' => 'left']);
 });
 
 it('lets one job fail alone, free, and runs that job again', function (): void {
     $this->editor->during = fn (string $what) => $what === 'intro' ? throw new TextEditorException(TextEditorFailure::Unusable) : null;
-    atrStart($this->user, $this->entry);
-    atrWork();
-    $view = atrView($this->user, $this->entry);
+    atxrStart($this->user, $this->entry);
+    atxrWork();
+    $view = atxrView($this->user, $this->entry);
     expect($view)->toMatchArray(['status' => 'done', 'words_charged' => 18])
         ->and($view['jobs'][0])->toMatchArray(['key' => 'intro', 'state' => 'failed', 'error' => 'answer', 'charged' => 0])
         ->and($view['jobs'][1]['state'])->toBe('done')
-        ->and(atrEvents())->toBe(['rewrite failed 0 unusable', 'rewrite ok 18']);
+        ->and(atxrEvents())->toBe(['rewrite failed 0 unusable', 'rewrite ok 18']);
 
     $this->editor->during = null;
-    expect(atrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $view['run'], 'polish'))['code'])->toBe('nothing')
-        ->and(atrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $view['run'], 'intro'))['ok'])->toBeTrue();
-    atrWork();
-    expect(atrUsed())->toBe(24)->and($this->editor->asked)->toBe(['intro', 'polish', 'intro'])
-        ->and(array_column(atrView($this->user, $this->entry)['jobs'], 'state'))->toBe(['done', 'done']);
+    expect(atxrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $view['run'], 'polish'))['code'])->toBe('nothing')
+        ->and(atxrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $view['run'], 'intro'))['ok'])->toBeTrue();
+    atxrWork();
+    expect(atxrUsed())->toBe(24)->and($this->editor->asked)->toBe(['intro', 'polish', 'intro'])
+        ->and(array_column(atxrView($this->user, $this->entry)['jobs'], 'state'))->toBe(['done', 'done']);
 });
 
 it('stores and charges no text that could not be put where it belongs', function (): void {
@@ -312,51 +312,51 @@ it('stores and charges no text that could not be put where it belongs', function
         new EditedPassage(3, EditPlace::Instead, PassageKind::Text, '<a href="https://example.com">đoạn</a> hai'),
         new EditedPassage(4, EditPlace::Instead, PassageKind::Text, 'đoạn ba mới'),
     ]);
-    atrStart($this->user, $this->entry, [EditInstruction::Polish], html: '<p>một</p><h2>Mục</h2><p><b>đoạn</b> hai</p><p>đoạn ba</p>');
-    atrWork();
+    atxrStart($this->user, $this->entry, [EditInstruction::Polish], html: '<p>một</p><h2>Mục</h2><p><b>đoạn</b> hai</p><p>đoạn ba</p>');
+    atxrWork();
 
-    expect(array_column(atrView($this->user, $this->entry)['changes'], 'now'))->toBe(['đoạn ba mới'])->and(atrUsed())->toBe(18);
+    expect(array_column(atxrView($this->user, $this->entry)['changes'], 'now'))->toBe(['đoạn ba mới'])->and(atxrUsed())->toBe(18);
 });
 
 it('stores and charges nothing when its worker is killed before the store, and can be run again', function (): void {
-    atrStart($this->user, $this->entry, [EditInstruction::Intro]);
+    atxrStart($this->user, $this->entry, [EditInstruction::Intro]);
     $job = Queue::pushed(EditTextStep::class)->first();
     DB::connection('pgsql_admin')->table('ai_text_runs')->update(['status' => 'running', 'step_started_at' => now()]);
     $job->failed(new RuntimeException('killed'));
-    $view = atrView($this->user, $this->entry);
-    expect($view)->toMatchArray(['status' => 'failed', 'error' => 'fault', 'words_charged' => 0])->and(atrUsed())->toBe(0);
+    $view = atxrView($this->user, $this->entry);
+    expect($view)->toMatchArray(['status' => 'failed', 'error' => 'fault', 'words_charged' => 0])->and(atxrUsed())->toBe(0);
 
-    atrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $view['run']));
-    atrJob($job);                       // the old job comes back once more
+    atxrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $view['run']));
+    atxrJob($job);                       // the old job comes back once more
     expect($this->editor->asked)->toBe([]);
-    atrWork(3);
-    expect(atrUsed())->toBe(6)->and(atrView($this->user, $this->entry)['status'])->toBe('done');
+    atxrWork(3);
+    expect(atxrUsed())->toBe(6)->and(atxrView($this->user, $this->entry)['status'])->toBe('done');
 });
 
 it('takes the charge back with the texts when they cannot be stored, and logs none of them', function (): void {
-    atrStart($this->user, $this->entry, [EditInstruction::Intro]);
+    atxrStart($this->user, $this->entry, [EditInstruction::Intro]);
     $logged = [];
     app('log')->listen(function ($message) use (&$logged): void {
         $logged[] = $message->message.print_r(array_map(fn ($c) => $c instanceof Throwable ? (string) $c : '', $message->context), true);
     });
     DB::connection('pgsql_admin')->statement("alter table ai_text_runs add constraint atr_none check (results::text not like '%mới%')");
     try {
-        atrWork();
+        atxrWork();
     } finally {
         DB::connection('pgsql_admin')->statement('alter table ai_text_runs drop constraint atr_none');
     }
 
-    expect(atrUsed())->toBe(0)->and(atrEvents())->toBe(['rewrite failed 0 not_stored'])
-        ->and(atrView($this->user, $this->entry))->toMatchArray(['status' => 'failed', 'error' => 'fault'])
+    expect(atxrUsed())->toBe(0)->and(atxrEvents())->toBe(['rewrite failed 0 not_stored'])
+        ->and(atxrView($this->user, $this->entry))->toMatchArray(['status' => 'failed', 'error' => 'fault'])
         ->and(implode("\n", $logged))->toContain('SQLSTATE 23514')->not->toContain('mới1')->not->toContain('mở bài cũ');
 });
 
 it('asks again before every part who may and whether the website has it', function (string $change, string $code): void {
-    $view = atrStart($this->user, $this->entry)['run'];
-    atrWork(1);
+    $view = atxrStart($this->user, $this->entry)['run'];
+    atxrWork(1);
     $admin = DB::connection('pgsql_admin');
     match ($change) {
-        'feature' => atrSwitch(false),
+        'feature' => atxrSwitch(false),
         'service' => config(['bs-ai.rewrite.enabled' => false]),
         'role' => $admin->table('model_has_roles')->where('model_id', $this->user->id)->delete(),
         'trash' => $admin->table('entries')->where('id', $this->entry)->update(['deleted_at' => now()]),
@@ -364,83 +364,83 @@ it('asks again before every part who may and whether the website has it', functi
         'schedule' => $admin->table('entries')->where('id', $this->entry)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]),
         'section' => app(Tenancy::class)->enter(1, function (): void {
             config(['tenancy.writes_by_plan' => true]);
-            atrSwitch(true, key: 'sections.news');
+            atxrSwitch(true, key: 'sections.news');
             $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
             ContentSection::query()->create(['key' => 'news', 'label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 1]);
             Entry::query()->findOrFail($this->entry)->assignCategories([$category->id]);
-            atrSwitch(false, key: 'sections.news');
+            atxrSwitch(false, key: 'sections.news');
         }),
     };
     app(TeamContext::class)->forget();
-    atrWork();
+    atxrWork();
 
-    expect($this->editor->asked)->toBe(['intro'])->and(atrRow())->status->toBe('failed')->error_code->toBe($code)
-        ->and(atrUsed())->toBe(6)
+    expect($this->editor->asked)->toBe(['intro'])->and(atxrRow())->status->toBe('failed')->error_code->toBe($code)
+        ->and(atxrUsed())->toBe(6)
         // the take asks the same
-        ->and(atrOn(fn (AiTextRuns $d): array => $d->take($this->user->fresh(), $view['ulid'], atrRow()->run, AiTextSource::written(ATR_HTML))))->toMatchArray(['ok' => false, 'code' => $code]);
+        ->and(atxrOn(fn (AiTextRuns $d): array => $d->take($this->user->fresh(), $view['ulid'], atxrRow()->run, AiTextSource::written(ATR_HTML))))->toMatchArray(['ok' => false, 'code' => $code]);
 })->with([['feature', 'plan'], ['service', 'off'], ['role', 'right'], ['trash', 'right'], ['suspended', 'site'], ['schedule', 'scheduled_later'], ['section', 'section']]);
 
 it('starts nothing without the plan, the right or enough words, and takes a page as well as a post', function (): void {
     aiWordsPlan(71);
-    expect(atrStart($this->user, $this->entry)['code'])->toBe('quota');
+    expect(atxrStart($this->user, $this->entry)['code'])->toBe('quota');
     aiWordsPlan(10_000);
-    expect(atrStart(atrMember(can: ['entries.view']), $this->entry)['code'])->toBe('right')
-        ->and(atrStart($this->user, atrEntry(2))['code'])->toBe('right')
-        ->and(atrStart($this->user, $this->entry, [EditInstruction::Rhythm]))->toMatchArray(['code' => 'nothing', 'job' => 'rhythm'])
-        ->and(atrRow())->toBeNull();
-    expect(atrStart($this->user, atrEntry(type: 'page'), [EditInstruction::Intro])['ok'])->toBeTrue();
-    atrSwitch(false);
-    expect(atrStart($this->user, $this->entry)['code'])->toBe('plan');
+    expect(atxrStart(atxrMember(can: ['entries.view']), $this->entry)['code'])->toBe('right')
+        ->and(atxrStart($this->user, atxrEntry(2))['code'])->toBe('right')
+        ->and(atxrStart($this->user, $this->entry, [EditInstruction::Rhythm]))->toMatchArray(['code' => 'nothing', 'job' => 'rhythm'])
+        ->and(atxrRow())->toBeNull();
+    expect(atxrStart($this->user, atxrEntry(type: 'page'), [EditInstruction::Intro])['ok'])->toBeTrue();
+    atxrSwitch(false);
+    expect(atxrStart($this->user, $this->entry)['code'])->toBe('plan');
 });
 
 it('stops when the words run out between two parts, and goes on once there are more', function (): void {
-    $view = atrStart($this->user, $this->entry)['run'];
-    atrWork(1);
+    $view = atxrStart($this->user, $this->entry)['run'];
+    atxrWork(1);
     aiWordsPlan(20);
-    atrWork();
-    expect(atrView($this->user, $this->entry))->toMatchArray(['status' => 'stopped', 'error' => 'quota', 'words_charged' => 6]);
+    atxrWork();
+    expect(atxrView($this->user, $this->entry))->toMatchArray(['status' => 'stopped', 'error' => 'quota', 'words_charged' => 6]);
     aiWordsPlan(10_000);
-    atrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $view['run']));
-    atrWork();
-    expect(atrView($this->user, $this->entry)['status'])->toBe('done')->and(atrUsed())->toBe(24);
+    atxrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $view['run']));
+    atxrWork();
+    expect(atxrView($this->user, $this->entry)['status'])->toBe('done')->and(atxrUsed())->toBe(24);
 });
 
 it('takes the kept texts only, leaves a passage changed since, finds one that moved, and doubles nothing', function (): void {
-    atrStart($this->user, $this->entry, [EditInstruction::Polish, EditInstruction::Outro]);
-    atrWork();
-    $view = atrView($this->user, $this->entry);
-    $used = atrUsed();
-    $keep = fn (string $what, bool $kept): array => atrOn(fn (AiTextRuns $d): array => $d->keep($this->user, $view['ulid'], $view['run'], $what, $kept));
+    atxrStart($this->user, $this->entry, [EditInstruction::Polish, EditInstruction::Outro]);
+    atxrWork();
+    $view = atxrView($this->user, $this->entry);
+    $used = atxrUsed();
+    $keep = fn (string $what, bool $kept): array => atxrOn(fn (AiTextRuns $d): array => $d->keep($this->user, $view['ulid'], $view['run'], $what, $kept));
     expect($keep('1', false)['ok'])->toBeTrue()->and($keep('1', false)['run']['changes'][1]['kept'])->toBeFalse()
         ->and($keep('99', false)['code'])->toBe('nothing');
 
     // the heading was given back, the last paragraph typed in since, and a new one put above everything
     $form = '<p>thêm</p><p>mở bài cũ nhé</p><h2>Mục một</h2><p>đoạn hai cũ</p><p>đoạn ba tôi sửa</p>';
-    $taken = atrTake($this->user, $view, $form);
+    $taken = atxrTake($this->user, $view, $form);
     expect($taken['source']->html)->toBe('<p>thêm</p><p>mới1</p><h2>Mục một</h2><p>mới3</p><p>đoạn ba tôi sửa</p>')
         ->and($taken)->toMatchArray(['ok' => true, 'put' => ['0', '2'], 'there' => [], 'left' => [['key' => '3', 'why' => 'changed'], ['key' => '4', 'why' => 'changed']]]);
-    $whole = atrTake($this->user, $view, ATR_HTML);
-    $twice = atrTake($this->user, $view, $whole['source']->html);
+    $whole = atxrTake($this->user, $view, ATR_HTML);
+    $twice = atxrTake($this->user, $view, $whole['source']->html);
     expect($whole['source']->html)->toBe('<p>mới1</p><h2>Mục một</h2><p>mới3</p><p>mới4</p><p>mới4</p>')
         ->and($twice['source']->html)->toBe($whole['source']->html)->and($twice['put'])->toBe([]);
 
-    expect($keep('polish', false)['ok'])->toBeTrue()->and(atrTake($this->user, $view, ATR_HTML)['put'])->toBe(['4'])
-        ->and(atrUsed())->toBe($used);
+    expect($keep('polish', false)['ok'])->toBeTrue()->and(atxrTake($this->user, $view, ATR_HTML)['put'])->toBe(['4'])
+        ->and(atxrUsed())->toBe($used);
 });
 
 it('asks the question of a check free of charge, once for a text, and four times a day', function (): void {
-    $ask = fn (string $html, mixed $saw = null): array => atrOn(fn (AiTextRuns $d): array => $d->check($this->user, AiTextSubject::entry($this->entry, 'vi'), AiTextSource::written($html), ['Vì sao?'], saw: $saw));
+    $ask = fn (string $html, mixed $saw = null): array => atxrOn(fn (AiTextRuns $d): array => $d->check($this->user, AiTextSubject::entry($this->entry, 'vi'), AiTextSource::written($html), ['Vì sao?'], saw: $saw));
     expect($ask(ATR_HTML)['ok'])->toBeTrue();
-    atrWork();
-    $view = atrView($this->user, $this->entry, 'check');
+    atxrWork();
+    $view = atxrView($this->user, $this->entry, 'check');
     expect($view)->toMatchArray(['status' => 'done', 'words_charged' => 0])
         ->and($view['verdict'])->toMatchArray(['unanswered' => [1], 'call' => 'general'])
         ->and($view['verdict']['strays'][0]['place'])->toBe('1')
-        ->and(atrEvents())->toBe(['rewrite ok 0'])
+        ->and(atxrEvents())->toBe(['rewrite ok 0'])
         ->and($ask(ATR_HTML, $view)['run']['status'])->toBe('done');
     foreach (['a', 'b', 'c', 'd'] as $i => $more) {
-        $answer = $ask(ATR_HTML."<p>{$more}</p>", atrView($this->user, $this->entry, 'check'));
-        atrWork();
+        $answer = $ask(ATR_HTML."<p>{$more}</p>", atxrView($this->user, $this->entry, 'check'));
+        atxrWork();
         expect($answer['code'])->toBe($i < 3 ? '' : 'repeats');
     }
     expect($this->editor->asked)->toHaveCount(4);
@@ -449,30 +449,30 @@ it('asks the question of a check free of charge, once for a text, and four times
 it('runs a job that finds nothing free of charge, three times a day', function (): void {
     $this->editor->answer = fn (EditRequest $r): EditedText => new EditedText([], array_keys($r->asked()));
     for ($i = 0; $i < 3; $i++) {
-        expect(atrStart($this->user, $this->entry, [EditInstruction::Polish], atrView($this->user, $this->entry))['ok'])->toBeTrue();
-        atrWork();
-        expect(atrView($this->user, $this->entry)['jobs'][0]['state'])->toBe('nothing');
+        expect(atxrStart($this->user, $this->entry, [EditInstruction::Polish], atxrView($this->user, $this->entry))['ok'])->toBeTrue();
+        atxrWork();
+        expect(atxrView($this->user, $this->entry)['jobs'][0]['state'])->toBe('nothing');
     }
-    expect(atrStart($this->user, $this->entry, [EditInstruction::Polish], atrView($this->user, $this->entry))['code'])->toBe('repeats')->and(atrUsed())->toBe(0);
+    expect(atxrStart($this->user, $this->entry, [EditInstruction::Polish], atxrView($this->user, $this->entry))['code'])->toBe('repeats')->and(atxrUsed())->toBe(0);
 });
 
 it('is settled when nobody comes back, readable for seven days, then deleted; and goes with its text and person', function (): void {
-    atrStart($this->user, $this->entry);
-    atrWork();
+    atxrStart($this->user, $this->entry);
+    atxrWork();
     $admin = DB::connection('pgsql_admin');
-    expect(atrUsed())->toBe(24)->and($admin->table('ai_usage_holds')->count())->toBe(0);
+    expect(atxrUsed())->toBe(24)->and($admin->table('ai_usage_holds')->count())->toBe(0);
     $this->travel(6)->days();
     $this->artisan('ai:purge-drafts')->assertSuccessful();
-    expect(atrView($this->user, $this->entry)['status'])->toBe('done');
+    expect(atxrView($this->user, $this->entry)['status'])->toBe('done');
     $this->travel(2)->days();
     $this->artisan('ai:purge-drafts')->assertSuccessful();
-    expect(atrRow())->toBeNull()->and(atrUsed())->toBe(24);
+    expect(atxrRow())->toBeNull()->and(atxrUsed())->toBe(24);
     $this->travelBack();
 
     foreach (['entries' => $this->entry, 'users' => $this->user->id] as $table => $id) {
-        expect(atrStart($this->user, $table === 'users' ? atrEntry() : $this->entry, [EditInstruction::Intro])['ok'])->toBeTrue();
+        expect(atxrStart($this->user, $table === 'users' ? atxrEntry() : $this->entry, [EditInstruction::Intro])['ok'])->toBeTrue();
         $admin->table($table)->where('id', $id)->delete();
-        expect(atrRow())->toBeNull();
+        expect(atxrRow())->toBeNull();
     }
 });
 
@@ -483,8 +483,8 @@ it('runs over a draft of the panel by the rights of the post it is for, and only
 
         return $draft->id;
     });
-    $why = fn (User $who): ?string => atrOn(fn (AiTextRuns $d): ?string => $d->refusal($who, AiTextSubject::draft($draft, 'vi')));
-    expect($why($this->user))->toBeNull()->and($why(atrMember()))->toBe('right');
+    $why = fn (User $who): ?string => atxrOn(fn (AiTextRuns $d): ?string => $d->refusal($who, AiTextSubject::draft($draft, 'vi')));
+    expect($why($this->user))->toBeNull()->and($why(atxrMember()))->toBe('right');
     DB::connection('pgsql_admin')->table('entries')->where('id', $this->entry)->update(['deleted_at' => now()]);
     expect($why($this->user))->toBe('right');
 });
@@ -494,14 +494,14 @@ it('reads a run in one query beside the rights, however many texts it holds', fu
         app()->forgetScopedInstances();
         DB::flushQueryLog();
         DB::enableQueryLog();
-        atrView($this->user, $this->entry);
+        atxrView($this->user, $this->entry);
         DB::disableQueryLog();
 
         return count(array_filter(DB::getQueryLog(), static fn (array $q): bool => str_contains($q['query'], 'ai_text_runs')));
     };
-    atrStart($this->user, $this->entry);
+    atxrStart($this->user, $this->entry);
     $few = $count();
-    atrWork();
+    atxrWork();
     expect($few)->toBe(1)->and($count())->toBe(1);
 });
 
