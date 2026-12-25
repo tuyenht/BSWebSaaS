@@ -541,7 +541,7 @@ it('lets nothing go on after a read in the wrong website\'s name', function (str
     $dialog = connDialog($this->user)->call('open')->call('ask', $ulid);
     connFake(count: $wrong, list: $wrong, stop: $wrong);
 
-    expect(fn () => $what === 'the card' ? connPage($this->user) : $dialog->call($what))->toThrow(TenantContextMismatch::class);
+    expect(fn () => $what === 'the card' ? connPage($this->user) : $dialog->call($what))->toThrow('Tenant isolation assertion failed');   // by its words: a page being drawn wraps it
 })->with(['the card', 'open', 'stop']);
 
 it('does not close while it stops one, and tells the server when it was closed', function (): void {
