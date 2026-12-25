@@ -170,6 +170,18 @@ final readonly class SiteDirectory
     }
 
     /**
+     * Whether $host, with or without «www.», is a verified name of any website here: a removed website's too,
+     * for as long as its row stands. A name that only waits counts for nobody, as anyone may enter any name.
+     * It says no more than that: whose it is stays unknown to the caller.
+     */
+    public function isVerifiedHostOfAnySite(string $host): bool
+    {
+        $bare = str_starts_with($host, 'www.') ? substr($host, 4) : $host;
+
+        return Domain::query()->whereIn('hostname', [$bare, 'www.'.$bare])->whereNotNull('verified_at')->exists();
+    }
+
+    /**
      * hostsOf for many websites in one query.
      *
      * @param  list<int>  $siteIds

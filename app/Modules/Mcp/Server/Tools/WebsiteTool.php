@@ -10,12 +10,12 @@ use App\Modules\Mcp\Exceptions\ToolRefused;
 use App\Modules\Mcp\Server\WebsiteServer;
 use App\Modules\Mcp\Support\CallLimits;
 use App\Modules\Mcp\Support\CallLog;
+use App\Modules\Mcp\Support\CallNotes;
 use App\Modules\Mcp\Support\Connection;
 use App\Modules\Mcp\Support\OldText;
+use App\Modules\Mcp\Support\OpenWebsite;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
-use App\Modules\Tenancy\Context\Tenancy;
-use App\Modules\Tenancy\Entitlement\Entitlement;
 use Illuminate\Http\Request as HttpRequest;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Request;
@@ -26,23 +26,15 @@ use Throwable;
 
 /**
  * A tool that works in the one website of the connection that calls it. The person, the website and the scopes
- * come from the Connection on the request and from nowhere else. A tool names its fields (rules()) and gives its
- * answer (answer()); everything around that is done here: the scope that shows the tool (WebsiteServer::SCOPES),
- * the limits, the fields it does not have, the website being open now, faults, and one line in the log.
+ * come from the Connection on the request and from nowhere else. A tool names its fields (rules()) and does its
+ * work (run()); everything around that is done here: the scope that shows the tool (WebsiteServer::SCOPES), the
+ * limits, the fields it does not have, faults, and one line in the log. That the website is open is checked each
+ * time its context is entered (OpenWebsite).
  */
 abstract class WebsiteTool extends Tool
 {
-    /** What a website may be for a tool to run in it. Its admin takes no platform staff while it is paused either. */
-    private const array OPEN = ['provisioning', 'active'];
-
     /** The language of a sentence for a person who chose none. */
     private const string LANGUAGE = 'vi';
-
-    /**
-     * The most characters of the list in an answer: an application refuses an answer it finds too long, and could
-     * then not get past it, the place to go on from being inside. A little is left for the fields around the list.
-     */
-    protected const int LIST = 22_000;
 
     /**
      * The rules of every field the tool takes; a field that is not here is refused, and so is an empty text
@@ -54,14 +46,15 @@ abstract class WebsiteTool extends Tool
     abstract protected function rules(): array;
 
     /**
-     * Runs inside the website's context, which is closed again before the answer leaves.
+     * The work of the tool. It begins outside any website context; what it reads or looks up in the website it
+     * does through $website, and nothing may be waited for from outside while that is open.
      *
      * @param  array<string, mixed>  $input  only fields of rules(), valid
      * @return non-empty-array<string, mixed>
      *
      * @throws ToolRefused
      */
-    abstract protected function answer(Connection $connection, array $input): array;
+    abstract protected function run(Connection $connection, array $input, OpenWebsite $website, CallNotes $notes): array;
 
     /**
      * How many items of the answer came out how, for the log.
@@ -80,7 +73,7 @@ abstract class WebsiteTool extends Tool
         return in_array(WebsiteServer::SCOPES[$this->name()] ?? null, Connection::of($http)->scopes, true);
     }
 
-    final public function handle(Request $request, HttpRequest $http, Tenancy $tenancy, CurrentSite $current, Entitlement $entitlement, CallLimits $limits, CallLog $log): Response|ResponseFactory
+    final public function handle(Request $request, HttpRequest $http, OpenWebsite $open, CurrentSite $current, CallLimits $limits, CallLog $log): Response|ResponseFactory
     {
         $started = hrtime(true);
         $website = Cast::string($http->route('ulid'));
@@ -88,6 +81,7 @@ abstract class WebsiteTool extends Tool
         $language = self::LANGUAGE;
         $outcome = 'ok';
         $counts = [];
+        $notes = new CallNotes;
 
         try {
             $connection = Connection::of($http);
@@ -95,13 +89,7 @@ abstract class WebsiteTool extends Tool
             $language = $connection->person->preferredLocale() ?? self::LANGUAGE;
             $limits->take($connection);
             $input = $this->input($request);
-            $answer = $tenancy->enter($connection->siteId(), function () use ($entitlement, $connection, $input): array {
-                if (! in_array($entitlement->siteStatus(), self::OPEN, true)) {
-                    throw new ToolRefused(ToolProblem::WebsiteClosed);
-                }
-
-                return $this->answer($connection, $input);
-            });
+            $answer = $this->run($connection, $input, $open, $notes);
             $response = Response::structured($answer);
             $counts = $this->counts($answer);
         } catch (Throwable $thrown) {
@@ -115,7 +103,7 @@ abstract class WebsiteTool extends Tool
             $outcome = $refused->problem->value;
             $response = $refused->response($language);
         }
-        $log->write($this->name(), $connection, $website, $outcome, $counts, intdiv(hrtime(true) - $started, 1_000_000));
+        $log->write($this->name(), $connection, $website, $outcome, $counts, intdiv(hrtime(true) - $started, 1_000_000), $notes);
 
         return $response;
     }
@@ -142,26 +130,5 @@ abstract class WebsiteTool extends Tool
         }
 
         return $wrong === [] ? $input : throw ToolRefused::fields(array_values(array_unique(array_map(strval(...), $wrong))));
-    }
-
-    /**
-     * The first of $rows, as many as an answer has room for; always one at least.
-     *
-     * @template TRow of array<string, mixed>
-     *
-     * @param  list<TRow>  $rows
-     * @return list<TRow>
-     */
-    final protected function fitting(array $rows): array
-    {
-        $length = 0;
-        foreach ($rows as $place => $row) {
-            $length += mb_strlen(json_encode($row, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'UTF-8') + 1;
-            if ($length > self::LIST && $place > 0) {
-                return array_slice($rows, 0, $place);
-            }
-        }
-
-        return $rows;
     }
 }

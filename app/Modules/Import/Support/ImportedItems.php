@@ -71,6 +71,27 @@ final readonly class ImportedItems
     }
 
     /**
+     * How the items at these old addresses came out here, in each language: one read, whatever their number.
+     *
+     * @param  list<string>  $keys  SourceAddress keys
+     * @return array<string, array<string, string>> key => language => outcome; an address never imported is left out
+     */
+    public function outcomes(string $kind, array $keys): array
+    {
+        if ($keys === []) {
+            return [];
+        }
+        $rows = ImportItem::query()->where('item_kind', $kind)->whereIn('source_key', array_map(ImportLedger::bytes(...), $keys))
+            ->orderBy('locale')->select(['locale', 'status'])->selectRaw("encode(source_key, 'hex') as key_hex")->toBase()->get();
+        $outcomes = [];
+        foreach ($rows as $row) {
+            $outcomes[Cast::string($row->key_hex)][Cast::string($row->locale)] = Cast::string($row->status);
+        }
+
+        return $outcomes;
+    }
+
+    /**
      * The page or post each item is here now, in the item's own language, one in the Trash included. Its
      * state is `trash`, the status of the page or post, or `draft` while only this language of a published
      * one is not published.
