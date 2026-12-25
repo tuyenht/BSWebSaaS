@@ -42,7 +42,7 @@ function bsSetNav() {
             requestAnimationFrame(() => {
                 this.fitHeight();
                 const root = this.$root;
-                const on = root.querySelector('[aria-current="page"]');
+                const on = root.querySelector('[aria-current]');
                 if (on && root.scrollHeight > root.clientHeight) {
                     const top = on.getBoundingClientRect().top - root.getBoundingClientRect().top;
                     if (top + on.offsetHeight > root.clientHeight) {
