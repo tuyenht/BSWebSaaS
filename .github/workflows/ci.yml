@@ -225,7 +225,9 @@ jobs:
         # worked out in the lane step; nothing else changes when either number does.
         shard: [1, 2, 3, 4, 5, 6, arch]
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # The same job takes 11 to 24 minutes from one machine to the next (eight full runs, 25/12/2026): the limit
+    # is there for a job that hangs, not for a slow machine.
+    timeout-minutes: 35
 
     services:
       postgres:
