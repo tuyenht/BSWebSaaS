@@ -41,7 +41,10 @@ final class SectionProps
     public const array PRODUCT_SOURCES = ['latest', 'category', 'picked'];
 
     /** The order of the newest/category sources. Append-only. */
-    public const array PRODUCT_SORTS = ['newest', 'oldest', 'price_asc', 'price_desc'];
+    public const array PRODUCT_SORTS = ['newest', 'oldest', 'price_asc', 'price_desc', 'featured', 'title'];
+
+    /** What a product grid does with a product that is out of stock. Append-only. */
+    public const array PRODUCT_OUT_OF_STOCK = ['show', 'last', 'hide'];
 
     /** The orders by the price a visitor sees: they say nothing on a website that shows no price. */
     public const array PRICE_SORTS = ['price_asc', 'price_desc'];
@@ -56,7 +59,7 @@ final class SectionProps
     public const int ENTRY_PICK_MAX = 12;
 
     /** The order of an article grid's category. Append-only. */
-    public const array ENTRY_SORTS = ['newest', 'oldest'];
+    public const array ENTRY_SORTS = ['newest', 'oldest', 'title'];
 
     /** The most of its first items a list block can skip. */
     public const int LIST_OFFSET_MAX = 20;

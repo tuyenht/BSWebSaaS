@@ -33,6 +33,9 @@ abstract class TestCase extends BaseTestCase
     /** The connection holding the suite lock — kept for the life of the process, released on exit. */
     private static ?PDO $suiteLock = null;
 
+    /** Whether the role tables were seen; asked again while they are not there yet. */
+    private static bool $rolesExist = false;
+
     /**
      * Direct pgsql_admin handle that watches the column catalog, or null when the app connection
      * reaches PostgreSQL directly (CI) and there is nothing to watch.
@@ -58,6 +61,7 @@ abstract class TestCase extends BaseTestCase
 
         self::holdSharedDatabaseLock();
         self::watchPooledStatements();
+        self::forgetHeldRoles();
 
         // Livewire keeps per-request flags in static properties, and a test's application does not reset
         // them: "a component rendered, so inject the scripts into this page" and "send no-cache headers"
@@ -292,6 +296,28 @@ abstract class TestCase extends BaseTestCase
         putenv(self::LOCK_HELD_ENV.'=1');
 
         self::freezeLegacyTestFolders($pdo);
+    }
+
+    /**
+     * A test that truncates the accounts restarts their numbers, and no foreign key ties a role to its
+     * holder: the role rows stay, and the next account made under an old number would hold them (a plain
+     * member read as platform staff, depending on which test files run one after the other). So every
+     * test starts with nobody holding a role or a right; the roles themselves stay. All rows, not only
+     * those of accounts that are gone: the truncate may come after this, in the file's own beforeEach.
+     */
+    private static function forgetHeldRoles(): void
+    {
+        if (self::$suiteLock === null) {
+            return; // a child process of a run: the parent, which holds the lock, cleans
+        }
+        if (! self::$rolesExist) {
+            $exists = self::$suiteLock->query("select (to_regclass('public.model_has_roles') is not null)::int");
+            self::$rolesExist = $exists !== false && (int) $exists->fetchColumn() === 1;
+        }
+        if (self::$rolesExist) {
+            self::$suiteLock->exec('delete from public.model_has_roles');
+            self::$suiteLock->exec('delete from public.model_has_permissions');
+        }
     }
 
     /**

@@ -323,14 +323,19 @@ export function markPart(panel, i, prop, still = () => true) {
     }, still);
 }
 
-/** A colour set of the right panel says what it is like as its tip (its words are in the button, drawn hidden there). */
-export function schemeTip(el) {
-    const set = el?.closest?.('.pb-form .block-look__scheme');
-    const words = set?.querySelector('.block-look__hint')?.textContent.trim();
-    if (words && set.title !== words) {
-        set.title = words;
+/** The colour set card (`data-pb-look` block, `data-pb-set` set) an element is in, or null. */
+const lookCard = (el) => el?.closest?.('[data-pb-look][data-pb-set]') ?? null;
+
+// only the keyboard's focus previews a set: a tap or a click focuses a card too
+const byKeyboard = (el) => {
+    try {
+        return el.matches(':focus-visible');
+    } catch {
+        return false;
     }
-}
+};
+
+const LOOK_EVENTS = ['pointerover', 'pointerout', 'focusin', 'focusout', 'click'];
 
 /** The item of a list a card of the right panel is (data-pb-item, «3.slides.1»): { i, list, n }, or null. */
 export function itemOf(value) {
@@ -623,6 +628,10 @@ export function builder(cfg) {
         errCode: 0,
         retryIn: 0,
         scale: 1,
+        // the colour set the page shows on trial, { i: its block, set, held: pressed, so it stays until the page
+        // answers }, or null; and the card under the pointer or the keyboard's focus, until it is pressed
+        looking: null,
+        lookAt: null,
         // the part of the chosen block in view, in the frame's pixels ([x, y, w, h], from its page), and a
         // count that goes up when the frame moves on the screen: where the toolbar goes at full size
         box: null,
@@ -720,8 +729,8 @@ export function builder(cfg) {
             window.addEventListener('message', this._msg);
             this._item = (e) => this.panelItem(e);
             window.addEventListener('focusin', this._item);
-            this._tip = (e) => schemeTip(e.target);
-            window.addEventListener('pointerover', this._tip, { passive: true });
+            this._looks = (e) => this.lookHear(e);
+            LOOK_EVENTS.forEach((type) => window.addEventListener(type, this._looks, { passive: true }));
             window.addEventListener('pointerdown', this._item);
             window.addEventListener('popstate', this._pop);
             this._iconShut = (e) => this.iconShut(e.detail?.i);
@@ -734,7 +743,9 @@ export function builder(cfg) {
                 this._clip = new window.BroadcastChannel(CLIP);
                 this._clip.onmessage = () => this.clipMoved();
             }
+            this.$watch('drawer', () => this.lookOff());
             this.$watch('sel', (i) => {
+                this.lookOff();
                 this.itemLeft(i);
                 // nothing chosen: no toolbar is waited for any more
                 if (i === null) {
@@ -800,7 +811,7 @@ export function builder(cfg) {
         destroy() {
             window.removeEventListener('message', this._msg);
             window.removeEventListener('focusin', this._item);
-            window.removeEventListener('pointerover', this._tip);
+            LOOK_EVENTS.forEach((type) => window.removeEventListener(type, this._looks));
             window.removeEventListener('pointerdown', this._item);
             this.barOff?.();
             clearTimeout(this.barWait);
@@ -856,6 +867,76 @@ export function builder(cfg) {
         },
         canHide(i) {
             return Number.isInteger(i) && (this.isHidden(i) || !this.sharedAt.includes(i));
+        },
+
+        // a colour set under the mouse or the keyboard's focus (board 27): the chosen block on the page
+        // shows it until the pointer or the focus leaves. A pressed one stays until the page drawn with it is
+        // in, so the old colours never come back in between. Only the page is told: nothing is saved, no step
+        // is recorded and the editor is not asked
+        lookHear(e) {
+            const card = lookCard(e.target);
+            if (e.type === 'click') {
+                if (card) {
+                    // a pressed card has nothing more to try until it is entered again, or «Hoàn tác» would seem to do
+                    // nothing under a still pointer
+                    this.lookAt = null;
+                    if (this.looking) {
+                        this.looking.held = true;
+                    }
+                }
+            } else if (!card) {
+                // also when the card itself is gone, or can no longer be tried; a mouse at rest (the panel scrolls
+                // under it) ends nothing of the card the keyboard is on
+                if (e.type === 'pointerover' && !(lookCard(this.lookAt) && byKeyboard(this.lookAt))) {
+                    this.lookOff();
+                }
+            } else if (!card.contains(e.relatedTarget)) {
+                // (a move between the parts of one card is neither an entry nor a leave)
+                if (e.type === 'pointerout' || e.type === 'focusout') {
+                    // the focus leaving a card pressed before ends nothing of the one pointed at now
+                    if (card === this.lookAt) {
+                        this.lookOff();
+                    }
+                } else if (e.type === 'pointerover' ? e.pointerType !== 'touch' : byKeyboard(card)) {
+                    this.lookOn(card);
+                }
+            }
+        },
+
+        lookOn(card) {
+            this.lookAt = card;
+            const i = Number(card.dataset.pbLook);
+            const set = card.dataset.pbSet;
+            // the page's places are right only while it shows the blocks as they are: until then the card waits (lookBack)
+            if (i === this.sel && current(this.frames[this.shown], this.rev) && (this.looking?.i !== i || this.looking.set !== set)) {
+                this.looking = { i, set, held: false };
+                this.tell('look', { i, set });
+            }
+        },
+
+        // nothing is pointed at any more; `all`: a pressed set ends too
+        lookOff(all = false) {
+            this.lookAt = null;
+            if (this.looking && (all || !this.looking.held)) {
+                this.tell('look', { i: this.looking.i, set: null });
+                this.looking = null;
+            }
+        },
+
+        // the page on screen shows the blocks as they are, with no update on its way: a set pressed for nothing
+        // (refused, lost, undone, the one it had) ends, and the card pointed at meanwhile shows
+        lookBack() {
+            if (this.pending > 0 || !current(this.frames[this.shown], this.rev)) {
+                return;
+            }
+            if (this.looking) {
+                this.looking.held = false;
+            }
+            if (this.lookAt?.isConnected && Number(this.lookAt.dataset.pbLook) === this.sel) {
+                this.lookOn(this.lookAt);
+            } else {
+                this.lookOff();
+            }
         },
 
         // a message to the page on screen, which drops anything without its nonce
@@ -1003,6 +1084,7 @@ export function builder(cfg) {
             if (this.typing) {
                 this.typeEnd(null);
             }
+            this.lookOff(true);
             this.pop = null;
             this.open = false;
             this.disarm(true);
@@ -1193,7 +1275,12 @@ export function builder(cfg) {
         // an update that left the blocks as they were: the page on screen (or the one on its way) still
         // shows them where they are
         keepRev() {
-            stamp(this.frames, [this.shown, this.loading], this.printNow(), this.rev);
+            const print = this.printNow();
+            stamp(this.frames, [this.shown, this.loading], print, this.rev);
+            // a page drawn while this update was on its way has its `rev` but not its blocks
+            if (this.frames[this.shown]?.print === print) {
+                this.lookBack();
+            }
         },
 
         // the right panel's forms could not be drawn (formsKeeper): why, in the words the frame's refusals use
@@ -1349,6 +1436,10 @@ export function builder(cfg) {
                 const inPage = !!was && document.activeElement === was;
                 this.shown = this.loading;
                 this.loading = null;
+                // a page drawn anew shows the blocks as they are; a press still on its way is not among them
+                if (!this.looking?.held || this.pending === 0) {
+                    this.looking = null;
+                }
                 this.slow = false;
                 this.state = 'ready';
                 // the chosen block shown once, by the first page that holds it
@@ -1357,6 +1448,10 @@ export function builder(cfg) {
                     this.showNext = false;
                 }
                 this.hello(show);
+                if (this.looking) {
+                    this.tell('look', { i: this.looking.i, set: this.looking.set });
+                }
+                this.lookBack();
                 // a focus set when a block went in or was removed goes on only if nothing took it since
                 const kept = this.refocus !== null && this.focusFree() ? this.refocus : null;
                 this.refocus = null;
@@ -2487,6 +2582,7 @@ export function builder(cfg) {
         // Escape: closes the menu, then the drawer, then lets the chosen block go (from the page itself the
         // focus stays where it is)
         escape(fromPage = false) {
+            this.lookOff();
             this.barWant = false;
             if (this.pop) {
                 this.popOff();
