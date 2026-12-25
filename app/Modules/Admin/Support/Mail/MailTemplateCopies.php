@@ -40,6 +40,12 @@ final readonly class MailTemplateCopies
         return new self($site, $platform, app(SiteLocale::class)->default(), app(MailTemplateDefaults::class));
     }
 
+    /** The website holds a copy of its own of this template in this language. */
+    public function own(string $key, string $code): bool
+    {
+        return MailTemplateCatalog::editable($key) && isset($this->site[$key][$code]);
+    }
+
     /** The website holds a copy of its own of this template, in any language. */
     public function edited(string $key): bool
     {

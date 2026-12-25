@@ -14,6 +14,7 @@ use App\Modules\Billing\Console\KeepExistingFeatures;
 use App\Modules\Billing\Console\MoveGiftLanguages;
 use App\Modules\Billing\Console\PauseIdleTrials;
 use App\Modules\Billing\Console\ReconcileItemCounters;
+use App\Modules\Billing\Console\ReconcilePromotions;
 use App\Modules\Billing\Console\RederivePlans;
 use App\Modules\Billing\Console\RenewSubscriptions;
 use App\Modules\Billing\Console\RollPeriods;
@@ -45,7 +46,7 @@ use Illuminate\Support\ServiceProvider;
  * the plan's own transaction, and registers the nightly recount of the catalog's customer counters and the
  * release commands that keep existing customers' features and re-derive the composed plans. Binds phase 1's
  * payment gateway (bank transfer / VietQR, confirmed by staff) and e-invoice issuer (Bkav, by hand), and
- * answers Tenancy which websites pay for a plan of their own (SitePlanHolder) and opens again a paused website that left the free plan
+ * answers Tenancy which websites stand apart from their customer's plan (SitePlanHolder) and opens again a paused website that left the free plan
  * (PausedSiteReopener); all hold no state. Registers the staff commands that set the account receiving the transfers and the AI
  * costing of custom plans, and the release one-off that fills the catalog values custom-plan quotes need.
  * A website's own read of what it pays (CustomerBilling) goes through CustomerBillingPolicy; the platform's promotions go
@@ -76,7 +77,7 @@ final class BillingServiceProvider extends ServiceProvider
             $this->commands([PauseIdleTrials::class]);
             $this->commands([ReconcileItemCounters::class, KeepExistingFeatures::class, RederivePlans::class, SetTransferAccount::class,
                 SetAiCosting::class, FillCatalogDefaults::class, FillPriceTiers::class, MoveGiftLanguages::class, IssueRequestedInvoices::class]);
-            $this->commands([RenewSubscriptions::class, RollPeriods::class, ExpireBillingCommand::class, CheckTrialClaimKeys::class]);
+            $this->commands([RenewSubscriptions::class, RollPeriods::class, ExpireBillingCommand::class, CheckTrialClaimKeys::class, ReconcilePromotions::class]);
         }
     }
 }

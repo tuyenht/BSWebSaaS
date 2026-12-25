@@ -22,8 +22,10 @@ use App\Modules\Provisioning\Exceptions\HostnamePendingVerificationException;
 use App\Modules\Provisioning\Exceptions\HostnameReservedLabelException;
 use App\Modules\Provisioning\Exceptions\OwnerChangeRefusedException;
 use App\Modules\Provisioning\Exceptions\OwnerIsPlatformStaffException;
+use App\Modules\Provisioning\Exceptions\SiteAwaitsPaymentException;
 use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
 use App\Modules\Provisioning\Exceptions\TenantSelectionException;
+use App\Modules\Provisioning\Support\FreePlan;
 use App\Modules\Rbac\Models\Permission;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
@@ -74,7 +76,8 @@ use Spatie\Permission\PermissionRegistrar;
  * count, in the same transaction. What counts is Tenancy\Entitlement\SiteLimit's: every website not
  * soft-deleted, whatever its status (suspended, archived, paused, and one left at `provisioning` by a
  * run that failed midway), except one paid up or waiting for its first payment (one past due
- * counts). Re-running for a website that already exists (same
+ * counts). A website its customer buys (`awaitsPayment`) may be the one past the limit, on the free plan,
+ * and never while another waits for its first payment. Re-running for a website that already exists (same
  * hostname) creates nothing and is never refused, which is also how a failed run is finished.
  *
  * Which customer: an existing website always stays with its own (HostnameOwnedByAnotherTenantException
@@ -111,6 +114,13 @@ final readonly class ProvisionSite
      */
     public function handle(ProvisionSiteData $data, ?Closure $ownerMade = null): Site
     {
+        if ($data->awaitsPayment && ! $data->deferActivation) {
+            throw new \InvalidArgumentException('A website waiting for its payment is opened by its caller, once judged: deferActivation.');
+        }
+        if ($data->newSiteUlid !== null && ! Str::isUlid($data->newSiteUlid)) {
+            throw new \InvalidArgumentException('newSiteUlid is not a ulid.');
+        }
+
         // The stored form, so `AV1.example.net.` re-runs the site of `av1.example.net`.
         try {
             $hostname = DomainName::parse($data->hostname);
@@ -143,6 +153,9 @@ final readonly class ProvisionSite
             $this->assertNotStaff(User::query()->firstWhere('email', $data->ownerEmail));
 
             [$site, $tenant] = DB::transaction(function () use ($data, $hostname): array {
+                // the plan before the customer, as for a new customer's plan (tenantForNewSite)
+                $freePlan = $data->awaitsPayment ? FreePlan::lockedId() : null;
+
                 // A new customer is created here, in the same transaction as its first website, so
                 // a refusal below or a run that fails before the website exists leaves no customer behind.
                 $tenant = $this->tenantForNewSite($data);
@@ -170,18 +183,29 @@ final readonly class ProvisionSite
                 $limit = $this->siteLimit->max($tenant->id);
 
                 // staff past the limit: only with a person to name in the trail
-                $overLimit = $count >= $limit;
-                if ($overLimit && ! ($data->allowOverLimit && $data->actorUserId !== null)) {
+                $overLimit = ! $data->awaitsPayment && $count >= $limit;
+                if ($data->awaitsPayment) {
+                    // under the customer's lock: an order that makes another website wait names the customer,
+                    // so it committed before this read or comes after this website exists
+                    if ($this->siteLimit->hasAwaiting($tenant->id)) {
+                        throw new SiteAwaitsPaymentException;
+                    }
+                    if (! $this->siteLimit->roomForAwaiting($tenant->id)) {
+                        throw new SiteLimitReachedException($count, $limit);
+                    }
+                } elseif ($overLimit && ! ($data->allowOverLimit && $data->actorUserId !== null)) {
                     throw new SiteLimitReachedException($count, $limit);
                 }
 
                 // forceCreate: plan_id is never mass assigned (Site refuses it); this is one of its writers
                 $site = Site::query()->forceCreate([
                     'tenant_id' => $tenant->id,
-                    // the customer's plan, which every website of theirs carries (ChangeCustomerPlan keeps it)
-                    'plan_id' => $locked->plan_id,
+                    // the customer's plan, which every website of theirs carries (ChangeCustomerPlan keeps it);
+                    // one still to be paid for starts on the free plan, never on what the customer pays elsewhere
+                    'plan_id' => $freePlan ?? $locked->plan_id,
                     'name' => $data->siteName,
                     'status' => 'provisioning',
+                    ...($data->newSiteUlid === null ? [] : ['ulid' => $data->newSiteUlid]),
                 ]);
                 try {
                     Domain::query()->create([
@@ -198,7 +222,7 @@ final readonly class ProvisionSite
                     throw new HostnameOwnedByAnotherTenantException($hostname);
                 }
 
-                $this->recordHistory($tenant, $site, $data->actorUserId);
+                $this->recordHistory($tenant, $site, $data->actorUserId, $data->awaitsPayment);
 
                 if ($overLimit) {
                     // never made past the limit unrecorded: the row is written in this transaction or nothing is
@@ -392,9 +416,10 @@ final readonly class ProvisionSite
      * The customer's history (tenant_history), in the same transaction as the rows it tells of: a new
      * customer's creation (with the plan it starts on), then the new website — by its ulid and its
      * name as given, never its bigint id. Both name the staff member who asked ($actorUserId, as
-     * ChangeCustomerPlan does); with none (the console, a seeder) the row shows "Hệ thống".
+     * ChangeCustomerPlan does); with none (the console, a seeder) the row shows "Hệ thống". A website made
+     * to be paid for says so: that is how its customer's next press knows it again (PaidWebsites).
      */
-    private function recordHistory(Tenant $tenant, Site $site, ?int $actorUserId): void
+    private function recordHistory(Tenant $tenant, Site $site, ?int $actorUserId, bool $awaitsPayment): void
     {
         if ($tenant->wasRecentlyCreated) {
             TenantHistory::query()->create([
@@ -408,7 +433,7 @@ final readonly class ProvisionSite
         TenantHistory::query()->create([
             'tenant_id' => $tenant->id,
             'kind' => TenantHistory::KIND_SITE_CREATED,
-            'meta' => ['site' => $site->ulid, 'site_name' => $site->name],
+            'meta' => ['site' => $site->ulid, 'site_name' => $site->name, ...($awaitsPayment ? [TenantHistory::AWAITS_PAYMENT => true] : [])],
             'actor_user_id' => $actorUserId,
         ]);
     }

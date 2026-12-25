@@ -6,8 +6,10 @@ namespace App\Modules\Admin\Support\Entries;
 
 use App\Modules\Admin\Support\BlockKinds;
 use App\Modules\Admin\Support\EntryProseBody;
+use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use Dom\Element;
 use Dom\HTMLDocument;
 use Illuminate\Support\Str;
@@ -21,7 +23,7 @@ use Illuminate\Support\Str;
 final readonly class EntryBodyLines
 {
     /**
-     * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
+     * @param  list<array{type: string, props: array<string, mixed>, disabled?: true}>  $blocks
      * @return list<array{k: string, t: string}>
      */
     public function lines(array $blocks): array
@@ -36,9 +38,9 @@ final readonly class EntryBodyLines
     }
 
     /**
-     * Each block as one line: its kind, and its first words.
+     * Each block as one line: its kind, whether it is hidden from visitors, and its first words.
      *
-     * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
+     * @param  list<array{type: string, props: array<string, mixed>, disabled?: true}>  $blocks
      * @return list<array{k: string, t: string}>
      */
     public function blockLines(array $blocks): array
@@ -53,6 +55,9 @@ final readonly class EntryBodyLines
                 }
             }
             $label = Cast::string(BlockKinds::of($block['type'])['label']);
+            if (HiddenBlocks::is($block)) {
+                $label = Cast::string(__('entries.pb.hidden_line', ['block' => $label]));
+            }
             $lines[] = ['k' => 'b', 't' => $words !== '' ? $label.': '.$words : $label];
         }
 
@@ -110,11 +115,33 @@ final readonly class EntryBodyLines
             if (is_array($block) && is_string($block['type'] ?? null)) {
                 /** @var array<string, mixed> $props */
                 $props = is_array($block['props'] ?? null) ? $block['props'] : [];
-                $wellFormed[] = ['type' => $block['type'], 'props' => $this->numbers($block['type'], $props)];
+                $wellFormed[] = ['type' => $block['type'], 'props' => $this->numbers($block['type'], $props)] + HiddenBlocks::keyOf($block);
             }
         }
 
         return implode(' ', array_column($this->lines($wellFormed), 't'));
+    }
+
+    /**
+     * Every word a visitor reads in the blocks, in order and uncut, as one line of plain text (the read-only
+     * editor's copy for a screen reader).
+     *
+     * @param  array<array-key, mixed>  $blocks
+     */
+    public function words(array $blocks): string
+    {
+        $words = [];
+        foreach (app(BlockLayoutTranslation::class)->segments(['blocks' => $blocks]) as $segment) {
+            $text = $segment['type'] === 'html'
+                ? html_entity_decode(strip_tags(str_replace('<', ' <', $segment['text'])), ENT_QUOTES | ENT_HTML5)
+                : $segment['text'];
+            $text = trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
+            if ($text !== '') {
+                $words[] = $text;
+            }
+        }
+
+        return implode(' ', $words);
     }
 
     /**

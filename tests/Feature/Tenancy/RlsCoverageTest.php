@@ -36,10 +36,19 @@ use Illuminate\Support\Facades\DB;
  *     the Billing module names the table (BillingMoneyTablesChokepointTest), through
  *     Billing\Support\TrialClaims; no endpoint takes its id. Its companion trial_claim_keys (one check
  *     value per key version, created by the same migration) has no site_id, so neither check reads it.
+ *   • abuse_reports — what visitors reported about a free-trial website: the platform's data, written on the
+ *     sign-up host with no website context; site_id only records which website it is about (SET NULL when
+ *     it is deleted). A tenant policy would let the website's owner read who reported it. Only the
+ *     Signup module names the table (tests/Arch/AbuseReportsTableTest.php); no endpoint takes its id.
+ *   • ai_topup_requests — customers' requests for more AI words or images: the staff read and close every
+ *     website's on the console with no website context. Only the Billing module names the table
+ *     (BillingMoneyTablesChokepointTest); the customer's side is read by Billing\Support\AiTopupRequests, which
+ *     takes the website from the context and asks for settings.manage there; endpoints take its ulid, never its bigint id.
  */
 const RLS_EXEMPT_SITE_ID_TABLES = [
     'domains', 'roles', 'model_has_roles', 'model_has_permissions', 'audit_logs', 'reserved_site_codes',
-    'subscriptions', 'billing_checkouts', 'trial_claims',
+    'subscriptions', 'billing_checkouts', 'trial_claims', 'abuse_reports',
+    'ai_topup_requests',
 ];
 
 /** The tables with a site_id column, outside the exceptions, that match $condition (SQL on pg_class c). */

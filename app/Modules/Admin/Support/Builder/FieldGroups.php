@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Builder;
 
+use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ListDisplay;
@@ -14,11 +15,12 @@ use App\Modules\Theme\Components\SectionProps;
  * has an icon, a label and a one-line summary read when it is closed. Presentation only: the fields
  * themselves (inputs, wire:model, validation) are drawn by block-form as before, in groups.
  *
- * A field's group (board 27's rule, first hit wins): side · btn · contact (a contact block's Zalo and
- * hours) · media · src · list · contact (an address, phone, email or map anywhere) · text · more. The
- * board also sends the fields a schema marks secondary to «Tùy chọn thêm»; no schema has that flag, so
- * that rule is left out. The src rule comes before list so a grid's hand-picked keys stay with its
- * source. Groups follow the order their first field has in the schema, «Tùy chọn thêm» always last.
+ * A field's group (board 27's rule, first hit wins): side · more (the wording the board marks as extra,
+ * EXTRA) · btn · contact (a contact block's Zalo and hours) · media · src · list · contact (an address,
+ * phone, email or map anywhere) · text · more. The src rule comes before list so a grid's hand-picked
+ * keys stay with its source. Groups follow the order their first field has in the schema, «Tùy chọn
+ * thêm» always last; a product grid's source fields are asked source first, then how many, then in what
+ * order. A «Danh sách» group holding one list is named after it.
  *
  * Summaries read the block's own props and the grid's category list, which the form's category field
  * reads anyway (CategoryPicker's memo): no query of their own.
@@ -31,6 +33,7 @@ final class FieldGroups
         'btn' => 'ri-cursor',
         'contact' => 'ri-map-pin',
         'media' => 'ri-image',
+        'show' => 'ri-eye',
         'src' => 'ri-database-2',
         'list' => 'ri-list-check',
         'text' => 'ri-text',
@@ -38,7 +41,13 @@ final class FieldGroups
     ];
 
     /** The props that say where a block's content comes from. */
-    private const array SOURCE = ['taxonomy_key', 'taxonomy_slug', 'limit', 'sort', 'form_key', 'source', 'product_keys', 'entry_keys'];
+    private const array SOURCE = ['taxonomy_key', 'taxonomy_slug', 'limit', 'sort', 'form_key', 'source', 'product_keys', 'entry_keys', 'offset'];
+
+    /** Wording the page has a default for (or does without): board 27's «more» fields. */
+    private const array EXTRA = ['address_label', 'phone_label', 'email_label', 'zalo_label', 'link_label', 'count_label', 'empty_text'];
+
+    /** The order a product grid asks its source in, as an article grid does. */
+    private const array PRODUCT_SOURCE_ORDER = ['source', 'taxonomy_key', 'product_keys', 'limit', 'sort'];
 
     /** The props of a place to reach someone. */
     private const array CONTACT = ['address', 'phone', 'email', 'map_embed'];
@@ -51,15 +60,27 @@ final class FieldGroups
     /**
      * Whether the content form draws this prop: not a look (StyleProps, the section heading's decoration
      * and alignment, list display: all on «Trình bày», board 27),
-     * not a background video (kept as saved), not an article grid's old slug (its category is picked).
+     * not a background video (kept as saved), not an article grid's old slug (its category is picked), not a
+     * tick of what a card shows (the panel's own group, LookRows::ticks; the form under a row has none).
      *
      * @param  array<array-key, mixed>  $spec
      */
     public static function drawn(string $type, string $prop, array $spec): bool
     {
         return ! in_array($spec['group'] ?? null, ['style', 'heading', 'display'], true)
-            && ($spec['type'] ?? null) !== 'video'
+            && ! in_array($spec['type'] ?? null, ['video', 'bool'], true)
             && ! ($type === GridCategoryKey::TYPE && $prop === 'taxonomy_slug');
+    }
+
+    /**
+     * Whether the builder's panel draws this prop on «Nội dung»: a drawn prop that is not one of the
+     * choices of «Trình bày» (LookRows). The form under a block's row has no tabs and draws them all.
+     *
+     * @param  array<array-key, mixed>  $spec
+     */
+    public static function onContent(string $type, string $prop, array $spec): bool
+    {
+        return self::drawn($type, $prop, $spec) && ! LookRows::holds($type, $prop, $spec);
     }
 
     /** @param  array<array-key, mixed>  $spec */
@@ -68,7 +89,9 @@ final class FieldGroups
         $kind = $spec['type'] ?? 'text';
 
         return match (true) {
+            $kind === 'bool' => 'show',
             in_array($prop, ['side', 'side_items'], true) => 'side',
+            in_array($prop, self::EXTRA, true) => 'more',
             preg_match('/^(cta|button|view_all)/', $prop) === 1 => 'btn',
             $type === 'contact' && in_array($prop, ['zalo', 'hours'], true) => 'contact',
             in_array($kind, ['image', 'video'], true) || $prop === 'image_alt' || ($type === 'video' && $prop === 'url') => 'media',
@@ -93,12 +116,16 @@ final class FieldGroups
         $type = $block['type'];
         $props = is_array($block['props'] ?? null) ? $block['props'] : [];
         $by = [];
+        $ticks = array_column(LookRows::ticks($type, $schema, $props), 'prop');
         foreach ($schema as $prop => $spec) {
             $prop = (string) $prop;
             $spec = is_array($spec) ? $spec : [];
-            if (self::drawn($type, $prop, $spec)) {
+            if (self::onContent($type, $prop, $spec) || in_array($prop, $ticks, true)) {
                 $by[self::of($type, $prop, $spec)][] = $prop;
             }
+        }
+        if ($type === 'product_grid' && isset($by['src'])) {
+            usort($by['src'], static fn (string $a, string $b): int => array_search($a, self::PRODUCT_SOURCE_ORDER, true) <=> array_search($b, self::PRODUCT_SOURCE_ORDER, true));
         }
         if (isset($by['more'])) {
             $more = $by['more'];
@@ -110,7 +137,9 @@ final class FieldGroups
         foreach ($by as $key => $members) {
             $groups[] = [
                 'key' => $key,
-                'label' => Cast::string(__('entries.grp.'.$key)),
+                'label' => $key === 'list' && count($members) === 1
+                    ? PropLabel::for($members[0], $type)
+                    : Cast::string(__('entries.grp.'.$key)),
                 'icon' => self::ICONS[$key] ?? self::ICONS['more'],
                 'props' => $members,
                 'summary' => self::summary($key, $type, $members, $props, $schema, $locale),
@@ -118,6 +147,33 @@ final class FieldGroups
         }
 
         return $groups;
+    }
+
+    /**
+     * The wording the page prints while an extra field is left empty, in the language being edited, or
+     * null where the page prints nothing of its own.
+     *
+     * @param  array{type: string, props?: array<array-key, mixed>}  $block
+     */
+    public static function placeholder(array $block, string $prop, string $locale): ?string
+    {
+        $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+        $variant = $props['variant'] ?? null;
+        $key = match ($prop) {
+            // only the card look prints a title over an address, a number or an email
+            'address_label' => $variant === 'cards' ? 'storefront.contact_address' : null,
+            'phone_label' => $variant === 'cards' ? 'storefront.contact_phone' : null,
+            'email_label' => $variant === 'cards' ? 'storefront.contact_email' : null,
+            'zalo_label' => $variant === 'cards' ? 'storefront.contact_zalo_cta' : null,
+            'link_label' => $variant === 'job' ? 'storefront.job_detail' : 'storefront.view_detail',
+            'empty_text' => $variant === 'job' ? 'storefront.no_jobs' : null,
+            default => null,
+        };
+        if ($key === null) {
+            return $prop === 'zalo_label' ? 'Zalo' : null;
+        }
+
+        return Cast::string(__($key, [], $locale));
     }
 
     /**
@@ -135,6 +191,10 @@ final class FieldGroups
                 $title = $text('heading') !== '' ? $text('heading') : $text('title');
 
                 return $title !== '' ? self::cut($title, self::TITLE_CHARS) : $count;
+            case 'show':
+                $on = array_column(array_filter(LookRows::ticks($type, $schema, $props), static fn (array $tick): bool => $tick['on']), 'label');
+
+                return $on !== [] ? implode(', ', $on) : Cast::string(__('entries.grp.show_none'));
             case 'media':
                 $image = false;
                 foreach ($members as $prop) {
@@ -187,6 +247,11 @@ final class FieldGroups
     {
         $products = $type !== GridCategoryKey::TYPE;
         $unit = $products ? 'entries.grp.n_products' : 'entries.grp.n_posts';
+        if (! $products && EntryGridComponent::picked($props)) {
+            $picked = is_array($props['entry_keys'] ?? null) ? count($props['entry_keys']) : 0;
+
+            return Cast::string(__('entries.opt_entry_source_picked')).' · '.Cast::string(__($unit, ['n' => $picked]));
+        }
         $from = $products && in_array($props['source'] ?? null, SectionProps::PRODUCT_SOURCES, true) ? $props['source'] : 'latest';
         if ($products && $from === 'picked') {
             $picked = is_array($props['product_keys'] ?? null) ? count($props['product_keys']) : 0;

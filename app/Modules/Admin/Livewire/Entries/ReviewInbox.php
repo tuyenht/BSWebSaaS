@@ -24,6 +24,8 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\JobFacts;
+use App\Modules\Cms\Support\SectionWrites;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -34,6 +36,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Models\WorkflowState;
@@ -823,7 +826,8 @@ final class ReviewInbox extends Component
         $targets = [];
         foreach ($this->visible()->whereIn('ulid', $this->picked) as $entry) {
             $workflow = $this->workflowFor($entry);
-            if (! $workflow instanceof Workflow) {
+            // a post of a section the plan does not give is never approved for publishing
+            if (! $workflow instanceof Workflow || $this->closedSectionOf($entry) !== null) {
                 continue;
             }
             foreach ($resolver->movesFor($workflow, $entry, $actor) as $transition) {
@@ -1136,7 +1140,7 @@ final class ReviewInbox extends Component
         // there is no tenant context left to render under.
         $level = DB::transactionLevel();
         try {
-            $entries = DB::transaction(fn (): EloquentCollection => app(ReviewWaiting::class)->read($this->actor(), self::MAX_QUEUE, oldestFirst: $this->sort !== self::SORT_NEW)['entries']);
+            $entries = DB::transaction(fn (): EloquentCollection => app(ReviewWaiting::class)->read($this->actor(), self::MAX_QUEUE, [...ReviewWaiting::INBOX_RELATIONS, 'author' => SitePersonName::load(app(CurrentSite::class)->id())], oldestFirst: $this->sort !== self::SORT_NEW)['entries']);
         } catch (PDOException $failed) {   // QueryException and DeadlockException are PDOExceptions
             if (DB::transactionLevel() < $level) {
                 throw $failed;
@@ -1160,9 +1164,8 @@ final class ReviewInbox extends Component
         $filtered = $entries->filter(function (Entry $entry) use ($term, $locale, $section, $me): bool {
             if ($term !== '') {
                 $translation = $entry->translationFor($locale);
-                $author = $entry->author;
                 $title = mb_strtolower($translation instanceof EntryTranslation ? $translation->title : '');
-                $authorName = mb_strtolower($author instanceof User ? $author->name : '');
+                $authorName = mb_strtolower($entry->author instanceof User ? $this->authorName($entry) : '');
 
                 if (! str_contains($title, $term) && ! str_contains($authorName, $term)) {
                     return false;
@@ -1258,6 +1261,7 @@ final class ReviewInbox extends Component
      *     fields: list<array{label: string, value: string}>, missing: list<string>, seo_edit: bool,
      *     words: int, paragraphs: int,
      *     actions: list<array{key: string, label: string, to_label: string, to_published: bool, first: bool, note: bool, icon: string, primary: bool}>,
+     *     closed: string|null,
      *     schedule: array{at: string, offset: int, zone: string},
      *     trail: list<array{id: int, at: string, actor: string|null, transition: string, from: string, to: string, note: string|null}>,
      *     trail_total: int, trail_more: int,
@@ -1290,7 +1294,11 @@ final class ReviewInbox extends Component
         $actor = $this->actor();
         $resolver = app(EntryWorkflowResolver::class);
         $actions = [];
+        $closed = $this->closedSectionOf($entry);
         foreach (app(WorkflowEngine::class)->allowedTransitions($workflow, $fromState, $actor) as $transition) {
+            if ($closed !== null && ! app(SectionWrites::class)->allowsMoveTo($entry, $states->firstWhere('key', $transition->to_state))) {
+                continue;   // only the moves back to the writer and off the website stay
+            }
             if (! $resolver->mayApply($transition, $entry, $actor)) {
                 continue;   // a move the action would refuse is never offered
             }
@@ -1312,12 +1320,13 @@ final class ReviewInbox extends Component
         }
 
         $trail = app(WorkflowTrail::class)->forEntry($entry->id, $this->trailShown);
-        $body = $this->bodyLines($translation);
+        $movers = SitePersonName::named(array_column($trail['rows'], 'actor_id'), $entry->site_id);
+        ['lines' => $body, 'published' => $published] = $this->bodyLines($translation);
         $words = 0;
-        foreach ($body as $line) {
+        foreach ($published as $line) {
             $words += count(preg_split('/\s+/u', trim($line['t']), -1, PREG_SPLIT_NO_EMPTY) ?: []);
         }
-        $paragraphs = count(array_filter($body, static fn (array $line): bool => $line['k'] !== 'h'));
+        $paragraphs = count(array_filter($published, static fn (array $line): bool => $line['k'] !== 'h'));
         $seoTitle = $translation?->seo_title;
         $seoDescription = $translation?->seo_description;
         $mayEdit = $actor->can('update', $entry);
@@ -1338,7 +1347,7 @@ final class ReviewInbox extends Component
             // «Mở bài viết đầy đủ để sửa»: only for someone the edit policy lets in (an approve-only role has none)
             'edit_url' => $mayEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : null,
             // the Google boxes: someone the edit policy lets in, on a post that is not live or locked by its schedule
-            'seo_edit' => $mayEdit && $entry->status !== 'published' && app(SaveEntryDraft::class)->scheduleLock($entry, $actor) === null && $translation instanceof EntryTranslation,
+            'seo_edit' => $mayEdit && $closed === null && $entry->status !== 'published' && app(SaveEntryDraft::class)->scheduleLock($entry, $actor) === null && $translation instanceof EntryTranslation,
             'fields' => $this->mainFields($entry, $locale),
             // «Bài này còn thiếu …» (board 17): what a reader of the card or of Google will miss
             'missing' => array_values(array_filter([
@@ -1356,11 +1365,12 @@ final class ReviewInbox extends Component
             'step_icon' => WorkflowStepLook::icon($states->get($currentIndex)),
             'workflow' => $workflow->name,
             'actions' => $actions,
+            'closed' => $closed,
             'schedule' => $this->scheduleField(),
             'trail' => array_map(static fn (array $row): array => [
                 'id' => $row['id'],
                 'at' => $row['at']->locale(app()->getLocale())->diffForHumans(),
-                'actor' => $row['actor'],
+                'actor' => $row['actor_id'] === null ? null : ($movers[$row['actor_id']] ?? SitePersonName::left()),
                 'transition' => $row['transition'],
                 'from' => $row['from'],
                 'to' => $row['to'],
@@ -1396,9 +1406,10 @@ final class ReviewInbox extends Component
     /**
      * The post's text as the reader shows it (board 17 «Nội dung chi tiết»): a written body paragraph by
      * paragraph, each list item its own line, a laid-out one block by block, named by its kind. Plain
-     * text only; the hint above it counts its words and paragraphs (headings are not paragraphs).
+     * text only; the hint above it counts its words and paragraphs (headings are not paragraphs) over
+     * what is published: `lines` marks a block hidden from visitors, `published` leaves it out.
      *
-     * @return list<array{k: string, t: string}>
+     * @return array{lines: list<array{k: string, t: string}>, published: list<array{k: string, t: string}>}
      */
     private function bodyLines(?EntryTranslation $translation): array
     {
@@ -1407,11 +1418,15 @@ final class ReviewInbox extends Component
             if (is_string($block['type'] ?? null)) {
                 /** @var array<string, mixed> $props */
                 $props = is_array($block['props'] ?? null) ? $block['props'] : [];
-                $blocks[] = ['type' => $block['type'], 'props' => $props];
+                $blocks[] = ['type' => $block['type'], 'props' => $props] + HiddenBlocks::keyOf($block);
             }
         }
 
-        return app(EntryBodyLines::class)->lines($blocks);
+        $reader = app(EntryBodyLines::class);
+        $lines = $reader->lines($blocks);
+
+        // a layout holding a hidden block always reads block by block, so what is left of it does too
+        return ['lines' => $lines, 'published' => HiddenBlocks::any($blocks) ? $reader->blockLines(HiddenBlocks::visible($blocks)) : $lines];
     }
 
     /**
@@ -1521,6 +1536,14 @@ final class ReviewInbox extends Component
         return app(SectionResolver::class)->forEntry($entry)['key'] ?? null;
     }
 
+    /** The name of $entry's section when the website's plan does not give it (SectionWrites), or null. */
+    private function closedSectionOf(Entry $entry): ?string
+    {
+        $writes = app(SectionWrites::class);
+
+        return $entry->type === 'post' && $writes->limits() ? $writes->closedName($this->sectionKey($entry)) : null;
+    }
+
     private function sectionLabel(Entry $entry): string
     {
         $key = $this->sectionKey($entry);
@@ -1592,12 +1615,10 @@ final class ReviewInbox extends Component
         return $at instanceof DateTimeInterface ? $at : null;
     }
 
-    /** The person who wrote it, or a plain line when that account is gone (author_id is SET NULL). */
+    /** Who wrote it, as SitePersonName names them, or a plain line: the account is gone (author_id is SET NULL). */
     private function authorName(Entry $entry): string
     {
-        $author = $entry->author;
-
-        return $author instanceof User ? $author->name : __('admin.wfb.actor_gone');
+        return SitePersonName::orLeft($entry->author) ?? Cast::string(__('admin.wfb.actor_gone'));
     }
 
     private function currentEntry(): ?Entry

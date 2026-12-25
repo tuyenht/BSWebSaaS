@@ -717,8 +717,8 @@ it('offers a passkey without the password right after an app code, and drops the
     stageSecondStep($user);
     $page = Livewire::test(TwoFactorChallenge::class)->set('code', (new Google2FA)->getCurrentOtp($secret))->call('verify')->assertSet('phase', 'offer');
     $host = request()->getHost();
-    $page->call('offerBegin')->call('offerCreated', (new SoftPasskey($host))->create($page->get('offerOptions')));
-    expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(1)
+    $page->call('offerBegin')->call('offerCreated', (new SoftPasskey($host))->create($page->get('offerOptions')), true);
+    expect(Passkey::query()->where('user_id', $user->id)->sole()->is_discoverable)->toBeTrue()
         ->and(pkAuditWith('auth.passkey.added', $user, 'context', 'after_sign_in'))->toBe(1);
 });
 

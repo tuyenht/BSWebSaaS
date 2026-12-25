@@ -7,7 +7,7 @@
      block's form is drawn while the builder is open ($builderOpen: never for an editor that does not
      open it) and only the chosen one shown, so choosing needs no round trip. A drawer at 1023px and
      below. Takes $builder, $builderOpen, $blocks, $kinds, $schemas, $looks, $blockImageUrls,
-     $goneProducts, $refs, $prose and $localeLabel. --}}
+     $refs, $prose and $localeLabel. --}}
 @php
     $idp = 'pb-';
     $moves = false;
@@ -42,13 +42,14 @@
                 $selName = $isRef ? ($ref['name'] ?? __('entries.ref.gone_name')) : $kind['label'];
             @endphp
             <div class="flex min-h-0 flex-1 flex-col" wire:key="pb-insp-{{ $i }}" x-show="sel === {{ $i }}" style="display: none"
-                 role="group" aria-labelledby="pb-sel-{{ $i }}">
+                 role="group" aria-labelledby="pb-sel-{{ $i }}" data-pb-insp="{{ $i }}" x-on:pb-at="panelAt($event.detail)">
                 <div class="pb-sel">
                     <span class="pb-sel__ic {{ $isRef ? 'bg-[color-mix(in_srgb,var(--color-primary-text)_12%,var(--color-surface))] text-primary-text' : $kind['tint'] }}" aria-hidden="true">
                         <x-bs-admin::icon :name="$isRef ? 'ri-stack' : $kind['icon']" class="size-[calc(1rem+var(--user-text-boost)*0.5)]" />
                     </span>
                     <span class="pb-sel__n" id="pb-sel-{{ $i }}">{{ $selName }}</span>
-                    {{-- «Sao chép khối» and «Bỏ chọn» together at the end, wrapping as one (board 27:694-696) --}}
+                    {{-- one line (board 27:734-738): the name wraps inside its own column, then «Sao chép khối» and
+                         «Bỏ chọn khối» as icons with a tip and a name --}}
                     <span class="pb-sel__acts">
                         {{-- «Sao chép khối»: kept on the server for this member on this website, pasted from «Dán khối
                              đã sao chép» on another page --}}
@@ -56,8 +57,10 @@
                                 title="{{ __('entries.pb.copy') }}" aria-label="{{ __('entries.pb.copy_label') }}">
                             <x-bs-admin::icon name="ri-file-copy" class="size-[calc(0.875rem+var(--user-text-boost)*0.5)]" />
                         </button>
-                        <button type="button" class="pb-ib" x-on:click="deselect()" title="{{ __('entries.pb.deselect_tip') }}" aria-label="{{ __('entries.pb.deselect_label') }}">
-                            <x-bs-admin::icon name="ri-close" class="size-4" />{{ __('entries.pb.deselect') }}
+                        {{-- in the drawer of a narrow screen the one ✕ is «Đóng ngăn»: this one goes back, in words --}}
+                        <button type="button" class="pb-ib pb-ib--sq pb-desel" x-on:click="deselect()" title="{{ __('entries.pb.deselect_tip') }}" aria-label="{{ __('entries.pb.deselect_label') }}">
+                            <x-bs-admin::icon name="ri-close" class="pb-desel__x size-[calc(1.25rem+var(--user-text-boost)*0.5)]" />
+                            <span class="pb-desel__t"><x-bs-admin::icon name="ri-arrow-go-back" class="size-[calc(0.875rem+var(--user-text-boost)*0.5)]" />{{ __('entries.pb.deselect') }}</span>
                         </button>
                     </span>
                 </div>

@@ -578,6 +578,9 @@ it('folds an open change into an entry leaving the website, skipping content tha
         expect($folded)->toBeTrue()
             ->and($entry->fresh()->translationFor('vi')->title)->toBe('Gộp vào bài')
             ->and($entry->fresh()->translationFor('en')->title)->toBe('Bản tin en')
+            // the folded text was never on the website; the other language's still is the one that was
+            ->and($entry->fresh()->translationFor('vi')->status)->toBe('draft')
+            ->and($entry->fresh()->translationFor('en')->status)->toBe('published')
             ->and(changeOf($entry))->toBeNull()
             ->and(EntryRevision::query()->count())->toBe($revisions)
             ->and(AuditLog::query()->where('action', EntryDraftAudit::FOLDED)->sole()->meta)
@@ -720,10 +723,10 @@ it('approves a two-language change within its query budget', function (): void {
         // language the translation read/write and block-usage rebuild (~6), plus the route move and
         // 301 for the one new address (~9); a revision per language (2 each); the storefront search
         // words of each language whose title changed (delete + insert, 2 each); delete, audit and the
-        // author's notice; and, on a website with several languages, one read of when the default
-        // language last changed, for a change that does not name whose share picture it holds. Measured
-        // 45 with all of them. It grows with the languages in the change, never with the site's size.
-        expect($queries)->toBeLessThanOrEqual(45);
+        // author's notice with one read of what the reviewer is on the website; and, on a website with
+        // several languages, one read of when the default language last changed, for a change that does
+        // not name whose share picture it holds. Measured 46 with all of them. It grows with the languages in the change, never with the site's size.
+        expect($queries)->toBeLessThanOrEqual(46);
     });
 });
 

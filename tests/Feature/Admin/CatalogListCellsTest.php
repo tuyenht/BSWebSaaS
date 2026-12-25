@@ -131,7 +131,7 @@ it('asks for a quote when a product has no price', function (): void {
 
         Livewire::actingAs(cellManager())->test(Index::class)
             ->assertSeeHtml('<span class="sp-pr" data-k="ask">'.e(__('catalog.price_ask')).'</span>')
-            ->assertSeeHtml('title="'.e(__('catalog.price_ask_tip')).'"');
+            ->assertSeeHtml('title="'.e(__('catalog.price_ask_tip', ['button' => __('storefront.request_quote', [], 'vi')])).'"');
     });
 });
 
@@ -437,7 +437,7 @@ it('tells a member who may only view on a brochure website so, with no «Đổi�
 
         expect($strip)->not->toBeNull()
             ->and(trim((string) $strip?->querySelector('[data-mode-chip]')?->textContent))->toBe(__('catalog.mode_chip_brochure'))
-            ->and($strip?->querySelector('[title]')?->getAttribute('title'))->toBe(__('catalog.mode_tip_brochure'))
+            ->and($strip?->querySelector('[title]')?->getAttribute('title'))->toBe(__('catalog.mode_tip_brochure', ['button' => __('storefront.request_quote', [], 'vi')]))
             ->and($strip?->querySelector('a[data-mode-change]'))->toBeNull()
             ->and(preg_split('/\s+/', (string) $strip?->querySelector('[data-mode-group]')?->getAttribute('class')))->not->toContain('mb-1')
             ->and((string) $strip?->textContent)->toContain(__('catalog.role_text_view'))->not->toContain(__('catalog.role_text_manage'));
@@ -485,4 +485,23 @@ it('folds the price into its own line under the path, and lets the status column
     $source = (string) file_get_contents(app_path('Modules/Admin/resources/views/livewire/catalog/index.blade.php'));
     expect($source)->toContain('window.bsListFold.nameFold(')
         ->toContain('window.bsListFold.wideFold(window.bsListFold.wideSpare(list), cols, out)');
+});
+
+it('shows the price column of a presenting website with a reference price, and still no stock', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteSetting::query()->create(['group_name' => 'catalog', 'key' => 'display', 'value' => ['reference_price' => true]]);
+        cellProduct('Giới thiệu', ['price' => 100000, 'stock' => 3]);
+
+        $page = Livewire::actingAs(cellManager())->test(Index::class);
+        $html = $page->html();
+
+        expect($html)->toContain('list-c-price')->toContain('<span class="sp-pr" data-k="v">'.cellMoney(100000).'</span>')
+            ->not->toContain('list-c-stock')->not->toContain('sp-stk')->not->toContain('data-for="stock"')
+            ->not->toContain(e(__('catalog.mode_tip_brochure', ['button' => __('storefront.request_quote', [], 'vi')])))
+            ->and($page->viewData('colOptions'))->toBe(['cat', 'price', 'badge'])
+            ->and($page->viewData('sorts'))->toBe(['updated', 'name', 'price_asc', 'price_desc'])
+            ->and($page->viewData('facets')['stock'])->toBe([]);
+        expect(cellStrip($html)?->querySelector('[data-mode-group]')?->getAttribute('title'))
+            ->toBe(__('catalog.reference_price_help', ['button' => __('storefront.request_quote', [], 'vi')]));
+    });
 });

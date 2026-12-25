@@ -72,21 +72,23 @@ final readonly class TrialSiteGuard
      * taken ($locks->site(), which moves the counters first), then the customer's row (before $land reads it:
      * SetSitePlan takes it FOR SHARE, never to be raised to a stronger lock later), then $land puts the
      * website on the plan it falls to (null: it keeps the one it has), then the website is judged as `active`;
-     * refused, it is paused with $meta beside the reason. The verdict, for the caller's audit line (null: no
-     * trial to judge).
+     * refused, it is paused with $meta beside the reason. $land is told whether the website is past the
+     * customer's limit (pastLimit(), as judge() then asks): it goes on the free plan then, whatever plan the
+     * customer has (SetSitePlan::toFreePlan()), so it is judged as every website nobody pays for, never left
+     * open past the limit on a plan its customer pays for others. The verdict, for the caller's audit line (null: no trial to judge).
      *
      * @param  array<string, mixed>  $meta
-     * @param  (Closure(): mixed)|null  $land
+     * @param  (Closure(bool): mixed)|null  $land
      * @return array{trial: string, claim: string|null}|null
      */
     public function fallBack(BillingLocks $locks, int $siteId, array $meta, ?Closure $land = null): ?array
     {
         $locks->site($siteId);
-        $locked = $this->lockCustomer($siteId) !== null;
+        $customer = $this->lockCustomer($siteId);
         if ($land !== null) {
-            $land();
+            $land($customer !== null && $this->pastLimit(Cast::int($customer->id), $siteId));
         }
-        if (! $locked) {
+        if ($customer === null) {
             return null;
         }
         $trial = $this->judge($siteId, 'active');
@@ -118,7 +120,7 @@ final readonly class TrialSiteGuard
             return null;
         }
 
-        if ($this->limit->counted($customerId, $siteId, openOnly: true) >= $this->limit->max($customerId)) {
+        if ($this->pastLimit($customerId, $siteId)) {
             return ['trial' => self::OVER_LIMIT, 'claim' => null];
         }
 
@@ -145,6 +147,16 @@ final readonly class TrialSiteGuard
         event(new PublicSiteChanged($siteId));
 
         return true;
+    }
+
+    /**
+     * Whether the customer has no room under `sites.max` for website $siteId to be open: the one rule for
+     * where a website lands (fallBack()) and whether it may be a trial (judge()). Its other websites still
+     * open and not paid up take the places; a paused one takes none.
+     */
+    private function pastLimit(int $customerId, int $siteId): bool
+    {
+        return $this->limit->counted($customerId, $siteId, openOnly: true) >= $this->limit->max($customerId);
     }
 
     /** The customer of website $siteId (id, owner_user_id, contact_phone), its row locked FOR NO KEY UPDATE; null when there is none. */

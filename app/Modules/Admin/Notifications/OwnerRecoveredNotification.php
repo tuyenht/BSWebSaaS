@@ -6,8 +6,8 @@ namespace App\Modules\Admin\Notifications;
 
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
 use App\Modules\Audit\Facades\Audit;
-use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MailText;
+use App\Modules\Shared\Support\PlatformBrand;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -86,7 +86,7 @@ final class OwnerRecoveredNotification extends Notification implements ShouldBeE
     public function facts(): array
     {
         return [
-            'platform' => Cast::string(config('admin.brand.name')),
+            'platform' => app(PlatformBrand::class)->name(),
             'site' => $this->site,
             'email' => $this->email,
             'reason' => $this->reason,

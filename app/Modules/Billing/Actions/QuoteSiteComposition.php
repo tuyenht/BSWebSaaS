@@ -6,6 +6,7 @@ namespace App\Modules\Billing\Actions;
 
 use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Billing\Support\Catalog;
+use App\Modules\Billing\Support\LargestRemainder;
 use App\Modules\Billing\Support\PriceTiers;
 use App\Modules\Billing\Support\Quote;
 use App\Modules\Billing\Support\QuoteCatalog;
@@ -441,22 +442,7 @@ final class QuoteSiteComposition
             $tiered[$id] = self::amount($feature, $qty);
             $retail += $tiered[$id];
         }
-        $discount = $retail - $price;
-
-        $shares = [];
-        $remainders = [];
-        $given = 0;
-        foreach ($rows as $id => [$feature, $qty]) {
-            $amount = $tiered[$id];
-            $shares[$id] = intdiv($discount * $amount, $retail);
-            $remainders[$id] = ($discount * $amount) % $retail;
-            $given += $shares[$id];
-        }
-        $order = array_keys($remainders);
-        usort($order, static fn (int $a, int $b): int => [$remainders[$b], $a] <=> [$remainders[$a], $b]);
-        foreach (array_slice($order, 0, $discount - $given) as $id) {
-            $shares[$id]++;
-        }
+        $shares = LargestRemainder::share($retail - $price, $tiered);
 
         $labels = QuoteCatalog::labels(array_map(static fn (array $row): string => $row[0]['code'], $rows), $locale);
         $lines = [];

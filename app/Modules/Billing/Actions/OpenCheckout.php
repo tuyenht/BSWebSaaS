@@ -17,6 +17,10 @@ use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Billing\Support\CustomPlan;
 use App\Modules\Billing\Support\OpenedCheckout;
+use App\Modules\Billing\Support\PromotionBill;
+use App\Modules\Billing\Support\PromotionCodes;
+use App\Modules\Billing\Support\PromotionPrice;
+use App\Modules\Billing\Support\PromotionUses;
 use App\Modules\Billing\Support\Quote;
 use App\Modules\Billing\Support\QuoteCatalog;
 use App\Modules\Billing\Support\QuoteLine;
@@ -62,6 +66,13 @@ use Throwable;
  * item locks in one query, returned with the checkout, recorded in its snapshot when it has one and in the
  * Audit line of every opening: a buyer between a price's save and its start is told the new price and its
  * date at checkout (billing-pricing-spec §5).
+ *
+ * A first plan and an order of services take one promotion's code (billing-pricing-spec §13.12); renewals and
+ * plan changes take none. The code is looked up, its attempts limited, before the transaction (PromotionCodes);
+ * inside it the promotion comes off the quote priced under the locks (PromotionBill), its use is recorded with
+ * the checkout, and it is counted last (BillingLocks::promotions()), where an ended or spent one refuses the
+ * whole order. A custom plan's set holds the lines as they were before the promotion: what renews is never
+ * the promotion's price. Without a code nothing here reads or writes a promotion.
  *
  * One transaction (BillingLocks, READ COMMITTED): the items are locked first (FOR KEY SHARE, ascending id,
  * so no price of theirs is scheduled or cancelled meanwhile), then priced under that lock (the quote:
@@ -115,22 +126,30 @@ final readonly class OpenCheckout
     ) {}
 
     /**
-     * A ready plan for the website $siteUlid, paid monthly or for a year ahead.
+     * A ready plan for the website $siteUlid, paid monthly or for a year ahead. $shownVnd: the amount due the
+     * buyer was shown, after the promotion of the code typed; priced at any other under the item locks, nothing
+     * is written (total_changed).
      *
      * @throws AuthorizationException
      * @throws CheckoutRefused
      * @throws QuoteRefused
      */
-    public function plan(User $actor, string $siteUlid, string $planCode, string $cycle, string $returnUrl, string $locale = 'vi'): OpenedCheckout
+    public function plan(User $actor, string $siteUlid, string $planCode, string $cycle, string $returnUrl, string $locale = 'vi', ?int $shownVnd = null, ?string $promotionCode = null): OpenedCheckout
     {
         $site = $this->authorizedSite($actor, $siteUlid);
+        $offer = PromotionCodes::find($actor, $site['tenant'], $promotionCode);
 
-        return $this->open($actor, $site, [$planCode], fn (): Quote => $this->plans->plan($planCode, $cycle, $locale),
+        return $this->open($actor, $site, [$planCode], fn (): Quote => self::shown($this->plans->plan($planCode, $cycle, $locale), $offer === null ? $shownVnd : null),
             static function (BillingLocks $locks, Quote $quote) use ($actor, $site, $cycle): array {
                 $line = $quote->lines[0] ?? throw new LogicException('A plan quote has its plan line.');
 
                 return [...self::holdPending($locks, $actor, $site, $line->itemId, $line->priceId, $cycle, null), 'set' => null];
-            }, $returnUrl, $locale);
+            }, $returnUrl, $locale, $offer === null ? null : static function (Quote $quote) use ($offer, $cycle, $shownVnd): PromotionPrice {
+                $price = PromotionBill::of($offer, $quote, $cycle);
+                self::shown($price->quote, $shownVnd);
+
+                return $price;
+            });
     }
 
     /**
@@ -152,9 +171,10 @@ final readonly class OpenCheckout
      * @throws CheckoutRefused custom_plan_missing, and those of every checkout
      * @throws QuoteRefused
      */
-    public function composition(User $actor, string $siteUlid, array $features, ?int $commitmentMonths, string $cycle, string $returnUrl, string $locale = 'vi'): OpenedCheckout
+    public function composition(User $actor, string $siteUlid, array $features, ?int $commitmentMonths, string $cycle, string $returnUrl, string $locale = 'vi', ?string $promotionCode = null): OpenedCheckout
     {
         $site = $this->authorizedSite($actor, $siteUlid);
+        $offer = PromotionCodes::find($actor, $site['tenant'], $promotionCode);
         $first = $this->plans->composition($features, $commitmentMonths, $cycle, $locale);
         $exact = self::exactPlan($first);
         $custom = CustomPlan::item();
@@ -188,7 +208,8 @@ final readonly class OpenCheckout
 
                 return [...self::holdPending($locks, $actor, $site, $customId, null, 'monthly', is_int($commitment) ? $commitment : null),
                     'set' => ['words' => Cast::int($ai['words'] ?? null), 'images' => Cast::int($ai['images'] ?? null)]];
-            }, $returnUrl, $locale);
+            }, $returnUrl, $locale, $offer === null ? null : static fn (Quote $quote): PromotionPrice => PromotionBill::of($offer, $quote, $cycle,
+                $custom === null ? null : ['id' => Cast::int($custom->id), 'code' => Cast::string($custom->code)]));
     }
 
     /**
@@ -201,15 +222,17 @@ final readonly class OpenCheckout
      * @throws CheckoutRefused
      * @throws QuoteRefused
      */
-    public function services(User $actor, string $siteUlid, array $items, ?int $commitmentMonths, string $returnUrl, string $locale = 'vi'): OpenedCheckout
+    public function services(User $actor, string $siteUlid, array $items, ?int $commitmentMonths, string $returnUrl, string $locale = 'vi', ?string $promotionCode = null): OpenedCheckout
     {
         $site = $this->authorizedSite($actor, $siteUlid);
+        $offer = PromotionCodes::find($actor, $site['tenant'], $promotionCode);
         // an item code always has a dot (`service.write`: SaveItem, the seeder and the plan listener make no
         // other), so it is never an integer key; an integer key names no item and the quote refuses it
         $codes = array_values(array_filter(array_keys($items), is_string(...)));
 
         return $this->open($actor, $site, $codes, fn (): Quote => $this->orders->handle($items, $commitmentMonths, $locale),
-            static fn (): array => ['purpose' => 'service', 'subscription' => null, 'cycle' => null, 'replaced' => [], 'set' => null], $returnUrl, $locale);
+            static fn (): array => ['purpose' => 'service', 'subscription' => null, 'cycle' => null, 'replaced' => [], 'set' => null], $returnUrl, $locale,
+            $offer === null ? null : static fn (Quote $quote): PromotionPrice => PromotionBill::of($offer, $quote, null));
     }
 
     /**
@@ -287,15 +310,16 @@ final readonly class OpenCheckout
      * @param  list<string>  $codes  the item codes to lock before pricing
      * @param  Closure(list<int>): Quote  $price  priced under the item locks (given the ids locked)
      * @param  Closure(BillingLocks, Quote): array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int, staged?: list<QuoteLine>}|null, bill?: Quote, expires_at?: string}  $subscribe
+     * @param  (Closure(Quote): PromotionPrice)|null  $promote  takes the promotion of the code typed off the bill
      */
-    private function open(?User $actor, array $site, array $codes, Closure $price, Closure $subscribe, string $returnUrl, string $locale): OpenedCheckout
+    private function open(?User $actor, array $site, array $codes, Closure $price, Closure $subscribe, string $returnUrl, string $locale, ?Closure $promote = null): OpenedCheckout
     {
         if ($this->gateway->key() === 'whmcs') {
             throw new CheckoutRefused(CheckoutRefused::GATEWAY_NOT_SUPPORTED);
         }
 
         try {
-            [$opened, $request, $replaced] = BillingLocks::run(function (BillingLocks $locks) use ($actor, $site, $codes, $price, $subscribe, $returnUrl, $locale): array {
+            [$opened, $request, $replaced] = BillingLocks::run(function (BillingLocks $locks) use ($actor, $site, $codes, $price, $subscribe, $returnUrl, $locale, $promote): array {
                 $locked = $locks->itemsByCode($codes);
                 $quote = $price($locked);
                 $lines = $quote->lines;
@@ -318,7 +342,9 @@ final readonly class OpenCheckout
                     usort($lines, static fn (QuoteLine $a, QuoteLine $b): int => $a->itemId <=> $b->itemId);
                 }
 
-                return [...$this->insert($locks, $actor, $site, $quote, $lines, $pending, $holds, $clientRef, $returnUrl, $locale), $holds['replaced']];
+                $promotion = $promote === null ? null : $promote($quote);
+
+                return [...$this->insert($locks, $actor, $site, $quote, $lines, $pending, $holds, $clientRef, $returnUrl, $locale, $promotion), $holds['replaced']];
             });
         } catch (QueryException $e) {
             throw BillingRefusal::checkout($e, $site['id']) ?? $e;
@@ -370,13 +396,30 @@ final readonly class OpenCheckout
     }
 
     /**
-     * The refusals that need no lock, read before anything is written. Gives the customer's client
-     * reference at the gateway.
+     * $quote, when it comes to the amount the buyer was shown ($shownVnd null: not compared).
      *
-     * @param  array{id: int, tenant: int}  $site
+     * @throws CheckoutRefused total_changed
      */
-    private function checkBeforeInsert(array $site, Quote $quote): string
+    public static function shown(Quote $quote, ?int $shownVnd): Quote
     {
+        if ($shownVnd !== null && $quote->totals['amount'] !== $shownVnd) {
+            throw new CheckoutRefused(CheckoutRefused::TOTAL_CHANGED);
+        }
+
+        return $quote;
+    }
+
+    /**
+     * Refuses an amount no order can be opened for now, whoever the customer: for a caller that makes
+     * something before it orders. Reads only.
+     *
+     * @throws CheckoutRefused gateway_not_supported · zero_total · transfer_account_missing · amount_too_large
+     */
+    public function assertPayable(Quote $quote): void
+    {
+        if ($this->gateway->key() === 'whmcs') {
+            throw new CheckoutRefused(CheckoutRefused::GATEWAY_NOT_SUPPORTED);
+        }
         $amount = $quote->totals['amount'];
         if ($amount === 0) {
             throw new CheckoutRefused(CheckoutRefused::ZERO_TOTAL);
@@ -389,13 +432,26 @@ final readonly class OpenCheckout
                 throw new CheckoutRefused(CheckoutRefused::AMOUNT_TOO_LARGE);
             }
         }
+    }
+
+    /**
+     * The refusals that need no lock, read before anything is written. Gives the customer's client
+     * reference at the gateway.
+     *
+     * @param  array{id: int, tenant: int}  $site
+     */
+    private function checkBeforeInsert(array $site, Quote $quote): string
+    {
+        $this->assertPayable($quote);
 
         return $this->accounts->clientRef($site['tenant']) ?? throw new CheckoutRefused(CheckoutRefused::ACCOUNT_MISSING);
     }
 
     /**
      * The checkout and all its lines, a custom plan's set in force and its lines (the same lines, held), the
-     * totals and the sets checked at once, one Audit line; the request the gateway is then asked with.
+     * totals and the sets checked at once, one Audit line; the request the gateway is then asked with. With a
+     * promotion the bill is $promotion's, and its use is recorded; the set in force still holds $lines, the
+     * prices the plan renews at.
      *
      * @param  array{id: int, tenant: int}  $site
      * @param  list<QuoteLine>  $lines  ascending item id
@@ -403,8 +459,14 @@ final readonly class OpenCheckout
      * @param  array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int, staged?: list<QuoteLine>}|null, bill?: Quote, expires_at?: string}  $holds
      * @return array{0: OpenedCheckout, 1: CheckoutRequest}
      */
-    private function insert(BillingLocks $locks, ?User $actor, array $site, Quote $quote, array $lines, array $pending, array $holds, string $clientRef, string $returnUrl, string $locale): array
+    private function insert(BillingLocks $locks, ?User $actor, array $site, Quote $quote, array $lines, array $pending, array $holds, string $clientRef, string $returnUrl, string $locale, ?PromotionPrice $promotion): array
     {
+        $held = $lines;
+        if ($promotion !== null) {
+            $quote = $promotion->quote;
+            $lines = $quote->lines;
+            usort($lines, static fn (QuoteLine $a, QuoteLine $b): int => $a->itemId <=> $b->itemId);
+        }
         $ulid = (string) Str::ulid();
         // the snapshot records the prices waiting to start too: the buyer was told them here
         $snapshot = $quote->composition === null ? null : QuoteCatalog::bounded([...$quote->composition, 'pending' => $pending]);
@@ -435,14 +497,17 @@ final readonly class OpenCheckout
         DB::table('billing_checkout_lines')->insert(array_map(static fn (QuoteLine $l): array => [
             'checkout_id' => $checkoutId, 'item_id' => $l->itemId, 'price_id' => $l->priceId, 'label' => $l->line->label,
             'quantity' => $l->line->quantity, 'unit_price_vnd' => $l->line->unitPriceVnd, 'discount_vnd' => $l->line->discountVnd,
-            'tier_saving_vnd' => $l->tierSavingVnd, 'net_vnd' => $l->line->netVnd, 'tax_code' => $l->line->taxCode->value,
-            'vat_rate_bp' => $l->line->vatRateBp,
+            'tier_saving_vnd' => $l->tierSavingVnd, 'promotion_discount_vnd' => $l->promotionDiscountVnd, 'net_vnd' => $l->line->netVnd,
+            'tax_code' => $l->line->taxCode->value, 'vat_rate_bp' => $l->line->vatRateBp,
         ], $lines));
+        if ($promotion !== null) {
+            PromotionUses::record($locks, $promotion, $site['tenant'], $checkoutId);
+        }
         if ($holds['set'] !== null && $holds['subscription'] !== null) {
             $staged = $holds['set']['staged'] ?? null;
-            $this->holdSet($locks, $holds['subscription'], $checkoutId, $holds['set'], $staged ?? $lines, $staged !== null);
+            $this->holdSet($locks, $holds['subscription'], $checkoutId, $holds['set'], $staged ?? $held, $staged !== null);
         }
-        // the totals against the lines, and a custom plan's sets, now, not at the commit: a wrong line fails
+        // the totals and the promotion's use against the lines, and a custom plan's sets, now, not at the commit: a wrong line fails
         // inside this Action
         DB::statement('SET CONSTRAINTS ALL IMMEDIATE');
 
@@ -454,6 +519,7 @@ final readonly class OpenCheckout
         Catalog::audit($actor, 'billing.checkout.opened', [
             'checkout' => $ulid, 'code' => $code, 'purpose' => $holds['purpose'], 'amount_vnd' => $quote->totals['amount'],
             'pricing_version' => $quote->pricingVersion, 'pending' => $pending,
+            ...($promotion === null ? [] : ['promotion_code' => $promotion->offer->code, 'promotion_discount_vnd' => $promotion->discountVnd]),
         ]);
 
         return [new OpenedCheckout($ulid, $code, $quote->totals['amount'], $expiresAt, null, $pending), $request];

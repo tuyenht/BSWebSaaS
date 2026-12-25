@@ -103,7 +103,8 @@ it('shows a draft’s real product page to a member who manages products, never 
         ->not->toContain('rel="canonical"')
         ->not->toContain('hreflang=')
         ->not->toContain('property="og:')
-        ->not->toContain('application/ld+json');
+        ->not->toContain('application/ld+json')
+        ->not->toContain('name="sf-view"');
 
     $cache = (string) $response->headers->get('Cache-Control');
     $csp = (string) $response->headers->get('Content-Security-Policy');

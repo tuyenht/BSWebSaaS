@@ -252,7 +252,9 @@ it('saves one language of a block in the block editor with the version it read, 
     $block = libraryBlock(1, 'footer', 'Chân trang');
 
     $this->actingAs($editor)->get('http://a.test/admin/blocks/'.$block->ulid.'/edit')->assertOk()
-        ->assertSeeText('Đang sửa khối dùng chung · Chân trang')->assertSeeText('Lưu & quay lại');
+        ->assertSeeText('Đang sửa khối dùng chung · Chân trang')->assertSeeText('Lưu & quay lại')
+        // a screen of its own, without the builder's phone menu: its save stays in the band
+        ->assertDontSee('data-pb-menu-save', false);
 
     app(Tenancy::class)->enter(1, function () use ($editor, $block): void {
         $page = Livewire::actingAs($editor)->test(BlockEditor::class, ['ulid' => $block->ulid])->assertSet('blocks', []);
@@ -432,16 +434,16 @@ it('takes the focus into each «Khối dùng chung» dialog, keeps it there and 
 
         // «Thêm khối»: the name field takes the focus
         $form = libraryDialogBox($page->call('openAdd')->assertSet('formOpen', true)->html(), __('blocks.form_title_new'));
-        expect($form)->toContain('x-trap="open"', 'aria-modal="true"')
+        expect($form)->toContain('x-trap="$drawn(open)"', 'aria-modal="true"')
             ->and($form)->toMatch('/<input[^>]*id="block-name"[^>]*autofocus/');
 
         // «N nơi»: the first control of the dialog (its ✕) takes it
         $usage = libraryDialogBox($page->call('closeForm')->call('showUsage', $block->ulid)->assertSet('usageOpen', true)->html(), __('blocks.usage_title'));
-        expect($usage)->toContain('x-trap="open"', 'aria-modal="true"');
+        expect($usage)->toContain('x-trap="$drawn(open)"', 'aria-modal="true"');
 
         // «Xóa»: «Ở lại» takes it, so Enter never deletes by accident
         $ask = libraryDialogBox($page->call('closeUsage')->call('askDelete', $block->ulid)->assertSet('confirmOpen', true)->html(), __('blocks.del_title'));
-        expect($ask)->toContain('x-trap="up"', 'role="alertdialog"')
+        expect($ask)->toContain('x-trap="$drawn(open)"', 'role="alertdialog"')
             ->and($ask)->toMatch('/<button[^>]*autofocus[^>]*>\s*'.preg_quote(__('blocks.del_stay'), '/').'/');
     });
 

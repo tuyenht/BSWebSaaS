@@ -126,7 +126,7 @@ function praUse(string $ulid, string $customer): int
 {
     $tenant = (int) DB::table('tenants')->where('ulid', $customer)->value('id');
     $item = (int) DB::table('billing_items')->insertGetId(['code' => 'pra.'.Str::lower(Str::random(8)), 'kind' => 'service', 'recurrence' => 'monthly', 'scope' => 'account']);
-    $price = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => now(), 'price_vnd' => 100_000]);
+    $price = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => now(), 'price_vnd' => 110_000]);
     $promotion = praRow($ulid);
 
     return DB::transaction(function () use ($tenant, $item, $price, $promotion): int {
@@ -136,7 +136,7 @@ function praUse(string $ulid, string $customer): int
         ]);
         DB::table('billing_checkout_lines')->insert([
             'checkout_id' => $order, 'item_id' => $item, 'price_id' => $price, 'label' => 'Dịch vụ', 'quantity' => 1,
-            'unit_price_vnd' => 100_000, 'discount_vnd' => 0, 'net_vnd' => 100_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000,
+            'unit_price_vnd' => 110_000, 'discount_vnd' => 10_000, 'promotion_discount_vnd' => 10_000, 'net_vnd' => 100_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000,
         ]);
         DB::table('billing_promotion_redemptions')->insert([
             'ulid' => (string) Str::ulid(), 'promotion_id' => $promotion->id, 'tenant_id' => $tenant, 'checkout_id' => $order, 'discount_vnd' => 10_000, 'offer' => '{}',

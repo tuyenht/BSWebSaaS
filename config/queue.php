@@ -73,6 +73,18 @@ return [
             'after_commit' => false,
         ],
 
+        // The steps of a post written by AI (Admin\Jobs\WritePostStep): one call may take minutes, so the same
+        // server as `redis` under a longer retry_after, above the job's own timeout (300 s). A worker killed in
+        // the middle of a step is noticed when this has passed, and the draft is then marked as stopped by a fault.
+        'redis-ai' => [
+            'driver' => 'redis',
+            'connection' => env('REDIS_QUEUE_CONNECTION', 'default'),
+            'queue' => 'ai',
+            'retry_after' => 360,
+            'block_for' => null,
+            'after_commit' => false,
+        ],
+
         'deferred' => [
             'driver' => 'deferred',
         ],

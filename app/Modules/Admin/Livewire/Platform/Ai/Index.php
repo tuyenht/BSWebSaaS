@@ -1,0 +1,229 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Livewire\Platform\Ai;
+
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
+use App\Modules\Admin\Support\Ai\Console\AiCallFilter;
+use App\Modules\Admin\Support\Ai\Console\AiCallLog;
+use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
+use App\Modules\Admin\Support\Ai\Console\AiConsoleData;
+use App\Modules\Admin\Support\AuditLogFilter;
+use App\Modules\Admin\Support\Staff\PlatformStaffWords;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
+use App\Modules\Tenancy\Context\SiteTime;
+use Illuminate\Contracts\View\View;
+use Illuminate\Database\QueryException;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\Url;
+use Livewire\Component;
+
+/**
+ * «Điều phối AI» (console, read only): what the AI costs this month and what needs attention, the
+ * providers, their models and prices, each job's route, and the log of the calls of every website.
+ * AiConsoleAccess decides the tabs on every request, actions included; staff with none read why, and those
+ * who may not see costs are never sent one. A key is only ever counted here.
+ */
+#[Layout('admin::layouts.platform')]
+final class Index extends Component
+{
+    use ConsoleOnly;
+
+    #[Url(except: AiConsoleAccess::OVERVIEW)]
+    public string $tab = AiConsoleAccess::OVERVIEW;
+
+    /** How the month's cost is split: AiConsoleData::BY_PROVIDER or BY_JOB. */
+    public string $by = AiConsoleData::BY_PROVIDER;
+
+    /** The log: part of a website's name. */
+    #[Url(except: '')]
+    public string $q = '';
+
+    /** The log: a key of AiCallFilter::RESULTS, '' for every call. */
+    #[Url(except: '')]
+    public string $res = '';
+
+    /** The ulid of the call the log's page starts after (older calls) … */
+    #[Url(except: '')]
+    public string $after = '';
+
+    /** … or before (newer calls). */
+    #[Url(except: '')]
+    public string $before = '';
+
+    /** Whether the page on screen is the error card, which has no search box to change the search in. */
+    #[Locked]
+    public bool $failed = false;
+
+    public function boot(): void
+    {
+        abort_unless(app(PlatformAccess::class)->isOperator($this->member()), 403);
+    }
+
+    public function openTab(string $tab): void
+    {
+        abort_unless(in_array($tab, $this->allowedTabs(), true), 403);
+        $this->tab = $tab;
+        if ($this->failed) {
+            $this->wholeLog();
+        }
+        $this->after = $this->before = '';
+        $this->keepFocus();
+    }
+
+    public function updatedQ(): void
+    {
+        $this->mayReadLog();
+        $this->after = $this->before = '';
+    }
+
+    public function pick(string $result): void
+    {
+        $this->mayReadLog();
+        $this->res = $result;
+        $this->after = $this->before = '';
+    }
+
+    /** «Bỏ lọc»: every call again. */
+    public function clearLog(): void
+    {
+        $this->mayReadLog();
+        $this->wholeLog();
+        $this->keepFocus();
+    }
+
+    public function older(string $ulid): void
+    {
+        $this->mayReadLog();
+        $this->after = $ulid;
+        $this->before = '';
+        $this->keepFocus();
+    }
+
+    public function newer(string $ulid): void
+    {
+        $this->mayReadLog();
+        $this->before = $ulid;
+        $this->after = '';
+        $this->keepFocus();
+    }
+
+    public function splitBy(string $by): void
+    {
+        abort_unless(app(AiConsoleAccess::class)->maySeeCost($this->member()), 403);
+        $this->by = $by === AiConsoleData::BY_JOB ? AiConsoleData::BY_JOB : AiConsoleData::BY_PROVIDER;
+    }
+
+    /**
+     * «Thử lại»: read again. The error takes the place of the log's search box, so a search that is itself
+     * too slow would fail for ever: the log is read whole.
+     */
+    public function retry(): void
+    {
+        abort_if($this->allowedTabs() === [], 403);
+        $this->wholeLog();
+        $this->keepFocus();
+    }
+
+    public function render(): View
+    {
+        $user = $this->member();
+        $access = app(AiConsoleAccess::class);
+        $tabs = $access->tabs($user);
+        $this->tab = in_array($this->tab, $tabs, true) ? $this->tab : ($tabs[0] ?? AiConsoleAccess::OVERVIEW);
+        $this->by = $this->by === AiConsoleData::BY_JOB ? AiConsoleData::BY_JOB : AiConsoleData::BY_PROVIDER;
+
+        $filter = AiCallFilter::from($this->q, $this->res);
+        $this->q = $filter->q;
+        $this->res = $filter->result;
+        $this->after = AuditLogFilter::ulidOr($this->after);
+        $this->before = AuditLogFilter::ulidOr($this->before);
+
+        $data = app(AiConsoleData::class);
+        $log = app(AiCallLog::class);
+        $catalog = $today = $calls = $counts = null;
+        $this->failed = false;
+        $cost = 0;
+        $split = [];
+        if ($tabs !== []) {
+            try {
+                // the catalog holds prices: it is not read for whoever has only the log
+                if ($tabs !== [AiConsoleAccess::LOG]) {
+                    $catalog = $data->catalog($this->tab === AiConsoleAccess::ROUTES);
+                }
+                // with no provider entered, the cost also decides what needs attention, on every tab
+                if ($this->tab === AiConsoleAccess::OVERVIEW || $catalog?->providers->isEmpty()) {
+                    $cost = $data->monthCost();
+                }
+                if ($this->tab === AiConsoleAccess::OVERVIEW) {
+                    $split = $data->monthSplit($this->by, $cost);
+                    $today = $log->today($user);
+                }
+                if ($this->tab === AiConsoleAccess::LOG) {
+                    $calls = $log->page($user, $filter, $this->after, $this->before);
+                    $counts = $log->counts($user, $filter);
+                }
+            } catch (QueryException $e) {
+                report($e);
+                $this->failed = true;
+                $catalog = null;
+            }
+        }
+        if ($calls !== null && $calls['newer'] === null) {
+            $this->after = $this->before = '';
+        }
+
+        $view = view('admin::livewire.platform.ai.index', [
+            'tabs' => $tabs,
+            'manages' => $access->mayManage($user),
+            'seesCost' => $access->maySeeCost($user),
+            'today' => $today,
+            'calls' => $calls,
+            'counts' => $counts,
+            'group' => PlatformStaffWords::group(app(PlatformStaffRoster::class)->roleOf($user) ?? ''),
+            'catalog' => $catalog,
+            'cost' => $cost,
+            'split' => $split,
+            'day' => $data->dayOfMonth(),
+            'time' => app(SiteTime::class),
+        ]);
+        $view->title(__('admin.aic.title'));
+
+        return $view;
+    }
+
+    /** The log from its newest call, of every website and every result. */
+    private function wholeLog(): void
+    {
+        $this->q = $this->res = $this->after = $this->before = '';
+    }
+
+    private function mayReadLog(): void
+    {
+        abort_unless(app(AiConsoleAccess::class)->maySeeLog($this->member()), 403);
+    }
+
+    /** The pressed button may be gone from the new content: the open tab takes the focus then. */
+    private function keepFocus(): void
+    {
+        $this->dispatch('aic-focus', id: 'ai-panel-tab-'.$this->tab);
+    }
+
+    /** @return list<string> */
+    private function allowedTabs(): array
+    {
+        return app(AiConsoleAccess::class)->tabs($this->member());
+    }
+
+    private function member(): User
+    {
+        $user = auth()->user();
+        abort_unless($user instanceof User, 403);
+
+        return $user;
+    }
+}

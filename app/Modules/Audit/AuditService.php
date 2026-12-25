@@ -6,6 +6,7 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Shared\Support\OpenTransaction;
 use App\Modules\Shared\Support\RequestId;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Support\Facades\Auth;
@@ -15,8 +16,8 @@ use Throwable;
 
 /**
  * Audit trail (design.md §29). Best-effort: records every sensitive action
- * (role/permission/entitlement/domain/billing) and never lets its own failure break the
- * business flow. Actor + site + request-id are resolved from context, and during a
+ * (role/permission/entitlement/domain/billing) and does not let its own failure break the
+ * business flow, but for the two cases below. Actor + site + request-id are resolved from context, and during a
  * support session the staff member behind the member's account (impersonator_*) and the
  * session's code (support_session_ulid).
  *
@@ -24,11 +25,14 @@ use Throwable;
  * and a failed statement aborts it — swallowing the error alone would leave the caller's next
  * query failing, or its COMMIT silently rolling back everything the request wrote.
  *
- * The one failure it does not swallow is a concurrency error (deadlock, serialization failure, a
- * transaction already aborted — Shared\Support\ConcurrencyError). Laravel rethrows one raised in
- * the savepoint without rolling back to it, so the caller's transaction is aborted and cannot be
- * rescued here: hiding it would let the caller report success while its COMMIT rolls everything
- * back. It is rethrown so the owner of the transaction rolls back and retries or defers.
+ * Two failures it does not swallow inside a transaction. One is a lost connection, which takes the
+ * transaction with it (OpenTransaction). The other is a concurrency error (deadlock,
+ * serialization failure, a transaction already aborted — Shared\Support\ConcurrencyError). A lock
+ * conflict on the insert is rolled back to the savepoint, so the caller's transaction could go on,
+ * but swallowing it would keep the change with no row. Rethrown, neither stays: a scheduled sweep takes
+ * the unit up again on its next run, and in a web request the person sees a fault and tries again. An aborted
+ * transaction was aborted before the insert, and hiding that would let the caller report success
+ * with nothing to commit.
  *
  * A row about something done goes with the request when that is rolled back. A row about something
  * refused (REFUSALS) stays: the refusal happened, whatever the rest of the request came to.
@@ -82,6 +86,7 @@ final class AuditService
      */
     public function record(string $action, array $context = []): void
     {
+        $open = OpenTransaction::now();
         try {
             $entry = $this->entry($action, $context);
             if (in_array($action, self::REFUSALS, true)) {
@@ -89,9 +94,11 @@ final class AuditService
             }
             $entry->getConnection()->transaction(fn (): bool => $entry->save());
         } catch (Throwable $e) {
-            // Inside a transaction a lock conflict has already aborted it (Laravel rethrows without
-            // rolling back to the savepoint), so the caller must hear about it. At level 0 Laravel
-            // rolled the insert back in full and nothing is left aborted: stay best-effort there.
+            // Inside a transaction its owner hears of a lock conflict, so that no change is kept without
+            // its row, of a transaction already aborted, and of one that went with the connection: all of
+            // it is undone, and what came after would be saved on its own. At level 0 no change waits on
+            // the insert: stay best-effort there.
+            $open->goneThrows($e);
             if (ConcurrencyError::is($e) && (new AuditLog)->getConnection()->transactionLevel() > 0) {
                 throw $e;
             }

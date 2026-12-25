@@ -108,10 +108,13 @@ final class NotificationRows
             'system.storage_near_limit' => ['ri-hard-drive-3', 'warn'],
             'system.domain_problem' => ['ri-global', in_array($sentence, ['recovered', 'secured', 'secured_primary'], true) ? 'ok' : 'danger'],
             'member.access_requested' => ['ri-user-add', 'info'],
+            'member.upgrade_requested' => ['ri-vip-crown-2', 'info'],
             'member.role_changed' => ['ri-shield-user', 'info'],
-            'promotion.submitted' => ['ri-git-pull-request', 'brand'],
-            'promotion.approved' => ['ri-checkbox-circle', 'ok'],
-            'promotion.rejected' => ['ri-arrow-go-back', 'warn'],
+            'system.ai_topup_done' => ['ri-customer-service-2', 'ok'],
+            'ai.topup_requested' => ['ri-customer-service-2', 'warn'],
+            'promotion.submitted' => ['ri-coupon-3', 'warn'],
+            'promotion.approved' => ['ri-checkbox-circle-line', 'ok'],
+            'promotion.rejected' => ['ri-close-circle', 'danger'],
             default => ['ri-information', 'info'],
         };
     }

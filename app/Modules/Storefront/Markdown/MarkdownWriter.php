@@ -498,6 +498,7 @@ final readonly class MarkdownWriter
             'br' => "\n",
             'strong', 'b' => $this->emphasis($node, self::STRONG_OPEN, self::STRONG_CLOSE),
             'em', 'i' => $this->emphasis($node, self::EM_OPEN, self::EM_CLOSE),
+            's', 'del' => $this->emphasis($node, '~~', '~~'),
             'code', 'kbd', 'samp' => $this->inlineCode($node),
             'a' => $this->link($node),
             'img' => $this->picture($node),

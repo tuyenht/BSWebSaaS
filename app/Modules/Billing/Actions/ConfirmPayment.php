@@ -368,8 +368,8 @@ final readonly class ConfirmPayment
             'renew' => ! RenewalCheckouts::stillFits(Cast::int($checkout->id), Cast::int($subscription->id)),
             default => false,
         };
-        // the late days of an order of services, on no subscription and never cancelled for its age, and of a first
-        // plan, cancelled only by the next pass (ExpireBilling), end by the bank's time, whenever staff confirm it
+        // the late days of an order of services, on no subscription and cancelled for its age only while it holds a
+        // promotion's use, and of a first plan, both by a later pass (ExpireBilling), end by the bank's time, whenever staff confirm it
         // (neither time ever changes, so the read before the transaction stands)
         $late = ! $ended && ! $moved && $payable && match (true) {
             $subscription === null => $receivedAt->greaterThan(PaymentDesk::lateUntil($row->expires_at)),

@@ -24,6 +24,7 @@ const PARTS = {
     bsCategories: () => import('./admin-categories.js'),
     bsMenus: () => import('./admin-menus.js'),
     bsEditorSave: () => import('./admin-editor.js'),
+    bsEditPresence: () => import('./admin-edit-presence-strip.js'),
     bsUnsaved: () => import('./admin-unsaved.js'),
     bsSitePreview: () => import('./admin-site-preview.js'),
     bsLangBar: () => import('./admin-lang-bar.js'),
@@ -43,7 +44,10 @@ const PARTS = {
     bsInsPick: () => import('./admin-builder.js'),
     bsPasskey: () => import('./admin-passkey.js'),
     bsPasskeyStep: () => import('./admin-passkey.js'),
+    bsPasskeyFirst: () => import('./admin-passkey-first.js'),
     bsConsentLeave: () => import('./admin-consent-notice.js'),
+    bsViewsChart: () => import('./admin-views-chart.js'),
+    bsViewsDays: () => import('./admin-views-chart.js'),
 };
 
 export function makeLazy({ parts, alpine, reload }) {
@@ -70,6 +74,7 @@ export function makeLazy({ parts, alpine, reload }) {
                     return;
                 }
                 el.setAttribute('data-bs-lazy-failed', '');
+                el.dispatchEvent(new el.ownerDocument.defaultView.CustomEvent('bs-lazy-failed', { bubbles: true }));
             },
         );
     }

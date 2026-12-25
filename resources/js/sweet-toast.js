@@ -30,11 +30,19 @@ function escapeHtml(value) {
     })[c]);
 }
 
+let Swal = null; // the library, once the first toast has loaded it
+let size = null; // watches the height of the toast that stays, while it is up
+
+function clearSpot() {
+    size?.disconnect();
+    document.documentElement.style.removeProperty('--toast-over');
+}
+
 async function bsToast(opts = {}) {
     if (opts.icon === 'error') {
         opts = { ...opts, icon: WARNING_SVG };
     }
-    const { default: Swal } = await import('sweetalert2');
+    Swal = (await import('sweetalert2')).default;
     await Swal.fire({
         toast: true,
         position: 'bottom',
@@ -50,8 +58,17 @@ async function bsToast(opts = {}) {
                   if (x) {
                       Object.assign(x.style, { color: '#fff', width: '44px', height: '44px', margin: '-10px -16px -10px 4px', fontSize: '22px', alignSelf: 'center' });
                   }
+                  // the screen's own message (x-bs-admin::toast) stands 8px above it meanwhile (it is 10px from the
+                  // bottom), also when a turned phone or a larger text makes it taller
+                  if (el.isConnected) { // not when another toast has already taken its place
+                      size = new ResizeObserver(() => {
+                          document.documentElement.style.setProperty('--toast-over', el.offsetHeight + 18 + 'px');
+                      });
+                      size.observe(el);
+                  }
               }
             : undefined,
+        didDestroy: opts.stay ? clearSpot : undefined,
         background: '#212529', // dark slab (design tokens)
         color: '#fff',
         // a refusal carries a sentence: give it a reading width rather than a narrow column on a phone
@@ -69,6 +86,22 @@ document.addEventListener('bs-toast', (event) => {
 });
 
 window.bsToast = bsToast;
+
+// Livewire keeps the page for Back as markup: a toast still up would come back with a close button that does
+// nothing. It goes at once, without its closing animation, before the page is kept. A dialog is left alone.
+document.addEventListener('livewire:navigating', () => {
+    const toast = Swal?.getPopup();
+    if (toast?.classList.contains('swal2-toast')) {
+        toast.style.setProperty('animation', 'none', 'important');
+        toast.style.setProperty('transition', 'none', 'important');
+        Swal.close();
+        document.querySelector('.swal2-container')?.remove(); // one that was already on its way out
+        for (const el of [document.documentElement, document.body]) {
+            el.classList.remove('swal2-shown', 'swal2-toast-shown');
+        }
+        clearSpot();
+    }
+});
 
 // An editor that moved its record to the Trash leaves for the list and says so there (admin-next-toast.js).
 document.addEventListener('livewire:navigated', () => {

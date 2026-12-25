@@ -2,9 +2,11 @@
 
 namespace App\Modules\Admin\Navigation;
 
+use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
 use App\Modules\Admin\Support\Plans\PlanAccess;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Support\Cast;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
@@ -26,7 +28,7 @@ final readonly class PlatformNav
     private const NO_SHELL_TRAIL = [
         'platform.dashboard', 'platform.settings.*',
         'platform.tenants.index', 'platform.sites.index', 'platform.plans.index', 'platform.pricing.index', 'platform.payments.index', 'platform.audit.index',
-        'platform.staff.index',
+        'platform.staff.index', 'platform.ai.index',
     ];
 
     /**
@@ -94,6 +96,10 @@ final readonly class PlatformNav
 
             // [key, visible, route, active pattern, label key, icon]
             $groups = [
+                // the untitled top: «Tổng quan», for all of the platform's staff
+                'top' => [null, [
+                    ['dashboard', $this->platform->isOperator($user), 'platform.dashboard', 'platform.dashboard', 'admin.dashboard', 'ri-dashboard-2'],
+                ]],
                 'customers' => ['admin.platform_nav_customers', [
                     ['tenants', $may('platform.tenants.view'), 'platform.tenants.index', 'platform.tenants.*', 'admin.platform_tenants', 'ri-building-2'],
                     ['sites', $may('platform.sites.view'), 'platform.sites.index', 'platform.sites.*', 'admin.platform_sites', 'ri-window'],
@@ -102,12 +108,13 @@ final readonly class PlatformNav
                     ['plans', $may('platform.billing.manage') || $may('platform.site_types.manage'), 'platform.plans.index', 'platform.plans.*', 'admin.platform_plans', 'ri-price-tag-3'],
                     ['pricing', $may('platform.billing.manage'), 'platform.pricing.index', 'platform.pricing.*', 'admin.platform_pricing', 'ri-calendar-schedule'],
                     ['payments', $may('platform.billing.view'), 'platform.payments.index', 'platform.payments.*', 'admin.payments.title', 'ri-bank-card'],
+                    ['ai', app(AiConsoleAccess::class)->tabs($user) !== [], 'platform.ai.index', 'platform.ai.*', 'admin.aic.title', 'ri-robot-2'],
                 ]],
                 'operations' => ['admin.platform_nav_operations', [
                     ['staff', $may('platform.users.manage'), 'platform.staff.index', 'platform.staff.*', 'staff.title', 'ri-user-star'],
                     ['audit', $may('platform.audit.view'), 'platform.audit.index', 'platform.audit.*', 'admin.platform_audit', 'ri-file-shield-2'],
                     ['support', $may('platform.sites.impersonate'), 'platform.support.index', 'platform.support.*', 'admin.platform_support', 'ri-login-circle'],
-                    ['settings', $isSuper, 'platform.settings.email', 'platform.settings.*', 'admin.platform_settings', 'ri-settings-3'],
+                    ['settings', $isSuper, 'platform.settings.general', 'platform.settings.*', 'admin.platform_settings', 'ri-settings-3'],
                 ]],
             ];
 
@@ -127,7 +134,7 @@ final readonly class PlatformNav
                 }
 
                 if ($items !== []) {
-                    $sections[] = new NavSection(key: $key, label: __($labelKey), items: $items);
+                    $sections[] = new NavSection(key: $key, label: $labelKey === null ? null : Cast::string(__($labelKey)), items: $items);
                 }
             }
 

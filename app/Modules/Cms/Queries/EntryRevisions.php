@@ -7,6 +7,7 @@ namespace App\Modules\Cms\Queries;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryRevision;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Shared\Support\Cast;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
@@ -21,6 +22,9 @@ use Illuminate\Database\Eloquent\Collection;
  *
  * find() takes a ulid and returns the full revision only when it belongs to the current site
  * (global scope + RLS): another site's ulid is simply not found.
+ *
+ * Who saved a version is named as SitePersonName::ofVersion() says, by what they were when they saved it;
+ * a person it does not name is «Người đã rời website».
  *
  * It does NO authorization. Callers gate first through EntryPolicy on the revision's entry —
  * `view` to list or read a revision, `update` to restore one (RestoreEntryRevision checks that
@@ -41,7 +45,7 @@ final readonly class EntryRevisions
         $query = EntryRevision::query()
             ->where('entry_id', $entry->id)
             ->where('locale', $locale)
-            ->with('creator:id,name')
+            ->with(['creator' => SitePersonName::load($entry->site_id)])
             ->orderByDesc('created_at')
             ->orderByDesc('id');
 
@@ -55,7 +59,7 @@ final readonly class EntryRevisions
         }
 
         // One row past the page answers "is there more?" without a second query.
-        $rows = $query->limit($limit + 1)->get(['id', 'ulid', 'site_id', 'entry_id', 'locale', 'kind', 'created_by', 'created_at']);
+        $rows = $query->limit($limit + 1)->get(['id', 'ulid', 'site_id', 'entry_id', 'locale', 'kind', 'created_by', 'by_platform', 'created_at']);
         $hasMore = $rows->count() > $limit;
         $rows = $rows->take($limit)->values();
         $last = $rows->last();
@@ -105,15 +109,16 @@ final readonly class EntryRevisions
     /** This entry's revision in this language with that ulid, within the current site; null otherwise. */
     public function findFor(Entry $entry, string $locale, string $ulid): ?EntryRevision
     {
-        return EntryRevision::query()->where('ulid', $ulid)->where('entry_id', $entry->id)->where('locale', $locale)->with('creator:id,name')->first();
+        return EntryRevision::query()->where('ulid', $ulid)->where('entry_id', $entry->id)->where('locale', $locale)
+            ->with(['creator' => SitePersonName::load($entry->site_id)])->first();
     }
 
     /** @return array{ulid: string, kind: RevisionKind, at: CarbonImmutable, who: string|null} */
     private static function plain(EntryRevision $row): array
     {
-        $name = $row->creator?->name;
+        $who = $row->created_by === null ? null : (SitePersonName::ofVersion($row->creator, $row->by_platform) ?? SitePersonName::left());
 
-        return ['ulid' => $row->ulid, 'kind' => $row->kind, 'at' => $row->created_at, 'who' => is_string($name) && $name !== '' ? $name : null];
+        return ['ulid' => $row->ulid, 'kind' => $row->kind, 'at' => $row->created_at, 'who' => $who];
     }
 
     /**

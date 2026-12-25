@@ -8,8 +8,10 @@ use App\Modules\Admin\Support\NotificationLink;
 use App\Modules\Identity\Models\User;
 use App\Modules\Notifications\Models\PlatformNotification;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
@@ -107,6 +109,22 @@ it('lists the notices by day under two tabs, with the reason of a rejection', fu
     Livewire::actingAs($me)->test(Notifications::class)->call('show', 'chua-doc')
         ->assertSee('Giảm sâu')->assertDontSee('Chào xuân')->call('show', 'duyet-bai')->assertStatus(404);
 });
+
+it('gives each promotion notice a shape and a colour of its own, and a search hint of the console', function (string $kind, string $icon, string $tone): void {
+    $me = cntStaff();
+    cntNotice($me, $kind);
+    preg_match('~\sd="([^"]+)"~', Blade::render('<x-bs-admin::icon :name="$icon" />', ['icon' => $icon]), $shape);
+
+    $html = Livewire::actingAs($me)->test(Notifications::class)->assertSee('Tết 2027, Trần Minh Thư…')->assertDontSee('máy phay 5 trục')->html();
+    // without Livewire's block markers
+    $html = (string) preg_replace('~<!--\[if (?:END)?BLOCK\]><!\[endif\]-->~', '', $html);
+    expect($shape[1] ?? '')->not->toBe('')
+        ->and($html)->toMatch('~<span class="[^"]*\b'.$tone.'\b[^"]*"[^>]*>\s*<svg[^>]*>\s*<path[^>]*\bd="'.preg_quote($shape[1], '~').'"~');
+})->with([
+    'waiting' => ['promotion.submitted', 'ri-coupon-3', 'bg-warning-soft'],
+    'approved' => ['promotion.approved', 'ri-checkbox-circle-line', 'bg-success-soft'],
+    'rejected' => ['promotion.rejected', 'ri-close-circle', 'bg-danger-soft'],
+]);
 
 it('loads more by eight, searches the facts, and marks read with undo', function (): void {
     $me = cntStaff();
@@ -228,9 +246,24 @@ it('costs a console page one count, and nothing for staff no kind is for', funct
         expect($read($super, $path))->toBe(1, $path);
     }
     foreach (['/tenants', '/account'] as $path) {
-        expect($read($support, $path))->toBe(0, $path);
+        expect($read($support, $path))->toBe(1, $path);
+    }
+    // the one kind for support goes with its right
+    app(PlatformAccess::class)->onPlatform(fn () => Role::findByName('support')->revokePermissionTo('platform.ai.requests'));
+    $none = cntStaff('support');
+    foreach (['/tenants', '/account'] as $path) {
+        expect($read($none, $path))->toBe(0, $path);
     }
 });
+
+it('finds a customer\'s request for more AI by the customer and by its code', function (string $typed): void {
+    $support = cntStaff('support');
+    cntNotice($support, 'ai.topup_requested', ['request' => (string) Str::ulid(), 'code' => 'MT-7KQ2XM', 'customer' => 'Cơ khí Phú Thịnh']);
+    cntNotice($support, 'ai.topup_requested', ['request' => (string) Str::ulid(), 'code' => 'MT-ABCDEF', 'customer' => 'Hoa Sen']);
+
+    Livewire::actingAs($support)->test(Notifications::class)->assertSee('Cơ khí Phú Thịnh')->assertSee('Hoa Sen')
+        ->set('q', $typed)->assertSee('Cơ khí Phú Thịnh')->assertDontSee('Hoa Sen');
+})->with(['the customer' => ['phu thinh'], 'the code' => ['mt-7kq2xm']]);
 
 it('says what the console tells about, never a website\'s posts and contacts', function (): void {
     $me = cntStaff();

@@ -11,10 +11,13 @@ use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\VietnameseFold;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -50,8 +53,11 @@ final readonly class LegalDocumentList
     /** The most rows one page takes. */
     public const int MAX_PAGE = 100;
 
+    /** The most years, and the most issuers, choices() offers. */
+    public const int MAX_CHOICES = 200;
+
     /** Columns of legal_document_details a list shows. */
-    private const array COLUMNS = ['entry_id', 'site_id', 'doc_number', 'issued_on', 'effective_on', 'issuer', 'validity'];
+    public const array COLUMNS = ['entry_id', 'site_id', 'doc_number', 'issued_on', 'effective_on', 'issuer', 'validity'];
 
     public function __construct(private SectionResolver $sections) {}
 
@@ -97,15 +103,7 @@ final readonly class LegalDocumentList
             ->orderByDesc('issued_on')
             ->orderBy('entry_id');
 
-        if ($issuer !== null) {
-            $query->whereRaw('legal_document_details.issuer_key = lower(?)', [LegalDocumentData::normalized($issuer)]);
-        }
-        if ($year !== null) {
-            $query->where('issued_on', '>=', sprintf('%04d-01-01', $year))->where('issued_on', '<', sprintf('%04d-01-01', $year + 1));
-        }
-        if ($state !== null) {
-            LegalDocumentDetail::whereState($query, $state);
-        }
+        self::narrow($query, $issuer === null ? [] : [$issuer], $year === null ? [] : [$year], $state === null ? [] : [$state]);
 
         // One row past the page answers "is there more?" without a count.
         $take = $limit + 1;
@@ -143,6 +141,129 @@ final readonly class LegalDocumentList
         return [
             'rows' => $rows,
             'cursor' => $hasMore && $last instanceof LegalDocumentDetail ? $last->entry?->ulid : null,
+        ];
+    }
+
+    /**
+     * Narrows a query of legal_document_details by issuers, years issued and states: any of the values
+     * within a group, every group together; an empty group narrows nothing. The one place these filters
+     * are written: page() and the admin's list both ask it. $table is the name the facts go by in $query
+     * (`ld` after joinDated(), so one index serves the filter and the order).
+     *
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $query
+     * @param  list<string>  $issuers
+     * @param  list<int>  $years
+     * @param  list<string>  $states  as LegalDocumentDetail::whereState() names them
+     * @param  'legal_document_details'|'ld'  $table
+     */
+    public static function narrow(Builder $query, array $issuers, array $years, array $states, string $table = 'legal_document_details'): void
+    {
+        if ($issuers !== []) {
+            $query->where(static function (Builder $any) use ($issuers, $table): void {
+                foreach ($issuers as $issuer) {
+                    $any->orWhereRaw($table.'.issuer_key = lower(?)', [LegalDocumentData::normalized($issuer)]);
+                }
+            });
+        }
+        if ($years !== []) {
+            $query->where(static function (Builder $any) use ($years, $table): void {
+                foreach ($years as $year) {
+                    $any->orWhere(static fn (Builder $one) => $year < 1 || $year > 9998
+                        ? $one->whereRaw('false')
+                        : $one->where($table.'.issued_on', '>=', sprintf('%04d-01-01', $year))
+                            ->where($table.'.issued_on', '<', sprintf('%04d-01-01', $year + 1)));
+                }
+            });
+        }
+        if ($states !== []) {
+            $query->where(static function (Builder $any) use ($states, $table): void {
+                foreach ($states as $state) {
+                    $any->orWhere(static fn (Builder $one) => LegalDocumentDetail::whereState($one, $state, $table));
+                }
+            });
+        }
+    }
+
+    /**
+     * Keeps the posts of a query of entries whose document has a day issued, joined as `ld`: read by
+     * (ld.issued_on DESC, ld.entry_id) they stand in the order of page(), from the same index. The posts
+     * whereUndated() keeps follow them.
+     *
+     * @param  Builder<Entry>  $entries
+     */
+    public static function joinDated(Builder $entries, int $siteId): void
+    {
+        $entries->join('legal_document_details as ld', static fn (JoinClause $facts) => $facts->on('ld.entry_id', '=', 'entries.id')
+            ->where('ld.site_id', '=', $siteId))
+            ->whereNotNull('ld.issued_on');
+    }
+
+    /**
+     * Keeps the posts of a query of entries with no day issued: drafts whose day is not set, and posts
+     * of the section that carry no facts yet (a member must still find those, to finish them).
+     *
+     * @param  Builder<Entry>  $entries
+     */
+    public static function whereUndated(Builder $entries, int $siteId): void
+    {
+        $entries->whereNotExists(static fn (QueryBuilder $facts) => $facts->selectRaw('1')->from('legal_document_details as lu')
+            ->where('lu.site_id', $siteId)
+            ->whereColumn('lu.entry_id', 'entries.id')
+            ->whereNotNull('lu.issued_on'));
+    }
+
+    /**
+     * What the admin's list offers to filter by: the years and the issuers of the documents filed under
+     * the section now (live, or in the Trash when $trashed; only $owner's when given), so no choice lists
+     * nothing. Years newest first; issuers in Vietnamese alphabetical order, as issuers() spells them.
+     *
+     * Each is one statement that steps through its index from one value to the next (a few probes per
+     * value, however many documents), at most MAX_CHOICES steps. A website with more issuers finds the
+     * others by $issuerSearch, a part of the name (case and accents ignored): that read walks the website's
+     * documents once at most.
+     *
+     * @return array{years: list<int>, issuers: list<string>}
+     */
+    public function choices(int $siteId, bool $trashed = false, ?int $owner = null, string $issuerSearch = ''): array
+    {
+        $categories = $this->sections->categoriesOf(LegalDocumentSection::KEY);
+        if ($categories === []) {
+            return ['years' => [], 'issuers' => []];
+        }
+        $listed = 'd.site_id = ? and exists (select 1 from entries e join entry_taxonomies et on et.site_id = e.site_id and et.entry_id = e.id and et.position = 0'
+            ." where e.site_id = d.site_id and e.id = d.entry_id and e.type = 'post' and e.deleted_at ".($trashed ? 'is not null' : 'is null')
+            .' and et.taxonomy_id = any(?::bigint[])'.($owner === null ? '' : ' and e.author_id = ?').')';
+        $bound = [$siteId, '{'.implode(',', $categories).'}', ...($owner === null ? [] : [$owner])];
+        $steps = self::MAX_CHOICES;
+        $needle = VietnameseFold::text(trim($issuerSearch));
+        $named = $needle === '' ? $listed : $listed.' and '.VietnameseFold::sql('d.issuer::text').' like ?';
+        $boundNamed = $needle === '' ? $bound : [...$bound, VietnameseFold::like($needle)];
+
+        $years = DB::select(
+            "with recursive y(day, n) as (
+                (select d.issued_on, 1 from legal_document_details d where d.issued_on is not null and {$listed} order by d.issued_on desc limit 1)
+                union all
+                select (select d.issued_on from legal_document_details d where d.issued_on < make_date(extract(year from y.day)::int, 1, 1) and {$listed}
+                    order by d.issued_on desc limit 1), y.n + 1 from y where y.day is not null and y.n < {$steps})
+             select extract(year from day)::int as value from y where day is not null order by 1 desc",
+            [...$bound, ...$bound],
+        );
+        $issuers = DB::select(
+            "with recursive i(k, name, n) as (
+                (select d.issuer_key, d.issuer::text, 1 from legal_document_details d where d.issuer_key is not null and {$named}
+                    order by d.issuer_key, d.issued_on desc, d.entry_id limit 1)
+                union all
+                select f.issuer_key, f.name, i.n + 1 from i cross join lateral (select d.issuer_key, d.issuer::text as name from legal_document_details d
+                    where d.issuer_key > i.k and {$named} order by d.issuer_key, d.issued_on desc, d.entry_id limit 1) f where i.n < {$steps})
+             select name as value from i order by name collate \"vi-VN-x-icu\", name",
+            [...$boundNamed, ...$boundNamed],
+        );
+
+        return [
+            'years' => array_values(array_map(static fn (mixed $row): int => Cast::int(((array) $row)['value'] ?? 0), $years)),
+            'issuers' => array_values(array_map(static fn (mixed $row): string => Cast::string(((array) $row)['value'] ?? ''), $issuers)),
         ];
     }
 

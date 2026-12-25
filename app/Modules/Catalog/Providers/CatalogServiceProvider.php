@@ -17,6 +17,7 @@ use App\Modules\Catalog\Observers\ProductCountsObserver;
 use App\Modules\Catalog\Observers\ProductTranslationCountsObserver;
 use App\Modules\Catalog\Policies\CatalogPolicy;
 use App\Modules\Catalog\Support\AppRoutePaths;
+use App\Modules\Catalog\Support\NextPriceChange;
 use App\Modules\Catalog\Support\ProductBytesReconciler;
 use App\Modules\Catalog\Support\ProductCountsReconciler;
 use App\Modules\Catalog\Support\ProductGallery;
@@ -27,6 +28,7 @@ use App\Modules\Cms\Routing\CategoryDependents;
 use App\Modules\Cms\Routing\PermalinkKinds;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Contracts\CounterReconciler;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -46,6 +48,8 @@ final class CatalogServiceProvider extends ServiceProvider
         $this->app->scoped(ProductIndexLink::class);
         // The first path segments the application answers on itself, read from the router once per request.
         $this->app->scoped(AppRoutePaths::class);
+        // When a price printed in this response next changes by itself, for the edge's lifetime.
+        $this->app->scoped(NextPriceChange::class);
         // The product totals of "Tổng quan", recounted nightly by counters:reconcile.
         $this->app->tag([ProductCountsReconciler::class], CounterReconciler::TAG);
         // What the products take of the plan's storage, recounted nightly too.
@@ -80,10 +84,9 @@ final class CatalogServiceProvider extends ServiceProvider
         $this->app->make(MenuTargets::class)->register(
             'product',
             'product_id',
-            static fn (Builder $routes): Builder => $routes->whereIn(
-                'product_id',
-                Product::query()->select('products.id')->where('status', 'published'),
-            ),
+            static fn (Builder $routes): Builder => app(PlanWrites::class)->productsShown()
+                ? $routes->whereIn('product_id', Product::query()->select('products.id')->where('status', 'published'))
+                : $routes->whereRaw('false'),   // the website's plan has no products
             static function (array $ids, string $locale): array {
                 $titles = [];
                 foreach (ProductTranslation::query()->whereIn('product_id', $ids)->where('locale', $locale)->get(['product_id', 'name']) as $row) {

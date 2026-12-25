@@ -85,6 +85,20 @@ final readonly class SaveEntryDraft
     }
 
     /**
+     * Whether a save by $actor goes into the entry's pending change (holdsBack) while that change waits for
+     * review: nobody edits it until it is returned.
+     */
+    public function changeLocked(Entry $entry, User $actor): bool
+    {
+        if (! $this->holdsBack($entry, $actor)) {
+            return false;
+        }
+        $change = EntryDraft::query()->where('entry_id', $entry->id)->first();
+
+        return $change !== null && ! $this->workflows->changeIsOpen($this->workflows->forEntry($entry), $change);
+    }
+
+    /**
      * Save one language's text (EntryDraft::LOCALE_FIELDS) and the shared fields
      * (EntryDraft::SHARED_FIELDS) into the change; a field left out keeps the change's value, or
      * the live one. Unknown keys are ignored.
@@ -181,7 +195,7 @@ final readonly class SaveEntryDraft
             if (array_key_exists('page_kind', $readable)) {
                 $sharedNow['page_kind'] = $readable['page_kind'];
             }
-            // Stored as the editor stores a body: each block's type and props, nothing else.
+            // Stored as the editor stores a body: each block's type, props and hidden state, nothing else.
             $textNow['body'] = ['blocks' => $readable['blocks']];
 
             $content['v'] = RecordEntryRevision::FORMAT;

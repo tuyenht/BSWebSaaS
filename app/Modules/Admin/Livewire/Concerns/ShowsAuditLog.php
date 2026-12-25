@@ -13,6 +13,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Tenancy\Context\SiteTime;
 use Closure;
@@ -238,7 +239,7 @@ trait ShowsAuditLog
         $view = view('admin::livewire.platform.audit.index', $data + [
             'failed' => $failed,
             'catalog' => $catalog,
-            'entries' => new AuditEntryView($data['names'], Cast::string(config('admin.brand.name'))),
+            'entries' => new AuditEntryView($data['names'], app(PlatformBrand::class)->name()),
             'siteTime' => app(SiteTime::class),
             'filtering' => $this->filtering(),
             'canPurge' => $this->canPurge(),

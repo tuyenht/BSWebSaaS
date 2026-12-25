@@ -16,8 +16,9 @@ use Illuminate\Support\Facades\Auth;
 
 /**
  * The sign-in page's two calls for a passkey instead of the password (PasskeyFirstSignIn). Each answers
- * the browser with a PasskeyFirstOutcome and draws nothing: the page has no part for it yet. Both ask
- * the switch (PasskeyFirstSwitch) themselves, and refuse before anything else while it is off.
+ * the browser with a PasskeyFirstOutcome and draws nothing: admin-passkey-first.js shows the line that
+ * goes with it (partials/passkey-first-lines). Both ask the
+ * switch (PasskeyFirstSwitch) themselves, and refuse before anything else while it is off.
  *
  * The answer goes through the password form's gates in its order: a look at both ceilings, the bot
  * check, then the try is counted before the passkey is checked. Only a try whose challenge is still good

@@ -26,6 +26,7 @@ use App\Modules\Tenancy\Models\ContentSection;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -626,6 +627,41 @@ describe('a fault', function (): void {
             ->and(iedSaid(iedImport([iedPage('a', 'A'), iedPage('b', 'B'), iedPage('c', 'C')], $writer)))
             ->toBe([['skipped', __('import.already_here')], ['created', null], ['created', null]]);
     });
+
+    it('goes no further when the website or the connection is gone after a fault', function (Closure $gone, array $codes): void {
+        Exceptions::fake();
+        $writer = iedMember();
+        iedWhenWritten('Hỏng', function () use ($gone): void {
+            $done = false;
+            Event::listen(TransactionRolledBack::class, function () use ($gone, &$done): void {
+                if (! $done) {
+                    $done = true;
+                    $gone();
+                }
+            });
+
+            throw new RuntimeException('hỏng khi ghi');
+        });
+
+        expect(iedCodes(iedImport([iedPage('hong', 'Hỏng'), iedPage('b', 'B')], $writer)))->toBe($codes)
+            ->and(iedRows('entries'))->toBe([])
+            ->and(iedRows('import_items'))->toBe([])
+            ->and(iedRows('import_runs')[0]->finished_at)->not->toBeNull();
+    })->with([
+        'the website' => [
+            fn () => DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']),
+            ['website_closed', 'website_closed'],
+        ],
+        'the connection' => [function (): void {
+            $done = false;
+            DB::listen(function (QueryExecuted $query) use (&$done): void {
+                if (! $done && str_contains($query->sql, 'insert into "import_items"')) {
+                    $done = true;
+                    DB::select('select pg_terminate_backend(pg_backend_pid())');
+                }
+            });
+        }, ['connection_lost', 'not_reached']],
+    ]);
 
     it('does not take a page that speaks of a lost connection for one', function (): void {
         Exceptions::fake();

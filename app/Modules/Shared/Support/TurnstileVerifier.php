@@ -44,6 +44,16 @@ final class TurnstileVerifier
     }
 
     /**
+     * For a form that fails closed (sign-up, the report about a website): whether anybody can get past its
+     * check. Without both keys nobody can, except on a developer's machine or in tests (APP_ENV local or
+     * testing), where such a form must work without Cloudflare.
+     */
+    public function passable(): bool
+    {
+        return $this->isConfigured() || app()->environment('local', 'testing');
+    }
+
+    /**
      * @param  bool  $failOpenOnTransportError  When Cloudflare ITSELF is unreachable (network error or
      *                                          5xx), the token could not be verified either way. The storefront keeps failing CLOSED (a lead is
      *                                          captured as spam, recoverable). Login passes true so a Cloudflare outage doesn't lock EVERY admin

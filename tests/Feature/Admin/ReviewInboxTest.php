@@ -101,6 +101,31 @@ it('lets an approve-only role work — no edit rights, and the editor stays shut
     $this->get('http://a.test/tin-tuc/ban-tin')->assertOk();
 });
 
+it('counts the words and paragraphs of the blocks visitors will get, and still lists a hidden one marked', function (): void {
+    $author = User::factory()->create();
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($author, $reviewer): void {
+        grantRole($author, 'author', ['entries.create', 'entries.edit.own', 'entries.submit']);
+        grantRole($reviewer, 'reviewer', ['entries.approve', 'entries.review']);
+        $post = submittedPost(inboxCollection(), $author);
+        $cta = fn (string $heading): array => ['type' => 'cta', 'props' => ['heading' => $heading]];
+        $reader = function (array $blocks) use ($post, $reviewer): array {
+            $post->translations()->update(['body' => json_encode(['blocks' => $blocks])]);
+
+            return Livewire::actingAs($reviewer->fresh())->test(ReviewInbox::class)->set('tab', 'queue')
+                ->call('open', $post->ulid)->viewData('reader');
+        };
+
+        $without = $reader([$cta('Xưởng cơ khí')]);
+        $with = $reader([$cta('Xưởng cơ khí'), $cta('Năm chữ đang được ẩn') + ['disabled' => true]]);
+        expect($with['words'])->toBe($without['words'])->toBeGreaterThan(2)
+            ->and($with['paragraphs'])->toBe($without['paragraphs'])->toBe(1)
+            ->and($with['body'])->toHaveCount(2)
+            ->and($with['body'][1]['t'])->toContain(__('entries.pb.hidden_line', ['block' => '']))->toContain('Năm chữ đang được ẩn');
+    });
+});
+
 it('shows only what is waiting for me — not drafts, not live posts, not another site', function (): void {
     $author = User::factory()->create();
     $reviewer = User::factory()->create();
@@ -1126,6 +1151,28 @@ it('sends the keyboard to the open tab when the control just used is gone', func
         expect($script())->toContain('[data-inbox-tabs] [aria-pressed=true]')->toContain('[data-inbox-empty]');
         $inbox->call('clearFilters');
         expect($script())->toContain('[data-inbox-tabs] [aria-pressed=true]')->not->toContain('[data-inbox-empty]');
+    });
+});
+
+it('keeps the search box in the page while the list is read again, so typing goes on', function (): void {
+    $author = User::factory()->create();
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($author, $reviewer): void {
+        grantRole($author, 'author', ['entries.edit.own', 'entries.submit']);
+        grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
+        submittedPost(inboxCollection(), $author, 'Bài chờ duyệt', 'bai-cho-duyet');
+
+        $html = Livewire::actingAs($reviewer->fresh())->test(ReviewInbox::class)->set('tab', 'queue')->html();
+        expect(preg_match('/<div\b[^>]*\bdata-inbox-panes\b[^>]*>/', $html, $panes))->toBe(1)
+            ->and($panes[0])->toContain('wire:loading.delay.class="sr-only"')->not->toContain('.remove')
+            ->and(strpos($html, 'type="search"'))->toBeGreaterThan((int) strpos($html, $panes[0]))
+            ->and(strpos($html, 'data-inbox-loading'))->toBeGreaterThan((int) strpos($html, 'data-inbox-post'));
+        // what could move or open a post goes for real, so no key reaches it unseen
+        foreach (['data-inbox-rows', 'data-inbox-post'] as $part) {
+            expect(preg_match('/<div\b[^>]*\b'.$part.'\b[^>]*>/', $html, $tag))->toBe(1)
+                ->and($tag[0])->toContain('wire:loading.delay.class="hidden"');
+        }
     });
 });
 

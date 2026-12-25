@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Audit\Support\AuditMonths;
 use App\Modules\Shared\Support\Cast;
@@ -34,7 +35,7 @@ final readonly class AuditEntryView
     private const array TARGET_KEYS = ['hostname', 'name', 'member', 'role'];
 
     /** The keys shown under "Chi tiết", in this order. */
-    private const array DETAIL_KEYS = ['reason', 'minutes', 'why', 'factor', 'provider', 'context', 'hostname', 'role', 'name', 'member', 'was', 'was_status', 'value', 'rows', 'complete', 'confirmed'];
+    private const array DETAIL_KEYS = ['reason', 'minutes', 'why', 'factor', 'provider', 'context', 'hostname', 'role', 'name', 'member', 'was', 'was_status', 'value', 'rows', 'complete', 'confirmed', 'connections_ended'];
 
     /** Values of `why`, `factor`, `provider`, `context`, `confirmed` and `was_status` that have words; any other value is left out. */
     private const array WORDED = [
@@ -108,10 +109,11 @@ final readonly class AuditEntryView
     public function target(AuditLog $row): string
     {
         // a plan feature is stored by its key; only a known one staff may see is named (an internal plan
-        // value never is: FeatureRegistry::listed()), the key itself is never shown
+        // value never is: FeatureRegistry::listed()), in the reader's language; the key itself is never
+        // shown. AuditLogFilter searches by this same name.
         $feature = $row->meta['feature'] ?? null;
         if (is_string($feature) && isset(FeatureRegistry::listed()[$feature])) {
-            return FeatureRegistry::listed()[$feature]['name'];
+            return PlanFeatureText::name($feature);
         }
         // a month of the log removed ('YYYY-MM'), named as the screen writes months
         $month = self::month($row);
@@ -173,7 +175,12 @@ final readonly class AuditEntryView
 
                 continue;
             }
-            $value = $this->worded($key, $meta[$key]);
+            $feature = $meta['feature'] ?? null;
+            // a limit's number has its unit, as on the plan screens
+            $value = in_array($key, ['value', 'was'], true) && is_int($meta[$key]) && is_string($feature)
+                && isset(FeatureRegistry::listed()[$feature]) && PlanFeatureText::isLimit($feature)
+                ? PlanFeatureText::value($feature, $meta[$key])
+                : $this->worded($key, $meta[$key]);
             if ($value !== null) {
                 $details[] = ['label' => __('admin.audit.meta.'.$key), 'value' => $value];
             }

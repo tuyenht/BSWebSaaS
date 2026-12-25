@@ -19,7 +19,7 @@
     // «Dịch»: null when it is not offered; it can run only with the provider's key on a plan with AI words
     $aiOn = $d['ai'] !== null && $d['ai']['on'] && ! $d['ai']['locked'];
     $ai = $d['ai'] === null ? null : [
-        'item' => $m->ulid, 'main' => 'alt', 'on' => $d['ai']['on'], 'locked' => $d['ai']['locked'], 'left' => $d['ai']['left'],
+        'item' => $m->ulid, 'main' => 'alt', 'on' => $d['ai']['on'], 'locked' => $d['ai']['locked'], 'left' => $d['ai']['left'], 'lots' => $d['ai']['lots'],
         'w' => [
             'toMany' => __('entries.ai.to_many'),
             'toOne' => __('entries.ai.to_one'),
@@ -28,7 +28,8 @@
             'failed' => __('entries.ai.err_failed'),
             'quota' => __('entries.ai.quota'),
             'quotaOut' => __('entries.ai.quota_out'),
-            'quotaTip' => __($d['ai']['plan'] !== '' ? 'media.drw.ai_quota_tip' : 'media.drw.ai_quota_tip_no_plan', ['plan' => $d['ai']['plan']]),
+            // bought words carry over, so with any left the sentence no longer says «trong tháng»
+            'quotaTip' => __('media.drw.ai_quota_tip'.($d['ai']['lots'] > 0 ? '_lots' : '').($d['ai']['plan'] !== '' ? '' : '_no_plan'), ['plan' => $d['ai']['plan']]),
             'need' => __('media.drw.ai_need_source', ['name' => $names[$d['source']] ?? $d['source']]),
             'full' => __('media.drw.ai_none_empty'),
             'short' => __('admin.ai_form.short'),
@@ -188,7 +189,7 @@
                     <div class="flex min-w-0 flex-col">
                         <label for="mdrw-alt-{{ $code }}" class="{{ $label }}">
                             {{ __('media.drw.alt') }}
-                            @if ($multi)<span class="rounded bg-surface-muted px-1.5 text-caption font-semibold uppercase text-text-muted">{{ $code }}</span>@endif
+                            @if ($multi)<span class="rounded bg-surface-muted px-1.5 text-caption font-semibold text-text-muted">{{ \App\Modules\Admin\Support\LangName::short($code) }}</span>@endif
                             <span class="ms-auto text-caption font-medium tabular-nums text-text-muted" x-bind:class="count > near && 'font-semibold text-danger-text'" x-text="count + '/{{ \App\Modules\Media\Models\Media::ALT_MAX_LENGTH }}'"></span>
                         </label>
                         <textarea id="mdrw-alt-{{ $code }}" rows="3" maxlength="{{ \App\Modules\Media\Models\Media::ALT_MAX_LENGTH }}" dir="{{ $dir }}" lang="{{ $code }}"
@@ -207,7 +208,7 @@
                     <div class="flex min-w-0 flex-col">
                         <label for="mdrw-title-{{ $code }}" class="{{ $label }}">
                             {{ __('media.drw.title') }}
-                            @if ($multi)<span class="rounded bg-surface-muted px-1.5 text-caption font-semibold uppercase text-text-muted">{{ $code }}</span>@endif
+                            @if ($multi)<span class="rounded bg-surface-muted px-1.5 text-caption font-semibold text-text-muted">{{ \App\Modules\Admin\Support\LangName::short($code) }}</span>@endif
                         </label>
                         <input id="mdrw-title-{{ $code }}" type="text" maxlength="{{ \App\Modules\Media\Models\Media::TITLE_MAX_LENGTH }}" dir="{{ $dir }}" lang="{{ $code }}"
                                wire:model="detailTitle.{{ $code }}" value="{{ is_string($detailTitle[$code] ?? null) ? $detailTitle[$code] : '' }}" data-ai-box="title" data-ai-lang="{{ $code }}" data-orig="{{ $d['base']['title'][$code] ?? '' }}"

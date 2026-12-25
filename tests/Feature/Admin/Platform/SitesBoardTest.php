@@ -235,7 +235,7 @@ it('counts every status group, and filters by status, type and the customer plan
     wsSite('Cũ', 1, ['status' => 'archived', 'site_type_id' => $corp]);
 
     $page = app(SiteDirectory::class)->page('', '', [], [], 20, '', '');
-    expect($page['groups'])->toBe(['all' => 5, 'active' => 3, 'provisioning' => 0, 'suspended' => 1, 'archived' => 1])
+    expect($page['groups'])->toBe(['all' => 5, 'active' => 3, 'provisioning' => 0, 'suspended' => 1, 'paused' => 0, 'archived' => 1])
         ->and($page['types'])->toEqual([$corp => 3, $shop => 2])
         ->and($page['plans'])->toEqual([$pro => 3, $basic => 2]);
 

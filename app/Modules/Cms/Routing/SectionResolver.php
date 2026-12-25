@@ -6,7 +6,6 @@ namespace App\Modules\Cms\Routing;
 
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
-use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\ContentSections;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -213,31 +212,61 @@ final class SectionResolver
 
     /**
      * The other way round: every category whose posts belong to the section with $key, that is the ones
-     * it covers and what lies under them, less what a section nested there takes. resolveMany() judges
-     * each, read fresh and not from the memo, so a category or a section written earlier in this
-     * transaction counts. Empty, after one query, when the site has no such section or it covers nothing;
-     * else one query per level of the tree and three more, however many categories there are.
+     * it covers and what lies under them, less what a section nested there takes. Read fresh and not from
+     * the memo, so a category or a section written earlier in this transaction counts. The covered ones come
+     * first, then level by level. Empty when the site
+     * has no such section or it covers nothing. One query, however deep the tree and many the categories.
      *
      * @return list<int>
      */
     public function categoriesOf(string $key): array
     {
-        $covered = DB::table('content_section_categories as csc')
-            ->join('content_sections as cs', static fn (JoinClause $join) => $join->on('cs.id', '=', 'csc.content_section_id')->on('cs.site_id', '=', 'csc.site_id'))
-            ->where('csc.site_id', $this->current->id())
-            ->where('cs.key', $key)
-            ->orderBy('csc.taxonomy_id')
-            ->pluck('csc.taxonomy_id')
-            ->all();
-        if ($covered === []) {
-            return [];
-        }
-        $candidates = array_keys(TaxonomyTree::branchesOf(array_map(Cast::int(...), array_values($covered))));
+        return array_keys($this->categoriesIn([$key]));
+    }
 
-        return array_keys(array_filter(
-            $this->resolveMany($candidates),
-            static fn (?array $section): bool => ($section['key'] ?? null) === $key,
-        ));
+    /**
+     * categoriesOf() for several sections together, in one query: category id => the key of its section, for
+     * every category whose posts belong to one of them.
+     *
+     * The walk goes down parent_id from the covered categories and stops at every category a section covers
+     * itself (that one starts its own walk when its section is asked for), so a category is reached from its
+     * nearest covered ancestor alone. forCategory() goes up by the stored path and gives the same answer while
+     * the paths follow parent_id (TaxonomyPaths); parent_id, read here, is the source. A loop in the data ends:
+     * it can only lead back to a covered category, where the walk stops. The website's tree is read once and
+     * joined from there: joined to the table itself, each category with a child may cost a read of all the
+     * website's categories.
+     *
+     * @param  non-empty-list<string>  $keys
+     * @return array<int, string>
+     */
+    public function categoriesIn(array $keys): array
+    {
+        $site = $this->current->id();
+        $rows = DB::select(<<<'SQL'
+            with recursive tree as materialized (
+                select id, parent_id from taxonomies where site_id = ? and parent_id is not null
+            ),
+            held(id, section, level) as (
+                select csc.taxonomy_id, cs.key, 0
+                from content_section_categories as csc
+                join content_sections as cs on cs.id = csc.content_section_id and cs.site_id = csc.site_id
+                where csc.site_id = ? and cs.key::text in (select jsonb_array_elements_text(?::jsonb))
+                union all
+                select below.id, held.section, held.level + 1
+                from held
+                join tree as below on below.parent_id = held.id
+                where not exists (select 1 from content_section_categories as own where own.site_id = ? and own.taxonomy_id = below.id)
+            )
+            select id, section from held order by level, id
+            SQL, [$site, $site, json_encode($keys, JSON_THROW_ON_ERROR), $site]);
+
+        $found = [];
+        foreach ($rows as $row) {
+            $row = (array) $row;
+            $found[Cast::int($row['id'] ?? null)] = Cast::string($row['section'] ?? null);
+        }
+
+        return $found;
     }
 
     /**

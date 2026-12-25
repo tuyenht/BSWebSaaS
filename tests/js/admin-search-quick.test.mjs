@@ -103,6 +103,13 @@ test('a post row reads as board 01: the post tile and «Bài viết · Tin tức
     ]);
 });
 
+test('a console staff row has its own tile and shows the role and address', () => {
+    const answer = { groups: [{ key: 'staff', label: 'Nhân sự vận hành', type: null, hits: [{ title: 'Đặng Văn Nam', url: '/staff?q=Nam', meta: 'Nhân viên hỗ trợ · nam@example.test', status: null }] }] };
+    const [row] = quickRows(answer);
+
+    assert.deepEqual([row.icon, row.tone, row.kind], ['staff', 'info', 'Nhân viên hỗ trợ · nam@example.test']);
+});
+
 test('a console row: a customer with its own tile, a website with its address and its status', () => {
     const text = { sites: { active: 'Đang chạy', suspended: 'Tạm ngưng' } };
     const rows = quickRows({ groups: [

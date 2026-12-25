@@ -1170,7 +1170,8 @@
       "props": {
        "heading": "Cookie và bản đồ",
        "paragraphs": [
-        "Website không dùng cookie quảng cáo và không dùng công cụ theo dõi hay phân tích hành vi người xem.",
+        "Website có thể dùng công cụ đếm lượt xem và công cụ quảng cáo của bên khác, như Google, Facebook hoặc TikTok. Các công cụ này có thể đặt cookie trên trình duyệt của bạn.",
+        "Khi cuối trang có mục «Cài đặt cookie», bạn chọn ở đó loại cookie cho phép và đổi lại bất cứ lúc nào.",
         "Cỡ chữ bạn chọn trên website được lưu ngay trên trình duyệt của bạn để lần sau hiển thị đúng; thông tin này không được gửi về cho chúng tôi.",
         "Trang Liên hệ có bản đồ do Google Maps cung cấp. Khi bản đồ hiển thị, Google có thể ghi nhận địa chỉ IP và đặt cookie theo chính sách riêng của Google. Cloudflare cũng có thể dùng cookie kỹ thuật để bảo vệ website và kiểm tra chống thư rác.",
         "Bạn có thể chặn hoặc xóa cookie trong phần cài đặt của trình duyệt."
@@ -2248,8 +2249,8 @@
        "variant": "cards",
        "heading": "Thông tin liên hệ",
        "address": "Số nhà, đường, phường/xã, tỉnh/thành phố",
-       "phone": "tel:0900000000",
-       "email": "mailto:info@example.com",
+       "phone": "0900000000",
+       "email": "info@example.com",
        "zalo": "https://zalo.me/0900000000",
        "hours": "8:00 – 17:30, thứ 2 – thứ 7"
       }
@@ -3757,7 +3758,7 @@
        "variant": "cards",
        "heading": "Địa chỉ sân",
        "address": "Số nhà, đường, phường/xã, tỉnh/thành phố",
-       "phone": "tel:0900000000",
+       "phone": "0900000000",
        "zalo": "https://zalo.me/0900000000",
        "hours": "6:00 – 22:00 hằng ngày"
       }
@@ -4089,7 +4090,7 @@
        "variant": "cards",
        "heading": "Đường đi & liên hệ",
        "address": "Số nhà, đường, phường/xã, tỉnh/thành phố",
-       "phone": "tel:0900000000",
+       "phone": "0900000000",
        "zalo": "https://zalo.me/0900000000",
        "hours": "Nhận phòng 14:00 · Trả phòng 12:00"
       }
@@ -5665,7 +5666,7 @@
        "variant": "cards",
        "heading": "Giờ mở cửa & địa chỉ",
        "address": "Số nhà, đường, phường/xã, tỉnh/thành phố",
-       "phone": "tel:0900000000",
+       "phone": "0900000000",
        "hours": "10:00 – 22:00 hằng ngày",
        "zalo": "https://zalo.me/0900000000"
       }
@@ -5880,7 +5881,7 @@
        "variant": "cards",
        "heading": "Vị trí & liên hệ",
        "address": "Số nhà, đường, phường/xã, tỉnh/thành phố",
-       "phone": "tel:0900000000",
+       "phone": "0900000000",
        "zalo": "https://zalo.me/0900000000",
        "hours": "Lễ tân 24/7"
       }

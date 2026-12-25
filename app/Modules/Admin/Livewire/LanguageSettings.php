@@ -10,6 +10,7 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Actions\ChangeDefaultSiteLocale;
 use App\Modules\Tenancy\Actions\ConfigureSiteLocale;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLocales;
@@ -282,7 +283,7 @@ final class LanguageSettings extends Component
             'limited' => $full && array_any($codes, fn (string $code): bool => ! in_array($code, $this->enabled, true)),
             'over' => count($this->enabled) > $max,
             'previews' => $this->previews($hidden),
-            'supportMail' => Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address')),
+            'supportMail' => app(PlatformBrand::class)->supportEmail(),
             'askTitle' => $asking ? __('admin.lng.ask_'.$this->askKind.'_t', ['name' => $this->label($this->askCode)]) : '',
             'askText' => $asking ? __('admin.lng.ask_'.$this->askKind, ['name' => $this->label($this->askCode), 'code' => $this->askCode]) : '',
             'askOk' => $asking ? __('admin.lng.ask_'.$this->askKind.'_ok') : '',
