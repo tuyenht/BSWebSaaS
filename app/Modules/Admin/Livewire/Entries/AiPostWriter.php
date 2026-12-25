@@ -127,6 +127,9 @@ class AiPostWriter extends Component
     /** @var DraftView|null the draft as this request read it */
     private ?array $draft = null;
 
+    /** Whether the draft look() found belongs to no post while this one is saved: it may be another new post's. */
+    private bool $loose = false;
+
     public function mount(): void
     {
         $this->form = AiPostBriefForm::blank();
@@ -144,7 +147,7 @@ class AiPostWriter extends Component
             // the draft the person left open a moment ago goes on; one from another time is asked about first
             $this->asks = $this->seen === null || $this->asks || $this->seen['ulid'] !== $view['ulid'];
             if ($this->asks) {
-                $this->saw($view);
+                $this->askAbout($view);
             } elseif ($this->step !== 'brief') {
                 $this->show($view);
             }
@@ -299,6 +302,7 @@ class AiPostWriter extends Component
             return view('admin::livewire.entries.ai-post-writer', ['open' => false]);
         }
         $draft = $this->asks || $this->refusal !== '' || $this->step === 'brief' ? null : $this->draft();
+        $draft = $this->asks ? null : $draft;   // reading it may have brought the question up
         if ($draft === null && ! $this->asks && $this->step !== 'brief') {
             $this->forget();
             $this->say(AiPostDrafts::sentence('gone'));
@@ -367,7 +371,7 @@ class AiPostWriter extends Component
     {
         $gone = ! $result['ok'] && $result['draft'] === null && $result['message'] === AiPostDrafts::sentence('gone');
         if ($result['draft'] !== null) {
-            $this->show($result['draft'], $sameRows, $sameRows || (! $result['ok'] && AiPostDrafts::state($result['draft']) === $this->seen));
+            $this->show($result['draft'], $sameRows, $sameRows || (! $result['ok'] && AiPostDrafts::state($result['draft']) === $this->seen), own: $result['ok']);
         } elseif ($gone) {
             $this->forget();
         }
@@ -393,9 +397,21 @@ class AiPostWriter extends Component
         }
     }
 
-    /** @param  DraftView  $view */
-    private function show(array $view, bool $sameRows = false, bool $sameStep = false): void
+    /**
+     * Stand on a draft. One with no post may be that of another new post, open elsewhere, which the first save here
+     * would take away: unless it is the one this panel stands on or has just started ($own), it is asked about first,
+     * and what was typed in the brief stays.
+     *
+     * @param  DraftView  $view
+     */
+    private function show(array $view, bool $sameRows = false, bool $sameStep = false, bool $own = false): void
     {
+        $here = $this->seen !== null && $this->seen['ulid'] === $view['ulid'] && ! $this->fresh;
+        if (! $own && ! $here && ($this->ulid === null || $this->loose)) {
+            $this->askAbout($view);
+
+            return;
+        }
         $this->asks = false;
         $this->fresh = false;
         $this->refusal = '';
@@ -412,6 +428,20 @@ class AiPostWriter extends Component
         if ($this->rows === [] || ($moved && ! $sameRows)) {
             $this->loadRows($view['rows']);
         }
+    }
+
+    /**
+     * «Bạn có bản nháp từ lần trước»: known, but not stood on; nothing of the one before it stays, its rows included.
+     *
+     * @param  DraftView  $view
+     */
+    private function askAbout(array $view): void
+    {
+        $this->saw($view);
+        $this->loadRows([]);
+        $this->closeQuestion();
+        $this->fresh = false;
+        $this->asks = true;
     }
 
     /** @param  DraftView  $view */
@@ -437,7 +467,10 @@ class AiPostWriter extends Component
     /**
      * The person's draft for the post, read anew. A new post may have been saved while the answer that brought its
      * draft was still on its way: that save could not name the draft, so it goes to the post here (AiPostDrafts::tie).
-     * Only the one this panel stands on: none that waits to be asked about, and none another is to be started over. One that could not go to the post for a fault is still shown, and goes at the next look.
+     * Only the one this panel stands on: none that waits to be asked about, and none another is to be started over.
+     * One that could not go to the post for a fault is still shown, and goes at the next look. Where another waits
+     * instead (the answer to a start was lost, or another new post started over in it), it is that one, to be asked
+     * about (show).
      *
      * @return DraftView|null
      */
@@ -459,7 +492,9 @@ class AiPostWriter extends Component
         }
         $waits = $this->drafts()->open($user, null, $this->locale);
 
-        return ($waits['ulid'] ?? null) === $this->seen['ulid'] ? $waits : null;
+        $this->loose = $waits !== null;
+
+        return $waits;
     }
 
     /** The draft as it is now, whatever changed it: the person goes on with it. */

@@ -400,7 +400,7 @@ it('drops no written draft by the keyboard shortcut of the brief, only by its bu
     expect(awpRow()->status)->toBe('outline_queued');
 });
 
-it('starts over no draft that went on in another tab: it shows that one, and says so', function (): void {
+it('starts over no draft that went on in another tab: it asks about that one, and says so', function (): void {
     awpOutlined($this->user);
     $here = awpPanel($this->user);
     awpOn(fn () => $here->call('startOver')->set('form.topic', 'Chủ đề ở đây'));
@@ -408,8 +408,9 @@ it('starts over no draft that went on in another tab: it shows that one, and say
     awpOn(fn () => $there->call('resumeDraft')->call('write', $there->get('seen')));
     awpWork();
 
-    awpOn(fn () => $here->call('start', $here->get('seen'))->assertSet('step', 'draft')->assertSet('notice', __('entries.write_ai.err_changed'))
-        ->assertSee(__('entries.write_ai.job_done', ['all' => 3]))->assertSet('form.topic', 'Chủ đề ở đây'));
+    awpOn(fn () => $here->call('start', $here->get('seen'))->assertSet('step', 'brief')->assertSet('asks', true)->assertSet('notice', __('entries.write_ai.err_changed'))
+        ->assertSeeHtml('data-aw-card="waiting"')->assertSet('form.topic', 'Chủ đề ở đây'));
+    awpOn(fn () => $here->call('resumeDraft')->assertSet('step', 'draft')->assertSee(__('entries.write_ai.job_done', ['all' => 3])));
     expect(awpRow()->status)->toBe('done');
 });
 

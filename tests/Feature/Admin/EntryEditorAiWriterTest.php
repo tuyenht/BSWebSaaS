@@ -805,7 +805,7 @@ it('leaves a draft started over for another new post with that one when the firs
     // the first post's save names the draft its own panel last showed, or names none; that panel then looks
     eawOn(fn () => $first->set('writerDraft', $named ? $draft['ulid'] : null)->call('autosave')->assertHasNoErrors()->assertNotSet('ulid', null));
     expect(eawRow($seen['ulid'])->entry_id)->toBeNull();
-    eawRedrawn($first, $firstPanel)->assertSet('step', 'brief')->assertSet('seen', null)->assertSet('notice', __('entries.write_ai.err_gone'));
+    eawRedrawn($first, $firstPanel)->assertSet('asks', true)->assertSet('seen', $seen)->assertSet('notice', __('entries.write_ai.err_changed'));
     expect(eawRow($seen['ulid'])->entry_id)->toBeNull();
 
     // the second goes on with the outline it asked for, once, and takes it along at its own save
@@ -815,6 +815,55 @@ it('leaves a draft started over for another new post with that one when the firs
     eawRedrawn($second, $secondPanel)->assertSet('step', 'outline')->assertSet('seen', $seen)->assertSet('notice', '');
     Queue::assertPushed(WritePostStep::class, 1);
 })->with(['named by the save' => [true], 'known to the panel only' => [false]]);
+
+it('stands on no draft of another new post unasked, so the first save takes none away', function (string $road): void {
+    eawSection('news');
+    Queue::fake();
+    $draft = eawDraft($this->user, status: $road === 'a redraw' ? AiPostDraftStatus::Done : AiPostDraftStatus::Writing);
+    $c = eawEditor($this->user, ['section' => 'news']);
+    $panel = eawPanel($c, $this->user)->assertSet('asks', true);
+    if ($road === 'a redraw') {
+        // this panel is at its draft when another new post starts over in the same row
+        eawOn(fn () => $panel->call('resumeDraft')->assertSet('step', 'draft'));
+        $started = eawOn(fn (): array => app(AiPostDrafts::class)->start($this->user, new PostBrief(kind: PostKind::Guide, audience: PostAudience::Retail, tone: PostTone::Professional, length: PostLength::Medium, topic: 'Của bài kia', language: 'vi'), null, $draft));
+        expect($started['ok'])->toBeTrue();
+        $theirs = $started['draft']['ulid'];
+        eawOn(fn () => $panel->call('$refresh')->assertSet('notice', __('entries.write_ai.err_changed')));
+    } else {
+        // the other post's draft is still written, and went on a row, when this one asks for an outline
+        $theirs = $draft['ulid'];
+        eawOn(fn () => $panel->call('startOver')->set('form.topic', 'Của bài này'));
+        DB::connection('pgsql_admin')->table('ai_post_drafts')->where('ulid', $theirs)->update(['words_charged' => 900]);
+        eawOn(fn () => $panel->call('start', $draft)->assertSet('step', 'brief')->assertSet('form.topic', 'Của bài này')
+            ->assertSet('notice', __('entries.write_ai.err_one')));
+    }
+    // asked about: what the page names at its first save is none (claim)
+    $panel->assertSet('asks', true)->assertSet('seen.ulid', $theirs)->assertSet('rows', []);
+    eawOn(fn () => $c->set('title', 'Bài này'));
+    eawFirstSave($c);
+    eawRedrawn($c, $panel);
+    expect(eawRow($theirs)->entry_id)->toBeNull();
+})->with(['a refused start', 'a redraw']);
+
+it('asks about the outline whose answer was lost before the post was saved, and charges no second one', function (): void {
+    eawSection('news');
+    Queue::fake();
+    $draft = eawDraft($this->user);
+    $c = eawEditor($this->user, ['section' => 'news']);
+    eawOn(fn () => $c->set('title', 'Bài đầu'));
+    $panel = eawPanel($c, $this->user);
+    eawOn(fn () => $panel->call('resumeDraft')->call('goTo', 'brief')->assertSet('fresh', false));
+    // the start reached the server; the panel never heard of it
+    $new = eawOn(fn (): array => app(AiPostDrafts::class)->start($this->user, new PostBrief(kind: PostKind::Guide, audience: PostAudience::Retail, tone: PostTone::Professional, length: PostLength::Medium, topic: 'Chọn thép', language: 'vi'), null, $draft))['draft'];
+    eawOn(fn () => $c->set('writerDraft', $draft['ulid'])->call('autosave')->assertHasNoErrors()->assertNotSet('ulid', null));
+    expect(eawRow($new['ulid'])->entry_id)->toBeNull();
+
+    eawRedrawn($c, $panel);
+    eawOn(fn () => $panel->call('goTo', 'draft')->assertSet('asks', true)->assertSet('seen.ulid', $new['ulid']));
+    eawOn(fn () => $panel->call('resumeDraft')->assertSet('asks', false)->assertSet('step', 'outline'));
+    expect(eawRow($new['ulid'])->entry_id)->toBe(eawEntryId($c->get('ulid')));
+    Queue::assertPushed(WritePostStep::class, 1);
+});
 
 it('gives the post its draft at the first save although a press on it is not answered yet', function (): void {
     eawSection('news');
