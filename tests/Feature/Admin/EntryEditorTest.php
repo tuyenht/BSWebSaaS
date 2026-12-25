@@ -15,6 +15,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 
 /*
@@ -555,6 +556,16 @@ it('tells in the restore question whether visitors read the restored text at onc
 
         $page->translations()->where('locale', 'en')->update(['status' => 'published']);
         expect([$ask('en')['live'], $ask('en')['statusLine']])->toBe([false, __('entries.rev.ask_status', ['status' => __('entries.ed.pill_lang_closed')])]);
+
+        // and the line after the restore
+        foreach (['vi' => 'entries.rev.done_live', 'en' => 'entries.rev.done_kept'] as $locale => $done) {
+            $version = EntryRevision::query()->where('entry_id', $page->id)->where('locale', $locale)->firstOrFail();
+            $page->translations()->where('locale', $locale)->update(['title' => 'Đổi']);
+            Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => $locale])
+                ->call('loadRevisions')->call('askRestore', $version->ulid)->call('restoreRevision')
+                ->assertDispatched('bs-toast', fn (string $event, array $params): bool => str_starts_with($params['text'], Str::before(__($done), ':at'))
+                    && str_ends_with($params['text'], Str::after(__($done), ':at')));
+        }
     });
 });
 
