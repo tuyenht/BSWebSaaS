@@ -2526,8 +2526,9 @@ final class Account extends Component
     {
         $user = $this->member();
         UserPreferences::reload($user);
+        $state = $this->preferenceState($user);
         $this->dispatch('admin-chrome-changed', attributes: app(AdminChromeResolver::class)->attributes($user),
-            ownTextSize: $this->preferenceState($user)['ownTextSize']);
+            ownTextSize: $state['ownTextSize'], siteTextSize: $state['siteTextSize']);
         $this->savedNote = 'ui';
     }
 

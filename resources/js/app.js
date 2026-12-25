@@ -376,6 +376,14 @@ document.addEventListener('alpine:init', () => {
         schemeAuto: document.documentElement.hasAttribute('data-scheme-auto'),
         // the member chose a text size of their own (else the website's applies)
         ownTextSize: themeConfig().ownTextSize === true || readPendingTheme().text_size !== undefined,
+        // the website's text size (the platform's on the console)
+        siteTextSize: themeConfig().siteTextSize ?? 'md',
+
+        // The size in use is not the website's: the only time «Về mặc định» has something to do.
+        // Without a size of their own a member has the website's, whatever was read last.
+        get textSizeDiffers() {
+            return this.ownTextSize && this.state.text_size !== this.siteTextSize;
+        },
         _queue: Promise.resolve(),
 
         set(field, value) {
@@ -460,6 +468,7 @@ document.addEventListener('alpine:init', () => {
                     const { attributes } = await response.json();
                     const size = this.state.sidebar_size;
                     applyThemeAttributes(withoutPending(attributes));
+                    this.siteTextSize = attributes[themeConfig().axes.text_size?.attr] ?? this.siteTextSize;
                     this.ownTextSize = readPendingTheme().text_size !== undefined;
                     this._read();
                     this._refold(size);
@@ -484,6 +493,8 @@ document.addEventListener('alpine:init', () => {
                         document.documentElement.setAttribute(axes.text_size.attr, attributes[axes.text_size.attr]);
                     }
                     this.ownTextSize = newer;
+                    // with the own size gone, the answer's size is the website's
+                    this.siteTextSize = attributes[axes.text_size.attr];
                     this._read();
                     window.Livewire?.dispatch('admin-look-saved');
                 }
@@ -576,6 +587,12 @@ document.addEventListener('livewire:navigated', () => {
         return;
     }
     theme._read();
+    // the website's text size and whether the member has their own, as the new page knows them
+    const textSize = document.querySelector('meta[name="bs-text-size"]')?.dataset;
+    if (textSize) {
+        theme.siteTextSize = textSize.site;
+        theme.ownTextSize = textSize.own === '1' || readPendingTheme().text_size !== undefined;
+    }
     theme.onSettings = document.querySelector('[data-set-shell]') !== null;
     if (!theme.onSettings) {
         theme.unfolded = false;
@@ -596,6 +613,9 @@ document.addEventListener('admin-chrome-changed', (event) => {
             const size = store.state.sidebar_size;
             if (typeof event.detail.ownTextSize === 'boolean') {
                 store.ownTextSize = event.detail.ownTextSize;
+            }
+            if (typeof event.detail.siteTextSize === 'string') {
+                store.siteTextSize = event.detail.siteTextSize;
             }
             store._read();
             store._refold(size);

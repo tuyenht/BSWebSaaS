@@ -1,0 +1,418 @@
+/*
+ | The «Giao diện» drawer (partials/customizer, components/theme-option) and the four text sizes wherever
+ | they are offered. The card pictures use fixed colours on purpose: each shows one fixed look, so it must
+ | not repaint with the live light or dark scheme; the brand reads its token. The gradients are the bands
+ | the sidebar really draws (admin-chrome.css).
+ */
+
+/* Four text sizes: four equal buttons in one row, or two and two when the row is narrow for the text
+   (em: the box carries the member's text size). Never three and one. */
+.fs-box {
+    container-type: inline-size;
+    font-size: calc(0.875rem + var(--user-text-boost));
+}
+
+.fs-box .fs-four {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: 100%;
+}
+
+.fs-box .fs-four > button {
+    min-width: 0;
+    min-height: var(--spacing-control);
+    padding-inline: 0.25rem;
+    font-size: calc(0.875rem + var(--user-text-boost));
+    overflow-wrap: anywhere;
+}
+
+@media (any-pointer: coarse) {
+    .fs-box .fs-four > button {
+        min-height: var(--spacing-hit);
+    }
+}
+
+@container (max-width: 20em) {
+    .fs-box .fs-four {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.cz-scrim {
+    background: rgb(20 22 26 / 0.35);
+}
+
+.cz-panel {
+    width: min(388px, 100%);
+    box-shadow: -8px 0 40px rgb(20 22 30 / 0.25);
+}
+
+.cz-head,
+.cz-foot {
+    display: flex;
+    flex-shrink: 0;
+    gap: 10px;
+    padding: 14px 20px;
+}
+
+.cz-head {
+    align-items: center;
+    justify-content: space-between;
+    padding-block: 16px;
+    border-bottom: 1px solid var(--color-border);
+}
+
+.cz-foot {
+    border-top: 1px solid var(--color-border);
+}
+
+.cz-title {
+    margin: 0;
+    font-size: calc(0.9375rem + var(--user-text-boost));
+    font-weight: 600;
+    color: var(--color-text-strong);
+}
+
+.cz-sub,
+.cz-d,
+.cz-note {
+    font-size: calc(0.75rem + var(--user-text-boost));
+    line-height: 1.5;
+    color: var(--color-text-muted);
+}
+
+.cz-sub {
+    margin: 0;
+}
+
+.cz-x {
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    border-radius: 7px;
+    background: var(--color-surface-hover);
+    color: var(--color-text-muted);
+    cursor: pointer;
+}
+
+.cz-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 22px;
+    overflow: hidden auto;
+    padding: 20px 10px 20px 22px;
+}
+
+.cz-note {
+    display: flex;
+    gap: 9px;
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--color-primary) 7%, var(--color-surface));
+    color: var(--color-text);
+}
+
+/* icons grow with the text, up to 24px, and are never squeezed */
+.cz-ic {
+    width: min(24px, calc(1rem + var(--user-text-boost)));
+    height: min(24px, calc(1rem + var(--user-text-boost)));
+    flex-shrink: 0;
+}
+
+.cz-ic-lg {
+    width: min(24px, calc(1.25rem + var(--user-text-boost)));
+    height: min(24px, calc(1.25rem + var(--user-text-boost)));
+}
+
+/* the note's icon sits in the middle of its first line */
+.cz-note .cz-ic {
+    margin-top: calc((1.5em - min(24px, 1rem + var(--user-text-boost))) / 2);
+}
+
+.cz-h {
+    margin: 0 0 3px;
+    font-size: calc(0.8125rem + var(--user-text-boost));
+    font-weight: 600;
+    color: var(--color-text-strong);
+}
+
+.cz-h-solo {
+    margin-bottom: 11px;
+}
+
+.cz-d {
+    margin: 0 0 11px;
+}
+
+/* a line under its cards */
+.cz-d-after {
+    margin: 8px 0 0;
+}
+
+.cz-cards {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.cz-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 108px;
+    padding: 5px;
+    border: 1px solid var(--color-border-input);
+    border-radius: 10px;
+    cursor: pointer;
+    transition: border-color 0.15s, background-color 0.15s;
+}
+
+/* the chosen card: a 2px edge in the brand ink (the second pixel is a shadow, so nothing moves), a fill
+   and the tick */
+.cz-card:has(:checked) {
+    border-color: var(--color-primary-text);
+    box-shadow: 0 0 0 1px var(--color-primary-text);
+    background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+}
+
+.cz-card:has(:focus-visible) {
+    outline: var(--focus-ring-width) solid var(--color-focus);
+    outline-offset: var(--focus-ring-offset);
+}
+
+.cz-tick {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    display: none;
+    place-items: center;
+    width: min(24px, calc(1.25rem + var(--user-text-boost)));
+    height: min(24px, calc(1.25rem + var(--user-text-boost)));
+    border: 2px solid var(--color-on-primary);
+    border-radius: 50%;
+    background: var(--color-primary);
+    color: var(--color-on-primary);
+    box-shadow: 0 1px 5px rgb(0 0 0 / 0.3);
+}
+
+.cz-card:has(:checked) .cz-tick {
+    display: grid;
+}
+
+.cz-ic-tick {
+    width: min(18px, calc(0.75rem + var(--user-text-boost)));
+    height: min(18px, calc(0.75rem + var(--user-text-boost)));
+}
+
+.cz-l {
+    font-size: calc(0.75rem + var(--user-text-boost));
+    font-weight: 500;
+    line-height: 1.35;
+    text-align: center;
+    overflow-wrap: anywhere;
+    color: var(--color-text);
+}
+
+.cz-card:has(:checked) .cz-l {
+    font-weight: 600;
+    color: var(--color-primary-text);
+}
+
+/* A small admin page: the sidebar (--side, --w) under or beside the top bar (--top, --h) on the page. */
+.cz-th {
+    --dark: color-mix(in srgb, var(--color-primary) 72%, #0b1d45);
+    --side: linear-gradient(var(--dark), var(--dark));
+    --top: linear-gradient(#eef1f5 calc(100% - 1px), #e9ebec 0);
+    --w: 30%;
+    --h: 18px;
+    display: block;
+    /* the pictures are the choice: forced colours must not blank them */
+    forced-color-adjust: none;
+    height: 68px;
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    background:
+        var(--side) left top / var(--w) 100% no-repeat,
+        var(--top) right top / calc(100% - var(--w)) var(--h) no-repeat,
+        #f4f5fa;
+}
+
+.cz-th[data-look='scheme:dark'] {
+    --side: linear-gradient(#111a30, #111a30);
+    --top: linear-gradient(#16203a calc(100% - 1px), #24304d 0);
+    border-color: #2a3758;
+    background:
+        var(--side) left top / var(--w) 100% no-repeat,
+        var(--top) right top / calc(100% - var(--w)) var(--h) no-repeat,
+        #0f1729;
+}
+
+.cz-th[data-look='scheme:auto'] {
+    background: linear-gradient(90deg, #f4f5fa 50%, #0f1729 50%);
+}
+
+.cz-th[data-look^='layout_width:'] {
+    --w: 26%;
+    --bar: linear-gradient(#dfe3ea, #dfe3ea);
+    background:
+        var(--side) left top / var(--w) 100% no-repeat,
+        var(--bar) 32px 10px / 50px 4px no-repeat,
+        var(--bar) 32px 19px / 42px 4px no-repeat,
+        var(--bar) 32px 28px / 47px 4px no-repeat,
+        #fff;
+}
+
+/* boxed: the same page between two grey margins */
+.cz-th[data-look='layout_width:boxed'] {
+    background:
+        linear-gradient(#e6e8ef, #e6e8ef) left / 15px 100% no-repeat,
+        linear-gradient(#e6e8ef, #e6e8ef) right / 15px 100% no-repeat,
+        var(--side) 15px top / 22px 100% no-repeat,
+        var(--bar) 45px 10px / 30px 4px no-repeat,
+        var(--bar) 45px 19px / 24px 4px no-repeat,
+        #fff;
+}
+
+.cz-th[data-look='position:fixed'] {
+    background:
+        linear-gradient(#fff calc(100% - 3px), #d9dde5 0, #e4e6ec) top / 100% 20px no-repeat,
+        linear-gradient(#cfd4de, #cfd4de) 6px 25px / 66% 3px no-repeat,
+        linear-gradient(#dde1e8, #dde1e8) 6px 31px / 80% 3px no-repeat,
+        #f4f5fa;
+}
+
+/* scrolls away: a dashed edge under the bar */
+.cz-th[data-look='position:scrollable'] {
+    background:
+        repeating-linear-gradient(90deg, #cfd4de 0 4px, transparent 4px 7px) 0 17px / 100% 1px no-repeat,
+        linear-gradient(#eef1f5, #eef1f5) top / 100% 18px no-repeat,
+        linear-gradient(#cfd4de, #cfd4de) 6px 23px / 86% 3px no-repeat,
+        linear-gradient(#dde1e8, #dde1e8) 6px 29px / 70% 3px no-repeat,
+        linear-gradient(#dde1e8, #dde1e8) 6px 35px / 78% 3px no-repeat,
+        #f4f5fa;
+}
+
+.cz-th[data-look='sidebar_size:lg'] {
+    --w: 32%;
+}
+
+.cz-th[data-look='sidebar_size:sm'] {
+    --w: 14%;
+}
+
+.cz-th[data-look^='sidebar:'],
+.cz-th[data-look^='sidebar_image:'] {
+    --w: 36%;
+    --h: 0px;
+}
+
+.cz-th[data-look='sidebar:light'] {
+    --side: linear-gradient(90deg, #f4f6f9 calc(100% - 1px), #e9ebec 0);
+}
+
+.cz-th[data-look='sidebar:gradient'] {
+    --side: linear-gradient(to right, var(--color-primary), #056d5e);
+}
+
+.cz-th[data-look='sidebar:gradient-2'] {
+    --side: linear-gradient(to right, #036797, #185ad2);
+}
+
+.cz-th[data-look='sidebar:gradient-3'] {
+    --side: linear-gradient(to right, #036797, #056d5e);
+}
+
+.cz-th[data-look='sidebar:gradient-4'] {
+    --side: linear-gradient(to right, #1a1d21, var(--color-primary));
+}
+
+.cz-th[data-look='sidebar_image:img-1'] {
+    --img: url('/images/admin/sidebar/img-1.jpg');
+}
+
+.cz-th[data-look='sidebar_image:img-2'] {
+    --img: url('/images/admin/sidebar/img-2.jpg');
+}
+
+.cz-th[data-look='sidebar_image:img-3'] {
+    --img: url('/images/admin/sidebar/img-3.jpg');
+}
+
+.cz-th[data-look='sidebar_image:img-4'] {
+    --img: url('/images/admin/sidebar/img-4.jpg');
+}
+
+.cz-th[data-look^='sidebar_image:img-'] {
+    background:
+        linear-gradient(rgb(11 29 69 / 0.5), rgb(11 29 69 / 0.5)) left / var(--w) 100% no-repeat,
+        var(--img) left / var(--w) 100% no-repeat,
+        #f4f5fa;
+}
+
+/* the top bar across the whole page, over the sidebar */
+.cz-th[data-look^='topbar:'] {
+    --w: 26%;
+    --h: 22px;
+    --top: linear-gradient(#fff calc(100% - 1px), #e9ebec 0);
+    background:
+        var(--top) top / 100% var(--h) no-repeat,
+        var(--side) left top / var(--w) 100% no-repeat,
+        #f4f5fa;
+}
+
+.cz-th[data-look='topbar:dark'] {
+    --top: linear-gradient(var(--color-primary), var(--color-primary));
+}
+
+/* auto: the brand fill on a phone, the light bar on a computer — half of each */
+.cz-th[data-look='topbar:auto'] {
+    --top: linear-gradient(90deg, var(--color-primary) 50%, #fff 50%);
+    /* with the light bar's line under it, so the white half does not fade into the page */
+    background:
+        linear-gradient(#e9ebec, #e9ebec) 0 calc(var(--h) - 1px) / 100% 1px no-repeat,
+        var(--top) top / 100% var(--h) no-repeat,
+        var(--side) left top / var(--w) 100% no-repeat,
+        #f4f5fa;
+}
+
+.cz-btn {
+    display: inline-flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: var(--spacing-control);
+    padding: 9px;
+    border: 1px solid var(--color-border-input);
+    border-radius: 7px;
+    font-size: calc(0.8125rem + var(--user-text-boost));
+    font-weight: 500;
+    color: var(--color-text);
+    cursor: pointer;
+}
+
+.cz-btn:hover {
+    background: var(--color-surface-hover);
+}
+
+.cz-btn-main,
+.cz-btn-main:hover {
+    border-color: var(--color-primary);
+    background: var(--color-primary);
+    font-weight: 600;
+    color: var(--color-on-primary);
+}
+
+/* a minimum, not a fixed height: beside a label that wraps, the two stay the same height */
+.cz-foot > .cz-btn-main {
+    height: auto;
+}
+
+@media (any-pointer: coarse) {
+    .cz-btn {
+        min-height: var(--spacing-hit);
+    }
+}

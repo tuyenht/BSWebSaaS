@@ -5,6 +5,8 @@
 
 /* Admin chrome value switches (dark scheme, topbar/sidebar presets, zone overrides). */
 @import './admin-chrome.css';
+/* The «Giao diện» drawer and the four text sizes. */
+@import './admin-look.css';
 
 /* Shared record-list rows (<x-bs-admin::list>): layout by the list's own width. */
 @import './admin-list.css';
