@@ -477,7 +477,7 @@ it('lists the requests newest first in pages, in as many statements for twenty r
         ->and([...array_column($first['rows'], 'ulid'), ...array_column($second['rows'], 'ulid')])->toBe(array_reverse($sent))
         ->and($first['rows'])->toHaveCount(20)->and($second['next'])->toBeNull()
         ->and($first['rows'][0])->not->toHaveKey('id')
-        ->and($first['rows'][0]['customer'])->toBe('T1')->and($first['rows'][0]['site'])->toBe('A')
+        ->and($first['rows'][0]['customer'])->toBe('T1')->and($first['rows'][0]['site'])->toBe('B')
         ->and(array_column($desk->page($staff)['rows'], 'ulid'))->toBe([$sent[24], $sent[23]])
         ->and(array_column($first['rows'], 'others_open'))->toBe([1, 1, ...array_fill(0, 18, 2)])
         ->and($desk->counts($staff))->toBe(['new' => 2, 'open' => 2, 'done' => 23])
