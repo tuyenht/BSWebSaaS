@@ -41,7 +41,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
  * website only, for good only to a live page, never in place of one. Visitors follow what it adds at once. The
  * redirects are typed by the application, or looked up among what was imported (ImportedItems::moved).
  *
- * Nothing is asked of the old website: only its name is judged, as for the tools that read it.
+ * Nothing is asked of the old website. Its name may be one of this website by now (OldWebsites::named).
  *
  * The whole list is one transaction. It is not begun later than SECONDS after the call came here, and once begun it
  * is finished: the worker's own limit is 30 seconds (config/octane.php), so 20 are left for RedirectImport::MAX_ROWS
@@ -78,7 +78,7 @@ final class ImportRedirects extends WebsiteTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'source_host' => $schema->string()->description('The host name of the old website, such as www.example.com: no https://, port or path.')->required(),
+            'source_host' => $schema->string()->description('The host name of the old website, such as www.example.com: no https://, port or path. It may lead to this website by now.')->required(),
             'trial' => $schema->boolean()->description('true: only say what would happen. false: add the redirects, for visitors to follow at once.')->required(),
             'from_imported' => $schema->boolean()->description('true: those of the imported pages and posts. Leave it out when you send rows.'),
             'cursor' => $schema->string()->description('Only with from_imported: the next_cursor of the answer before, unchanged.'),
@@ -128,7 +128,7 @@ final class ImportRedirects extends WebsiteTool
                 throw new ToolRefused(ToolProblem::WebsiteClosed);
             }
         });
-        $host = app(OldWebsites::class)->host($connection, Cast::string($input['source_host']))->name;
+        $host = app(OldWebsites::class)->named($connection, Cast::string($input['source_host']));
         $notes->oldHost = $host;
         $trial = $input['trial'] === true;
         if (! $trial) {

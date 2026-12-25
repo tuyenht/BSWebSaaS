@@ -97,6 +97,26 @@ final readonly class OldWebsites
         });
     }
 
+    /**
+     * The old website as one that is only named, not read: a verified name of this website may be it too, for a
+     * domain is often moved here before its old addresses are led on. Who may name it is the caller's to judge.
+     *
+     * @throws ToolRefused
+     */
+    public function named(Connection $connection, string $raw): string
+    {
+        return $this->website->enter($connection, function () use ($raw): string {
+            try {
+                $name = SourceHost::of($raw, [])->name;
+            } catch (WpReadRefused $refused) {
+                throw ToolRefused::reading($refused);
+            }
+            $own = array_map(SourceAddress::host(...), $this->sites->verifiedHostsOfCurrent($this->current));
+
+            return in_array(SourceAddress::host($name), $own, true) || ! $this->sites->isVerifiedHostOfAnySite($name) ? $name : throw new ToolRefused(ToolProblem::SourceIsThisWebsite);
+        });
+    }
+
     /** What an old website is counted by: with and without «www.» are one. */
     public static function limitKey(SourceHost $host): string
     {

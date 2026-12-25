@@ -192,9 +192,17 @@ it('refuses wrong fields by name', function (array $change, string $named): void
     'a field it does not have' => [['external' => true], 'external'],
 ]);
 
-it('takes no name of a website that runs here, nor one that is none', function (string $host, string $code): void {
+it('takes no name of another website that runs here, nor one that is none', function (string $host, string $code): void {
     mcpToolRefused(mcpTool($this->token, 'import_redirects', ['source_host' => $host, 'trial' => true, 'from_imported' => true]), $code);
-})->with(['this one' => ['a.test', 'source_is_this_website'], 'another one here' => ['b.test', 'source_is_this_website'], 'an address' => ['https://cu.example/', 'source_host_invalid']]);
+})->with(['another one here' => ['b.test', 'source_is_this_website'], 'an address' => ['https://cu.example/', 'source_host_invalid']]);
+
+it('leads the old addresses on when the old domain is this website\'s own by now, with or without www', function (string $host): void {
+    mcpRdtMoved('https://a.test/gioi-thieu-cu', '/gioi-thieu');
+
+    expect(mcpRdtSaid(mcpRdtCall($this->token, ['source_host' => $host])))->toBe(['created'])
+        ->and(mcpRdtSaid(mcpRdtCall($this->token, ['source_host' => $host, 'rows' => [['locale' => 'vi', 'from' => 'https://a.test/menu-cu', 'to' => '/gioi-thieu']]])))->toBe(['created'])
+        ->and(mcpRdtHeld())->toBe(['vi /gioi-thieu-cu /gioi-thieu 301', 'vi /menu-cu /gioi-thieu 301']);
+})->with(['a.test', 'www.a.test']);
 
 it('adds nothing for a person who may not change the settings, or a website that is not open', function (): void {
     mcpRdtMoved('https://cu.example/cu', '/moi');
