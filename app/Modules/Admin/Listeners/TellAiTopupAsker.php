@@ -13,12 +13,13 @@ use App\Modules\Notifications\Messages\SiteNotice;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Rbac\Support\MembershipLock;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Support\Facades\Gate;
 use Throwable;
 
 /**
  * Tells whoever asked for more AI words or images what came of it: the bell of the website they asked on, and
- * a mail, each as they chose (NotificationPreferences). Once they have no role on that website any more, or no
- * account, its people who may send such a request are told instead, by the bell alone, in a sentence that does
+ * a mail, each as they chose (NotificationPreferences). Once they may not send such a request there any more, or
+ * have no account, the website's people who may are told instead, by the bell alone, in a sentence that does
  * not call the request theirs. The request is closed by now, so what cannot be sent is reported and never
  * answers the staff with an error; a bell that fails does not hold the mail back.
  */
@@ -33,7 +34,7 @@ final readonly class TellAiTopupAsker
     {
         try {
             $asker = $event->askerId === null ? null : User::query()->find($event->askerId);
-            if ($asker instanceof User && ! MembershipLock::holdsRoleOn($asker, $event->siteId)) {
+            if ($asker instanceof User && ! $this->tenancy->enter($event->siteId, static fn (): bool => self::mayRead($asker, $event->siteId))) {
                 $asker = null;
             }
         } catch (Throwable $e) {
@@ -59,6 +60,16 @@ final readonly class TellAiTopupAsker
         if ($asker instanceof User && ! $asker->hasNoAddress()) {
             (new AiTopupDoneNotification($event->siteId, $event->code, $event->kind, $event->result))->tellAfterCommit($asker);
         }
+    }
+
+    /**
+     * May $asker still read the answer: a role on the website, and the right that sending asks for. Called in
+     * the website's context. Asked of a copy: roles read here must not travel with $asker into the queued mail.
+     */
+    public static function mayRead(User $asker, int $siteId): bool
+    {
+        return MembershipLock::holdsRoleOn($asker, $siteId)
+            && Gate::forUser($asker->withoutRelations())->allows(RequestAiTopup::PERMISSION);
     }
 
     /**

@@ -9,7 +9,6 @@ use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
 use App\Modules\Billing\Support\AiTopupKind;
 use App\Modules\Identity\Models\User;
 use App\Modules\Notifications\Support\NotificationPreferences;
-use App\Modules\Rbac\Support\MembershipLock;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MailText;
 use Illuminate\Bus\Queueable;
@@ -62,10 +61,10 @@ final class AiTopupDoneNotification extends Notification implements ShouldQueue
         return $notifiable instanceof User && NotificationPreferences::wants($notifiable, TellAiTopupAsker::KIND, 'mail') ? ['mail'] : [];
     }
 
-    /** Read when the job runs. */
+    /** Read when the job runs, in the website's context. */
     public function shouldSend(object $notifiable, string $channel): bool
     {
-        return $notifiable instanceof User && MembershipLock::holdsRoleOn($notifiable, Cast::int($this->tenantSiteId));
+        return $notifiable instanceof User && TellAiTopupAsker::mayRead($notifiable, Cast::int($this->tenantSiteId));
     }
 
     public function toMail(object $notifiable): MailMessage

@@ -337,7 +337,11 @@ it('tells the website\'s people who may send a request once the asker is no long
     atMember(1, ['settings.manage'], ['preferences' => ['notifications' => ['system.ai_topup_done' => ['in_app' => false, 'mail' => true]]]]);
     $ulid = atAsk($asker, kind: $kind)['request']['ulid'];
     $admin = DB::connection('pgsql_admin');
-    $what === 'left' ? $admin->table('model_has_roles')->where('model_id', $asker->id)->delete() : $admin->table('users')->where('id', $asker->id)->delete();
+    match ($what) {
+        'left' => $admin->table('model_has_roles')->where('model_id', $asker->id)->delete(),
+        'gone' => $admin->table('users')->where('id', $asker->id)->delete(),
+        'moved' => app(Tenancy::class)->enter(1, fn () => $asker->fresh()?->syncRoles(['role-'.md5('entries.view')])),
+    };
 
     expect(app(CloseAiTopupRequest::class)->handle($staff, $ulid, 'Đã cộng')['done'])->toBeTrue();
 
@@ -347,6 +351,7 @@ it('tells the website\'s people who may send a request once the asker is no long
         ->and(atMails())->toBe(0);
 })->with([
     'taken off the website' => ['left', AiTopupKind::Words, 'Yêu cầu mua thêm từ AI của website đã xong: Đã cộng'],
+    'a role without the right' => ['moved', AiTopupKind::Words, 'Yêu cầu mua thêm từ AI của website đã xong: Đã cộng'],
     'account gone' => ['gone', AiTopupKind::Images, 'Yêu cầu mua thêm ảnh AI của website đã xong: Đã cộng'],
 ]);
 
@@ -435,7 +440,10 @@ it('writes the result in the mail as plain text, in each language', function (st
 it('asks again who the asker is when the mail leaves', function (): void {
     $mail = new AiTopupDoneNotification(1, 'MT-7KQ2XM', AiTopupKind::Words, 'Xong');
 
-    expect($mail->shouldSend(atMember(), 'mail'))->toBeTrue()->and($mail->shouldSend(atMember(2), 'mail'))->toBeFalse();
+    $sends = fn (User $user): bool => app(Tenancy::class)->enter(1, fn (): bool => $mail->shouldSend($user, 'mail'));
+
+    expect($sends($asker = atMember()))->toBeTrue()->and($asker->relationLoaded('roles'))->toBeFalse()
+        ->and($sends(atMember(2)))->toBeFalse()->and($sends(atMember(1, ['entries.view'])))->toBeFalse();
 });
 
 it('lists the requests newest first in pages, in as many statements for twenty rows as for one', function (): void {
