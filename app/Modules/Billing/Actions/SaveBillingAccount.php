@@ -9,6 +9,7 @@ use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Billing\BillingCustomer;
 use App\Modules\Shared\Billing\BuyerKind;
 use App\Modules\Shared\Billing\GatewayUnavailable;
@@ -72,18 +73,19 @@ final readonly class SaveBillingAccount
     /** A character a reader sees: not a space of any kind, not a control, format (zero-width) or combining mark. */
     private const string VISIBLE = '/[^\s\p{Z}\p{Cc}\p{Cf}\p{M}]/u';
 
-    public function __construct(private BillingAccess $access, private BillingGateway $gateway, private OpenCheckout $checkout) {}
+    public function __construct(private BillingAccess $access, private BillingGateway $gateway, private OpenCheckout $checkout, private SupportSession $support) {}
 
     /**
      * @param  array<string, mixed>  $input  buyer_kind (person|company), buyer_name, tax_code, address, invoice_email
      * @return array{created: bool, changed: list<string>} whether the account was added, and the fields written
      *
-     * @throws AuthorizationException without platform.billing.manage
+     * @throws AuthorizationException without platform.billing.manage, or in a support session
      * @throws ValidationException a field refused, with its reason
      * @throws BillingAccountRefused customer_not_found · gateway_unavailable · gateway_conflict · invalid
      */
     public function handle(User $actor, string $tenantUlid, array $input): array
     {
+        $this->support->forbid();
         $this->access->authorize($actor);
         self::outsideTransaction();
 

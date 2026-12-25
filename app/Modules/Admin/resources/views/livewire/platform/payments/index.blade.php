@@ -90,6 +90,7 @@
         @if ($mayRecord)
             @include('admin::livewire.platform.payments.partials.record')
             @include('admin::livewire.platform.payments.partials.settle')
+            @include('admin::livewire.platform.payments.partials.buyer')
         @endif
     @endif
 </div>

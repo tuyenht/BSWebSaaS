@@ -3,7 +3,7 @@
     use App\Modules\Billing\Notifications\PaymentReceived;
 
     // What waits for staff (board 4a): an excess, money not applied to its order, and a paid order whose
-    // customer's invoice details could not be read (its form is not drawn, so it has no button).
+    // customer's invoice details could not be read, put right with «Sửa thông tin» (board 4f).
     $lines = array_map(function (array $r): array {
         $kind = $r['kind'] === 'transfer' && $r['status'] !== 'cancelled' ? 'transfer_other' : $r['kind'];
 
@@ -39,7 +39,11 @@
                         <td class="whitespace-nowrap tabular-nums">{{ $r['when'] }}</td>
                         @if ($mayRecord)
                             <td class="w-px text-right whitespace-nowrap">
-                                @if ($r['kind'] !== 'buyer_details')
+                                @if ($r['kind'] === 'buyer_details')
+                                    <x-bs-admin::button variant="outline" color="secondary" wire:click="openBuyer('{{ $r['key'] }}')" :aria-label="__('admin.payments.buyer_for', ['code' => $r['code']])">
+                                        <x-bs-admin::icon name="ri-edit" class="size-4" />{{ __('admin.payments.buyer_edit') }}
+                                    </x-bs-admin::button>
+                                @else
                                     <x-bs-admin::button variant="outline" color="secondary" wire:click="openSettle('{{ $r['key'] }}')" :aria-label="__('admin.payments.settle_for', ['code' => $r['code']])">
                                         <x-bs-admin::icon name="ri-arrow-right" class="size-4" />{{ __('admin.payments.settle') }}
                                     </x-bs-admin::button>
@@ -64,7 +68,11 @@
                     <dt>{{ __('admin.payments.col_amount') }}</dt><dd class="tabular-nums">@include('admin::livewire.platform.payments.partials.sum')</dd>
                     <dt>{{ __('admin.payments.col_at') }}</dt><dd class="tabular-nums">{{ $r['when'] }}</dd>
                 </dl>
-                @if ($mayRecord && $r['kind'] !== 'buyer_details')
+                @if ($mayRecord && $r['kind'] === 'buyer_details')
+                    <x-bs-admin::button variant="outline" color="secondary" class="mt-auto w-full" wire:click="openBuyer('{{ $r['key'] }}')" :aria-label="__('admin.payments.buyer_for', ['code' => $r['code']])">
+                        <x-bs-admin::icon name="ri-edit" class="size-4" />{{ __('admin.payments.buyer_edit') }}
+                    </x-bs-admin::button>
+                @elseif ($mayRecord)
                     <x-bs-admin::button variant="outline" color="secondary" class="mt-auto w-full" wire:click="openSettle('{{ $r['key'] }}')" :aria-label="__('admin.payments.settle_for', ['code' => $r['code']])">
                         <x-bs-admin::icon name="ri-arrow-right" class="size-4" />{{ __('admin.payments.settle') }}
                     </x-bs-admin::button>

@@ -303,7 +303,7 @@ it('offers no «Xem trên website» for a language not open to visitors, keeps i
 
         $ko = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $product->ulid, 'locale' => 'ko'])
             ->set('name', '드릴 비트')->set('slug', 'deuril-biteu')->call('save')->assertHasNoErrors()
-            ->assertViewHas('publicUrl', null)
+            ->assertViewHas('publicUrl', fn (mixed $value): bool => $value === null)
             ->assertDontSee(__('catalog.view_on_site'))
             ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_starts_with((string) ($params['text'] ?? ''), 'Đã lưu lúc'));
         expect(SiteRoute::query()->where('product_id', $product->id)->where('locale', 'ko')->value('path'))->toBe('/deuril-biteu')
@@ -312,7 +312,7 @@ it('offers no «Xem trên website» for a language not open to visitors, keeps i
         // reopened, it still has no link; its address field knows the live address (a slug change
         // promises its 301), never «có hiệu lực sau khi đăng»
         $reopened = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $product->ulid, 'locale' => 'ko'])
-            ->assertViewHas('publicUrl', null)
+            ->assertViewHas('publicUrl', fn (mixed $value): bool => $value === null)
             ->assertDontSee(__('catalog.view_on_site'));
         $live = (string) $reopened->get('liveUrl');
         preg_match('#<span x-show="live === null"[^>]*>#', $reopened->html(), $notLive);
