@@ -68,7 +68,7 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
             'show_stock' => ['type' => 'bool'],
             'description' => ['type' => 'textarea'],
             'view_all_label' => ['type' => 'text'],
-            'view_all_url' => ['type' => 'url'],
+            'view_all_url' => ['type' => 'url', 'action' => 'view_all_label'],
         ] + SectionProps::LIST_DISPLAY;
     }
 

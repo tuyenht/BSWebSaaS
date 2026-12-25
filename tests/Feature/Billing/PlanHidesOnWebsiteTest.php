@@ -1,6 +1,9 @@
 <?php
 
+use App\Modules\Admin\Support\Builder\ListCount;
+use App\Modules\Admin\Support\Builder\ProductPicker;
 use App\Modules\Admin\Support\ButtonActions;
+use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Components\EntryGridComponent;
@@ -15,6 +18,7 @@ use App\Modules\Cms\Queries\PublishChecklist;
 use App\Modules\Cms\Routing\FormPagePaths;
 use App\Modules\Cms\Support\EntryViewCounter;
 use App\Modules\Cms\Support\HiddenSections;
+use App\Modules\Cms\Support\PostsInLanguage;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Identity\Models\User;
@@ -43,6 +47,7 @@ use App\Modules\Tenancy\Models\SiteModule;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -657,8 +662,13 @@ it('draws a block built on a hidden category as one on an empty category, withou
     });
     $drawn = $draw($at['news']);
 
+    // the read of the category also asks how many versions the language has, over the whole website and
+    // stopping at a limit: that is no read of the category's posts, so only that expression is cut out
+    [$versions] = phwIn(fn (): array => app(PostsInLanguage::class)->column('vi'));
+    $posts = array_filter($read, fn (string $sql): bool => preg_match('/(?:from|join) "?entr(?:ies|y_taxonomies)\b/', str_replace($versions, '', $sql)) === 1);
+
     expect(json_encode($drawn))->toBe(json_encode($expected))
-        ->and(array_values(array_filter($read, fn (string $sql): bool => preg_match('/(?:from|join) "?entr(?:ies|y_taxonomies)\b/', $sql) === 1)))->toBe([]);
+        ->and(array_values($posts))->toBe([]);
 })->with([
     'the list' => [['variant' => 'list']],
     'news cards' => [['variant' => 'news-cards']],
@@ -1020,4 +1030,51 @@ it('says what the website shows in one place: all of it while the plans decide n
     expect(phwIn(fn (): bool => app(PlanWrites::class)->productsShown()))->toBeFalse();
     config(['tenancy.writes_by_plan' => false]);
     expect(phwIn(fn (): bool => app(PlanWrites::class)->productsShown()))->toBeTrue();
+});
+
+it('draws, counts and warns about hand-picked lists by what the plan shows, and offers no product without them', function (): void {
+    $at = phwSite('news');
+    $member = User::factory()->create();
+    phwIn(fn () => grantRole($member, 'phw-picker', ['entries.view', 'catalog.view']));
+    phwPlan(['module.catalog' => false] + PHW_NO_NEWS);
+
+    phwIn(function () use ($at, $member): void {
+        Auth::login($member);
+        $posts = ['source' => 'picked', 'entry_keys' => [$at['first']->ulid, $at['loose']->ulid]];
+        $closed = ['source' => 'picked', 'entry_keys' => [$at['first']->ulid]];
+        $products = ['source' => 'picked', 'product_keys' => [$at['product']->ulid]];
+
+        expect(array_column(app(EntryGridComponent::class)->data($posts + ['locale' => 'vi'])['items'], 'title'))->toBe(['Bài gamma không mục'])
+            ->and(app(EntryGridComponent::class)->data($closed + ['locale' => 'vi'])['items'])->toBe([])
+            ->and(app(ProductGridComponent::class)->data($products + ['locale' => 'vi'])['items'])->toBe([])
+            ->and(app(ListCount::class)->of('entry_grid', $posts, 'vi'))->toBe(1)
+            ->and(app(ListCount::class)->of('product_grid', $products, 'vi'))->toBe(0);
+
+        $blocks = [
+            ['type' => 'entry_grid', 'props' => $posts],
+            ['type' => 'entry_grid', 'props' => $closed],
+            ['type' => 'product_grid', 'props' => $products],
+        ];
+        $items = app(PublishChecklist::class)->check(['vi' => $blocks]);
+        $of = static fn (string $key): array => array_column(array_filter($items, static fn (array $item): bool => str_contains($item['text'], str(__($key, ['block' => '|']))->after('|')->value())), 'index');
+        expect($of('entries.pf.picked_posts_empty'))->toBe([1])
+            ->and($of('entries.pf.picked_products_empty'))->toBe([2])
+            ->and(app(PublishChecklist::class)->errors(['vi' => $blocks]))->toBe([]);
+
+        $picker = app(ProductPicker::class);
+        expect($picker->allowed())->toBeTrue()
+            ->and($picker->shown())->toBeFalse()
+            ->and($picker->results('', [], 'vi'))->toBe([]);
+    });
+
+    // the plan gives the products back: the same list is offered and drawn again
+    phwPlan(PHW_ALL);
+    phwIn(function () use ($at, $member): void {
+        Auth::login($member);
+        $picker = app(ProductPicker::class);
+        $block = ['type' => 'product_grid', 'props' => ['source' => 'picked', 'product_keys' => [$at['product']->ulid]]];
+
+        expect($picker->shown())->toBeTrue()
+            ->and($picker->results('', [], 'vi'))->not->toBe([]);
+    });
 });

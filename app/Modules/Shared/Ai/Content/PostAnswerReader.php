@@ -432,13 +432,15 @@ final class PostAnswerReader
      */
     private static function text(mixed $value, string $name, int $max, string $given, array &$problems): ?string
     {
-        $flaw = is_string($value) ? PostText::flaw($value, $given) : null;
         $text = is_string($value) ? PostText::clean($value) : '';
+        // the length first: what a text holds is looked for in one of a length that is taken
+        $long = mb_strlen($text) > $max;
+        $flaw = is_string($value) && ! $long ? PostText::flaw($value, $given) : null;
         $problem = match (true) {
             ! is_string($value) => 'must be a text.',
             ! PlainText::hasVisible($text) => 'is empty.',
+            $long => 'has '.mb_strlen($text)." characters: write at most {$max}.",
             $flaw !== null => "holds {$flaw}: plain text only.",
-            mb_strlen($text) > $max => 'has '.mb_strlen($text)." characters: write at most {$max}.",
             default => null,
         };
         if ($problem === null) {

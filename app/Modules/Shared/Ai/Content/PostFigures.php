@@ -28,7 +28,11 @@ use RuntimeException;
  *
  * What is not: a whole number up to COUNT_MAX right before a counting word («3 bước», 3つ), the number of a
  * step or part where a heading has it («Bước 2: …», "Step 2 is" at the start of a line), an item's number at
- * the start of a line, a small number in words with no unit («ba cách») and a few names (B2B, 3D, CO2).
+ * the start of a line, a small number in words with no unit («ba cách») and a few names (B2B, 3D, CO2). Of
+ * these the counts are found too when asked for (unsupported(), $counts), as far as they are surely one: «một»
+ * and «không» never are, «năm» and «chín» only before a counting word. With them a date with a month or quarter
+ * in words is a figure («ngày 5 tháng chín»), and «thứ 7» is no other seven. Any other day, month or quarter in
+ * words is told by names(): the words may mean something else.
  *
  * How it is compared: by value, however it is written: «1.500.000 đồng» and «1,5 triệu» are one price, «8h»
  * and «8:00» one time of day. A unit needs the same unit; none is converted («24 tháng», «2 năm»). A number
@@ -48,7 +52,7 @@ use RuntimeException;
  * a figure of the AI again when its value reads otherwise there: «24 tháng» made «2 năm», «tháng 5/2024» made
  * «5/24», «12/24 tháng» made «12/24», «SUS304» made «SUS 304» or «inox 304».
  *
- * @phpstan-type Figure array{kind: FigureKind, start: int, length: int, parts: list<array{string, string}>, pattern: string|null, counted: bool, also: list<array{string, string}>}
+ * @phpstan-type Figure array{kind: FigureKind, start: int, length: int, parts: list<array{string, string}>, pattern: string|null, counted: bool, count: bool, also: list<array{string, string}>}
  * @phpstan-type Known array{values: array<array-key, array<string, true>>, words: string, read: bool}
  */
 final class PostFigures
@@ -161,6 +165,9 @@ final class PostFigures
         .'|[\s\-](?:(?:simple|easy|common|key|main|basic|important|quick|practical|good|big|small|clear|different|most)\s){0,2}(?:steps?|ways?|reasons?|things?|questions?|signs?|types?|kinds?|groups?|parts?|tips?|mistakes?|criteria|factors?|stages?|phases?|principles?|options?|cases?|problems?|causes?|benefits?|lessons?|rules?|points?|ideas?|sections?|features?|habits?)(?![\p{L}])'
         .'|\s?(?:つ|個の|ステップ|種類|項目|个|种|步|点|项|条))';
 
+    /** What follows a «ba» that is no three: father, a rucksack, a cut of pork, a cart. */
+    private const string NO_THREE = '\s(?:mẹ|má|lô|rọi|gác)(?![\p{L}\p{M}])';
+
     /** The words that number a step or a part of a text; those of ORDINAL count nothing else. */
     private const string NUMBERED = '(?:bước|mục|phần|cách|mẹo|ý|câu|điều|lý do|lí do|giai đoạn|bài|chương|khâu|step|part|phase|stage|tip|section|chapter|option|method|reason)';
 
@@ -232,6 +239,44 @@ final class PostFigures
         ['dn', '~(?<![\d.,])(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?'.self::MONTH.'~u'],
     ];
 
+    /**
+     * The dates of DATES that may have words in them, and the day of the week before a date. No other words leave
+     * no doubt that a day, a month or a quarter is named, so no others are figures: names() tells of them.
+     */
+    private const array CALENDAR = [
+        ['w', '~(?<![\p{L}\p{M}\d])thứ\s+(hai|ba|tư|năm|sáu|bảy|bẩy)(?=,?\s+ngày\s+(?:(?:mùng|mồng)\s+)?'.self::DAY_SAID.')~iu'],
+        ['dmy', '~(?<![\p{L}\p{M}\d])(?:ngày|mùng|mồng)\s+('.self::DAY_SAID.')(?:\s+tháng\s+|/(?='.self::MONTH_SAID.'(?![\d/])))('.self::MONTH_SAID.')(?|\s+năm\s+'.self::SHORT_YEAR.'|\s*[/,]\s*'.self::YEAR.'|(?![\d/]))~iu'],
+        ['dmy', '~(?<![\p{L}\p{M}\d.,/])('.self::DAY_BARE.')\s+tháng\s+(?!một|năm\s+(?:tới|này|nay|sau|trước)(?![\p{L}\p{M}])|(?:giêng|chạp)\s+và\s+(?:giêng|chạp|hai)(?![\p{L}\p{M}])|'.self::MONTHS_LISTED.')('.self::MONTH_SAID.')(?|'.self::YEAR_BEHIND.'|(?:'.SpokenNumbers::DAYS_END.'|(?=\s+(?:âm|dương|tại|này|tới|là|năm\s+(?:nay|sau|tới|ngoái|trước))(?![\p{L}\p{M}]))))~iu'],
+        // a feast or an opening is on a day, unless what follows is measured, priced or counted («khai trương 3 tháng
+        // 5 triệu»); and no length of time ends in «giêng» or «chạp»
+        ['dmy', '~(?<=lễ\s|dịp\s|khánh\s|trương\s)('.self::DAY_BARE.')\s+tháng\s+(?!'.self::MONTHS_LISTED.')('.self::MONTH_SAID.')(?|'.self::YEAR_BEHIND.'|(?![\d/]))'.self::MEASURES_NOTHING.'~iu'],
+        ['dm', '~(?<=lễ\s|dịp\s|khánh\s|trương\s)(0?[1-9]|[12]\d|3[01])/(0?[1-9]|1[0-2])(?![\d/]|[.,]\d|\s+giá(?![\p{L}\p{M}]))'.self::MEASURES_NOTHING.'~iu'],
+        ['dm', '~(?<![\p{L}\p{M}\d.,/])('.self::DAY_BARE.')\s+tháng\s+(giêng|chạp)(?![\p{L}\p{M}]|\s+và\s+(?:giêng|chạp|hai)(?![\p{L}\p{M}]))~iu'],
+        ['my', '~(?<![\p{L}\p{M}])tháng\s+(?|('.self::MONTH_SAID.')(?:\s+năm\s+|\s*/\s*)'.self::SHORT_YEAR.'|(giêng|chạp)(?![\p{L}\p{M}]))~iu'],
+        ['qy', '~(?<![\p{L}\p{M}])quý\s+(?|('.self::MONTH_SAID.')(?:\s+năm\s+|\s*/\s*)'.self::SHORT_YEAR.'|(i{1,3}|iv)(?![\p{L}\p{M}]))~iu'],
+    ];
+
+    /** What is counted a day, or counted at an opening. */
+    private const string THINGS = '\s+(?:buổi|bữa|ca|cữ|lần|lượt|chuyến|suất|đơn|khách|người|viên|phần|cái|chiếc|bộ|hộp|gói|cốc|ly)(?![\p{L}\p{M}])';
+
+    /**
+     * «2 tháng 11, 12» and «3 tháng 10, 11 và 12» are months where the list ends or goes on, or one of these words
+     * follows, or «trong» stands before; with any other word («2 tháng 9, 10 khách», «30 tháng 6, 8h») it is a day, and a number of its own.
+     */
+    private const string MONTHS_LISTED = '(?<=(?<!\d)[23]\stháng\s|hai\stháng\s|ba\stháng\s)\d{1,2}(?:,|\s+và(?=\s))\s*(?:0?[1-9]|1[0-2])(?![\d%]|[.,:\/]\d|\s*(?:[\-–—\x7E]|(?:đến|tới)\s)\s*\d)(?:'.SpokenNumbers::DAYS_END.'|(?<=trong\s[23]\stháng\s\d\svà\s\d|trong\s[23]\stháng\s\d,\s\d|trong\s[23]\stháng\s\d{2}\svà\s\d{2}|trong\s[23]\stháng\s\d{2},\s\d{2}|trong\s[23]\stháng\s\d\svà\s\d{2}|trong\s[23]\stháng\s\d,\s\d{2})|(?=(?:,|\s+và)\s+\d|\s+(?:cho|để|với|khi|thì|là|được|sẽ|đều|này|tới|sau|của|tại|ở|giảm|giá|cuối|năm\s+(?:nay|sau|tới|trước|ngoái|\d{4}))(?![\p{L}\p{M}])))';
+
+    /** Behind a month that is one; UNIT stands for unitPattern(), and the year may follow («30 tháng 4 năm nay»). */
+    private const string MEASURES_NOTHING = '(?:(?=\s+(?:năm|giờ\s+vàng|ngày\s+(?:nào|này|mai))(?![\p{L}\p{M}]))|(?!'.self::SCALED.'|'.self::COUNTED.'|\s?%|UNIT))';
+
+    /** A day of the month with no «ngày» before it: in words only from ten on, as «ba tháng» is a length of time. */
+    private const string DAY_BARE = '(?:(?:0?[1-9]|[12]\d|3[01])|'.SpokenNumbers::BELOW_HUNDRED.')';
+
+    private const string YEAR_BEHIND = '\s+năm\s+'.self::SHORT_YEAR.'|\s*[/,]\s*'.self::YEAR;
+
+    private const string DAY_SAID = '(?:'.SpokenNumbers::DAY.'|'.SpokenNumbers::DIGITS.')';
+
+    private const string MONTH_SAID = '(?:'.SpokenNumbers::MONTH.'|'.SpokenNumbers::DIGITS.')';
+
     /** «3/4», «15/3», «24/7», «12/24»: a fraction, a day and month or two sizes, by what stands behind it. */
     private const string PAIR = '(?<![\p{L}\d\/]|\d[.,])(?<first>\d{1,3})\/(?<second>\d{1,3})(?![\d\/]|[.,]\d)';
 
@@ -262,27 +307,45 @@ final class PostFigures
     /** A day and month, or a year. */
     private const string DATE = 'date';
 
+    /**
+     * What a date or a day only seems to hold: the number in «thứ hai», «mùng năm» or «tháng chín», which other words
+     * may mean as a count, and the length of time in «30 tháng 4». A material holds a figure by it, but not surely
+     * (unsupported(), $sure).
+     */
+    private const string SAID = '?';
+
+    private const string SAID_MONTHS = 'month?';
+
+    /** The day of «ngày 20 tháng này»: may be said as «20 tháng này», never a length of time for sure. */
+    private const string SAID_NEAR = 'near?';
+
+    /** A day or a month of «2 tháng 11 và 12», which may be either: holds loosely, never for sure. */
+    private const string SAID_LISTED = 'list?';
+
     /** Hours written «8h» or «8 giờ»: a length of time, or the time of day 8:00. */
     private const string HOURS = 'h';
 
     /**
-     * What a person has to read again in $texts, whose own material is $material: each once per text, in the
-     * order they stand.
+     * What a person has to read again in $texts, whose own material is $material, or what known() read of it for the
+     * same $counts: each once per text, in the
+     * order they stand. With $counts the small counts and the dates with words in them as well, for a text
+     * made from another; with $sure those too that the material holds by a date alone (SAID).
      *
+     * @param  string|Known  $material
      * @param  list<string>  $texts
      * @return list<PostFigure>
      */
-    public static function unsupported(string $material, array $texts): array
+    public static function unsupported(string|array $material, array $texts, bool $counts = false, bool $sure = false): array
     {
-        $known = self::known($material);
+        $known = is_array($material) ? $material : self::known($material, $counts);
         $found = [];
         foreach ($texts as $place => $text) {
             $text = self::composed($text);
-            if (! self::mayHold($text)) {
+            if (! $counts && ! self::mayHold($text)) {
                 continue;
             }
             $chars = mb_str_split($text);
-            $figures = self::figures($text);
+            $figures = self::figures($text, $counts);
             if ($figures === null) {
                 $found[] = new PostFigure(FigureKind::Number, trim(implode('', array_slice($chars, 0, self::WORDS_MAX))), $place);
 
@@ -290,7 +353,7 @@ final class PostFigures
             }
             $seen = [];
             foreach ($figures as $figure) {
-                if ($figure['counted'] || self::holds($figure, $known)) {
+                if (($figure['counted'] && ! ($counts && $figure['count'])) || self::holds($figure, $known, $sure)) {
                     continue;
                 }
                 $words = trim(implode('', array_slice($chars, $figure['start'], min($figure['length'], self::WORDS_MAX))));
@@ -302,6 +365,57 @@ final class PostFigures
         }
 
         return $found;
+    }
+
+    /**
+     * The days, ranks, months and quarters that $from has in words, and names more often than $in does, in words
+     * or digits; a date in digits names its day and its month. «mọi thứ hai bên cần» is among them: whether it means a day is for a person.
+     *
+     * @return list<string> the words as they stand in $from
+     */
+    public static function names(string $from, string $in): array
+    {
+        [$had, $has] = [self::namings($from), self::namings($in)];
+        $words = [];
+        foreach (SpokenNumbers::names(self::composed($from)) as $name) {
+            if (! $name['digits'] && ($had[$name['name']] ?? 0) > ($has[$name['name']] ?? 0)) {
+                $words[mb_strtolower($name['words'])] ??= $name['words'];
+            }
+        }
+
+        return array_values($words);
+    }
+
+    /** @return array<string, int> how often a text names each day, month and quarter («month 9»); a date of day and month counts once, however often it is said */
+    private static function namings(string $text): array
+    {
+        $text = self::composed($text);
+        $names = array_count_values(array_column(SpokenNumbers::names($text), 'name'));
+        $dates = [];
+        foreach (self::figures($text, true) ?? [] as $figure) {
+            $held = [];
+            $date = null;
+            foreach ([...$figure['parts'], ...$figure['also']] as [$value, $unit]) {
+                if ($unit === self::DATE && preg_match('~\A(?:(\d+)/(\d+)|month (\d+)\z)~', $value, $m) === 1) {
+                    $held[] = 'month '.($m[3] ?? $m[2]);
+                    if (! isset($m[3])) {
+                        $held[] = 'date '.$m[1];
+                        $date = "{$m[1]}/{$m[2]}";
+                    }
+                }
+            }
+            if ($held !== []) {
+                // «ngày» may stand before a date and be no part of it
+                $said = SpokenNumbers::names(mb_substr($text, max(0, $figure['start'] - 5), $figure['length'] + min(5, $figure['start'])));
+                $again = $date !== null && isset($dates[$date]);
+                foreach (array_unique($held) as $name) {
+                    $names[$name] = ($names[$name] ?? 0) + ($again ? 0 : 1) - (in_array($name, array_column($said, 'name'), true) ? 1 : 0);
+                }
+                $dates[$date ?? ''] = true;
+            }
+        }
+
+        return $names;
     }
 
     /**
@@ -338,10 +452,10 @@ final class PostFigures
      *
      * @return Known
      */
-    private static function known(string $material): array
+    public static function known(string $material, bool $named = false): array
     {
         $material = self::composed($material);
-        $figures = self::figures($material);
+        $figures = self::figures($material, $named);
         $values = [];
         foreach ($figures ?? [] as $figure) {
             foreach ([...$figure['parts'], ...$figure['also']] as [$value, $unit]) {
@@ -349,7 +463,49 @@ final class PostFigures
             }
         }
 
-        return ['values' => $values, 'words' => self::read($material)[0], 'read' => $figures !== null];
+        $plain = self::read($material)[0];
+        if ($named) {
+            foreach (SpokenNumbers::names($plain) as ['name' => $name, 'digits' => $digits, 'number' => $inWords]) {
+                [$kind, $number] = explode(' ', $name);
+                if (! $digits || $kind === 'day' || $kind === 'date') {
+                    $values[$name] = [self::BOUND => true, self::DATE => true];
+                }
+                if ($inWords) {
+                    $values[$number][self::SAID] = true; // «thứ hai đến thứ sáu» holds the 6 of «thứ 2 – 6»
+                }
+            }
+            // and «ngày 10 đến 20 tháng này» holds «10 đến 20 tháng này»
+            preg_match_all('/(?<![\p{L}\p{M}\d])(?:ngày|mùng|mồng)\s+(\d{1,2})(?:(?:\s*[\-–—,]\s*|\s+(?:đến|tới|và)\s+)(?:hết\s+)?(?:(?:ngày|mùng|mồng)\s+)?(\d{1,2}))?\s+tháng\s+(?:này|sau|tới|trước)(?![\p{L}\p{M}])/iu', $plain, $near);
+            foreach (array_filter([...$near[1], ...$near[2]]) as $day) {
+                $values[(int) $day][self::SAID_NEAR] = true;
+            }
+            $left = $plain; // «30 tháng tư» may be a date or a length of time, «ngày 30 tháng tư» is the date alone
+            foreach (self::take($left, '/(?<![\p{L}\p{M}\d.,\/])((?:ngày|mùng|mồng)\s+|)('.self::DAY_SAID.')\s+tháng\s+('.self::MONTH_SAID.')/iu') as [, $m]) {
+                foreach (self::date('dm', [$m[0], $m[2], $m[3]]) as [$value, $unit]) {
+                    $values[$value][$unit] = true;
+                }
+                if ($m[1] === '') {
+                    $values[SpokenNumbers::number($m[2])][self::SAID_MONTHS] = true;
+                }
+            }
+            // «2 tháng 11 và 12» may be two months or a day and a number, whichever the words around it say: both are held
+            preg_match_all('/(?<![\p{L}\p{M}\d.,\/])(2|3|hai|ba)\s+tháng\s+(1[0-2]|0?[1-9])(?:,\s*|\s+và\s+)(1[0-2]|0?[1-9])(?![\p{L}\p{M}\d%]|[.,:\/]\d)/iu', $plain, $listed, PREG_SET_ORDER);
+            foreach ($listed as [$all, $count, $first, $second]) {
+                foreach (self::date('dm', [$all, $count, $first]) as [$value]) {
+                    $values[$value][self::SAID_LISTED] = true;
+                }
+                $values[SpokenNumbers::number($count)][self::SAID_MONTHS] = true;
+                foreach ([(int) $first, (int) $second] as $month) {
+                    $values[$month][self::SAID_LISTED] = $values['month '.$month][self::SAID_LISTED] = true;
+                }
+            }
+            $left = $plain; // «5 tháng chín» holds the 9 of «5 tháng 9», «trong tháng ba người» may be three men
+            foreach (self::take($left, '/(?|\d\s+tháng\s+('.SpokenNumbers::MONTH.')|tháng\s+('.SpokenNumbers::MONTH.')(?=\s+(?:bên|người)(?![\p{L}\p{M}])))/iu') as [, $m]) {
+                $values[SpokenNumbers::number($m[1])][self::SAID] = true;
+            }
+        }
+
+        return ['values' => $values, 'words' => $plain, 'read' => $figures !== null];
     }
 
     /**
@@ -372,12 +528,13 @@ final class PostFigures
 
     /**
      * Whether what is known holds a figure, by its name or every value of it with its unit. Nothing holds a
-     * certificate or standard: it has neither.
+     * certificate or standard: it has neither. With $sure nothing is held by SAID, but the «30 tháng» of «30 tháng 4»
+     * itself.
      *
      * @param  Figure  $figure
      * @param  Known  $known
      */
-    private static function holds(array $figure, array $known): bool
+    private static function holds(array $figure, array $known, bool $sure = false): bool
     {
         if ($figure['pattern'] !== null) {
             // a name too long for a pattern is held by nothing
@@ -387,14 +544,22 @@ final class PostFigures
             $units = $known['values'][$value] ?? [];
             $large = (float) $value >= 1_000;
             $holds = isset($units[$unit]) || match ($unit) {
-                self::ALONE, self::BOUND, self::EACH => isset($units[self::ALONE]) || isset($units[self::BOUND]) || isset($units[self::EACH])
+                self::ALONE, self::BOUND, self::EACH => (! $sure && (isset($units[self::SAID]) || isset($units[self::SAID_LISTED]))) || isset($units[self::ALONE]) || isset($units[self::BOUND]) || isset($units[self::EACH])
                     // «từ 2015» is a year, «3/5» by itself a day; a word behind «3/5» makes it a share
                     || (isset($units[self::DATE]) && ($unit !== self::BOUND || ctype_digit($value)))
                     || ($unit !== self::BOUND && $large && isset($units['vnd'])),
                 self::HOURS => isset($units['hour']),
+                self::DATE => ! $sure && (isset($units[self::SAID]) || isset($units[self::SAID_LISTED])),
+                'month' => ! $sure && (isset($units[self::SAID_MONTHS]) || isset($units[self::SAID_NEAR])),
+                self::SAID_MONTHS => isset($units['month']),
+                self::SAID => array_intersect_key($units, [self::ALONE => 1, self::BOUND => 1, self::EACH => 1, self::DATE => 1]) !== [] || (! $sure && isset($units[self::SAID_LISTED])),
                 'vnd' => $large && isset($units[self::ALONE]),
                 default => false,
             };
+            // «mùng 5» may be said as «sáng 5», «sản phẩm thứ 20» as «sản phẩm số 20», «ngày 20 tháng này» as «20 tháng này»; a day of the week is by its name alone
+            if (! $holds && ! $sure && preg_match('/\A(?:date (\d+)|day ([89]|\d\d))\z/', $value, $m) === 1) {
+                $holds = array_intersect_key($known['values'][$m[2] ?? $m[1]] ?? [], [self::ALONE => 1, self::BOUND => 1, self::EACH => 1, self::SAID => 1, self::SAID_LISTED => 1, 'month' => 1, self::SAID_MONTHS => 1]) !== [];
+            }
             if (! $holds) {
                 return false;
             }
@@ -459,32 +624,33 @@ final class PostFigures
     /**
      * Every figure of a text, in order: what it is, where (in characters), its values with their units,
      * or the pattern that finds the same name in the material. Each kind takes its part of the text away
-     * from the ones after it, so a phone number is never read as an amount. Null when a pattern gave up.
+     * from the ones after it, so a phone number is never read as an amount. With $named the dates with words in
+     * them too, and «thứ 7» by its name. Null when a pattern gave up.
      *
      * @return list<Figure>|null
      */
-    private static function figures(string $text): ?array
+    private static function figures(string $text, bool $named = false): ?array
     {
         try {
-            return self::inOrder($text);
+            return self::inOrder($text, $named);
         } catch (RuntimeException) {
             return null;
         }
     }
 
     /** @return list<Figure> */
-    private static function inOrder(string $text): array
+    private static function inOrder(string $text, bool $named): array
     {
         [$text, $places] = self::read($text);
         $left = $text;
         $found = [];
-        $add = static function (FigureKind $kind, int $offset, string $words, array $parts, ?string $pattern = null, bool $counted = false, array $also = []) use (&$found, $places): void {
+        $add = static function (FigureKind $kind, int $offset, string $words, array $parts, ?string $pattern = null, bool $counted = false, array $also = [], bool $count = false) use (&$found, $places): void {
             /**
              * @var list<array{string, string}> $parts
              * @var list<array{string, string}> $also
              */
             $start = $places[$offset];
-            $found[$offset] = ['kind' => $kind, 'start' => $start, 'length' => $places[$offset + strlen($words) - 1] + 1 - $start, 'parts' => $parts, 'pattern' => $pattern, 'counted' => $counted, 'also' => $also];
+            $found[$offset] = ['kind' => $kind, 'start' => $start, 'length' => $places[$offset + strlen($words) - 1] + 1 - $start, 'parts' => $parts, 'pattern' => $pattern, 'counted' => $counted, 'count' => $count, 'also' => $also];
         };
         $unit = self::unitPattern();
 
@@ -496,9 +662,15 @@ final class PostFigures
                 $add(FigureKind::Contact, $offset, $m[0], [], '~(?:'.($pattern === self::EMAIL ? '(?<=/)|' : '').PostText::ADDRESS_BEGINS.')'.$name);
             }
         }
-        foreach (self::DATES as [$order, $pattern]) {
-            foreach (self::take($left, $pattern) as [$offset, $m]) {
+        foreach ($named ? [...self::CALENDAR, ...self::DATES] : self::DATES as [$order, $pattern]) {
+            foreach (self::take($left, str_replace('UNIT', $unit, $pattern)) as [$offset, $m]) {
                 $dates = self::date($order, $m);
+                if ($named && $order === 'qy') {
+                    $dates[] = self::date('q', $m)[0];
+                }
+                if ($named && $order[0] === 'd' && preg_match('/\A(?:ngày\s+)?\d/iu', $m[0]) !== 1) {
+                    $dates[] = [(string) SpokenNumbers::number($m[1]), self::SAID]; // «từ mồng ba đến mồng năm tháng giêng»
+                }
                 $add(FigureKind::Year, $offset, $m[0], array_slice($dates, 0, 1), also: $dates);
             }
         }
@@ -515,6 +687,9 @@ final class PostFigures
         foreach (self::take($left, self::CLOCK) as [$offset, $m]) {
             // a material's «8:00» may be written «8h», its «8:30» «8 giờ rưỡi»
             $add(FigureKind::Amount, $offset, $m[0], [['at '.(int) $m[1].':'.$m[2], self::BOUND]], null, false, $m[2] === '00' || $m[2] === '30' ? [[(int) $m[1].($m[2] === '30' ? '.5' : ''), self::HOURS]] : []);
+        }
+        if ($named) {
+            self::named($left, $unit, $add);
         }
         // a step's or part's own number and a line's own «2. » are places, not figures; a number that counts,
         // measures or prices something is one, whatever stands before it («mỗi phần 35k», «cách 2 ngày»)
@@ -550,29 +725,72 @@ final class PostFigures
             // «m2», «24h» and the like start with their number: a unit alone is no code
             $add(FigureKind::Number, $offset, $m[0], [], self::sameName($m[0]));
         }
-        self::digits($left, $unit, $add);
-        self::words($left, $unit, $add);
+        self::digits($left, $unit, $add, $named);
+        foreach ($named ? self::take($text, SpokenNumbers::SPOKEN) : [] as [$offset, $m]) {
+            $left = substr_replace($left, str_repeat("\x01", strlen($m[0])), $offset, strlen($m[0]));
+        }
+        self::words($left, $unit, $add, $named);
         ksort($found);
 
         return array_values($found);
     }
 
     /**
+     * The days of the week, the ranks, the days of a month by themselves and the quarters in digits, and the months that need more than their number, by their
+     * name. The number alone is kept for the material: «thứ 2 đến thứ 6» holds the 6 of «thứ 2 – 6 hằng tuần».
+     *
+     * @param  callable(FigureKind, int, string, list<array{string, string}>, string|null, bool, list<array{string, string}>=, bool=): void  $add
+     */
+    private static function named(string &$left, string $unit, callable $add): void
+    {
+        $day = '(?:0?[1-9]|[1-9]\d)(?![\d%]|[.,:\/]\d)';
+        $date = '(?:0?[1-9]|[12]\d|3[01])(?![\d%]|[.,:\/]\d)';
+        $ends = '(?:'.SpokenNumbers::DAYS_END.'|(?=\s+(?:Tết|âm|dương|tại|ở|này|tới|là|của|sắp|sau|trước|tháng\s+(?:này|sau|tới|trước))(?![\p{L}\p{M}])))';
+        // «ngày 2 buổi», «ngày 2-3 lần», «trong ngày 5 tấn» are no day of the month; any other wording is read as one: at worst a hint too many
+        $first = '(?:'.$ends.'|(?!'.self::COUNTED.'|'.self::SCALED.'|\s*(?:'.str_replace('?<unit>', '?:', $unit).')|'.self::THINGS.'))'
+            .'(?!\s*(?:[\-–—~]|(?:đến|tới)\s)\s*\d++(?!'.$ends.'))';
+        $dates = '(?:'.SpokenNumbers::DAYS_BETWEEN.$date.$ends.')*';
+        foreach ([
+            'day ' => '(?<![\p{L}\d])thứ\s+'.$day.'(?:'.SpokenNumbers::DAYS_BETWEEN.$day.SpokenNumbers::DAYS_END.')*',
+            'date ' => '(?<![\p{L}\d])(?:(?:mùng|mồng)\s+'.$date.'|(?<!mỗi\s)(?<!một\s)(?<!(?<!giao\s|nhận\s|trả\s|đặt\s|gửi\s|lấy\s|cửa\s)hàng\s)(?<!hằng\s)(?<!\d\s)ngày\s+'.$date.$first.')'.$dates,
+        ] as $kind => $pattern) {
+            foreach (self::take($left, '/'.$pattern.'/iu') as [$offset, $m]) {
+                preg_match_all('/\d+/', $m[0], $days);
+                $numbers = array_map(static fn (string $number): string => self::value($number), $days[0]);
+                $add(FigureKind::Number, $offset, $m[0], array_map(static fn (string $number): array => [$kind.$number, self::BOUND], $numbers), null, false, array_map(static fn (string $number): array => [$number, self::SAID], $numbers));
+            }
+        }
+        $once = '(?<!mỗi\s)(?<!một\s)(?<!hàng\s)(?<!hằng\s)(?<!\d\s)(?<![\p{L}\d])';
+        $month = '(?:0?[1-9]|1[0-2])(?![\d%]|[.,:\/]\d)';
+        foreach (self::take($left, '/'.$once.'tháng\s+'.$month.'(?:'.SpokenNumbers::DAYS_BETWEEN.$month.SpokenNumbers::DAYS_END.')+/iu') as [$offset, $m]) {
+            preg_match_all('/\d+/', $m[0], $months);
+            $numbers = array_map(static fn (string $number): string => self::value($number), $months[0]);
+            $add(FigureKind::Year, $offset, $m[0], array_map(static fn (string $number): array => ['month '.$number, self::DATE], $numbers), null, false, array_map(static fn (string $number): array => [$number, self::SAID], $numbers));
+        }
+        foreach (self::take($left, '/'.$once.'quý\s+([1-4])(?![\d\/%]|[.,]\d)(?!\s+lần(?![\p{L}\p{M}]))/iu') as [$offset, $m]) {
+            $add(FigureKind::Year, $offset, $m[0], self::date('q', $m), null, false, [[$m[1], self::SAID]]);
+        }
+        foreach (self::take($left, '/'.$once.'tháng\s+(0?[1-9]|1[0-2])(?=\s+năm\s+(?:nay|ngoái|trước|sau|tới)(?![\p{L}\p{M}]))/iu') as [$offset, $m]) {
+            $add(FigureKind::Year, $offset, $m[0], self::date('m', $m), null, false);
+        }
+    }
+
+    /**
      * The dates that a date holds, itself first: a whole one its day and month, its month and its year too.
      *
-     * @param  array<array-key, string>  $groups  the match of a pattern of DATES
+     * @param  array<array-key, string>  $groups  the match of a pattern of DATES or CALENDAR
      * @return list<array{string, string}>
      */
     private static function date(string $order, array $groups): array
     {
-        $of = ['d' => 0, 'm' => 0, 'q' => 0, 'y' => 0];
+        $of = ['w' => 0, 'd' => 0, 'm' => 0, 'q' => 0, 'y' => 0];
         foreach (str_split($order) as $i => $name) {
             $group = $groups[$i + 1] ?? '';
             if ($name === 'n') {
                 $of['m'] = intdiv((int) strpos('JanFebMarAprMayJunJulAugSepOctNovDec', substr($group, 0, 3)), 3) + 1;
-            } else {
+            } elseif ($group !== '') {
                 // «3/5/24» is of this century, «3/5/98» of the last
-                $of[$name] = (int) $group + ($name !== 'y' || strlen($group) > 2 ? 0 : ((int) $group < 50 ? 2_000 : 1_900));
+                $of[$name] = SpokenNumbers::number($group) + ($name !== 'y' || strlen($group) > 2 ? 0 : ((int) $group < 50 ? 2_000 : 1_900));
             }
         }
         ['d' => $day, 'm' => $month, 'q' => $quarter, 'y' => $year] = $of;
@@ -583,6 +801,7 @@ final class PostFigures
         $behind = $year > 0 ? "/{$year}" : '';
 
         return array_map(static fn (string $date): array => [$date, self::DATE], array_values(array_unique([
+            ...($of['w'] > 0 ? ["day {$of['w']}"] : []),
             ...($day > 0 ? ["{$day}/{$month}{$behind}", "{$day}/{$month}"] : []),
             ...($quarter > 0 ? ["quarter {$quarter}{$behind}"] : []),
             ...($month > 0 ? ["month {$month}{$behind}", "month {$month}"] : []),
@@ -618,9 +837,9 @@ final class PostFigures
      * measure («120 x 60 cm»), what multiplies them or follows as a part of them («3 trăm nghìn tỷ», «3tr5»,
      * «3 triệu 4», «1 triệu 200 nghìn», «1 triệu rưỡi», "2 and a half million", "$3M") and the unit.
      *
-     * @param  callable(FigureKind, int, string, list<array{string, string}>, string|null, bool, list<array{string, string}>=): void  $add
+     * @param  callable(FigureKind, int, string, list<array{string, string}>, string|null, bool, list<array{string, string}>=, bool=): void  $add
      */
-    private static function digits(string &$left, string $unit, callable $add): void
+    private static function digits(string &$left, string $unit, callable $add, bool $named): void
     {
         $word = '(?:k|nghìn|ngàn|triệu|tr|tỷ|tỉ|thousand|million|billion)(?![\p{L}\d])|[千万億亿]';
         $scale = '(?<scale>'.$word.'|(?(<before>)[mb]n?(?![\p{L}\d])|(?!))|(?:triệu|tr|tỷ|tỉ)(?=\d{1,3}(?![\p{L}\d])))'
@@ -631,6 +850,7 @@ final class PostFigures
             .'(?<others>\s?(?:-|–|—|~|〜|(?<=\s)(?:đến|tới|to)(?=\s))\s?'.self::NUMBER.'|(?:\s?[x×]\s?'.self::NUMBER.'){1,3})?'
             .'(?<and>'.self::HALF.')?(?:\s?(?<tens>trăm|chục|hundred)(?![\p{L}\p{M}\d])(?:(?<fifty>'.self::HALF.')|(?<spoken>(?<=trăm)\s'.SpokenNumbers::BELOW_HUNDRED.'))?)?(?:\s?'.$scale.')?(?<half>'.self::HALF.')?(?:'.$unit.')?(?<more>'.self::HALF.')?/iu';
         $text = $left;
+        $month = -1; // where the month of a «30 tháng 4» stands
         foreach (self::take($left, $pattern) as [$offset, $m]) {
             $after = $offset + strlen($m[0]);
             $tens = self::TENS[mb_strtolower($m['tens'] ?? '')] ?? 1;
@@ -656,6 +876,15 @@ final class PostFigures
             if ($name === 'hour') {
                 [$own, $also] = self::hours($values, $m['unit'] ?? '');
             }
+            if ($named && $name === 'month' && preg_match('/\A\d{1,2}(?:\s?(?:-|–|—|đến|tới)\s?\d{1,2})?\s+tháng\z/iu', $m[0]) === 1 && self::isDated($text, $after, $unit)) {
+                $own = self::SAID_MONTHS;
+                $month = $after + (int) strspn($text, " \t\r\n", $after);
+            }
+            // «30-4» runs backwards, «2-9» stands behind a feast: a day and month, and no range; so may be the 10 of «10-12/9»
+            if ($named && $name === null && $scale === 1 && $tens === 1 && ($offset === $month || (preg_match('/\A(0?[1-9]|[12]\d|3[01])(?:\s?[\-–]\s?(0?[1-9]|1[0-2]))?\z/u', $m[0], $pair) === 1
+                && (isset($pair[2]) ? (int) $pair[1] > (int) $pair[2] || preg_match('/(?:lễ|dịp|mừng|khánh)\s\z/iu', substr($text, 0, $offset)) === 1 : preg_match('/\G\s?(?:[\-–—]|đến\s|tới\s)\s?\x01/u', $text, offset: $after) === 1)))) {
+                $own = self::SAID;
+            }
             $parts = array_map(static fn (string $value): array => [$value, $own], $values);
             $isYear = $tens * $scale === 1 && $name === null && array_filter($numbers, static fn (string $n): bool => preg_match('/\A(?:19|20)\d{2}\z/', $n) !== 1) === [];
             if ($isYear) {
@@ -671,18 +900,18 @@ final class PostFigures
             };
             $counted = $name === null && $tens * $scale === 1 && array_filter($parts, static fn (array $part): bool => ! ctype_digit($part[0]) || (int) $part[0] > self::COUNT_MAX) === []
                 && preg_match('/\G'.self::COUNTED.'/iu', $text, offset: $after) === 1;
-            $add($kind, $offset, rtrim($m[0]), $parts, null, $counted, $also);
+            $add($kind, $offset, rtrim($m[0]), $parts, null, $counted, $also, $counted);
         }
     }
 
     /**
      * Numbers in Vietnamese or English words.
      *
-     * @param  callable(FigureKind, int, string, list<array{string, string}>, string|null, bool, list<array{string, string}>=): void  $add
+     * @param  callable(FigureKind, int, string, list<array{string, string}>, string|null, bool, list<array{string, string}>=, bool=): void  $add
      */
-    private static function words(string $left, string $unit, callable $add): void
+    private static function words(string $left, string $unit, callable $add, bool $named): void
     {
-        foreach (SpokenNumbers::in($left) as ['words' => $spoken, 'start' => $from, 'end' => $end, 'years' => $isYears]) {
+        foreach (SpokenNumbers::in($left, $named) as ['words' => $spoken, 'start' => $from, 'end' => $end, 'years' => $isYears]) {
             $name = null;
             $written = '';
             if ($isYears) {
@@ -713,11 +942,24 @@ final class PostFigures
                 $name !== null => FigureKind::Amount,
                 default => FigureKind::Number,
             };
+            if ($named && $name === 'month' && $value >= 10 && $value <= 31 && (self::isDated($left, $end, $unit) || preg_match('/\G\s+\x01/', $left, offset: $end) === 1)) {
+                $name = self::SAID_MONTHS;
+            }
             $figure = $states ? $value > 0 : ($name !== null ? $value > 1 : $value > self::COUNT_MAX);
             // below that it is a count or an article: kept for the material, never a figure of an answer
             [$own, $also] = $name === 'hour' ? self::hours([self::plain($value)], $written) : [$name ?? ($value < 1_000 ? self::BOUND : self::noUnit($left, $end)), []];
-            $add($kind, $from, substr($left, $from, $end - $from), [[self::plain($value), $own]], null, ! $figure, $also);
+            // the «ten» of «{{ten_khach}}» is no ten
+            $inName = ($from > 0 && in_array($left[$from - 1], ['_', '{'], true)) || in_array($left[$end] ?? '', ['_', '}'], true);
+            $count = ! $figure && $name === null && $value >= 2 && ! $inName && (preg_match('/\G'.self::COUNTED.'/iu', $left, offset: $end) === 1
+                || ! ($spoken === ['năm'] || $spoken === ['chín'] || ($spoken === ['ba'] && preg_match('/\G'.self::NO_THREE.'/iu', $left, offset: $end) === 1)));
+            $add($kind, $from, substr($left, $from, $end - $from), [[self::plain($value), $own]], null, ! $figure, $also, $count);
         }
+    }
+
+    /** Whether a month follows the «30 tháng» that ends at $after: then it may be a day of that month. */
+    private static function isDated(string $text, int $after, string $unit): bool
+    {
+        return preg_match('/\G\s+(?!'.self::MONTHS_LISTED.'|một|tư\s+(?:vấn|nhân|duy|liệu|cách|thế|pháp)(?![\p{L}\p{M}]))'.self::MONTH_SAID.str_replace('UNIT', $unit, self::MEASURES_NOTHING).'/iu', $text, offset: $after) === 1;
     }
 
     /** ALONE, EACH before one of what a price buys or the end of a range («2 triệu đến 3 triệu đồng»), or BOUND to another word that follows the number that ends at $end. */

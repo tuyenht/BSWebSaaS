@@ -10,9 +10,12 @@ namespace App\Modules\Shared\Ai;
  * case, its contract and its tests; choosing the provider and model of a job is configuration (P0:
  * `.env` through config/bs-ai.php; P1: the platform console's tables).
  *
- * Translate, SeoPair and WritePost (switched off by default) are wired in P0 (AiGateway::enabled());
- * the others are named so the routes, the usage events and the console of later phases share one
- * vocabulary.
+ * Translate, SeoPair, WritePost, Rewrite and Check (the last three switched off by default) are wired in P0
+ * (AiGateway::enabled()); the others are named so the routes, the usage events and the console of later phases
+ * share one vocabulary.
+ *
+ * Check, the one question a text's quality check asks a model, has settings, slots and a pause of its own, but
+ * no name in the ledgers: its calls are recorded as Rewrite's (recordedAs()).
  */
 enum AiTask: string
 {
@@ -20,6 +23,7 @@ enum AiTask: string
     case SeoPair = 'seo_pair';
     case Label = 'label';
     case Rewrite = 'rewrite';
+    case Check = 'check';
     case EmailTemplate = 'email_template';
     case WritePost = 'write_post';
     case Research = 'research';
@@ -29,7 +33,7 @@ enum AiTask: string
     public function capability(): string
     {
         return match ($this) {
-            self::Translate, self::SeoPair, self::Label, self::Rewrite, self::EmailTemplate => 'text',
+            self::Translate, self::SeoPair, self::Label, self::Rewrite, self::Check, self::EmailTemplate => 'text',
             self::WritePost => 'text_long',
             self::Research => 'web_search',
             self::ImageGenerate => 'image_gen',
@@ -40,5 +44,17 @@ enum AiTask: string
     public function book(): string
     {
         return $this === self::ImageGenerate ? 'images' : 'words';
+    }
+
+    /** The job's name in the usage ledgers, one their CHECKs know. */
+    public function recordedAs(): string
+    {
+        return $this === self::Check ? self::Rewrite->value : $this->value;
+    }
+
+    /** Whether a part of this job may cost the customer nothing: a post's titles, the question of a check. */
+    public function mayBeFree(): bool
+    {
+        return $this === self::WritePost || $this === self::Check;
     }
 }

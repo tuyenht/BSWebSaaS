@@ -77,7 +77,7 @@ final class ListCount
 
         $offset = EntryGridComponent::offset($props);
 
-        return $this->counts[$this->key('posts', $category, $limit, $offset)] ??= $this->posts->countIn($category, $limit, $offset);
+        return $this->counts[$this->key('posts', $category, $locale, $limit, $offset)] ??= $this->posts->countIn($category, $locale, $limit, $offset);
     }
 
     /** @param  array<string, mixed>  $props */

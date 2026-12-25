@@ -33,7 +33,7 @@ final class TranslatedMarkup
      * tag), then attributes whose quoted values may hold `<` or `>`. A `<` of plain text («<5A», «< 100k»)
      * is not one.
      */
-    private const string TAG = '/<\/?[a-z][a-z0-9-]*(?:\s(?:[^<>"\']|"[^"]*"|\'[^\']*\')*)?\/?>/i';
+    public const string TAG = '/<\/?[a-z][a-z0-9-]*(?:\s(?:[^<>"\']|"[^"]*"|\'[^\']*\')*)?\/?>/i';
 
     /** One attribute of a tag, its quoted value read whole (a quote holds no other attribute). */
     private const string ATTRIBUTE = '/([^\s=\/>"\']+)(?:(\s*=\s*)("[^"]*"|\'[^\']*\'|[^\s"\'=<>`]+))?/';

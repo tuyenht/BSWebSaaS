@@ -38,6 +38,9 @@ final class LookRows
         'page_header' => ['overlay', 'pattern', 'mark'],
     ];
 
+    /** How dark the layer over a page title band's photo can be made, in percent (board 27). */
+    private const array DARKNESS = [55, 60, 70, 80];
+
     /** The settings of a row that scrolls. */
     private const array SCROLLING = ['autoplay', 'arrows', 'advance', 'loop'];
 
@@ -45,14 +48,13 @@ final class LookRows
     private const array DISPLAY = ['layout', 'columns', 'mobile', 'autoplay', 'arrows', 'advance', 'loop', 'view_all'];
 
     /**
-     * Whether this prop is on «Trình bày»: a choice made through Editor::setBlockChoice, or the darkness
-     * of a page title band's photo, typed there.
+     * Whether this prop is on «Trình bày»: a choice made through Editor::setBlockChoice.
      *
      * @param  array<array-key, mixed>  $spec
      */
     public static function holds(string $type, string $prop, array $spec): bool
     {
-        if ($type === 'page_header' && $prop === 'overlay') {
+        if (self::isDarkness($type, $prop)) {
             return true;
         }
 
@@ -61,6 +63,52 @@ final class LookRows
             || $prop === self::layoutProp($type)
             || in_array($prop, self::LOOKS[$type] ?? [], true)
         );
+    }
+
+    /**
+     * What the block keeps for a choice made here, or null for one that is not offered: the word itself,
+     * and a number for the darkness of a page title band.
+     *
+     * @param  array<array-key, mixed>  $spec
+     */
+    public static function kept(string $type, string $prop, array $spec, string $value): int|string|null
+    {
+        if (! self::holds($type, $prop, $spec)) {
+            return null;
+        }
+        if (self::isDarkness($type, $prop)) {
+            return in_array($value, array_map(strval(...), self::DARKNESS), true) ? (int) $value : null;
+        }
+
+        return in_array($value, self::values($spec), true) ? $value : null;
+    }
+
+    /** Whether this is how dark the layer over a page title band's photo is: a number, offered in steps. */
+    private static function isDarkness(string $type, string $prop): bool
+    {
+        return $type === 'page_header' && $prop === 'overlay';
+    }
+
+    /**
+     * The darkness of a page title band as a choice. What the page draws is the chosen one, a percentage
+     * saved between two steps included, which then stands among them.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return Row
+     */
+    private static function darkness(array $props): array
+    {
+        $drawn = SectionProps::clampInt($props, 'overlay', 55, 80, 60);
+        $steps = array_unique([...self::DARKNESS, $drawn]);
+        sort($steps);
+
+        return [
+            'prop' => 'overlay',
+            'label' => Cast::string(__('entries.look_overlay')),
+            'options' => array_map(static fn (int $step): array => ['value' => (string) $step, 'label' => $step.'%'], $steps),
+            'now' => (string) $drawn,
+            'note' => Cast::string(__('entries.pb.overlay_note')),
+        ];
     }
 
     /**
@@ -128,6 +176,11 @@ final class LookRows
         $rows = [];
         foreach (self::LOOKS[$type] ?? [] as $prop) {
             $spec = $schema[$prop] ?? null;
+            if (is_array($spec) && self::isDarkness($type, $prop)) {
+                $rows[] = self::darkness($props);
+
+                continue;
+            }
             // the second button's colour: only the card layout draws it, and only with a second button
             $idle = $prop === 'button2_tone'
                 && (($props['variant'] ?? null) !== 'card' || trim(Cast::string($props['button2_label'] ?? '')) === '');

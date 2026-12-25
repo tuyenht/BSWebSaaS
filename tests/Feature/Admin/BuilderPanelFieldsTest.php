@@ -159,7 +159,7 @@ it('judges a contact field by an effect of its own', function (): void {
 
 it('asks a product grid its source first, then how many and in what order', function (): void {
     $schema = app(ComponentRegistry::class)->schemaFor('product_grid');
-    $members = array_column(FieldGroups::build(['type' => 'product_grid', 'props' => []], $schema, 'vi'), 'props', 'key');
+    $members = array_column(FieldGroups::build(['type' => 'product_grid', 'props' => []], $schema, 'vi'), 'places', 'key');
 
     expect($members['src'])->toBe(['source', 'taxonomy_key', 'product_keys', 'limit', 'sort']);
 });
@@ -200,11 +200,46 @@ it('draws a title band\'s darkness, pattern and mark on «Trình bày»', functi
         foreach (['overlay', 'pattern', 'mark'] as $prop) {
             expect($content)->not->toContain('blocks.0.props.'.$prop);
         }
-        expect(substr($html, $look))->toContain('wire:model="blocks.0.props.overlay"')
+        expect(substr($html, $look))->not->toContain('wire:model="blocks.0.props.overlay"')
+            ->toMatch('/setBlockChoice\(0, \'overlay\', \'70\'\)" aria-pressed="true">70%/')
+            ->toMatch('/setBlockChoice\(0, \'overlay\', \'60\'\)" aria-pressed="false">60%/')
+            ->toContain(Cast::string(__('entries.pb.overlay_note')))
             ->toContain("setBlockChoice(0, 'pattern', 'on')")
             ->toContain("setBlockChoice(0, 'mark', 'check')")
-            ->toContain(Cast::string(__('entries.prop.overlay')))
+            ->toContain(Cast::string(__('entries.look_overlay')))
             ->not->toContain(Cast::string(__('entries.pb.choice_unlisted')));
+    });
+});
+
+it('turns an older list\'s settings on with the choice its block already held', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        // without a layout the saved «4» draws nothing, so pressing it is a change
+        bpfOpen([['type' => 'product_grid', 'props' => ['columns' => '4']]])
+            ->call('setBlockChoice', 0, 'columns', '4')
+            ->assertSet('blocks.0.props.layout', 'grid')->assertSet('blocks.0.props.columns', '4');
+    });
+});
+
+it('keeps a title band\'s darkness as a number, in the steps offered', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        // none saved: the page draws 60; a step is saved as a number, anything else changes nothing
+        bpfOpen([['type' => 'page_header', 'props' => ['title' => 'A']]])
+            ->assertSeeHtml('setBlockChoice(0, \'overlay\', \'60\')" aria-pressed="true"')
+            ->call('setBlockChoice', 0, 'overlay', '80')->assertSet('blocks.0.props.overlay', 80)
+            ->assertSeeHtml('setBlockChoice(0, \'overlay\', \'80\')" aria-pressed="true"')
+            ->call('setBlockChoice', 0, 'overlay', '10')->assertSet('blocks.0.props.overlay', 80)
+            ->call('setBlockChoice', 0, 'overlay', '65')->assertSet('blocks.0.props.overlay', 80);
+
+        // a percentage between two steps stands among them, one out of range is shown as the page draws it
+        bpfOpen([['type' => 'page_header', 'props' => ['overlay' => 65]]])
+            ->assertSeeHtml('setBlockChoice(0, \'overlay\', \'65\')" aria-pressed="true"');
+        bpfOpen([['type' => 'page_header', 'props' => ['overlay' => 20]]])
+            ->assertSeeHtml('setBlockChoice(0, \'overlay\', \'55\')" aria-pressed="true"')
+            ->assertDontSee('20%');
+
+        // the slider's own darkness is not a choice of this panel
+        bpfOpen([['type' => 'hero_slider', 'props' => ['slides' => [], 'overlay' => 60]]])
+            ->call('setBlockChoice', 0, 'overlay', '80')->assertSet('blocks.0.props.overlay', 60);
     });
 });
 

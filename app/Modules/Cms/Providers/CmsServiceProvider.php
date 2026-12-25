@@ -65,6 +65,7 @@ use App\Modules\Cms\Support\EntryCoverUsage;
 use App\Modules\Cms\Support\EntryReviewReach;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LayoutSlotBlocks;
+use App\Modules\Cms\Support\PostsInLanguage;
 use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Media\Models\Media;
@@ -97,6 +98,9 @@ final class CmsServiceProvider extends ServiceProvider
         // What the plan takes off the website, read once per request and per website; scoped so one
         // website's hidden categories never answer for another.
         $this->app->scoped(HiddenSections::class);
+
+        // Whether a language of the website has only a few versions, told to every list of posts of the request.
+        $this->app->scoped(PostsInLanguage::class);
 
         // CategoryScopes memoizes per request which categories a member may write in; scoped for the
         // same reason — a limit read in one request must never answer for another.

@@ -256,7 +256,7 @@ it('skips the first posts of the category, and offers view all only when more fo
             ->and(egpTitles($props + ['offset' => '5']))->toBe(['Bài 1'])
             ->and(egpTitles($props + ['offset' => 20]))->toBe([])
             ->and(egpTitles(['offset' => 1, 'variant' => 'job'] + $props))->toBe(['Bài 5', 'Bài 4'])
-            ->and(app(EntryGridComponent::class)->countIn($category->id, 6, 4))->toBe(2);
+            ->and(app(EntryGridComponent::class)->countIn($category->id, 'vi', 6, 4))->toBe(2);
     });
 });
 

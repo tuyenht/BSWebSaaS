@@ -6,7 +6,7 @@
     $pill = 'hit-area inline-flex min-h-control max-w-full min-w-0 items-center rounded-full border px-3 py-1.5 text-start text-small [overflow-wrap:anywhere] any-pointer-coarse:min-h-hit';
 @endphp
 <div x-data x-on:pu-focus.window="$nextTick(() => document.getElementById($event.detail.id)?.focus())">
-    <x-bs-admin::settings-shell active="quota" card="none">
+    <x-bs-admin::settings-shell active="quota" card="none" below>
         {{-- one live region, always there: what the list shows after a filter, a page or a retry --}}
         <x-bs-admin::sr-live data-pu-live>{{ $live }}</x-bs-admin::sr-live>
         <section class="flex min-w-0 flex-col rounded-md border border-border bg-surface shadow-card" aria-labelledby="pu-log-h">
