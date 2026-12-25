@@ -204,7 +204,7 @@
             <div class="flex flex-col gap-2" role="radiogroup" aria-label="{{ __('staff.new_group') }}">
                 @foreach (array_diff(array_keys(Words::ICONS), $above) as $key)
                     <x-bs-admin::option-row wire:key="staff-new-{{ $key }}">
-                        <input type="radio" name="staff-new" value="{{ $key }}" wire:model.live="newRole">
+                        <input type="radio" class="tick-box" name="staff-new" value="{{ $key }}" wire:model.live="newRole">
                         <span class="min-w-0"><b class="block font-semibold text-text-strong">{{ Words::group($key) }}</b><span class="text-small text-text-muted">{{ __('staff.what_'.$key) }}</span></span>
                     </x-bs-admin::option-row>
                 @endforeach
@@ -241,7 +241,7 @@
                     <span id="staff-group-lab" class="text-body font-medium text-text-strong">{{ __('staff.col_group') }} <span class="text-danger-text" aria-hidden="true">*</span></span>
                     @foreach (array_diff(array_keys(Words::ICONS), $above) as $key)
                         <x-bs-admin::option-row wire:key="staff-inv-{{ $key }}">
-                            <input type="radio" name="staff-inv" value="{{ $key }}" wire:model="inviteRole">
+                            <input type="radio" class="tick-box" name="staff-inv" value="{{ $key }}" wire:model="inviteRole">
                             <span class="min-w-0"><b class="block font-semibold text-text-strong">{{ Words::group($key) }}</b><span class="text-small text-text-muted">{{ __('staff.what_'.$key) }}</span></span>
                         </x-bs-admin::option-row>
                     @endforeach

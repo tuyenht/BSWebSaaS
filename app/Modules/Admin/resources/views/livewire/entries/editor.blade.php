@@ -585,7 +585,7 @@
                                         <div wire:key="ecat-{{ $category['ulid'] }}" class="ped-cr" data-d="{{ $category['depth'] }}" x-bind:data-d="searching ? 0 : {{ $category['depth'] }}"
                                              data-lock="{{ $category['locked'] ? '1' : '0' }}" x-show="hit(@js($category['path'].$category['label']))">
                                             <label for="entry-cat-{{ $i }}">
-                                                <input id="entry-cat-{{ $i }}" type="checkbox" @checked($category['on']) @disabled($category['locked'])
+                                                <input id="entry-cat-{{ $i }}" type="checkbox" class="tick-box" @checked($category['on']) @disabled($category['locked'])
                                                        @if ($category['why'] !== null) aria-describedby="entry-cat-why-{{ $i }}" @endif
                                                        wire:click="toggleCategory('{{ $category['ulid'] }}')" wire:loading.attr="disabled" wire:target="toggleCategory,setMainCategory,addCategory">
                                                 @if ($category['locked'])

@@ -119,14 +119,14 @@
                     <p class="m-0 px-2 pb-1 pt-1.5 text-caption font-semibold text-text-muted">{{ __('admin.customers_columns_required') }}</p>
                     @foreach ([__('admin.customers_col_customer'), __('admin.customers_col_status')] as $locked)
                         <label class="flex min-h-menu-row cursor-not-allowed items-center gap-2.5 rounded px-2 text-body text-text-muted any-pointer-coarse:min-h-menu-row-touch">
-                            <input type="checkbox" checked disabled class="size-4 rounded border-border-strong">
+                            <input type="checkbox" checked disabled class="tick-box">
                             {{ $locked }}
                         </label>
                     @endforeach
                     <p class="m-0 px-2 pb-1 pt-2 text-caption font-semibold text-text-muted">{{ __('admin.customers_columns_optional') }}</p>
                     @foreach ($colLabels as $key => $label)
                         <label class="flex min-h-menu-row cursor-pointer items-center gap-2.5 rounded px-2 text-body text-text hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch">
-                            <input type="checkbox" value="{{ $key }}" wire:model.live="cols" class="size-4 shrink-0 accent-primary-text">
+                            <input type="checkbox" value="{{ $key }}" wire:model.live="cols" class="tick-box">
                             {{ $label }}
                         </label>
                     @endforeach

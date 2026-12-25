@@ -10,12 +10,12 @@
     // One option row for every list of choices, a checkbox or a radio alike (the boards' shared .sx-opt): the
     // box sits 2px down beside the first line of words, the row is a full touch target, and a ticked row takes
     // the accent edge on a light accent fill, so it differs by more than the box's colour. The row's own
-    // input is written by the screen (its wire:model, value and name); this draws the row and the box.
+    // input is written by the screen (its wire:model, value and name) with `tick-box`; this draws the row.
     $tag = $as === 'div' ? 'div' : 'label';
     $classes = [
-        'flex min-h-hit min-w-0 gap-2.5 [&>input]:size-4.5 [&>input]:shrink-0 [&>input]:accent-primary-text',
+        'flex min-h-hit min-w-0 gap-2.5',
         'items-start rounded-md border border-border-strong px-3 py-2.5 has-checked:border-primary-text has-checked:bg-primary-text/6 [&>input]:mt-0.5' => ! $plain,
-        'items-center [&>input]:m-0' => $plain,
+        'items-center' => $plain,
         'cursor-pointer text-text-strong' => $tag === 'label' && ! $disabled,
         'cursor-not-allowed text-text-muted' => $disabled,
     ];

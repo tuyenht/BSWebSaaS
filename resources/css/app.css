@@ -522,6 +522,16 @@
     }
 }
 
+/* The admin's one native tick: every checkbox and every radio that shows its own circle wears it, so no
+   screen picks a size or a colour (18px on every board). The ink colour, not the fill: it is the one the
+   dark scheme lightens. A box beside words adds `mt-0.5`, the boards' 2px, to meet their first line. */
+@utility tick-box {
+    flex-shrink: 0;
+    width: 1.125rem;
+    height: 1.125rem;
+    accent-color: var(--color-primary-text);
+}
+
 @utility switch-row {
     --switch-knob: var(--color-text-muted);
     display: flex;

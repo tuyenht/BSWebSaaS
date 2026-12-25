@@ -367,7 +367,7 @@
                                 <p class="m-0 px-2 pb-1 pt-1 text-caption font-semibold text-text-muted">{{ __('entries.xbtn_group') }}</p>
                                 <div class="rounded px-2 py-2 hover:bg-surface-hover" data-guide="cols-xbtn">
                                     <label class="flex min-h-6 cursor-pointer items-start gap-2.5 text-body text-text any-pointer-coarse:min-h-8">
-                                        <input type="checkbox" wire:model.live="xbtn" aria-describedby="entries-cols-xb-d" class="mt-1 size-4 shrink-0 accent-primary-text">
+                                        <input type="checkbox" wire:model.live="xbtn" aria-describedby="entries-cols-xb-d" class="tick-box mt-0.5">
                                         <span class="min-w-0 flex-1">{{ __('entries.xbtn') }}</span>
                                     </label>
                                     <p id="entries-cols-xb-d" class="m-0 mt-0.5 pl-[1.625rem] text-caption text-text-muted"
@@ -1177,7 +1177,7 @@
                         <template x-for="o in shown" :key="o.k || 'top'">
                             <label class="flex min-h-hit cursor-pointer items-start gap-3 rounded border border-border px-3 py-2 has-[:checked]:border-primary-text has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-75"
                                 x-bind:style="'margin-left:' + (Math.max(0, o.lv - 1) * 20) + 'px'">
-                                <input type="radio" name="entries-mv" class="mt-1" x-bind:disabled="o.here || !! o.why" x-bind:checked="mv && mv.to === o.k" x-on:change="pick(o)" />
+                                <input type="radio" name="entries-mv" class="tick-box mt-0.5" x-bind:disabled="o.here || !! o.why" x-bind:checked="mv && mv.to === o.k" x-on:change="pick(o)" />
                                 <span class="flex min-w-0 flex-col"><span class="font-semibold text-text-strong [overflow-wrap:anywhere]" x-text="o.name"></span><span class="text-caption text-text-muted [overflow-wrap:anywhere]" x-text="o.label"></span></span>
                             </label>
                         </template>
