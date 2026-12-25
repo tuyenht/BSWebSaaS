@@ -141,7 +141,8 @@ it('gives every screen guide its words in the four admin languages, none left as
         }
 
         expect($g['parts'][0]['steps'])->not->toBeEmpty($screen)
-            ->and($g['faq'])->not->toBeEmpty($screen)
+            // the console's overview is read only: its board lists no questions
+            ->and($g['faq'] === [])->toBe($screen === 'overview', $screen)
             ->and($g['ui']['faq'])->toBe(trans('guide.ui.faq', [], $locale));
         foreach ($words as $w) {
             expect($w)->toBeString()->not->toBe('')->not->toStartWith('guide.', $screen.' '.$w);
@@ -155,6 +156,7 @@ it('points every guide step at a mark its screen draws, counting a shared part\'
     $views = base_path('app/Modules/Admin/resources/views/');
     $own = [
         'dashboard' => ['livewire/dashboard.blade.php'],
+        'overview' => ['livewire/platform/overview.blade.php'],
         'customers' => ['livewire/platform/tenants/index.blade.php'],
         'sites' => ['livewire/platform/sites/index.blade.php'],
         'products' => ['livewire/catalog/index.blade.php'],
