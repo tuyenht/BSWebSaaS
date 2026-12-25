@@ -898,6 +898,7 @@ it('answers a draft stored in an older shape as one to start again', function ()
 });
 
 it('deletes a draft seven days after its last change, and with its person or its post', function (): void {
+    $this->freezeSecond(); // «seven days later» is counted from the draft's own second
     $post = apdPost();
     apdOutlined($this->user, $post);
     $this->travel(7)->days();
@@ -953,11 +954,46 @@ it('waits longer for a job than a job may run, and lets a job run longer than it
 });
 
 it('has a sentence in every language for every code', function (): void {
-    foreach (['off', 'site', 'plan', 'right', 'legal', 'section', 'room', 'refused', 'one', 'gone', 'changed', 'outline_fixed', 'outline_refused', 'no_row', 'unreadable', 'quota', 'paused', 'busy', 'answer', 'expired', 'fault'] as $code) {
+    foreach (['off', 'site', 'plan', 'right', 'legal', 'change_locked', 'scheduled_later', 'section', 'room', 'refused', 'one', 'gone', 'changed', 'outline_fixed', 'outline_refused', 'no_row', 'unreadable', 'quota', 'paused', 'busy', 'answer', 'expired', 'fault'] as $code) {
         foreach (['vi', 'en', 'zh', 'ja'] as $locale) {
             expect(trans()->hasForLocale('entries.write_ai.err_'.$code, $locale))->toBeTrue("{$locale} {$code}");
         }
     }
+});
+
+it('says what the editor\'s own save says about a locked post or a language that is off', function (): void {
+    foreach (['approved_later' => 'entries.err_approved_later', 'language' => 'entries.change_err_locale_disabled'] as $code => $key) {
+        expect(AiPostDrafts::sentence($code))->toBe(__($key))->not->toBe($key);
+    }
+});
+
+it('writes in no language the website has off', function (): void {
+    expect(apdOn(fn (AiPostDrafts $d): ?string => $d->refusal($this->user, null, 'fr')))->toBe('language')
+        ->and(apdOn(fn (AiPostDrafts $d): ?string => $d->refusal($this->user, null, 'vi')))->toBeNull();
+});
+
+it('gives a post the draft named, never one started over since, and no second one of the same person and language', function (): void {
+    $post = apdPost();
+    apdPut($this->user, ['entry_id' => $post]);
+    apdPut($this->user, []);
+    $waits = DB::connection('pgsql_admin')->table('ai_post_drafts')->whereNull('entry_id')->value('ulid');
+    $tie = fn (int $to, mixed $saw) => apdOn(fn (AiPostDrafts $d) => $d->tie($this->user, $saw, Entry::query()->whereKey($to)->firstOrFail(), 'vi'));
+    $of = fn (string $ulid): ?int => DB::connection('pgsql_admin')->table('ai_post_drafts')->where('ulid', $ulid)->value('entry_id');
+    $tie($post, $waits);
+    expect($of($waits))->toBeNull();
+    $free = apdPost();
+    foreach ([null, 'x', [$waits], ['ulid' => $waits]] as $other) {
+        $tie($free, $other);
+        expect($of($waits))->toBeNull();
+    }
+    $seen = apdView($this->user);
+    $started = apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Bài khác'), null, $seen));
+    expect($started['ok'])->toBeTrue();
+    $now = $started['draft']['ulid'];
+    $tie($free, $waits);
+    expect($now)->not->toBe($waits)->and($of($now))->toBeNull();
+    $tie($free, $now);
+    expect($of($now))->toBe($free);
 });
 
 it('fails closed on the table, keeps one draft per post and language, and goes away and comes back', function (): void {

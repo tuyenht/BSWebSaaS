@@ -609,7 +609,7 @@ export function builder(cfg) {
         view: 'empty',
         state: 'idle',
         slow: false,
-        code: 0,
+        errCode: 0,
         retryIn: 0,
         scale: 1,
         // the part of the chosen block in view, in the frame's pixels ([x, y, w, h], from its page), and a
@@ -1282,16 +1282,16 @@ export function builder(cfg) {
             this.loading = null;
             this.slow = false;
             this.state = 'error';
-            this.code = code;
+            this.errCode = code;
             this.retryIn = retry;
         },
 
         errText() {
-            if (this.code === 429) {
+            if (this.errCode === 429) {
                 return this.say('err_429', { s: this.retryIn });
             }
 
-            return this.say(this.code ? 'err_' + this.code : 'err_time');
+            return this.say(this.errCode ? 'err_' + this.errCode : 'err_time');
         },
 
         message(event) {

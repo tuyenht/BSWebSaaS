@@ -8,6 +8,9 @@ use App\Modules\Admin\Support\EmailReversalOutcome;
 use App\Modules\Admin\Support\SentInvitations;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
+use App\Modules\Rbac\Actions\InviteMember;
+use App\Modules\Rbac\Actions\WithdrawSentInvitation;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Models\Role;
@@ -21,6 +24,7 @@ use App\Modules\Tenancy\Context\TenantContextMismatch;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonInterface;
 use Illuminate\Database\DeadlockException;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
@@ -86,6 +90,25 @@ function siInvite(int $site, User $sender, string $to, ?CarbonInterface $at = nu
 
         return $invitation->ulid;
     });
+}
+
+/** An account that may invite people to website 1, whose group «viewer» is below its own. */
+function siInviter(): User
+{
+    $user = siPerson('quan', 1);
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        grantRole($user, 'editor', ['entries.view', 'users.invite']);
+        Role::findOrCreate('viewer', PermissionRegistry::GUARD)->forceFill(['is_system' => true, 'level' => 10])->save();
+    });
+    app(TeamContext::class)->forget();
+
+    return $user->fresh();
+}
+
+/** $sender, signed in since before now, invites $to to website 1 as a «viewer». */
+function siSends(User $sender, string $to): void
+{
+    app(InviteMember::class)->handle($sender, $to, [Role::findByName('viewer', PermissionRegistry::GUARD)]);
 }
 
 /** Somebody else moves the account to another address: the token of the notice's link. */
@@ -974,4 +997,54 @@ it('counts the accepted ones with a fixed number of statements a website, stops 
 
     siJoinMore($user, 1, 5);
     expect($cost())->toBe($most)->and($partial())->toBeTrue();
+});
+
+it('sends no invitation to a website for a session whose account is taken back at that very moment', function (): void {
+    $user = siInviter();
+    $token = siMoved($user);
+    $signedIn = $user->fresh();
+
+    app(Tenancy::class)->enter(1, function () use ($signedIn, $token): void {
+        $came = justBeforeMemberLock(fn () => app(EmailChangeReversals::class)->use($token));
+
+        expect(fn () => siSends($signedIn, 'moi@example.test'))->toThrow(PasswordReplaced::class)
+            ->and($came())->toBeTrue()
+            ->and(AuditLog::query()->where('action', 'identity.email.reversed')->count())->toBe(1)
+            ->and(Invitation::query()->count())->toBe(0)
+            ->and(AuditLog::query()->where('action', 'rbac.invitation.sent')->exists())->toBeFalse();
+    });
+});
+
+it('waits for an invitation the account is sending to a website at that moment, which its owner may then withdraw', function (): void {
+    $user = siInviter();
+    $token = siMoved($user);
+    $default = DB::getDefaultConnection();
+    $sending = DB::connection('pgsql_admin');
+    $waitedIn = null;
+
+    // PHP runs one statement at a time: the invitation stays open on a second connection meanwhile
+    $sending->beginTransaction();
+    try {
+        DB::setDefaultConnection('pgsql_admin');
+        app(Tenancy::class)->enter(1, fn () => siSends(User::query()->findOrFail($user->id), 'moi@example.test'));
+        DB::setDefaultConnection($default);
+        try {
+            DB::transaction(function () use ($token): void {
+                DB::statement("set local lock_timeout = '300ms'");
+                app(EmailChangeReversals::class)->use($token);
+            });
+        } catch (QueryException $e) {
+            $waitedIn = [$e->getCode(), preg_match('/^select \* from "users" where .* for update$/', $e->getSql())];
+        }
+        $sending->commit();
+    } finally {
+        DB::setDefaultConnection($default);
+        $sending->transactionLevel() > 0 && $sending->rollBack();
+    }
+
+    // it waited in its first lock, holding nothing the invitation could still need
+    expect($waitedIn)->toBe(['55P03', 1])
+        ->and(app(EmailChangeReversals::class)->use($token)?->outcome)->toBe(EmailReversalOutcome::Restored)
+        ->and(app(Tenancy::class)->enter(1, fn (): array => app(WithdrawSentInvitation::class)
+            ->open($user, EmailChangeReversals::doubtfulSince(now()))->pluck('email')->all()))->toBe(['moi@example.test']);
 });
