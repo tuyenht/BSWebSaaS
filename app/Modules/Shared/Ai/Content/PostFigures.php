@@ -339,7 +339,7 @@ final class PostFigures
         $found = [];
         foreach ($texts as $place => $text) {
             $text = self::composed($text);
-            if (! self::mayHold($text)) {
+            if (! $counts && ! self::mayHold($text)) {
                 continue;
             }
             $chars = mb_str_split($text);
