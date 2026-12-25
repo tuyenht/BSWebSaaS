@@ -169,7 +169,7 @@ final class PostWriterAgent implements Agent, HasProviderOptions, HasStructuredO
             '- Kind: '.$this->brief->kind->guidance().'.',
             '- Readers: '.$this->brief->audience->guidance().'.',
             '- Voice: '.$this->brief->tone->guidance().'.',
-            ...array_map(static fn (StyleRule $rule): string => '- '.$rule->guidance(), $this->brief->rules),
+            ...array_map(fn (StyleRule $rule): string => '- '.$rule->guidance().($this->givesWay($rule) ? ' Where the lines below on the website\'s own posts say otherwise, they come first.' : ''), $this->brief->rules),
             ...$this->manner(),
             '',
             ...match ($this->step) {
@@ -215,9 +215,18 @@ final class PostWriterAgent implements Agent, HasProviderOptions, HasStructuredO
         return $this->step === PostStep::Outline && ($this->brief->voice->samples ?? []) !== [];
     }
 
+    /** Whether the manner learned from the website's posts comes before a rule ticked beforehand, not by the person. */
+    private function givesWay(StyleRule $rule): bool
+    {
+        $learned = array_map(static fn (VoiceManner $choice): string => $choice->axis(), $this->brief->voice->manner ?? []);
+
+        return array_intersect($rule->yieldsTo(), $learned) !== [] && in_array($rule, $this->brief->kind->defaultRules(), true);
+    }
+
     /**
-     * How the website writes, worth less than the rules and than the voice chosen for the post: the choices made from
-     * its posts, then what its own notes in the user message are worth. The notes themselves are never written here.
+     * How the website writes, worth less than the rules (but see givesWay()) and than the voice chosen for the post:
+     * the choices made from its posts, then what its own notes in the user message are worth. The notes themselves
+     * are never written here.
      *
      * @return list<string>
      */

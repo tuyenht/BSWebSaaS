@@ -46,6 +46,8 @@ it('keeps an ordinary note, whatever its words and capitals', function (string $
     'Use British English spelling, or US spelling.',
     'Avoid ALL CAPS; put headings in Title Case.',
     'Two short paragraphs per section.',
+    'Mỗi câu dưới ba mươi chữ, nhắc ý chính hai lần, đọc xong trong ba phút.',
+    'Sentences under twenty-five words.',
     'お子様向けに書く。',
     'お子様にもわかる言葉で書く。',
     '奥様方に話しかける口調。',

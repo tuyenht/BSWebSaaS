@@ -117,7 +117,7 @@ enum VoiceManner: string
             self::WriterMinh => 'The writer is «mình».',
             self::WriterTosha => 'The writer is 「当社」.',
             self::WriterWatashitachi => 'The writer is 「私たち」.',
-            self::WriterWomen => 'The writer is “我们”.',
+            self::WriterWomen => 'The writer is “我们” (“我們” in traditional script).',
             self::WriterBenGongsi => 'The writer is “本公司”.',
             self::WriterWe => 'The writer is "we".',
             self::WriterI => 'The writer is "I".',
@@ -146,16 +146,16 @@ enum VoiceManner: string
             self::ListsOften => 'Put steps and points that stand side by side in lists.',
             self::ListsSeldom => 'Prefer running text to lists.',
             self::QuestionsOften => 'Put a question to the reader now and then.',
-            self::QuestionsSeldom => 'State things rather than asking the reader questions.',
+            self::QuestionsSeldom => 'State things rather than asking the reader questions, apart from an opening or closing question named here.',
             self::TermsExplained => 'Explain a technical word in plain words where it first comes up.',
             self::TermsUnexplained => 'Use the trade\'s technical words without explaining them.',
             self::TermsAvoided => 'Use everyday words in place of technical ones.',
-            self::ExamplesOften => 'Make a point clear with a general example from everyday life.',
+            self::ExamplesOften => 'Make a point clear with an example the material gives, or with a plain comparison.',
             self::ExamplesSeldom => 'State a point directly, without examples.',
             self::ClosingInvitation => 'Close the post, its last section only, with a short invitation to get in touch.',
             self::ClosingQuestion => 'Close the post, its last section only, with a question to the reader.',
             self::ClosingSummary => 'Close the post, its last section only, with its main point in a sentence.',
-            self::ClosingPlain => 'Close the post with its last point, with no invitation and no closing phrase.',
+            self::ClosingPlain => 'Close the post, its last section only, with its last point: no invitation and no closing phrase.',
         };
     }
 

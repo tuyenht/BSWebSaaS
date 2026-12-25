@@ -15,6 +15,7 @@ use App\Modules\Shared\Ai\Writing\PostStep;
 use App\Modules\Shared\Ai\Writing\PostStorageException;
 use App\Modules\Shared\Ai\Writing\PostTone;
 use App\Modules\Shared\Ai\Writing\PostVoice;
+use App\Modules\Shared\Ai\Writing\StyleRule;
 use App\Modules\Shared\Ai\Writing\VoiceManner;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\JsonSchema\Types\ObjectType;
@@ -154,3 +155,17 @@ it('gives the manner as its own sentences below the chosen voice, and keeps the 
         expect(strpos($text, '  - '.$manner->guidance()))->toBeGreaterThan(strpos($text, '- Voice: '.PostTone::Plain->guidance()));
     }
 })->with([PostStep::Outline, PostStep::Section, PostStep::Finish]);
+
+it('puts the learned words and rhythm before a rule ticked beforehand, never before one the person ticked', function (PostKind $kind, StyleRule $rule, array $manner, bool $first): void {
+    $brief = new PostBrief('Chọn thép', $kind, PostAudience::Retail, PostTone::Plain, PostLength::Short, 'vi', rules: [$rule], voice: new PostVoice(manner: $manner));
+    $line = array_find(explode("\n", (new PostWriterAgent(PostStep::Section, $brief))->instructions()), static fn (string $line): bool => str_starts_with($line, '- '.$rule->guidance()));
+
+    expect(str_ends_with((string) $line, 'they come first.'))->toBe($first);
+})->with([
+    'the reader\'s name, ticked beforehand' => [PostKind::Blog, StyleRule::WeAndYou, [VoiceManner::ReaderAnhChi], true],
+    'the sentences, ticked beforehand' => [PostKind::News, StyleRule::VariedSentences, [VoiceManner::SentencesShort], true],
+    'the reader\'s name, ticked by the person' => [PostKind::News, StyleRule::WeAndYou, [VoiceManner::ReaderAnhChi], false],
+    'nothing learned of it' => [PostKind::Blog, StyleRule::WeAndYou, [VoiceManner::SentencesShort], false],
+    'no manner' => [PostKind::Blog, StyleRule::WeAndYou, [], false],
+    'short paragraphs' => [PostKind::News, StyleRule::ShortParagraphs, [VoiceManner::ParagraphsLong], false],
+]);
