@@ -6,6 +6,7 @@ namespace App\Modules\Import\Text;
 
 use App\Modules\Import\Support\OldHtmlLimit;
 use App\Modules\Import\Support\TextKeys;
+use App\Modules\Shared\Support\ScriptSigns;
 
 /**
  * Says what differs between two HTML texts: words added, removed or changed, capitals, blocks moved,
@@ -674,7 +675,7 @@ final readonly class TextComparer
         // enough words to fill what is listed and to tell that there are more; no space beside a Chinese or Japanese sign
         $text = implode(' ', array_slice($words, 0, TextDifference::MAX_LENGTH + 1));
 
-        return (string) preg_replace('/(?<=[\p{Han}\p{Hiragana}\p{Katakana}\x{30FC}]) | (?=[\p{Han}\p{Hiragana}\p{Katakana}\x{30FC}])/u', '', $text);
+        return (string) preg_replace('/(?<=['.ScriptSigns::HAN.'\p{sc:Hiragana}'.ScriptSigns::KATAKANA.'\x{30FC}]) | (?=['.ScriptSigns::HAN.'\p{sc:Hiragana}'.ScriptSigns::KATAKANA.'\x{30FC}])/u', '', $text);
     }
 
     private static function difference(string $kind, string $old, string $new): TextDifference

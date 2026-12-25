@@ -186,13 +186,13 @@ final class PostFigures
 
     private const string FAMILY = '(?:TCVN|QCVN|QCĐP|TCXDVN|TCXD|TCCS|ISO|IEC|IATF|EN|DIN|JIS|ASTM|ASME|AISI|SAE|ANSI|API|NFPA|GOST|IEEE)';
 
-    private const string STANDARD = '/(?<![\p{Latin}\d])(?:'.self::FAMILY.'[\s\/\-]*){1,4}(?:[A-Z]{1,2}[\s\-]?)?\d{1,8}+(?:[.:\/\-]\d{1,8}+){0,7}(?:\/B[A-ZĐ]{1,8})?(?![\p{Latin}\d])/u';
+    private const string STANDARD = '/(?<![\p{sc:Latin}\d])(?:'.self::FAMILY.'[\s\/\-]*){1,4}(?:[A-Z]{1,2}[\s\-]?)?\d{1,8}+(?:[.:\/\-]\d{1,8}+){0,7}(?:\/B[A-ZĐ]{1,8})?(?![\p{sc:Latin}\d])/u';
 
     /** What stands between CO and CQ, the papers of origin and quality that go together: «CO, CQ», «CO/CQ», «CO và CQ». */
     private const string BESIDE = '(?:\s*[,\/&+\-–]\s*|\s+(?:(?:và|and)\s+)?)';
 
     /** Certificates by name; those that are a word of their own in another case ("reach us") are held to their case. */
-    private const string CERTIFICATE = '/(?<![\p{Latin}\d])(?:(?-i:CE|UL|REACH|SOC(?:\s?[123])?)|HACCP|c?GMP|FDA|RoHS|ROHS|VietGAP|VIETGAP|Global\s?G\.?A\.?P|GLOBALGAP|OCOP|FSSC(?:\s?22000)?|BRCGS|BRC|BSCI|SMETA|Sedex|SEDEX|FSC|PEFC|OEKO-?TEX|Oeko-?Tex|GOTS|GRS|Halal|HALAL|Kosher|KOSHER|LEED|SGS|TÜV|Energy Star|C\/?O'.self::BESIDE.'C\/?Q|C\/?Q'.self::BESIDE.'C\/?O|PCI[\s\-]DSS|ISO|IATF)(?![\p{Latin}\d])/u';
+    private const string CERTIFICATE = '/(?<![\p{sc:Latin}\d])(?:(?-i:CE|UL|REACH|SOC(?:\s?[123])?)|HACCP|c?GMP|FDA|RoHS|ROHS|VietGAP|VIETGAP|Global\s?G\.?A\.?P|GLOBALGAP|OCOP|FSSC(?:\s?22000)?|BRCGS|BRC|BSCI|SMETA|Sedex|SEDEX|FSC|PEFC|OEKO-?TEX|Oeko-?Tex|GOTS|GRS|Halal|HALAL|Kosher|KOSHER|LEED|SGS|TÜV|Energy Star|C\/?O'.self::BESIDE.'C\/?Q|C\/?Q'.self::BESIDE.'C\/?O|PCI[\s\-]DSS|ISO|IATF)(?![\p{sc:Latin}\d])/u';
 
     /** A claim of a certificate, whichever it is. */
     private const string CERTIFIED = '/(?<![\p{L}])(?:(?:được|đã|đạt|có|sở hữu)\s+)?(?:cấp\s+)?(?:giấy\s+)?(?:chứng nhận|chứng chỉ)(?![\p{L}])|(?<![\p{L}])(?:(?:is|are|been|fully)\s+)?certif(?:ied|y|ies|icates?|ications?)(?![\p{L}])|認証|认证|認證/iu';
@@ -985,7 +985,7 @@ final class PostFigures
             $unit === 'đồng' => 'đồng(?!\s(?:nghiệp|đội|hồ|phục|minh|chí|hương|xu|bằng|tác giả)(?![\p{L}\p{M}]))',
             default => str_replace(' ', '\s', preg_quote($unit, '/')),
         }, array_filter($units, is_string(...))));
-        $letters = array_filter($spelled, static fn (string $unit): bool => preg_match('/[\p{Latin}\d]\z/u', $unit) === 1);
+        $letters = array_filter($spelled, static fn (string $unit): bool => preg_match('/[\p{sc:Latin}\d]\z/u', $unit) === 1);
 
         return $pattern = '\s?(?<unit>(?:'.$quoted($letters).')(?![\p{L}\p{M}\d²³])|'.$quoted(array_diff($spelled, $letters)).')';
     }
@@ -1013,7 +1013,7 @@ final class PostFigures
     {
         preg_match_all('/\p{L}+|\d+|[^\p{L}\d\s\-]/u', $name, $parts);
 
-        return '/(?<![\p{Latin}\d])'.implode('[\s\-]*', array_map(static fn (string $part): string => preg_quote($part, '/'), $parts[0])).'(?![\p{Latin}\d])/iu';
+        return '/(?<![\p{sc:Latin}\d])'.implode('[\s\-]*', array_map(static fn (string $part): string => preg_quote($part, '/'), $parts[0])).'(?![\p{sc:Latin}\d])/iu';
     }
 
     /** A number as its value times $scale: thousands marks dropped, the decimals after a point, no idle zeros. */
