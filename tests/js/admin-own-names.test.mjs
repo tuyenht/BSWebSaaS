@@ -11,7 +11,9 @@ for (const file of FILES) {
     test(`${file}: every name it writes on itself is one it declares`, () => {
         const code = readFileSync(new URL(`../../resources/js/${file}`, import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '');
         const written = new Set(Array.from(code.matchAll(/\bthis\.([A-Za-z_]\w*)\s*(?:=(?!=)|\+\+|--|\+=|-=|\?\?=|\|\|=)/g), (m) => m[1]));
-        const declared = new Set(Array.from(code.matchAll(/^\s+([A-Za-z_]\w*):/gm), (m) => m[1]));
+        // the part's own names stand at the depth of its init(); a deeper `name:` belongs to some other object
+        const depth = /^( +)init\(\) \{/m.exec(code)[1];
+        const declared = new Set(Array.from(code.matchAll(new RegExp(`^${depth}([A-Za-z_]\\w*):`, 'gm')), (m) => m[1]));
 
         assert.ok(written.size > 0, 'the names were read');
         assert.deepEqual([...written].filter((name) => !declared.has(name)), []);
