@@ -31,10 +31,10 @@ use Illuminate\Support\Facades\DB;
  * and sort it instead of walking the names.
  *
  * "Featured first" and "out of stock last" walk the indexes that were there. "Featured first" with none featured
- * takes 8 to 10 on the whole website, and at most 46 in a category (one of 5,000, those out of stock last, past the
- * first 20). An index of the featured products by date, (site_id, status, published_at, id) where is_featured, was
- * left out on these measurements: no list without it is slow, each website would pay for it at every write, and a
- * category of a website with most products featured gets slower. Without it -> with it, percent featured / out:
+ * takes 8 to 15 on the whole website, and 46 to 56 in the slowest category (one of 5,000, those out of stock last,
+ * past the first 20). An index of the featured products by date, (site_id, status, published_at, id) where
+ * is_featured, was left out on these measurements: it helps a few rare lists, each website would pay for it at every
+ * write, and a category of a website with most products featured gets slower. Without it -> with it, percent featured / out:
  *
  *   the whole website, 0 / 0                                      8 -> 0.3
  *   a category of 5,000, 0 / 0                                   11 -> 0.9

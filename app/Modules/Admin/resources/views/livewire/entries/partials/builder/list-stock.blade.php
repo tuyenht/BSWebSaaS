@@ -18,7 +18,7 @@
             {{-- unbound until a choice is made: a binding would leave all three unticked --}}
             @php $lsImplied = $lsUnsaved && $lsOption === 'show'; @endphp
             <label class="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-center rounded px-2 text-center text-body leading-tight text-text-muted has-checked:bg-surface has-checked:font-semibold has-checked:text-primary-text has-checked:shadow-sm has-focus-visible:outline-2 has-focus-visible:outline-primary-text" wire:key="{{ $lsId }}-{{ $lsOption }}{{ $lsImplied ? '-implied' : '' }}">
-                <input type="radio" class="sr-only" name="{{ $lsId }}" value="{{ $lsOption }}" @if (! $lsImplied) wire:model.live="blocks.{{ $i }}.props.out_of_stock" @elseif (isset($block['props']['out_of_stock'])) wire:click="$set('blocks.{{ $i }}.props.out_of_stock', 'show')" @endif @checked($lsImplied || ($block['props']['out_of_stock'] ?? null) === $lsOption)>
+                <input type="radio" class="sr-only" name="{{ $lsId }}" value="{{ $lsOption }}" @if (! $lsImplied) wire:model.live="blocks.{{ $i }}.props.out_of_stock" @elseif (isset($block['props']['out_of_stock'])) wire:click="$set({{ \Illuminate\Support\Js::from('blocks.'.$i.'.props.out_of_stock') }}, 'show')" @endif @checked($lsImplied || ($block['props']['out_of_stock'] ?? null) === $lsOption)>
                 {{ __('entries.opt_out_of_stock_'.$lsOption) }}
             </label>
         @endforeach

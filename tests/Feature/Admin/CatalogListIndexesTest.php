@@ -252,6 +252,10 @@ it('reads a later part of a block\'s list only when the parts before it leave ro
                 DB::statement('SET LOCAL enable_sort = off');
                 DB::statement('SET LOCAL jit = off');
                 $plan = json_decode((string) array_values((array) DB::selectOne('EXPLAIN (ANALYZE, FORMAT JSON) '.$sent['sql'], $sent['bindings']))[0], true);
+                // the settings would outlive this savepoint, and the next list drawn would be planned under them
+                foreach (['enable_seqscan', 'enable_sort', 'jit'] as $setting) {
+                    DB::statement("SET LOCAL {$setting} TO DEFAULT");
+                }
                 $started = [];
                 $walk = function (array $node) use (&$walk, &$started, $index): void {
                     if (($node['Index Name'] ?? '') === $index) {
