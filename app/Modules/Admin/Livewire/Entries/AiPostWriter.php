@@ -29,7 +29,8 @@ use Livewire\Component;
  *
  *  - The host mounts it at the first press on its button ($atOnce: it opens as it comes into the page) and keeps
  *    it mounted, so what was typed stays when the panel is closed. The browser event `ai-writer-open` shows it.
- *    Closed, it draws nothing, and reads only once: whether the first save gave the post its draft.
+ *    Closed, it draws nothing; after the first save it reads whether the post was given its draft, until that is
+ *    settled.
  *  - The host hands over the post (its ulid once it is saved), the title, the category (its ulid) of a post not
  *    saved yet or filed anew in the form, the fields that hold text and a mark of each; the browser cannot change
  *    them. That category is asked again before every start.
@@ -522,6 +523,7 @@ class AiPostWriter extends Component
         }
         $waits = $this->drafts()->open($user, null, $this->locale);
         $this->loose = $waits !== null;
+        $this->unfiled = $this->loose;   // none waits: one that comes later is another post's
 
         return $waits;
     }

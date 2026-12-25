@@ -969,6 +969,25 @@ it('keeps the panel and its request whole when the draft cannot go to the saved 
     expect(eawRow($seen['ulid'])->entry_id)->toBe($post);
 });
 
+it('offers no later draft of another new post where the draft went before the first save', function (string $at): void {
+    eawSection('news');
+    Queue::fake();
+    $draft = eawDraft($this->user);
+    $c = eawEditor($this->user, ['section' => 'news']);
+    eawOn(fn () => $c->set('title', 'Bài đầu'));
+    $panel = eawPanel($c, $this->user);
+    eawOn(fn () => $panel->call('resumeDraft'));
+    eawOn(fn () => $at === 'closed' ? $panel->call('shut') : $panel->call('goTo', 'brief'));
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->where('ulid', $draft['ulid'])->delete();
+    eawFirstSave($c);
+    eawRedrawn($c, $panel)->assertSet('unfiled', false);
+    $theirs = eawDraft($this->user);
+
+    eawOn(fn () => $at === 'closed' ? $panel->call('open') : $panel->call('start', $draft)->assertSet('notice', __('entries.write_ai.err_gone')));
+    $panel->assertSet('asks', false)->assertSet('step', 'brief');
+    expect(eawRow($theirs['ulid'])->entry_id)->toBeNull();
+})->with(['closed', 'at the brief']);
+
 it('asks about the draft that cannot go to the saved post at a new outline, and calls it not gone', function (): void {
     eawSection('news');
     Queue::fake();
