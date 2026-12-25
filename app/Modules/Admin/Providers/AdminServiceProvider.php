@@ -78,6 +78,7 @@ use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog as PlatformAuditClea
 use App\Modules\Admin\Livewire\Platform\Audit\Index as PlatformAuditIndex;
 use App\Modules\Admin\Livewire\Platform\NotificationBell as PlatformNotificationBell;
 use App\Modules\Admin\Livewire\Platform\Overview as PlatformOverview;
+use App\Modules\Admin\Livewire\Platform\Payments\Index as PlatformPaymentsIndex;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlatformPlansEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlatformPlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PlatformPricingIndex;
@@ -388,6 +389,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.platform.plans.index', PlatformPlansIndex::class);
         Livewire::component('admin.platform.plans.edit', PlatformPlansEdit::class);
         Livewire::component('admin.platform.pricing.index', PlatformPricingIndex::class);
+        Livewire::component('admin.platform.payments.index', PlatformPaymentsIndex::class);
         Livewire::component('admin.platform.search-results', PlatformSearchResults::class);
 
         // Password-reset mail is NOT the framework default notification: ForgotPassword dispatches

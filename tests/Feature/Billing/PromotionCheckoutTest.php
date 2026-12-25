@@ -30,6 +30,7 @@ use App\Modules\Shared\Billing\BillingCustomer;
 use App\Modules\Shared\Billing\CheckoutRequest;
 use App\Modules\Shared\Billing\CheckoutSession;
 use App\Modules\Shared\Contracts\BillingGateway;
+use Carbon\CarbonImmutable;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
@@ -596,24 +597,29 @@ it('takes a late transfer at the discounted total after the promotion ended', fu
 it('gives the use back when a first plan is never paid', function (): void {
     $promotion = pcoPromotion();
     $opened = pcoPlan();
-    pcoPast($opened->ulid, '8 days');
+    // past its late days and the days staff have after them
+    pcoPast($opened->ulid, '12 days');
     DB::connection('pgsql_admin')->transaction(function ($admin): void {
         $admin->statement('set local session_replication_role = replica');
-        $admin->update("update subscriptions set created_at = now() - interval '15 days'");
+        $admin->update("update subscriptions set created_at = now() - interval '19 days'");
     });
 
     expect(app(ExpireBilling::class)->pendingSubscriptions())->toBe(1)
         ->and(pcoUses($promotion))->toBe([0, 0, 1, 1]);
 });
 
-it('cancels an order of services that holds a use a week after its time to pay, and leaves one without', function (): void {
+it('cancels an order of services that holds a use once staff had their days after its late days, and leaves one without', function (): void {
     $promotion = pcoPromotion(benefits: [['item' => 'service.write', 'percent_bp' => 1_000]]);
     [$with, $without] = [pcoServices(['service.write' => 1]), pcoServices(['service.write' => 1], null)];
-    pcoPast($with->ulid, '6 days');
+    // the first moment of the last day staff still have, in Vietnam, then a minute earlier
+    $last = CarbonImmutable::now('Asia/Ho_Chi_Minh')->startOfDay()->subDays(ExpireBilling::LATE_DAYS + ExpireBilling::CONFIRM_DAYS);
+    $ago = fn (CarbonImmutable $at): string => (int) $at->diffInSeconds(now()).' seconds';
+    pcoPast($with->ulid, $ago($last));
     pcoPast($without->ulid, '30 days');
-    expect(app(ExpireBilling::class)->changeCheckouts())->toBe(0);
+    expect(app(ExpireBilling::class)->changeCheckouts())->toBe(0)
+        ->and(pcoCheckout($with->ulid)->status)->toBe('open');
 
-    pcoPast($with->ulid, '8 days');
+    pcoPast($with->ulid, $ago($last->subMinute()));
     expect(app(ExpireBilling::class)->changeCheckouts())->toBe(1)
         ->and(pcoCheckout($with->ulid)->status)->toBe('cancelled')
         ->and(pcoCheckout($without->ulid)->status)->toBe('open')
