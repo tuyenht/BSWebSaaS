@@ -79,6 +79,22 @@ final class EntryCover
     }
 
     /**
+     * Whether the entry has a cover, as value() !== '' says it, in raw SQL: the live file cover_media_id names, else a
+     * glyph or an address in meta.image_url (a text, not blank, not of the shape of a storage key).
+     *
+     * @param  literal-string  $alias
+     * @return literal-string
+     */
+    public static function existsSql(string $alias): string
+    {
+        $old = "{$alias}.meta->>'image_url'";
+
+        return "(case when {$alias}.cover_media_id is not null then ".self::keySql($alias).' is not null'
+            ." when jsonb_typeof({$alias}.meta->'image_url') is distinct from 'string' or {$old} = '' then false"
+            .' else not ('.MediaRefs::looksLikeKeySql($old).') end)';
+    }
+
+    /**
      * The one batch for a page of entries: the file every cover_media_id names. No query when none
      * names one.
      *

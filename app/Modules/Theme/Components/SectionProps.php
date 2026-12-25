@@ -41,7 +41,10 @@ final class SectionProps
     public const array PRODUCT_SOURCES = ['latest', 'category', 'picked'];
 
     /** The order of the newest/category sources. Append-only. */
-    public const array PRODUCT_SORTS = ['newest', 'oldest'];
+    public const array PRODUCT_SORTS = ['newest', 'oldest', 'price_asc', 'price_desc'];
+
+    /** The orders by the price a visitor sees: they say nothing on a website that shows no price. */
+    public const array PRICE_SORTS = ['price_asc', 'price_desc'];
 
     /** The most products a hand-picked list holds. */
     public const int PRODUCT_PICK_MAX = 24;
@@ -52,8 +55,11 @@ final class SectionProps
     /** The most posts a hand-picked article grid can hold. */
     public const int ENTRY_PICK_MAX = 12;
 
-    /** The most of its category's first posts an article grid can skip. */
-    public const int ENTRY_OFFSET_MAX = 20;
+    /** The order of an article grid's category. Append-only. */
+    public const array ENTRY_SORTS = ['newest', 'oldest'];
+
+    /** The most of its first items a list block can skip. */
+    public const int LIST_OFFSET_MAX = 20;
 
     /** A ulid as the screens print it (26 characters of Crockford base32), either case. */
     public const string ULID_PATTERN = '/^[0-9A-HJKMNP-TV-Z]{26}$/i';
@@ -199,6 +205,16 @@ final class SectionProps
         $value = $props[$key] ?? null;
 
         return is_string($value) && in_array($value, $options, true) ? $value : ($default ?? $options[0]);
+    }
+
+    /**
+     * How many of its first items a list block skips.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function listOffset(array $props): int
+    {
+        return self::clampInt($props, 'offset', 0, self::LIST_OFFSET_MAX, 0);
     }
 
     /**

@@ -40,7 +40,7 @@ final class ListCount
     {
         return match ($type) {
             'entry_grid' => $this->posts($props, $locale),
-            'product_grid' => $this->counts[$this->key('products', $locale, $props['source'] ?? null, $props['taxonomy_key'] ?? null, $props['product_keys'] ?? null, $props['limit'] ?? null)] ??= $this->products->listCount($props, $locale),
+            'product_grid' => $this->counts[$this->key('products', $locale, $props['source'] ?? null, $props['taxonomy_key'] ?? null, $props['product_keys'] ?? null, $props['limit'] ?? null, $props['offset'] ?? null, $props['sort'] ?? null, $props['featured_only'] ?? null, $props['on_sale_only'] ?? null)] ??= $this->products->listCount($props, $locale),
             'branches' => $this->branches->count($locale),
             default => ListDisplay::most($type, $props),
         };
@@ -58,9 +58,9 @@ final class ListCount
         }
         $category = $this->category($props, $locale);
 
-        $offset = EntryGridComponent::offset($props);
+        $offset = SectionProps::listOffset($props);
 
-        return $category !== null && ($this->tabs[$this->key($category, $locale, $offset)] ??= $this->posts->tabsIn($category, $locale, $offset));
+        return $category !== null && ($this->tabs[$this->key($category, $locale, $offset, $props['has_cover'] ?? null)] ??= $this->posts->tabsIn($category, $locale, $offset, $props));
     }
 
     /** @param  array<string, mixed>  $props */
@@ -75,9 +75,9 @@ final class ListCount
         }
         $limit = SectionProps::clampInt($props, 'limit', ListDisplay::LIMIT_MIN, ListDisplay::LIMIT_MAX, 6);
 
-        $offset = EntryGridComponent::offset($props);
+        $offset = SectionProps::listOffset($props);
 
-        return $this->counts[$this->key('posts', $category, $locale, $limit, $offset)] ??= $this->posts->countIn($category, $locale, $limit, $offset);
+        return $this->counts[$this->key('posts', $category, $locale, $limit, $offset, EntryGridComponent::includesChildren($props), $props['include_children'] ?? null, $props['has_cover'] ?? null)] ??= $this->posts->countIn($category, $locale, $limit, $offset, $props);
     }
 
     /** @param  array<string, mixed>  $props */

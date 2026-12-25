@@ -37,9 +37,11 @@
                                 <div class="min-w-0 flex-[1_1_13.75rem] [overflow-wrap:anywhere]">
                                     <div class="text-body font-medium text-text-strong">
                                         <bdi>{{ $row['app'] }}</bdi>
-                                        @unless ($row['open'])
+                                        @if (! $row['open'])
                                             <x-bs-admin::badge color="secondary" soft><x-bs-admin::icon name="ri-forbid" class="size-3.5 shrink-0" />{{ __('admin.psites.mc_stopped') }}</x-bs-admin::badge>
-                                        @endunless
+                                        @elseif (! $row['works'])
+                                            <x-bs-admin::badge color="secondary" soft><x-bs-admin::icon name="ri-time" class="size-3.5 shrink-0" />{{ __('admin.psites.mc_expired') }}</x-bs-admin::badge>
+                                        @endif
                                     </div>
                                     <div class="mt-0.5 text-small text-text-muted">{{ __('admin.psites.mc_made', ['who' => $row['who'], 'at' => $row['made']]) }}</div>
                                     <div class="mt-0.5 text-small text-text-muted">{{ __('admin.psites.mc_scopes', ['scopes' => $row['scopes']]) }}</div>

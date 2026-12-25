@@ -95,7 +95,8 @@ final class BoundSources
                     $kind === 'post' && $source === 'picked' => __('entries.pb.bd_src_picked_posts'),
                     $kind === 'post' => __('entries.pb.bd_src_posts'),
                     $source === 'picked' => __('entries.pb.bd_src_picked'),
-                    SectionProps::choice($props, 'sort', SectionProps::PRODUCT_SORTS) === 'newest' => __('entries.pb.bd_src_newest'),
+                    SectionProps::choice($props, 'sort', SectionProps::PRODUCT_SORTS) === 'newest'
+                        && ($props['featured_only'] ?? null) !== true && ($props['on_sale_only'] ?? null) !== true => __('entries.pb.bd_src_newest'),
                     default => __('entries.pb.bd_src_products'),
                 }])),
                 'edit' => Cast::string(__('entries.pb.bd_edit', ['name' => $kind === 'product'

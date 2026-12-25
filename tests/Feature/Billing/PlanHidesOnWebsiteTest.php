@@ -5,6 +5,7 @@ use App\Modules\Admin\Support\Builder\ProductPicker;
 use App\Modules\Admin\Support\ButtonActions;
 use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\NextPriceChange;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\Entry;
@@ -44,6 +45,7 @@ use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Arr;
@@ -675,6 +677,51 @@ it('draws a block built on a hidden category as one on an empty category, withou
     'news cards in tabs' => [['variant' => 'news-cards', 'tabs' => 'auto']],
     'rows' => [['variant' => 'zigzag']],
     'jobs' => [['variant' => 'job', 'tabs' => 'filter']],
+]);
+
+it('takes in no post of a sub-category the plan hides, nor of one below it', function (string $variant): void {
+    phwPlan(PHW_ALL);
+    $parent = phwIn(function (): Taxonomy {
+        $parent = phwCategory('Cha', 'cha', section: 'cha');
+        $news = phwCategory('Tin con', 'tin-con', parent: $parent, section: 'news');
+        $open = phwCategory('Mở', 'mo', parent: $parent);
+        phwPost('Bài mở', 'bai-mo', [$open]);
+        phwPost('Bài tin', 'bai-tin', [$news]);
+        phwPost('Bài sâu', 'bai-sau', [phwCategory('Sâu', 'sau', parent: $news)]);
+
+        return $parent;
+    });
+    $titles = fn (): array => phwIn(fn (): array => collect(app(EntryGridComponent::class)->data(['taxonomy_key' => $parent->ulid, 'include_children' => true, 'variant' => $variant, 'limit' => 10, 'locale' => 'vi'])['items'])->pluck('title')->sort()->values()->all());
+    expect($titles())->toBe(['Bài mở', 'Bài sâu', 'Bài tin']);
+
+    phwPlan(PHW_NO_NEWS);
+    expect($titles())->toBe(['Bài mở']);
+})->with(['news-cards', 'job']);
+
+it('has no product to narrow or to order by price on a plan without products', function (array $props): void {
+    phwPlan(PHW_ALL);
+    $key = phwIn(function (): string {
+        SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'mode'], ['value' => ['value' => 'commerce']]);
+        $category = phwCategory('Máy', 'may', 'product_cat');
+        phwProduct('Máy một', 'may-mot', $category)->update(['price' => 900, 'sale_price' => 100, 'sale_ends_at' => now()->addDay(), 'is_featured' => true]);
+
+        return (string) $category->ulid;
+    });
+    $props += ['taxonomy_key' => $key, 'limit' => 6];
+    $draw = fn (): array => phwIn(fn (): array => [
+        array_column(app(ProductGridComponent::class)->data($props + ['locale' => 'vi'])['items'], 'title'),
+        app(ListCount::class)->of('product_grid', $props, 'vi'),
+        app(NextPriceChange::class)->at() !== null,
+    ]);
+    expect($draw())->toBe([['Máy một'], 1, true]);
+
+    phwPlan(PHW_NO_PRODUCTS);
+    expect($draw())->toBe([[], 0, false]);
+})->with([
+    'featured' => [['featured_only' => true]],
+    'on sale' => [['on_sale_only' => true]],
+    'by price' => [['sort' => 'price_asc']],
+    'by price in a category' => [['sort' => 'price_desc', 'source' => 'category']],
 ]);
 
 it('has tabs to set up for a block only while the plan shows its category', function (): void {
