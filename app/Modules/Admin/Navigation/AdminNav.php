@@ -91,7 +91,7 @@ final class AdminNav
     private const NO_SHELL_TRAIL = [
         'admin.dashboard', 'admin.entries.review', 'admin.gallery',
         'admin.entries.index', 'admin.entries.create', 'admin.entries.edit',
-        'admin.catalog.*', 'admin.settings.*', 'platform.settings.*', 'admin.form-builder.create', 'admin.form-builder.edit',
+        'admin.catalog.*', 'admin.settings.*', 'admin.billing.*', 'platform.settings.*', 'admin.form-builder.create', 'admin.form-builder.edit',
         'admin.form-builder.index', 'admin.forms.index', 'admin.forms.show', 'admin.taxonomies.index', 'admin.menus.index', 'admin.media.index', 'admin.users.index',
         'admin.activity.index',
     ];
@@ -407,7 +407,8 @@ final class AdminNav
         // Settings → one item, as on the design board: the sections are listed by the settings
         // frame itself (SettingsMenu). Shown if the site carries the settings module (corporate
         // always does). Security is every-member, so a plain member's «Cài đặt» opens their own
-        // «Bảo mật»; a holder of settings.manage lands on the first section (the list on phones).
+        // «Bảo mật»; a holder of settings.manage lands on the first section (the list on phones), and one
+        // who may only pay for the website on «Thanh toán & hóa đơn».
         if (in_array('settings', $entitled, true)) {
             $url = SettingsMenu::entryUrl(
                 $can('settings.manage'),
@@ -419,7 +420,7 @@ final class AdminNav
                 url: $url,
                 icon: 'ri-settings-4',
                 // The member's own account page (opened from the user-name menu) belongs to no menu entry.
-                active: $request->routeIs('admin.settings*'),
+                active: $request->routeIs('admin.settings*', 'admin.billing.*'),
                 isPage: Str::before($url, '#') === $request->url(),
             );
         }
