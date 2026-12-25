@@ -13,11 +13,12 @@
 # What visitors see: the same pages. No view, style or script of the public pages is in this range.
 #
 # What the people of a website see:
-#   - The lists of the admin: the side values stand in the middle of a row; name, path and languages stand close together, so
-#     the rows are lower. The same columns, buttons and links.
-#   - Posts and pages: every row has an eye and the number of views, 0 and drafts too (before, only a published one with views).
-#     «Cột» turns it off as before.
-#   - The menu editor names a language by its short name («Việt», «Anh») where it showed a code.
+#   - The lists of the admin: on a wide screen the side values stand in the middle of a row; name, path and languages stand
+#     close together, so the rows are lower. The same columns, buttons and links. The console's lists of payments and
+#     promotions are centred the same way.
+#   - Every list of posts (projects, services… too) and pages: a row has an eye and the number of views, 0 and drafts too
+#     (before, only a published one with views). «Cột» turns it off as before.
+#   - The menu editor names a language by its short name («Việt», «Anh») beside two fields and in the filter of missing labels.
 #
 # What the platform does by itself: the daily look at the domain names (domains:recheck, 07:00 VN) and the check that gives a
 #   name to the website that proves it owns it now hold the website before they change its main name, as the steps of a person
@@ -318,9 +319,9 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "     Chưa kiểm, nhờ người thử (chỗ nào báo lỗi thì nhắn AI):"
     echo "       1. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó. Trên website dùng để thử thì đăng bài đó lên rồi gỡ xuống"
     echo "       2. trang liên hệ của website dùng để thử: gửi một tin, thấy lời cảm ơn, tin có trong trang quản trị"
-    echo "       3. «Bài viết» và «Trang», trên máy tính và điện thoại: các dòng gọn, chuyên mục, trạng thái và nút nằm giữa dòng, không chữ nào đè lên nhau; mỗi dòng có hình con mắt và số lượt xem, bản nháp hiện 0; mở một bài từ tên của nó, đổi một bộ lọc"
-    echo "       4. «Sản phẩm», «Chuyên mục», «Thành viên»: mở được, các dòng gọn như vậy; thu gọn rồi mở lại một nhóm chuyên mục"
-    echo "       5. «Menu», mở một mục: ô nhãn ghi tên ngắn của ngôn ngữ («Việt», «Anh»), không còn «VI», «EN»"
+    echo "       3. «Tin tức» (tên mục có thể khác) và «Trang». Máy tính, cửa sổ rộng: các dòng gọn, trạng thái và nút nằm giữa dòng. Điện thoại: mỗi bài một thẻ, nút ngang với tên. Cả hai: không chữ nào đè lên nhau; mỗi bài có hình con mắt và số lượt xem, bài chưa từng đăng hiện 0 (không có con mắt nếu đã tắt «Lượt xem» trong «Cột»); mở một bài từ tên của nó, đổi một bộ lọc"
+    echo "       4. «Sản phẩm», «Chuyên mục», «Thành viên»: mở được, không chữ nào đè lên nhau; thu gọn rồi mở lại một nhóm chuyên mục"
+    echo "       5. «Trình đơn», mở một mục: cạnh ô nhãn ghi tên ngắn của ngôn ngữ («Việt», «Anh»), không còn «VI», «EN»"
     echo "       6. «Cài đặt», «Tên miền»: mở được, các tên miền giữ nguyên trạng thái. KHÔNG đổi tên miền chính của website thật để thử"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
     for s in "${REL_LINES[@]}"; do
