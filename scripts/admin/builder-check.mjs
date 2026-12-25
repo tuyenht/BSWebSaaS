@@ -1761,7 +1761,14 @@ async function addingPart() {
             await addOn(0);
             await tapAt(await addAt('cta2_label'));
             await until(`!!(${FRAME}).contentDocument.querySelector('.pbx-type')`, 'typing at the words added', 40);
+            // its address taken away between two typings: a block that changes under an open text box is left alone
+            await press('Escape');
+            await over();
             await evaluate(`(()=>{const w=${HOST}.$wire;w.$set('blocks.0.props.cta2_url','',false);w.$set('blocks.0.props.cta2_url_do',{},false);return true})()`);
+            await sleep(400);
+            await tapAt(await spot(0, 'Nút phụ'));
+            await until(`!!(${FRAME}).contentDocument.querySelector('.pbx-type')`, 'typing at the same words again', 40);
+            await selectAll();
             await press('Backspace');
             await sleep(100);
             await press2((await barIn()).buttons[0]);
