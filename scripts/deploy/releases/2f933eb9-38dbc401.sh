@@ -14,8 +14,8 @@
 #   workers start again. Done again after the reload, it works.
 #
 # What visitors see: the same pages. The buttons of six blocks are drawn by a new shared part; a button without an icon, which
-#   is every button at the release, comes out as before. Step 8 compares the words and the address of those buttons on every
-#   page that has some.
+#   is every button at the release, comes out as before. Step 8 compares the words and the address of those buttons on 18
+#   pages of ckanvinh.vn (PAGES without the admin, the other languages, the search and the two files), not the drawing.
 #
 # What the people of a website see:
 #   - «Giao diện», the look panel: every choice is a picture card. The same choices are kept in the same places.
@@ -39,9 +39,10 @@
 #
 # Rollback to 2f933eb9 (code only), possible at any time:
 #   - The icon of a button stays in the block and is not drawn.
-#   - A member or a website that chose «Ngang» or «2 cột» has the menu «Dọc» again; the choice stays kept.
-#   - The task about the move is not shown. The first mark set on that list by the old code drops the note of the move, so the
-#     task does not come back when the new code does.
+#   - A member or a website that chose «Ngang» or «2 cột» has the menu «Dọc» again. A member's choice stays kept until they
+#     reset their look; a website's default is dropped by the first save of «Giao diện trang quản trị» in the old code.
+#   - The task about the move is not shown. The first mark set on that list in the old code, or hiding the list or bringing it
+#     back, drops the note of the move, so the task does not come back when the new code does.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons. Further back than 4c88075f, texts of two blocks saved
 #   since then do not show either: the file 306e194c-4c88075f.sh says how to count them first.
 # Do not run 03:10–05:50, 06:55–07:15 or 09:35–10:55 VN (backups and the daily jobs). The job that measures the limits starts
@@ -310,7 +311,8 @@ release_smoke() { # after the engine asked every address of PAGES again
 
     s=$(rel_buttons) || die "không đọc được các nút trên trang"
     n=$(cat "$STATE/buttons-before" || true)
-    if [ "$s" = "$n" ]; then echo "OK   các nút của khối trên các trang khách xem giữ đúng chữ và liên kết như trước khi lên: $(grep -c . <<<"$s" || true)"
+    if [ -z "$n" ]; then echo "LƯU Ý trước khi lên không đọc thấy nút nào trên các trang, nên phép so các nút không chứng minh gì. Nhắn AI."
+    elif [ "$s" = "$n" ]; then echo "OK   các nút của khối trên các trang khách xem giữ đúng chữ và liên kết như trước khi lên: $(grep -c . <<<"$s" || true)"
     else
         echo "LƯU Ý vài nút khác trước khi lên (< trước, > lúc này). Đúng khi vừa có người sửa trang đó; không phải vậy thì nhắn AI:"
         diff <(printf '%s\n' "$n") <(printf '%s\n' "$s") | grep '^[<>]' | sed 's/^/       /' | head -n 20 || true
@@ -321,9 +323,9 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "     Chưa kiểm, nhờ người thử (chỗ nào báo lỗi thì nhắn AI):"
     echo "       1. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó. Trên website dùng để thử thì đăng bài đó lên rồi gỡ xuống"
     echo "       2. trang liên hệ của website dùng để thử: gửi một tin, thấy lời cảm ơn, tin có trong trang quản trị"
-    echo "       3. trang quản trị trên máy tính, nút «Giao diện» ở thanh trên cùng: đổi «Bố cục» sang «Ngang», «2 cột» rồi về «Dọc»; mỗi lần mở thử hai màn, mục đang mở được tô đúng, không phần nào che nhau. Lựa chọn chỉ áp cho riêng người đổi"
+    echo "       3. trang quản trị trên máy tính, bấm tên mình ở góc trên bên phải, chọn «Giao diện»: đổi «Bố cục» sang «Ngang», «2 cột» rồi về «Dọc»; mỗi lần mở thử hai màn, mục đang mở được tô đúng, không phần nào che nhau. Lựa chọn chỉ áp cho riêng người đổi. KHÔNG thử ở «Cài đặt», «Giao diện trang quản trị»: chỗ đó đổi cho cả website"
     echo "       4. trang quản trị trên điện thoại: nút ☰ mở danh sách như trước; bảng «Giao diện» cuộn được tới hết, bấm «Xong» thì đóng"
-    echo "       5. trình dựng trang, một trang nháp có nút: bấm vào chữ của nút, chọn «Biểu tượng», chọn hình và «Trước chữ» hoặc «Sau chữ», lưu, tải lại: hình còn đó; «Bỏ biểu tượng» thì mất"
+    echo "       5. trình dựng trang, một trang nháp có nút: bấm vào chữ của nút, chọn «Biểu tượng», chọn «Trước chữ» hoặc «Sau chữ» rồi chọn hình (chọn xong hộp tự đóng), lưu, tải lại: hình còn đó; mở lại «Biểu tượng», bấm «Bỏ biểu tượng» thì mất"
     echo "       6. «Tổng quan» và «Cài đặt», «Tên miền»: mở được; thẻ «Đưa website lên Google» như trước. KHÔNG đổi tên miền chính của website thật để thử"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
     for s in "${REL_LINES[@]}"; do
@@ -338,8 +340,8 @@ release_rollback() { # after the engine has put 2f933eb9 back
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
     note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; bản này không đổi gì trong đó."
     note "Nút đã gắn biểu tượng: chữ và liên kết vẫn như cũ, chỉ không hiện hình; hình vẫn được giữ, lên lại là hiện."
-    note "Ai đã chọn menu «Ngang» hay «2 cột» thì thấy lại menu «Dọc»; lựa chọn vẫn được giữ."
-    note "Việc «Báo Google website đã đổi địa chỉ» không hiện; đánh dấu một việc trong danh sách đó ở bản cũ thì lên lại cũng không hiện nữa."
+    note "Ai đã chọn menu «Ngang» hay «2 cột» thì thấy lại menu «Dọc». Lựa chọn của từng người vẫn được giữ, trừ khi họ tự bấm về mặc định; mặc định của cả website thì mất khi có người lưu màn «Giao diện trang quản trị» ở bản cũ."
+    note "Việc «Báo Google website đã đổi địa chỉ» không hiện; đánh dấu một việc, ẩn hoặc hiện lại danh sách đó ở bản cũ thì lên lại cũng không hiện nữa."
     note "Ai đang mở sẵn trang quản trị thì tải lại trang đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút."
     note "Lên lại: chạy dòng tmux với $forward."
