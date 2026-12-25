@@ -156,6 +156,16 @@ it('knows an address with any letter in its name, its host and its last part', f
         ->and(OldText::lines('thu@outlook.com, KIM@KINHDOANH.VN, khanh@mail.co.uk'))->toBe('[…], […], […]');
 });
 
+it('names the scripts beside an address by their own characters, which no newer Unicode widens', function (): void {
+    // \p{Katakana} also holds what the script shares with others: in newer versions the marks of ã, ạ and ẽ
+    $ends = new ReflectionClass(OldText::class)->getConstant('ENDS');
+
+    expect($ends)->toBeString()->toContain('\p{sc:Katakana}')->not->toMatch('/p\{(?!sc:|So|No|Nl)/')
+        ->and(OldText::lines('会議゛thu@mail.example、・〆thu@mail.exampleー゙'))->toBe('会議゛[…]、・〆[…]ー゙')
+        // a host whose own letters look like a coded dot
+        ->and(OldText::lines('thu@shop252e[.]vn, thu@shop.2e[.]vn'))->toBe('[…], […]');
+});
+
 it('knows an address by its last part, and a number with a unit as none', function (string $text, string $clean): void {
     expect(OldText::lines($text))->toBe($clean);
 })->with([
@@ -256,6 +266,14 @@ it('looks through a title of coded @, dots and brackets at once', function (): v
     expect(OldText::clean($title, 200))->toBe(mb_substr($title, 0, 200))
         ->and(OldText::cleanCut($title.'…', 200))->toBe(mb_substr($title, 0, 200))
         ->and((hrtime(true) - $began) / 1e9)->toBeLessThan(0.1);
+});
+
+it('looks through a long text that was cut short in one go', function (): void {
+    $text = str_repeat('a@'.str_repeat('1.[.', 5).str_repeat('1', 200), 4_700);
+    $began = hrtime(true);
+
+    expect(OldText::cleanCut($text.'…', 100))->toBe(mb_substr($text, 0, 100))
+        ->and((hrtime(true) - $began) / 1e9)->toBeLessThan(2.0);
 });
 
 it('takes as many rows as there is room for beside the rest, to the character', function (): void {
