@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Tenancy\Actions;
 
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Domains\DnsDeadline;
@@ -157,6 +158,14 @@ final readonly class CheckDomain
 
         $host = $probe->host;
         $twin = DomainName::sibling($host);
+
+        // With its proof published, the name may be taken from the sites that hold it, and the
+        // primary of each may change: they are held before any domain row is, for both spellings.
+        if ($probe->proved || $probe->twin?->proved === true) {
+            $holders = Domain::query()->whereIn('hostname', [$host, $twin])->where('kind', 'custom')->distinct()->pluck('site_id');
+            PrimaryDomain::hold(array_values(array_map(static fn (mixed $id): int => Cast::int($id), $holders->all())));
+        }
+
         $check = $this->write($probe, waited: $waited) ?? throw new DomainChangeRejectedException('not_found');
 
         // The other spelling is checked too while it waits — and when this check found the name

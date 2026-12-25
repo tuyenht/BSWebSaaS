@@ -25,6 +25,7 @@ use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Cache\Events\CacheMissed;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Queue\Jobs\FakeJob;
 use Illuminate\Support\Facades\Cache;
@@ -1321,6 +1322,32 @@ it('stops serving a domain that has been failing for 30 days and hands the prima
         ->and(httpsRow('a.test')->is_primary)->toBeTrue()
         ->and(app(SiteResolver::class)->resolve('shop.example'))->toBeNull();
 });
+
+it('leaves a domain that was settled while the sweep ran as it was settled', function (Closure $settle, bool $kept): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    $rows = fn () => DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example');
+    $rows()->update(['ssl_status' => 'active']);
+    httpsOnSite(1, fn () => app(SetPrimaryDomain::class)->handle('shop.example'));
+    $this->dns->addresses['shop.example'] = [];
+    $rows()->update(['failing_since' => now()->subDays(31)]);
+
+    // someone settles the name after the sweep read it, before the sweep writes
+    $settled = false;
+    DB::listen(function (QueryExecuted $query) use (&$settled, $settle, $rows): void {
+        if (! $settled && str_contains($query->sql, 'from "sites"') && str_contains($query->sql, 'for no key update')) {
+            $settled = true;
+            $settle($rows());
+        }
+    });
+
+    expect(app(DomainHealth::class)->sweep())->toBe([])
+        ->and($settled)->toBeTrue()
+        ->and(httpsRow('shop.example')?->is_primary)->toBe($kept ? true : null)
+        ->and(httpsRow('shop.example')?->verified_at !== null)->toBe($kept);
+})->with([
+    'found pointing here again' => [fn ($rows) => $rows->update(['failing_since' => null, 'failure_reason' => null]), true],
+    'removed' => [fn ($rows) => $rows->delete(), false],
+]);
 
 it('keeps the row of a lost domain on later sweeps, so its owner can see why and check it again', function (): void {
     liveDomain(1, 'shop.example', $this->dns);
