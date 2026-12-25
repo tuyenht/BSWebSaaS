@@ -55,7 +55,7 @@ use Livewire\Livewire;
  * editor hands it (aubBox, aubRedrawn), and the editor what the box was shown (aubSeen).
  */
 
-/** Answers every passage asked for with «mới N»; $during runs while a part is being written. */
+/** Answers every passage asked for with «mới N», in the paragraph it was sent in if any; $during runs while a part is being written. */
 final class AubEditor implements TextEditor
 {
     /** @var list<string> */
@@ -74,7 +74,9 @@ final class AubEditor implements TextEditor
         $kind = $request->instruction === EditInstruction::Headings ? PassageKind::Heading : PassageKind::Text;
 
         return new EditedText(array_values(array_map(
-            fn (int $n): EditedPassage => new EditedPassage($n, $place, $place === EditPlace::Instead ? $request->asked()[$n]->kind : $kind, "mới{$n}"),
+            fn (int $n): EditedPassage => $place === EditPlace::Instead
+                ? new EditedPassage($n, $place, $request->asked()[$n]->kind, str_starts_with($request->asked()[$n]->text, '<p>') ? "<p>mới{$n}</p>" : "mới{$n}")
+                : new EditedPassage($n, $place, $kind, "mới{$n}"),
             array_keys($request->asked()),
         )));
     }
@@ -126,13 +128,18 @@ function aubFeature(string $key, bool $value): void
     app()->forgetScopedInstances();
 }
 
-/** A saved entry whose body is one block for each of $texts: one is a written body, several a layout. */
+/**
+ * A saved entry whose body is $texts, each a block of text or a block as given. Blocks of text alone open as one
+ * written body; with another block among them the entry opens as a layout.
+ *
+ * @param  list<string|array<string, mixed>>|null  $texts
+ */
 function aubEntry(string $type = 'post', ?array $texts = null, int $site = 1): string
 {
     return aubOn(function () use ($type, $texts): string {
         $entry = Entry::query()->create(['type' => $type, 'status' => 'draft', 'meta' => []]);
         $entry->translations()->create(['locale' => 'vi', 'title' => 'Tiêu đề', 'slug' => 'aub-'.strtolower((string) Str::ulid()), 'status' => 'draft',
-            'body' => ['blocks' => array_map(static fn (string $html): array => ['type' => EntryProseBody::TYPE, 'props' => ['html' => $html]], $texts ?? [aubText()])]]);
+            'body' => ['blocks' => array_map(static fn (string|array $one): array => is_array($one) ? $one : ['type' => EntryProseBody::TYPE, 'props' => ['html' => $one]], $texts ?? [aubText()])]]);
 
         return $entry->ulid;
     }, $site);
@@ -245,6 +252,15 @@ function aubButton(Testable $editor): ?string
     return preg_match('~<button\b(?:[^<>"]|"[^"]*")*\sid="entry-ai-write"(?:[^<>"]|"[^"]*")*>~', $editor->html(), $found) === 1 ? $found[0] : null;
 }
 
+/** Whether the button is drawn hidden: its own class, not the one Alpine binds. */
+function aubHidden(?string $button): bool
+{
+    // a plain `hidden` loses to the button's own inline-flex: only the important form hides it
+    expect($button)->not->toBeNull()->not->toMatch('~(?<![\w:-])class="[^"]*(?<![\w-])hidden(?![\w!-])~');
+
+    return preg_match('~(?<![\w:-])class="[^"]*(?<![\w-])hidden!~', (string) $button) === 1;
+}
+
 /** What the box asks for $chosen, added up from the offer as resources/js/admin-ai-upgrade.js does. */
 function aubSum(array $offer, array $chosen): int
 {
@@ -315,12 +331,18 @@ it('opens the box for a text that is there, and the writer for a post without on
 });
 
 it('has no writer for a page: its button is there with a text and hidden without one', function (): void {
-    expect(aubButton(aubEditor($this->user, ['ulid' => aubEntry('page')])))->toContain('wire:click="openBodyAi"')->not->toMatch('~class="[^"]*(?<![\w-])hidden(?![\w-])~')
-        ->and(aubButton(aubEditor($this->user, ['ulid' => aubEntry('page', [])])))->toMatch('~class="[^"]*(?<![\w-])hidden(?![\w-])~');
+    $full = aubButton(aubEditor($this->user, ['ulid' => aubEntry('page')]));
+    $empty = aubButton(aubEditor($this->user, ['ulid' => aubEntry('page', [])]));
+    expect($full)->toContain('wire:click="openBodyAi"')->and(aubHidden($full))->toBeFalse()->and(aubHidden($empty))->toBeTrue()
+        // the typing shows and hides it by the same class
+        ->and(html_entity_decode((string) $empty, ENT_QUOTES))->toContain("x-bind:class=\"{ 'hidden!': ! (");
 });
 
 it('leaves nothing in the page and asks nothing more while AI edits no texts', function (): void {
     [$post, $page] = [aubEntry(), aubEntry('page')];
+    // warm the member's rights and the website's settings first: whichever opens first reads them
+    aubEditor($this->user, ['ulid' => $post]);
+    aubEditor($this->user, ['ulid' => $page]);
     $on = aubQueries($this->user, ['ulid' => $post]);
     $pageOn = aubQueries($this->user, ['ulid' => $page]);
     config(['bs-ai.rewrite.enabled' => false]);
@@ -328,10 +350,11 @@ it('leaves nothing in the page and asks nothing more while AI edits no texts', f
     $pageOff = aubQueries($this->user, ['ulid' => $page]);
     config(['bs-ai.write_post.enabled' => false]);
 
-    // a post asks the writer's rule already; a page asks who may, and nothing of a run
+    // a post asks the writer's rule already; a page asks the website's status, its plan and the page's category,
+    // of the entry the form has read, and nothing of a run
     expect(count($on))->toBe(count($off), implode("\n", array_diff($on, $off)))
         ->and($pageOff)->toBe(aubQueries($this->user, ['ulid' => $page]))
-        ->and(count($pageOn) - count($pageOff))->toBeGreaterThanOrEqual(0)->toBeLessThanOrEqual(6, implode("\n", array_diff($pageOn, $pageOff)))
+        ->and(count($pageOn) - count($pageOff))->toBeGreaterThanOrEqual(0)->toBeLessThanOrEqual(3, implode("\n", array_diff($pageOn, $pageOff)))
         ->and(implode("\n", [...$on, ...$pageOn]))->not->toContain('ai_text_runs');
 
     config(['bs-ai.write_post.enabled' => true]);
@@ -425,7 +448,8 @@ it('says why a start is refused, and why the button is off', function (string $c
     aubStart($editor, ['polish'])->assertSet('upgrade.said', $why);
     expect(aubRow())->toBeNull()->and(aubRedrawn($editor, $box)->html())->toContain(e($why));
     aubOn(fn () => $editor->call('openBodyAi'))->assertDispatched('bs-toast', text: $why)->assertNotDispatched('ai-upgrade-open');
-    aubOn(fn () => aubEditor($this->user, ['ulid' => $ulid])->call('openBodyAi')->assertSet('upgrade', null)->assertDispatched('bs-toast', text: $why));
+    $fresh = aubEditor($this->user, ['ulid' => $ulid]);
+    aubOn(fn () => $fresh->call('openBodyAi')->assertSet('upgrade', null)->assertDispatched('bs-toast', text: $why));
 })->with([
     ['plan', 'post', 'entries.write_ai.err_plan'], ['plan', 'page', 'entries.upgrade_ai.err_plan'],
     ['schedule', 'post', 'entries.write_ai.err_scheduled_later'], ['schedule', 'page', 'entries.upgrade_ai.err_scheduled_later'],
@@ -481,7 +505,10 @@ it('takes a text given back after it went in out of the form again', function ()
     aubOn(fn () => $box->call('keep', '3', false));
     aubPut($editor, $box);
     expect($editor->get('bodyHtml'))->toBe('<p>mới1</p><h2>mới2</h2><p>mới3</p><p>'.aubWords('ba', 20).'</p>');
-    aubOn(fn () => $box->call('keep', 'polish', false)->assertSet('notice', ''));
+    // the rest too, one by one as the box gives them back
+    foreach (['0', '1', '2'] as $change) {
+        aubOn(fn () => $box->call('keep', $change, false)->assertSet('notice', ''));
+    }
     aubPut($editor, $box);
     expect($editor->get('bodyHtml'))->toBe($before)->and($editor->get('writer')['undo'])->toBe([])->and(aubUsed())->toBe(24);
 });
@@ -508,13 +535,16 @@ it('leads back to a text of the writer first, then to what stood before that', f
 });
 
 it('edits a page in its blocks and leaves the others', function (): void {
-    $page = aubEntry('page', ['<p>'.aubWords('một', 30).'</p>', '<p>'.aubWords('hai', 30).'</p>']);
+    $page = aubEntry('page', ['<p>'.aubWords('một', 30).'</p>', ['type' => 'cta', 'props' => ['heading' => 'Gọi ngay']], '<p>'.aubWords('hai', 30).'</p>']);
     [$editor, $box] = aubDone($this->user, $page, ['polish']);
     $before = $editor->get('blocks');
     expect($editor->get('prose'))->toBeFalse()->and($box->html())->toContain(e(__('entries.upgrade_ai.title', ['noun' => 'trang'])));
-    aubOn(fn () => $box->call('keep', '1', false));
+    expect(array_column($box->viewData('view')['changes'], 'now'))->toBe(['mới1', 'mới2', 'mới3']);
+    aubOn(fn () => $box->call('keep', '2', false));
     aubPut($editor, $box)->assertDispatched('ai-upgrade-put');
-    expect($editor->get('blocks')[0]['props']['html'])->toBe('<p>mới1</p>')->and($editor->get('blocks')[1])->toBe($before[1])->and($editor->get('blocks'))->toHaveCount(2);
+    $blocks = $editor->get('blocks');
+    expect($blocks)->toHaveCount(3)->and($blocks[0]['props']['html'])->toBe('<p>mới1</p>')->and($blocks[1]['props']['heading'])->toBe('mới2')
+        ->and($blocks[2])->toBe($before[2])->and(array_column($blocks, 'id'))->toBe(array_column($before, 'id'));
     aubOn(fn () => $editor->call('undoAiInsert', 'body'));
     expect($editor->get('blocks'))->toBe($before);
 });
@@ -544,7 +574,10 @@ it('polls only a run under way in an open box', function (): void {
     expect($box->html())->not->toContain('wire:poll');
     aubStart($editor, ['polish']);
     expect(aubRedrawn($editor, $box)->html())->toContain('wire:poll');
+    // closed while the run goes on: nothing of it is drawn, also when the editor answers
     aubOn(fn () => $box->call('shut'));
+    expect($box->viewData('step'))->toBe('shut')->and($box->html())->not->toContain('data-up-view="')->not->toContain('wire:poll');
+    expect(aubRedrawn($editor, $box)->viewData('step'))->toBe('shut')->and($box->html())->not->toContain('wire:poll');
     aubWork();
     aubOn(fn () => $box->call('poll')->assertNotDispatched('ai-upgrade-landed'));
     expect(aubSeen($box)['status'])->toBe('queued');
@@ -567,7 +600,8 @@ it('shows and charges the part under way at a stop, and puts no text in that was
     $box = aubBox($editor, $this->user);
     aubStart($editor, ['intro', 'polish']);
     aubRedrawn($editor, $box);
-    $this->ai->during = fn () => aubOn(fn () => $box->call('stop'));
+    // the job goes on after it: its own scope is not dropped, as aubOn would
+    $this->ai->during = fn () => app(Tenancy::class)->enter(1, fn () => $box->call('stop'));
     aubWork();
     $this->ai->during = null;
     $early = aubSeen($box);
@@ -652,7 +686,8 @@ it('refuses every action to somebody who may no longer edit the entry', function
         expect(aubRow())->toEqual($row)->and($box->viewData('step'))->toBe('locked')->and($box->html())->not->toContain('mới1');
     }
     aubOn(fn () => $box->call('open')->assertSet('refusal', 'right')->assertSet('seen', null));
-    aubOn(fn () => $editor->call('openBodyAi')->assertForbidden());
+    // on a copy: a refused request leaves the editor in the test without a state to go on from
+    aubOn(fn () => (clone $editor)->call('openBodyAi')->assertForbidden());
     aubOn(fn () => $editor->dispatch('ai-upgrade-landed')->assertForbidden());
 });
 
