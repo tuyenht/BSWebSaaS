@@ -88,6 +88,15 @@ it('keeps the old addresses\' own list readable after a move, and each address o
     }
 });
 
+it('keeps the numbered files of a long list readable on the old address too', function (): void {
+    config(['cms.sitemap.max_urls' => 1]);
+    seedHomepage(1, 'Giới thiệu', '/gioi-thieu');
+    giveSiteOneItsOwnDomain();
+
+    $this->get('http://a.test/sitemap.xml')->assertOk()->assertSee('<loc>http://a.test/sitemap-2.xml</loc>', false);
+    $this->get('http://a.test/sitemap-2.xml')->assertOk()->assertSee('<loc>http://a.test', false)->assertDontSee('shop.example');
+});
+
 it('redirects the sitemap and robots.txt of the primary\'s www spelling, which is no move', function (string $path): void {
     giveSiteOneItsOwnDomain();
 

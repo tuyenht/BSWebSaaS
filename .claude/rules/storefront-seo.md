@@ -19,7 +19,7 @@ Sources with quotes and URLs: `docs/notes/seo-geo-sources.md` (read 2026-11-11).
 - Real status codes: missing = 404 (or 410 when removed for good), moved = 301 to the new URL, never a 200 "not found" page.
 - Every indexable page has a self `canonical`. Paged lists canonicalise to themselves.
 - Google stopped using rel=prev/next in 2019; keep them only as harmless link hints — crawlable `<a href>` links to every page plus a self canonical are what count.
-- `sitemap.xml` lists only pages that answer 200, are canonical and are indexable. Never list noindex pages (thank-you, search results, cart, checkout, account, admin).
+- `sitemap.xml` lists only pages that answer 200, are canonical and are indexable. Never list noindex pages (thank-you, search results, cart, checkout, account, admin). The one exception: on a name of the website that is not its primary (above all the address it moved away from), `sitemap.xml` and `robots.txt` list that name's own addresses, each a 301, so search engines come back to them and move the result.
 - `lastmod` is the time of the last significant change, so Google and Bing keep trusting it. Never write a fake "now". A list page's lastmod is its newest member's change.
 - Add `<image:image><image:loc>` for each page's main images. Leave out `changefreq` and `priority`: both engines ignore them. The Google sitemap ping is gone.
 - `robots.txt` names the sitemap.

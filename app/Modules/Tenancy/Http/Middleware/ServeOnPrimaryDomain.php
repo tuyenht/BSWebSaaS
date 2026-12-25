@@ -20,10 +20,11 @@ use Symfony\Component\HttpFoundation\Response;
  * link, sitemap and robots.txt (all built from the request's host) name the primary without
  * knowing about domains.
  *
- * Two files stay readable on an address the site has moved away from: its sitemap and the robots.txt
- * that names it. They list the old addresses, so a search engine comes back to each of them, meets
- * the 301 and moves the result to the new name; Google asks for the old list beside the new one when
- * a site moves. The `www` twin of the primary is a spelling, not a move: it redirects whole.
+ * The sitemap files and robots.txt stay readable on the site's other names, above all one it has moved
+ * away from. They list that name's addresses, so a search engine comes back to each of them, meets the
+ * 301 and moves the result to the new name; Google asks for the old list beside the new one when a site
+ * moves. (robots.txt names that list unless the owner's own text names a sitemap itself.) The `www` twin
+ * of the primary is a spelling, not another name: it redirects whole.
  *
  * Only the storefront's GET/HEAD routes carry this. The admin stays on the host the member signed
  * in on (cookies are per host), and a form post is never redirected.
@@ -79,7 +80,7 @@ final readonly class ServeOnPrimaryDomain
         return $response;
     }
 
-    /** Whether this is an address list of a name the site has moved away from. */
+    /** Whether this is the address list of another name of the site than its primary, `www` or not. */
     private static function listsOldAddresses(Request $request, string $host, ResolvedHost $resolved): bool
     {
         return preg_match(self::ADDRESS_LISTS, $request->path()) === 1
