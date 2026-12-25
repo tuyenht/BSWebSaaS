@@ -20,6 +20,7 @@ use App\Modules\Cms\Actions\InviteMemberWithCategories;
 use App\Modules\Cms\Actions\SetMemberCategoryScopes;
 use App\Modules\Cms\Exceptions\CategoryScopeRejectedException;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passwords\PasswordReplaced;
@@ -1178,7 +1179,7 @@ final class Index extends Component
         // a refused save tells nobody; never the person making the change
         if ($changed && $target->id !== $actor->id) {
             $target->notify(new SiteNotice('member.role_changed', [
-                'actor' => $actor->name,
+                ...SitePersonName::actorFacts($actor, app(CurrentSite::class)->id()),
                 // the roles' names, not their labels: the member reads them in their own language
                 'roles' => $roles->sortByDesc('level')->map(fn (Role $role): array => ['name' => $role->name, 'system' => (bool) $role->is_system])->values()->all(),
             ]));
@@ -1459,11 +1460,12 @@ final class Index extends Component
     {
         $invitation = $issued->invitation;
         $expiresAt = app(SiteTime::class)->forDisplay($invitation->expires_at);
+        $facts = SitePersonName::actorFacts($actor, $invitation->site_id);
 
         $notification = (new MemberInvitationNotification(
             acceptUrl: AdminPlane::accountRoute('invitations.accept', ['token' => $issued->token]),
             siteName: $siteName,
-            inviterName: $actor->name,
+            inviterName: $facts['by_platform'] === true ? null : ($facts['actor'] ?? ''),
             roles: $roles,
             personalMessage: $invitation->message,
             expiresOn: $expiresAt?->format('d/m/Y H:i') ?? '',
