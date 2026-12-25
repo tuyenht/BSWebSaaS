@@ -17,7 +17,7 @@
         shut: false,
         opener: null,
         left: false,
-        init() { this.opener = document.activeElement; },
+        init() { this.opener = window.bsOpener?.(this.$root) ?? document.activeElement; },
         // once: on the close (the question is only hidden then) or when it leaves the page
         back() { if (this.left) { return; } this.left = true; const o = this.opener; if (o && o.isConnected) { o.focus(); } },
         destroy() { this.back(); },

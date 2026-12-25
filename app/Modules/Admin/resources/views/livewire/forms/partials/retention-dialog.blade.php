@@ -10,7 +10,7 @@
 <x-bs-admin::modal model="retentionOpen" dismiss="cancelRetention" :title="__('leads.ret_title')" :close-label="__('admin.close')" size="md"
     wire:loading.attr="aria-busy" wire:target="saveRetention">
     <div class="flex flex-col gap-3.5"
-         x-init="$wire.$watch('retentionOpen', (open) => { if (open) { $nextTick(() => requestAnimationFrame(() => (document.querySelector('input[name=lr-months]:checked') ?? document.getElementById('lr-opt-12'))?.focus())) } })">
+         x-init="void $wire.$watch('retentionOpen', (open) => { if (open) { $nextTick(() => requestAnimationFrame(() => (document.querySelector('input[name=lr-months]:checked') ?? document.getElementById('lr-opt-12'))?.focus())) } })">
         <p class="m-0 [text-wrap:pretty]">{{ __('leads.ret_text') }}</p>
 
         <div class="flex flex-col gap-2" role="radiogroup" aria-label="{{ __('leads.ret_group') }}"
