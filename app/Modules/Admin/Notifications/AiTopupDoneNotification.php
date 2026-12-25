@@ -9,6 +9,7 @@ use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
 use App\Modules\Billing\Support\AiTopupKind;
 use App\Modules\Identity\Models\User;
 use App\Modules\Notifications\Support\NotificationPreferences;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\MailText;
 use Illuminate\Bus\Queueable;
@@ -64,6 +65,9 @@ final class AiTopupDoneNotification extends Notification implements ShouldQueue
     /** Read when the job runs, in the website's context. */
     public function shouldSend(object $notifiable, string $channel): bool
     {
+        // a worker lives on: the platform roles it remembers from an earlier job are asked anew
+        app(PlatformAccess::class)->forgetMemo();
+
         return $notifiable instanceof User && TellAiTopupAsker::mayRead($notifiable, Cast::int($this->tenantSiteId));
     }
 

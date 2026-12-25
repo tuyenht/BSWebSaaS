@@ -446,6 +446,20 @@ it('asks again who the asker is when the mail leaves', function (): void {
         ->and($sends(atMember(2)))->toBeFalse()->and($sends(atMember(1, ['entries.view'])))->toBeFalse();
 });
 
+it('sends a super admin the mail only while they are one and have a role on the website', function (): void {
+    $mail = new AiTopupDoneNotification(1, 'MT-7KQ2XM', AiTopupKind::Words, 'Xong');
+    $sends = fn (User $user): bool => app(Tenancy::class)->enter(1, fn (): bool => $mail->shouldSend($user, 'mail'));
+    [$outside, $member] = [atStaff('super_admin'), atStaff('super_admin')];
+    app(Tenancy::class)->enter(1, fn () => grantRole($member, 'viewer', ['entries.view']));
+    app(TeamContext::class)->forget();
+    $member = User::query()->findOrFail($member->id);
+
+    expect($sends($outside))->toBeFalse()->and($sends($member))->toBeTrue();
+
+    DB::connection('pgsql_admin')->table('model_has_roles')->where('model_id', $member->id)->where('site_id', '<>', 1)->delete();
+    expect($sends($member))->toBeFalse();
+});
+
 it('lists the requests newest first in pages, in as many statements for twenty rows as for one', function (): void {
     $staff = atStaff();
     $admin = DB::connection('pgsql_admin');
