@@ -15,6 +15,7 @@ use App\Modules\Shared\Contracts\WebsiteConnections;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Context\TenantContextMismatch;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
@@ -59,13 +60,17 @@ function connOnConsole(): void
  *
  * @param  array<string, mixed>  $grant
  * @param  array<string, mixed>  $application
+ * @param  array<string, mixed>|null  $token  null: the application holds none
  */
-function connRow(User $by, array $grant = [], array $application = [], int $site = 1): string
+function connRow(User $by, array $grant = [], array $application = [], int $site = 1, ?array $token = []): string
 {
     $admin = DB::connection('pgsql_admin');
     $client = (string) Str::uuid7();
     $admin->table('oauth_clients')->insert([...['id' => $client, 'name' => 'Claude Code', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now()], ...$application]);
     $admin->table('mcp_grants')->insert([...['ulid' => $ulid = (string) Str::ulid(), 'site_id' => $site, 'user_id' => $by->id, 'oauth_client_id' => $client, 'scopes' => '{mcp:read}', 'created_at' => now()], ...$grant]);
+    if ($token !== null) {
+        $admin->table('oauth_access_tokens')->insert([...['id' => Str::random(80), 'user_id' => $by->id, 'client_id' => $client, 'scopes' => '["mcp:read"]', 'revoked' => $application['revoked'] ?? false, 'expires_at' => now()->addHour()], ...$token]);
+    }
 
     return $ulid;
 }
@@ -80,6 +85,12 @@ function connDialog(User $as, int $site = 1): Testable
 function connPage(User $as): Testable
 {
     return Livewire::actingAs($as)->test(Detail::class, ['ulid' => MCP_SITE_A]);
+}
+
+/** The scripts the last answer sent to the browser. */
+function connScripts(Testable $dialog): string
+{
+    return (string) json_encode($dialog->effects['xjs'] ?? []);
 }
 
 /** @return object{revoked_at: string|null, revoked_by_id: int|null, revoked: bool} a connection as the tables hold it */
@@ -116,6 +127,11 @@ function connFake(?Closure $count = null, ?Closure $list = null, ?Closure $stop 
         {
             return $this->stop === null ? $this->real->stop($siteId, $ulid, $byUserId) : ($this->stop)($this->real, $siteId, $ulid, $byUserId);
         }
+
+        public function isOpen(int $siteId, string $ulid): bool
+        {
+            return $this->real->isOpen($siteId, $ulid);
+        }
     });
 }
 
@@ -134,6 +150,24 @@ it('says on the website\'s page how many connections are in use, and counts no o
     expect(app(CurrentSite::class)->hasId())->toBeFalse();
 });
 
+it('counts only what can still work, and lists the rest with a way to stop it', function (?array $token, bool $renewal): void {
+    $ulid = connRow($this->user, token: $token);
+    if ($renewal) {
+        $admin = DB::connection('pgsql_admin');
+        $admin->table('oauth_refresh_tokens')->insert(['id' => Str::random(80), 'access_token_id' => $admin->table('oauth_access_tokens')->value('id'), 'revoked' => false, 'expires_at' => now()->addDay()]);
+    }
+
+    connPage($this->user)->assertSee($renewal ? '1 kết nối đang dùng' : 'Chưa có kết nối nào đang dùng');
+    connDialog($this->user)->call('open')->assertSeeHtml('id="ws-mc-stop-'.$ulid.'"')
+        ->call('ask', $ulid)->call('stop')->assertSee('Vừa thu hồi · không còn quyền');
+    expect(connStored($ulid)->revoked_at)->not->toBeNull();
+})->with([
+    'allowed, but its code was never traded' => [null, false],
+    'its token was ended' => [['revoked' => true], false],
+    'its token ran out' => [['expires_at' => '2026-01-01 00:00:00+00'], false],
+    'its token ran out and can be renewed' => [['expires_at' => '2026-01-01 00:00:00+00'], true],
+]);
+
 it('leaves the card out only while connections are switched off and the website never had one', function (): void {
     config(['mcp.connections.enabled' => false]);
     connRow($this->user, [], [], 2);
@@ -151,11 +185,12 @@ it('opens the page though the connections could not be counted, and says so on t
     });
 
     $page = connPage($this->user)->assertOk()->assertSee('Thông tin')
-        ->assertSee('Chưa đếm được kết nối. Bấm «Xem và thu hồi» để thử lại.')->assertSee('Xem và thu hồi');
+        ->assertSee('Chưa đếm được kết nối. Bấm «Xem và thu hồi» để thử lại.')->assertSee('Xem và thu hồi')
+        ->assertSeeHtml('; $wire.$refresh()"');   // the button counts again too
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'no answer');
 
     $fails = false;
-    $page->call('$refresh')->assertDontSee('Chưa đếm được kết nối')->assertSee('Chưa có kết nối nào đang dùng');
+    $page->call('$refresh')->assertDontSee('Chưa đếm được kết nối')->assertSee('Chưa có kết nối nào đang dùng')->assertDontSeeHtml('$wire.$refresh()');
 });
 
 it('counts with one read of the connections, and none on another tab', function (): void {
@@ -189,10 +224,10 @@ it('reads nothing before it is opened, then lists what is in use before what was
     $dialog->call('open')->assertSet('isOpen', true)->assertSet('list', 'ready');
 
     expect(array_column($dialog->get('rows'), 'ulid'))->toBe([$new, $old, $stoppedLast, $ended, $stoppedFirst]);
-    $dialog->assertSeeInOrder(['Phạm Lan', 'Tạo lúc 10/12/2026 15:30', 'Quyền: Xem nội dung website', 'Chưa dùng lần nào'])
-        ->assertSeeInOrder(['Nguyễn Thu Hà', 'Tạo lúc 02/12/2026 09:14',
+    $dialog->assertSeeHtmlInOrder(['Phạm Lan', 'Tạo lúc 10/12/2026 15:30', 'Quyền: Xem nội dung website', 'Chưa dùng lần nào'])
+        ->assertSeeHtmlInOrder(['Nguyễn Thu Hà', 'Tạo lúc 02/12/2026 09:14',
             'Quyền: Xem nội dung website · Thêm bài và trang ở dạng bản nháp · Thêm chuyển hướng từ đường dẫn cũ', 'Dùng lần cuối: 18/12/2026 10:52'])
-        ->assertSeeInOrder(['Đã thu hồi', 'Thu hồi lúc 14/12/2026 17:40', 'Thu hồi lúc 13/12/2026 17:40', 'Thu hồi lúc 12/12/2026 17:40 · bởi Phạm Lan (nhân viên nền tảng)'])
+        ->assertSeeHtmlInOrder(['Đã thu hồi', 'Thu hồi lúc 14/12/2026 17:40', 'Thu hồi lúc 13/12/2026 17:40', 'Thu hồi lúc 12/12/2026 17:40 · bởi Phạm Lan (nhân viên nền tảng)'])
         ->assertSeeHtml('id="ws-mc-stop-'.$old.'"')->assertDontSeeHtml('id="ws-mc-stop-'.$stoppedLast.'"')->assertDontSeeHtml('id="ws-mc-stop-'.$ended.'"')
         ->assertDontSee($this->user->email);
     expect(app(CurrentSite::class)->hasId())->toBeFalse();
@@ -276,8 +311,11 @@ it('says so when there is none, and when the list cannot be read, and reads it o
         ->assertSee('Chưa tải được danh sách kết nối. Kết nối hiện có vẫn chạy bình thường.')->assertSee('Thử lại')->assertDontSee('Chưa có kết nối nào.');
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'no answer');
 
+    expect(connScripts($dialog))->not->toContain('ws-mc-close');
+
     $fails = false;
     $dialog->call('open')->assertSet('list', 'ready')->assertSee('Chưa có kết nối nào.')->assertDontSee('Chưa tải được');
+    expect(connScripts($dialog))->toContain('ws-mc-close');   // «Thử lại», which held the focus, is gone
 });
 
 // ── who may ───────────────────────────────────────────────────────────────────────────────────
@@ -304,6 +342,16 @@ it('stops nothing once the right was taken away while the question stood', funct
 
     $dialog->call('stop')->assertForbidden();
     expect(connStored($ulid)->revoked_at)->toBeNull()->and(connStopLines())->toBe(0);
+});
+
+it('reads no list on an open page for somebody who may no longer see websites', function (): void {
+    connRow($this->user);
+    $dialog = connDialog($this->user);
+    mcpStaffRole($this->user, null);
+    app(PlatformAccess::class)->forgetMemo();
+    $this->actingAs($this->user->fresh());
+
+    $dialog->call('open')->assertForbidden();
 });
 
 it('answers nobody who may not see websites, and nobody on a website\'s own address', function (): void {
@@ -352,13 +400,14 @@ it('stops a connection after the question: it, its application and its tokens, w
     $dialog = connDialog($this->user)->call('open')->call('ask', $ulid)
         ->assertSee('Thu hồi kết nối?')->assertSeeHtml('<bdi>Claude Code</bdi></b> do Nguyễn Thu Hà tạo?')
         ->assertSee('Claude Code đang dùng kết nối này sẽ mất quyền ngay.')->assertSee('Hủy');
-    expect(connStored($ulid)->revoked_at)->toBeNull();
+    expect(connStored($ulid)->revoked_at)->toBeNull()->and(connScripts($dialog))->toContain('ws-mc-back');
 
     $dialog->call('stop')->assertSet('asking', '')->assertSet('isOpen', true)
         ->assertDispatched(ConnectionsDialog::CHANGED)
         ->assertDispatched('bs-toast', text: 'Đã thu hồi kết nối của Nguyễn Thu Hà. Claude Code đang dùng kết nối này đã mất quyền.')
         ->assertSee('Vừa thu hồi · không còn quyền')->assertSee('Kết nối Claude Code (MCP)')
         ->assertDontSeeHtml('id="ws-mc-stop-'.$ulid.'"')->assertSeeHtml('id="ws-mc-stop-'.$kept.'"');
+    expect(connScripts($dialog))->toContain('ws-mc-'.$ulid);
     // the second press of a double click
     $dialog->call('stop')->assertHasNoErrors();
 
@@ -395,7 +444,8 @@ it('stops one while connections are switched off', function (): void {
 it('goes back from the question without changing anything', function (): void {
     $ulid = connRow($this->user);
 
-    connDialog($this->user)->call('open')->call('ask', $ulid)->call('back')->assertSet('asking', '')->assertSeeHtml('id="ws-mc-stop-'.$ulid.'"');
+    $dialog = connDialog($this->user)->call('open')->call('ask', $ulid)->call('back')->assertSet('asking', '')->assertSeeHtml('id="ws-mc-stop-'.$ulid.'"');
+    expect(connScripts($dialog))->toContain('ws-mc-stop-'.$ulid);
     expect(connStored($ulid)->revoked_at)->toBeNull();
 });
 
@@ -469,7 +519,35 @@ it('never says a connection kept its rights when only what follows the stop fail
 
     connDialog($this->user)->call('open')->call('ask', $ulid)->call('stop')
         ->assertSet('failed', false)->assertSet('asking', '')->assertDispatched(ConnectionsDialog::CHANGED)
+        ->assertDispatched('bs-toast', text: 'Kết nối này đã được thu hồi và không còn quyền.')
         ->assertDontSee('Kết nối vẫn còn quyền')->assertSee('Thu hồi lúc');
+});
+
+it('says a connection kept its rights after a failed stop, though newer ones pushed it off the list', function (): void {
+    Exceptions::fake();
+    $ulid = connRow($this->user, ['created_at' => now()->subHour()]);
+    $dialog = connDialog($this->user)->call('open')->call('ask', $ulid);
+    foreach (range(1, WebsiteConnections::LISTED) as $i) {
+        connRow($this->user);
+    }
+    connFake(stop: fn (): bool => throw new RuntimeException('no answer'));
+
+    $dialog->call('stop')->assertSet('failed', true)->assertSet('asking', $ulid)->assertSee('Kết nối vẫn còn quyền');
+});
+
+it('lets nothing go on after a read in the wrong website\'s name', function (string $what): void {
+    $wrong = fn () => throw new TenantContextMismatch('2', 1);
+    $ulid = connRow($this->user);
+    $dialog = connDialog($this->user)->call('open')->call('ask', $ulid);
+    connFake(count: $wrong, list: $wrong, stop: $wrong);
+
+    expect(fn () => $what === 'the card' ? connPage($this->user) : $dialog->call($what))->toThrow(TenantContextMismatch::class);
+})->with(['the card', 'open', 'stop']);
+
+it('does not close while it stops one, and tells the server when it was closed', function (): void {
+    $html = connDialog($this->user)->call('open')->html();
+
+    expect($html)->toMatch('/wire:loading\.attr="aria-busy"\s+wire:target="stop"/')->toContain('dismissed');
 });
 
 it('stops nothing twice: an application that a new password ended is left as it is, by the command\'s own action too', function (): void {

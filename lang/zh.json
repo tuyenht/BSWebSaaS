@@ -11907,6 +11907,7 @@
     "admin.psites.mc_stopping": "正在撤销…",
     "admin.psites.mc_done": "已撤销 :who 的连接。使用此连接的 Claude Code 已失去权限。",
     "admin.psites.mc_already": "此连接之前已被撤销，或不属于此网站。未作任何更改。",
+    "admin.psites.mc_is_stopped": "此连接已被撤销，不再有权限。",
     "admin.psites.ip_alert": ":host 暂时用服务器数字地址指向。请在平台更换服务器前通知客户改为“按名称指向”。",
     "admin.psites.tab_tinh_nang": "功能",
     "admin.psites.feat_list_label": "网站的功能",

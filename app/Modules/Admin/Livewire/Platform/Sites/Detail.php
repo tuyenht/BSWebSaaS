@@ -10,6 +10,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Contracts\WebsiteConnections;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Context\TenantContextMismatch;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -144,6 +145,8 @@ final class Detail extends Component
     {
         try {
             return app(WebsiteConnections::class)->openCount($siteId);
+        } catch (TenantContextMismatch $e) {
+            throw $e;   // nothing may go on after it
         } catch (Throwable $e) {
             report($e);
 

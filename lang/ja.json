@@ -11907,6 +11907,7 @@
     "admin.psites.mc_stopping": "取り消し中…",
     "admin.psites.mc_done": ":who の接続を取り消しました。この接続を使用していた Claude Code は権限を失いました。",
     "admin.psites.mc_already": "この接続はすでに取り消されているか、このウェブサイトにはありません。変更はありません。",
+    "admin.psites.mc_is_stopped": "この接続は取り消され、権限はもうありません。",
     "admin.psites.ip_alert": ":host は一時的にサーバーの番号で接続しています。プラットフォームがサーバーを変える前に「名前で接続」へ切り替えるよう顧客に伝えてください。",
     "admin.psites.tab_tinh_nang": "機能",
     "admin.psites.feat_list_label": "ウェブサイトの機能",

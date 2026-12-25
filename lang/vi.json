@@ -11907,6 +11907,7 @@
     "admin.psites.mc_stopping": "Đang thu hồi…",
     "admin.psites.mc_done": "Đã thu hồi kết nối của :who. Claude Code đang dùng kết nối này đã mất quyền.",
     "admin.psites.mc_already": "Kết nối này đã được thu hồi trước đó hoặc không còn ở website này. Không có gì thay đổi.",
+    "admin.psites.mc_is_stopped": "Kết nối này đã được thu hồi và không còn quyền.",
     "admin.psites.ip_alert": ":host đang trỏ tạm bằng dãy số máy chủ. Báo khách đổi sang \"Trỏ theo tên\" trước khi nền tảng đổi máy chủ.",
     "admin.psites.tab_tinh_nang": "Tính năng",
     "admin.psites.feat_list_label": "Tính năng của website",

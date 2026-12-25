@@ -34,15 +34,15 @@ interface WebsiteConnections
     public const int LISTED = 50;
 
     /**
-     * How many connections of the website are not stopped; null while connections are switched off and the
-     * website never had one, as the feature does not exist for it then.
+     * How many connections of the website can work now: not stopped, and with a token that has not ended. Null
+     * while connections are switched off and the website never had one, as the feature does not exist for it then.
      *
      * @throws Throwable when they cannot be counted
      */
     public function openCount(int $siteId): ?int;
 
     /**
-     * The website's connections: those in use, the newest first, then the stopped ones, the latest stop first.
+     * The website's connections: the open ones (not stopped), the newest first, then the stopped ones, the latest stop first.
      * Times are in the website's time zone. `app` is a name the application gave itself: plain text, cut, null
      * when it gave none. `by` is who allowed it, null when that account is gone. `scopes` are the words of the
      * language keys `mcp.scope.<word>.name`. `stopped_by` is null when no person stopped it.
@@ -62,4 +62,11 @@ interface WebsiteConnections
      * @throws Throwable when it could not be stopped
      */
     public function stop(int $siteId, string $ulid, int $byUserId): bool;
+
+    /**
+     * Whether the website has this connection and it is not stopped.
+     *
+     * @throws Throwable when that cannot be read
+     */
+    public function isOpen(int $siteId, string $ulid): bool;
 }

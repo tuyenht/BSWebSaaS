@@ -11,6 +11,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Contracts\WebsiteConnections;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\TenantContextMismatch;
 use App\Modules\Tenancy\Models\Site;
 use Carbon\CarbonImmutable;
 use Illuminate\View\View;
@@ -82,9 +83,13 @@ final class ConnectionsDialog extends Component
     /** Opens the dialog on the list, read now; «Thử lại» reads it once more. */
     public function open(): void
     {
+        $again = $this->list === 'failed';
         $this->reset('asking', 'failed');
         $this->isOpen = true;
         $this->read();
+        if ($again) {
+            $this->focus('ws-mc-close');   // «Thử lại» was hidden while the list was read
+        }
     }
 
     /** The question before the connection $ulid is stopped. */
@@ -93,7 +98,7 @@ final class ConnectionsDialog extends Component
         $this->staff();
         $this->reset('asking', 'failed');
         if ($this->row($ulid) === null) {
-            $this->nothingChanged();
+            $this->tellAndRead('admin.psites.mc_already');
 
             return;
         }
@@ -117,23 +122,28 @@ final class ConnectionsDialog extends Component
         }
 
         $this->failed = false;
+        $other = null;
         try {
-            $stopped = app(WebsiteConnections::class)->stop($this->siteId(), $row['ulid'], $staff->id);
+            if (! app(WebsiteConnections::class)->stop($this->siteId(), $row['ulid'], $staff->id)) {
+                $other = 'admin.psites.mc_already';
+            }
+        } catch (TenantContextMismatch $e) {
+            throw $e;
         } catch (Throwable $e) {
             report($e);
-            // what follows the commit may fail once the connection is stopped: only the list knows
+            // what follows the commit may fail once the connection is stopped: only the tables know
             if ($this->stillOpen($row['ulid'])) {
                 $this->failed = true;
 
                 return;
             }
-            $stopped = false;
+            $other = 'admin.psites.mc_is_stopped';
         }
 
         $this->asking = '';
         $this->dispatch(self::CHANGED);
-        if (! $stopped) {
-            $this->nothingChanged();
+        if ($other !== null) {
+            $this->tellAndRead($other);
 
             return;
         }
@@ -168,6 +178,8 @@ final class ConnectionsDialog extends Component
         $this->reset('rows', 'total');
         try {
             $found = app(WebsiteConnections::class)->listOf($this->siteId());
+        } catch (TenantContextMismatch $e) {
+            throw $e;   // nothing may go on after it
         } catch (Throwable $e) {
             report($e);
             $this->list = 'failed';
@@ -183,22 +195,18 @@ final class ConnectionsDialog extends Component
     private function stillOpen(string $ulid): bool
     {
         try {
-            foreach (app(WebsiteConnections::class)->listOf($this->siteId())['rows'] as $row) {
-                if ($row['ulid'] === $ulid) {
-                    return $row['open'];
-                }
-            }
-
-            return false;
+            return app(WebsiteConnections::class)->isOpen($this->siteId(), $ulid);
+        } catch (TenantContextMismatch $e) {
+            throw $e;
         } catch (Throwable) {
             return true;
         }
     }
 
-    /** Somebody else stopped it, or it was never here: says so and shows how things stand. */
-    private function nothingChanged(): void
+    /** Not stopped by this press, or not known to be: says the sentence $key and shows how things stand. */
+    private function tellAndRead(string $key): void
     {
-        $this->dispatch('bs-toast', text: Cast::string(__('admin.psites.mc_already')));
+        $this->dispatch('bs-toast', text: Cast::string(__($key)));
         $this->read();
         $this->focus('ws-mc-close');
     }

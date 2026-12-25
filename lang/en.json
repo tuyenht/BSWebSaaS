@@ -11907,6 +11907,7 @@
     "admin.psites.mc_stopping": "Withdrawing…",
     "admin.psites.mc_done": "Withdrew the connection of :who. The Claude Code using it has lost its access.",
     "admin.psites.mc_already": "This connection was withdrawn before, or is not on this website. Nothing changed.",
+    "admin.psites.mc_is_stopped": "This connection has been withdrawn and no longer has access.",
     "admin.psites.ip_alert": ":host is pointed by the server’s number for now. Ask the customer to switch to \"Point by name\" before the platform changes servers.",
     "admin.psites.tab_tinh_nang": "Features",
     "admin.psites.feat_list_label": "The website’s features",

@@ -19,9 +19,11 @@ use Illuminate\Support\Str;
 /**
  * One website's connections as the platform's page of that website counts, lists and stops them.
  *
- * A connection is in use while neither its own row nor its application is stopped: a password change, or leaving
+ * A connection is open while neither its own row nor its application is stopped: a password change, or leaving
  * the staff, ends the application and leaves the website's row as it was. Such a row has no time of its own, so
  * the application's last change says when: once registered, an application changes only by being stopped.
+ * The number says how many are in use: open, and with a token that still works (WorkingApplications), as the
+ * account screen counts. One without is listed and can be stopped all the same: it may be allowed again.
  */
 final readonly class ConnectionsOfWebsite implements WebsiteConnections
 {
@@ -32,13 +34,15 @@ final readonly class ConnectionsOfWebsite implements WebsiteConnections
     #[\Override]
     public function openCount(int $siteId): ?int
     {
+        $token = WorkingApplications::tokens()->select('client_id')->whereColumn('client_id', 'oauth_clients.id')->limit(1);
         $found = $this->tenancy->enter($siteId, fn (): ?object => $this->all()->toBase()
-            ->selectRaw('count(*) as total, count(*) filter (where '.self::OPEN.') as open')->first());
+            ->leftJoinLateral($token->toBase(), 'working')
+            ->selectRaw('count(*) as total, count(*) filter (where '.self::OPEN.' and working.client_id is not null) as in_use')->first());
         if (Cast::int($found->total ?? 0) === 0 && config('mcp.connections.enabled') !== true) {
             return null;
         }
 
-        return Cast::int($found->open ?? 0);
+        return Cast::int($found->in_use ?? 0);
     }
 
     #[\Override]
@@ -88,6 +92,13 @@ final readonly class ConnectionsOfWebsite implements WebsiteConnections
 
             return $grant !== null && $this->stop->handle($grant->id, User::query()->findOrFail($byUserId), StopReason::Console);
         });
+    }
+
+    #[\Override]
+    public function isOpen(int $siteId, string $ulid): bool
+    {
+        return $this->tenancy->enter($siteId, fn (): bool => $this->all()
+            ->where('mcp_grants.ulid', Str::upper($ulid))->whereRaw(self::OPEN)->exists());
     }
 
     /**
