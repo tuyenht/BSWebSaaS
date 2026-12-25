@@ -8,6 +8,7 @@ use App\Modules\Import\Support\ImportedItems;
 use App\Modules\Import\Support\ImportTargets;
 use App\Modules\Mcp\Support\CallLimits;
 use App\Modules\Mcp\Support\Connection;
+use App\Modules\Mcp\Support\OldText;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
@@ -25,7 +26,10 @@ final class GetWebsite extends WebsiteTool
     protected string $title = 'This website';
 
     #[\Override]
-    protected string $description = 'This website: name, host names, languages, post categories (200 at most; more = there are others), what this person may add now (may; nothing while the website is still being set up), the room the plan leaves (room; null = no limit) and the limits of these tools. Call it first.';
+    protected string $description = 'This website: name, host names, languages, post categories (200 at most, fewer when their names are long; more = there are others), what this person may add now (may; nothing while the website is still being set up), the room the plan leaves (room; null = no limit) and the limits of these tools. Call it first.';
+
+    /** The most characters given of the website's name, which its own members write. */
+    private const int NAME = 200;
 
     public function __construct(private readonly ImportTargets $targets) {}
 
@@ -38,10 +42,19 @@ final class GetWebsite extends WebsiteTool
     #[\Override]
     protected function answer(Connection $connection, array $input): array
     {
-        return [...$this->targets->for($connection->person), 'limits' => [
-            'calls_a_minute_per_person' => CallLimits::PER_PERSON,
-            'calls_a_minute_per_website' => CallLimits::PER_WEBSITE,
-            'imported_items_a_page' => ImportedItems::PER_PAGE,
-        ]];
+        $targets = $this->targets->for($connection->person);
+        $categories = $this->fitting($targets['categories']);
+
+        return [
+            ...$targets,
+            'name' => OldText::clean($targets['name'], self::NAME),
+            'categories' => $categories,
+            'more' => $targets['more'] || count($categories) < count($targets['categories']),
+            'limits' => [
+                'calls_a_minute_per_person' => CallLimits::PER_PERSON,
+                'calls_a_minute_per_website' => CallLimits::PER_WEBSITE,
+                'imported_items_a_page' => ImportedItems::PER_PAGE,
+            ],
+        ];
     }
 }

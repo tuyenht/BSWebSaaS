@@ -36,7 +36,8 @@ final readonly class ImportedItems
      *
      * Read along import_items_site_id_id_index, whatever other websites hold.
      *
-     * @return array{items: list<Item>, next: int|null}
+     * @return array{items: list<Item>, numbers: list<int>, next: int|null} numbers: each item's own, for a
+     *                                                                      caller that gives fewer than it got
      */
     public function page(?string $kind, ?string $outcome, ?string $locale, int $after): array
     {
@@ -66,7 +67,7 @@ final readonly class ImportedItems
             ];
         }
 
-        return ['items' => $items, 'next' => $found->count() > self::PER_PAGE ? $rows->last()?->id : null];
+        return ['items' => $items, 'numbers' => array_values($rows->modelKeys()), 'next' => $found->count() > self::PER_PAGE ? $rows->last()?->id : null];
     }
 
     /**
