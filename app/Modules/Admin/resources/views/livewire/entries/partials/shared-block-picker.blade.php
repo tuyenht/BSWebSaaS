@@ -58,7 +58,7 @@
         clearQ() { this.q = ''; this.$nextTick(() => document.getElementById('ref-pick-q')?.focus()); },
         async insert(r) {
             if (this.cap || this.busy) { return; }
-            this.busy = true; this.pick = r.ulid; this.insErr = false;
+            this.busy = true; this.pick = r.ulid; this.insErr = false; this.notice = '';
             let at = null, closed = false;
             // the website stopped being open: the frame's box says so (admin-session.js), the list stays as it was
             try { at = await $wire.insertSharedBlock(r.ulid, this.at); } catch (e) { closed = e?.status === 403 && typeof e.body === 'string' && e.body === window.bsClosedRefusal; } finally { this.busy = false; this.pick = null; }
