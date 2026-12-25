@@ -35,9 +35,9 @@
 //     only choose it; then a heading opens as a text box in its place (name, outline, the field marked), letters
 //     put together by an input method and Vietnamese words land in the panel's own field once, the page is not
 //     drawn again and nothing is sent while typing, Enter ends and sends the field once; Escape puts the old
-//     words back and sends nothing; a button's text is typed without its link opening; words said
-//     twice in a block, and the words the theme says for a missing price, open no text box and leave every field as
-//     it was; a double click opens the text it was on; a text of several lines keeps its lines and ends when left; a space in
+//     words back and sends nothing; a button's text is typed without its link opening; words two
+//     items say are typed each in its own field; when the page draws only one of them, and for the words the theme
+//     says for a missing price, no text box opens and every field stays as it was; a double click opens the text it was on; a text of several lines keeps its lines and ends when left; a space in
 //     a question types a space and folds nothing; a button's words have their small bar (a heading none), «Xong»
 //     and «Liên kết tới…» (to the button's control in the right panel) keep the words as one step, at 1366, 390
 //     and 320 with the largest text; it stands under a block's own button and over a slide's; Tab goes from the
@@ -54,7 +54,10 @@
 //   - text sizes Lớn and Cực lớn, the dark theme, and axe (WCAG 2 A/AA, contrast included) on the open
 //     layer and each dialog; a clean console all along.
 //
-//   node scripts/admin/builder-check.mjs --chrome=<path> [--out=<dir>] [--port=8097]
+//   node scripts/admin/builder-check.mjs --chrome=<path> [--out=<dir>] [--port=8097] [--only=<part>[,<part>]]
+//
+// --only runs some of the parts (PARTS names them; default all). Parts do not depend on each other, so several
+// runs can go side by side, each with its own --port and --out; `speed` measures time, so run it with nothing beside it.
 //
 // Needs `pnpm run build` and the rendered screens (ADMIN_PREVIEW_DIR, as serve.mjs; in a worktree without
 // vendor/, LIVEWIRE_DIST names another tree's vendor/livewire/livewire/dist). Screenshots go to
@@ -69,10 +72,17 @@ import { fileURLToPath } from 'node:url';
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2);
 const opt = (name, fallback) => (args.find((a) => a.startsWith(`--${name}=`)) ?? `=${fallback}`).split('=').slice(1).join('=');
+const NAMES = ['layout', 'page', 'steps', 'speed', 'blocks', 'drag', 'templates', 'typing', 'bar', 'words', 'panels', 'adding', 'rows'];
+const only = NAMES.filter((n) => opt('only', NAMES.join(',')).split(',').includes(n));
+const unknown = opt('only', '').split(',').filter((n) => n !== '' && !NAMES.includes(n));
 const chromePath = opt('chrome', process.env.CHROME_PATH ?? '');
 const out = resolve(opt('out', join(repo, 'storage/app/admin-preview/builder-check')));
 const port = Number(opt('port', '8097'));
 const screens = process.env.ADMIN_PREVIEW_DIR || join(repo, 'storage/app/admin-preview');
+if (unknown.length > 0 || only.length === 0) {
+    console.error(`--only takes ${NAMES.join(', ')}${unknown.length > 0 ? `; not ${unknown.join(', ')}` : ''}`);
+    process.exit(2);
+}
 if (chromePath === '' || !existsSync(join(screens, 'editor.html')) || !existsSync(join(screens, 'editor-builder-frame.html'))) {
     console.error('usage: builder-check.mjs --chrome=<path> [--out=<dir>]  (render the admin preview first)');
     process.exit(2);
@@ -82,8 +92,9 @@ mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = { checks: [], console: [], axe: [] };
 let failed = false;
+let part = 'all';
 const check = (name, ok, detail = {}) => {
-    results.checks.push({ ...detail, name, ok });
+    results.checks.push({ ...detail, name, ok, part });
     if (!ok) {
         failed = true;
         console.log(`✗ ${name} ${JSON.stringify(detail)}`);
@@ -320,7 +331,83 @@ async function drawer(where, side, opener) {
 const widthOf = `(()=>{const f=[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true');return f.contentWindow.innerWidth})()`;
 const setDevice = (d) => evaluate(`(Alpine.$data(document.querySelector('[data-pb-host]')).setDevice(${JSON.stringify(d)}), true)`);
 
-try {
+// What several parts use: the page on screen in the builder, the calls and updates the editor sends, words typed
+// on the page
+const FRAME = `[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true')`;
+const clickBlock = async (i) => {
+    const at = await evaluate(`(()=>{const f=${FRAME};const e=f.contentDocument.querySelector('.pbx-pick[data-i="${i}"]');e.scrollIntoView({block:'start',behavior:'instant'});const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;const r=e.getBoundingClientRect();return {x:fr.x+(r.x+r.width/2)*k,y:fr.y+(r.y+Math.min(r.height/2,60))*k}})()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+        await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    }
+};
+const HOST = `Alpine.$data(document.querySelector('[data-pb-host]'))`;
+const watchCalls = `(()=>{if(!window.__calls){window.__calls=[];const of=window.fetch;window.fetch=function(u,o){try{if(String(u).includes('/livewire')&&o&&typeof o.body==='string'){for(const c of JSON.parse(o.body).components||[]){for(const x of c.calls||[]){window.__calls.push([x.method,x.params])}}}}catch(e){}return of.apply(this,arguments)}}window.__calls.length=0;return true})()`;
+const calls = async () => JSON.parse(await evaluate('JSON.stringify(window.__calls)'));
+const idle = () => until(`(()=>{const d=${HOST};return !d.busy&&d.state==='ready'&&d.loading===null&&d.typeCurrent(d.frames[d.shown],d.rev)})()`, 'the builder at rest');
+const toastNow = `(()=>{const t=document.querySelector('.pb-ov [data-toast-spot] [data-tone]');if(!t)return null;const r=t.getBoundingClientRect();const top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);const u=t.querySelector('[data-toast-undo]');return {text:t.textContent.replace(/\s+/g,' ').trim(),tone:t.dataset.tone,undo:!!u&&(${shown})(u),onTop:!!top&&t.contains(top)}})()`;
+// typing on the page itself (board 27, .pb3-ie). The frame's saved page is answered whatever is typed, so
+// each case opens the page again; what is typed is read off the panel's own fields and the updates sent
+const watchUpdates = `(()=>{window.__ups=[];const of=window.fetch;window.fetch=function(u,o){try{if(String(u).includes('/livewire')&&typeof o?.body==='string'){for(const c of JSON.parse(o.body).components||[]){window.__ups.push(c.updates??{})}}}catch{}return of.apply(this,arguments)};return true})()`;
+const ups = async () => JSON.parse(await evaluate('JSON.stringify(window.__ups)'));
+const field = (path) => evaluate(`(()=>{const e=[...document.querySelectorAll('#pb-right input, #pb-right textarea')].find(x=>[...x.attributes].some(a=>a.name.startsWith('wire:model')&&a.value===${JSON.stringify(path)}));return e?e.value:null})()`);
+// the middle of the nth element of block i whose own words are `text`, on the editor's screen
+const spot = (i, text, n = 0) => evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const out=[];for(const r of d.querySelectorAll('[data-pb-i="${i}"]')){const w=d.createTreeWalker(r,4);while(w.nextNode()){if(w.currentNode.data.trim()===${JSON.stringify(text)})out.push(w.currentNode)}}const node=out[${n}];if(!node)return null;node.parentElement.scrollIntoView({block:'center',behavior:'instant'});const g=d.createRange();g.selectNodeContents(node);const r=g.getBoundingClientRect();const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;return {x:fr.x+(r.x+r.width/2)*k,y:fr.y+(r.y+r.height/2)*k,of:out.length}})()`);
+const tapAt = async (at) => {
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+        await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    }
+};
+const box = () => evaluate(`(()=>{const f=${FRAME};const e=f.contentDocument.querySelector('.pbx-type');if(!e)return null;const s=f.contentWindow.getComputedStyle(e);return {text:e.textContent,focus:f.contentDocument.activeElement===e&&document.activeElement===f,role:e.getAttribute('role'),name:e.getAttribute('aria-label'),multi:e.getAttribute('aria-multiline'),line:s.boxShadow,edit:e.isContentEditable}})()`);
+const selectAll = () => evaluate(`(()=>{const d=(${FRAME}).contentDocument;d.getSelection().selectAllChildren(d.querySelector('.pbx-type'));return true})()`);
+const typed = async (i, text, n = 0) => {
+    const at = await spot(i, text, n);
+    if (!at) { throw new Error(`no words «${text}» (${n}) in block ${i}`); }
+    await tapAt(at);
+    await until(`!!(${FRAME}).contentDocument.querySelector('.pbx-type')`, `the text box on «${text}»`, 20);
+    await sleep(80);
+};
+const over = () => until(`!(${FRAME}).contentDocument.querySelector('.pbx-type')&&${HOST}.typing===null`, 'the typing to end', 20);
+// the page of these cases open, block i chosen from the list on the left (or, on a phone, from the page)
+const typePage = async (w, h, i, opts = {}) => {
+    await open(w, h, { screen: 'editor-type', blocks: 5, ...opts });
+    await evaluate(watchUpdates);
+    await evaluate(`(()=>{${HOST}.pick(${i});return true})()`);
+    await until(`${HOST}.sel===${i}`, `block ${i} chosen`);
+    await idle();
+    await sleep(450);
+    await evaluate(`(()=>{(${FRAME}).contentWindow.__same=true;window.__ups.length=0;return true})()`);
+};
+// the small bar over a button's words while they are typed (board 27 .pb3-iebar), in real pixels
+const barIn = () => evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const b=d.querySelector('.pbx-bar');const t=d.querySelector('.pbx-type');if(!b||!t)return null;const k=f.getBoundingClientRect().width/f.contentWindow.innerWidth;const fr=f.getBoundingClientRect();const box=(e)=>{const r=e.getBoundingClientRect();return {x:fr.x+r.x*k,y:fr.y+r.y*k,w:r.width*k,h:r.height*k,left:r.left,right:r.right,top:r.top,bottom:r.bottom}};const r=box(b);const w=box(t);const buttons=[...b.querySelectorAll('button')].map((e)=>({...box(e),text:e.textContent,name:e.getAttribute('aria-label'),cut:e.scrollWidth>e.clientWidth+1}));return {role:b.getAttribute('role'),name:b.getAttribute('aria-label'),inside:r.left>=0&&r.right<=d.documentElement.clientWidth+1,side:r.bottom<=w.top+1?'over':r.top>=w.bottom-1?'under':'on the words',buttons}})()`);
+const middle = (b) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+const press2 = (b) => tapAt(middle(b));
+const H = 'Gia công cơ khí chính xác';
+const pb = (js) => evaluate(`(Alpine.$data(document.querySelector('[data-pb-host]')).${js}, true)`);
+
+// updates of the editor on their way out (Fetch.enable), held back while `hold`, and the calls they carry
+const heldCalls = [];
+const held = [];
+let hold = false;
+page.on((m) => {
+    // an answer held (it has a status) is another check's: only updates on their way out are held here
+    if (m.method !== 'Fetch.requestPaused' || m.params.responseStatusCode !== undefined) {
+        return;
+    }
+    try {
+        for (const c of JSON.parse(m.params.request.postData ?? '{}').components ?? []) {
+            heldCalls.push(...(c.calls ?? []).map((x) => x.method));
+        }
+    } catch {
+        // not an update of the editor
+    }
+    if (hold) {
+        held.push(m.params.requestId);
+    } else {
+        send('Fetch.continueRequest', { requestId: m.params.requestId }).catch(() => {});
+    }
+});
+
+async function layoutPart() {
     for (const [w, h] of [[1366, 900], [1024, 800], [768, 1024], [390, 844], [320, 640]]) {
         await open(w, h);
         await noScroll(`at ${w}`);
@@ -394,7 +481,9 @@ try {
     await noScroll('at 390 leave question');
     await shot('leave-390');
     await press('Escape');
+}
 
+async function pagePart() {
     // The frame's own buttons: «Chèn khối vào đây» and the block's button for each block that can be
     // chosen, then «Thêm khối vào cuối trang»; all of them on Tab, in that order.
     for (const [w, h] of [[1366, 900], [390, 844]]) {
@@ -416,13 +505,6 @@ try {
     // at full size (390), its buttons alone in the block's top right corner, 6px in (.pb3-itb) or, where it
     // would cover «Chèn khối» of the block's top line, right under that; going with the block when the page
     // scrolls it out of view
-    const FRAME = `[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true')`;
-    const clickBlock = async (i) => {
-        const at = await evaluate(`(()=>{const f=${FRAME};const e=f.contentDocument.querySelector('.pbx-pick[data-i="${i}"]');e.scrollIntoView({block:'start',behavior:'instant'});const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;const r=e.getBoundingClientRect();return {x:fr.x+(r.x+r.width/2)*k,y:fr.y+(r.y+Math.min(r.height/2,60))*k}})()`);
-        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-            await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
-        }
-    };
     await open(1366, 900);
     await evaluate(`(()=>{Alpine.$data(document.querySelector('[data-pb-host]')).setDevice('phone');return true})()`);
     await until(`(()=>{const d=Alpine.$data(document.querySelector('[data-pb-host]'));return d.scale===1&&d.state==='ready'&&d.loading===null})()`, 'the phone frame at full size');
@@ -522,15 +604,12 @@ try {
     await press('Escape');
     await sleep(300);
     check('Escape closes the picker, the builder stays', await evaluate(`(${shown})(document.querySelector('.pb-ov')) && !(${shown})(document.querySelector('[data-ref-picker] [role=dialog]'))`));
+}
 
+async function stepsPart() {
     // «Hoàn tác» / «Làm lại», Ctrl/⌘ + Z, + Shift + Z, + Y, + D and Delete (board 27, L13, L19), with real key
     // presses. The static copy has no back end (each call comes back as it went, nothing changes), so what
     // is checked is what the builder sends, read off the page's own requests: the method and its arguments.
-    const HOST = `Alpine.$data(document.querySelector('[data-pb-host]'))`;
-    const watchCalls = `(()=>{if(!window.__calls){window.__calls=[];const of=window.fetch;window.fetch=function(u,o){try{if(String(u).includes('/livewire')&&o&&typeof o.body==='string'){for(const c of JSON.parse(o.body).components||[]){for(const x of c.calls||[]){window.__calls.push([x.method,x.params])}}}}catch(e){}return of.apply(this,arguments)}}window.__calls.length=0;return true})()`;
-    const calls = async () => JSON.parse(await evaluate('JSON.stringify(window.__calls)'));
-    const idle = () => until(`(()=>{const d=${HOST};return !d.busy&&d.state==='ready'&&d.loading===null&&d.typeCurrent(d.frames[d.shown],d.rev)})()`, 'the builder at rest');
-    const toastNow = `(()=>{const t=document.querySelector('.pb-ov [data-toast-spot] [data-tone]');if(!t)return null;const r=t.getBoundingClientRect();const top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);const u=t.querySelector('[data-toast-undo]');return {text:t.textContent.replace(/\s+/g,' ').trim(),tone:t.dataset.tone,undo:!!u&&(${shown})(u),onTop:!!top&&t.contains(top)}})()`;
     await open(1366, 900);
     await evaluate(watchCalls);
     const nav = await evaluate(`(()=>{const u=document.querySelector('[data-pb-undo]'),r=document.querySelector('[data-pb-redo]');return {u:u.getAttribute('aria-disabled'),r:r.getAttribute('aria-disabled'),tip:u.title,label:u.getAttribute('aria-label'),rlabel:r.getAttribute('aria-label'),size:[u.offsetWidth,u.offsetHeight]}})()`);
@@ -676,7 +755,9 @@ try {
     check('after a step with the focus gone, Ctrl+Shift+Z is heard and Tab / Shift+Tab stay inside the builder',
         sent.some(([m]) => m === 'restoreLayout') && stops.every(Boolean), { sent, stops });
     await evaluate(`(()=>{const d=${HOST};d.toast=null;d.hist.past.length=0;d.hist.future.length=0;return true})()`);
+}
 
+async function speedPart() {
     // Each press answers on screen within 200 ms (spec 2.6), measured from the press (pointerdown) to the
     // first frame drawn with its answer, the processor 4 times slower and every request 120 ms on its way,
     // on pages of 20 and 100 blocks. Three presses each; the slowest counts.
@@ -740,7 +821,9 @@ try {
     results.timing = timing;
     console.log(timing.map((t) => `${t.blocks} khối · ${t.press}: ${t.ms.join(' / ')} ms`).join('\n'));
     check('every press answers on screen within 200 ms (CPU ×4, 20 and 100 blocks)', timing.every((t) => t.worst >= 0 && t.worst <= 200), { slow: timing.filter((t) => t.worst < 0 || t.worst > 200) });
+}
 
+async function blocksPart() {
     // The block actions, with real clicks. The static copy answers every call of the editor with nothing
     // (null), as the editor answers a block it refused (a page of 100 blocks).
     const host = `Alpine.$data(document.querySelector('[data-pb-host]'))`;
@@ -779,27 +862,7 @@ try {
 
     // a removal (no question in the builder), then the same row's «Xóa» pressed twice more while it is on
     // its way (the editor's update held back): the editor hears one removal, so no other block goes with it
-    const heldCalls = [];
-    const held = [];
-    let hold = true;
-    page.on((m) => {
-        // an answer held (it has a status) is another check's: only updates on their way out are held here
-        if (m.method !== 'Fetch.requestPaused' || m.params.responseStatusCode !== undefined) {
-            return;
-        }
-        try {
-            for (const c of JSON.parse(m.params.request.postData ?? '{}').components ?? []) {
-                heldCalls.push(...(c.calls ?? []).map((x) => x.method));
-            }
-        } catch {
-            // not an update of the editor
-        }
-        if (hold) {
-            held.push(m.params.requestId);
-        } else {
-            send('Fetch.continueRequest', { requestId: m.params.requestId }).catch(() => {});
-        }
-    });
+    hold = true;
     await send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Fetch', requestStage: 'Request' }] });
     const del = 'li.pb-row[wire\\:key="pb-row-2"] .pb-mini--del';
     const confirmIfAsked = async () => {
@@ -855,7 +918,9 @@ try {
         check(`at 900 ${opener} opens the ${side} drawer`, got.drawer === side && got.focus && got.panel && (side === 'right' ? got.sel === 1 : got.tab === 'lib'), got);
         await shot(`open-900-${side}`);
     }
+}
 
+async function dragPart() {
     // «Bố cục»: a row dragged by its handle, with the mouse and with a finger, is one sortBlocks(from, to);
     // the gap it leaves while dragged says «Thả vào đây». «Sao chép khối» on the chosen block and «Dán khối
     // đã sao chép» (shown while something is copied: editor-clip) are one call each, and the page writes
@@ -1003,7 +1068,9 @@ try {
     check('«Dán khối đã sao chép» shows the copied block\'s name', /Dán khối đã sao chép/.test(card.text) && /Kêu gọi/.test(card.text) && card.h >= 44, card);
     const storeAfter = await evaluate('JSON.stringify([Object.keys(localStorage).sort(),Object.keys(sessionStorage).sort()])');
     check('nothing of the copy kept in the browser\'s storage', storeAfter === storeBefore, { storeBefore, storeAfter });
+}
 
+async function templatesPart() {
     // «Mẫu trang dựng sẵn» on a page that has blocks (board 27), with real clicks and keys. The
     // static copy answers applyPageTemplate(key) on a page with blocks with the editor's question and an
     // answer with { at: 0 }, one change (serve.mjs): what is checked is the dialogs, the focus and the calls.
@@ -1131,40 +1198,9 @@ try {
         sent = (await calls()).filter(([m]) => m === 'applyPageTemplate');
         check('the held answer goes once, and the buttons are free again after it', sent.filter(([, a]) => a[1] === 'append').length === 1 && freed.every(([b, d]) => b !== 'true' && d !== 'true'), { sent, freed });
     }
+}
 
-    // typing on the page itself (board 27, .pb3-ie). The frame's saved page is answered whatever is typed, so
-    // each case opens the page again; what is typed is read off the panel's own fields and the updates sent
-    const watchUpdates = `(()=>{window.__ups=[];const of=window.fetch;window.fetch=function(u,o){try{if(String(u).includes('/livewire')&&typeof o?.body==='string'){for(const c of JSON.parse(o.body).components||[]){window.__ups.push(c.updates??{})}}}catch{}return of.apply(this,arguments)};return true})()`;
-    const ups = async () => JSON.parse(await evaluate('JSON.stringify(window.__ups)'));
-    const field = (path) => evaluate(`(()=>{const e=[...document.querySelectorAll('#pb-right input, #pb-right textarea')].find(x=>[...x.attributes].some(a=>a.name.startsWith('wire:model')&&a.value===${JSON.stringify(path)}));return e?e.value:null})()`);
-    // the middle of the nth element of block i whose own words are `text`, on the editor's screen
-    const spot = (i, text, n = 0) => evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const out=[];for(const r of d.querySelectorAll('[data-pb-i="${i}"]')){const w=d.createTreeWalker(r,4);while(w.nextNode()){if(w.currentNode.data.trim()===${JSON.stringify(text)})out.push(w.currentNode)}}const node=out[${n}];if(!node)return null;node.parentElement.scrollIntoView({block:'center',behavior:'instant'});const g=d.createRange();g.selectNodeContents(node);const r=g.getBoundingClientRect();const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;return {x:fr.x+(r.x+r.width/2)*k,y:fr.y+(r.y+r.height/2)*k,of:out.length}})()`);
-    const tapAt = async (at) => {
-        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-            await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
-        }
-    };
-    const box = () => evaluate(`(()=>{const f=${FRAME};const e=f.contentDocument.querySelector('.pbx-type');if(!e)return null;const s=f.contentWindow.getComputedStyle(e);return {text:e.textContent,focus:f.contentDocument.activeElement===e&&document.activeElement===f,role:e.getAttribute('role'),name:e.getAttribute('aria-label'),multi:e.getAttribute('aria-multiline'),line:s.boxShadow,edit:e.isContentEditable}})()`);
-    const selectAll = () => evaluate(`(()=>{const d=(${FRAME}).contentDocument;d.getSelection().selectAllChildren(d.querySelector('.pbx-type'));return true})()`);
-    const typed = async (i, text, n = 0) => {
-        const at = await spot(i, text, n);
-        if (!at) { throw new Error(`no words «${text}» (${n}) in block ${i}`); }
-        await tapAt(at);
-        await until(`!!(${FRAME}).contentDocument.querySelector('.pbx-type')`, `the text box on «${text}»`, 20);
-        await sleep(80);
-    };
-    const over = () => until(`!(${FRAME}).contentDocument.querySelector('.pbx-type')&&${HOST}.typing===null`, 'the typing to end', 20);
-    // the page of these cases open, block i chosen from the list on the left (or, on a phone, from the page)
-    const typePage = async (w, h, i, opts = {}) => {
-        await open(w, h, { screen: 'editor-type', blocks: 5, ...opts });
-        await evaluate(watchUpdates);
-        await evaluate(`(()=>{${HOST}.pick(${i});return true})()`);
-        await until(`${HOST}.sel===${i}`, `block ${i} chosen`);
-        await idle();
-        await sleep(450);
-        await evaluate(`(()=>{(${FRAME}).contentWindow.__same=true;window.__ups.length=0;return true})()`);
-    };
-    const H = 'Gia công cơ khí chính xác';
+async function typingPart() {
     const NEW = 'Đường ống chuẩn Việt Nam';
     const compose = async (steps, last) => {
         for (const text of steps) {
@@ -1244,11 +1280,9 @@ try {
     await over();
     await until('window.__ups.length>0', 'the button text sent', 20);
     check('the button’s words are sent whole, once', (await ups()).filter((u) => 'blocks.0.props.cta_label' in u).map((u) => u['blocks.0.props.cta_label']).join('|') === 'Gọi ngay nhé', { ups: await ups() });
+}
 
-    // the small bar over a button's words while they are typed (board 27 .pb3-iebar), in real pixels
-    const barIn = () => evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const b=d.querySelector('.pbx-bar');const t=d.querySelector('.pbx-type');if(!b||!t)return null;const k=f.getBoundingClientRect().width/f.contentWindow.innerWidth;const fr=f.getBoundingClientRect();const box=(e)=>{const r=e.getBoundingClientRect();return {x:fr.x+r.x*k,y:fr.y+r.y*k,w:r.width*k,h:r.height*k,left:r.left,right:r.right,top:r.top,bottom:r.bottom}};const r=box(b);const w=box(t);const buttons=[...b.querySelectorAll('button')].map((e)=>({...box(e),text:e.textContent,name:e.getAttribute('aria-label'),cut:e.scrollWidth>e.clientWidth+1}));return {role:b.getAttribute('role'),name:b.getAttribute('aria-label'),inside:r.left>=0&&r.right<=d.documentElement.clientWidth+1,side:r.bottom<=w.top+1?'over':r.top>=w.bottom-1?'under':'on the words',buttons}})()`);
-    const middle = (b) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
-    const press2 = (b) => tapAt(middle(b));
+async function barPart() {
     const barRight = (bar, side) => !!bar && bar.role === 'toolbar' && bar.name === 'Định dạng chữ' && bar.inside && bar.side === side
         && bar.buttons.map((b) => b.name ?? b.text).join('|') === 'Liên kết tới…|Biểu tượng|Xong' && bar.buttons.every((b) => b.w >= 43.5 && b.h >= 43.5 && !b.cut);
     const shut = async () => {
@@ -1286,8 +1320,8 @@ try {
 
     // «Biểu tượng»: the words kept, then the icon dialog for that button (board 27 iconPopOpen with `btn`)
     const watchIcon = `(()=>{window.__calls=[];const of=window.fetch;window.fetch=function(u,o){try{if(String(u).includes('/livewire')&&typeof o?.body==='string'){for(const c of JSON.parse(o.body).components||[]){for(const x of c.calls||[]){window.__calls.push([x.method,x.params])}}}}catch(e){}return of.apply(this,arguments)};return true})()`;
-    const dialog = `document.querySelector('[data-icon-picker] [role=dialog]')`;
-    const inDialog = () => evaluate(`(()=>{const d=${dialog};if(!(${shown})(d))return null;const at=(s)=>d.querySelector(s);const box=(e)=>{const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,w:r.width,h:r.height}};const pos=[...d.querySelectorAll('[data-icon-pos]')].map((e)=>({...box(e),text:e.textContent.trim(),on:e.getAttribute('aria-pressed')}));const off=at('[data-icon-remove]');const icon=[...d.querySelectorAll('[data-icon]')].find((e)=>(${shown})(e));return {title:at('h2').textContent.trim(),pos,off:off&&{...box(off),text:off.textContent.trim()},icon:icon&&box(icon)}})()`);
+    const dialog = `document.querySelector('[data-icon-dialog=button] [role=dialog]')`;
+    const inDialog = () => evaluate(`(()=>{const d=${dialog};if(!(${shown})(d))return null;const at=(s)=>d.querySelector(s);const box=(e)=>{const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,w:r.width,h:r.height}};const pos=[...d.querySelectorAll('[data-icon-pos]')].map((e)=>({...box(e),text:e.textContent.trim(),on:e.getAttribute('aria-pressed')}));const off=at('[data-icon-remove]');const icon=[...d.querySelectorAll('[data-icon]')].find((e)=>(${shown})(e));const x=at('h2').parentElement.parentElement.querySelector('button');const line=document.createRange();line.selectNodeContents(at('h2'));const t=line.getBoundingClientRect();return {title:at('h2').textContent.trim(),shut:x.getAttribute('aria-label'),apart:Math.abs(t.y+t.height/2-box(x).y),fills:[...d.querySelectorAll('[data-icon-pos]')].map((e)=>getComputedStyle(e).backgroundColor),search:document.activeElement===at('[data-icon-search]'),pos,off:off&&{...box(off),text:off.textContent.trim()},icon:icon&&box(icon)}})()`);
     const iconCalls = async () => JSON.parse(await evaluate(`JSON.stringify(window.__calls.filter(([m])=>m==='setButtonIcon'))`));
     for (const [w, h, opts] of [[1366, 900, {}], [320, 700, { size: 'xxl', theme: 'dark' }]]) {
         await typePage(w, h, 0, opts);
@@ -1308,9 +1342,11 @@ try {
         check(`at ${stage} «Biểu tượng» opens the dialog for the button: its title, the two places (after pressed) and «Bỏ biểu tượng», 44px on a phone`,
             at.title === 'Biểu tượng trên nút' && at.pos.map((p) => `${p.text}:${p.on}`).join('|') === 'Trước chữ:false|Sau chữ:true' && at.off?.text === 'Bỏ biểu tượng'
                 && (w >= 1024 || [...at.pos, at.off].every((b) => b.h >= 43.5)), at);
+        check(`at ${stage} the ✕ of a button's icon dialog says its title and stands on one line with it, the search has the focus, the place in use is filled`,
+            at.shut === 'Đóng hộp Biểu tượng trên nút' && at.apart <= 1.5 && at.search && at.fills[0] !== at.fills[1], at);
         await shot(`type-bar-icon-${stage}`);
         await noScroll(`at ${stage} the icon dialog of a button`);
-        await axe(`icon dialog of a button ${stage}`, '[data-icon-picker] [role=dialog]');
+        await axe(`icon dialog of a button ${stage}`, '[data-icon-dialog=button] [role=dialog]');
         await tapAt(at.pos[0]);
         await sleep(300);
         const placed = await inDialog();
@@ -1430,7 +1466,9 @@ try {
         }
         await send('Emulation.setTouchEmulationEnabled', { enabled: false });
     }
+}
 
+async function wordsPart() {
     await typePage(1366, 900, 1);
     const none = async (i, text, n = 0) => {
         const at = await spot(i, text, n);
@@ -1439,9 +1477,25 @@ try {
 
         return { of: at?.of ?? 0, box: await box(), sel: await evaluate(`${HOST}.sel`), typing: await evaluate(`${HOST}.typing===null`), sent: (await ups()).length };
     };
-    const two = await none(1, 'Xem thêm', 1);
-    check('words said twice in a block open no text box: the block stays chosen, no field changes', two.of === 2 && two.box === null && two.sel === 1 && two.typing && two.sent === 0
-        && await field('blocks.1.props.items.0.title') === 'Xem thêm' && await field('blocks.1.props.items.1.title') === 'Xem thêm', two);
+    // two items say the same: the second one's words are the second one's field
+    const twins = async () => [await field('blocks.1.props.items.0.title'), await field('blocks.1.props.items.1.title')];
+    await typed(1, 'Xem thêm', 1);
+    await selectAll();
+    await send('Input.insertText', { text: 'Xem máy' });
+    await sleep(100);
+    await press('Enter');
+    await over();
+    await until('window.__ups.length>0', 'the second item sent', 20);
+    await idle();
+    const second = await twins();
+    check('equal words of two items are typed each in its own field', second.join('|') === 'Xem thêm|Xem máy', { second });
+    // one of the two is not on the page: which one is left is not certain
+    await typePage(1366, 900, 1);
+    const first = await spot(1, 'Xem thêm', 0);
+    await evaluate(`(()=>{const d=(${FRAME}).contentDocument;const w=d.createTreeWalker(d.querySelector('[data-pb-i="1"]'),4);while(w.nextNode()){if(w.currentNode.data.trim()==='Xem thêm'){w.currentNode.data='';break}}return true})()`);
+    const two = await none(1, 'Xem thêm');
+    check('equal words of which the page draws not all open no text box: the block stays chosen, no field changes', first?.of === 2 && two.of === 1 && two.box === null && two.sel === 1 && two.typing && two.sent === 0
+        && (await twins()).join('|') === 'Xem thêm|Xem thêm', two);
 
     await typePage(1366, 900, 4);
     const price = await none(4, 'Liên hệ');
@@ -1524,7 +1578,9 @@ try {
         const goes = await evaluate(`(()=>{const e=document.activeElement;return [...e.attributes].filter(a=>a.name.startsWith('wire:model')).map(a=>a.value).join()+'|'+((${shown})(e))})()`);
         check(`at ${w} «Đổi nguồn lấy bài» goes to the block's own field`, goes === 'blocks.3.props.taxonomy_key|true', { goes });
     }
+}
 
+async function panelsPart() {
     // The two panels and the page's frame on a page like a member's own (editor-builder-panel), each form of
     // the right panel in turn, at the default and the largest text size; the frame again after the editor
     // is drawn anew: a real Livewire answer that carries the editor's own markup
@@ -1555,7 +1611,6 @@ try {
         }
         if(p.scrollWidth>p.clientWidth+1)bad.push('the panel itself');
         return [...new Set(bad)].slice(0,8)})()`;
-    const pb = (js) => evaluate(`(Alpine.$data(document.querySelector('[data-pb-host]')).${js}, true)`);
     for (const [w, h, touch] of [[1536, 730, true], [1366, 768, false], [1024, 800, false], [390, 844, true]]) {
         for (const size of ['', 'xxl']) {
             await send('Emulation.setTouchEmulationEnabled', { enabled: touch, ...(touch ? { maxTouchPoints: 5 } : {}) });
@@ -1602,7 +1657,9 @@ try {
         check(`the ring of a block ends where the figures drawn over it begin (${device})`, ringed.overlap > 0 && ringed.pressed === 'true' && ringed.h >= 44 && ringed.ringEnd <= ringed.nextTop + 1, ringed);
     }
     await setDevice('desktop');
+}
 
+async function addingPart() {
     // adding on the page itself (board 27, .pb3-addbtn and .pb3-bgchip): the second button, a plan's line, an empty
     // picture's place, a banner's picture. The saved page is answered whatever is added, so what a press does is
     // read off the updates and calls sent
@@ -1759,7 +1816,9 @@ try {
         const lined = await wroteTo(6, 'plans.0.features');
         check(`at ${w} two quick presses on a plan’s «Thêm hạng mục» add one line after the last`, lined.length === 1 && lined[0]['plans.0.features'] === 'Một chi tiết\nBáo giá trong ngày\nHạng mục mới', { lined });
     }
+}
 
+async function rowsPart() {
     // «Bố cục»: the row below the chosen one moves up when it is chosen, and its buttons then lie under the pointer
     stage = 'double-click';
     await open(1366, 900, { screen: 'editor-builder-panel', blocks: 8 });
@@ -1797,17 +1856,50 @@ try {
     await sleep(500);
     const heard = (await calls()).filter((c) => c[0] === 'duplicateBlock');
     check('one press on a button straight after choosing its row is heard', heard.length === 1 && heard[0][1][0] === 3, { heard, ms: soon });
+}
+
+// The parts, in order. None needs another to have run: each opens its own pages, and starts with the device the
+// builder keeps in the browser as named here
+const PARTS = {
+    layout: [layoutPart, 'desktop'],
+    page: [pagePart, 'phone'],
+    steps: [stepsPart, 'desktop'],
+    speed: [speedPart, 'desktop'],
+    blocks: [blocksPart, 'desktop'],
+    drag: [dragPart, 'desktop'],
+    templates: [templatesPart, 'desktop'],
+    typing: [typingPart, 'desktop'],
+    bar: [barPart, 'desktop'],
+    words: [wordsPart, 'desktop'],
+    panels: [panelsPart, 'desktop'],
+    adding: [addingPart, 'desktop'],
+    rows: [rowsPart, 'desktop'],
+};
+try {
+    for (const name of only) {
+        const [run, device] = PARTS[name];
+        part = name;
+        await send('Page.navigate', { url: EDITOR });
+        await until('document.readyState === "complete"', 'the editor page');
+        await evaluate(`(()=>{localStorage.setItem('bswebsaas:pb:device', ${JSON.stringify(device)});return true})()`);
+        await run();
+    }
 } catch (e) {
-    console.error(`could not finish: ${e.message}`);
+    console.error(`could not finish (${part}): ${e.message}`);
     results.error = e.message;
     failed = true;
 } finally {
     // the static copy answers Livewire with nothing and has no shared block list: those are the copy's,
     // not the builder's
+    part = 'all';
     results.console = results.console.filter((c) => !/sharedBlockChoices|livewire\/update/.test(c.text));
     check('console clean', results.console.length === 0, { messages: results.console.slice(0, 10) });
     writeFileSync(join(out, 'results.json'), JSON.stringify(results, null, 2));
     await cleanUp();
+}
+for (const name of [...only, 'all']) {
+    const mine = results.checks.filter((c) => c.part === name);
+    console.log(`${name === 'all' ? 'whole run' : name}: ${mine.filter((c) => c.ok).length}/${mine.length}`);
 }
 console.log(`${results.checks.filter((c) => c.ok).length}/${results.checks.length} checks passed · ${out}/results.json`);
 process.exit(failed ? 1 : 0);

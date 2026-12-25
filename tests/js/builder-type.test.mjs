@@ -5,9 +5,11 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { builder, trusted } from '../../resources/js/admin-builder.js';
-import { emptyKey, fieldOf, inputOf, typeable, typeShape } from '../../resources/js/admin-builder-type.js';
+import { sameFields } from '../../resources/js/builder-words.js';
+import { emptyKey, fieldOf, inputOf, twinsOf, typeable, typeShape } from '../../resources/js/admin-builder-type.js';
 
 const ORIGIN = 'https://site.test';
 const NONCE = 'a'.repeat(32);
@@ -64,6 +66,34 @@ test('the same words in two places of the block, on the page or in its values, a
     assert.deepEqual(typeable({ heading: 'Xem', cta_label: 'Xem', items: [] }, TEXTS), []);
 });
 
+test('equal words are told apart by the fields the page drew them from, only when it drew every one, in order', () => {
+    const say = 'Xem thêm';
+    const slides = { cta2_label: say, slides: [{ cta_label: say }, { cta_label: say, cta_icon: say }, { cta_label: say }, { cta_label: 'Khác' }] };
+    const texts = ['slides.*.cta_label', 'cta2_label', 'kind'];
+    const all = ['slides.0.cta_label', 'slides.1.cta_label', 'slides.2.cta_label', 'cta2_label'];
+    const of = (path, paths = all, n = paths?.length ?? 4) => fieldOf(slides, texts, { text: say, path, of: n, paths });
+    all.forEach((path) => assert.equal(of(path), path));
+    assert.equal(of('slides.1.cta_label', ['cta2_label', ...all.slice(0, 3)]), 'slides.1.cta_label', 'a block’s own fields have no order');
+    assert.equal(of('slides.1.cta_label', all.slice(0, 3)), null, 'one of them is not on the page');
+    assert.equal(of('slides.1.cta_label', [...all, '']), null, 'the theme says it too');
+    assert.equal(of('slides.1.cta_label', [...all, all[0]]), null, 'the page draws one twice');
+    assert.equal(of('slides.1.cta_label', [all[0], all[0], all[2], all[3]]), null, 'as many, but one twice and one not at all');
+    assert.equal(of('slides.1.cta_label', [all[1], all[0], all[2], all[3]]), null, 'the page draws the list in another order');
+    assert.equal(of('slides.3.cta_label'), null, 'a field that holds other words');
+    assert.equal(of(''), null);
+    assert.equal(of('slides.1.cta_label', null, 4), null, 'the page does not say which');
+    assert.equal(fieldOf({ ...slides, variant: say }, texts, { text: say, path: all[1], of: 5, paths: [...all, 'variant'] }), null, 'a value that is not words of the page');
+    assert.deepEqual(twinsOf({ ...slides, kind: 'Khác' }, texts).map(([text, paths]) => [text, paths.toSorted()]), [[say, all.toSorted()], ['Khác', ['kind', 'slides.3.cta_label']]]);
+    assert.deepEqual(twinsOf({ ...slides, variant: say }, texts), []);
+});
+
+test('a glyph of the same name as the words of its button is no second place of them', () => {
+    const props = { cta_label: 'phone', cta_icon: 'phone', cta_icon_pos: 'before', slides: [{ cta_label: 'before', cta_icon_pos: 'before' }] };
+    const texts = ['cta_label', 'slides.*.cta_label'];
+    assert.equal(fieldOf(props, texts, { text: 'phone', path: 'cta_label', of: 1 }), 'cta_label');
+    assert.equal(fieldOf(props, texts, { text: 'before', path: 'slides.0.cta_label', of: 1 }), 'slides.0.cta_label');
+});
+
 test('an emptied text says what goes there by its field', () => {
     assert.equal(emptyKey('heading'), 'ie_title');
     assert.equal(emptyKey('items.2.title'), 'ie_title');
@@ -84,6 +114,11 @@ test('a message about words is believed only in its own shape, from the page on 
     assert.equal(ok({ ...ASK, path: '' }), true, 'words of no field');
     for (const bad of [{ i: 3 }, { i: '1' }, { ask: 0 }, { ask: 1.5 }, { text: null }, { text: 'x'.repeat(20001) }, { path: 4 }, { path: null }, { path: 'x'.repeat(301) }, { of: 0 }, { of: 6000 }, { card: 1 }, { y: '4' }, { text: '', path: '', of: 1 }, { text: '', path: 'heading', of: 0 }]) {
         assert.equal(ok({ ...ASK, ...bad }), false, JSON.stringify(bad).slice(0, 60));
+    }
+    const two = { ...ASK, of: 2, paths: ['heading', ''] };
+    assert.equal(ok(two), true, 'words said twice, each with its field');
+    for (const bad of [{ paths: 'ab' }, { paths: ['heading'] }, { paths: ['heading', 4] }, { paths: ['heading', 'x'.repeat(301)] }, { of: 51, paths: Array(51).fill('') }]) {
+        assert.equal(ok({ ...two, ...bad }), false, JSON.stringify(bad).slice(0, 60));
     }
     const hint = trusted({ origin: ORIGIN, source: win, data: { ...ASK, hint: { text: 5 } } }, ctx);
     assert.equal(hint.hint, null, 'a hint that is not one is dropped');
@@ -601,6 +636,35 @@ test('the mouse rings only words the editor said can be typed in', async (t) => 
     assert.equal(p.pick().classList.contains('pbx-text'), false);
     assert.equal(await over(10, 130), false, 'words of no field');
     assert.equal(await over(10, 210), false, 'words said twice');
+});
+
+const SLIDES = (third = `<a href="/c" data-r="0,200,100,40">Xem thêm${mark('slides.2.cta_label')}</a>`) => `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,0,1000,400">
+<a href="/a" data-r="0,0,100,40">Xem thêm${mark('slides.0.cta_label')}</a><a href="/b" data-r="0,100,100,40">Xem thêm${mark('slides.1.cta_label')}<span class="sf-bicon">\u00a0<svg></svg></span></a>${third}</section></main>`;
+const TWINS = [['Xem thêm', ['slides.0.cta_label', 'slides.1.cta_label', 'slides.2.cta_label']]];
+
+test('equal words of three slides: the page names the field of each in its order, rings them and types in the one pressed', async (t) => {
+    const p = await page(t, SLIDES());
+    const ask = p.click(10, 110);
+    assert.deepEqual([ask.text, ask.path, ask.of, ask.paths], ['Xem thêm', 'slides.1.cta_label', 3, TWINS[0][1]]);
+    const el = p.open(10, 110, { bar: BAR });
+    p.type(el, 'Đặt lịch');
+    barOf(p).querySelectorAll('button')[1].click();
+    assert.deepEqual([p.last('done').text, p.last('done').icon], ['Đặt lịch', true]);
+    assert.deepEqual(Array.from(p.doc.querySelectorAll('a'), (a) => a.textContent.trim()), ['Xem thêm', 'Đặt lịch', 'Xem thêm']);
+    const next = p.click(10, 210);
+    assert.deepEqual([next.path, next.of, next.paths], ['slides.2.cta_label', 2, ['slides.0.cta_label', 'slides.2.cta_label']]);
+});
+
+test('the mouse rings equal words only when the page draws every field that holds them', async (t) => {
+    for (const [html, rung] of [[SLIDES(), true], [SLIDES(''), false], [SLIDES('<a data-r="0,200,100,40">Xem thêm</a>'), false]]) {
+        const p = await page(t, html);
+        p.tell({ type: 'texts', i: 0, list: [], twins: TWINS });
+        const e = new p.w.MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 110 });
+        Object.defineProperty(e, 'pointerType', { value: 'mouse' });
+        p.pick().dispatchEvent(e);
+        await wait(40);
+        assert.equal(p.doc.querySelector('.pbx-ring:not([hidden])') !== null, rung);
+    }
 });
 
 test('the marks are taken out of attributes and texts, and name nothing where two fields share one text', async (t) => {
@@ -1361,9 +1425,191 @@ test('one guard of the bar at a time, and none left, nor the page held back, onc
     e.b.$refs.frame_b = e.w.document.createElement('iframe');
     e.b.frames.b = { win, nonce: 'c'.repeat(32), rev: 0, print: null };
     e.b.loading = 'b';
-    e.b.message({ origin: ORIGIN, source: win, data: { type: 'ready', n: 2, height: 10, nonce: 'c'.repeat(32) } });
+    const ready = () => e.b.message({ origin: ORIGIN, source: win, data: { type: 'ready', n: 2, height: 10, nonce: 'c'.repeat(32) } });
+    ready();
+    ready(); // said twice, it waits once
     e.b.destroy();
     assert.equal(presses(e.w)(body, 1, now() - 1000), ALL, 'no guard left behind');
     await wait(600);
     assert.equal(e.b.shown, 'a');
+});
+
+// three slides whose buttons all say «Xem thêm», as the page and the right panel draw them
+function slides(t) {
+    const e = buttons(t);
+    const say = 'Xem thêm';
+    const panel = e.w.document.getElementById('pb-right');
+    e.props.slides = [0, 1, 2].map((n) => ({ heading: `Trang ${n}`, cta_label: say, cta_icon: ['', 'phone', 'check'][n] }));
+    panel.querySelector('[data-pb-btn="0.props.slides.1.cta_url"]').remove();
+    e.field('slides.1.cta_label').closest('label').remove();
+    [0, 1, 2].forEach((n) => {
+        panel.insertAdjacentHTML('beforeend', `<label>Chữ<input type="text" wire:model="blocks.0.props.slides.${n}.cta_label"></label>
+            <div data-pb-btn="0.props.slides.${n}.cta_url"><button type="button" class="btn-act__cur">Trang</button></div>`);
+        const el = e.field(`slides.${n}.cta_label`);
+        el.value = say;
+        el.addEventListener('input', () => {
+            e.props.slides[n].cta_label = el.value;
+        });
+    });
+    e.b.track();
+    const paths = [0, 1, 2].map((n) => `slides.${n}.cta_label`);
+    const press = (n, more = {}) => e.click(say, { path: paths[n], of: 3, paths, ...more });
+    const labels = () => e.props.slides.map((s) => s.cta_label);
+
+    return { ...e, press, paths, labels };
+}
+
+test('slide 2 of three with equal words: what is typed goes into that slide alone, its link and its icon are its own', async (t) => {
+    const e = slides(t);
+    const picked = [];
+    e.w.addEventListener('bs-icon-pick', (x) => picked.push(x.detail));
+    let edit = await e.press(1);
+    assert.equal(edit.bar.under, false);
+    e.from({ type: 'done', ask: edit.ask, text: 'Xem thêm', back: false, icon: true });
+    await wait(60);
+    assert.deepEqual(picked.map((d) => [d.button, d.current]), [['0.props.slides.1.cta_url', 'phone']]);
+    edit = await e.press(1);
+    e.from({ type: 'done', ask: edit.ask, text: 'Xem thêm', back: false, link: true });
+    await wait(60);
+    assert.equal(e.w.document.activeElement, e.current('slides.1.cta_url'));
+    edit = await e.press(1);
+    e.from({ type: 'typed', ask: edit.ask, text: 'Đặt lịch' });
+    e.from({ type: 'done', ask: edit.ask, text: 'Đặt lịch', back: false });
+    await wait(20);
+    assert.deepEqual(e.labels(), ['Xem thêm', 'Đặt lịch', 'Xem thêm']);
+    // straight on to another of them, on the same page
+    edit = await e.press(2, { of: 2, paths: [e.paths[0], e.paths[2]] });
+    e.from({ type: 'done', ask: edit.ask, text: 'Gọi ngay', back: false });
+    await wait(20);
+    assert.deepEqual(e.labels(), ['Xem thêm', 'Đặt lịch', 'Gọi ngay']);
+});
+
+test('equal words open nothing when the page draws not all of them, shows the block as it was, or its slides change places', async (t) => {
+    const e = slides(t);
+    const [one, two, three] = e.paths;
+    assert.equal(await e.press(1, { of: 2, paths: [one, two] }), null, 'a slide’s button that is not drawn');
+    assert.equal(await e.press(1, { of: 1, paths: undefined }), null);
+    assert.equal(await e.press(1, { of: 4, paths: [one, two, three, ''] }), null, 'words of the theme');
+    e.b.rev++;
+    e.b.asking = true; // a click right after another is heard on a page not drawn again yet
+    assert.equal(await e.press(1), null, 'a page of an earlier version');
+    e.b.asking = false;
+    e.b.rev--;
+    const commit = e.b.$wire.$commit;
+    e.b.dirty = true;
+    e.b.$wire.$commit = async () => {
+        e.props.slides.reverse();
+        await commit();
+    };
+    assert.equal(await e.press(0), null, 'moved while what was typed before was sent');
+    assert.deepEqual([e.b.typing, e.labels()], [null, ['Xem thêm', 'Xem thêm', 'Xem thêm']]);
+});
+
+test('the editor tells the page the words several fields say, with those fields', async (t) => {
+    const e = slides(t);
+    e.b.typeTell();
+    const told = e.told.filter((m) => m.type === 'texts').at(-1);
+    assert.deepEqual(told.twins.find(([text]) => text === 'Xem thêm')?.[1], e.paths);
+    assert.equal(told.list.includes('Xem thêm'), false);
+});
+
+test('the icon dialog closed is heard while the builder is there, for the block still chosen, and takes the focus from a dialog fading away', async (t) => {
+    const e = buttons(t);
+    const count = () => e.told.filter((m) => m.type === 'focus').length;
+    const shut = async (i) => {
+        e.b.iconShut(i);
+        await wait(40);
+
+        return count();
+    };
+    e.b.open = false;
+    assert.equal(await shut(0), 0, 'the builder is closed');
+    e.b.open = true;
+    assert.equal(await shut(1), 0, 'another block is chosen');
+    e.b.shown = null;
+    assert.equal(await shut(0), 0, 'no page is shown');
+    e.b.shown = 'a';
+    e.w.document.body.insertAdjacentHTML('beforeend', '<div data-icon-picker><button type="button">A</button></div>');
+    e.w.document.querySelector('[data-icon-picker] button').focus();
+    assert.equal(await shut(0), 1, 'the dialog’s own button is nobody’s');
+});
+
+test('the builder hears the icon dialog close from the time it is there until it is gone', async (t) => {
+    const e = buttons(t);
+    const heard = [];
+    e.b.$watch = () => {};
+    e.b.iconShut = (i) => heard.push(i);
+    const say = (i) => e.w.dispatchEvent(new e.w.CustomEvent('bs-icon-shut', { detail: { i } }));
+    e.b.init();
+    say(1);
+    e.b.destroy();
+    say(2);
+    assert.deepEqual(heard, [1]);
+});
+
+test('a page drawn after another block took the place of the one chosen has the focus, «Liên kết tới…» still on its way', async (t) => {
+    const e = buttons(t);
+    const next = [];
+    const win = { postMessage: (m) => next.push(m) };
+    const frames = ['a', 'b'].map((k) => {
+        const f = e.w.document.createElement('iframe');
+        e.w.document.body.append(f);
+        e.b.$refs[`frame_${k}`] = f;
+
+        return f;
+    });
+    await e.go(200);
+    await wait(15);
+    e.b.ids = ['cccccc', 'bbbbbb'];
+    frames[0].focus();
+    e.b.frames.b = { win, nonce: 'c'.repeat(32), rev: 0, print: null };
+    e.b.loading = 'b';
+    e.b.message({ origin: ORIGIN, source: win, data: { type: 'ready', n: 2, height: 10, nonce: 'c'.repeat(32) } });
+    await wait(600);
+    assert.deepEqual(next.filter((m) => m.type === 'focus').map((m) => m.i), [0]);
+});
+
+test('the icon dialog writes a choice once and closes, a place once and stays, and says it closed for a button only', () => {
+    // the dialog's own script, as its view holds it; what the server prints into it (the glyphs' words) stands in
+    const view = readFileSync(new URL('../../app/Modules/Admin/resources/views/livewire/entries/partials/builder/icon-picker.blade.php', import.meta.url), 'utf8');
+    const lists = ["{ buttons: ['điện thoại gọi', 'mũi tên'], features: ['xe'] }", "{ buttons: { phone: 'Điện thoại' }, features: {} }"];
+    const data = /<div x-data="(\{[\s\S]*?\n {4}\})" x-init="([^"]+)"/.exec(view);
+    const script = data[1].replace(/\{\{[\s\S]*?\}\}/g, () => lists.shift());
+    const calls = [];
+    const shut = [];
+    const box = new Function(`return (${script})`)();
+    box.$wire = { setButtonIcon: (...a) => calls.push(['button', ...a]), setBlockIcon: (...a) => calls.push(['block', ...a]) };
+    let watch = null;
+    new Function('$watch', 'window', 'CustomEvent', data[2])((name, f) => (watch = f), { dispatchEvent: (e) => shut.push([e.type, e.detail.i]) }, CustomEvent);
+    const at = { set: 'buttons', button: '0.props.slides.1.cta_url', i: 0, current: 'phone', pos: 'after' };
+    box.pick = { ...at };
+    assert.equal(box.now(), 'Điện thoại');
+    box.place('after');
+    assert.deepEqual(calls, [], 'the place in use');
+    box.place('before');
+    box.place('before');
+    assert.deepEqual([calls.splice(0), box.pick.pos], [[['button', at.button, 'pos', 'before']], 'before'], 'once, the dialog still open');
+    box.q = 'dien thoai';
+    assert.equal(box.none(), false, 'accents do not count');
+    box.q = 'zzz';
+    assert.equal(box.none(), true);
+    box.choose('check');
+    box.choose('check');
+    assert.deepEqual([calls.splice(0), box.pick], [[['button', at.button, 'icon', 'check']], null], 'a double press writes once');
+    box.pick = { set: 'features', i: 2, prop: 'items', j: 1, current: '' };
+    box.place('before');
+    box.choose('truck');
+    assert.deepEqual(calls, [['block', 2, 'items', 1, 'truck']], 'a list’s icon has no place');
+    watch(null, at);
+    watch(null, { set: 'features', i: 2 });
+    watch(at, null);
+    assert.deepEqual(shut, [['bs-icon-shut', 0]]);
+});
+
+test('the page draws the same fields only when it draws as many, each list in its order', () => {
+    const items = ['items.0.title', 'items.1.title'];
+    assert.equal(sameFields(['heading', ...items], [...items, 'heading']), true, 'fields of no list have no order');
+    assert.equal(sameFields(items, items.toReversed()), false);
+    assert.equal(sameFields(items, items.slice(0, 1)), false, 'one is not drawn');
+    assert.equal(sameFields(items, [...items, 'heading']), false, 'one more than the block holds');
 });

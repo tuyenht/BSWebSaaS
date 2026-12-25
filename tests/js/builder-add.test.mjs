@@ -50,6 +50,12 @@ test('a press writes the board’s words, a link where there is none, one line a
     assert.deepEqual(w('line', 'plans.0.features', { plans: [{ features: 'a\nb\nc' }] }), []);
 });
 
+test('a button added where one with an icon stood starts without that icon and its place', () => {
+    const w = (path, props) => writesOf({ kind: 'btn', path }, props, { say, max: 3 });
+    assert.deepEqual(w('cta2_label', { cta2_label: '', cta2_url: '/a', cta2_icon: 'phone', cta2_icon_pos: 'before', cta_icon: 'check' }), [['cta2_label', 'new_btn2'], ['cta2_icon', null], ['cta2_icon_pos', null]]);
+    assert.deepEqual(w('slides.1.cta_label', { slides: [{ cta_icon: 'phone' }, { cta_icon_pos: 'before' }] }), [['slides.1.cta_label', 'new_btn'], ['slides.1.cta_url', '/lien-he'], ['slides.1.cta_icon_pos', null]]);
+});
+
 test('a link chosen in the panel counts before the plain address: kept when it names something, else replaced with it', () => {
     // each of the three labels, as ButtonLink::of reads the two and EditsButtonActions::putButton keeps one of them
     for (const [at, word, wrap] of [['cta2', 'new_btn2', (p) => p], ['slides.0.cta', 'new_btn', (p) => ({ slides: [p] })], ['slides.0.cta2', 'new_btn2', (p) => ({ slides: [p] })]]) {

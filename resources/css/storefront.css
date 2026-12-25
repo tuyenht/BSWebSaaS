@@ -242,24 +242,40 @@ p {
 }
 
 /* A block button's icon beside its words (theme::partials.sf-button-words): it sits in their line, takes their
-   colour and size, and never shrinks when they wrap. A button that already leaves a gap adds no margin. */
+   colour and size, and never shrinks when they wrap. The no-break space between them, about a quarter of an em,
+   is half the gap; a button that already leaves a gap takes it back. A line may break beside a picture even where
+   that space stands, so the two are kept together (nowrap) and the space holds the word. */
 .sf-bicon {
+    white-space: nowrap;
+}
+
+.sf-bicon > svg {
     display: inline-block;
     width: 1.05em;
     height: 1.05em;
     vertical-align: -0.15em;
 }
 
-.sf-bicon--before {
-    margin-inline-end: 0.5em;
+.sf-bicon--before > svg {
+    margin-inline-end: 0.25em;
 }
 
-.sf-bicon--after {
-    margin-inline-start: 0.5em;
+.sf-bicon--after > svg {
+    margin-inline-start: 0.25em;
 }
 
-.about--showcase .about__cta > .sf-bicon,
-.about .about__cta--download > .sf-bicon {
+.about--showcase .about__cta > .sf-bicon--before,
+.about .about__cta--download > .sf-bicon--before {
+    margin-inline-end: -0.25em;
+}
+
+.about--showcase .about__cta > .sf-bicon--after,
+.about .about__cta--download > .sf-bicon--after {
+    margin-inline-start: -0.25em;
+}
+
+.about--showcase .about__cta > .sf-bicon > svg,
+.about .about__cta--download > .sf-bicon > svg {
     margin-inline: 0;
 }
 

@@ -12,7 +12,8 @@
     two are the signature (name, then title). The text is formatted text (`html`), or the plain
     paragraphs of a block saved before it, each printed escaped. The showcase look puts a rule
     under the heading and ends in a dark pill button
-    with an arrow (a file to download gets an outlined button with the download glyph instead). `bg`
+    with an arrow (a file to download gets an outlined button with the download glyph instead); an icon
+    chosen for the button takes the place of either. `bg`
     (none, surface, tint) paints a band behind the block. The photo focus, shape and corners are fixed classes from
     lookup tables, never the saved strings.
 --}}
@@ -88,7 +89,7 @@
 @endif
 @endif
         @if (! empty($props['cta_label']) && ($cta = \App\Modules\Theme\Components\ButtonLink::of($props, 'cta_url')) !== null)
-            <a class="about__cta{{ $cta['download'] ? ' about__cta--download' : '' }}" href="{{ $cta['href'] }}"@if ($cta['blank']) target="_blank" rel="noopener"@elseif ($cta['download']) download=""@endif>@if ($cta['download'])<svg class="about__cta-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>@endif{{ '' }}@include('theme::partials.sf-button-words', ['of' => $props, 'button' => 'cta', 'words' => $props['cta_label']])@if ($sfShowcase && ! $cta['download'])<span class="about__cta-arrow" aria-hidden="true">→</span>@endif@if ($cta['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+            <a class="about__cta{{ $cta['download'] ? ' about__cta--download' : '' }}" href="{{ $cta['href'] }}"@if ($cta['blank']) target="_blank" rel="noopener"@elseif ($cta['download']) download=""@endif>@if ($cta['download'] && \App\Modules\Theme\Components\BlockIcons::onButton($props, 'cta') === null)<svg class="about__cta-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>@endif{{ '' }}@include('theme::partials.sf-button-words', ['of' => $props, 'button' => 'cta', 'words' => $props['cta_label']])@if ($sfShowcase && ! $cta['download'] && \App\Modules\Theme\Components\BlockIcons::onButton($props, 'cta') === null)<span class="about__cta-arrow" aria-hidden="true">→</span>@endif@if ($cta['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
         @endif@if ($sfTiles !== [])
             <ul class="about__links">
                 @foreach ($sfTiles as $sfTile)

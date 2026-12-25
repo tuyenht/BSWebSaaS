@@ -12642,6 +12642,7 @@
     "entries.icon_name.video": "视频",
     "entries.icon_words.video": "影片",
     "entries.icon_button_title": "按钮上的图标",
+    "entries.icon_button_close": "关闭按钮图标选择框",
     "entries.icon_place": "位置：",
     "entries.icon_before": "文字前",
     "entries.icon_after": "文字后",

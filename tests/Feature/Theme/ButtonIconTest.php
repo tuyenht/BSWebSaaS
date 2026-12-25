@@ -2,6 +2,7 @@
 
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Theme\Components\BlockIcons;
+use App\Modules\Theme\Components\ButtonLink;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\View;
 
@@ -47,7 +48,7 @@ function buttonIconHtml(string $view, array $props): string
     return View::make('theme::sections.'.$view, ['props' => $props, 'srcsets' => []])->render();
 }
 
-const BUTTON_ICON_SVG = '#<svg class="sf-icon sf-bicon sf-bicon--(?:before|after)"[^>]*>.*?</svg>#s';
+const BUTTON_ICON_SVG = '#<span class="sf-bicon sf-bicon--(?:before|after)">(?:&nbsp;)?<svg [^>]*>.*?</svg>(?:&nbsp;)?</span>#s';
 
 it('adds one decorative icon inside the button, before or after its words, and nothing else', function (string $case): void {
     [$view, $props] = buttonIconViews()[$case];
@@ -57,7 +58,8 @@ it('adds one decorative icon inside the button, before or after its words, and n
         ->and(buttonIconHtml($view, $props(['_icon' => '', '_icon_pos' => 'before'])))->toBe($plain)
         ->and(buttonIconHtml($view, $props(['_icon' => 'ri-khong-co'])))->toBe($plain);
 
-    foreach (['before' => '#</svg>Liên hệ#', 'after' => '#Liên hệ<svg class="sf-icon sf-bicon sf-bicon--after"#'] as $at => $beside) {
+    // a no-break space between the two, and no other space, keeps the icon on the line of the word beside it
+    foreach (['before' => '#</svg>&nbsp;</span>Liên hệ#', 'after' => '#Liên hệ<span class="sf-bicon sf-bicon--after">&nbsp;<svg #'] as $at => $beside) {
         $html = buttonIconHtml($view, $props(['_icon' => 'phone', '_icon_pos' => $at]));
 
         expect($html)->toMatch($beside)->toContain('aria-hidden="true" focusable="false"')
@@ -66,6 +68,34 @@ it('adds one decorative icon inside the button, before or after its words, and n
     // no place stored: after the words
     expect(buttonIconHtml($view, $props(['_icon' => 'phone'])))->toContain('sf-bicon--after')->not->toContain('sf-bicon--before');
 })->with(array_keys(buttonIconViews()));
+
+it('keeps the icon beside the word even when the words end or begin with a space', function (): void {
+    $at = static fn (string $pos): string => buttonIconHtml('hero', ['cta_label' => ' Liên hệ ', 'cta_url' => '/a', 'cta_icon' => 'phone', 'cta_icon_pos' => $pos]);
+
+    expect($at('after'))->toContain('>Liên hệ<span class="sf-bicon sf-bicon--after">&nbsp;<svg')
+        ->and($at('before'))->toContain('</svg>&nbsp;</span>Liên hệ<');
+});
+
+it('keeps the icon and the space that holds it to the words on one line', function (): void {
+    // a browser may break a line between a picture and a no-break space
+    expect(file_get_contents(resource_path('css/storefront.css')))->toMatch('/^\.sf-bicon \{[^}]*white-space: nowrap;/m');
+});
+
+it('draws a chosen icon in place of the glyph the button has by itself, and that glyph when none is chosen', function (string $url, string $own): void {
+    $html = static fn (array $icon): string => buttonIconHtml('about', ['variant' => 'showcase', 'cta_label' => 'Xem hồ sơ', 'cta_url' => '/a'] + $icon + [
+        'cta_url_do' => $url === '' ? null : ['k' => 'file', ButtonLink::RESOLVED => $url],
+    ]);
+    $plain = $html([]);
+
+    expect($plain)->toContain($own)->not->toContain('sf-bicon')
+        ->and($html(['cta_icon' => 'ri-khong-co']))->toBe($plain);
+    foreach (['before', 'after'] as $pos) {
+        expect($html(['cta_icon' => 'phone', 'cta_icon_pos' => $pos]))->toContain('sf-bicon--'.$pos)->not->toContain($own);
+    }
+})->with([
+    'the arrow of the showcase look' => ['', 'about__cta-arrow'],
+    'the glyph of a file to download' => ['https://example.com/ho-so.pdf', 'about__cta-icon'],
+]);
 
 it('saves a button\'s icon only from the set, at any depth', function (string $type, array $props, bool $passes): void {
     $blocks = [['type' => $type, 'props' => $props]];

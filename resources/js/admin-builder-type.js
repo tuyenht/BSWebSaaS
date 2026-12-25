@@ -4,15 +4,17 @@
 // and «Hoàn tác» work as when it is typed there. While the words are being typed the page is not drawn
 // again and no step is recorded; when it ends the field is sent once: one step.
 //
-// The field is never guessed: the page names the field it drew the words from (WordMarks), that field and no
-// other value of the block holds them, and they stand once in the block on the page. Anything else — the same
-// words twice, words the theme says by itself — leaves the page as it was, the field only marked.
+// The field is never guessed: the page names the field it drew the words from (WordMarks), and that field holds
+// them. Words said more than once in a block (three slides «Xem thêm») are told apart by the same names: only
+// when the page draws every field that holds them, each once, a list's in the list's order, and nothing else says
+// them. Anything else (one of them not drawn, words the theme says by itself) leaves the page as it was, the
+// field only marked.
 // The cards of a list the website fills by itself (posts, products) answer with where they come from.
 // While a button's words are typed the page shows a small bar. Its «Liên kết tới…» ends the typing and
 // leads here to that button's «Khi bấm nút» control in the right panel; its «Biểu tượng» ends it and opens
 // the icon dialog for that button (builder/icon-picker).
 
-import { CAP, clean } from './builder-words.js';
+import { CAP, clean, sameFields, TWINS } from './builder-words.js';
 
 const WAIT = 500; // the page's last word on a text it was told to end
 const QUICK = 500; // presses at one place this close together are one double (or triple) press
@@ -35,7 +37,8 @@ export function typeShape(d, blocks) {
     }
 
     return count(d.i, 0, blocks - 1) && d.text.length <= CAP && typeof d.card === 'boolean' && count(d.y, -BIG, BIG)
-        && typeof d.path === 'string' && d.path.length <= 300 && (d.text === '' ? d.path === '' && d.of === 0 : count(d.of, 1, 5000));
+        && typeof d.path === 'string' && d.path.length <= 300 && (d.text === '' ? d.path === '' && d.of === 0 : count(d.of, 1, 5000))
+        && (d.paths === undefined || (Array.isArray(d.paths) && d.paths.length === d.of && d.of <= TWINS && d.paths.every((p) => typeof p === 'string' && p.length <= 300)));
 }
 
 /** Every value of a block's props that says `text`: { path, field } (`items.2.title`, `items.*.title`). */
@@ -60,16 +63,20 @@ function holders(props, text) {
 /**
  * The field of a block that holds the words clicked: its path, or null when it is not certain.
  * `texts` names the block type's plain-text fields; `path` is the field the page drew the words from,
- * `of` how many of the block's texts on the page say the same.
+ * `of` how many of the block's texts on the page say the same, `paths` their fields in the page's order when
+ * there are several.
  */
-export function fieldOf(props, texts, { text, path, of }) {
-    const same = text === '' || of !== 1 || !Array.isArray(texts) ? [] : holders(props, text);
+export function fieldOf(props, texts, { text, path, of, paths }) {
+    const same = text === '' || !Array.isArray(texts) ? [] : holders(props, text);
+    if (same.length !== of || !same.some((h) => h.path === path) || !same.every((h) => texts.includes(h.field))) {
+        return null;
+    }
 
-    return same.length === 1 && same[0].path === path && texts.includes(same[0].field) ? path : null;
+    return of === 1 || (Array.isArray(paths) && sameFields(same.map((h) => h.path), paths)) ? path : null;
 }
 
-/** The words of a block that can be typed in on the page, for the ring the mouse shows around them. */
-export function typeable(props, texts) {
+/** The words a block's values say, each once. */
+function wordsOf(props) {
     const out = new Set();
     const go = (v, deep) => {
         if (v !== null && typeof v === 'object' && deep < 6) {
@@ -80,11 +87,19 @@ export function typeable(props, texts) {
     };
     go(props, 0);
 
-    return Array.from(out).slice(0, 300).filter((text) => {
-        const same = holders(props, text);
+    return Array.from(out).slice(0, 300);
+}
 
-        return fieldOf(props, texts, { text, path: same[0]?.path, of: 1 }) !== null;
-    });
+/** The words of a block that can be typed in on the page, for the ring the mouse shows around them. */
+export function typeable(props, texts) {
+    return wordsOf(props).filter((text) => fieldOf(props, texts, { text, path: holders(props, text)[0]?.path, of: 1 }) !== null);
+}
+
+/** The words several of its fields say, for the same ring: [[words, the fields that hold them], …]. */
+export function twinsOf(props, texts) {
+    return wordsOf(props).map((text) => [text, holders(props, text)])
+        .filter(([, same]) => same.length > 1 && same.length <= TWINS && same.every((h) => texts.includes(h.field)))
+        .map(([text, same]) => [text, same.map((h) => h.path)]);
 }
 
 /** The input of a field in the right panel, by its wire:model; null when it is not drawn or not to be typed in. */
@@ -199,7 +214,7 @@ export function typeParts({ mark }) {
         // the chosen block's words the page may put its ring around
         typeTell() {
             const b = this.sel === null || this.view !== 'frame' || typeof this.names[this.sel] !== 'string' ? null : this.typeProps(this.sel);
-            this.tell('texts', { i: b ? this.sel : -1, list: b ? typeable(b.props, b.texts) : [] });
+            this.tell('texts', { i: b ? this.sel : -1, list: b ? typeable(b.props, b.texts) : [], twins: b ? twinsOf(b.props, b.texts) : [] });
             this.tell('adds', { i: b ? this.sel : -1, list: b ? this.addsNow() : [] });
         },
 
@@ -250,7 +265,12 @@ export function typeParts({ mark }) {
                 return;
             }
             const frame = this.frames[this.shown];
-            const path = b && !this.busy ? (own ? d.path : fieldOf(b.props, b.texts, d)) : null;
+            // which of several equal words these are is known only on a page that shows the block as it is, and
+            // only while the block stays the same: its items may have changed places meanwhile
+            const twin = !own && d.of > 1;
+            const as = twin ? JSON.stringify(b?.props) : '';
+            const moved = () => twin && JSON.stringify(this.typeProps(d.i)?.props) !== as;
+            const path = b && !this.busy && (!twin || this.typeCurrent(frame, this.rev)) ? (own ? d.path : fieldOf(b.props, b.texts, d)) : null;
             const still = () => this.sel === d.i;
             if (path === null || !inputOf(panel, d.i, path)) {
                 if (panel) {
@@ -270,7 +290,7 @@ export function typeParts({ mark }) {
                 return;
             }
             const el = inputOf(panel, d.i, path);
-            if (!el || this.typing || !still() || this.busy || (this.ids[d.i] ?? null) !== id || this.frames[this.shown] !== frame) {
+            if (!el || this.typing || !still() || this.busy || (this.ids[d.i] ?? null) !== id || this.frames[this.shown] !== frame || moved()) {
                 return;
             }
             // a line just added is the last of its field: the lines before it stay as they are

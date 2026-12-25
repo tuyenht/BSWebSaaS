@@ -12642,6 +12642,7 @@
     "entries.icon_name.video": "Video",
     "entries.icon_words.video": "film movie",
     "entries.icon_button_title": "Icon on the button",
+    "entries.icon_button_close": "Close the button icon dialog",
     "entries.icon_place": "Position:",
     "entries.icon_before": "Before the words",
     "entries.icon_after": "After the words",
