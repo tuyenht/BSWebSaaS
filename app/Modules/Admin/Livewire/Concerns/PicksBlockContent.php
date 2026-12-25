@@ -271,6 +271,10 @@ trait PicksBlockContent
         }
         $this->resetErrorBag('blocks');
         $this->putProp($index, $prop, $on);
+        // a switch with nothing left to say goes away once it is off: the focus takes the first of the group
+        if (FieldGroups::idle($type, $prop, [$prop => $on] + $props)) {
+            $this->focusPicked("lf-{$index}-featured_only");
+        }
     }
 
     /** − / + on «Bỏ qua mấy … đầu» of a list block. At either end the button pressed goes off, so the focus takes the other. */
@@ -278,7 +282,8 @@ trait PicksBlockContent
     {
         $this->authorizeEditing();
         $props = is_array($this->blocks[$index]['props'] ?? null) ? $this->blocks[$index]['props'] : [];
-        if (! in_array($this->blocks[$index]['type'] ?? null, ['entry_grid', 'product_grid'], true) || abs($step) !== 1) {
+        $type = $this->blocks[$index]['type'] ?? null;
+        if (! in_array($type, ['entry_grid', 'product_grid'], true) || abs($step) !== 1 || FieldGroups::idle($type, 'offset', $props)) {
             return;
         }
         $next = max(0, min(SectionProps::LIST_OFFSET_MAX, SectionProps::listOffset($props) + $step));

@@ -1,13 +1,16 @@
 <?php
 
+use App\Modules\Admin\Support\Builder\ListCount;
 use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Media\Models\Media;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -113,6 +116,71 @@ it('counts and shows on job cards the levels the block asks for', function (): v
         expect($items['Bài 3'])->toBe($items['Bài 2'])->not->toBe($items['Bài 7']);
     });
 });
+
+it('keeps the posts of every sub-category on job cards, and a button for the first twelve', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $root = egfCategory('goc');
+        foreach (range(1, 14) as $n) {
+            egfPost($n, egfCategory("nhanh-{$n}", $root, $n));
+        }
+        $block = ['taxonomy_key' => $root->ulid, 'variant' => 'job', 'tabs' => 'filter'];
+        $grid = app(EntryGridComponent::class);
+        $names = array_map(static fn (int $n): string => "Nhanh {$n}", range(1, 12));
+        $drawn = static fn (array $props): array => $grid->data($block + $props + ['limit' => 50, 'locale' => 'vi']);
+
+        $every = $drawn(['include_children' => true]);
+        expect($every['items'])->toHaveCount(14)
+            ->and($every['jobs']['total'])->toBe('14')
+            ->and(array_column($every['jobs']['chips'], 'name'))->toBe($names)
+            // saved without the choice: the first twelve, as before
+            ->and($drawn([])['items'])->toHaveCount(12)
+            ->and(array_column($drawn([])['jobs']['chips'], 'name'))->toBe($names)
+            ->and($grid->countIn($root->id, 'vi', 50, 0, $block))->toBe(12)
+            ->and($grid->countIn($root->id, 'vi', 50, 0, $block + ['include_children' => true]))->toBe(14);
+    });
+});
+
+it('counts on the panel the levels the job cards draw', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $tree = egfTree();
+        egfPost(7, $tree['deep'], ['meta' => ['image_url' => 'https://a.test/x.jpg']]);
+        $block = ['taxonomy_key' => $tree['root']->ulid, 'variant' => 'job', 'limit' => 10];
+        $counts = app(ListCount::class);
+
+        // the one post with a cover is two levels down
+        foreach ([[], ['has_cover' => true], ['include_children' => true], ['include_children' => true, 'has_cover' => true], ['include_children' => false]] as $props) {
+            expect($counts->of('entry_grid', $block + $props, 'vi'))->toBe(count(egfDrawn($block + $props)));
+        }
+        expect(egfDrawn($block + ['has_cover' => true]))->toBe([])
+            ->and(egfDrawn($block + ['has_cover' => true, 'include_children' => true]))->toBe([7]);
+    });
+});
+
+it('takes in no document of a section the website does not have, nor of a category below it', function (string $variant): void {
+    $root = app(Tenancy::class)->enter(1, function (): string {
+        $root = egfCategory('goc');
+        $documents = egfCategory('van-ban', $root);
+        ContentSection::query()->create(['key' => LegalDocumentSection::KEY, 'label' => 'Văn bản', 'entry_type' => 'post', 'taxonomy_id' => $documents->id, 'permission_prefix' => 'entries', 'sort_order' => 1]);
+        egfPost(1, $root);
+        egfPost(2, $documents);
+        egfPost(3, egfCategory('quyet-dinh', $documents));
+        egfPost(4, egfCategory('tin', $root, 1));
+
+        return (string) $root->ulid;
+    });
+    $drawn = function (bool $on) use ($root, $variant): array {
+        DB::connection('pgsql_admin')->table('site_features')->upsert(
+            [['site_id' => 1, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => $on ? 'true' : 'false', 'created_at' => now(), 'updated_at' => now()]],
+            ['site_id', 'feature_key'], ['value', 'updated_at'],
+        );
+        app()->forgetScopedInstances();
+
+        return app(Tenancy::class)->enter(1, fn (): array => egfDrawn(['taxonomy_key' => $root, 'variant' => $variant, 'include_children' => true]));
+    };
+
+    expect($drawn(true))->toBe([4, 3, 2, 1])
+        ->and($drawn(false))->toBe([4, 1]);
+})->with(['news-cards', 'job']);
 
 it('holds only posts whose cover is drawn', function (): void {
     app(Tenancy::class)->enter(1, function (): void {

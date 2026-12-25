@@ -77,7 +77,7 @@ final class ListCount
 
         $offset = SectionProps::listOffset($props);
 
-        return $this->counts[$this->key('posts', $category, $locale, $limit, $offset, EntryGridComponent::includesChildren($props), $props['has_cover'] ?? null)] ??= $this->posts->countIn($category, $locale, $limit, $offset, $props);
+        return $this->counts[$this->key('posts', $category, $locale, $limit, $offset, EntryGridComponent::includesChildren($props), $props['include_children'] ?? null, $props['has_cover'] ?? null)] ??= $this->posts->countIn($category, $locale, $limit, $offset, $props);
     }
 
     /** @param  array<string, mixed>  $props */

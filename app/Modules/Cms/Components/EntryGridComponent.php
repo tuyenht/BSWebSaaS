@@ -17,6 +17,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Contracts\Component;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
@@ -32,8 +33,9 @@ use Illuminate\Support\Facades\DB;
  * block saved before the key existed names it by its localized slug, `taxonomy_slug`), or of posts picked
  * by hand (`source: picked`, `entry_keys`, in that order). A category list can take in the posts of the
  * categories below it (`include_children`), hold only those with a cover (`has_cover`), start from the oldest
- * (`sort`) and skip its first `offset` posts.
- * rendered as rich cards (image / title / short outcome / sector). Like LatestPostsComponent
+ * (`sort`) and skip its first `offset` posts. No index holds "has a cover": a website above about 50,000 posts
+ * of which few have one is the moment to add a partial index for it.
+ * Rendered as rich cards (image / title / short outcome / sector). Like LatestPostsComponent
  * it pulls from a different object than the page and is auto-scoped to the current site (RLS);
  * unlike it, it filters by taxonomy and carries a richer card. Reusable — drives the An Vinh
  * projects (du-an) grid, but takes any category.
@@ -395,14 +397,48 @@ final readonly class EntryGridComponent implements Component
     }
 
     /**
-     * The category a list reads, with every one below it when the block takes them in.
+     * The category a list reads, with those below it when the block takes them in: every one, or for a job look
+     * saved without the choice its first sub-categories.
      *
      * @param  array<array-key, mixed>  $props
      * @return int|list<int>
      */
     private function branch(int $taxonomyId, array $props): int|array
     {
-        return self::includesChildren($props) ? [$taxonomyId, ...array_keys($this->below($taxonomyId))] : $taxonomyId;
+        $below = $this->taken($taxonomyId, $props);
+
+        return $below === [] ? $taxonomyId : [$taxonomyId, ...array_keys($below)];
+    }
+
+    /**
+     * The categories below its own that a block takes in, each with the direct sub-category it is under.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return array<int, int> category id => the direct sub-category's id
+     */
+    private function taken(int $taxonomyId, array $props): array
+    {
+        return match (true) {
+            ! self::includesChildren($props) => [],
+            ($props['include_children'] ?? null) === true => $this->below($taxonomyId),
+            default => $this->firstBelow($taxonomyId),
+        };
+    }
+
+    /**
+     * The first TAB_CHILDREN_READ (12) sub-categories in their own order, whether or not they have a name in
+     * the page's language: what a job look saved without the choice takes in.
+     *
+     * @return array<int, int> category id => itself
+     */
+    private function firstBelow(int $taxonomyId): array
+    {
+        $ids = array_values(Taxonomy::query()->where('parent_id', $taxonomyId)
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
+            ->orderBy('position')->orderBy('id')->limit(self::TAB_CHILDREN_READ)->pluck('id')->map(static fn (mixed $id): int => Cast::int($id))->all());
+
+        return array_combine($ids, $ids);
     }
 
     /**
@@ -414,7 +450,8 @@ final readonly class EntryGridComponent implements Component
     private function below(int $taxonomyId): array
     {
         $rows = Taxonomy::query()
-            ->whereRaw('taxonomies.path <@ (select top.path from taxonomies top where top.site_id = taxonomies.site_id and top.id = ?)', [$taxonomyId])
+            // the site is bound, not taken from the row outside: the category's path is read once, not per row
+            ->whereRaw('taxonomies.path <@ (select top.path from taxonomies top where top.site_id = ? and top.id = ?)', [app(CurrentSite::class)->id(), $taxonomyId])
             ->whereKeyNot($taxonomyId)
             ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
             ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
@@ -617,20 +654,11 @@ final readonly class EntryGridComponent implements Component
      */
     private function jobs(int $taxonomyId, string $locale, int $limit, int $offset, array $props): array
     {
-        // The branch is the category and its first TAB_CHILDREN_READ (12) sub-categories in their own
-        // order, read without the language join: a post in this language under a sub-category that has no
-        // name in it still counts and shows. Only the chips need a name, so only named ones get a chip.
-        $below = match ($props['include_children'] ?? null) {
-            true => $this->below($taxonomyId),
-            false => [],
-            default => null,
-        };
-        $childIds = $below !== null ? array_values(array_filter(array_keys($below), static fn (int $id): bool => $below[$id] === $id)) : array_values(Taxonomy::query()->where('parent_id', $taxonomyId)
-            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
-            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
-            ->orderBy('position')->orderBy('id')->limit(self::TAB_CHILDREN_READ)->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all());
+        // The branch is read without the language join: a post in this language under a sub-category that has
+        // no name in it still counts and shows. Only the chips need a name, so only named ones get a chip.
+        $below = $this->taken($taxonomyId, $props);
+        $childIds = array_values(array_filter(array_keys($below), static fn (int $id): bool => $below[$id] === $id));
         $names = $childIds === [] ? [] : TaxonomyTranslation::query()->where('locale', $locale)->whereIn('taxonomy_id', $childIds)->pluck('name', 'taxonomy_id')->all();
-        $below ??= array_combine($childIds, $childIds);
         $ids = [$taxonomyId, ...array_keys($below)];
         $branch = fn (): Builder => $this->posts($ids, $locale, $props);
 
@@ -664,7 +692,8 @@ final readonly class EntryGridComponent implements Component
         $chips = [];
         if (SectionProps::choice($props, 'tabs', SectionProps::ENTRY_GRID_TABS) === 'filter' && count($used) >= SectionProps::TABS_MIN) {
             foreach ($childIds as $index => $childId) {
-                if (isset($used[$index])) {
+                // a row of buttons is a handful of names; the cards of a later sub-category show under «all»
+                if (isset($used[$index]) && count($chips) < self::TAB_CHILDREN_READ) {
                     $chips[] = ['key' => 'g'.$index, 'name' => Cast::string($names[$childId])];
                 }
             }

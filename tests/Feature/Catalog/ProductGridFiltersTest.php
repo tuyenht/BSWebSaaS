@@ -3,6 +3,7 @@
 use App\Modules\Admin\Support\Builder\ListCount;
 use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Catalog\Support\NextPriceChange;
 use App\Modules\Catalog\Support\ProductsInLanguage;
 use App\Modules\Cms\Models\SiteRoute;
@@ -111,8 +112,75 @@ it('skips the first products after the filters and before the limit', function (
         // one more matches past the page: «view all» stays, and goes when none does
         $more = static fn (array $props): bool => app(ProductGridComponent::class)->data($props + ['locale' => 'vi', 'layout' => 'grid', 'featured_only' => true])['display']['view_all'];
         expect($more(['limit' => 2]))->toBeTrue()
-            ->and($more(['limit' => 2, 'offset' => 1]))->toBeFalse();
+            ->and($more(['limit' => 2, 'offset' => 1]))->toBeFalse()
+            // in the order of the price too: 3 featured, 7 in all
+            ->and($more(['limit' => 2, 'sort' => 'price_asc']))->toBeTrue()
+            ->and($more(['limit' => 3, 'sort' => 'price_desc']))->toBeFalse()
+            ->and($more(['limit' => 3, 'sort' => 'price_asc', 'featured_only' => false, 'offset' => 3]))->toBeTrue()
+            ->and($more(['limit' => 3, 'sort' => 'price_asc', 'featured_only' => false, 'offset' => 4]))->toBeFalse();
     });
+});
+
+it('leaves out drafts, the trash and what is sold out, whatever the filter or the order', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        pgfSeed();
+        pgfMode('commerce');
+        $sale = ['price' => 700, 'sale_price' => 1, 'is_featured' => true];
+        pgfProduct(8, ['status' => 'draft'] + $sale);
+        pgfProduct(9, $sale)->delete();
+        pgfProduct(10, ['stock' => 0] + $sale);
+
+        expect(pgfDrawn(['featured_only' => true]))->toBe([10, 7, 4, 1])
+            ->and(pgfDrawn(['sort' => 'price_asc', 'limit' => 2]))->toBe([10, 3]);
+        SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'display'], ['value' => ['out_of_stock' => CatalogMode::OUT_HIDE]]);
+    });
+    app()->forgetScopedInstances(); // the settings are read once per request
+    app(Tenancy::class)->enter(1, function (): void {
+        expect(pgfDrawn(['featured_only' => true]))->toBe([7, 4, 1])
+            ->and(pgfDrawn(['on_sale_only' => true]))->toBe([4, 3])
+            ->and(pgfDrawn(['sort' => 'price_asc']))->toBe([3, 5, 4, 6, 1, 2, 7])
+            ->and(pgfDrawn(['sort' => 'price_desc', 'on_sale_only' => true]))->toBe([4, 3]);
+    });
+});
+
+it('draws nothing, and waits for no sale, in a category it cannot find', function (): void {
+    $foreign = app(Tenancy::class)->enter(2, function (): string {
+        $category = Taxonomy::query()->create(['vocabulary' => 'product_cat']);
+        pgfProduct(9, ['price' => 5, 'sale_price' => 1], $category, english: false);
+
+        return (string) $category->refresh()->ulid;
+    });
+    app()->forgetScopedInstances();
+    app(Tenancy::class)->enter(1, function () use ($foreign): void {
+        pgfSeed();
+        pgfMode('commerce');
+
+        foreach ([$foreign, '01ARZ3NDEKTSV4RRFFQ69G5FAV', 'nope', '', null, ['x']] as $key) {
+            foreach (['newest', 'price_asc'] as $sort) {
+                expect(pgfDrawn(['source' => 'category', 'taxonomy_key' => $key, 'sort' => $sort, 'on_sale_only' => $sort === 'newest']))->toBe([]);
+            }
+        }
+        expect(app(NextPriceChange::class)->at())->toBeNull();
+    });
+});
+
+it('takes a product in when its sale starts and lets it go when the sale is over', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        pgfSeed();
+        pgfMode('commerce');
+    });
+    $at = function (string $moment): array {
+        $this->travelTo(CarbonImmutable::parse($moment, 'UTC'));
+        app()->forgetScopedInstances();
+
+        return app(Tenancy::class)->enter(1, fn (): array => [pgfDrawn(['on_sale_only' => true]), pgfDrawn(['sort' => 'price_asc', 'limit' => 4])]);
+    };
+
+    // product 6 goes on sale on the 11th at 02:00; the sale of product 4 ends on the 13th at 02:00
+    expect($at('2026-05-11 01:59:59'))->toBe([[4, 3], [3, 5, 4, 6]])
+        ->and($at('2026-05-11 02:00:00'))->toBe([[6, 4, 3], [6, 3, 5, 4]])
+        ->and($at('2026-05-13 02:00:00'))->toBe([[6, 4, 3], [6, 3, 5, 4]])
+        ->and($at('2026-05-13 02:00:01'))->toBe([[6, 3], [6, 3, 5, 1]]);
 });
 
 it('puts products of one price in the order they were made', function (): void {
@@ -180,7 +248,7 @@ it('draws a block with values it does not know, or hand picked, as it did', func
 
 it('reads no more statements with the filters on, and says when a sale next changes the list', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
-        pgfSeed();
+        $category = pgfSeed();
         pgfMode('commerce');
         $count = static function (array $props): int {
             DB::flushQueryLog();
@@ -194,7 +262,10 @@ it('reads no more statements with the filters on, and says when a sale next chan
         $plain = $count([]);
 
         expect($count(['featured_only' => true, 'offset' => 1]))->toBe($plain)
-            ->and($count(['on_sale_only' => true, 'sort' => 'price_asc']))->toBe($plain);
+            ->and($count(['on_sale_only' => true, 'sort' => 'price_asc']))->toBe($plain)
+            // the category's id, read from its key
+            ->and($count(['source' => 'category', 'taxonomy_key' => $category->ulid]))->toBe($plain + 1)
+            ->and($count(['source' => 'category', 'taxonomy_key' => $category->ulid, 'featured_only' => true, 'sort' => 'price_asc']))->toBe($plain + 1);
     });
     app()->forgetScopedInstances();
     app(Tenancy::class)->enter(1, function (): void {
@@ -207,6 +278,12 @@ it('reads no more statements with the filters on, and says when a sale next chan
         // an empty list too
         pgfDrawn(['on_sale_only' => true, 'offset' => 20]);
         expect(app(NextPriceChange::class)->at()?->equalTo(now()->addDay()))->toBeTrue();
+    });
+    app()->forgetScopedInstances();
+    app(Tenancy::class)->enter(1, function (): void {
+        // product 6 is not in this category: the next change is the end of product 4's sale
+        pgfDrawn(['source' => 'category', 'taxonomy_key' => Taxonomy::query()->value('ulid'), 'sort' => 'price_desc', 'limit' => 1]);
+        expect(app(NextPriceChange::class)->at()?->equalTo(now()->addDays(3)))->toBeTrue();
     });
 });
 

@@ -15467,7 +15467,7 @@
     "entries.pb.offset_n": "Skip the first :n",
     "entries.pb.offset_hint": "For a page with two blocks of the same category, so the second does not repeat the posts of the first.",
     "entries.prop.include_children": "Include sub-categories",
-    "entries.prop.has_cover": "Only posts with a cover picture",
+    "entries.prop.has_cover": "Only posts with a featured image",
     "entries.prop.featured_only": "Only featured products",
     "entries.prop.on_sale_only": "Only products on sale",
     "entries.pb.filter": "Filter",

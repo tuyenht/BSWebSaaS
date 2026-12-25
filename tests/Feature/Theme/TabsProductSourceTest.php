@@ -474,7 +474,8 @@ describe('product source', function (): void {
             app(SiteLocale::class)->default();
             // Products (with their addresses), translations, images: no query per product, whatever the source.
             expect($count([]))->toBe(3)
-                ->and($count(['source' => 'category', 'taxonomy_key' => $cat->ulid]))->toBe(3)
+                // and the category's id, read from its key
+                ->and($count(['source' => 'category', 'taxonomy_key' => $cat->ulid]))->toBe(4)
                 ->and($count(['source' => 'picked', 'product_keys' => $keys]))->toBe(3)
                 ->and($count(['source' => 'picked', 'product_keys' => array_slice($keys, 0, 1)]))->toBe(3);
         });

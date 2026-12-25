@@ -2,7 +2,10 @@
 
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\FieldGroups;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -75,8 +78,9 @@ it('offers a product block the choices its source uses', function (): void {
         $c->set('blocks.0.props.source', 'picked');
         expect(blfSwitch($c, 'featured_only'))->toBe('')->and(blfSwitch($c, 'on_sale_only'))->toBe('');
         $c->assertDontSee('Bỏ qua mấy sản phẩm đầu')
-            ->call('setListFilter', 0, 'on_sale_only', true);
-        expect($c->get('blocks.0.props'))->not->toHaveKey('on_sale_only')->toHaveKey('featured_only', true);
+            ->call('setListFilter', 0, 'on_sale_only', true)
+            ->call('stepListOffset', 0, 1);
+        expect($c->get('blocks.0.props'))->not->toHaveKey('on_sale_only')->toHaveKey('featured_only', true)->toHaveKey('offset', 1);
     });
 });
 
@@ -90,7 +94,11 @@ it('offers no sale and no price order on a website that shows no price, but lets
         expect(blfSwitch($c, 'on_sale_only'))->toContain('aria-checked="true"');
         $c->assertSee('Giá thấp → cao')->assertDontSee('Giá cao → thấp')
             ->call('setListFilter', 0, 'on_sale_only', false);
-        expect(blfSwitch($c, 'on_sale_only'))->toBe('');
+        // the switch pressed is gone: the focus is on the one before it
+        expect(blfSwitch($c, 'on_sale_only'))->toBe('')
+            ->and((string) json_encode($c->effects['xjs'] ?? []))->toContain('pb-lf-0-featured_only');
+        $c->call('setListFilter', 0, 'featured_only', true);
+        expect((string) json_encode($c->effects['xjs'] ?? []))->not->toContain('pb-lf-0-featured_only');
     });
 });
 
@@ -137,6 +145,21 @@ it('says when the filters leave nothing', function (): void {
         blfBuilder('product_grid', ['featured_only' => true])->assertSee($note);
         blfBuilder('product_grid', ['featured_only' => true, 'source' => 'picked'])->assertDontSee($note);
         blfBuilder('entry_grid', ['has_cover' => true, 'taxonomy_key' => $key])->assertSee($note);
+        // job cards saved without the choice draw one level; the only post with a cover is two levels down
+        $top = Taxonomy::query()->where('ulid', $key)->firstOrFail();
+        app(TaxonomyPaths::class)->refreshBranch($top->id);
+        $parent = $top;
+        foreach (['mot', 'hai'] as $slug) {
+            $parent = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'parent_id' => $parent->id, 'position' => 0]);
+            app(TaxonomyPaths::class)->refreshBranch($parent->id);
+        }
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'published_at' => now()->subHour(), 'meta' => ['image_url' => 'https://a.test/x.jpg']]);
+        $post->translations()->create(['locale' => 'vi', 'title' => 'Bài', 'slug' => 'bai-blf', 'status' => 'published', 'body' => ['blocks' => []]]);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/bai-blf', 'entry_id' => $post->id]);
+        $post->assignCategories([$parent->id]);
+        $job = ['has_cover' => true, 'taxonomy_key' => $key, 'variant' => 'job'];
+        blfBuilder('entry_grid', $job)->assertSee($note);
+        blfBuilder('entry_grid', $job + ['include_children' => true])->assertDontSee($note);
         // without a category the filter is not why
         blfBuilder('entry_grid', ['has_cover' => true])->assertDontSee($note);
     });
