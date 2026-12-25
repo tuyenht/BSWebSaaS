@@ -32,19 +32,29 @@ function shellOwner(): User
     return User::query()->where('email', 'owner@demo.test')->firstOrFail();
 }
 
-it('titles every Customizer group in the muted role', function (): void {
-    $html = $this->actingAs(shellOwner())->get('http://demo.platform.test/admin')->assertOk()->getContent();
+it('titles every group of the look panel in one text role', function (): void {
+    $html = (string) $this->actingAs(shellOwner())->get('http://demo.platform.test/admin')->assertOk()->getContent();
 
-    preg_match_all('/<legend class="([^"]*)"/', (string) $html, $legends);
+    preg_match('/<header class="cz-head">.*?<footer class="cz-foot">/s', $html, $panel);
+    preg_match_all('/<h3\b[^>]*class="([^"]*)"/', $panel[0] ?? '', $titles);
 
-    expect($legends[1])->not->toBeEmpty()
-        ->each->toContain('text-text-muted');
+    expect($titles[1])->not->toBeEmpty()
+        ->each->toMatch('/^cz-h( cz-h-solo)?$/');
+    expect((string) file_get_contents(resource_path('css/admin-look.css')))
+        ->toMatch('/(^|\n)\.cz-h \{[^}]*color: var\(--color-text[a-z-]*\);/');
 });
 
-it('rings focus in the white ink of the navy Customizer header, not the navy accent', function (): void {
-    $html = $this->actingAs(shellOwner())->get('http://demo.platform.test/admin')->assertOk()->getContent();
+it('keeps the look panel\'s header on the plain surface, with the shared focus ring', function (): void {
+    $html = (string) $this->actingAs(shellOwner())->get('http://demo.platform.test/admin')->assertOk()->getContent();
 
-    expect((string) $html)->toMatch('/<header class="[^"]*bg-primary[^"]*text-white[^"]*\[--color-focus:currentColor\]/');
+    // a navy header would need a ring of its own (the accent is not seen on it)
+    preg_match('/<header class="cz-head">.*?<\/header>/s', $html, $header);
+
+    expect($header)->not->toBeEmpty()
+        ->and($header[0])->not->toContain('bg-primary')->not->toContain('--color-focus');
+    preg_match('/(?:^|\n)\.cz-head \{[^}]*\}/', (string) file_get_contents(resource_path('css/admin-look.css')), $rule);
+    expect($rule)->not->toBeEmpty()
+        ->and($rule[0])->not->toContain('background');
 });
 
 it('heads a list table in the muted role', function (): void {
