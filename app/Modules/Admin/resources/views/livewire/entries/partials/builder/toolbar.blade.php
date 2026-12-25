@@ -51,7 +51,7 @@
         <span class="pb-title__s"><x-bs-admin::icon name="ri-shield-check" class="size-[calc(0.75rem+var(--user-text-boost)*0.5)] shrink-0 text-success-text" />{{ __('entries.pb.sub') }}</span>
     </div>
     {{-- «Soạn thảo | Trình dựng» (board 27:464-469): the page as writing areas, or as its layout. Hidden
-         while «Soạn thảo» was opened from one block's «Mở trình soạn đầy đủ»: its «Quay lại bố cục» goes back --}}
+         while «Soạn thảo» was opened from one block's «Mở khung lớn»: its «Quay lại bố cục» goes back --}}
     <div class="pb-seg pb-modeseg" x-show="!pvCtx" data-pb-mode>
         <button type="button" class="pb-seg__b" x-ref="pvTab" x-on:click="mode(true, $el)" x-bind:aria-pressed="writing ? 'true' : 'false'" aria-pressed="false" data-pb-tab="prose">
             <x-bs-admin::icon name="ri-edit-2" :class="$tbGlyph" />{{ __('entries.pb.pv_view') }}

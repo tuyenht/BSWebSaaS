@@ -1,13 +1,15 @@
 {{-- «Soạn thảo» (board 27, PROSE VIEW): the builder's middle column while it is open, in place of the page.
      Opened by «Soạn thảo» on the top bar (builder/toolbar), closed by its «Trình dựng»; or opened by «Mở
-     trình soạn đầy đủ» on a formatted-text block's panel (block-form), closed by «Quay lại bố cục», which
-     shows in that case only (board 27 blockCtx). The page's blocks in their order: each formatted-text block («Văn bản có định dạng») a card
-     with its formatting bar (Đậm · Nghiêng · Gạch chân | Tiêu đề 2 · Tiêu đề 3 · Đoạn văn | Danh sách ·
+     khung lớn» on a text's writing area in the panel (text-area), closed by «Quay lại bố cục», which
+     shows in that case only (board 27 blockCtx). The page's blocks in their order: each formatted-text block («Văn bản có định dạng»), and the
+     text of each «Giới thiệu» and «Văn bản» (the panel's own bar and link row, text-bar and text-foot, and
+     «Về Trình dựng», back to that text in the panel), a card with its formatting bar (Đậm · Nghiêng · Gạch chân | Tiêu đề 2 · Tiêu đề 3 · Đoạn văn | Danh sách ·
      Danh sách số · Trích dẫn · Chèn link · Xóa định dạng | Xóa khối) over its writing area; any other block
      a card that goes back to the builder with that block chosen. With no formatted text: «Chưa có nội dung
      văn bản» and «Thêm đoạn văn bản». The writing areas are the shared writing frame's engine (Jodit, its
      own bar off: proseAreas in admin-rich-editor.js), mounted by bsBuilder; leaving one puts its HTML into
-     the hidden field beside it (deferred wire:model, as <x-bs-admin::rich-editor> does), and the server
+     the hidden field beside it (deferred wire:model, as <x-bs-admin::rich-editor> does; a redraw leaves its
+     value alone), and the server
      cleans it on every save (SanitizedPageBody). A written body (the page is its text alone) is the one
      card of `bodyHtml`. Drawn only while the builder is open. Takes $blocks, $kinds, $prose, $proseBlank,
      $proseHead, $bodyHtml, $pbNames, $pbIcons, $askDelete, $localeLabel and $builderOpen. --}}
@@ -25,9 +27,10 @@
             foreach ($blocks as $pvI => $pvBlock) {
                 $pvI = (int) $pvI;
                 $pvKey = $pvI.'-'.(is_string($pvBlock['id'] ?? null) ? $pvBlock['id'] : '');
-                if ($pvBlock['type'] === \App\Modules\Admin\Support\EntryProseBody::TYPE) {
+                $pvSimple = \App\Modules\Theme\Components\SectionText::has($pvBlock['type']);
+                if ($pvSimple || $pvBlock['type'] === \App\Modules\Admin\Support\EntryProseBody::TYPE) {
                     $pvHtml = $pvBlock['props']['html'] ?? '';
-                    $pvCards[] = ['rich' => true, 'i' => $pvI, 'key' => $pvKey, 'model' => "blocks.$pvI.props.html", 'html' => is_string($pvHtml) ? $pvHtml : ''];
+                    $pvCards[] = ['rich' => true, 'i' => $pvI, 'key' => $pvKey, 'simple' => $pvSimple, 'model' => "blocks.$pvI.props.html", 'html' => is_string($pvHtml) ? $pvHtml : ''];
                 } else {
                     $pvCards[] = ['rich' => false, 'i' => $pvI, 'key' => $pvKey];
                 }
@@ -49,7 +52,7 @@
     ];
 @endphp
 <div class="pb-pv" x-ref="prose" x-show="writing" style="display: none" role="region" aria-label="{{ __('entries.pb.pv_view') }}" data-pb-prose
-     data-pv-words="{{ json_encode(['ask' => __('entries.pb.pv_link_ask'), 'bad' => __('entries.pb.pv_link_bad')], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) }}">
+     data-pv-words="{{ json_encode(['ask' => __('entries.pb.pv_link_ask'), 'bad' => __('entries.pb.pv_link_bad'), 'pick' => __('entries.pb.tx_link_pick')], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) }}">
     @if ($builderOpen)
     <div class="pb-pv__in">
         <div x-show="pvCtx">
@@ -71,10 +74,25 @@
         @foreach ($pvCards as $pvCard)
             @php
                 $pvNo += $pvCard['rich'] ? 1 : 0;
-                $pvName = $pvCard['rich'] ? $pvLabel : ($pbNames[$pvCard['i']] ?? $pvLabel);
+                $pvName = $pvCard['rich'] && ! ($pvCard['simple'] ?? false) ? $pvLabel : ($pbNames[$pvCard['i']] ?? $pvLabel);
                 $pvIcon = $pbIcons[$pvCard['i']] ?? 'ri-layout-grid';
             @endphp
-            @if ($pvCard['rich'])
+            @if ($pvCard['simple'] ?? false)
+                @php $pvTitle = __('entries.pb.tx_card', ['name' => $pvName]); @endphp
+                <section class="tx tx--large" wire:key="pv-{{ $pvCard['key'] }}" data-pv-card data-pv-i="{{ $pvCard['i'] }}" data-pv-now="{{ $pvCard['html'] }}" data-pv-simple aria-label="{{ $pvTitle }}">
+                    <div class="tx__hd">
+                        <x-bs-admin::icon :name="$pvIcon" class="{{ $pvGlyph }} shrink-0 text-primary-text" />
+                        <span class="min-w-0 break-words">{{ $pvTitle }}</span>
+                        <button type="button" class="tx__b tx__b--words" x-on:click="closeProse({{ $pvCard['i'] }}, true)" data-pv-panel="{{ $pvCard['i'] }}">
+                            <span class="tx__ic"><x-bs-admin::icon name="ri-arrow-go-back" :class="$pvGlyph" /></span><span class="tx__say">{{ __('entries.pb.tx_panel') }}</span>
+                        </button>
+                    </div>
+                    @include('admin::livewire.entries.partials.text-bar', ['barLabel' => __('entries.pb.tx_tools').' '.$pvNo, 'barLarge' => null])
+                    <div class="tx__area" wire:ignore data-pv-area data-pv-min="192" data-pv-ph="{{ __('entries.pb.pv_ph') }}" data-pv-label="{{ $pvTitle }}"></div>
+                    <input type="hidden" wire:ignore.self data-pv-sync wire:model="{{ $pvCard['model'] }}">
+                    @include('admin::livewire.entries.partials.text-foot', ['footId' => 'pv-tx-'.$pvCard['i']])
+                </section>
+            @elseif ($pvCard['rich'])
                 <section class="pb-pv__card" wire:key="pv-{{ $pvCard['key'] }}" data-pv-card data-pv-i="{{ $pvCard['i'] }}" data-pv-now="{{ $pvCard['html'] }}" aria-label="{{ $pvName }} {{ $pvNo }}">
                     <div class="pb-pv__tb" role="group" aria-label="{{ __('entries.pb.pv_tools') }} {{ $pvNo }}">
                         @foreach ($pvTools as $pvTool)
@@ -82,7 +100,7 @@
                                 <span class="pb-pv__sep" aria-hidden="true"></span>
                             @else
                                 @php [$pvCmd, $pvSay, $pvText, $pvGlyphName] = $pvTool; @endphp
-                                <button type="button" class="pb-pv__b" data-pv-cmd="{{ $pvCmd }}" title="{{ $pvSay }}" aria-label="{{ $pvSay }}">
+                                <button type="button" class="pb-pv__b" @if ($pvCmd !== 'clear') wire:ignore.self aria-pressed="false" @endif data-pv-cmd="{{ $pvCmd }}" title="{{ $pvSay }}" aria-label="{{ $pvSay }}">
                                     @if ($pvGlyphName !== null)
                                         <x-bs-admin::icon :name="$pvGlyphName" :class="$pvGlyph" />
                                     @else
@@ -105,7 +123,7 @@
                         @endif
                     </div>
                     <div class="pb-pv__area" wire:ignore data-pv-area data-pv-ph="{{ __('entries.pb.pv_ph') }}" data-pv-label="{{ $pvName }} {{ $pvNo }}"></div>
-                    <input type="hidden" data-pv-sync wire:model="{{ $pvCard['model'] }}">
+                    <input type="hidden" wire:ignore.self data-pv-sync wire:model="{{ $pvCard['model'] }}">
                 </section>
             @else
                 <button type="button" class="pb-pv__ph" wire:key="pv-{{ $pvCard['key'] }}" x-on:click="closeProse({{ $pvCard['i'] }})" data-pv-block="{{ $pvCard['i'] }}">

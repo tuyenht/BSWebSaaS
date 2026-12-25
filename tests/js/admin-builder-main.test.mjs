@@ -17,7 +17,7 @@ function open(t, { ask = 0, main = 'publish', narrow = false } = {}) {
         <ul class="pb-kids"><li><button id="kid"></button></li></ul>
         <div id="pb-right"><div data-pb-insp="1"><div data-pb-groups="1"><div data-pb-grp="text"><label id="h">Tiêu đề<input wire:model.live="blocks.1.props.heading"></label></div>
         <div data-pb-grp="list" data-pb-pane="content"><fieldset wire:key="list-1-items"><label>Tên<input wire:model="blocks.1.props.items.0.name"></label></fieldset></div>
-        <div wire:key="pv-open-1-html" id="pv"></div></div></div></div></div></body>`, { url: 'https://admin.example.test/', pretendToBeVisual: true });
+        <div data-pb-text id="pv"><input type="hidden" wire:model="blocks.1.props.html"></div></div></div></div></div></body>`, { url: 'https://admin.example.test/', pretendToBeVisual: true });
     const w = dom.window;
     w.HTMLElement.prototype.getClientRects = () => [{}];
     w.HTMLElement.prototype.scrollIntoView = () => {};

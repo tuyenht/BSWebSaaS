@@ -17,7 +17,6 @@ final class OutlineParts
     private const array PARTS = [
         'heading' => ['entries.prop.heading', 'ri-heading'],
         'subheading' => ['entries.prop.subheading', 'ri-heading'],
-        'paragraphs' => ['entries.prop.paragraphs', 'ri-align-left'],
         'html' => ['entries.pb.part_html', 'ri-text'],
         'poster' => ['entries.pb.part_poster', 'ri-image'],
         'url' => ['entries.pb.part_url', 'ri-links'],

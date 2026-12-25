@@ -3,6 +3,7 @@
 // one, the rows the board draws, ↑ ↓ Enter, the error line, Esc and Ctrl/⌘K.
 // `node --test tests/js/admin-search-quick.test.mjs`.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { attach, quickRows, retryAfter, step, WAIT, WAIT_FALLBACK, WAIT_MAX } from '../../resources/js/admin-search-quick.js';
@@ -438,6 +439,44 @@ test('Ctrl/⌘K leaves the page builder alone while it covers the frame', async 
     w.dispatchEvent(ctrlK);
     assert.equal(ctrlK.defaultPrevented, false);
     assert.equal(part.open, false);
+    part.destroy();
+});
+
+test('the page builder says so in its own markup while it covers the frame, and no longer once it is closed', async () => {
+    const { d, part, w } = await bar();
+    const input = d.getElementById('input');
+    Object.defineProperty(input, 'offsetParent', { configurable: true, get: () => d.body });
+    // the builder's layer as the server prints it; what its binding says of the part's own state
+    const shell = readFileSync(new URL('../../app/Modules/Admin/resources/views/livewire/entries/partials/builder/shell.blade.php', import.meta.url), 'utf8');
+    const layer = shell.match(/<div class="pb-ov"[^]*?x-on:keydown\.document/)[0];
+    const said = layer.match(/x-bind:data-bs-builder="([^"]+)"/)[1];
+    assert.doesNotMatch(layer.replace(/x-bind:data-bs-builder/g, ''), /data-bs-builder/, 'never there on its own');
+    const ov = d.createElement('div');
+    d.body.append(ov);
+    const { builder } = await import('../../resources/js/admin-builder.js');
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    Object.assign(b, { $refs: { ov }, $root: ov, $wire: {}, $nextTick: () => {}, forms: { sync() {} }, pace: { stop() {} }, liveCount: () => 0, readNames() {}, pvOff() {}, disarm() {}, startOff() {} });
+    const draw = () => {
+        const value = new Function('open', `return ${said}`)(b.open);
+        value === null ? ov.removeAttribute('data-bs-builder') : ov.setAttribute('data-bs-builder', value);
+    };
+    const taken = () => {
+        input.blur();
+        draw();
+        const e = new w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true });
+        w.dispatchEvent(e);
+        assert.equal(d.activeElement === input, e.defaultPrevented);
+
+        return e.defaultPrevented;
+    };
+    assert.equal(taken(), true, 'the builder in the page, closed');
+    for (let i = 0; i < 2; i++) {
+        await b.start(null, false);
+        assert.equal(b.open, true);
+        assert.equal(taken(), false, 'open');
+        b.close(false);
+        assert.equal(taken(), true, 'closed again');
+    }
     part.destroy();
 });
 

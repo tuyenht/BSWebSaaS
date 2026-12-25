@@ -264,7 +264,7 @@ it('lists the plain words of each block, never a link, formatted text, a code, a
     $texts = typeOnPageTexts();
 
     expect($texts['hero'])->toBe(['heading', 'subheading', 'cta_label', 'cta2_label'])
-        ->and($texts['richtext'])->toBe(['heading', 'paragraphs.*'])
+        ->and($texts['richtext'])->toBe(['heading'])
         ->and($texts['features'])->toContain('heading', 'items.*.title', 'items.*.text')->not->toContain('items.*.icon', 'items.*.url')
         ->and($texts['cta'])->toContain('side_items.*.label')->not->toContain('side_items.*.suffix', 'side_items.*.value', 'button_url')
         ->and($texts['contact'])->not->toContain('phone', 'email', 'map_embed')
@@ -281,7 +281,7 @@ it('hands the builder those fields and the words of an emptied text', function (
 
         $html = typeOnPageEditor($editor, [['type' => 'hero', 'props' => ['heading' => 'Chào']]])->html();
 
-        expect($html)->toContain('paragraphs.*', 'data-pb-bound="{}"', 'data-pb-pop-source')
+        expect($html)->toContain('items.*.title', 'data-pb-bound="{}"', 'data-pb-pop-source')
             ->and(html_entity_decode($html))->toContain('wire:model="blocks.0.props.heading"');
     });
 });

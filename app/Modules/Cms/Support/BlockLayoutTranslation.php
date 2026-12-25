@@ -13,6 +13,7 @@ use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\SectionText;
 
 /**
  * «Tạo bản từ bản nguồn» (owner, 03/12/2026): a language version of a block-built page, made from the
@@ -323,6 +324,9 @@ final readonly class BlockLayoutTranslation
                 $taken[$id] = true;
             }
             $block['id'] = $id;
+            if (is_array($block['props'] ?? null)) {
+                $block['props'] = SectionText::dropReplaced($block['type'] ?? null, $block['props']);
+            }
             $blocks[$i] = $block;
         }
 
