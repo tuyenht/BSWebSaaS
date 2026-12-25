@@ -22,7 +22,7 @@ use Illuminate\Support\Str;
  */
 
 beforeEach(function (): void {
-    pdkReset();
+    promoDeskReset();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app(PlatformAccess::class)->forgetMemo();
@@ -31,17 +31,17 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
-    pdkReset();
+    promoDeskReset();
 });
 
-function pdkReset(): void
+function promoDeskReset(): void
 {
     truncateRbac();
     seedTenancy();
     DB::connection('pgsql_admin')->statement('truncate billing_promotions, billing_checkouts, billing_items, audit_logs restart identity cascade');
 }
 
-function pdkStaff(?string $role = 'billing'): User
+function promoDeskStaff(?string $role = 'billing'): User
 {
     $user = User::factory()->withAuthenticatorApp()->create();
     if ($role !== null) {
@@ -76,7 +76,7 @@ function pdkCustomers(int $n): array
 
 it('says a decision is needed exactly when the submission asks for one', function (int $ceiling, array $benefit, ?int $budget): void {
     config(['billing.promotions.approval_over_bp' => 5_000, 'billing.promotions.approval_over_budget_vnd' => 50_000_000, 'billing.promotions.ceiling_bp' => $ceiling]);
-    $staff = pdkStaff();
+    $staff = promoDeskStaff();
     $benefit += ['percent_bp' => null, 'amount_vnd' => null];
     $ulid = pdkSave($staff, 'CANDUYET', budgetVnd: $budget, benefits: [['item' => 'service.board', ...$benefit]]);
     $status = app(SubmitPromotion::class)->handle($staff, $ulid, Promotion::query()->where('ulid', $ulid)->firstOrFail()->updated_at);
@@ -96,7 +96,7 @@ it('needs a decision with nothing typed, for the missing budget alone', function
 });
 
 it('counts each tab as its page lists it', function (): void {
-    $staff = pdkStaff();
+    $staff = promoDeskStaff();
     pdkSave($staff, 'NHAP');
     foreach (['CHAY' => 1_000_000, 'CHO1' => null, 'CHO2' => null] as $code => $budget) {
         $ulid = pdkSave($staff, $code, budgetVnd: $budget);
@@ -111,7 +111,7 @@ it('counts each tab as its page lists it', function (): void {
 });
 
 it('reads the list of customers by pages, with their email and nothing of who is not on it', function (): void {
-    $staff = pdkStaff();
+    $staff = promoDeskStaff();
     $customers = pdkCustomers(6);
     $ulid = pdkSave($staff, 'DANHSACH', audience: Promotion::ACCOUNTS);
     app(AddPromotionAccounts::class)->handle($staff, $ulid, array_slice($customers, 0, 5));
@@ -129,7 +129,7 @@ it('reads the list of customers by pages, with their email and nothing of who is
 });
 
 it('knows a taken code whatever its case, but not a promotion\'s own', function (): void {
-    $staff = pdkStaff();
+    $staff = promoDeskStaff();
     $ulid = pdkSave($staff, 'CHAOHE');
     $desk = app(PromotionDesk::class);
 
@@ -139,7 +139,7 @@ it('knows a taken code whatever its case, but not a promotion\'s own', function 
 });
 
 it('says what a member is to a promotion, and that only another super admin decides', function (): void {
-    $creator = pdkStaff('super_admin');
+    $creator = promoDeskStaff('super_admin');
     $ulid = pdkSave($creator, 'CUAAI', budgetVnd: null);
     app(SubmitPromotion::class)->handle($creator, $ulid, Promotion::query()->where('ulid', $ulid)->firstOrFail()->updated_at);
     $desk = app(PromotionDesk::class);
@@ -150,14 +150,14 @@ it('says what a member is to a promotion, and that only another super admin deci
     };
 
     expect($of($creator))->toBe([false, true, true, true, $creator->id])
-        ->and($of(pdkStaff('super_admin')))->toBe([true, false, false, false, $creator->id])
-        ->and($of(pdkStaff('billing')))->toBe([false, false, false, false, $creator->id])
+        ->and($of(promoDeskStaff('super_admin')))->toBe([true, false, false, false, $creator->id])
+        ->and($of(promoDeskStaff('billing')))->toBe([false, false, false, false, $creator->id])
         ->and($desk->standing($creator, (string) Str::ulid()))->toBeNull();
 });
 
 it('reads nothing for a member who does not manage billing', function (?string $role): void {
-    $ulid = pdkSave(pdkStaff(), 'KINH');
-    $user = pdkStaff($role);
+    $ulid = pdkSave(promoDeskStaff(), 'KINH');
+    $user = promoDeskStaff($role);
     $desk = app(PromotionDesk::class);
 
     foreach ([
