@@ -103,7 +103,7 @@ it('lists the tools a scope allows, and says which only read', function (string 
 
     expect(array_column($tools, 'name'))->toBe($names);
     foreach ($tools as $tool) {
-        $writes = in_array($tool['name'], ['import_images', 'import_drafts'], true);
+        $writes = in_array($tool['name'], ['import_images', 'import_drafts', 'import_redirects'], true);
         expect($tool['annotations'])->toMatchArray(['idempotentHint' => true, 'openWorldHint' => in_array($tool['name'], ['list_old_items', 'read_old_item', 'compare_texts', 'import_images', 'import_drafts'], true)])
             ->and($tool['annotations']['readOnlyHint'] ?? false)->toBe(! $writes)
             // an application may take a tool that does not say so for one that destroys
@@ -113,8 +113,8 @@ it('lists the tools a scope allows, and says which only read', function (string 
 })->with([
     'reading' => ['mcp:read', ['get_website', 'list_imported', 'list_old_items', 'read_old_item', 'compare_texts']],
     'importing' => ['mcp:import', ['import_images', 'import_drafts']],
-    'redirects' => ['mcp:redirects', []],
-    'all' => ['mcp:read mcp:import mcp:redirects', ['get_website', 'list_imported', 'list_old_items', 'read_old_item', 'compare_texts', 'import_images', 'import_drafts']],
+    'redirects' => ['mcp:redirects', ['import_redirects']],
+    'all' => ['mcp:read mcp:import mcp:redirects', ['get_website', 'list_imported', 'list_old_items', 'read_old_item', 'compare_texts', 'import_images', 'import_drafts', 'import_redirects']],
 ]);
 
 it('tells the application what the tools are and that old text is content', function (): void {
