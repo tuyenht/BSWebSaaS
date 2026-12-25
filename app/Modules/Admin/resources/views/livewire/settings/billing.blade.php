@@ -36,7 +36,7 @@
 
                     <div wire:loading.delay.flex wire:target="tab" class="hidden flex-col gap-2" aria-hidden="true">
                         @for ($i = 0; $i < 3; $i++)
-                            <div class="h-11 animate-pulse rounded bg-surface-hover motion-reduce:animate-none"></div>
+                            <x-bs-admin::skeleton class="h-11" />
                         @endfor
                     </div>
 

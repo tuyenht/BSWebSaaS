@@ -94,7 +94,8 @@ it('answers 404 to every console screen\'s update sent under a website\'s host, 
     $tenant = trim(Tenant::query()->firstOrFail()->ulid);
     $site = trim(Site::query()->orderBy('id')->firstOrFail()->ulid);
     $pages = ['/', '/tenants', "/tenants/{$tenant}", '/sites', "/sites/{$site}", "/sites/{$site}/domains", "/sites/{$site}/workflows",
-        '/audit', '/support', '/notifications', '/search?q=website', '/plans', '/plans/new', '/settings/general', '/settings/email', '/settings/social', '/settings/security'];
+        '/audit', '/support', '/notifications', '/search?q=website', '/plans', '/plans/new', '/payments', '/pricing', '/staff', '/ai',
+        '/settings/general', '/settings/email', '/settings/social', '/settings/security'];
 
     // every component drawn on the console's pages but the member's own account page and bell
     $snapshots = [];
