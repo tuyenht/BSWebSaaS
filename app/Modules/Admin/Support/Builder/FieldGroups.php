@@ -20,7 +20,8 @@ use App\Modules\Theme\Components\SectionProps;
  * phone, email or map anywhere) · text · more. The src rule comes before list so a grid's hand-picked
  * keys stay with its source. Groups follow the order their first field has in the schema, «Tùy chọn
  * thêm» always last; a product grid's source fields are asked source first, then how many, then in what
- * order. A «Danh sách» group holding one list is named after it.
+ * order. A «Danh sách» group holding one list is named after it. A field the present source has no use for (idle())
+ * is not one of its group's fields, and a group left without any is no group.
  *
  * Summaries read the block's own props and the grid's category list, which the form's category field
  * reads anyway (CategoryPicker's memo): no query of their own.
@@ -104,12 +105,26 @@ final class FieldGroups
     }
 
     /**
+     * Whether a prop does nothing under the block's present source, so the form leaves it out
+     * (ProductPicker, EntryPicker).
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function idle(string $type, string $prop, array $props): bool
+    {
+        return ProductPicker::idle($type, $prop, $props) || EntryPicker::idle($type, $prop, $props);
+    }
+
+    /**
      * The block's drawn props in groups, in the order of each group's first prop («more» last), with
      * the label, icon and closed summary of each. One group or none: the form draws its fields flat.
+     * `props`: the group's fields that are not idle (a hand-picked list's keys stay among them under another
+     * source, where the form draws nothing for them); `places`: those and the idle ones, which the form walks
+     * so that a field coming or going with the source keeps every other field in its place.
      *
      * @param  array{type: string, props?: array<array-key, mixed>}  $block
      * @param  array<array-key, mixed>  $schema
-     * @return list<array{key: string, label: string, icon: string, props: list<string>, summary: string}>
+     * @return list<array{key: string, label: string, icon: string, props: list<string>, places: list<string>, summary: string}>
      */
     public static function build(array $block, array $schema, string $locale): array
     {
@@ -134,7 +149,11 @@ final class FieldGroups
         }
 
         $groups = [];
-        foreach ($by as $key => $members) {
+        foreach ($by as $key => $places) {
+            $members = array_values(array_filter($places, static fn (string $prop): bool => ! self::idle($type, $prop, $props)));
+            if ($members === []) {
+                continue;
+            }
             $groups[] = [
                 'key' => $key,
                 'label' => $key === 'list' && count($members) === 1
@@ -142,6 +161,7 @@ final class FieldGroups
                     : Cast::string(__('entries.grp.'.$key)),
                 'icon' => self::ICONS[$key] ?? self::ICONS['more'],
                 'props' => $members,
+                'places' => $places,
                 'summary' => self::summary($key, $type, $members, $props, $schema, $locale),
             ];
         }

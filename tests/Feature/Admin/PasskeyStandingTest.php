@@ -3,8 +3,10 @@
 use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Livewire\Login;
 use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\EmailChangeReversals;
+use App\Modules\Admin\Support\NotificationLink;
 use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\PasskeySignInResult;
@@ -13,6 +15,9 @@ use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passwords\OwnerInvites;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Notifications\Channels\SiteDatabaseChannel;
+use App\Modules\Notifications\Models\SiteNotification;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -32,8 +37,9 @@ use Tests\Fixtures\SoftPasskey;
 /*
  * Which passkeys may replace the password: one made by a member who had just proved who they are, or that
  * passed step two since the account got its password. Another password takes that away from every passkey
- * of the member, on every host, in the transaction that stores it; each gets it back at step two. The
- * keys and signatures are real (SoftPasskey).
+ * of the member, on every host, in the transaction that stores it; each gets it back at step two. One made
+ * while the device asked for no fingerprint, face or PIN passes step two with such a check first, and the
+ * member hears of it then. The keys and signatures are real (SoftPasskey).
  */
 
 const PST_A = 'a.test';
@@ -77,13 +83,13 @@ function pstOn(string $host, Closure $work): mixed
     };
 }
 
-/** A passkey of $user for $host, added on the account page. */
-function pstKey(User $user, string $host = PST_A, bool $synced = false): SoftPasskey
+/** A passkey of $user for $host, added on the account page; $asked: its device checked who was using it. */
+function pstKey(User $user, string $host = PST_A, bool $synced = false, bool $asked = true): SoftPasskey
 {
-    return pstOn($host, function () use ($user, $host, $synced): SoftPasskey {
+    return pstOn($host, function () use ($user, $host, $synced, $asked): SoftPasskey {
         $key = new SoftPasskey($host, backupEligible: $synced);
         $options = app(AccountPasskeys::class)->options($user, 'password');
-        expect(app(AccountPasskeys::class)->add($user, $key->create((string) $options)))->toBeInstanceOf(Passkey::class);
+        expect(app(AccountPasskeys::class)->add($user, $key->create((string) $options, userVerified: $asked)))->toBeInstanceOf(Passkey::class);
         Auth::logout();
 
         return $key;
@@ -283,6 +289,228 @@ it('ends an adding begun before the account got another password or address, in 
 it('is set by no form data', function (): void {
     expect((new Passkey)->isFillable('is_first_factor'))->toBeFalse()
         ->and((new Passkey)->isFillable('is_discoverable'))->toBeFalse();
+});
+
+// ── a passkey made with no fingerprint, face or PIN ───────────────────────────────────
+
+/** What is stored of whether $user's only passkey has had its device check the person; 'missing' when nothing is. */
+function pstAsked(User $user): bool|string
+{
+    return Passkey::query()->where('user_id', $user->id)->sole()->credential['uvInitialized'] ?? 'missing';
+}
+
+/** @return list<TwoFactorDisabledNotification> the notices to $user that a passkey they had signs in alone now */
+function pstToldAlone(User $user): array
+{
+    return Notification::sent($user, TwoFactorDisabledNotification::class,
+        fn (TwoFactorDisabledNotification $notice): bool => ($notice->toSiteDatabase($user)['data']['sentence'] ?? null) === 'passkey_alone')->values()->all();
+}
+
+function pstStaff(): User
+{
+    $staff = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $staff;
+}
+
+it('asks for step two first from a passkey made without a check of the person, however often it is tried alone with one', function (string $host): void {
+    $user = $host === PST_CONSOLE ? pstStaff() : User::factory()->create();
+    $key = pstKey($user, $host, asked: false);
+    expect(pstAsked($user))->toBeFalse()->and(pstMarks($user))->toBe([true]);
+
+    foreach ([1, 2, 3] as $try) {
+        expect(pstAlone($key, $user->email))->toBe(['result' => 'needs_password'])
+            ->and(pstAsked($user))->toBeFalse()
+            // the answer itself was good: its counter and the time are kept
+            ->and(Passkey::query()->where('user_id', $user->id)->sole())->last_used_at->not->toBeNull()->credential->toMatchArray(['counter' => $try]);
+    }
+    // the same refusal, on record alike, as a passkey from before a new password
+    expect(array_unique(pstFailed(), SORT_REGULAR))->toBe([['label' => $user->email, 'meta' => ['reason' => 'passkey_needs_password']]])
+        ->and(pstToldAlone($user))->toBe([]);
+    $this->assertGuest();
+})->with(['a website' => PST_A, 'the console' => PST_CONSOLE]);
+
+it('passes step two without a check of the person, and gives the passkey nothing for it', function (): void {
+    $user = User::factory()->create();
+    $key = pstKey($user, asked: false);
+
+    expect(pstStepTwo($user, $key, answer: ['userVerified' => false]))->toBe(PasskeySignInResult::SignedIn)
+        ->and(pstAsked($user))->toBeFalse()
+        ->and(pstAlone($key))->toBe(['result' => 'needs_password'])
+        ->and(pstToldAlone($user))->toBe([]);
+});
+
+it('lets it sign in alone once it passed step two with a check of the person, and tells the member once', function (string $host, string $locale, string $subject, string $ends): void {
+    app()->setLocale($locale);
+    $user = $host === PST_CONSOLE ? pstStaff() : User::factory()->create();
+    $key = pstKey($user, $host, asked: false);
+
+    expect(pstStepTwo($user, $key))->toBe(PasskeySignInResult::SignedIn)
+        ->and(pstAsked($user))->toBeTrue()
+        ->and(pstAlone($key))->toBe(['result' => 'signed_in'])
+        ->and(pstStepTwo($user, $key))->toBe(PasskeySignInResult::SignedIn);
+
+    $told = pstToldAlone($user);
+    expect($told)->toHaveCount(1);
+    app()->setLocale($locale); // the worker writes in the notice's own language
+    $notice = unserialize(serialize($told[0])); // as the worker reads it, on no host
+    $mail = $notice->toMail($user);
+    $row = $notice->toSiteDatabase($user);
+    expect($mail->subject)->toBe($subject)
+        ->and($mail->introLines[0])->toEndWith($ends)->toContain($host)
+        ->and($mail->introLines[1])->toBe(__('notifications.mail.two_factor_passkey_added_action'))
+        ->and($notice->via($user))->toBe([SiteDatabaseChannel::class, 'mail'])
+        ->and($notice->locale)->toBe($locale)
+        ->and($notice->tenantSiteId)->toBe($host === PST_CONSOLE ? null : 1)
+        ->and($row['kind'])->toBe('security.two_factor_disabled')
+        ->and($row['data']['host'])->toBe($host)
+        ->and(__('notifications.security.two_factor_disabled.passkey_alone', $row['data']))->toContain($host, $row['data']['at'])
+        ->and(pstOn($host, fn () => NotificationLink::for((new SiteNotification)->forceFill($row)))['url'] ?? null)
+        ->toBe(route($host === PST_CONSOLE ? 'platform.account' : 'admin.account', ['tab' => 'security'], false));
+})->with([
+    'a website, Vietnamese' => [PST_A, 'vi', 'Khóa truy cập nay đăng nhập thẳng được', 'Từ nay khóa này đăng nhập thẳng trên '.PST_A.', không cần mật khẩu.'],
+    'a website, English' => [PST_A, 'en', 'Your passkey can now sign in directly', 'It can now sign in directly on '.PST_A.', with no password.'],
+    'the console, Vietnamese' => [PST_CONSOLE, 'vi', 'Khóa truy cập nay đăng nhập thẳng được', 'Từ nay khóa này đăng nhập thẳng bảng điều khiển, không cần mật khẩu.'],
+    'the console, English' => [PST_CONSOLE, 'en', 'Your passkey can now sign in directly', 'It can now sign in directly to the console, with no password.'],
+]);
+
+it('lets it sign in alone after a step two that followed Google or Facebook, and tells the member too', function (string $provider): void {
+    $user = User::factory()->create();
+    $key = pstKey($user, asked: false);
+
+    expect(pstStepTwo($user, $key, $provider))->toBe(PasskeySignInResult::SignedIn)
+        ->and(pstAsked($user))->toBeTrue()
+        ->and(pstAlone($key))->toBe(['result' => 'signed_in'])
+        ->and(pstToldAlone($user))->toHaveCount(1);
+})->with(['google', 'facebook']);
+
+it('tells the member in the language picked on the sign-in page, else the one saved on their account', function (?string $picked, string $told): void {
+    $user = User::factory()->create(['preferences' => ['locale' => 'en']]);
+    $key = pstKey($user, asked: false);
+    app()->setLocale('vi');
+    $picked === null || session(['locale' => $picked]);
+
+    expect(pstStepTwo($user, $key))->toBe(PasskeySignInResult::SignedIn)
+        ->and(pstToldAlone($user))->toHaveCount(1)
+        ->and(pstToldAlone($user)[0]->locale)->toBe($told);
+})->with(['none picked' => [null, 'en'], 'another one picked' => ['ja', 'ja']]);
+
+it('says nothing more of a passkey made with a check of the person', function (): void {
+    $user = User::factory()->create();
+    $key = pstKey($user);
+
+    expect(pstAsked($user))->toBeTrue()
+        ->and(pstAlone($key))->toBe(['result' => 'signed_in'])
+        // passing step two without a check takes nothing away either
+        ->and(pstStepTwo($user, $key, answer: ['userVerified' => false]))->toBe(PasskeySignInResult::SignedIn)
+        ->and(pstStepTwo($user, $key))->toBe(PasskeySignInResult::SignedIn)
+        ->and(pstAsked($user))->toBeTrue()
+        ->and(pstAlone($key))->toBe(['result' => 'signed_in'])
+        ->and(pstToldAlone($user))->toBe([]);
+});
+
+it('gets it back after a new password only at a step two with a check of the person, and that is no news', function (): void {
+    $user = User::factory()->create();
+    $key = pstKey($user);
+    pstNewPassword('reset by mail', $user);
+
+    expect(pstAlone($key))->toBe(['result' => 'needs_password'])
+        ->and(pstStepTwo($user, $key, answer: ['userVerified' => false]))->toBe(PasskeySignInResult::SignedIn)
+        ->and(pstMarks($user))->toBe([false])
+        ->and(pstAlone($key))->toBe(['result' => 'needs_password'])
+        ->and(pstStepTwo($user, $key))->toBe(PasskeySignInResult::SignedIn)
+        ->and(pstMarks($user))->toBe([true])
+        ->and(pstAlone($key))->toBe(['result' => 'signed_in'])
+        ->and(pstToldAlone($user))->toBe([]);
+});
+
+it('tells of a passkey made without a check that first passes with one after a new password', function (): void {
+    $user = User::factory()->create();
+    $key = pstKey($user, asked: false);
+    pstNewPassword('reset by mail', $user);
+
+    expect(pstStepTwo($user, $key))->toBe(PasskeySignInResult::SignedIn)
+        ->and(pstMarks($user))->toBe([true])
+        ->and(pstAlone($key))->toBe(['result' => 'signed_in'])
+        ->and(pstToldAlone($user))->toHaveCount(1);
+});
+
+it('tells nothing where the passkey still signs nobody in alone', function (string $host, bool $synced, bool $on, string $alone): void {
+    $user = $host === PST_CONSOLE ? pstStaff() : User::factory()->create();
+    $key = pstKey($user, $host, $synced, asked: false);
+    $on || ($host === PST_CONSOLE
+        ? app(PlatformSettings::class)->put('security', 'passkey_first', ['enabled' => false])
+        : pstOn($host, fn () => app(SettingsRepository::class)->put('admin_access', 'passkey_first', ['enabled' => false])));
+
+    expect(pstStepTwo($user, $key))->toBe(PasskeySignInResult::SignedIn)
+        ->and(pstAsked($user))->toBeTrue()
+        ->and(pstToldAlone($user))->toBe([]);
+    $got = pstOn($host, fn (): array => Livewire::test(Login::class)->call('passkeyFirstOptions', null)->effects['returns'][0]);
+    expect($on ? pstAlone($key)['result'] : $got['result'])->toBe($alone);
+})->with([
+    'a synced one on the console' => [PST_CONSOLE, true, true, 'synced_key'],
+    'the switch of the console is off' => [PST_CONSOLE, false, false, 'switched_off'],
+    'the switch of the website is off' => [PST_A, false, false, 'switched_off'],
+]);
+
+it('takes a passkey stored with nothing about a check as one made without it', function (): void {
+    $user = User::factory()->create();
+    $key = pstKey($user);
+    $stored = Passkey::query()->where('user_id', $user->id)->sole();
+    $stored->forceFill(['credential' => array_diff_key($stored->credential, ['uvInitialized' => true])])->save();
+
+    expect(pstAlone($key))->toBe(['result' => 'needs_password'])
+        ->and(pstAsked($user))->toBe('missing')
+        ->and(pstStepTwo($user, $key, answer: ['userVerified' => false]))->toBe(PasskeySignInResult::SignedIn)
+        ->and(pstAsked($user))->toBe('missing')
+        ->and(pstStepTwo($user, $key))->toBe(PasskeySignInResult::SignedIn)
+        ->and(pstAsked($user))->toBeTrue()
+        ->and(pstAlone($key))->toBe(['result' => 'signed_in'])
+        ->and(pstToldAlone($user))->toHaveCount(1);
+});
+
+it('keeps guarding the counter, and changes nothing for an answer that proves nothing', function (): void {
+    $user = User::factory()->create();
+    $key = pstKey($user, asked: false);
+    expect(pstStepTwo($user, $key, answer: ['counter' => 7, 'userVerified' => false]))->toBe(PasskeySignInResult::SignedIn);
+    $row = fn (): array => (array) DB::table('user_passkeys')->where('user_id', $user->id)->sole();
+    $before = $row();
+    expect(json_decode($before['credential'], true)['counter'])->toBe(7);
+
+    foreach ([['counter' => 7], ['origin' => 'https://b.test', 'counter' => 8]] as $answer) {
+        expect(pstStepTwo($user, $key, answer: $answer))->toBe(PasskeySignInResult::Refused)
+            ->and(pstAlone($key, answer: $answer))->toBe(['result' => 'refused']);
+    }
+    expect($row())->toBe($before)->and(pstToldAlone($user))->toBe([]);
+});
+
+it('gives a passkey nothing in a support session, and lets it pass step two', function (): void {
+    [$user, $helped] = User::factory()->count(2)->create()->all();
+    $key = pstKey($user, asked: false);
+    // neither mark is there to begin with
+    pstNewPassword('reset by mail', $user);
+    expect(pstMarks($user))->toBe([false]);
+
+    $result = pstOn(PST_A, function () use ($user, $helped, $key): PasskeySignInResult {
+        request()->setLaravelSession(app('session')->driver());
+        Auth::login($helped);
+        app(SupportSession::class)->start(User::factory()->create(), $helped, 1, 'Kiểm tra', now()->addMinutes(30));
+        expect(app(SupportSession::class)->active())->toBeTrue();
+        PassedFirstStep::begin($user->fresh());
+        $result = app(PasskeySignIn::class)->attempt($key->get((string) app(PasskeySignIn::class)->options()));
+        app(SupportSession::class)->end();
+        Auth::logout();
+
+        return $result;
+    });
+
+    expect($result)->toBe(PasskeySignInResult::SignedIn)
+        ->and(pstAsked($user))->toBeFalse()
+        ->and(pstMarks($user))->toBe([false])
+        ->and(pstAlone($key))->toBe(['result' => 'needs_password'])
+        ->and(pstToldAlone($user))->toBe([]);
 });
 
 // ── how all of them lose it ───────────────────────────────────────────────────────────

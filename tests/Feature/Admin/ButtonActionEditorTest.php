@@ -678,3 +678,20 @@ it('changes no block for a button path whose index has a leading zero', function
     'the block of an item' => ['01.props.items.0.url'],
     'the item' => ['1.props.items.00.url'],
 ]);
+
+it('gives the "view all" button of a list block the same control, its words typed once', function (string $type): void {
+    app(Tenancy::class)->enter(1, function () use ($type): void {
+        $c = actionBuilder()
+            ->set('blocks', [['type' => $type, 'props' => ['view_all_label' => 'Xem tất cả', 'view_all_url' => 'https://example.com/a']]])
+            ->assertSeeHtml('id="pb-btn-act-0-props-view_all_url"')
+            ->assertSee('Khi bấm nút “Xem tất cả”')
+            ->assertDontSeeHtml('wire:model="blocks.0.props.view_all_url"');
+
+        expect(substr_count($c->html(), '="blocks.0.props.view_all_label"'))->toBe(1);
+
+        $c->call('setButtonKind', '0.props.view_all_url', 'tel')
+            ->call('setButtonField', '0.props.view_all_url', 'phone', '0915668383')
+            ->assertSet('blocks.0.props.view_all_url_do', ['k' => 'tel', 'phone' => '0915668383'])
+            ->assertSet('blocks.0.props.view_all_url', null);
+    });
+})->with(['entry_grid', 'product_grid']);

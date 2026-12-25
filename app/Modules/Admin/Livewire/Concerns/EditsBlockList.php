@@ -446,19 +446,19 @@ trait EditsBlockList
             return;
         }
         $spec = $registry->schemaFor($type)[$prop] ?? null;
-        if (! is_array($spec) || ! LookRows::holds($type, $prop, $spec)
-            || ! in_array($value, is_array($spec['options'] ?? null) ? $spec['options'] : [], true)) {
+        $kept = is_array($spec) ? LookRows::kept($type, $prop, $spec, $value) : null;
+        if (! is_array($spec) || $kept === null) {
             return;
         }
 
         $props = $this->lookProps($index);
-        if (LookRows::now($prop, $spec, $props) === $value) {
+        if ((is_int($kept) ? ($props[$prop] ?? null) : LookRows::now($prop, $spec, $props)) === $kept) {
             return;
         }
         if (($spec['group'] ?? null) === 'display') {
             $props = $this->listBegun($type, $props);
         }
-        $props[$prop] = $value;
+        $props[$prop] = $kept;
         $this->setBlockProp("{$index}.props", $props);
     }
 
