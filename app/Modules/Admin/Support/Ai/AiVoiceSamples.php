@@ -25,10 +25,12 @@ use Illuminate\Support\Str;
  * see the list of posts, nor in a language visitors cannot open yet. A ulid the browser names that is not such a post, another website's included, is
  * left out without a word.
  *
- * near() is one statement and reads no body. What it weighs is bounded however many posts the website has: the
- * newest WINDOW of those on the website in a section open to the member, and for each of the topic's words the newest
- * WINDOW with that word in their title (entry_search_words). The language and the member's own categories are asked of
- * these alone: a post past both windows is not offered. Every table names the website besides RLS. Runs in the website's context. Holds no state.
+ * near() is one statement and reads no body. What it weighs is bounded however many posts the website has: among its
+ * newest NEWEST posts by date, whatever their state, the first WINDOW on the website in a section open to the member,
+ * and for each of the topic's words the newest WINDOW with that word in their title (entry_search_words). The language
+ * and the member's own categories are asked of these alone. A post past both is not offered unless it is ticked: a
+ * website whose newest NEWEST posts are all closed to the member is offered those near the topic alone. Every table
+ * names the website besides RLS. Runs in the website's context. Holds no state.
  *
  * @phpstan-type Choice array{ulid: string, title: string, near: bool}
  */
@@ -38,6 +40,9 @@ final readonly class AiVoiceSamples
     private const int WORDS = 10;
 
     private const int WINDOW = 200;
+
+    /** The most posts walked for the newest: the index of the posts list gives them in order, and only they are asked for LIVE. */
+    private const int NEWEST = 2000;
 
     /** The words of the topic a title must share to be called near it; all of them when the topic has fewer. */
     private const int NEAR = 2;
@@ -85,7 +90,11 @@ final readonly class AiVoiceSamples
                 ) h
                 group by h.entry_id order by count(*) desc, h.entry_id desc limit ?
             ), newest as materialized (
-                select e.id from entries e where e.site_id = ? and '.self::LIVE.'
+                select e.id from (
+                    select p.id, p.site_id, p.type, p.status, p.deleted_at, p.published_at, p.expires_at from entries p
+                    where p.site_id = ? and p.type = \'post\' and p.deleted_at is null
+                    order by p.published_at desc nulls last, p.id desc limit ?
+                ) e where '.self::LIVE.'
                 order by e.published_at desc nulls last, e.id desc limit ?
             )
             select e.ulid, t.title, coalesce(hits.n, 0) as n
@@ -98,7 +107,7 @@ final readonly class AiVoiceSamples
             order by case when '.$named.' then 0 else 1 end, coalesce(hits.n, 0) desc, e.published_at desc nulls last, e.id desc limit ?',
             [
                 ...$open['closed'], json_encode($words, JSON_THROW_ON_ERROR), $site, $locale, SiteSearchWords::TITLE, self::WINDOW, self::WINDOW,
-                $site, self::WINDOW, $locale, $site, $site, ...$keptNames, $not ?? '', ...$open['own'], ...$names, PostVoice::SAMPLES,
+                $site, self::NEWEST, self::WINDOW, $locale, $site, $site, ...$keptNames, $not ?? '', ...$open['own'], ...$names, PostVoice::SAMPLES,
             ],
         );
         $found = array_map(static function (mixed $row): array {

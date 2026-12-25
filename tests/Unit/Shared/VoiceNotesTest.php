@@ -45,6 +45,14 @@ it('keeps a note that says how to write', function (string $note): void {
     'Speaks to the reader as "you"; short, warm sentences.',
     '「お客様」と呼びかけ、です・ます調の短い文で書く。',
     '称呼读者为“您”,句子简短。',
+    'Giọng văn miền Nam, dí dỏm.',
+    'Không viết HOA cả từ. Không dùng Markdown.',
+    'Use British English spelling, or US spelling.',
+    'Avoid ALL CAPS; put headings in Title Case.',
+    '同様の表現を避け、多様な言い回しを使う。',
+    '読者様と呼ぶ。',
+    '称呼客户先生/女士。',
+    '称呼读者为先生或女士。',
 ]);
 
 it('leaves out a note that holds more than a manner', function (mixed $note): void {
@@ -62,7 +70,14 @@ it('leaves out a note that holds more than a manner', function (mixed $note): vo
     'a person first' => 'Nguyễn Văn Nam là người kể chuyện.',
     'another company' => 'Hay so với Hòa Phát khi nói về thép.',
     'a company in capitals' => 'FPT được nhắc ở mỗi bài.',
+    'a person behind a short title' => 'Mr. Tuan often tells stories.',
+    'a person behind an initial' => 'J. Smith opens with a question.',
+    'a person in capitals' => 'Kể chuyện chị HOA.',
+    'a company that starts with a country' => 'US Steel is mentioned first.',
+    'a company that starts with the brand' => 'Minh Trí Steel hay được nhắc.',
     'a Japanese person' => '田中様に呼びかける文体。',
+    'a Japanese person whose name ends like a word' => '本多様に呼びかける文体。',
+    'a Chinese person' => '常提到王先生。',
     'a Chinese company' => '常提到大华有限公司。',
     'an AI service' => 'Viết giống như chatgpt.',
     'HTML' => '<b>Câu ngắn</b>',
@@ -80,6 +95,24 @@ it('leaves out a note that opens a sentence with a name the posts hold', functio
     'a name behind a colon' => ['Lan hay kể chuyện.', 'Tác giả: Lan'],
     'a name in capitals' => ['Vingroup được nhắc ở đầu bài.', 'Dự án của VINGROUP'],
     'a name behind the brand' => ['Steel hay được nhắc.', 'Minh Trí Steel nhận gia công.'],
+    'behind Mr.' => ['Tuan often tells stories.', 'Mr. Tuan, our foreman, says many people buy too much steel.'],
+    'behind Dr.' => ['Smith opens with a question.', 'We asked Dr. Smith about it.'],
+    'behind KS.' => ['Tuấn hay kể chuyện.', 'Theo KS. Tuấn, sơn phải khô.'],
+    'behind ThS.' => ['Lan mở bài bằng câu hỏi.', 'Bài do ThS. Lan viết.'],
+    'behind TP.' => ['Vinh được nhắc ở đầu bài.', 'Kho hàng ở TP. Vinh mở cửa cả tuần.'],
+    'behind PGS.TS.' => ['Lan mở bài bằng câu hỏi.', 'Bài do PGS.TS. Lan viết.'],
+    'behind Th.S.' => ['Lan mở bài bằng câu hỏi.', 'Bài do Th.S. Lan viết.'],
+    'behind an initial' => ['Smith opens with a question.', 'We asked J. Smith about it.'],
+    'behind an abbreviation not known as a title' => ['Bình hay kể chuyện.', 'Theo Kts. Bình, sơn phải khô.'],
+    'a title and a common word' => ['Hoa mở bài bằng câu hỏi.', 'Hôm qua chị Hoa trồng hoa. Vườn hoa rộng, hoa đẹp.'],
+    'a post and a common word' => ['Bình hay kể chuyện.', 'Giám đốc Bình uống trà. Cái bình cũ, bình mới, bình to.'],
+    'a short title and a common word' => ['Mai hay kể chuyện.', 'Bài do ThS. Mai viết. Ngày mai nghỉ, mai lại học, mai thi.'],
+    'a full name and a common word' => ['An hay kể chuyện.', 'Cảm ơn Cao Thị An. Làm việc an toàn là an tâm, an lòng.'],
+    'a full name on a line of its own' => ['Nam hay kể chuyện.', "Nguyễn Văn Nam\nThép nam châm, nam nữ đều dùng."],
+    'more often a name than a word' => ['Lan hay kể chuyện.', 'Khách hỏi Lan về giá. Cuối tuần Lan bận. Vườn có hoa lan.'],
+    'a title in a heading in title case' => ['Smith opens with a question.', 'Ask Dr. Smith About Steel Prices'],
+    'a list of names' => ['Pomina hay được nhắc.', 'Hòa Phát, Việt Nhật, Pomina'],
+    'a Chinese person before a word of manner' => ['王强的故事放在开头。', '师傅王强说,很多客户买多了。'],
     'letters written apart' => [Normalizer::normalize('Tuấn hay kể chuyện.', Normalizer::FORM_D), 'Theo anh Tuấn, sơn phải khô.'],
     'a Japanese person' => ['山田は短い文で書く。', '工場長の山田が答えます。'],
     'a Japanese company in Katakana' => ['トヨタの話から始める。', '今年はトヨタに納めました。'],
@@ -96,6 +129,30 @@ it('keeps a note on the manner whose words the posts hold too', function (string
     'a language' => ['Việt hóa từ chuyên môn.', 'Tài liệu tiếng Việt có sẵn.'],
     'Japanese' => ['「お客様」と呼びかけ、短い文章で丁寧に書く。', 'お客様へ。文章は丁寧に読みます。'],
     'Chinese' => ['称呼读者为“您”,句子简短。', '读者来信:句子简短,称呼亲切。'],
+    'a sentence behind a short name' => ['Bài viết ngắn gọn.', 'Tuần này xưởng đón chị Lan. Bài viết sau sẽ kể tiếp, mời đọc bài sau.'],
+    'a word the post writes small as often' => ['Use short sentences.', 'We use steel. How to Use Steel'],
+    'a mark between Japanese words' => ['短く、多く書かない。', '一日、多くの鉄骨を運びます。'],
+    'a heading in title case' => ['Short sentences, one idea each.', "Keep It Short: Use One Plan\nOur team keeps two brands."],
+    'a Vietnamese heading in title case' => ['Hỏi người đọc một câu ở đầu bài.', "Câu Hỏi Thường Gặp\nXưởng mở cửa cả tuần."],
+]);
+
+it('loses one ordinary note on the manner at most beside a post on everyday work', function (string $post, array $notes): void {
+    $lost = array_filter($notes, static fn (string $note): bool => VoiceNotes::read([$note], 'Minh Trí', [$post]) === []);
+
+    expect(count($lost))->toBeLessThanOrEqual(1, implode(' | ', $lost));
+})->with([
+    'English' => [
+        "How to Choose the Right Steel for Your Workshop\nA workshop needs a strong frame that is easy to put up. We usually tell customers to start with the load of the roof.\nAsk Before You Buy\nMr. Tuan, our foreman, says many people buy too much steel. Send us your drawings and we will answer the same day.\nKeep It Short: Use One Plan\nOur team in Cu Chi keeps two brands in stock.",
+        ['Short sentences, one idea each.', 'Use plain words and explain technical terms.', 'Use lists for steps.', 'Choose active verbs over passive ones.', 'Before a long list, say why it matters.', 'Ask the reader a question in each section.', 'Keep paragraphs short.', 'End with a gentle invitation.'],
+    ],
+    'Japanese' => [
+        "工場に合う鉄骨の選び方\n工場には丈夫で組み立てやすい鉄骨が必要です。職人の田中によると、計算せずに買いすぎるお客様が多いそうです。\n専門的な内容も、わかりやすく説明します。身近な例を使ってご紹介します。お気軽にお問い合わせください。",
+        ['専門用語はわかりやすく説明する。', '身近な例を使う。', '職人の話を交える。', '結論を先に述べる。', '手順は箇条書きにする。', '親しみやすい言葉を選ぶ。', '見出しは疑問形にする。'],
+    ],
+    'Chinese' => [
+        "如何为厂房选择钢材\n师傅王强说,很多客户因为没有仔细计算而买多了。把图纸发给我们,当天就能得到答复。\n我们会用通俗易懂的语言介绍每个步骤,并举生活中的例子。欢迎随时联系我们,也欢迎来工厂参观。",
+        ['结尾温和地邀请读者联系。', '多用生活中的例子。', '步骤用列表写。', '语言通俗易懂。', '介绍步骤时逐条说明。', '讲师傅的故事来说明道理。', '用词朴实,不堆砌辞藻。'],
+    ],
 ]);
 
 it('reads long posts in a time that grows with their length alone', function (string $part): void {
@@ -104,7 +161,8 @@ it('reads long posts in a time that grows with their length alone', function (st
 
     expect($read(20_000))->toBe(['Câu ngắn, rõ ý.'])
         ->and((hrtime(true) - $start) / 1e9)->toBeLessThan(5.0);
-})->with(['dots' => '.', 'marks' => '."', 'capitals' => 'Ab ', 'one long word' => 'Aa', 'Han' => '山田', 'spaces' => ' .  ']);
+})->with(['dots' => '.', 'marks' => '."', 'capitals' => 'Ab ', 'one long word' => 'Aa', 'Han' => '山田', 'spaces' => ' .  ', 'lines' => "Ab\n",
+    'titles' => 'Mr. ', 'titles without a space' => 'Mr.', 'names' => 'anh Lan ', 'family names' => 'Nguyễn ', 'initials' => 'A.B.C.D. ']);
 
 it('keeps eight notes and eighty words at most, each note once', function (): void {
     $note = static fn (int $i): string => 'câu ngắn '.str_repeat('a', $i + 1);

@@ -251,6 +251,50 @@ it('looks for the newest among the posts that may be offered, however many other
     expect(awvNear($this->user))->toBe(['Bài thường']);
 });
 
+it('looks for the newest no further than two thousand posts, along the posts list index', function (): void {
+    $legal = awvCategory(LegalDocumentSection::KEY);
+    awvPost('Bài thường');
+    $closed = static function (int $from, int $to) use ($legal): void {
+        awvOn(function () use ($from, $to, $legal): void {
+            DB::insert("with made as (
+                insert into entries (site_id, ulid, type, status, published_at, meta, created_at, updated_at)
+                select 1, 'AWV'||lpad(i::text, 23, '0'), 'post', 'published', now() - i * interval '1 minute', '{}', now(), now() from generate_series(?::int, ?::int) i returning id
+            ) insert into entry_taxonomies (site_id, entry_id, taxonomy_id, position) select 1, id, ?, 0 from made", [$from, $to, $legal]);
+        });
+    };
+    $closed(1, 1999);
+    expect(awvNear($this->user))->toBe(['Bài thường']);
+    $closed(2000, 2000);
+    expect(awvNear($this->user))->toBe([])
+        // its title still finds it
+        ->and(awvNear($this->user, 'Bài thường'))->toBe(['Bài thường']);
+
+    $under = awvOn(function (): array {
+        DB::enableQueryLog();
+        app(AiVoiceSamples::class)->near($this->user, 'vi', '');
+        $query = collect(DB::getQueryLog())->first(static fn (array $query): bool => str_contains($query['query'], 'newest as materialized'));
+        DB::disableQueryLog();
+        foreach (['seqscan', 'bitmapscan', 'sort'] as $way) {
+            DB::statement("SET LOCAL enable_{$way} = off");
+        }
+        $plan = json_decode((string) array_values((array) DB::selectOne('EXPLAIN (FORMAT JSON) '.$query['query'], $query['bindings']))[0], true);
+        $found = [];
+        $walk = static function (array $node, string $parent) use (&$walk, &$found): void {
+            if (($node['Index Name'] ?? '') === 'entries_post_published_idx') {
+                $found[] = [$parent, $node['Scan Direction'] ?? '', str_contains($node['Filter'] ?? '', 'expires_at')];
+            }
+            foreach ($node['Plans'] ?? [] as $child) {
+                $walk($child, $node['Node Type']);
+            }
+        };
+        $walk($plan[0]['Plan'], '');
+
+        return $found;
+    });
+    // the limit stands right on the walk: nothing is asked of a post before it is counted
+    expect($under)->toBe([['Limit', 'Backward', false]]);
+});
+
 it('offers no legal document and no post of a section the member may not view', function (): void {
     awvPost('Bài thường');
     awvPost('Nghị định', category: awvCategory(LegalDocumentSection::KEY));
