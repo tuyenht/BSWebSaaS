@@ -678,6 +678,7 @@ function form({ texts = ['<p>goc</p>'], key: known = 'id', send = true, large = 
         show(view = 'panel') {
             running[view] = proseAreas(doc.getElementById(view));
         },
+        focus: (view = 'panel', i) => running[view].focus(i),
         hide(view = 'panel') {
             running[view].flush();
             running[view].destroy();
@@ -849,6 +850,44 @@ test('the large editor and the panel each start from what was last written in th
     f.commit();
     f.answer(shout);
     assert.equal(f.body().textContent, 'goc W1 W2', 'the answer that has every word is the text');
+    f.end();
+});
+
+test('from the panel to the large editor and back the caret stays where it was, in that text only', () => {
+    window.Element.prototype.scrollIntoView ??= () => {};
+    const f = form({ large: true, texts: ['<p>Một hai</p><ul><li>ba <strong>bốn</strong> năm</li></ul><p>sáu</p>', '<p>khác</p>'] });
+    const at = (node, offset) => {
+        window.getSelection().collapse(node, offset);
+        doc.dispatchEvent(new window.Event('selectionchange'));
+    };
+    const caret = () => {
+        const r = window.getSelection().getRangeAt(0);
+
+        return [r.startContainer.textContent, r.startOffset, r.collapsed];
+    };
+    f.show();
+    f.body().focus();
+    at(f.body().querySelector('strong').firstChild, 2);
+    f.body().blur();
+    f.show('large');
+    f.focus('large', 0);
+    assert.ok(f.body(0, 'large').contains(window.getSelection().anchorNode));
+    assert.deepEqual(caret(), ['bốn', 2, true]);
+    // moved on in the large one, and back
+    at(f.body(0, 'large').lastChild.firstChild, 3);
+    f.body(0, 'large').blur();
+    f.focus();
+    assert.ok(f.body().contains(window.getSelection().anchorNode));
+    assert.deepEqual(caret(), ['sáu', 3, true]);
+    // another text is not given this one's place
+    f.body().blur();
+    window.getSelection().removeAllRanges();
+    f.focus('large', 1);
+    assert.equal(window.getSelection().anchorNode, f.body(1, 'large'));
+    // nor is the same field once the line says something else
+    f.body(0, 'large').lastChild.textContent = 'bảy tám';
+    f.focus('large', 0);
+    assert.equal(window.getSelection().anchorNode, f.body(0, 'large'));
     f.end();
 });
 

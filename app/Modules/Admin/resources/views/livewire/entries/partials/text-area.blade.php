@@ -30,10 +30,10 @@
         @include('admin::livewire.entries.partials.text-foot', ['footId' => $txId])
     </div>
     <div class="flex flex-col gap-1.5" data-bs-lazy-error>
-        <p class="text-small text-danger-text" role="alert">{{ __('entries.pb.tx_failed') }}</p>
+        <x-bs-admin::field-error>{{ __('entries.pb.tx_failed') }}</x-bs-admin::field-error>
         <div class="max-h-[50vh] overflow-y-auto whitespace-pre-line break-words text-body text-text" tabindex="0">{{ $txPlain }}</div>
     </div>
     @error("blocks.$i.props.$prop")
-        <p class="text-small text-danger-text">{{ $message }}</p>
+        <x-bs-admin::field-error>{{ $message }}</x-bs-admin::field-error>
     @enderror
 </div>

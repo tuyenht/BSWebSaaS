@@ -6,11 +6,11 @@
 <div class="tx__lk" role="group" aria-label="{{ __('menus.ui_add_link') }}" wire:ignore data-pv-link hidden>
     <label class="sr-only" for="{{ $footId }}-url">{{ __('entries.btn_url_label') }}</label>
     {{-- no type=url: a path of the website is an address here too, and a browser would call it wrong --}}
-    <input id="{{ $footId }}-url" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" class="tx__url"
+    <input id="{{ $footId }}-url" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" class="field tx__url"
            placeholder="{{ __('entries.pb.tx_link_ph') }}" aria-invalid="false" data-pv-url>
     <x-bs-admin::button variant="outline" color="secondary" data-pv-link-ok>{{ __('entries.pb.tx_link_ok') }}</x-bs-admin::button>
     <x-bs-admin::button variant="outline" color="secondary" data-pv-link-no>{{ __('admin.cancel') }}</x-bs-admin::button>
-    <p id="{{ $footId }}-bad" class="tx__bad" role="alert" data-pv-link-bad hidden>{{ __('entries.btn_err_url_unsafe') }}</p>
+    <x-bs-admin::field-error id="{{ $footId }}-bad" class="basis-full" data-pv-link-bad hidden>{{ __('entries.btn_err_url_unsafe') }}</x-bs-admin::field-error>
 </div>
 <div class="tx__line" id="{{ $footId }}-line" wire:ignore data-pv-line>
     <span data-pv-say="enter">{{ __('entries.pb.tx_hint') }}</span>

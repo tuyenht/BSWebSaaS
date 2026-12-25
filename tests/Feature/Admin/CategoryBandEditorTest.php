@@ -373,8 +373,10 @@ it('knows each block of a band by an id while the form is open, and stores, coun
         $same = ['type' => 'about', 'props' => ['html' => '<p>Một</p>', 'heading' => 'A']];
         $old = ['vi' => ['blocks' => [$same, $same]]];
         $this->jobs->forceFill(['meta' => [LayoutSlots::META_KEY => ['after_list' => $old]]])->save();
-        $row = fn (): string => (string) DB::connection('pgsql_admin')->table('taxonomies')->where('id', $this->jobs->id)->value('meta');
+        // the row itself, read in the same transaction as the writes
+        $row = fn (): string => (string) DB::table('taxonomies')->where('site_id', 1)->where('id', $this->jobs->id)->value('meta');
         $before = $row();
+        expect($before)->toContain('Một');
 
         $page = Livewire::actingAs($this->editor)->test(BandEditor::class, ['ulid' => $this->jobs->ulid, 'slot' => 'after_list']);
         $ids = array_column($page->get('blocks'), 'form_id');

@@ -1174,6 +1174,10 @@ const PV_KEEP = 'img, iframe, video, table, hr';
 const PV_CARD = '[data-pv-card], [data-tx-card]';
 // a button of the bar is pressed while the caret is in what it makes
 const PV_ON = { bold: 'strong, b', italic: 'em, i', underline: 'u', h2: 'h2', h3: 'h3', p: 'p', quote: 'blockquote', link: 'a[href]' };
+const PV_LINE = 'p, li, h1, h2, h3, h4, h5, h6, td, th, pre';
+// where the caret was in the text left last: the panel and the large card write the same field, and going
+// from one to the other goes on where one was
+let spot = null;
 const PV_ROW = ['keydown', 'input', 'change', 'focusout'];
 const PV_WRITES = ['beforeinput', 'input', 'paste', 'cut', 'drop', 'compositionstart'];
 // keys that only move the caret or read; any other key may write (the engine answers some itself, with no
@@ -1291,6 +1295,46 @@ export function proseAreas(root) {
                 st.card.querySelector('[data-pv-sync]')?.dispatchEvent(new Event('change', { bubbles: true }));
             }
         }
+    };
+
+    const lineText = (el) => el.textContent.replace(/\s+/g, ' ').trim();
+    const leaveSpot = (st) => {
+        const r = st.saved;
+        const line = around(st, PV_LINE);
+        if (!r || !line || !line.contains(r.startContainer)) {
+            return;
+        }
+        const upTo = r.cloneRange();
+        upTo.setStart(line, 0);
+        upTo.setEnd(r.startContainer, r.startOffset);
+        spot = {
+            target: st.card.querySelector('[data-pv-sync]')?.getAttribute('wire:model'),
+            line: [...st.body.querySelectorAll(PV_LINE)].indexOf(line),
+            text: lineText(line),
+            at: upTo.toString().length,
+        };
+    };
+    // the caret where it was left; the line must still say the same, or another text is in this field now
+    const toSpot = (st) => {
+        const line = spot && spot.target === st.card.querySelector('[data-pv-sync]')?.getAttribute('wire:model')
+            ? st.body.querySelectorAll(PV_LINE)[spot.line] : null;
+        if (!line || lineText(line) !== spot.text) {
+            return;
+        }
+        const r = document.createRange();
+        r.selectNodeContents(line);
+        let left = spot.at;
+        const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+            if (left <= node.length) {
+                r.setStart(node, left);
+                break;
+            }
+            left -= node.length;
+        }
+        r.collapse(true);
+        st.editor.s.selectRange(r);
+        line.scrollIntoView({ block: 'nearest' });
     };
 
     // the element of $names the caret stands in, inside the area
@@ -1421,6 +1465,7 @@ export function proseAreas(root) {
         paint(st);
         st.onOut = (e) => {
             keep(st);
+            leaveSpot(st);
             say(st);
             // from the text to its link row, or back: not left
             if (e.relatedTarget && (st.body.contains(e.relatedTarget) || st.row?.contains(e.relatedTarget))) {
@@ -1696,13 +1741,15 @@ export function proseAreas(root) {
 
     return {
         sync,
-        // the area of the block at $i (data-pv-i) into view, the caret in it; none named: the panel's one
+        // the area of the block at $i (data-pv-i) into view, the caret in it, where it was left when this text
+        // was the last one written in; none named: the panel's one
         focus(i) {
             const card = root.querySelector(i === undefined ? '[data-tx-card]' : `[data-pv-card][data-pv-i="${i}"]`);
             const st = stateOf(card);
             if (st) {
                 card.scrollIntoView({ block: 'nearest' });
                 st.editor.s.focus();
+                toSpot(st);
             }
         },
         // every area's HTML into its field (before a call that must carry it)

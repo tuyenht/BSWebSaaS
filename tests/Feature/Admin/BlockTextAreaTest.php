@@ -483,7 +483,7 @@ it('marks the panel\'s area apart from the cards of «Soạn thảo», with the 
         expect(substr_count($html, 'data-tx-card '))->toBe(2)
             ->and(substr_count($html, 'data-pv-card '))->toBe(2)
             ->and($html)->toMatch('/<button[^>]*class="tx__b"[^>]*aria-pressed="false"[^>]*data-pv-cmd="bold"/')
-            ->toMatch('/data-bs-lazy-error>\s*<p[^>]*role="alert">'.preg_quote(__('entries.pb.tx_failed'), '/').'/')
+            ->toMatch('/data-bs-lazy-error>\s*<p[^>]*role="alert"[^>]*>.*?<span>'.preg_quote(__('entries.pb.tx_failed'), '/').'/s')
             ->toContain(">Dòng một &amp; &lt;b&gt;hai&lt;/b&gt;\nDòng ba\nĐoạn **hai**</div>");
     });
 });
@@ -517,7 +517,7 @@ it('gives the area one bar with names and keys, a link row shut until asked for,
             ->and($area)->toMatch('/<button[^>]*data-pv-open="0"[^>]*>.*?<span class="tx__say">Mở khung lớn<\/span>/s')
             ->toMatch('/<div class="tx__lk"[^>]*wire:ignore data-pv-link hidden>/')
             ->toMatch('/<label class="sr-only" for="([^"]+)">Địa chỉ liên kết<\/label>.*?<input id="\1"[^>]*data-pv-url>/s')
-            ->toMatch('/<p[^>]*role="alert" data-pv-link-bad hidden>'.preg_quote(__('entries.btn_err_url_unsafe'), '/').'<\/p>/')
+            ->toMatch('/<p[^>]*role="alert"[^>]* data-pv-link-bad="data-pv-link-bad" hidden="hidden"[^>]*>.*?<span>'.preg_quote(__('entries.btn_err_url_unsafe'), '/').'<\/span><\/p>/s')
             ->and($line)->toContain('<span data-pv-say="enter">Nhấn Enter để sang đoạn mới.</span>', '<span data-pv-say="more" hidden>', '<span data-pv-say="chosen" hidden>')
             ->not->toContain('aria-live', 'role="status"')
             ->and($html)->toContain('&quot;pick&quot;:&quot;Hãy bôi đen chữ cần gắn liên kết trước.&quot;');

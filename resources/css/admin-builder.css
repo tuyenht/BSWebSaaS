@@ -477,13 +477,14 @@ html.pb-lock body {
     justify-content: center;
     gap: 6px;
     min-height: var(--spacing-control);
-    padding: 0 8px;
+    padding: 0 4px;
     border: 0;
     border-bottom: 2px solid transparent;
     background: transparent;
     font: inherit;
     font-size: var(--text-small);
     font-weight: 600;
+    white-space: nowrap;
     color: var(--color-text-muted);
     cursor: pointer;
 
