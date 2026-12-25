@@ -40,19 +40,19 @@ trait SuggestsSeoInWriter
         if ($at !== $this->seoPairMark()) {
             return ['ok' => $this->seoProposal !== null, 'said' => ''];
         }
-        $key = $this->seoPressKey($press, $at);
-        $kept = $key === null ? null : Cache::get($key);
-        if (is_array($kept)) {
+        $key = $this->seoPressKey($press);
+        $kept = $key === null ? null : self::seoKept($key, $at);
+        if ($kept !== null) {
             return $this->seoShowKept($kept);
         }
         // the first press may still be at work: its suggestion is looked for once more when no other run holds the job
         $answer = $key === null ? $this->seoAsk() : $this->seoAsk(
-            static function () use ($key, &$kept): bool {
-                return is_array($kept = Cache::get($key));
+            static function () use ($key, $at, &$kept): bool {
+                return ($kept = self::seoKept($key, $at)) !== null;
             },
-            static fn (SeoPair $pair, int $words) => self::seoKeep($key, $pair, $words),
+            static fn (SeoPair $pair, int $words) => self::seoKeep($key, $at, $pair, $words),
         );
-        if (is_array($kept)) {
+        if ($kept !== null) {
             return $this->seoShowKept($kept);
         }
         if ($answer['ok']) {
@@ -106,21 +106,33 @@ trait SuggestsSeoInWriter
     /**
      * Where the suggestion of one press is kept: for this person, website, language and title only; a text renamed since
      * may be about something else, and asks anew. One whose body alone changed is shown what was paid for: the person
-     * reads it before using it, and may ask for another. $at: the suggestion that stood there at the press, so that
-     * one asked for in the Google card since is not replaced. Null: a press with no name.
+     * reads it before using it, and may ask for another. Null: a press with no name.
      */
-    private function seoPressKey(mixed $press, mixed $at): ?string
+    private function seoPressKey(mixed $press): ?string
     {
         return is_string($press) && $press !== ''
-            ? implode(':', ['admin:writer-seo', app(CurrentSite::class)->id(), $this->user()->id, $this->locale, hash('sha256', implode("\n", [$press, is_string($at) ? $at : '', trim($this->title)]))])
+            ? implode(':', ['admin:writer-seo', app(CurrentSite::class)->id(), $this->user()->id, $this->locale, hash('sha256', $press."\n".trim($this->title))])
             : null;
     }
 
-    /** Keep a suggestion under its press; best effort. */
-    private static function seoKeep(string $key, SeoPair $pair, int $words): void
+    /**
+     * The suggestion kept for a press. None when another one stands there now than at that press: it was asked for in
+     * the Google card since, and is not replaced unseen.
+     *
+     * @return array<array-key, mixed>|null
+     */
+    private static function seoKept(string $key, mixed $at): ?array
+    {
+        $kept = Cache::get($key);
+
+        return is_array($kept) && ($at === null || $at === ($kept['at'] ?? null)) ? $kept : null;
+    }
+
+    /** Keep a suggestion under its press, with the mark of the one that stood there; best effort. */
+    private static function seoKeep(string $key, mixed $at, SeoPair $pair, int $words): void
     {
         try {
-            Cache::put($key, ['title' => $pair->title, 'description' => $pair->description, 'words' => $words], self::SEO_KEPT_SECONDS);
+            Cache::put($key, ['title' => $pair->title, 'description' => $pair->description, 'words' => $words, 'at' => $at], self::SEO_KEPT_SECONDS);
         } catch (Throwable $e) {
             report($e);
         }
