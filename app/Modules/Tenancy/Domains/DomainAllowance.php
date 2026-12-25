@@ -44,6 +44,12 @@ final readonly class DomainAllowance
         return self::counted($this->names + 1, $this->runsOnOwn) <= $limit;
     }
 
+    /** The same website once $names of its names, none of them the primary, are removed. */
+    public function without(int $names): self
+    {
+        return new self(max(0, $this->names - $names), $this->runsOnOwn);
+    }
+
     /**
      * used() as SQL, an aggregate over one website's rows of `domains` of kind `custom`.
      *

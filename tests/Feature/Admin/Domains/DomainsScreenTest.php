@@ -390,12 +390,27 @@ it('counts a stopped name against the plan, and says how to free a place', funct
     $screen = dsScreen(dsMember(1, 'owner'))
         ->assertSee('Đã dùng 1 / 1 tên miền riêng')
         ->assertSee('Khóa theo gói')
-        ->assertSee('Gói hiện tại cho 1 tên miền riêng (có và không www tính là 1) — đã dùng 1. Gỡ bớt một tên miền để thêm tên khác. Gỡ tên miền đã ngừng để thêm tên mới. Cần thêm? Liên hệ hỗ trợ.');
+        ->assertSee('Gói hiện tại cho 1 tên miền riêng (có và không www tính là 1) — đã dùng 1. Muốn thêm tên khác, hãy gỡ bớt tên không phải tên miền chính. Gỡ tên miền đã ngừng để thêm tên mới. Cần thêm? Liên hệ hỗ trợ.');
 
     dsIn(1, fn () => $screen->call('openAdd'))->assertSet('addOpen', false)->assertSet('toastTone', 'error');
     dsIn(1, fn () => $screen->set('addName', 'moi.vn')->call('submitAdd'))->assertHasErrors('addName');
 
     expect(dsHosts(1))->not->toContain('moi.vn');
+});
+
+it('advises removing a stopped name only when that makes room for another', function (): void {
+    dsPair(1, 'moi.vn', ['failing_since' => now()->subDays(40), 'failure_reason' => 'not_pointing']);
+    dsLive(1, 'cu.vn');
+    $advice = 'Gỡ tên miền đã ngừng để thêm tên mới.';
+
+    // the main name stopped, so the website is back on its subdomain and the name kept beside it counts
+    dsScreen(dsMember(1, 'owner'))->assertSee('Đã dùng 2 / 1 tên miền riêng')->assertSee('hãy gỡ bớt tên không phải tên miền chính')->assertDontSee($advice);
+
+    // the kept name made the main one: the stopped one is the only thing in the way
+    DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->update(['is_primary' => DB::raw("hostname = 'cu.vn'")]);
+    dsScreen(dsMember(1, 'owner'))->assertSee('Đã dùng 1 / 1 tên miền riêng')->assertSee($advice);
+    dsIn(1, fn () => DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->where('hostname', 'like', '%moi.vn')->delete());
+    expect(dsIn(1, fn () => app(AttachDomain::class)->handle('khac.vn')))->not->toBeNull();
 });
 
 it('offers another name exactly when one may be added, on the website\'s own page and on the console\'s', function (array $names, ?string $main, int $limit, bool $offered, ?string $says): void {

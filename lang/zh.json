@@ -3192,7 +3192,7 @@
     "admin.domains_add_short": "添加",
     "admin.domains_limit_chip": "受套餐限制",
     "admin.domains_limit_none": "当前套餐不含自有域名。",
-    "admin.domains_limit_full": "当前套餐可用 :l 个自有域名（带与不带 www 算 1 个），已用 :u 个。请先移除一个域名再添加新的。",
+    "admin.domains_limit_full": "当前套餐可用 :l 个自有域名（带与不带 www 算 1 个），已用 :u 个。如需添加其他域名，请先移除主域名以外的域名。",
     "admin.domains_limit_lost": "移除已停用的域名即可添加新域名。",
     "admin.domains_limit_contact": "需要更多？请联系支持。",
     "admin.domains_empty_title": "使用您自己的域名",

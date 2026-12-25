@@ -34,6 +34,12 @@ final readonly class DomainOverview
         return $this->allowance->allowsOneMore($limit);
     }
 
+    /** Whether removing the names that stopped (none is ever the main one) makes room for one more. */
+    public function lostMakeRoom(int $limit): bool
+    {
+        return $this->lost > 0 && $this->allowance->without($this->lost)->allowsOneMore($limit);
+    }
+
     public function find(string $name): ?DomainGroup
     {
         foreach ($this->groups as $group) {
