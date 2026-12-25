@@ -59,7 +59,7 @@ trait PutsAiDraftIntoForm
     #[Locked]
     public ?array $writer = null;
 
-    /** The draft the panel shows (its ulid) and its run, as the browser says them: only ever used to name the person's own (AiPostDrafts::tie). */
+    /** The ulid of the draft the panel shows, as the browser says it: only ever used to name the person's own (AiPostDrafts::tie). */
     public mixed $writerDraft = null;
 
     /** «Viết mới»: the panel is mounted at the first press. Whether the post takes a text is asked as it is now, not as it was drawn. */
@@ -119,7 +119,7 @@ trait PutsAiDraftIntoForm
             }
         }
         if ($answer['done'] !== [] || $answer['same'] !== []) {
-            $this->writerDraft = $view === null ? null : ['ulid' => $view['ulid'], 'run' => $view['run']];
+            $this->writerDraft = $view['ulid'] ?? null;
         }
         // one message for all of it (a second one would take the first away); a part the page held already is said by the panel
         $in = $answer['done'] === [] ? '' : Cast::string(__('entries.write_ai.toast_in', ['parts' => self::aiPartNames($answer['done'])]));

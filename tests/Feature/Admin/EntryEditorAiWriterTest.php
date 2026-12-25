@@ -690,7 +690,7 @@ it('gives a new post\'s draft to that post at its first save, once', function ()
 
     // a second new post whose panel still names it changes nothing
     $second = eawEditor($this->user, ['section' => 'news']);
-    eawOn(fn () => $second->set('writerDraft', $draft)->set('title', 'Bài hai')->call('save')->assertHasNoErrors());
+    eawOn(fn () => $second->set('writerDraft', $draft['ulid'])->set('title', 'Bài hai')->call('save')->assertHasNoErrors());
     expect(eawRow($draft['ulid'])->entry_id)->toBe($id);
 });
 
@@ -714,7 +714,7 @@ it('ties no draft the panel does not show, and none that is not the person\'s ow
     $mine = eawDraft($this->user);
     $theirs = eawDraft(eawMember(role: 'second-eaw'));
     $english = eawDraft($this->user, null, 'en');
-    foreach ([null, 'x', ['x'], $mine['ulid'], ['ulid' => $mine['ulid']], [...$mine, 'run' => 2], $theirs, $english] as $i => $named) {
+    foreach ([null, 'x', ['x'], [$mine['ulid']], $mine, $theirs['ulid'], $english['ulid']] as $i => $named) {
         $c = eawEditor($this->user, ['section' => 'news']);
         eawOn(fn () => $c->set('writerDraft', $named)->set('title', 'Bài '.$i)->call('save')->assertHasNoErrors());
     }
@@ -798,23 +798,25 @@ it('leaves a draft started over for another new post with that one when the firs
     $secondPanel = eawPanel($second, $this->user)->assertSet('asks', true);
     eawOn(fn () => $secondPanel->call('startOver')->call('start', $draft)->assertSet('notice', '')->assertSet('step', 'outline'));
     $seen = $secondPanel->get('seen');
-    expect($seen['ulid'])->toBe($draft['ulid'])->and($seen['run'])->toBe(4);
+    // the same row, under a name of its own
+    expect($seen['ulid'])->not->toBe($draft['ulid'])->and($seen['run'])->toBe(4)
+        ->and(DB::connection('pgsql_admin')->table('ai_post_drafts')->count())->toBe(1);
 
-    // the first post's save names the draft as its own panel last showed it, or names none; that panel then looks
-    eawOn(fn () => $first->set('writerDraft', $named ? $draft : null)->call('autosave')->assertHasNoErrors()->assertNotSet('ulid', null));
-    expect(eawRow($draft['ulid'])->entry_id)->toBeNull();
+    // the first post's save names the draft its own panel last showed, or names none; that panel then looks
+    eawOn(fn () => $first->set('writerDraft', $named ? $draft['ulid'] : null)->call('autosave')->assertHasNoErrors()->assertNotSet('ulid', null));
+    expect(eawRow($seen['ulid'])->entry_id)->toBeNull();
     eawRedrawn($first, $firstPanel)->assertSet('step', 'brief')->assertSet('seen', null)->assertSet('notice', __('entries.write_ai.err_gone'));
-    expect(eawRow($draft['ulid'])->entry_id)->toBeNull();
+    expect(eawRow($seen['ulid'])->entry_id)->toBeNull();
 
     // the second goes on with the outline it asked for, once, and takes it along at its own save
     eawOn(fn () => $secondPanel->call('poll')->assertSet('step', 'outline')->assertSet('seen', $seen)->assertSet('notice', ''));
-    eawOn(fn () => $second->set('writerDraft', $seen)->call('autosave')->assertHasNoErrors()->assertNotSet('ulid', null));
-    expect(eawRow($draft['ulid'])->entry_id)->toBe(eawEntryId($second->get('ulid')));
+    eawOn(fn () => $second->set('writerDraft', $seen['ulid'])->call('autosave')->assertHasNoErrors()->assertNotSet('ulid', null));
+    expect(eawRow($seen['ulid'])->entry_id)->toBe(eawEntryId($second->get('ulid')));
     eawRedrawn($second, $secondPanel)->assertSet('step', 'outline')->assertSet('seen', $seen)->assertSet('notice', '');
     Queue::assertPushed(WritePostStep::class, 1);
 })->with(['named by the save' => [true], 'known to the panel only' => [false]]);
 
-it('gives the post its draft from the panel when the save named the run before the last press', function (): void {
+it('gives the post its draft at the first save although a press on it is not answered yet', function (): void {
     eawSection('news');
     Queue::fake();
     $draft = eawDraft($this->user);
@@ -824,10 +826,9 @@ it('gives the post its draft from the panel when the save named the run before t
     eawOn(fn () => $panel->call('resumeDraft')->call('rewrite', 0, $draft)->assertSet('notice', ''));
     $seen = $panel->get('seen');
     expect($seen['run'])->toBe(4);
-    eawOn(fn () => $c->set('writerDraft', $draft)->call('autosave')->assertHasNoErrors()->assertNotSet('ulid', null));
-    expect(eawRow($draft['ulid'])->entry_id)->toBeNull();
-    eawRedrawn($c, $panel)->assertSet('step', 'draft')->assertSet('seen', $seen)->assertSet('notice', '');
+    eawOn(fn () => $c->set('writerDraft', $draft['ulid'])->call('autosave')->assertHasNoErrors()->assertNotSet('ulid', null));
     expect(eawRow($draft['ulid'])->entry_id)->toBe(eawEntryId($c->get('ulid')));
+    eawRedrawn($c, $panel)->assertSet('step', 'draft')->assertSet('seen', $seen)->assertSet('notice', '');
 });
 
 it('keeps the panel and its request whole when the draft cannot go to the saved post, and tries again', function (): void {
@@ -863,7 +864,8 @@ it('starts over the draft of a post saved meanwhile, not beside it', function ()
     $post = eawFirstSave($c);
     eawRedrawn($c, $panel)->assertSet('step', 'brief');
     eawOn(fn () => $panel->call('start', $draft)->assertSet('notice', '')->assertSet('step', 'outline'));
-    expect(eawRow($draft['ulid'])->entry_id)->toBe($post)->and(eawRow($draft['ulid'])->run)->toBe(4)
+    $now = eawRow($panel->get('seen')['ulid']);
+    expect($now->entry_id)->toBe($post)->and($now->run)->toBe(4)
         ->and(DB::connection('pgsql_admin')->table('ai_post_drafts')->count())->toBe(1);
 });
 

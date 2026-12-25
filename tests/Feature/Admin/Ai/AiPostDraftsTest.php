@@ -971,24 +971,27 @@ it('writes in no language the website has off', function (): void {
         ->and(apdOn(fn (AiPostDrafts $d): ?string => $d->refusal($this->user, null, 'vi')))->toBeNull();
 });
 
-it('gives a post the draft named at its very run only, and no second one of the same person and language', function (): void {
+it('gives a post the draft named, never one started over since, and no second one of the same person and language', function (): void {
     $post = apdPost();
     apdPut($this->user, ['entry_id' => $post]);
     apdPut($this->user, []);
     $waits = DB::connection('pgsql_admin')->table('ai_post_drafts')->whereNull('entry_id')->value('ulid');
-    $run = DB::connection('pgsql_admin')->table('ai_post_drafts')->where('ulid', $waits)->value('run');
-    $at = ['ulid' => $waits, 'run' => $run];
     $tie = fn (int $to, mixed $saw) => apdOn(fn (AiPostDrafts $d) => $d->tie($this->user, $saw, Entry::query()->whereKey($to)->firstOrFail(), 'vi'));
-    $of = fn (): ?int => DB::connection('pgsql_admin')->table('ai_post_drafts')->where('ulid', $waits)->value('entry_id');
-    $tie($post, $at);
-    expect($of())->toBeNull();
+    $of = fn (string $ulid): ?int => DB::connection('pgsql_admin')->table('ai_post_drafts')->where('ulid', $ulid)->value('entry_id');
+    $tie($post, $waits);
+    expect($of($waits))->toBeNull();
     $free = apdPost();
-    foreach ([$waits, ['ulid' => $waits], [...$at, 'run' => $run - 1], [...$at, 'run' => $run + 1], [...$at, 'run' => (string) $run], [...$at, 'run' => PHP_INT_MAX]] as $other) {
+    foreach ([null, 'x', [$waits], ['ulid' => $waits]] as $other) {
         $tie($free, $other);
-        expect($of())->toBeNull();
+        expect($of($waits))->toBeNull();
     }
-    $tie($free, $at);
-    expect($of())->toBe($free);
+    $started = apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Bài khác'), null, apdView($this->user)));
+    expect($started['ok'])->toBeTrue();
+    $now = $started['draft']['ulid'];
+    $tie($free, $waits);
+    expect($now)->not->toBe($waits)->and($of($now))->toBeNull();
+    $tie($free, $now);
+    expect($of($now))->toBe($free);
 });
 
 it('fails closed on the table, keeps one draft per post and language, and goes away and comes back', function (): void {

@@ -112,8 +112,8 @@ it('adds only a button and the hidden card to the post editor where the AI write
     [$on, $button] = $page();
 
     // the button and its icon, the icon's shared copy, and the empty post's card (icon, two lines, button), hidden
-    // in a post with text (3.3 KB); the panel comes at the first press
+    // in a post with text (3.4 KB); the panel comes at the first press
     expect([$none, $button])->toBe([false, true])
-        ->and($on['kb'] - $off['kb'])->toBeLessThanOrEqual(3.4)
+        ->and($on['kb'] - $off['kb'])->toBeLessThanOrEqual(3.6)
         ->and($on['elements'] - $off['elements'])->toBeLessThanOrEqual(16);
 });

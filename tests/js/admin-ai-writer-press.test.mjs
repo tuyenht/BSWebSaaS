@@ -131,7 +131,7 @@ test('a click with no press of its own reads the state of the moment, though a k
 });
 
 for (const [name, wire, draft] of [
-    ['takes the draft it shows, at the run it shows', { seen: { ulid: 'a', run: 3, status: 'done' } }, { ulid: 'a', run: 3 }],
+    ['takes the draft it shows', { seen: { ulid: 'a', run: 3, status: 'done' } }, 'a'],
     ['takes none while a draft of another time is asked about', { seen: { ulid: 'a', run: 3 }, asks: true }, null],
     ['takes none once a new one is to be started over it', { seen: { ulid: 'a', run: 3 }, fresh: true }, null],
     ['takes none where there is none', { seen: null }, null],

@@ -437,8 +437,7 @@ class AiPostWriter extends Component
     /**
      * The person's draft for the post, read anew. A new post may have been saved while the answer that brought its
      * draft was still on its way: that save could not name the draft, so it goes to the post here (AiPostDrafts::tie).
-     * Only the one this panel stands on, at the run it shows: none that waits to be asked about, and none another is
-     * to be started over. One that could not go to the post for a fault is still shown, and goes at the next look.
+     * Only the one this panel stands on: none that waits to be asked about, and none another is to be started over. One that could not go to the post for a fault is still shown, and goes at the next look.
      *
      * @return DraftView|null
      */
@@ -453,14 +452,14 @@ class AiPostWriter extends Component
         if ($entry === null || Gate::forUser($user)->denies('update', $entry)) {
             return null;
         }
-        $this->drafts()->tie($user, $this->seen, $entry, $this->locale);
+        $this->drafts()->tie($user, $this->seen['ulid'], $entry, $this->locale);
         $view = $this->drafts()->open($user, $entry->id, $this->locale);
         if ($view !== null) {
             return $view;
         }
         $waits = $this->drafts()->open($user, null, $this->locale);
 
-        return AiPostDrafts::parted($this->seen, $waits) === 'landed' ? $waits : null;   // the same draft at the same run
+        return ($waits['ulid'] ?? null) === $this->seen['ulid'] ? $waits : null;
     }
 
     /** The draft as it is now, whatever changed it: the person goes on with it. */
