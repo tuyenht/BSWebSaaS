@@ -11,6 +11,7 @@ use App\Modules\Tenancy\Domains\DnsDeadline;
 use App\Modules\Tenancy\Domains\DnsLookup;
 use App\Modules\Tenancy\Domains\DomainCheck;
 use App\Modules\Tenancy\Domains\DomainGroups;
+use App\Modules\Tenancy\Domains\DomainHealth;
 use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\PointingMethod;
@@ -258,6 +259,19 @@ it('counts every name again when the site no longer runs on a name of its own, a
 })->with([
     'its main name removed' => [fn () => cdOnSite(1, fn () => app(RemoveDomain::class)->handle('new.example')), 1],
     'the platform subdomain chosen as the main name' => [fn () => cdOnSite(1, fn () => app(SetPrimaryDomain::class)->handle('a.test')), 2],
+    'its main name stopped after 30 days of not pointing here' => [function (): void {
+        app(DnsLookup::class)->pointHere('old.example', 'www.old.example', 'www.new.example');
+        DB::connection('pgsql_admin')->table('domains')->where('hostname', 'new.example')->update(['failing_since' => now()->subDays(31)]);
+        expect(app(DomainHealth::class)->sweep())->toBe([['site_id' => 1, 'hostname' => 'new.example', 'event' => 'lost']]);
+    }, 2],
+    'its main name taken by the website that proves it' => [function (): void {
+        cdAttach(2, 'new.example');
+        $dns = app(DnsLookup::class)->pointHere('new.example', 'www.new.example');
+        foreach (['new.example', 'www.new.example'] as $host) {
+            $dns->txt['_site-verification.'.$host] = [app(OwnershipProof::class)->recordValue(2, $host)];
+        }
+        expect(cdCheck(2, 'new.example')->evictedSiteIds)->toBe([1]);
+    }, 1],
 ]);
 
 it('refuses the other spelling of a name the site already has', function (): void {
