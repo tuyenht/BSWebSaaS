@@ -96,17 +96,13 @@ final readonly class SiteFeatureRows
         foreach (FeatureRegistry::listed() as $key => $feature) {
             $wide = $feature['scope'] !== 'site';
             $siteOnly = FeatureRegistry::siteOnly($key);
-            $plan = match (true) {
-                $siteOnly => $feature['default'],
-                // the customer's pool is what holds for every one of its websites, not one plan's grant
-                array_key_exists($key, $pool) => $pool[$key],
-                default => ($wide ? $customerValues : $planValues)[$key] ?? $feature['default'],
-            };
-            $mine = ! $wide && array_key_exists($key, $own) ? FeatureRegistry::read($own[$key], $key) : null;
+            // the customer's pool is what holds for every one of its websites, not one plan's grant
+            $plan = $pool[$key] ?? SiteUsage::granted($key, $wide ? $customerValues : $planValues);
+            $mine = $wide ? null : SiteUsage::ownValue($key, $own);
             $note = $mine !== null && is_array($notes[$key] ?? null) ? self::note($notes[$key]) : null;
             $value = $mine ?? $plan;
             $n = $used[$key] ?? null;
-            $limit = $key === 'locales.max' ? Entitlement::localeLimitOf((int) $value, $extra, $gift) : (int) $value;
+            $limit = SiteUsage::limit($key, $value, $own);
             $over = $n !== null && ($feature['kind'] === 'limit' ? $n > $limit : ($value === false && $n > 0));
 
             $rows[] = [
