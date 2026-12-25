@@ -84,7 +84,7 @@
             @else
                 {{-- the way out takes the focus first --}}
                 <x-bs-admin::button wire:key="ws-mc-back" id="ws-mc-back" variant="outline" color="secondary" wire:click="back" wire:loading.attr="disabled" wire:target="stop">{{ __('admin.cancel') }}</x-bs-admin::button>
-                <x-bs-admin::button wire:key="ws-mc-ok" color="danger" wire:click="stop" wire:loading.attr="disabled" wire:target="stop">
+                <x-bs-admin::button wire:key="ws-mc-ok" id="ws-mc-ok" color="danger" wire:click="stop" wire:loading.attr="disabled" wire:target="stop">
                     <x-bs-admin::icon name="ri-link-unlink" class="size-4" wire:loading.remove wire:target="stop" />
                     <x-bs-admin::icon name="ri-loader-4" class="size-4 animate-spin motion-reduce:animate-none" wire:loading wire:target="stop" />
                     <span wire:loading.remove wire:target="stop">{{ $failed ? __('admin.psites.mc_stop_again') : __('admin.psites.mc_stop') }}</span>

@@ -501,6 +501,7 @@ it('leaves a connection its rights when it, or its line in the log, could not be
     $dialog->call('stop')->assertSet('asking', $ulid)->assertSet('failed', true)
         ->assertSee('Chưa thu hồi được. Kết nối vẫn còn quyền.')->assertSee('Thu hồi lại')->assertNotDispatched(ConnectionsDialog::CHANGED);
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'no answer');
+    expect(connScripts($dialog))->toContain('ws-mc-ok')->and($dialog->html())->toContain('id="ws-mc-ok"');   // the keyboard stays on the button to press again
     expect(connStored($ulid)->revoked_at)->toBeNull()->and(connStored($ulid)->revoked)->toBeFalse()->and(connStopLines())->toBe(0);
 
     $fails = false;

@@ -134,6 +134,7 @@ final class ConnectionsDialog extends Component
             // what follows the commit may fail once the connection is stopped: only the tables know
             if ($this->stillOpen($row['ulid'])) {
                 $this->failed = true;
+                $this->focus('ws-mc-ok');   // the button could not hold it while the stop ran
 
                 return;
             }
