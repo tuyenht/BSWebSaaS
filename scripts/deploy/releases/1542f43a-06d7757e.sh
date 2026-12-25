@@ -12,9 +12,9 @@
 #   may then answer with an error; in the last second or two before the reload any page may, and so may a request that arrives
 #   in the second the workers start again. Done again after the reload, it works.
 #
-# What visitors see: the same pages. The list blocks of products and articles can now be narrowed, ordered by price or from the
-#   oldest, take in the categories below, and skip their first items (#2421). A block without these choices draws what it drew,
-#   and no page on production had one on 26/12/2026 (0 texts).
+# What visitors see: the same pages. The list blocks of products and articles can now be narrowed (#2421); products also ordered
+#   by price and started after the first few; articles also from the oldest and with the posts of the categories below. A block
+#   without these choices draws what it drew, and no page on production had one on 26/12/2026 (0 texts).
 #
 # What the people of a website see:
 #   - A post first published from another language than the website's main one takes its main-language text along when that
@@ -23,7 +23,8 @@
 #     only by being published itself.
 #   - The list, the dashboard and the editor say what visitors can open: «Chưa đăng», or «Đã đăng: Anh» beside «Chưa đăng:
 #     Việt». «Xem trên website» and «Sao chép đường dẫn» give only addresses visitors can open. Each of
-#     the 36 published posts and pages on production had its main-language text published on 26/12/2026, so they read as before.
+#     the 36 published posts and pages on production had its main-language text published on 26/12/2026, so the list
+#     and the dashboard read as before.
 #   - The panel of the two list blocks has «Lọc» and, for products, «Bỏ qua mấy sản phẩm đầu»; the orders by price only on a
 #     website that shows prices. An article block added from now on starts with «Gồm cả chuyên mục con» on.
 #   - A dialog that closes gives the keyboard focus back to the button that opened it, one that was off meanwhile too.
@@ -49,7 +50,8 @@
 # Rollback to 1542f43a (code only), possible at any time: nothing kept is lost, and the two indexes stay, unused. A list block
 #   saved with one of the new choices meanwhile draws as if none was made: without the filter, newest first, from the first
 #   item, and an article block without the posts of the categories below its own (the job look: always with its first ones). The
-#   choice stays stored; a page with an order by price cannot be saved on the old code until another order is picked.
+#   choice stays stored; a page with an order by price cannot be saved on the old code until another order is picked (a
+#   block with picked products: until its source is changed first).
 #   A text that went up along with its translation stays on the website.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons. Further back than 4c88075f, texts of two blocks saved
 #   since then do not show either: the file 306e194c-4c88075f.sh says how to count them first. What 2f933eb9 does not show of
@@ -57,9 +59,9 @@
 # Do not run 03:10–05:50, 06:55–07:15 or 09:35–10:55 VN (backups and the daily jobs). The job that measures the limits starts
 #   at 05:40 and may go on until 06:40: step 7 cuts off a job that is running, and the next night goes on with what is left.
 #
-# After the release. Step 8 checks: the two indexes, the session cookie, the new build on both
-#   sign-in pages, the switches, Horizon, the failed jobs, the app log, the cards of six lists by their links and order, and the buttons of the blocks on 18 pages by their
-#   words and address.
+# After the release. Step 8 checks: the two indexes, the session cookie, the new build on both sign-in pages, the switches,
+#   Horizon, the failed jobs, the app log, the cards of six lists by their links and order, and the buttons of the blocks on 18
+#   pages by their words and address.
 #   People check (nobody is signed in here): the list release_smoke prints last.
 # shellcheck shell=bash disable=SC2034
 OLD=1542f43a100188d8dab7f6ffa35ab5f686736ebe
@@ -102,7 +104,7 @@ REL_FAULT_MSG='The request ended in a fault'
 REL_BAND_MSG='join billing_checkouts c on c.site_id = s.id'     # a failed read of the payment band leaves its query in the log
 # counted in the whole app log in step 0 and again in step 8
 REL_LINES=("$REL_GUARD_MSG" "$REL_LOST_MSG" "$REL_FAULT_MSG" "$REL_BAND_MSG" 'Scheduled background command failed' 'The work for website')
-REL_BACK='Lùi được bất cứ lúc nào: thêm "rollback" vào dòng tmux của bản này sẽ về 1542f43a; cơ sở dữ liệu giữ nguyên, không mất gì đã lưu. Khối danh sách nào vừa được lưu với một lựa chọn mới (gồm cả chuyên mục con, bộ lọc, sắp theo giá hay cũ nhất trước, bỏ qua mấy sản phẩm đầu) thì hiện như chưa chọn. KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút.'
+REL_BACK='Lùi được bất cứ lúc nào: thêm "rollback" vào dòng tmux của bản này sẽ về 1542f43a; cơ sở dữ liệu giữ nguyên, không mất gì đã lưu. Khối danh sách nào vừa được lưu với một lựa chọn mới (gồm cả chuyên mục con, bộ lọc, sắp theo giá, bài cũ nhất trước, bỏ qua mấy sản phẩm đầu) thì hiện như chưa chọn. KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút.'
 
 # ------------------------------------------------------------------------------------------- SQL (all read-only)
 # only a stored `true` lets customers open an order themselves
@@ -268,11 +270,14 @@ release_before() { # read-only, step 0, old code serving: a stop here leaves pro
 release_check() { # step 3, after the dump, before migrate
     local got
     got=$(q "$REL_INDEXES_SQL") || die "không đọc được các chỉ mục của bảng sản phẩm"
+    # one left half-built before this run: step 4 would take its rebuilding for a line of the tables that went, and stop there
+    # with no way on. An interruption of step 4 inside this run is another matter: run on from 4, it is built anew
+    [[ ! "$got" =~ =(0[01][01]|10[01]|110)[|] ]] || die "bảng sản phẩm đã có sẵn chỉ mục dựng dở từ trước bản này (dòng có số khác 111): $got. Website vẫn chạy bình thường. Nhắn AI: anh duyệt lệnh DROP INDEX CONCURRENTLY public.<tên chỉ mục đó>, xong thì chạy lại từ bước 3"
     case "$got" in
         none) echo "OK   chưa có chỉ mục nào mà bản này tạo" ;;
         "$REL_INDEXES_WANT") echo "OK   hai chỉ mục của bản này đã có sẵn, đúng cột và điều kiện (chạy lại sau lần trước)" ;;
-        # IF NOT EXISTS keeps a valid index of that name whatever its shape; a half-built one is built anew. Step 4 judges
-        *) note "chỉ mục cùng tên đã có từ lần chạy trước, bước 4 làm nốt rồi kiểm lại: $got" ;;
+        # one of the two, or one of another shape, which IF NOT EXISTS keeps: step 4 builds what is missing and judges both
+        *) note "chỉ mục cùng tên đã có sẵn, bước 4 dựng cái còn thiếu rồi kiểm lại cả hai: $got" ;;
     esac
 }
 
@@ -375,7 +380,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       4. trên website dùng để thử, có hiện giá và có vài sản phẩm, một trang nháp: thêm khối «Lưới sản phẩm», chọn sắp «Giá thấp → cao»: bản xem trước xếp đúng giá, sản phẩm chưa có giá ở cuối. Website không hiện giá thì không có lựa chọn này"
     echo "       5. mở một hộp thoại bất kỳ bằng bàn phím rồi bấm Esc: con trỏ về lại nút vừa mở hộp"
     echo "       6. trang quản trị nền tảng, «Xác nhận tiền đã về», tab «Hóa đơn»: mở được; lúc soạn bản này chưa có hóa đơn nào. KHÔNG ghi số hóa đơn để thử: ghi rồi chưa sửa lại được ở màn đó, và khách nhận email"
-    echo "       7. trang quản trị nền tảng, mở trang của một website, «Tổng quan»: mở được như trước. Chưa có thẻ «Kết nối Claude Code (MCP)» là đúng: thẻ chỉ hiện khi đã bật kết nối"
+    echo "       7. trang quản trị nền tảng, mở trang của một website, «Tổng quan»: mở được như trước. Chưa có thẻ «Kết nối Claude Code (MCP)» là đúng: thẻ chỉ hiện khi đã bật kết nối hoặc website đó từng có kết nối"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
     for s in "${REL_LINES[@]}"; do
         echo "       grep -acF '$s' $PROD/storage/logs/laravel.log   (trước khi lên: $(rel_logged_before "$s"), lúc này: $(rel_logged "$s"))"
@@ -388,7 +393,7 @@ release_rollback() { # after the engine has put 1542f43a back
     local forward='"dump", rồi với "5"'
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
     note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; hai chỉ mục mới để nguyên, bản cũ không cần tới."
-    note "Khối danh sách nào được lưu với một lựa chọn mới (gồm cả chuyên mục con, bộ lọc, sắp theo giá hay cũ nhất trước, bỏ qua mấy sản phẩm đầu) thì hiện như chưa chọn; lựa chọn vẫn còn trong trang. Riêng khối sắp theo giá: bản cũ không cho lưu trang đó cho tới khi chọn cách sắp khác."
+    note "Khối danh sách nào được lưu với một lựa chọn mới (gồm cả chuyên mục con, bộ lọc, sắp theo giá, bài cũ nhất trước, bỏ qua mấy sản phẩm đầu) thì hiện như chưa chọn; lựa chọn vẫn còn trong trang. Riêng khối sắp theo giá: bản cũ không cho lưu trang đó cho tới khi chọn cách sắp khác."
     note "Ai đang mở sẵn trang quản trị thì tải lại trang đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút. Lùi về trước 38dbc401 thì đọc đầu tệp 2f933eb9-38dbc401.sh trước."
     note "Lên lại: chạy dòng tmux với $forward."
