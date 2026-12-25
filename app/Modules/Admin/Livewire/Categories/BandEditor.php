@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Livewire\Categories;
 
 use App\Modules\Admin\Livewire\Concerns\EditsBlockList;
 use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
+use App\Modules\Admin\Livewire\Concerns\LeavesAfterSaving;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Support\Builder\FormBlockIds;
@@ -61,6 +62,7 @@ final class BandEditor extends Component
 {
     use EditsBlockList;
     use EditsButtonActions;
+    use LeavesAfterSaving;
     use WithMediaLibraryPicker;
 
     /** The categories screen shows this once it is open again («Lưu & quay lại»). */
@@ -254,8 +256,8 @@ final class BandEditor extends Component
         if (! $this->save()) {
             return;
         }
-        session()->flash(self::FLASH, $this->words('band_saved_back', ['band' => $this->bandLabel(), 'name' => $this->categoryName]));
-        $this->redirect($this->backUrl(), navigate: true);
+        session()->put(self::FLASH, $this->words('band_saved_back', ['band' => $this->bandLabel(), 'name' => $this->categoryName]));
+        $this->leaveSaved($this->backUrl());
     }
 
     /** The unsaved question's «Thoát không lưu»: this language's layout as last saved. */

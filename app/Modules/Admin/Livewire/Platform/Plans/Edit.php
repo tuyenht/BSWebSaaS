@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Platform\Plans;
 
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
+use App\Modules\Admin\Livewire\Concerns\LeavesAfterSaving;
 use App\Modules\Admin\Support\Plans\PlanAccess;
 use App\Modules\Admin\Support\Plans\PlanCatalog;
 use App\Modules\Admin\Support\Plans\PlanFeatureText;
@@ -50,6 +51,7 @@ use Livewire\Component;
 final class Edit extends Component
 {
     use ConsoleOnly;
+    use LeavesAfterSaving;
 
     public const int NAME_MAX = 60;
 
@@ -141,7 +143,7 @@ final class Edit extends Component
     public function save(): void
     {
         if ($this->store()) {
-            $this->redirectRoute('platform.plans.index', navigate: true);
+            $this->leaveSaved(route('platform.plans.index'));
         }
     }
 
@@ -151,7 +153,9 @@ final class Edit extends Component
      */
     public function saveQuietly(): void
     {
-        $this->store();
+        if ($this->store()) {
+            session()->forget('plans.toast'); // the list's message: the member may be going elsewhere
+        }
     }
 
     public function render(): View
@@ -316,13 +320,13 @@ final class Edit extends Component
         $this->customers = app(PlanCatalog::class)->customersOn($saved);
 
         if ($before === null) {
-            session()->flash('plans.toast', [
+            session()->put('plans.toast', [
                 'text' => __($saved->is_active ? 'admin.plans_toast_added_sold' : 'admin.plans_toast_added', ['name' => $saved->name]),
                 // a plan just added and not on sale can be taken back; one put on sale stays
                 'undo' => $saved->is_active ? null : ['kind' => 'discard', 'plan' => $saved->key, 'after' => ['name' => $saved->name, 'features' => PlanCatalog::grantsOf($saved)]],
             ]);
         } else {
-            session()->flash('plans.toast', [
+            session()->put('plans.toast', [
                 'text' => $this->customers > 0
                     ? __('admin.plans_toast_saved_applied', ['name' => $saved->name, 'n' => $this->customers])
                     : __('admin.plans_toast_saved', ['name' => $saved->name]),

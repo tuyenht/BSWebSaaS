@@ -6,16 +6,8 @@ namespace App\Modules\Admin\Support\Ai;
 
 use App\Modules\Admin\Jobs\WritePostStep;
 use App\Modules\Admin\Models\AiPostDraft;
-use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Models\Entry;
-use App\Modules\Cms\Models\Taxonomy;
-use App\Modules\Cms\Routing\SectionResolver;
-use App\Modules\Cms\Support\CategoryScopes;
-use App\Modules\Cms\Support\EntryCap;
-use App\Modules\Cms\Support\LegalDocumentSection;
-use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
-use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\Content\PostFigure;
 use App\Modules\Shared\Ai\Writing\PostBlock;
@@ -29,12 +21,8 @@ use App\Modules\Shared\Ai\Writing\WrittenSection;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
-use App\Modules\Tenancy\Entitlement\Entitlement;
-use App\Modules\Tenancy\Entitlement\TrialRules;
-use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -74,7 +62,7 @@ use Throwable;
  */
 final readonly class AiPostDrafts
 {
-    public const string FEATURE = 'ai.write_post';
+    public const string FEATURE = AiEntryRights::FEATURE;
 
     /** The codes whose sentence is the one the editor's own save says. */
     private const array SAID_BY_THE_SAVE = [
@@ -84,14 +72,8 @@ final readonly class AiPostDrafts
 
     public function __construct(
         private AiWordQuota $quota,
-        private Entitlement $entitlement,
-        private SectionResolver $sections,
         private SiteLocale $locales,
-        private SectionWrites $writes,
-        private EntryCap $cap,
-        private TrialRules $trial,
-        private SaveEntryDraft $saves,
-        private CategoryScopes $scopes,
+        private AiEntryRights $rights,
     ) {}
 
     /** AI words one written word costs. */
@@ -127,76 +109,25 @@ final readonly class AiPostDrafts
      */
     public function refusal(User $user, ?int $entryId, ?string $locale = null): ?string
     {
-        $why = $this->siteRefusal();
-        if ($why !== null) {
-            return $why;
-        }
-        $entry = $entryId === null ? null : Entry::query()->whereKey($entryId)->first();   // none in the Trash
-
-        return $entryId !== null && $entry === null ? 'right' : $this->postRefusal($user, $entry, $locale);
+        return $this->rights->refusal(AiTask::WritePost, $user, $entryId, $locale);
     }
 
     /** The part of refusal() that is the same for every post of the website; no post is read. */
     public function siteRefusal(): ?string
     {
-        return match (true) {
-            ! AiGateway::enabled(AiTask::WritePost) => 'off',
-            $this->entitlement->siteStatus() !== 'active' => 'site',
-            ! $this->entitlement->featureEnabled(self::FEATURE) => 'plan',
-            default => null,
-        };
+        return $this->rights->siteRefusal(AiTask::WritePost);
     }
 
     /** The rest of refusal(), for the post a screen has read already (null: a post not saved yet). */
     public function postRefusal(User $user, ?Entry $entry, ?string $locale = null): ?string
     {
-        return $this->entryRefusalOf($user, $entry)
-            ?? ($locale !== null && ! $this->locales->isEnabled($locale) ? 'language' : $this->textRefusal($user, $entry));
+        return $this->rights->entryRefusal($user, $entry, $locale);
     }
 
-    /**
-     * Why the category (its ulid) a form holds now, not stored yet, takes no text of the writer, as a sentence:
-     * outside the person's categories, gone, the legal documents', or in a section the plan does not give. Null:
-     * it takes it, or $entry, saved already, is filed anew nowhere.
-     */
+    /** Why the category (its ulid) a form holds now takes no text of the writer, as a sentence (AiEntryRights::filingRefusal). */
     public function filingRefusal(User $user, ?Entry $entry, ?string $category): ?string
     {
-        if ($category === null) {
-            return $entry !== null || $this->scopes->coversId($user, null) ? null : $this->scopes->refusal($user);
-        }
-        $chosen = Taxonomy::query()->where('vocabulary', 'post_cat')->where('ulid', $category)->first();
-        if ($chosen === null) {
-            return self::sentence('category');
-        }
-        if (! $this->scopes->coversId($user, $chosen->id)) {
-            return $this->scopes->refusal($user);
-        }
-        if (($this->sections->forCategory($chosen)['key'] ?? null) === LegalDocumentSection::KEY) {
-            return self::sentence('legal');
-        }
-
-        return $this->writes->filingRefusal($entry, [$chosen->id]);
-    }
-
-    /**
-     * Why the post takes no text now: a new one has no place left in the plan; a saved one is locked by its
-     * schedule, is in a section the plan lets be read only, or its change waits for review. Asked before words
-     * are spent and before a text goes into the form, never to show or clear a draft.
-     */
-    private function textRefusal(User $user, ?Entry $entry): ?string
-    {
-        if ($entry === null) {
-            $most = $this->trial->entriesMax();
-
-            // no lock: the save that takes the place counts again under it
-            return $most < FeatureRegistry::LIMIT_MAX && $this->cap->held($most) >= $most ? 'room' : null;
-        }
-
-        return $this->saves->scheduleLock($entry, $user) ?? match (true) {
-            $this->writes->refusal($entry) !== null => 'section',
-            $this->saves->changeLocked($entry, $user) => 'change_locked',
-            default => null,
-        };
+        return $this->rights->filingRefusal($user, $entry, $category);
     }
 
     /**
@@ -206,7 +137,7 @@ final readonly class AiPostDrafts
      */
     public function open(User $user, ?int $entryId, string $locale): ?array
     {
-        if ($this->entryRefusal($user, $entryId) !== null) {
+        if ($this->rights->editRefusal($user, $entryId) !== null) {
             return null;
         }
         $draft = $this->find($user, $entryId, $locale);
@@ -598,26 +529,6 @@ final readonly class AiPostDrafts
             ->contains(static fn (AiPostDraft $other): bool => $other->isBusy());
     }
 
-    /** Why the person may not have the post written; the post's own rights and section only. */
-    private function entryRefusal(User $user, ?int $entryId): ?string
-    {
-        $entry = $entryId === null ? null : Entry::query()->whereKey($entryId)->first();   // none in the Trash
-
-        return $entryId !== null && $entry === null ? 'right' : $this->entryRefusalOf($user, $entry);
-    }
-
-    private function entryRefusalOf(User $user, ?Entry $entry): ?string
-    {
-        if ($entry === null) {
-            return Gate::forUser($user)->allows('create', Entry::class) ? null : 'right';
-        }
-        if ($entry->type !== 'post' || ! Gate::forUser($user)->allows('update', $entry)) {
-            return 'right';
-        }
-
-        return ($this->sections->forEntry($entry)['key'] ?? null) === LegalDocumentSection::KEY ? 'legal' : null;
-    }
-
     /** The sentence when fewer than $words AI words are left; null when there are enough. */
     private function short(int $words): ?string
     {
@@ -631,18 +542,17 @@ final readonly class AiPostDrafts
     }
 
     /**
-     * Whether PostgreSQL can store the texts: JSONB takes no NUL character.
+     * Whether PostgreSQL can store the texts, keys and values: what JSON can hold (UTF-8, no endless number), and no
+     * NUL character, which JSONB refuses. A backslash the customer wrote is a pair in JSON, so what follows one is
+     * no code of a character.
      *
      * @param  array<array-key, mixed>  $texts
      */
-    private static function storable(array $texts): bool
+    public static function storable(array $texts): bool
     {
-        $ok = true;
-        array_walk_recursive($texts, static function (mixed $text) use (&$ok): void {
-            $ok = $ok && (! is_string($text) || (! str_contains($text, "\0") && mb_check_encoding($text, 'UTF-8')));
-        });
+        $json = json_encode($texts);
 
-        return $ok;
+        return $json !== false && ! str_contains(str_replace('\\\\', '', $json), '\u0000');
     }
 
     /** @return Result */

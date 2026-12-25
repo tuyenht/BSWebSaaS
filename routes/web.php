@@ -88,6 +88,8 @@ use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SearchResults;
 use App\Modules\Admin\Livewire\SeoSettings;
+use App\Modules\Admin\Livewire\Settings\Billing as BillingSettings;
+use App\Modules\Admin\Livewire\Settings\BillingOrder;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
 use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
 use App\Modules\Admin\Livewire\Settings\PlanUsage;
@@ -526,6 +528,10 @@ Route::prefix(config('admin.prefix', 'admin'))
         // «Gói & mức dùng»: the website's plan, what it uses of it and the AI words left. Read-only.
         Route::get('/settings/plan-usage', PlanUsage::class)->middleware('can:settings.manage')->name('admin.settings.plan-usage');
         Route::get('/settings/plan-usage/log', PlanUsageLog::class)->middleware('can:settings.manage')->name('admin.settings.plan-usage.log');
+        // «Thanh toán & hóa đơn»: the website's orders, invoice details and e-invoices. No `can:` here: the pages ask
+        // CustomerBillingPolicy themselves and tell a member without `billing.manage` whom to ask for it.
+        Route::get('/settings/billing', BillingSettings::class)->name('admin.billing.index');
+        Route::get('/settings/billing/orders/{code}', BillingOrder::class)->where('code', '[A-Za-z0-9]{6,16}')->name('admin.billing.order');
         Route::get('/settings/appearance', WebsiteAppearanceSettings::class)->middleware('can:settings.manage')->name('admin.settings.appearance');
         Route::get('/settings/admin-ui', AdminUiSettings::class)->middleware('can:settings.manage')->name('admin.settings.admin-ui');
         Route::get('/settings/languages', LanguageSettings::class)->middleware('can:settings.manage')->name('admin.settings.languages');

@@ -14,6 +14,7 @@ use App\Modules\Shared\Ai\Writing\PostOutline;
 use App\Modules\Shared\Ai\Writing\PostSteps;
 use App\Modules\Shared\Ai\Writing\PostStorageException;
 use App\Modules\Shared\Ai\Writing\StoredValue;
+use App\Modules\Shared\Ai\Writing\VoiceManner;
 use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenOutline;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
@@ -95,6 +96,16 @@ final class AiPostDraft extends Model
         }
     }
 
+    /**
+     * Keep the draft $id KEEP_DAYS more days, its row locked until the caller's transaction ends, while it is still
+     * $ulid: false when it was started over or is gone. What is made from a draft goes with it (ON DELETE CASCADE),
+     * so whoever changes such a row calls this first, in the order in which a delete locks the two.
+     */
+    public static function keepOn(int $id, string $ulid): bool
+    {
+        return self::query()->whereKey($id)->where('ulid', $ulid)->toBase()->update(['expires_at' => CarbonImmutable::now()->addDays(self::KEEP_DAYS)]) === 1;
+    }
+
     /** @throws PostStorageException */
     public function postBrief(): PostBrief
     {
@@ -102,7 +113,8 @@ final class AiPostDraft extends Model
     }
 
     /**
-     * The outline as the AI answered it, with the figures to be read again; null before it did.
+     * The outline as the AI answered it, with the figures to be read again; null before it did. A manner this code
+     * does not know is left out, and never makes the outline unreadable.
      *
      * @throws PostStorageException
      */
@@ -111,9 +123,11 @@ final class AiPostDraft extends Model
         if ($this->outline_written === null) {
             return null;
         }
-        $fields = StoredValue::fields($this->outline_written, 'the answered outline', ['outline', 'to_read']);
+        // written only when a manner was found: an outline without one keeps the shape it always had
+        $voice = $this->outline_written['voice'] ?? [];
+        $fields = StoredValue::fields(array_diff_key($this->outline_written, ['voice' => true]), 'the answered outline', ['outline', 'to_read']);
 
-        return new WrittenOutline(PostOutline::fromStorage($fields['outline']), StoredValue::list($fields['to_read'], 'the figures to read', PostFigure::fromStorage(...)));
+        return new WrittenOutline(PostOutline::fromStorage($fields['outline']), StoredValue::list($fields['to_read'], 'the figures to read', PostFigure::fromStorage(...)), VoiceManner::read($voice, $this->locale));
     }
 
     /**

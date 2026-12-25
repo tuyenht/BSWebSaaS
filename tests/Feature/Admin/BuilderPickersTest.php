@@ -7,6 +7,7 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Identity\Models\User;
@@ -49,7 +50,11 @@ function pickerBuilder(array $permissions = ['entries.create', 'entries.edit.any
 function pickerProduct(string $name, string $status = 'published'): Product
 {
     $product = Product::query()->create(['status' => $status, 'published_at' => $status === 'published' ? now() : null]);
-    $product->translations()->create(['locale' => 'vi', 'name' => $name, 'slug' => Str::slug($name).'-'.Str::lower(Str::random(4))]);
+    $slug = Str::slug($name).'-'.Str::lower(Str::random(4));
+    $product->translations()->create(['locale' => 'vi', 'name' => $name, 'slug' => $slug]);
+    if ($status === 'published') {
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/'.$slug, 'product_id' => $product->id]);
+    }
 
     return $product;
 }
@@ -162,13 +167,14 @@ it('reads the names in one query and searches only for the grid whose search is 
             DB::disableQueryLog();
             $search = array_values(array_filter($log, static fn (string $q): bool => str_contains($q, 'as "category"')));
 
-            return [count(array_filter($log, static fn (string $q): bool => str_contains($q, 'product_translations') && ! str_contains($q, 'as "category"'))), $search];
+            // the picker's own read, and the publish checklist's one of the languages the picked products have
+            return [count(array_filter($log, static fn (string $q): bool => str_contains($q, '"name_here"') && ! str_contains($q, 'as "category"'))), $search, count(array_filter($log, static fn (string $q): bool => str_contains($q, 'product_translations')))];
         };
         $c = pickerBuilder();
         $blocks = [...pickerGrid([$keys[0]]), ...pickerGrid([$keys[1]]), ...pickerGrid([$keys[2]])];
 
-        [$names, $search] = $reads(fn () => $c->set('blocks', $blocks));
-        expect($names)->toBe(1)->and($search)->toBe([]);
+        [$names, $search, $versions] = $reads(fn () => $c->set('blocks', $blocks));
+        expect($names)->toBe(1)->and($search)->toBe([])->and($versions)->toBe(2);
 
         [, $search] = $reads(fn () => $c->call('openProductSearch', 1));
         expect($search)->toHaveCount(1)
@@ -221,7 +227,7 @@ it('marks the chosen and the found products the website hides while they are out
     });
     app(Tenancy::class)->enter(1, function () use ($other): void {
         pickerBuilder();
-        expect(array_values(app(ProductPicker::class)->chosen(pickerGrid([$other]), 'vi')))->toBe([['name' => null, 'gone' => true, 'out' => false]]);
+        expect(array_values(app(ProductPicker::class)->chosen(pickerGrid([$other]), 'vi')))->toBe([['name' => null, 'gone' => true, 'out' => false, 'untranslated' => false]]);
     });
 });
 

@@ -366,7 +366,7 @@ it('counts the trial websites only on the free plan, only for who may read the b
     app(Tenancy::class)->enter(2, fn () => grantRole($elsewhere, 'owner', ['settings.manage', 'billing.manage']));
     $html = pusHtml($elsewhere->fresh());
     expect(pusLimit($html, 'trial')[0])->toBeNull()
-        ->and($html)->not->toContain('Website dùng thử');
+        ->and($html)->not->toContain('Mỗi người một website dùng thử'); // the words above; «Website dùng thử» alone also opens a line of the closed-website box
 });
 
 it('reads the words meter in each state', function (int $limit, int $used, ?array $lot, array $expected): void {
@@ -691,7 +691,7 @@ it('reads a kind of work it has no name for as one neutral word, never as its ke
         ->and(pusText($html, '[data-pu-note]'))->toBe('Nhịp 30 ngày qua 50 từ.');
     $log = pusLog($member);
     expect(pusTexts($log, '[data-pu-charge]'))->toHaveCount(2)->each->toContain('Khác')
-        ->and(pusTexts($log, '[role="radio"]'))->toBe(['Tất cả', 'Dịch', 'Viết tiêu đề và mô tả Google', 'Viết bài'])
+        ->and(pusTexts($log, '[role="radio"]'))->toBe(['Tất cả', 'Dịch', 'Viết tiêu đề và mô tả Google', 'Viết bài', 'Sửa bài viết, trang'])
         ->and($html.$log)->not->toContain('email_template')->not->toContain('admin.pu.');
 });
 

@@ -4,6 +4,7 @@ use App\Modules\Admin\Support\Builder\ListCount;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Queries\PublishChecklist;
 use App\Modules\Cms\Routing\RouteSync;
@@ -328,7 +329,15 @@ it('counts a picked list for the panel by the language it is asked in', function
 it('checks picked lists in each language, with as many reads for many grids as for one', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $posts = [egpPost(1)->ulid, egpPost(2)->ulid, egpPost(3)->ulid];
-        $products = array_map(static fn (): string => (string) Product::query()->create(['status' => 'published', 'published_at' => now()->subMinute()])->ulid, range(1, 3));
+        $products = array_map(static function (int $n): string {
+            $product = Product::query()->create(['status' => 'published', 'published_at' => now()->subMinute()]);
+            foreach (['vi', 'en'] as $locale) {
+                $product->translations()->create(['locale' => $locale, 'name' => "Hàng {$n} {$locale}", 'slug' => "hang-{$n}-{$locale}"]);
+                SiteRoute::query()->create(['locale' => $locale, 'path' => "/hang-{$n}-{$locale}", 'product_id' => $product->id]);
+            }
+
+            return (string) $product->ulid;
+        }, range(1, 3));
         $post = static fn (string $key): array => ['type' => 'entry_grid', 'props' => ['source' => 'picked', 'entry_keys' => [$key]]];
         $product = static fn (string $key): array => ['type' => 'product_grid', 'props' => ['source' => 'picked', 'product_keys' => [$key]]];
         $checklist = app(PublishChecklist::class);

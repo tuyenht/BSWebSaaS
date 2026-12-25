@@ -10,7 +10,11 @@ use App\Modules\Admin\Livewire\Login;
 use App\Modules\Admin\Livewire\NotMe;
 use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Support\SupportSignIn;
+use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Actions\PauseIdleTrialSites;
+use App\Modules\Billing\Support\TrialClaimKind;
+use App\Modules\Billing\Support\TrialClaims;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Role;
@@ -18,6 +22,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
+use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\Cache;
@@ -54,8 +59,9 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     Livewire::flushState();
-    DB::connection('pgsql_admin')->statement('truncate site_settings restart identity cascade');
+    DB::connection('pgsql_admin')->statement('truncate site_settings, trial_claims, trial_claim_keys restart identity cascade');
     seedTenancy();
+    deleteAllPlans();
 });
 
 /** A fresh user holding the built-in role $name on website 1. */
@@ -327,4 +333,200 @@ it('costs an update one lookup of the website by its key, however many component
 
     expect($with)->toBe($without + 1)
         ->and($reads)->toBe([$before[0] + 1, $before[1] + 1]);
+});
+
+// ── who reads the refusal: the page's own box ────────────────────────────────────────────────
+
+/** Website 1 paused for being left idle, with that pause on record. */
+function otPauseIdle(): void
+{
+    otStatus('paused');
+    app(Tenancy::class)->enter(1, fn () => Audit::recordOrFail(PauseIdleTrialSites::AUDIT, ['site_id' => 1, 'meta' => ['days' => 30]]));
+}
+
+it('names to an open tab who reads the refusal of an idle paused trial, and writes nothing', function (string $role, string $reader): void {
+    $this->actingAs(otMember($role));
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otPauseIdle();
+    $audits = AuditLog::query()->count();
+
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', $reader);
+
+    expect(otStatusNow())->toBe('paused')
+        ->and(AuditLog::query()->count())->toBe($audits);
+})->with(['owner' => ['owner', 'owner'], 'admin' => ['admin', 'owner'], 'editor' => ['editor', 'member']]);
+
+it('says «closed» for a paused trial whose record does not say it was left idle', function (): void {
+    $this->actingAs(otMember('owner'));
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otStatus('paused');
+
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+});
+
+it('says «closed» to platform staff and to an ended support session', function (): void {
+    $owner = otMember('owner');
+    $this->actingAs(otStaff('super_admin'));
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otPauseIdle();
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+
+    otStatus('active');
+    $token = app(SupportSignIn::class)->issue(otStaff('support'), Site::query()->findOrFail(1), $owner, 'Khách nhờ sửa trang chủ', 30, OT_UA);
+    $this->withHeader('User-Agent', OT_UA)->get("http://a.test/admin/support/enter?token={$token}")->assertStatus(303);
+    $supported = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otPauseIdle();
+    otSend($this, [$supported])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+    $this->assertGuest();
+});
+
+it('tells an editor’s «I am here» that the website closed when that ends a support session, and a member’s nothing', function (): void {
+    $owner = otMember('owner');
+    $beat = fn (): TestResponse => $this->post('http://a.test/admin/edit-presence', ['kind' => 'entry', 'ulid' => (string) Str::ulid()], ['Accept' => 'application/json']);
+    $token = app(SupportSignIn::class)->issue(otStaff('support'), Site::query()->findOrFail(1), $owner, 'Khách nhờ sửa trang chủ', 30, OT_UA);
+    $this->withHeader('User-Agent', OT_UA)->get("http://a.test/admin/support/enter?token={$token}")->assertStatus(303);
+    $beat()->assertHeaderMissing('X-Bs-Site-Closed');
+    otPauseIdle();
+    $beat()->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+    $this->assertGuest();
+
+    $this->actingAs($owner);
+    $beat()->assertForbidden()->assertHeaderMissing('X-Bs-Site-Closed');
+    $this->assertAuthenticated();
+    expect(otStatusNow())->toBe('paused');
+});
+
+it('names no reader when a support session ends for another reason than the website', function (): void {
+    $token = app(SupportSignIn::class)->issue(otStaff('support'), Site::query()->findOrFail(1), otMember('owner'), 'Khách nhờ sửa trang chủ', 30, OT_UA);
+    $this->withHeader('User-Agent', OT_UA)->get("http://a.test/admin/support/enter?token={$token}")->assertStatus(303);
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    $this->travel(31)->minutes();
+
+    otSend($this, [$tab])->assertForbidden()->assertHeaderMissing('X-Bs-Site-Closed');
+    $this->assertGuest();
+});
+
+it('says «closed» for a website suspended, archived or being set up', function (string $status): void {
+    $this->actingAs(otMember('owner'));
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otStatus($status);
+
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+})->with(['provisioning', 'suspended', 'archived']);
+
+/** Customer T1 on the free plan, $owner the person its trial is judged for, and a key to check trials with. */
+function otTrial(User $owner): void
+{
+    config(['billing.trial_claim_keys' => ['current' => ['version' => 1, 'key' => 'base64:'.base64_encode(str_repeat('a', 32))], 'previous' => ['version' => 0, 'key' => '']]]);
+    $plan = Plan::query()->create(['key' => 'ot-'.strtolower((string) Str::ulid()), 'name' => 'Dùng thử', 'is_active' => true, 'sort_order' => 1, 'is_free' => true]);
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => $plan->id, 'owner_user_id' => $owner->id]);
+}
+
+/** Website B handed to another customer, so that website A is the only one of customer T1. */
+function otOtherCustomer(): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $other = (int) $admin->table('tenants')->insertGetId(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('sites')->where('id', 2)->update(['tenant_id' => $other]);
+}
+
+function otClaims(): int
+{
+    return (int) DB::connection('pgsql_admin')->table('trial_claims')->count();
+}
+
+it('says «hold» to an owner or an admin whom the trial would not let open the website, as the full page does', function (string $why, string $role, bool $idle): void {
+    $owner = otMember('owner');
+    $this->actingAs($role === 'owner' ? $owner : otMember($role));
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otTrial($owner);
+    if ($why === 'trial used elsewhere') {
+        otOtherCustomer();
+        expect(DB::transaction(fn (): bool => app(TrialClaims::class)->claim(TrialClaimKind::Email, $owner->email, 2, true)))->toBeTrue();
+    } // else website B, unpaid and open, takes the only place
+    $idle ? otPauseIdle() : otStatus('paused'); // its words say nothing of idleness, so the record of the pause is no matter
+    $claims = otClaims();
+
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'hold');
+
+    expect(otStatusNow())->toBe('paused')
+        ->and(otClaims())->toBe($claims);
+    $this->get('http://a.test/admin')->assertForbidden()->assertSee('data-te-page="paused-trial"', false);
+})->with(['over the limit', 'trial used elsewhere'])->with(['owner', 'admin'])->with(['left idle' => true, 'no record of why' => false]);
+
+it('tells another member of the same website to ask, and platform staff nothing of its trial', function (): void {
+    $owner = otMember('owner');
+    otTrial($owner); // website B, unpaid and open, takes the only place
+    $editor = otMember('editor');
+    $this->actingAs($editor);
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otPauseIdle();
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'member');
+    $this->get('http://a.test/admin')->assertForbidden()->assertSee('data-te-page="paused-member"', false);
+
+    otStatus('active');
+    $this->actingAs(otStaff('super_admin'));
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otPauseIdle();
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+    $this->get('http://a.test/admin')->assertForbidden()->assertSee('data-te-page="suspended"', false);
+});
+
+it('says «closed» to an owner whose trial cannot be judged', function (): void {
+    $owner = otMember('owner');
+    $this->actingAs($owner);
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otTrial($owner);
+    otOtherCustomer();
+    // a verified trial is on record, and the key to look it up with is missing
+    expect(DB::transaction(fn (): bool => app(TrialClaims::class)->claim(TrialClaimKind::Email, $owner->email, 2, true)))->toBeTrue();
+    config(['billing.trial_claim_keys' => ['current' => ['version' => 1, 'key' => ''], 'previous' => ['version' => 0, 'key' => '']]]);
+    otPauseIdle();
+
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+    $this->get('http://a.test/admin')->assertForbidden()->assertSee('data-te-page="paused-failed"', false);
+});
+
+it('leaves no trial claim behind when it tells an owner that loading a page opens the website', function (): void {
+    $owner = otMember('owner');
+    $this->actingAs($owner);
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    otTrial($owner);
+    otOtherCustomer();
+    otPauseIdle();
+
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'owner');
+    expect(otClaims())->toBe(0);
+
+    // the same judgement does record one when a page load really opens the website
+    $this->get('http://a.test/admin')->assertOk();
+    expect(otClaims())->toBeGreaterThan(0);
+});
+
+it('says «closed» to a person removed from the website whose tab was left open', function (): void {
+    $editor = otMember('editor');
+    $this->actingAs($editor);
+    $tab = otOpen($this, 'http://a.test/admin', Dashboard::class);
+    DB::connection('pgsql_admin')->table('model_has_roles')->where('model_id', $editor->id)->delete();
+    otPauseIdle();
+
+    otSend($this, [$tab])->assertForbidden()->assertHeader('X-Bs-Site-Closed', 'closed');
+});
+
+it('names no reader on a page load or on another refusal', function (): void {
+    $this->actingAs(otMember('editor'));
+    $this->get('http://a.test/admin/settings/advanced')->assertForbidden()->assertHeaderMissing('X-Bs-Site-Closed');
+    otPauseIdle();
+    $this->get('http://a.test/admin')->assertForbidden()->assertHeaderMissing('X-Bs-Site-Closed');
+});
+
+it('draws the paused-website box in the admin frame', function (): void {
+    $this->actingAs(otMember('owner'));
+
+    $html = (string) $this->get('http://a.test/admin')->assertOk()->getContent();
+
+    expect($html)->toContain('x-data="bsSiteClosed"');
+    foreach (['owner', 'hold', 'member'] as $reader) {
+        expect($html)->toContain(e(__("errors.stale.line_{$reader}")))->toContain(e(__("errors.stale.strip_{$reader}")));
+    }
 });
