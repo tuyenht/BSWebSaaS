@@ -89,12 +89,21 @@
         @php $spec = is_array($fgSchema[$prop] ?? null) ? $fgSchema[$prop] : []; @endphp
         {{-- an @if, not @continue: Livewire then keeps each field's place, so a field that comes or goes with
              the source never hands its input to the next one --}}
-        @if (! \App\Modules\Admin\Support\Builder\ProductPicker::idle($block['type'], $prop, is_array($block['props'] ?? null) ? $block['props'] : []))
+        @if (! \App\Modules\Admin\Support\Builder\ProductPicker::idle($block['type'], $prop, is_array($block['props'] ?? null) ? $block['props'] : [])
+            && ! \App\Modules\Admin\Support\Builder\EntryPicker::idle($block['type'], $prop, is_array($block['props'] ?? null) ? $block['props'] : []))
         @if (\App\Modules\Admin\Support\Builder\ProductPicker::picks($block['type'], $prop))
             {{-- only a hand-picked grid shows its list (board 27); the saved keys stay under any other source --}}
             @if (\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES) === 'picked')
                 @include('admin::livewire.entries.partials.builder.product-picker')
             @endif
+        @elseif (\App\Modules\Admin\Support\Builder\EntryPicker::picks($block['type'], $prop))
+            @if (\App\Modules\Cms\Components\EntryGridComponent::picked(is_array($block['props'] ?? null) ? $block['props'] : []))
+                @include('admin::livewire.entries.partials.builder.entry-picker')
+            @endif
+        @elseif ($block['type'] === 'entry_grid' && $prop === 'source')
+            @include('admin::livewire.entries.partials.builder.entry-source')
+        @elseif ($block['type'] === 'entry_grid' && $prop === 'offset')
+            @include('admin::livewire.entries.partials.builder.entry-offset')
         @elseif (($spec['type'] ?? 'text') === 'list')
             @php
                 $listItems = is_array($block['props'][$prop] ?? null) ? $block['props'][$prop] : [];

@@ -301,7 +301,8 @@ it('tells the source control of a grid what that source puts in it', function ()
         ]);
 
         expect(blsDescribed($html, 'blocks.0.props.source'))->toContain(__('entries.pb.src_hint_latest'))
-            ->and(blsDescribed($html, 'blocks.1.props.taxonomy_key'))->toContain(__('entries.pb.src_hint_posts'))
+            // an article grid says what it shows once, under the two sources
+            ->and(substr_count($html, e(__('entries.pb.src_hint_posts_category'))))->toBe(1)
             // the site's products sorted oldest first are not its newest ones
             ->and(blsDescribed($html, 'blocks.2.props.source'))->toContain('cũ nhất trước')->not->toContain('mới thêm gần nhất')
             ->and(blsDescribed($html, 'blocks.3.props.source'))->toContain('trong danh mục chọn bên dưới, cũ nhất trước')->not->toContain('sẽ tự hiện')
