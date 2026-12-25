@@ -278,6 +278,9 @@ final class PostFigures
         $found = [];
         foreach ($texts as $place => $text) {
             $text = self::composed($text);
+            if (! self::mayHold($text)) {
+                continue;
+            }
             $chars = mb_str_split($text);
             $figures = self::figures($text);
             if ($figures === null) {
@@ -398,6 +401,26 @@ final class PostFigures
         }
 
         return $figure['parts'] !== [];
+    }
+
+    /**
+     * Whether a text has anything a figure is made of: a digit, a number or share in words, an e-mail or website
+     * address, a certificate. A cheap look, as reading a text for figures costs the same however short it is.
+     */
+    private static function mayHold(string $text): bool
+    {
+        $plain = self::read($text)[0];
+        foreach (['/\p{N}|@|[\p{L}\d]\.\p{L}/u', self::CERTIFICATE, self::CERTIFIED, self::SHARE] as $pattern) {
+            // a pattern that gives up says nothing: the text is read in full
+            if (preg_match($pattern, $plain) !== 0) {
+                return true;
+            }
+        }
+        try {
+            return SpokenNumbers::in($plain) !== [];
+        } catch (RuntimeException) {
+            return true;
+        }
     }
 
     /** A text in whole letters: one pasted from a Mac may hold its accents apart from them. */
@@ -707,6 +730,11 @@ final class PostFigures
     /** A unit after a number, by its name in the pattern `unit`: letters end at a letter or digit, signs and Japanese or Chinese ones anywhere. */
     private static function unitPattern(): string
     {
+        // the same for every text and every site: built once, as a check reads thousands of passages
+        static $pattern = null;
+        if (is_string($pattern)) {
+            return $pattern;
+        }
         $spelled = array_merge(...array_values(self::UNITS));
         usort($spelled, static fn (string $a, string $b): int => mb_strlen($b) <=> mb_strlen($a));
         $quoted = static fn (array $units): string => implode('|', array_map(static fn (string $unit): string => match (true) {
@@ -717,7 +745,7 @@ final class PostFigures
         }, array_filter($units, is_string(...))));
         $letters = array_filter($spelled, static fn (string $unit): bool => preg_match('/[\p{Latin}\d]\z/u', $unit) === 1);
 
-        return '\s?(?<unit>(?:'.$quoted($letters).')(?![\p{L}\p{M}\d²³])|'.$quoted(array_diff($spelled, $letters)).')';
+        return $pattern = '\s?(?<unit>(?:'.$quoted($letters).')(?![\p{L}\p{M}\d²³])|'.$quoted(array_diff($spelled, $letters)).')';
     }
 
     /** The name a written unit is compared under, null for none. */
