@@ -51,6 +51,8 @@ function pagingPosts(): array
 {
     $a = User::factory()->create(['name' => 'An']);
     $b = User::factory()->create(['name' => 'Bình']);
+    grantRole($a, 'author', ['entries.view']);   // the list orders by the names it shows, a member's own
+    grantRole($b, 'author', ['entries.view']);
     foreach (range(1, 41) as $i) {
         $entry = Entry::query()->create([
             'type' => 'post',
@@ -228,9 +230,11 @@ it('keeps a cursor on its author when an author who sorts before them appears be
     pagingManyPosts(10230);
     DB::connection('pgsql_admin')->update('update entries set author_id = ? where site_id = 1', [$zed->id]);
 
-    app(Tenancy::class)->enter(1, function () use ($user, $anh): void {
+    app(Tenancy::class)->enter(1, function () use ($user, $anh, $zed): void {
         grantRole($user, 'editor', ['entries.view']);
         pagingSection();
+        grantRole($zed, 'author', ['entries.view']);
+        grantRole($anh, 'author', ['entries.view']);
         $list = pagingList();
         $order = $list->rows(pagingGroups($list, 'creator', 'asc'), 10000, 100)->modelKeys();
 

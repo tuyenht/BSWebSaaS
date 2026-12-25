@@ -79,7 +79,7 @@ function aicMonthly(int $tenant, string $period, int $micro): void
     ]);
 }
 
-it('opens for the administrators and the billing staff, and tells the support staff why not', function (): void {
+it('opens for the administrators and the billing staff, and gives the support staff the log alone', function (): void {
     $this->seed(AiCatalogSeeder::class);
     $path = $this->host.'/ai';
     $menu = 'href="'.route('platform.ai.index').'"';
@@ -91,9 +91,18 @@ it('opens for the administrators and the billing staff, and tells the support st
 
     $this->flushSession();
     $this->actingAs(aicPerson('support'))->get($path)->assertOk()
+        ->assertSee(__('admin.aic.log_title'))->assertSee($menu, false)
+        ->assertDontSee(__('admin.aic.split_title'))->assertDontSee(__('admin.aic.kpi_calls'));
+
+    // platform staff whose group holds no right on the screen
+    DB::connection('pgsql_admin')->table('permissions')->whereIn('name', ['platform.ai.manage', 'platform.ai.view'])->delete();
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    $this->flushSession();
+    $this->actingAs(aicPerson('support'))->get($path)->assertOk()
         ->assertSee(__('admin.aic.noperm_title'))
         ->assertSee(__('admin.aic.noperm_text', ['group' => PlatformStaffWords::group('support')]))
-        ->assertDontSee(__('admin.aic.split_title'))->assertDontSee($menu, false);
+        ->assertDontSee(__('admin.aic.log_title'))->assertDontSee($menu, false);
+    $this->artisan('rbac:sync')->assertSuccessful();
 
     $this->flushSession();
     $this->actingAs(aicPerson(null))->get($path)->assertForbidden();
@@ -107,16 +116,15 @@ it('gives each staff group its own tabs and refuses the others, whatever is aske
     $access = app(AiConsoleAccess::class);
     $billing = aicPerson('billing');
     $support = aicPerson('support');
-    expect($access->tabs($this->admin))->toBe(['overview', 'providers', 'models', 'routes'])
-        ->and($access->tabs($billing))->toBe(['overview'])
-        ->and($access->tabs($support))->toBe([])
+    expect($access->tabs($this->admin))->toBe(['overview', 'providers', 'models', 'routes', 'logs'])
+        ->and($access->tabs($billing))->toBe(['overview', 'logs'])
+        ->and($access->tabs($support))->toBe(['logs'])
         ->and($access->maySeeCost($support))->toBeFalse();
 
     aicScreen($billing, 'providers')->assertSet('tab', 'overview')->assertDontSee(__('admin.aic.keys_note'));
     aicScreen($billing)->call('openTab', 'models')->assertForbidden();
     aicScreen($support)->call('openTab', 'overview')->assertForbidden();
     aicScreen($support)->call('splitBy', 'job')->assertForbidden();
-    aicScreen($support)->call('retry')->assertForbidden();
 });
 
 it('gives the support staff no cost figure, whatever is asked', function (): void {
@@ -140,8 +148,12 @@ it('counts a permission the database does not hold yet as not given', function (
     expect(app(AiConsoleAccess::class)->tabs(aicPerson('billing')))->toBe([]);
 });
 
-it('shows the first three steps while there is no provider, on every tab', function (string $tab): void {
-    aicScreen($this->admin, $tab)->assertSee(__('admin.aic.empty_title'))->assertSee(__('admin.aic.step3'))->assertDontSee(__('admin.aic.split_title'));
+it('says there is no provider yet, on every tab, with nothing to press', function (string $tab): void {
+    $screen = aicScreen($this->admin, $tab)->assertSee(__('admin.aic.empty_title'))->assertSee(__('admin.aic.empty_text'))
+        ->assertDontSee(__('admin.aic.split_title'))->assertDontSee(__('admin.aic.attn_no_provider'))->assertDontSeeHtml('<ol');
+    // only the tabs are pressed: the card has no button of its own
+    preg_match_all('~wire:click="(\w+)~', $screen->html(), $pressed);
+    expect(array_values(array_unique($pressed[1])))->toBe(['openTab']);
 })->with(['overview', 'providers', 'models', 'routes']);
 
 it('shows the administrators what the AI has cost, provider entered or not', function (): void {
@@ -149,8 +161,31 @@ it('shows the administrators what the AI has cost, provider entered or not', fun
     aicMonthly(1, '2026-12-01', 7_770_000);
     aicDaily(AiQuotaBook::ENV_CHANNEL, 'translate', '2026-12-05', 7_770_000);
 
-    aicScreen($this->admin)->assertSee('7,77 USD')->assertSee(__('admin.aic.split_title'))->assertDontSee(__('admin.aic.empty_title'));
-    aicScreen($this->admin, 'providers')->assertSee(__('admin.aic.empty_title'));
+    aicScreen($this->admin)->assertSee('7,77 USD')->assertSee(__('admin.aic.split_title'))->assertDontSee(__('admin.aic.empty_title'))
+        ->assertSee(__('admin.aic.split_note'))->assertSee(__('admin.aic.kpi_no_ceiling'))->assertDontSee(__('admin.aic.attention_none'))
+        ->assertSeeInOrder([__('admin.aic.attention_count', ['n' => 1]), __('admin.aic.attn_no_provider'), __('admin.aic.attn_no_provider_text'), __('admin.aic.go_providers')]);
+    // the count on the overview's tab is the same from another tab
+    aicScreen($this->admin, 'providers')->assertSee(__('admin.aic.empty_title'))->assertViewHas('cost', 7_770_000);
+    // the billing staff are told too, and have no tab to be sent to
+    aicScreen(aicPerson('billing'))->assertSee(__('admin.aic.attn_no_provider'))->assertDontSee(__('admin.aic.go_providers'));
+});
+
+it('tells the administrators the screen is for viewing only, and the others not that', function (): void {
+    aicScreen($this->admin)->assertSee(__('admin.aic.readonly_note'))->assertDontSee(__('admin.aic.support_note'));
+    aicScreen(aicPerson('billing'))->assertDontSee(__('admin.aic.readonly_note'))->assertDontSee(__('admin.aic.support_note'));
+    aicScreen(aicPerson('support'), 'logs')->assertSee(__('admin.aic.support_note'))->assertDontSee(__('admin.aic.readonly_note'));
+});
+
+it('names a running provider that lacks a data commitment, with the way to the providers', function (): void {
+    $this->seed(AiCatalogSeeder::class);
+    AiProvider::query()->update(['status' => 'paused', 'no_training' => true, 'dpa_signed_at' => '2026-12-01']);
+    $name = AiProvider::query()->where('driver', 'anthropic')->value('name');
+    aicScreen($this->admin)->assertDontSee(__('admin.aic.attn_data', ['name' => $name]));
+
+    AiProvider::query()->where('driver', 'anthropic')->update(['status' => 'active', 'dpa_signed_at' => null]);
+    aicScreen($this->admin)->assertSeeInOrder([__('admin.aic.attn_data', ['name' => $name]), __('admin.aic.attn_data_running_text'), __('admin.aic.go_providers_data')])
+        ->assertDontSee(__('admin.aic.attn_data_text'))->assertDontSee(__('admin.aic.attn_no_provider'));
+    aicScreen(aicPerson('billing'))->assertSee(__('admin.aic.attn_data_running_text'))->assertDontSee(__('admin.aic.go_providers_data'));
 });
 
 it('adds up the month every customer is metered by, in Vietnam time', function (): void {
@@ -262,7 +297,7 @@ it('says nothing about routes while none is entered, and that every job has one 
     expect($attention())->toBe([]);
     aicScreen($this->admin)->assertSee(__('admin.aic.attention_none'))->assertDontSee(__('admin.aic.attention_none_routes'));
     // the overview says a month without cost is one, and the routes tab names the state of each of the six jobs
-    aicScreen($this->admin)->assertSee(__('admin.aic.split_none'));
+    aicScreen($this->admin)->assertSee(__('admin.aic.split_none'))->assertDontSee(__('admin.aic.split_note'));
     $routes = aicScreen($this->admin, 'routes')->html();
     expect(substr_count($routes, __('admin.aic.route_none')))->toBe(count(AiConsoleData::JOBS));
 
@@ -339,7 +374,9 @@ it('keeps the name of a routed model whose channels are all retired', function (
 it('dims what is on screen while it reads, and hands the focus to the open tab when the pressed button is gone', function (): void {
     $this->seed(AiCatalogSeeder::class);
 
-    aicScreen($this->admin)->assertSeeHtml('wire:loading.delay.class="opacity-60"')->assertDontSeeHtml('wire:loading.delay.class="hidden"')
+    aicScreen($this->admin)->assertSeeHtml('wire:loading.delay.class="pointer-events-none opacity-55"')->assertSeeHtml('wire:loading.delay.attr="aria-busy"')
+        ->assertDontSeeHtml('wire:loading.delay.class="hidden"')
+        ->assertSeeInOrder(['role="status"', '<svg', __('admin.aic.loading')], false)
         ->assertSeeHtml('x-on:aic-focus.window')->assertSeeHtml('id="ai-panel-tab-models"')
         ->call('openTab', 'models')->assertDispatched('aic-focus', id: 'ai-panel-tab-models')
         ->call('retry')->assertDispatched('aic-focus', id: 'ai-panel-tab-models')
@@ -401,5 +438,5 @@ it('reads each tab in a fixed number of queries, however much is stored', functi
         aicMonthly(100 + $i, '2026-12-01', 1_000);
     }
 
-    expect($count())->toBe($before)->toBeLessThanOrEqual(9);
+    expect($count())->toBe($before)->toBeLessThanOrEqual(10);
 })->with(['overview', 'providers', 'models', 'routes']);

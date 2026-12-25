@@ -117,6 +117,12 @@ final readonly class AiConsoleCatalog
         return $sum;
     }
 
+    /** Whether AI has cost money this month with no provider entered. */
+    public function ranWithoutProvider(int $monthCost): bool
+    {
+        return $monthCost > 0 && $this->providers->isEmpty();
+    }
+
     public function dataCommitted(AiProvider $provider): bool
     {
         return $provider->no_training && $provider->dpa_signed_at !== null;
@@ -126,14 +132,19 @@ final readonly class AiConsoleCatalog
      * What needs attention. A job without a route is not a fault: calls do not run from these routes yet, so
      * only a route that was entered and cannot run, or hangs on one provider, is named.
      *
-     * @return list<array{kind: 'data'|'no_route'|'one_provider'|'price', subject: string, channel: int|null}>
+     * @param  int  $monthCost  what the AI has cost this month: with no provider entered it is the server's
+     *                          own connection that runs
+     * @return list<array{kind: 'no_provider'|'data'|'data_running'|'no_route'|'one_provider'|'price', subject: string, channel: int|null}>
      */
-    public function attention(): array
+    public function attention(int $monthCost = 0): array
     {
         $items = [];
+        if ($this->ranWithoutProvider($monthCost)) {
+            $items[] = ['kind' => 'no_provider', 'subject' => '', 'channel' => null];
+        }
         foreach ($this->providers as $provider) {
-            if ($provider->status === 'paused' && ! $this->dataCommitted($provider)) {
-                $items[] = ['kind' => 'data', 'subject' => $provider->name, 'channel' => null];
+            if (! $this->dataCommitted($provider)) {
+                $items[] = ['kind' => $provider->status === 'paused' ? 'data' : 'data_running', 'subject' => $provider->name, 'channel' => null];
             }
         }
         $running = [];

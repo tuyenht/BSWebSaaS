@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
@@ -207,7 +208,7 @@ final class MediaLibraryDirectory
 
     /**
      * The chosen «Người tạo» people who uploaded a file here (live or in the Trash), by ulid, with
-     * their id, ulid and name only. Anyone else's ulid (another site's member, one made up) is left
+     * what SitePersonName::of() names them by and their ulid only. Anyone else's ulid (another site's member, one made up) is left
      * out, so no other site's name reaches the page and it never counts as a condition.
      *
      * @param  list<string>  $ulids
@@ -215,9 +216,9 @@ final class MediaLibraryDirectory
      */
     public function uploadersAmong(array $ulids): Collection
     {
-        return User::query()->whereIn('ulid', $ulids)
+        return SitePersonName::people(app(CurrentSite::class)->id())->addSelect('users.ulid')->whereIn('users.ulid', $ulids)
             ->whereExists(Media::withTrashed()->selectRaw('1')->whereColumn('media.created_by', 'users.id'))
-            ->get(['id', 'ulid', 'name']);
+            ->get();
     }
 
     /**
