@@ -31,6 +31,17 @@ final readonly class OldHtml
     }
 
     /**
+     * What stands in $body, written out, or the limit it passes: formatting opened again in many blocks and signs
+     * written longer than they were read make it many times as long as the text it was read from.
+     */
+    public static function written(HTMLElement $body): string|OldHtmlLimit
+    {
+        $html = $body->innerHTML;
+
+        return strlen($html) > OldHtmlScan::MAX_BYTES ? OldHtmlLimit::Copied : $html;
+    }
+
+    /**
      * Without the end of a very long run of accents on one letter, which no language has: putting such a run
      * in order takes time that grows with its square. `\p{Cn}`: characters newer than this PCRE, for some of
      * them are accents too. So of such new characters (an emoji, a rare sign) more than 8 in a row are cut.

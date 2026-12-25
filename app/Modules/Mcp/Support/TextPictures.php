@@ -65,17 +65,24 @@ final readonly class TextPictures
                 }
             }
         }
-        // whatever the parser made of it, a text that holds the letters of a picture is written anew
-        $changed = $images !== [] || stripos($html, self::TAG) !== false;
+        // whatever the parser made of it, a text that holds the letters of a picture is written anew, and so is one with
+        // a comment or CDATA: the editor's cleaning takes these out in its own way, and the letters around them may join
         $hasComments = str_contains($html, '<!');
-        // a text without its comments is written anew too, and what was coded in it may then stand there in letters
-        $hasLookalikes = ($changed || $hasComments) && self::begun($body) !== count($images);
-        if ($hasLookalikes || $hasComments) {
-            $changed = self::clear($body, $hasLookalikes) || $changed;
-            $images = array_values(array_filter($images, $body->contains(...)));
-        }
-        if ($hasLookalikes && self::begun($body) !== count($images)) {
-            return OldHtmlLimit::Unclear;
+        $changed = $images !== [] || $hasComments || stripos($html, self::TAG) !== false;
+        if ($changed) {
+            $begun = self::begun($body);
+            if ($begun instanceof OldHtmlLimit) {
+                return $begun;
+            }
+            // what was coded in the text may stand there in letters once it is written anew
+            $hasLookalikes = $begun !== count($images);
+            if ($hasLookalikes || $hasComments) {
+                self::clear($body, $hasLookalikes);
+                $images = array_values(array_filter($images, $body->contains(...)));
+            }
+            if ($hasLookalikes && self::begun($body) !== count($images)) {
+                return OldHtmlLimit::Unclear;
+            }
         }
         $shown = [];
         foreach ($images as $image) {
@@ -95,26 +102,25 @@ final readonly class TextPictures
         return str_replace(["\u{FFFE}", "\u{FFFF}"], '', PlainText::lines($letters, trim: false));
     }
 
-    /** How often a picture begins in the letters of the text as with() writes them. */
-    private static function begun(HTMLElement $body): int
+    /** How often a picture begins in the letters of the text as with() writes them, or the limit they pass. */
+    private static function begun(HTMLElement $body): int|OldHtmlLimit
     {
-        return substr_count(strtolower(self::kept($body->innerHTML)), self::TAG);
+        $written = OldHtml::written($body);
+
+        return $written instanceof OldHtmlLimit ? $written : substr_count(strtolower(self::kept($written)), self::TAG);
     }
 
     /**
-     * Drops the comments and, when told to, what only looks like a picture; says whether it dropped anything. One walk
-     * over the whole text, step by step: a query takes time that grows with the square of comments side by side.
+     * Drops the comments and, when told to, what only looks like a picture. One walk over the whole text, step by step: a query takes time that grows with the square of comments side by side.
      */
-    private static function clear(HTMLElement $body, bool $lookalikes): bool
+    private static function clear(HTMLElement $body, bool $lookalikes): void
     {
-        $dropped = false;
         $node = $body->firstChild;
         while ($node !== null) {
             $name = $lookalikes && $node instanceof Element ? strtolower($node->localName) : '';
             if ($node instanceof Comment || $node instanceof ProcessingInstruction || isset(self::LETTERS[$name])) {
                 $next = self::after($node, $body);
                 $node->parentNode?->removeChild($node);
-                $dropped = true;
             } elseif ($name !== 'img' && (str_starts_with($name, 'img') || str_contains($name, self::TAG))) {
                 // <img-slider>, <p<img>: elements of their own to the parser; what stands in them stays
                 $next = $node->firstChild ?? self::after($node, $body);
@@ -122,20 +128,17 @@ final readonly class TextPictures
                     $node->parentNode?->insertBefore($node->firstChild, $node);
                 }
                 $node->parentNode?->removeChild($node);
-                $dropped = true;
             } else {
                 if ($name === 'iframe') {
                     $node->textContent = '';
                 }
                 if ($name !== '') {
-                    $dropped = self::clearAttributes($node) || $dropped;
+                    self::clearAttributes($node);
                 }
                 $next = $node->firstChild ?? self::after($node, $body);
             }
             $node = $next;
         }
-
-        return $dropped;
     }
 
     /** What stands after $node and all that is in it; null at the end of the text. */
@@ -151,18 +154,14 @@ final readonly class TextPictures
         return null;
     }
 
-    private static function clearAttributes(Element $element): bool
+    private static function clearAttributes(Element $element): void
     {
-        $dropped = false;
         foreach (iterator_to_array($element->attributes, false) as $attribute) {
             $letters = $attribute->name.' '.$attribute->value;
             if (str_contains($letters, '<') && stripos(self::kept($letters), self::TAG) !== false) {
                 $element->removeAttributeNode($attribute);
-                $dropped = true;
             }
         }
-
-        return $dropped;
     }
 
     /** Whether with() gives the text back as it was given but for the letters the editor drops, so that nobody has to read it again for that. */

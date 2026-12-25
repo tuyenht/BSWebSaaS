@@ -44,6 +44,7 @@ it('refuses a text that would cost the parser too much, at once and in both read
     'more bytes than are read' => [fn (): string => str_repeat('a', OldHtmlScan::MAX_BYTES + 1), OldHtmlLimit::Bytes],
     'formatting left open before many paragraphs' => [fn (): string => '<p>'.oldHtmlPieces(450, fn (int $i): string => "<b a=$i>").'</p>'.str_repeat('<p>x</p>', 1000), OldHtmlLimit::Copied],
     'one long attribute left open before many paragraphs' => [fn (): string => '<p><b a="'.str_repeat('a', 100_000).'"></p>'.str_repeat('<p>x</p>', 1000), OldHtmlLimit::Copied],
+    'one long attribute whose signs are written longer than they are read' => [fn (): string => '<p><b class="'.str_repeat('&', 10_000).'">'.str_repeat('<p>a', 3600), OldHtmlLimit::Copied],
     'elements inside each other' => [fn (): string => str_repeat('<div>', 40_000), OldHtmlLimit::Open],
     'attributes of one tag' => [fn (): string => '<p'.oldHtmlPieces(40_000, fn (int $i): string => " a$i").'>x</p>', OldHtmlLimit::Attributes],
     'attributes spread over many body tags' => [fn (): string => oldHtmlPieces(40_000, fn (int $i): string => "<body a$i>"), OldHtmlLimit::Attributes],
@@ -57,6 +58,13 @@ it('refuses a text that would cost the parser too much, at once and in both read
     'signs out of place in a tag' => [fn (): string => '<a '.str_repeat('"', 500_000).'>', OldHtmlLimit::Pieces],
     'slashes in a tag' => [fn (): string => '<a '.str_repeat('/', 500_000).'>', OldHtmlLimit::Pieces],
 ]);
+
+it('refuses a text that is longer than it may be once it is written out', function (): void {
+    $html = '<p>'.str_repeat('& ', 200_000).'</p>';
+
+    expect(WpHtml::of($html, [])->notRead)->toBe(OldHtmlLimit::Copied)->and(WpHtml::of($html, [])->html)->toBe('')
+        ->and(WpHtml::of('<p>'.str_repeat('& ', 100_000).'</p>', [])->notRead)->toBeNull();
+});
 
 it('is not fooled by tags that only look closed', function (string $unit): void {
     [$limit, $seconds] = oldHtmlRefusal(str_repeat($unit, 2000));

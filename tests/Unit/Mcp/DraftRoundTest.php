@@ -12,6 +12,7 @@ use App\Modules\Import\Data\ImportReport;
 use App\Modules\Import\Enums\ImportOutcome;
 use App\Modules\Import\Enums\ImportProblem;
 use App\Modules\Import\Support\ImportedTexts;
+use App\Modules\Import\Support\OldHtmlLimit;
 use App\Modules\Import\Support\SourceAddress;
 use App\Modules\Import\WordPress\SourceHost;
 use App\Modules\Import\WordPress\WpHtml;
@@ -269,7 +270,8 @@ it('leaves out, when told, only a picture import_images does not bring in', func
 
 it('says how a picture is left out, in the tool and in the next step', function (): void {
     expect((new ReflectionProperty(ImportDrafts::class, 'description'))->getDefaultValue())->toContain('while one it can still fetch and has not tried stays pictures_missing')
-        ->and(DraftRound::next(ImportProblem::PicturesMissing))->toContain('for pictures it tried and could not bring in, or cannot fetch (data:, or a path that does not begin with /), ask the person before you send leave_out_pictures')->toContain('take it out of that html');
+        ->and(DraftRound::next(ImportProblem::PicturesMissing))->toContain('for pictures it tried and could not bring in, or cannot fetch (data:, or a path that does not begin with /), ask the person before you send leave_out_pictures')->toContain('a picture of an item typed out, of an old page that cannot be read, or one the old page does not have is never tried, so take it out of the html you send')
+        ->and((new ReflectionProperty(ImportDrafts::class, 'description'))->getDefaultValue())->toContain('take a picture out of html you send when the old page does not have it or cannot be read, or the item is typed out');
 });
 
 it('leaves an item that was imported before to the import, whatever it lacks now', function (): void {
@@ -430,9 +432,14 @@ it('leaves the editor no picture that was not listed', function (string $html): 
     'the name of an element' => '<p<img src="/a.png" data-media-id="5">x</p>',
     'an element named alike' => '<img-slider data-media-id="5"><img src="/a.png"></img-slider>',
     'an end tag' => '</p <img src="/a.png" data-media-id="5">>',
+    'CDATA within the letters of a picture' => '<p>a</p><i<![CDATA[m]]>g data-media-id=5><p>b</p>', 'CDATA with a picture in it' => '<![CDATA[<img src=/a.png data-media-id=5>]]>',
     'a comment' => '<!-- <img data-media-id="5"> -->', 'an instruction' => '<?x <img data-media-id="5"> ?>', 'no comment' => '</ <img data-media-id="5">>',
     'a drawing' => '<svg><g title="<img src=/a.png data-media-id=5>"></g></svg>', 'an old name' => '<image src="/a.png" data-media-id="5">', 'in capitals' => '<IMG SRC="/a.png" DATA-MEDIA-ID=5>',
 ]);
+
+it('refuses a text with a picture that is longer than it may be once it is written out', function (): void {
+    expect(TextPictures::of('<img src="/a.png"><p>'.str_repeat('& ', 200_000).'</p>'))->toBe(OldHtmlLimit::Copied);
+});
 
 it('gives a text without pictures back as it was, coded signs too', function (string $html): void {
     expect(TextPictures::of($html)?->isUntouched())->toBeTrue()->and(TextPictures::of($html)->with([]))->toBe($html);

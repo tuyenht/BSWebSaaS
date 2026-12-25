@@ -528,7 +528,7 @@ final readonly class DraftRound
             ImportProblem::EntryLive => 'no language can be added to it by an import: tell the person.',
             ImportProblem::LeftoverCodes => 'ask the person, then send html with the text visitors see on the old page, without these codes.',
             ImportProblem::CategoryInvalid => 'send the category of a post as its ulid from get_website; a page has none.',
-            ImportProblem::PicturesMissing => 'call import_images for this item until goes_on is false, then send it again; for pictures it tried and could not bring in, or cannot fetch (data:, or a path that does not begin with /), ask the person before you send leave_out_pictures. One in html you sent that the old page does not have is never tried: take it out of that html.',
+            ImportProblem::PicturesMissing => 'call import_images for this item until goes_on is false, then send it again; for pictures it tried and could not bring in, or cannot fetch (data:, or a path that does not begin with /), ask the person before you send leave_out_pictures. import_images reads old pages only: a picture of an item typed out, of an old page that cannot be read, or one the old page does not have is never tried, so take it out of the html you send.',
             ImportProblem::FieldsInvalid => 'correct what the problem names: send that field yourself (an empty excerpt or description is allowed), after the person agrees to a changed text.',
             ImportProblem::PlanFull, ImportProblem::Forbidden, ImportProblem::WebsiteClosed => 'stop and tell the person.',
             ImportProblem::NotReached => match (true) {

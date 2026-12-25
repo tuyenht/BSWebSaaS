@@ -74,7 +74,11 @@ final readonly class WpHtml
             }
         }
 
-        $html = OldHtml::withoutPiledMarks(trim($body->innerHTML));
+        $written = OldHtml::written($body);
+        if ($written instanceof OldHtmlLimit) {
+            return new self('', 0, [], $written);
+        }
+        $html = OldHtml::withoutPiledMarks(trim($written));
 
         return new self($html, $forms, array_values($files), isEmpty: self::showsNothing($body));
     }
