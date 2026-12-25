@@ -77,7 +77,7 @@
     {{-- Sidebar (Velzon dark vertical). `admin-sidebar` is the [data-layout-position] flip hook. --}}
     @php
         // Two columns: the menu's entries as icons, the chosen entry's own list beside them. The open page's entry is
-        // chosen; when it has no list, there is no second column on that page.
+        // chosen; when it has no list, there is no second column on that page until the member asks for one.
         $menuEntries = collect($navSections)->flatMap(fn ($section) => $section->items);
         $chosenGroup = $menuEntries->first(fn ($item) => $item->hasChildren() && $item->active)?->key ?? '';
         $groupNames = $menuEntries->filter(fn ($item) => $item->hasChildren())->mapWithKeys(fn ($item) => [$item->key => $item->label])->all();
@@ -116,8 +116,8 @@
         {{-- Two columns: what stands above the chosen entry's list: the full logo in the top bar's height and the entry's
              name, which its list carries too. Over the page the column lies on the menu button: a second press on that spot
              closes it. The rail's icons name themselves in one bubble (hover and focus). --}}
-        <div class="nav-column" aria-hidden="true">
-            <div class="nav-column-logo" @click="column && close()">
+        <div class="nav-column" @click="column && close()" aria-hidden="true">
+            <div class="nav-column-logo">
                 <a href="{{ route('admin.dashboard') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.dashboard') }}" tabindex="-1"><x-bs-admin::brand-logo /></a>
             </div>
             <p class="nav-column-title" x-text="names[group] ?? ''">{{ $groupNames[$chosenGroup] ?? '' }}</p>

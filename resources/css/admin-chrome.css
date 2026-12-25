@@ -743,8 +743,8 @@
 .nav-more { display: none; }
 
 /* The menu lying over the page (the drawer, or the second column) covers a list's selection bar too: the bar steps
-   down to the top bar's level, under the menu and its dimmed backdrop. */
-.admin-shell-wrapper:has(> .admin-sidebar[role='dialog']) [data-bulk-bar] { z-index: 20; }
+   down to just under the top bar (20), which a bar that scrolls with its list goes behind. */
+.admin-shell-wrapper:has(> .admin-sidebar[role='dialog']) [data-bulk-bar] { z-index: 19; }
 
 @media (min-width: 64rem) {
     :root[data-layout='horizontal'] { --sidebar-width: 0px; }

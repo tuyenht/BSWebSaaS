@@ -52,7 +52,7 @@ beforeEach(() => {
     menu.$nextTick = (fn) => Promise.resolve().then(() => fn?.());
     menu.column = false;
     menu.closed = 0;
-    menu.close = () => { menu.closed++; menu.column = false; };
+    menu.close = () => { menu.closed++; menu.column = false; watched.column?.(false); };
     menu.init();
 });
 const row = () => Array.from(document.querySelectorAll('nav > ul > li')).map((li) => li.dataset.navTop);
@@ -310,6 +310,7 @@ test('two columns, only the icons, on a page whose entry has no list: every list
         assert.deepEqual([menu.group, menu.column, menu.columnShown, menu.from], ['pages', true, true, fold], 'the first list, over the page');
         menu.toggleColumn(fold);
         assert.deepEqual([menu.column, menu.columnShown], [false, false]);
+        assert.equal(menu.group, '', 'closed, it is not chosen any more: more room does not bring it back');
         menu.choose('posts', top('posts'));
         assert.deepEqual([menu.group, menu.column, menu.columnShown], ['posts', true, true], 'an entry pressed opens its list the same way');
         menu.toggleColumn(fold);
@@ -317,6 +318,11 @@ test('two columns, only the icons, on a page whose entry has no list: every list
         assert.deepEqual([menu.group, menu.columnShown], ['posts', true], 'the list chosen last comes back');
         menu.toggleColumn(fold);
         assert.deepEqual([menu.columnShown, theme.folded, theme.toggled], [false, folded, 0], 'the size choice is as it was');
+        menu.toggleColumn(fold);
+        Object.assign(menu, { wide: true, column: false });
+        theme.folded = false;
+        watched.column(false);
+        assert.deepEqual([menu.group, menu.columnShown], ['posts', true], 'open when the room came: it stands beside the page');
     }
 });
 

@@ -69,6 +69,9 @@ export function bsAdminMenu(group = '', names = {}) {
                 this.fit();
             });
             this.$watch('beside', () => (this.column = false));
+            // a list closed over a page whose own entry has none is not chosen any more: it does not come back by itself
+            // beside the page when there is room again
+            this.$watch('column', (open) => !open && !this.beside && this.home === '' && this.leave());
             this.$watch('columnShown', (shown) => (this.listed = shown));
             this.listed = this.columnShown;
             this.$watch('$store.adminTheme.state.text_size', () => this.fit());
@@ -118,6 +121,11 @@ export function bsAdminMenu(group = '', names = {}) {
             return this.group !== '' && (this.beside || this.column);
         },
 
+        leave() {
+            this.last = this.group || this.last;
+            this.group = '';
+        },
+
         choose(key, button) {
             const same = this.group === key && this.columnShown;
             this.tip = '';
@@ -145,8 +153,7 @@ export function bsAdminMenu(group = '', names = {}) {
                 this.column = false;
                 this.$store.adminTheme.toggleSidebar();
             } else if (this.beside) {
-                this.last = key;
-                this.group = this.group === '' ? key : '';
+                this.group === '' ? (this.group = key) : this.leave();
             } else if (this.columnShown) {
                 this.close();
             } else {

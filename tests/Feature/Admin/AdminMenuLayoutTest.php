@@ -98,6 +98,17 @@ it('opens the second column on a page whose entry has a list, with that entry ch
         ->and(trim((string) $dom->querySelector('.nav-column-title')?->textContent))->toBe($chosen[0]->querySelector('button')?->getAttribute('aria-label'));
 });
 
+it('closes a second column over the page by a second press where the menu button was, never by going to the dashboard', function (): void {
+    $dom = amlPage((string) $this->actingAs(amlOwner('twocolumn'))->get('http://demo.platform.test/admin/pages')->assertOk()->getContent());
+    $column = $dom->querySelector('#admin-sidebar .nav-column');
+
+    // the logo and the name fill what lies over the top bar, with or without a band above it; the list is outside
+    expect($column?->getAttribute('@click'))->toBe('column && close()')
+        ->and(array_map(static fn (Element $part): string => (string) $part->getAttribute('class'), iterator_to_array($column->children)))->toBe(['nav-column-logo', 'nav-column-title'])
+        ->and($column->querySelector('.nav-column-logo > a'))->not->toBeNull()
+        ->and(file_get_contents(resource_path('css/admin-chrome.css')))->toContain('.admin-sidebar[data-column-over] .nav-column-logo > a { pointer-events: none; }');
+});
+
 it('leaves the second column out on a page whose entry has no list', function (): void {
     $dom = amlPage((string) $this->actingAs(amlOwner('twocolumn'))->get('http://demo.platform.test/admin/users')->assertOk()->getContent());
 
@@ -176,5 +187,5 @@ it('puts a list\'s selection bar under a menu that lies over the page, in the dr
     // the menu is a dialog exactly while it lies over the page; the stylesheet follows that
     expect($aside?->getAttribute(':role'))->toBe("(open && mobile) || column ? 'dialog' : null")
         ->and((string) file_get_contents(resource_path('css/admin-chrome.css')))
-        ->toContain(".admin-shell-wrapper:has(> .admin-sidebar[role='dialog']) [data-bulk-bar] { z-index: 20; }");
+        ->toContain(".admin-shell-wrapper:has(> .admin-sidebar[role='dialog']) [data-bulk-bar] { z-index: 19; }");
 });
