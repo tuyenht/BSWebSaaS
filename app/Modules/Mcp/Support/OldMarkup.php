@@ -1,0 +1,185 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Mcp\Support;
+
+use App\Modules\Import\Support\OldHtml;
+use App\Modules\Import\Support\OldHtmlLimit;
+use App\Modules\Shared\Support\Cast;
+use Dom\Element;
+use Dom\Text;
+
+/**
+ * The text of an old page as simple HTML, for an application to read: headings, paragraphs, lists, tables, line
+ * breaks and links, no attribute but href, every other text escaped. Written anew from what was read, so that
+ * nothing of the old page's own markup is passed on; hidden e-mail addresses and the name of the tag around the
+ * text are taken out before (OldText::lines), of a link's address too. Given as pieces, a tag or a block each,
+ * that put together are the whole text. Nothing is fetched.
+ */
+final readonly class OldMarkup
+{
+    private const array LEFT_OUT = ['script', 'style', 'noscript', 'svg', 'form', 'template', 'iframe', 'object', 'video', 'audio', 'select', 'textarea', 'button'];
+
+    /** Written as they are; their texts stand inside. */
+    private const array KEPT = ['ul', 'ol', 'li', 'table', 'tr', 'td', 'th'];
+
+    private const array HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+
+    /** Elements that end the text before them and leave no tag of their own. */
+    private const array BLOCKS = [
+        'p', 'div', 'section', 'article', 'header', 'footer', 'nav', 'aside', 'main', 'dl', 'dt', 'dd', 'thead', 'tbody', 'tfoot', 'caption', 'figure',
+        'figcaption', 'blockquote', 'pre', 'hr', 'address', 'center', 'details', 'dialog', 'fieldset', 'hgroup', 'legend', 'menu', 'search', 'summary',
+    ];
+
+    /** The addresses a link may lead to: a web page, a place on this one or a path, a phone number. */
+    private const string LINK = '~\A(?:https?://|tel:|(?![^/?#:]*+:))~i';
+
+    /** @return list<string>|OldHtmlLimit the pieces in their order, or the limit the text passes */
+    public static function pieces(string $html): array|OldHtmlLimit
+    {
+        $body = OldHtml::body($html);
+        if ($body instanceof OldHtmlLimit) {
+            return $body;
+        }
+        $pieces = [];
+        /** @var list<array{string, string|null}> $run the texts since the last block ended, each with the link it is in */
+        $run = [];
+        $open = [];
+        $heading = null;
+        $link = null;
+        $end = static function () use (&$pieces, &$run, &$open, &$heading): void {
+            $text = self::inline($run);
+            $run = [];
+            if ($text === '') {
+                return;
+            }
+            $place = $open === [] ? null : $open[count($open) - 1];
+            $pieces[] = match (true) {
+                $heading !== null => "<{$heading}>{$text}</{$heading}>",
+                in_array($place, ['li', 'td', 'th'], true) => ($pieces !== [] && preg_match('~\A<(?:li|td|th)>\z~', $pieces[count($pieces) - 1]) === 1 ? '' : '<br>').$text,
+                in_array($place, ['ul', 'ol'], true) => "<li>{$text}</li>",
+                in_array($place, ['table', 'tr'], true) => "<caption>{$text}</caption>",
+                default => "<p>{$text}</p>",
+            };
+        };
+
+        // walked without recursion: a text may be nested deeper than the stack is
+        $node = $body->firstChild;
+        while ($node !== null) {
+            if ($node instanceof Text) {
+                $run[] = [$node->data, $link === null ? null : Cast::string($link->getAttribute('href'))];
+            } elseif ($node instanceof Element) {
+                $tag = strtolower($node->localName);
+                if ($tag === 'br') {
+                    $run[] = ["\n", null];
+                } elseif (in_array($tag, self::LEFT_OUT, true)) {
+                    $run[] = [' ', null];
+                } else {
+                    if (self::endsText($tag)) {
+                        $end();
+                    }
+                    if (in_array($tag, self::KEPT, true)) {
+                        $pieces[] = "<{$tag}>";
+                        $open[] = $tag;
+                    } elseif (in_array($tag, self::HEADINGS, true)) {
+                        $heading = $tag;
+                    } elseif ($tag === 'a' && $node->hasAttribute('href')) {
+                        $link = $node;
+                    }
+                    if ($node->firstChild !== null) {
+                        $node = $node->firstChild;
+
+                        continue;
+                    }
+                    self::close($node, $tag, $end, $pieces, $open, $heading, $link);
+                }
+            }
+            while ($node->nextSibling === null) {
+                $node = $node->parentNode;
+                if ($node === null || $node === $body) {
+                    break 2;
+                }
+                if ($node instanceof Element) {
+                    self::close($node, strtolower($node->localName), $end, $pieces, $open, $heading, $link);
+                }
+            }
+            $node = $node->nextSibling;
+        }
+        $end();
+
+        return $pieces;
+    }
+
+    /**
+     * What ends with an element.
+     *
+     * @param  callable(): void  $end
+     * @param  list<string>  $pieces
+     * @param  list<string>  $open
+     */
+    private static function close(Element $element, string $tag, callable $end, array &$pieces, array &$open, ?string &$heading, ?Element &$link): void
+    {
+        if (self::endsText($tag)) {
+            $end();
+        }
+        if (in_array($tag, self::KEPT, true)) {
+            $pieces[] = "</{$tag}>";
+            array_pop($open);
+        } elseif (in_array($tag, self::HEADINGS, true)) {
+            $heading = null;
+        } elseif ($element === $link) {
+            $link = null;
+        }
+    }
+
+    private static function endsText(string $tag): bool
+    {
+        return in_array($tag, self::KEPT, true) || in_array($tag, self::HEADINGS, true) || in_array($tag, self::BLOCKS, true);
+    }
+
+    /**
+     * One block's texts with their links. An e-mail address that only stands there once the texts are read
+     * together («thu» as a link, «@mail.example» after it) costs the block its links, for it has to go.
+     *
+     * @param  list<array{string, string|null}>  $run
+     */
+    private static function inline(array $run): string
+    {
+        $joined = [];
+        foreach ($run as [$text, $href]) {
+            $last = count($joined) - 1;
+            if ($last >= 0 && $joined[$last][1] === $href) {
+                $joined[$last][0] .= $text;
+            } else {
+                $joined[] = [$text, $href];
+            }
+        }
+        $whole = OldText::lines(implode('', array_column($joined, 0)));
+        if (trim($whole) === '') {
+            return '';
+        }
+        if (count($joined) > 1) {
+            $safe = array_map(static fn (array $one): array => [OldText::lines($one[0]), $one[1]], $joined);
+            $joined = self::squeezed(implode('', array_column($safe, 0))) === self::squeezed($whole) ? $safe : [[$whole, null]];
+        } else {
+            $joined = [[$whole, $joined[0][1]]];
+        }
+
+        $html = '';
+        foreach ($joined as [$text, $href]) {
+            $text = str_replace("\n", '<br>', htmlspecialchars($text, ENT_NOQUOTES, 'UTF-8'));
+            $address = $href === null ? '' : (string) OldText::clean($href, OldText::ADDRESS);
+            $html .= $address === '' || trim($text) === '' || preg_match(self::LINK, $address) !== 1 ? $text
+                : '<a href="'.htmlspecialchars($address, ENT_COMPAT, 'UTF-8').'">'.$text.'</a>';
+        }
+
+        return trim($html);
+    }
+
+    /** Without the spaces, of which two texts cleaned apart may keep one more where they meet. */
+    private static function squeezed(string $text): string
+    {
+        return str_replace([' ', "\n"], '', $text);
+    }
+}

@@ -39,12 +39,6 @@ abstract class WebsiteTool extends Tool
     private const string LANGUAGE = 'vi';
 
     /**
-     * The most characters of the list in an answer: an application refuses an answer it finds too long, and could
-     * then not get past it, the place to go on from being inside. A little is left for the fields around the list.
-     */
-    protected const int LIST = 22_000;
-
-    /**
      * The rules of every field the tool takes; a field that is not here is refused, and so is an empty text
      * whatever the rules say: they skip one, and it would be searched for as it stands. No value is null, or
      * the field left out.
@@ -142,26 +136,5 @@ abstract class WebsiteTool extends Tool
         }
 
         return $wrong === [] ? $input : throw ToolRefused::fields(array_values(array_unique(array_map(strval(...), $wrong))));
-    }
-
-    /**
-     * The first of $rows, as many as an answer has room for; always one at least.
-     *
-     * @template TRow of array<string, mixed>
-     *
-     * @param  list<TRow>  $rows
-     * @return list<TRow>
-     */
-    final protected function fitting(array $rows): array
-    {
-        $length = 0;
-        foreach ($rows as $place => $row) {
-            $length += mb_strlen(json_encode($row, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'UTF-8') + 1;
-            if ($length > self::LIST && $place > 0) {
-                return array_slice($rows, 0, $place);
-            }
-        }
-
-        return $rows;
     }
 }

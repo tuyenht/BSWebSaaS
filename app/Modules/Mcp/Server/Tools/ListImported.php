@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Mcp\Server\Tools;
 
 use App\Modules\Import\Support\ImportedItems;
+use App\Modules\Mcp\Support\AnswerLength;
 use App\Modules\Mcp\Support\Connection;
 use App\Modules\Mcp\Support\OldText;
 use App\Modules\Mcp\Support\PageCursor;
@@ -70,7 +71,7 @@ final class ListImported extends WebsiteTool
             $cursor === null ? 0 : $this->cursors->read($cursor, $this->name(), $connection->siteId()),
         );
 
-        $items = $this->fitting(array_map(static fn (array $item): array => [
+        $items = AnswerLength::fitting(array_map(static fn (array $item): array => [
             'kind' => $item['kind'],
             'locale' => $item['locale'],
             'outcome' => $item['outcome'],
@@ -82,7 +83,7 @@ final class ListImported extends WebsiteTool
                 'link' => OldText::clean($item['link'], OldText::ADDRESS),
                 'problem' => OldText::clean($item['problem'], OldText::PROBLEM),
             ],
-        ], $page['items']));
+        ], $page['items']), ['items' => [], 'cursor' => $this->cursors->write($this->name(), $connection->siteId(), PHP_INT_MAX)]);
         // a page cut short goes on after the last item that fitted
         $next = count($items) < count($page['items']) ? $page['numbers'][count($items) - 1] : $page['next'];
 

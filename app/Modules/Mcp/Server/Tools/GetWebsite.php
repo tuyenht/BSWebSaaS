@@ -6,6 +6,7 @@ namespace App\Modules\Mcp\Server\Tools;
 
 use App\Modules\Import\Support\ImportedItems;
 use App\Modules\Import\Support\ImportTargets;
+use App\Modules\Mcp\Support\AnswerLength;
 use App\Modules\Mcp\Support\CallLimits;
 use App\Modules\Mcp\Support\Connection;
 use App\Modules\Mcp\Support\OldText;
@@ -43,18 +44,19 @@ final class GetWebsite extends WebsiteTool
     protected function answer(Connection $connection, array $input): array
     {
         $targets = $this->targets->for($connection->person);
-        $categories = $this->fitting($targets['categories']);
-
-        return [
+        $answer = [
             ...$targets,
             'name' => OldText::clean($targets['name'], self::NAME),
-            'categories' => $categories,
-            'more' => $targets['more'] || count($categories) < count($targets['categories']),
+            'categories' => [],
             'limits' => [
                 'calls_a_minute_per_person' => CallLimits::PER_PERSON,
                 'calls_a_minute_per_website' => CallLimits::PER_WEBSITE,
                 'imported_items_a_page' => ImportedItems::PER_PAGE,
             ],
         ];
+        $answer['categories'] = AnswerLength::fitting($targets['categories'], $answer);
+        $answer['more'] = $targets['more'] || count($answer['categories']) < count($targets['categories']);
+
+        return $answer;
     }
 }

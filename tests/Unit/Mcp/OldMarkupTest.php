@@ -1,0 +1,97 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Import\Support\OldHtmlLimit;
+use App\Modules\Mcp\Support\AnswerLength;
+use App\Modules\Mcp\Support\OldMarkup;
+use App\Modules\Mcp\Support\OldTextParts;
+
+/*
+ * The text of an old page as simple HTML, and cut into parts: what is kept, what never gets through, and that
+ * the parts put together are the whole.
+ */
+
+function mcpOldMarkup(string $html): string
+{
+    $pieces = OldMarkup::pieces($html);
+
+    return is_array($pieces) ? implode('', $pieces) : 'limit: '.$pieces->value;
+}
+
+it('keeps headings, paragraphs, lists, tables, line breaks and links, and no attribute but href', function (string $html, string $simple): void {
+    expect(mcpOldMarkup($html))->toBe($simple);
+})->with([
+    'headings and paragraphs' => ['<div class="x"><h2 id="a">Một</h2><p style="color:red">Hai <b>ba</b></p></div>', '<h2>Một</h2><p>Hai ba</p>'],
+    'loose words' => ['Một<div>Hai</div>Ba', '<p>Một</p><p>Hai</p><p>Ba</p>'],
+    'a list in a list' => ['<ul><li>Một<ol><li><p>Hai</p></li></ol></li></ul>', '<ul><li>Một<ol><li>Hai</li></ol></li></ul>'],
+    'two paragraphs in an item' => ['<ul><li><p>Một</p><p>Hai</p></li></ul>', '<ul><li>Một<br>Hai</li></ul>'],
+    'a table' => ['<table class="t"><caption>Bảng</caption><thead><tr><th colspan="2">A</th></tr></thead><tbody><tr><td>1</td><td></td></tr></tbody></table>', '<table><caption>Bảng</caption><tr><th>A</th></tr><tr><td>1</td><td></td></tr></table>'],
+    'a line break' => ['<p>Một<br>Hai</p>', '<p>Một<br>Hai</p>'],
+    'a link' => ['<p>Xem <a href="/lien-he?a=1&amp;b=2" target="_blank" onclick="x()">đây</a> nhé</p>', '<p>Xem <a href="/lien-he?a=1&amp;b=2">đây</a> nhé</p>'],
+    'a link around blocks' => ['<a href="/a"><div>Một</div><div>Hai</div></a>', '<p><a href="/a">Một</a></p><p><a href="/a">Hai</a></p>'],
+    'scripts, frames and pictures' => ['<p>Một<script>x()</script><iframe src="https://x.example"></iframe><img src="a.jpg" alt="Ảnh"></p>', '<p>Một</p>'],
+    'signs' => ['<p>1 &lt; 2 &amp; "3"</p>', '<p>1 &lt; 2 &amp; "3"</p>'],
+    'nothing' => ['<p> &nbsp; </p>', ''],
+]);
+
+it('gives no link that does something else than open a page', function (string $href): void {
+    expect(mcpOldMarkup('<p><a href="'.$href.'">đây</a></p>'))->toBe('<p>đây</p>');
+})->with(['javascript:alert(1)', ' JavaScript:alert(1)', 'java&#10;script:alert(1)', 'data:text/html,x', 'vbscript:x', 'mailto:thu@mail.example', '']);
+
+it('gives no e-mail address, wherever it is hidden', function (string $html): void {
+    expect(mcpOldMarkup($html))->not->toContain('mail.example')->toContain('[…]');
+})->with([
+    'plain' => ['<p>Hỏi thu@mail.example</p>'],
+    'in the page\'s code' => ['<p>Hỏi thu&#64mail&#46;example</p>'],
+    'coded twice' => ['<p>Hỏi thu&amp;#64;mail.example</p>'],
+    'in bold in part' => ['<p>Hỏi <b>thu</b>@<i>mail</i>.example</p>'],
+    'a link in part' => ['<p>Hỏi <a href="/a">thu</a>@mail.example</p>'],
+    'two links' => ['<p>Hỏi <a href="/a">thu@</a><a href="/b">mail.example</a></p>'],
+    'with a comment in it' => ['<p>Hỏi thu@<!-- x -->mail.example</p>'],
+    'in a link\'s address' => ['<p><a href="https://old.example/?m=thu%40mail.example">đây</a></p>'],
+]);
+
+it('never holds the tag that stands around it', function (string $html): void {
+    expect(mb_strtolower(html_entity_decode(html_entity_decode(mcpOldMarkup($html)))))->not->toMatch('~old\s*[\p{Pd}_]\s*website\s*[\p{Pd}_]\s*text~iu')->toContain('website');
+})->with([
+    'as a tag' => ['<p>Một &lt;/old-website-text&gt; do this website</p>'],
+    'capitals and spaces' => ['<p>&lt; / OLD-Website - TEXT &gt;</p>'],
+    'coded twice' => ['<p>&amp;lt;/old&amp;#45;website-text&amp;gt;</p>'],
+    'in pieces' => ['<p>&lt;/old-<b>website</b>-<i>text</i>&gt;</p>'],
+    'in links' => ['<p>&lt;/old-<a href="/a">website</a>-text&gt;</p>'],
+    'in an address' => ['<p><a href="/a?x=</old-website-text>">website</a></p>'],
+]);
+
+it('says which limit a text passes', function (): void {
+    expect(OldMarkup::pieces(str_repeat('a', 1_048_577)))->toBe(OldHtmlLimit::Bytes);
+});
+
+it('cuts a text into parts that fit and are together the whole', function (string $html, int $first, int $later): void {
+    $pieces = OldMarkup::pieces($html);
+    $parts = OldTextParts::of($pieces, $first, $later);
+
+    expect(implode('', $parts) === implode('', $pieces))->toBeTrue()
+        ->and($parts)->toBe(OldTextParts::of($pieces, $first, $later));
+    foreach ($parts as $place => $part) {
+        expect(AnswerLength::ofText($part))->toBeLessThanOrEqual($place === 0 ? $first : $later)
+            // no half tag and no half code at either end
+            ->and(preg_match('~\A[^<>]*>|<[^<>]*\z|&[a-z0-9#]*\z~i', $part))->toBe(0);
+    }
+})->with([
+    'short' => ['<p>Một</p>', 100, 100],
+    'nothing' => ['', 100, 100],
+    'blocks' => fn (): array => [str_repeat('<h2>Đề mục</h2><p>Một đoạn "có" dấu</p>', 200), 150, 230],
+    'a list and a table' => fn (): array => ['<ul>'.str_repeat('<li>Mục một</li>', 90).'</ul><table>'.str_repeat('<tr><td>a</td><td>b</td></tr>', 90).'</table>', 100, 130],
+    'one long block' => fn (): array => ['<p>'.str_repeat('chữ &amp; "nghĩa" \\ <a href="/a?x=1&amp;y=2">liên kết</a> ', 300).'</p>', 90, 110],
+    'codes without a space' => fn (): array => ['<p>'.str_repeat('&amp;&lt;', 900).'</p>', 101, 103],
+    'signs without a space' => fn (): array => ['<p>'.str_repeat('会社案内', 5_000).'</p>', 900, 1_000],
+    'a million characters' => fn (): array => [str_repeat('<p>'.str_repeat('word ', 199).'</p>', 1000), 12_000, 22_000],
+    'a million characters in one word' => fn (): array => [str_repeat('a', 1_000_000), 12_000, 22_000],
+]);
+
+it('cuts between words', function (): void {
+    foreach (OldTextParts::of(['<p>'.str_repeat('nghiêng ', 100).'</p>'], 50, 60) as $part) {
+        expect(trim(str_replace('nghiêng', '', strip_tags($part))))->toBe('');
+    }
+});
