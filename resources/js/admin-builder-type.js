@@ -4,14 +4,17 @@
 // and «Hoàn tác» work as when it is typed there. While the words are being typed the page is not drawn
 // again and no step is recorded; when it ends the field is sent once: one step.
 //
-// The field is never guessed: the page names the field it drew the words from (WordMarks), that field and no
-// other value of the block holds them, and they stand once in the block on the page. Anything else — the same
-// words twice, words the theme says by itself — leaves the page as it was, the field only marked.
+// The field is never guessed: the page names the field it drew the words from (WordMarks), and that field holds
+// them. Words said more than once in a block (three slides «Xem thêm») are told apart by the same names: only
+// when the page draws every field that holds them, each once, a list's in the list's order, and nothing else says
+// them. Anything else (one of them not drawn, words the theme says by itself) leaves the page as it was, the
+// field only marked.
 // The cards of a list the website fills by itself (posts, products) answer with where they come from.
-// While a button's words are typed the page shows a small bar; its «Liên kết tới…» ends the typing and
-// leads here to that button's «Khi bấm nút» control in the right panel.
+// While a button's words are typed the page shows a small bar. Its «Liên kết tới…» ends the typing and
+// leads here to that button's «Khi bấm nút» control in the right panel; its «Biểu tượng» ends it and opens
+// the icon dialog for that button (builder/icon-picker).
 
-import { CAP, clean } from './builder-words.js';
+import { CAP, clean, sameFields, TWINS } from './builder-words.js';
 
 const WAIT = 500; // the page's last word on a text it was told to end
 const QUICK = 500; // presses at one place this close together are one double (or triple) press
@@ -29,11 +32,13 @@ export function typeShape(d, blocks) {
     }
     if (d.type === 'done') {
         return d.text.length <= CAP && typeof d.back === 'boolean' && (d.link === undefined || d.link === true)
+            && (d.icon === undefined || (d.icon === true && d.link === undefined))
             && ((d.x === undefined && d.y === undefined) || (count(d.x, -BIG, BIG) && count(d.y, -BIG, BIG)));
     }
 
     return count(d.i, 0, blocks - 1) && d.text.length <= CAP && typeof d.card === 'boolean' && count(d.y, -BIG, BIG)
-        && typeof d.path === 'string' && d.path.length <= 300 && (d.text === '' ? d.path === '' && d.of === 0 : count(d.of, 1, 5000));
+        && typeof d.path === 'string' && d.path.length <= 300 && (d.text === '' ? d.path === '' && d.of === 0 : count(d.of, 1, 5000))
+        && (d.paths === undefined || (Array.isArray(d.paths) && d.paths.length === d.of && d.of <= TWINS && d.paths.every((p) => typeof p === 'string' && p.length <= 300)));
 }
 
 /** Every value of a block's props that says `text`: { path, field } (`items.2.title`, `items.*.title`). */
@@ -46,7 +51,7 @@ function holders(props, text) {
                     go(x, path === '' ? k : `${path}.${k}`, field === '' ? k : `${field}.${/^\d+$/.test(k) ? '*' : k}`, deep + 1);
                 }
             }
-        } else if ((typeof v === 'string' || typeof v === 'number') && clean(v) === text) {
+        } else if ((typeof v === 'string' || typeof v === 'number') && !/_icon(_pos)?$/.test(field) && clean(v) === text) {
             out.push({ path, field });
         }
     };
@@ -58,16 +63,20 @@ function holders(props, text) {
 /**
  * The field of a block that holds the words clicked: its path, or null when it is not certain.
  * `texts` names the block type's plain-text fields; `path` is the field the page drew the words from,
- * `of` how many of the block's texts on the page say the same.
+ * `of` how many of the block's texts on the page say the same, `paths` their fields in the page's order when
+ * there are several.
  */
-export function fieldOf(props, texts, { text, path, of }) {
-    const same = text === '' || of !== 1 || !Array.isArray(texts) ? [] : holders(props, text);
+export function fieldOf(props, texts, { text, path, of, paths }) {
+    const same = text === '' || !Array.isArray(texts) ? [] : holders(props, text);
+    if (same.length !== of || !same.some((h) => h.path === path) || !same.every((h) => texts.includes(h.field))) {
+        return null;
+    }
 
-    return same.length === 1 && same[0].path === path && texts.includes(same[0].field) ? path : null;
+    return of === 1 || (Array.isArray(paths) && sameFields(same.map((h) => h.path), paths)) ? path : null;
 }
 
-/** The words of a block that can be typed in on the page, for the ring the mouse shows around them. */
-export function typeable(props, texts) {
+/** The words a block's values say, each once. */
+function wordsOf(props) {
     const out = new Set();
     const go = (v, deep) => {
         if (v !== null && typeof v === 'object' && deep < 6) {
@@ -78,11 +87,19 @@ export function typeable(props, texts) {
     };
     go(props, 0);
 
-    return Array.from(out).slice(0, 300).filter((text) => {
-        const same = holders(props, text);
+    return Array.from(out).slice(0, 300);
+}
 
-        return fieldOf(props, texts, { text, path: same[0]?.path, of: 1 }) !== null;
-    });
+/** The words of a block that can be typed in on the page, for the ring the mouse shows around them. */
+export function typeable(props, texts) {
+    return wordsOf(props).filter((text) => fieldOf(props, texts, { text, path: holders(props, text)[0]?.path, of: 1 }) !== null);
+}
+
+/** The words several of its fields say, for the same ring: [[words, the fields that hold them], …]. */
+export function twinsOf(props, texts) {
+    return wordsOf(props).map((text) => [text, holders(props, text)])
+        .filter(([, same]) => same.length > 1 && same.length <= TWINS && same.every((h) => texts.includes(h.field)))
+        .map(([text, same]) => [text, same.map((h) => h.path)]);
 }
 
 /** The input of a field in the right panel, by its wire:model; null when it is not drawn or not to be typed in. */
@@ -105,7 +122,7 @@ function buttonOf(panel, i, path) {
 // A press on the page's bar at (x, y) of this window: what goes on from it (a double click, quick taps at one
 // place) lands here once a drawer, its scrim or the block's toolbar came over that place, and does nothing. The
 // next press of its own is heard, and ends this; so does the function given back
-function alone(x, y) {
+function alone(x, y, stopped) {
     const kinds = ['pointerdown', 'mousedown', 'click'];
     let last = new Event('now').timeStamp; // the clock the presses are told by
     let again = false;
@@ -118,6 +135,7 @@ function alone(x, y) {
         }
         if (down ? quick : e.detail > 1 || (e.detail > 0 && (again || quick))) {
             last = e.timeStamp;
+            stopped();
             e.preventDefault();
             e.stopImmediatePropagation();
         } else if (!down && e.detail > 0) {
@@ -125,6 +143,11 @@ function alone(x, y) {
         }
     };
     kinds.forEach((kind) => window.addEventListener(kind, hear, true));
+    // the page stopped one: the quiet time goes on from it here too
+    off.more = () => {
+        last = new Event('now').timeStamp;
+        stopped();
+    };
 
     return off;
 }
@@ -148,6 +171,25 @@ export function emptyKey(path) {
     return Object.hasOwn(known, field) ? known[field] : 'ie_any';
 }
 
+// the box that holds a field of a block, and the field's key there
+function holder(props, path) {
+    const keys = path.split('.');
+    const key = keys.pop();
+
+    return [keys.reduce((box, k) => box?.[k], props), key];
+}
+
+// everything a block says but one field: two that differ are not the same block with other words typed there
+export function restOf(props, path) {
+    const copy = JSON.parse(JSON.stringify(props ?? {}));
+    const [box, key] = holder(copy, path);
+    if (box) {
+        delete box[key];
+    }
+
+    return JSON.stringify(copy);
+}
+
 /** One field of one block; a block without an id of its own goes by its place. */
 const fieldKey = (t) => `${t.id ?? `#${t.i}`}|${t.path}`;
 
@@ -164,11 +206,14 @@ export function typeParts({ mark }) {
         // the last click on words (a count), and whether one waits for what was typed before to be sent
         asks: 0,
         asking: false,
-        // «Liên kết tới…» on its way to the control (how many): the focus goes there, not back to the page
+        // «Liên kết tới…» or «Biểu tượng» on its way (how many, and for which block): the focus goes where it
+        // leads, not back to the page
         linking: 0,
+        linkFor: null,
         // until when a press on the page's bar may go on as a double one, and what stops listening for it
         barUntil: 0,
         barOff: null,
+        barWait: null,
         // the member was told that typing on the page is not available
         offSaid: false,
         // the fields whose words typed on the page were not kept, each with what was said of it, until a press
@@ -188,7 +233,7 @@ export function typeParts({ mark }) {
         // the chosen block's words the page may put its ring around
         typeTell() {
             const b = this.sel === null || this.view !== 'frame' || typeof this.names[this.sel] !== 'string' ? null : this.typeProps(this.sel);
-            this.tell('texts', { i: b ? this.sel : -1, list: b ? typeable(b.props, b.texts) : [] });
+            this.tell('texts', { i: b ? this.sel : -1, list: b ? typeable(b.props, b.texts) : [], twins: b ? twinsOf(b.props, b.texts) : [] });
             this.tell('adds', { i: b ? this.sel : -1, list: b ? this.addsNow() : [] });
         },
 
@@ -239,7 +284,12 @@ export function typeParts({ mark }) {
                 return;
             }
             const frame = this.frames[this.shown];
-            const path = b && !this.busy ? (own ? d.path : fieldOf(b.props, b.texts, d)) : null;
+            // which of several equal words these are is known only on a page that shows the block as it is, and
+            // only while the block stays the same: its items may have changed places meanwhile
+            const twin = !own && d.of > 1;
+            const as = twin ? JSON.stringify(b?.props) : '';
+            const moved = () => twin && JSON.stringify(this.typeProps(d.i)?.props) !== as;
+            const path = b && !this.busy && (!twin || this.typeCurrent(frame, this.rev)) ? (own ? d.path : fieldOf(b.props, b.texts, d)) : null;
             const still = () => this.sel === d.i;
             if (path === null || !inputOf(panel, d.i, path)) {
                 if (panel) {
@@ -259,7 +309,7 @@ export function typeParts({ mark }) {
                 return;
             }
             const el = inputOf(panel, d.i, path);
-            if (!el || this.typing || !still() || this.busy || (this.ids[d.i] ?? null) !== id || this.frames[this.shown] !== frame) {
+            if (!el || this.typing || !still() || this.busy || (this.ids[d.i] ?? null) !== id || this.frames[this.shown] !== frame || moved()) {
                 return;
             }
             // a line just added is the last of its field: the lines before it stay as they are
@@ -271,12 +321,12 @@ export function typeParts({ mark }) {
             const item = /^([a-z_]+)\.(\d+)/.exec(path);
             const link = linkOf(path);
             const button = link !== null && buttonOf(panel, d.i, link) ? link : null;
-            this.typing = { ask: d.ask, i: d.i, id, path, button, pre, was: value, last: el.value, said: value, next: null, dirty: this.dirty, sent: false, late: false, held: null, go: null, timer: null };
+            this.typing = { ask: d.ask, i: d.i, id, path, rest: restOf(this.typeProps(d.i)?.props, path), button, pre, was: value, last: el.value, said: value, next: null, dirty: this.dirty, sent: false, late: false, held: null, go: null, timer: null };
             this.tell('edit', {
                 ask: d.ask, value, multi: pre === '' && el.tagName === 'TEXTAREA' && !own, max: el.maxLength > 0 ? el.maxLength - pre.length : null,
                 name: nameOf(el), ph: this.say(emptyKey(path)),
                 // the bar's words; it stands under a block's own button and over one of a list (board 27)
-                ...(button === null ? {} : { bar: { name: this.say('tx_tools'), link: this.say('ie_link'), done: this.say('ie_done'), tip: this.say('ie_done_tip'), under: !path.includes('.') } }),
+                ...(button === null ? {} : { bar: { name: this.say('tx_tools'), link: this.say('ie_link'), icon: this.say('ie_icon'), done: this.say('ie_done'), tip: this.say('ie_done_tip'), under: !path.includes('.') } }),
             });
             if (item) {
                 mark.item(panel, d.i, item[1], Number(item[2]), still);
@@ -294,9 +344,22 @@ export function typeParts({ mark }) {
             }
         },
 
+        // The field is still the one that was opened. Words said once in the block tell that by themselves; for
+        // words another field says too, or said when it was opened (its item may be gone since), or for none at
+        // all, the rest of the block has to be as it was: an item that takes another place meanwhile puts the
+        // same words under the same name
+        typeSame(t) {
+            const props = this.typeProps(t.i)?.props ?? {};
+            const [box, key] = holder(props, t.path);
+            const words = clean(box?.[key]);
+
+            return (words !== '' && holders(props, words).length < 2 && holders(JSON.parse(t.rest), words).length === 0)
+                || restOf(props, t.path) === t.rest;
+        },
+
         // the field being typed in, if it is still there and holds what was typed
         typeField(t) {
-            const el = (this.ids[t.i] ?? null) === t.id ? inputOf(this.typePanel(), t.i, t.path) : null;
+            const el = (this.ids[t.i] ?? null) === t.id && this.typeSame(t) ? inputOf(this.typePanel(), t.i, t.path) : null;
 
             return el && el.value === t.last ? el : null;
         },
@@ -329,15 +392,18 @@ export function typeParts({ mark }) {
             if (d.type === 'typed') {
                 this.typeWrite(t, d.text);
             } else {
-                const to = d.link && !d.back && t.button !== null ? { i: t.i, id: t.id, path: t.button, label: t.path } : null;
+                const to = (d.link || d.icon) && !d.back && t.button !== null ? { i: t.i, id: t.id, path: t.button, label: t.path, rest: t.rest, words: clean((t.pre ?? '') + d.text) } : null;
                 if (d.x !== undefined) {
                     this.barPressed(d);
                 }
                 // said before the typing ends: a page that waited takes its place there
-                this.linking += to ? 1 : 0;
+                if (to) {
+                    this.linking++;
+                    this.linkFor = to;
+                }
                 this.typeEnd(d.back ? null : d.text, d.back);
                 if (to) {
-                    this.typeLink(to).finally(() => {
+                    this[d.icon ? 'typeIcon' : 'typeLink'](to).finally(() => {
                         this.linking--;
                     });
                 }
@@ -347,7 +413,9 @@ export function typeParts({ mark }) {
         barPressed({ x, y }) {
             const at = this.$refs['frame_' + this.shown]?.getBoundingClientRect();
             this.barOff?.();
-            this.barOff = alone((at?.left ?? 0) + x * this.scale, (at?.top ?? 0) + y * this.scale);
+            this.barOff = alone((at?.left ?? 0) + x * this.scale, (at?.top ?? 0) + y * this.scale, () => {
+                this.barUntil = Date.now() + QUICK;
+            });
             this.barUntil = Date.now() + QUICK;
         },
 
@@ -356,48 +424,92 @@ export function typeParts({ mark }) {
         typeWaits(event) {
             const rest = this.barUntil - Date.now();
             if (rest > 0) {
-                setTimeout(() => this.message(event), rest);
+                clearTimeout(this.barWait);
+                this.barWait = setTimeout(() => this.message(event), rest);
             }
 
             return rest > 0;
         },
 
-        // «Liên kết tới…»: once what was typed is sent and the panel drawn again, the button's control,
-        // its group, tab and item opened, scrolled to, the focus on its current kind; in its drawer on a phone.
-        // A second button left with no words and no address has no control: its words' own field then.
-        // What the member went to meanwhile stays: asked again after every wait. A focus on the body or the
-        // page, and the one the drawer opened here gave its close button, is nobody's
-        async typeLink({ i, id, path, label }) {
+        // What the member went to while «Liên kết tới…» or «Biểu tượng» was on its way stays: asked again after
+        // every wait. A focus on the body or the page, and the one the drawer opened here (`at.close`) gave its
+        // close button, is nobody's
+        typeHeld(i, id) {
             const turn = this.asks;
-            let drawer = this.drawer;
-            let close = null;
+            const at = { drawer: this.drawer, close: null };
             const still = () => {
                 const a = document.activeElement;
 
                 return this.open && turn === this.asks && this.sel === i && (this.ids[i] ?? null) === id && !this.typing && !this.busy && !this.writing
-                    && this.drawer === drawer && (!a || a === document.body || a === this.$refs.frame_a || a === this.$refs.frame_b || a === close);
+                    && this.drawer === at.drawer && (!a || a === document.body || a === this.$refs.frame_a || a === this.$refs.frame_b || a === at.close);
             };
+
+            return { at, still };
+        },
+
+        // once what was typed is sent: that button is still the one it was pressed for
+        typeStays({ i, label, rest, words }) {
+            const [box, key] = holder(this.typeProps(i)?.props, label);
+
+            return clean(box?.[key]) === words && this.typeSame({ i, path: label, rest });
+        },
+
+        // «Biểu tượng»: once what was typed is sent, the icon dialog for that button, with what it holds now
+        async typeIcon({ i, id, path, ...of }) {
+            const { still } = this.typeHeld(i, id);
+            if (!still()) {
+                return;
+            }
+            await this.flush();
+            if (!still() || !this.typeStays({ i, ...of })) {
+                return;
+            }
+            const [props, name] = holder(this.blocksNow()[i]?.props, path.replace(/_url$/, ''));
+            const current = typeof props?.[`${name}_icon`] === 'string' ? props[`${name}_icon`] : '';
+            const pos = props?.[`${name}_icon_pos`] === 'before' ? 'before' : 'after';
+            window.dispatchEvent(new window.CustomEvent('bs-icon-pick', { detail: { set: 'buttons', button: `${i}.props.${path}`, i, current, pos } }));
+        },
+
+        // the icon dialog of a button closed: the focus on that block's button on the page, unless the member
+        // has put it elsewhere
+        iconShut(i) {
+            this.$nextTick(() => requestAnimationFrame(() => {
+                const a = document.activeElement;
+                // (the dialog fading away may still hold the focus: that is nobody's too)
+                const free = !a || a === document.body || a === this.$refs.frame_a || a === this.$refs.frame_b || !!a.closest('[data-icon-picker]');
+                if (this.open && this.sel === i && this.shown && free) {
+                    this.$refs['frame_' + this.shown]?.focus();
+                    this.tell('focus', { i, ins: false });
+                }
+            }));
+        },
+
+        // «Liên kết tới…»: once what was typed is sent and the panel drawn again, the button's control,
+        // its group, tab and item opened, scrolled to, the focus on its current kind; in its drawer on a phone.
+        // A second button left with no words and no address has no control: its words' own field then
+        async typeLink({ i, id, path, label, ...of }) {
+            const { at, still } = this.typeHeld(i, id);
             const drawn = () => new Promise((go) => this.$nextTick(() => requestAnimationFrame(go)));
             if (!still()) {
                 return;
             }
             await this.flush();
-            if (!still()) {
+            if (!still() || !this.typeStays({ i, label, ...of })) {
                 return;
             }
-            if (drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
+            if (at.drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
                 this.openDrawer('right', this.$refs['frame_' + this.shown]);
-                drawer = this.drawer;
-                close = this.$refs.rightClose ?? null;
+                at.drawer = this.drawer;
+                at.close = this.$refs.rightClose ?? null;
             }
             await drawn();
             const panel = this.typePanel();
             for (const find of [() => buttonOf(panel, i, path)?.querySelector('.btn-act__cur'), () => inputOf(panel, i, label)]) {
-                const at = still() ? find() : null;
-                if (!at) {
+                const found = still() ? find() : null;
+                if (!found) {
                     continue;
                 }
-                mark.open(panel, i, at);
+                mark.open(panel, i, found);
                 // once its group shows
                 await drawn();
                 const to = still() ? find() : null;

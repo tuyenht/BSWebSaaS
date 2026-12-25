@@ -418,6 +418,52 @@ it('works on the buttons of list items too', function (): void {
     });
 });
 
+it('writes a button\'s icon and its place, for a slide and for a second button too', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $blocks = [
+            ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Một'], ['heading' => 'Hai', 'cta_label' => 'Xem', 'cta2_label' => 'Gọi']]]],
+            ['type' => 'cta', 'props' => ['button_label' => 'A', 'button2_label' => 'B']],
+        ];
+
+        $c = actionBuilder()->set('blocks', $blocks)->assertSeeHtml('data-icon-pos="before"')->assertSeeHtml('data-icon-remove')
+            ->call('setButtonIcon', '0.props.slides.1.cta2_url', 'icon', 'phone');
+        // one call writes that one key and nothing else: one step to undo
+        $blocks[0]['props']['slides'][1]['cta2_icon'] = 'phone';
+        expect($c->get('blocks'))->toBe($blocks);
+
+        $c->call('setButtonIcon', '0.props.slides.1.cta2_url', 'pos', 'before')
+            ->assertSet('blocks.0.props.slides.1.cta2_icon_pos', 'before')
+            ->call('setButtonIcon', '1.props.button2_url', 'icon', 'arrow-right')
+            ->assertSet('blocks.1.props.button2_icon', 'arrow-right')
+            ->assertSet('blocks.1.props.button_icon', null)
+            ->call('setButtonIcon', '1.props.button2_url', 'icon', '');
+        expect($c->get('blocks')[1]['props'])->not->toHaveKey('button2_icon');
+    });
+});
+
+it('writes no icon for a path without such a button or a value outside the set', function (string $path, string $field, string $value): void {
+    app(Tenancy::class)->enter(1, function () use ($path, $field, $value): void {
+        $blocks = [
+            ['type' => 'cta', 'props' => ['button_label' => 'A']],
+            ['type' => 'quick_links', 'props' => ['items' => [['label' => 'B', 'url' => '/b']]]],
+            ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Một']]]],
+        ];
+
+        $c = actionBuilder()->set('blocks', $blocks)->call('setButtonIcon', $path, $field, $value);
+
+        expect($c->get('blocks'))->toBe($blocks);
+    });
+})->with([
+    'unknown icon' => ['0.props.button_url', 'icon', 'ri-khong-co'],
+    'unknown place' => ['0.props.button_url', 'pos', 'above'],
+    'unknown field' => ['0.props.button_url', 'label', 'phone'],
+    'a prop that is no link' => ['0.props.button_label', 'icon', 'phone'],
+    'a key outside the props' => ['0.type', 'icon', 'phone'],
+    'no such block' => ['9.props.button_url', 'icon', 'phone'],
+    'no such slide' => ['2.props.slides.4.cta_url', 'icon', 'phone'],
+    'a link that is no button' => ['1.props.items.0.url', 'icon', 'phone'],
+]);
+
 it('saves the typed value with the page', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $page = actionPage('Liên hệ', '/lien-he');
@@ -455,6 +501,7 @@ it('refuses every button call to a member who may not edit the page', function (
     'setButtonKind' => ['setButtonKind', ['0.props.button_url', 'url']],
     'setButtonField' => ['setButtonField', ['0.props.button_url', 'phone', '0912345678']],
     'toggleButtonBlank' => ['toggleButtonBlank', ['0.props.button_url']],
+    'setButtonIcon' => ['setButtonIcon', ['0.props.button_url', 'icon', 'phone']],
     'touchButton' => ['touchButton', ['0.props.button_url']],
     'pickButtonPage' => ['pickButtonPage', ['0.props.button_url', '01J0000000000000000000000A']],
     'searchButtonPage' => ['searchButtonPage', ['0.props.button_url']],
@@ -612,14 +659,14 @@ it('names each button control by its path, and gives the page the words of its b
             ->assertSeeHtml('data-pb-btn="1.props.cta2_url"')
             ->assertSeeHtml(array_map(
                 static fn (string $key, string $words): string => '\u0022'.$key.'\u0022:\u0022'.__($words).'\u0022',
-                ['ie_link', 'ie_done', 'ie_done_tip', 'tx_tools'],
-                ['entries.pb.ie_link', 'entries.filter_done', 'entries.pb.ie_done_tip', 'entries.pb.tx_tools'],
+                ['ie_link', 'ie_icon', 'ie_done', 'ie_done_tip', 'tx_tools'],
+                ['entries.pb.ie_link', 'entries.prop.icon', 'entries.filter_done', 'entries.pb.ie_done_tip', 'entries.pb.tx_tools'],
             ));
     });
 });
 
 it('has the words of the bar over a button’s words in every language', function (string $locale): void {
-    foreach (['entries.pb.ie_link', 'entries.pb.ie_done_tip', 'entries.pb.tx_tools', 'entries.filter_done'] as $key) {
+    foreach (['entries.pb.ie_link', 'entries.prop.icon', 'entries.icon_button_title', 'entries.icon_place', 'entries.icon_before', 'entries.icon_after', 'entries.icon_remove', 'entries.pb.ie_done_tip', 'entries.pb.tx_tools', 'entries.filter_done'] as $key) {
         expect(__($key, [], $locale))->not->toBe($key);
     }
 })->with(['vi', 'en', 'ja', 'zh']);

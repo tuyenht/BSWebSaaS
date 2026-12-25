@@ -590,7 +590,9 @@ html :is(.site-header, .sf-header--sticky) {
     position: absolute;
     z-index: 3;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: center;
     gap: 4px;
     box-sizing: border-box;
     width: max-content;
