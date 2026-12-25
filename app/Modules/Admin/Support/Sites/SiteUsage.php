@@ -6,7 +6,7 @@ namespace App\Modules\Admin\Support\Sites;
 
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Tenancy\Domains\DomainName;
+use App\Modules\Tenancy\Domains\DomainAllowance;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteFeature;
@@ -115,14 +115,13 @@ final class SiteUsage
     }
 
     /**
-     * How many domain names a website's own hostnames make: a name and its www. spelling count once, as
-     * AttachDomain does.
+     * How many of a website's own domain names count toward its limit, by the rule AttachDomain refuses by.
      *
-     * @param  array<array-key, mixed>  $hosts
+     * @param  array<array-key, mixed>  $names  its own hostnames => whether it is the primary
      */
-    public static function domainNames(array $hosts): int
+    public static function domainNames(array $names): int
     {
-        return count(array_unique(array_map(fn (mixed $host): string => DomainName::pairKey(Cast::string($host)), $hosts)));
+        return DomainAllowance::of($names)->used();
     }
 
     /**

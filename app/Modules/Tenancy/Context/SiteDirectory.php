@@ -226,20 +226,26 @@ final readonly class SiteDirectory
     }
 
     /**
-     * The website's own domain that is its primary one, by the rule it is served on
-     * (SiteResolver::primaryOf: verified and not failing); null when there is none, or when the
-     * primary is the platform subdomain. Read from the database.
+     * The website's own verified domains (never the platform subdomain), in one query: the one that is
+     * its primary, by the rule it is served on (SiteResolver::primaryOf: verified and not failing), null
+     * when there is none; and the others, which send their visitors on to it. Read from the database.
+     *
+     * @return array{primary: string|null, others: list<string>}
      */
-    public function ownPrimaryOf(int $siteId): ?string
+    public function ownDomainsOf(int $siteId): array
     {
-        $primary = Domain::query()
+        $rows = Domain::query()
             ->where('site_id', $siteId)
-            ->where('is_primary', true)
+            ->where('kind', 'custom')
             ->whereNotNull('verified_at')
-            ->whereNull('failing_since')
-            ->first(['hostname', 'kind']);
+            ->orderBy('id')
+            ->get(['hostname', 'is_primary', 'failing_since']);
+        $primary = $rows->first(static fn (Domain $row): bool => $row->is_primary && $row->failing_since === null);
 
-        return $primary !== null && $primary->kind !== 'subdomain' ? $primary->hostname : null;
+        return [
+            'primary' => $primary !== null ? $primary->hostname : null,
+            'others' => Cast::strings($rows->where('is_primary', false)->pluck('hostname')->all()),
+        ];
     }
 
     /**

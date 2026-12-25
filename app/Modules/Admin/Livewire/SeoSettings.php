@@ -70,6 +70,8 @@ use Livewire\Component;
  * Above the fields, when the section was last saved; «Khôi phục mặc định» puts back the title
  * template, the two switches and the robots lines (the titles, descriptions and share image stay
  * as written), with «Hoàn tác».
+ *
+ * @phpstan-import-type GoogleList from GoogleSteps
  */
 #[Layout('admin::layouts.app')]
 final class SeoSettings extends Component
@@ -871,7 +873,7 @@ final class SeoSettings extends Component
         $this->notify($message, $tone);
     }
 
-    /** @return array{state: 'nodom'|'hidden'|'list', domain: string|null, sitemap: bool, done: array{v: bool, s: bool, g: bool, b: bool}, s_marked: bool, all: bool, n: int, put_away: bool, kept_away: bool}|null */
+    /** @return GoogleList|null */
     protected function googleStepsRead(): ?array
     {
         $google = app(GoogleSteps::class)->read();

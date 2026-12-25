@@ -28,6 +28,7 @@ use App\Modules\Admin\Livewire\Catalog\Index;
 use App\Modules\Admin\Livewire\Dashboard;
 use App\Modules\Admin\Livewire\EmailTemplates;
 use App\Modules\Admin\Livewire\Entries\AiPostWriter;
+use App\Modules\Admin\Livewire\Entries\AiTextUpgrade;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
 use App\Modules\Admin\Livewire\Entries\ReviewInbox;
 use App\Modules\Admin\Livewire\Forms\FormEditor;
@@ -58,9 +59,12 @@ use App\Modules\Admin\Livewire\WorkflowSettings;
 use App\Modules\Admin\Models\Ai\AiModelChannel;
 use App\Modules\Admin\Models\Ai\AiTaskRoute;
 use App\Modules\Admin\Models\AiPostDraft;
+use App\Modules\Admin\Models\AiTextRun;
 use App\Modules\Admin\Support\Ai\AiAttempt;
 use App\Modules\Admin\Support\Ai\AiPostDraftStatus;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
+use App\Modules\Admin\Support\Ai\AiTextOffer;
+use App\Modules\Admin\Support\Ai\AiTextSource;
 use App\Modules\Admin\Support\Ai\AiUsageLedger;
 use App\Modules\Admin\Support\Ai\AiUsageLog;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
@@ -1567,7 +1571,69 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     DB::connection('pgsql_admin')->table('ai_post_drafts')->delete();
     DB::connection('pgsql_admin')->table('site_features')->where('feature_key', 'ai.write_post')->delete();
     app()->forgetScopedInstances();
-    config(['ai.providers.anthropic.key' => null, 'bs-ai.write_post.enabled' => false]);
+    // the box that improves a text, over the editor of a post with one: its choice, a run waiting, under way, done, with a
+    // job that failed and a passage typed over since, found again when it ended while the box was closed, and without the plan
+    config(['bs-ai.rewrite.enabled' => true]);
+    $upFeature = static function (bool $on): void {
+        DB::connection('pgsql_admin')->table('site_features')->upsert([['site_id' => 1, 'feature_key' => 'ai.write_post', 'value' => json_encode($on), 'created_at' => now(), 'updated_at' => now()]], ['site_id', 'feature_key'], ['value', 'updated_at']);
+        app()->forgetScopedInstances();
+    };
+    $upFeature(true);
+    $upOld = 'Bể tự hoại nên được hút định kỳ để tránh đầy tràn, nghẹt đường ống và mùi hôi quay ngược vào nhà vệ sinh của gia đình trong những ngày mưa.';
+    $upNew = 'Nhà vệ sinh thoát chậm, có mùi ngược? Đó là lúc bể tự hoại cần được hút.';
+    $upHtml = '<p>'.$upOld.'</p><h2>Khi nào cần hút</h2><p>Khi bồn cầu thoát chậm, có mùi hoặc nước dâng lên, bạn nên gọi thợ kiểm tra bể trong tuần, đừng chờ tới lúc tràn.</p><p>Gia đình bốn người nên hút ba năm một lần.</p>';
+    $upPost = app(Tenancy::class)->enter(1, function () use ($upHtml): string {
+        $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Hút bể tự hoại', 'slug' => 'hut-be-tu-hoai-ai', 'status' => 'draft', 'body' => ['blocks' => [['type' => 'richtext_html', 'props' => ['html' => $upHtml]]]]]);
+
+        return $entry->ulid;
+    });
+    $upPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$upPost.'/edit')->assertOk()->getContent();
+    expect($upPage)->toContain('wire:click="openBodyAi"');
+    $upPart = static fn (string $state, int $charged = 0): array => ['read' => [], 'change' => [1], 'words' => 40, 'held' => 240, 'state' => $state, 'error' => $state === 'failed' ? 'answer' : null, 'charged' => $charged];
+    $upJob = static fn (string $key, string $state, int $charged = 0): array => ['key' => $key, 'ask' => ['instruction' => $key], 'parts' => [$upPart($state, $charged)], 'too_long' => []];
+    $upChange = static fn (string $job, string $was, string $now, string $place, string $action = 'replace', string $mark = 'x'): array => ['job' => $job, 'action' => $action, 'place' => $place, 'mark' => $mark, 'heading' => false, 'was' => $was, 'now' => $now, 'text' => $now, 'markup' => false, 'words' => 16, 'to_read' => [], 'lost' => [], 'kept' => true];
+    $upShot = function (string $state, string $mark, ?string $status = null, array $jobs = [], array $changes = [], array $answer = []) use ($dir, $owner, $upPost, $upPage, $upHtml, $upFeature): void {
+        DB::connection('pgsql_admin')->table('ai_text_runs')->delete();
+        $upFeature($state !== 'plan');
+        $this->flushSession();
+        $box = app(Tenancy::class)->enter(1, function () use ($owner, $upPost, $upHtml, $state, $status, $jobs, $changes, $answer): string {
+            $at = $status === null ? null : ['ulid' => (string) Str::ulid(), 'run' => 1, 'status' => $status, 'words_charged' => array_sum(array_map(static fn (array $job): int => $job['parts'][0]['charged'], $jobs))];
+            if ($at !== null) {
+                (new AiTextRun(['site_id' => 1, 'user_id' => $owner->id, 'entry_id' => Entry::query()->where('ulid', $upPost)->value('id'), 'draft_id' => null, 'locale' => 'vi', 'kind' => 'edit']))->put([
+                    ...$at, 'draft_ulid' => null, 'step' => $state === 'stopping' ? 1 : 0, 'step_started_at' => $status === 'stopped' && $state !== 'stopping' ? null : now()->toImmutable(), 'error_code' => null,
+                    'source' => ['shape' => 'written', 'content' => $upHtml], 'jobs' => $jobs, 'results' => $changes,
+                ]);
+            }
+            $offer = AiTextOffer::of(AiTextSource::written($upHtml), 'vi', 'post');
+            $screen = Livewire::actingAs($owner)->test(AiTextUpgrade::class, ['ulid' => $upPost, 'locale' => 'vi', 'type' => 'post',
+                'answer' => ['on' => true, 'no' => 1, 'code' => '', 'said' => '', 'offer' => $offer, 'clash' => [], 'there' => [], 'state' => $at, 'settled' => false, 'passed' => null, 'in' => [], ...$answer]])->call('open');
+            // seen while it ran, a run that ends says nothing of a closed box
+            $screen = $status === 'done' && $state !== 'back' ? $screen->call('answered') : $screen;
+            $snapshot = (fn () => $this->lastState->getSnapshot())->call($screen);
+
+            return (string) preg_replace('/^\s*<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $screen->html(), 1);
+        });
+        expect($box)->toContain('data-up-view="'.$mark.'"');
+        file_put_contents($dir.'/ai-upgrade-'.$state.'.html', str_replace('</main>', $box.'</main>', $upPage));
+    };
+    $upDone = [$upChange('intro', $upOld, $upNew, '0'), $upChange('polish', 'Gia đình bốn người nên hút ba năm một lần.', 'Nhà bốn người nên hút bể ba năm một lần.', '3'), $upChange('outro', '', 'Cần hút bể trong hôm nay? Gọi cho chúng tôi, thợ có mặt trong hai giờ.', '3', 'after')];
+    $upShot('pick', 'pick');
+    $upShot('text', 'pick', answer: ['code' => 'text', 'said' => AiTextOffer::sentence('text', 'post')]);
+    $upShot('waiting', 'run', 'queued', [$upJob('intro', 'waits'), $upJob('outro', 'waits')]);
+    $upShot('running', 'run', 'running', [$upJob('intro', 'done', 96), $upJob('polish', 'waits'), $upJob('outro', 'waits')], [$upDone[0]]);
+    $upShot('done', 'done', 'done', [$upJob('intro', 'done', 96), $upJob('polish', 'done', 54), $upJob('outro', 'done', 90)], $upDone);
+    $upShot('fault', 'done', 'done', [$upJob('intro', 'done', 96), $upJob('polish', 'done', 54), $upJob('outro', 'failed')], [$upDone[0], $upDone[1]], ['clash' => ['1']]);
+    $upShot('stopped', 'done', 'stopped', [$upJob('intro', 'done', 96), $upJob('polish', 'left')], [$upDone[0]]);
+    // stopped while a part was being written: it still comes in
+    $upShot('stopping', 'done', 'stopped', [$upJob('intro', 'done', 96), $upJob('polish', 'left'), $upJob('outro', 'left')], [$upDone[0]]);
+    $upShot('back', 'done', 'done', [$upJob('intro', 'done', 96), $upJob('polish', 'done', 54)], [$upDone[0], $upDone[1]]);
+    $upShot('plan', 'locked');
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->where('ulid', $upPost)->firstOrFail()->forceDelete());
+    DB::connection('pgsql_admin')->table('ai_text_runs')->delete();
+    DB::connection('pgsql_admin')->table('site_features')->where('feature_key', 'ai.write_post')->delete();
+    app()->forgetScopedInstances();
+    config(['ai.providers.anthropic.key' => null, 'bs-ai.write_post.enabled' => false, 'bs-ai.rewrite.enabled' => false]);
     // «Email» → «Nhà cung cấp khác»: «Chọn dịch vụ» on SendGrid not set up yet, then Amazon SES with
     // its key saved and checked (with two notice addresses); then a signed-in Google mailbox, whose
     // sending address is locked
@@ -3712,6 +3778,54 @@ function renderCustomerBillingPreview(string $dir, User $owner, User $member): v
     }
     test()->travelBack();
     expect($page('billing-locked', '', $member))->toContain('data-bl-locked');
+
+    // the payment band above the list of orders, in each of its states
+    $made = now()->subDays(3);
+    $before = $db->table('tenants')->where('id', 1)->value('plan_id');
+    $free = $db->table('plans')->insertGetId(['key' => 'preview-band-trial', 'name' => 'Dùng thử', 'is_active' => true, 'is_free' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    $db->table('tenants')->where('id', 1)->update(['plan_id' => $free]);
+    $plan = (int) $db->table('billing_items')->insertGetId(['code' => 'plan.preview', 'kind' => 'plan', 'plan_id' => $free, 'recurrence' => 'monthly', 'scope' => 'site']);
+    $db->table('billing_item_translations')->insert(['item_id' => $plan, 'locale' => 'vi', 'name' => 'Website doanh nghiệp + Sản phẩm', 'status' => 'source']);
+    $running = ['status' => 'active', 'current_period_start' => $made, 'current_period_end' => now()->addMonth()];
+    $received = ['status' => 'paid', 'received_vnd' => 548_900, 'paid_at' => now(), 'applied_at' => now(), 'gateway_ref' => 'FT26000003'];
+    foreach ([
+        'waiting' => [[], []],
+        'tomorrow' => [['expires_at' => now('Asia/Ho_Chi_Minh')->addDay()->setTime(12, 0)->utc()], []],
+        'today' => [['expires_at' => now('Asia/Ho_Chi_Minh')->endOfDay()->utc()], []],
+        'late' => [['status' => 'expired', 'expires_at' => now()->subHour()], []],
+        'paid' => [$received, $running],
+        'overpaid' => [[...$received, 'received_vnd' => 600_000, 'attention' => 'overpaid'], $running],
+        'over' => [['status' => 'cancelled'], ['status' => 'expired']],
+        'state' => [[], []],
+    ] as $state => [$order, $subscription]) {
+        $db->transaction(function () use ($db, $made, $plan, $order, $subscription): void {
+            $db->statement('set local session_replication_role = replica');
+            $db->table('billing_checkouts')->where('purpose', 'new')->delete();
+            $db->table('subscriptions')->delete();
+            $id = $db->table('subscriptions')->insertGetId(['ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => $plan, 'kind' => 'plan', 'quantity' => 1,
+                'cycle' => 'monthly', 'status' => 'pending', 'created_at' => $made, ...$subscription]);
+            $checkout = $db->table('billing_checkouts')->insertGetId(['ulid' => (string) Str::ulid(), 'code' => 'K7M2QX9A', 'tenant_id' => 1, 'site_id' => 1, 'subscription_id' => $id, 'purpose' => 'new', 'cycle' => 'monthly',
+                'net_vnd' => 499_000, 'vat_vnd' => 49_900, 'amount_vnd' => 548_900, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self',
+                'created_at' => $made, 'expires_at' => now()->addDays(4), 'opened_xact' => $db->raw("'1'::xid8"), ...$order]);
+            // no foreign key acts here: the invoice of the state before goes by hand
+            $db->table('einvoices')->whereNotIn('checkout_id', $db->table('billing_checkouts')->select('id'))->delete();
+            if (($order['status'] ?? '') === 'paid') {
+                $db->table('einvoices')->insert(['ulid' => (string) Str::ulid(), 'checkout_id' => $checkout, 'kind' => 'original', 'provider' => 'bkav', 'status' => 'requested',
+                    'buyer_snapshot' => json_encode(['buyer_kind' => 'person', 'buyer_name' => 'An', 'tax_code' => null, 'address' => null, 'invoice_email' => 'an@example.test'])]);
+            }
+        });
+        expect($page('payment-band-'.$state, '', $state === 'state' ? $member : null))->toContain('data-payment-state="'.$state.'"');
+    }
+    $db->table('tenants')->where('id', 1)->update(['plan_id' => $before]);
+    $db->transaction(function () use ($db, $free, $plan): void {
+        $db->statement('set local session_replication_role = replica');
+        $db->table('billing_checkouts')->where('purpose', 'new')->delete();
+        $db->table('einvoices')->whereNotIn('checkout_id', $db->table('billing_checkouts')->select('id'))->delete();
+        $db->table('subscriptions')->delete();
+        $db->table('billing_item_translations')->where('item_id', $plan)->delete();
+        $db->table('billing_items')->where('id', $plan)->delete();
+        $db->table('plans')->where('id', $free)->delete();
+    });
 
     // the form as it answers: every field refused, and while the save is under way
     Queue::fake();
