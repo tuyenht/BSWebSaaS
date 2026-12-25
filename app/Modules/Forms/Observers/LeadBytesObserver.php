@@ -13,8 +13,8 @@ use Illuminate\Container\Container;
 /**
  * Counts a lead and a file kept with it into what the website's leads take (LeadBytes) as they are
  * stored: the change is recorded now and written when the outermost transaction commits
- * (SiteCounterBatch), so a file whose savepoint rolled back adds nothing. A file's row is written once
- * and never changed; leads and files are deleted by bulk queries, which call LeadBytes themselves.
+ * (SiteCounterBatch), so a file whose savepoint rolled back adds nothing. A file's size never
+ * changes, and one that leaves its lead counts until the sweep deletes it; leads and files are deleted by bulk queries, which call LeadBytes themselves.
  *
  * Keeps nothing of its own: under Octane the event dispatcher builds it from the booted application,
  * not the request's, so the request's RowBytes is taken from the current container when the event fires.

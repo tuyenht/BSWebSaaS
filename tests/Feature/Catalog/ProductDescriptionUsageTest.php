@@ -6,7 +6,7 @@ use App\Modules\Catalog\Support\ProductDescriptionUsage;
 use App\Modules\Media\Actions\PurgeMedia;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Support\MediaAddresses;
-use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -558,16 +558,18 @@ it('queues no purge of the edge cache for the rows it writes, though a save of a
     edgeCacheRecorder();
     $a = pduFile('a');
     $product = app(Tenancy::class)->enter(1, fn (): Product => pduProduct(['vi' => null]));
-    Bus::fake([PurgeSiteEdgeCache::class]);
+    Bus::fake([PurgeEdgeLine::class]);
     pduStore($product, 'vi', pduHtml($a));
 
     [$exit] = pduRun(['--apply' => true]);
     expect($exit)->toBe(0)->and(pduRows())->toBe([[$product->id, $a->id]]);
-    Bus::assertNotDispatched(PurgeSiteEdgeCache::class);
+    Bus::assertNotDispatched(PurgeEdgeLine::class);
+    expect(edgeLineSites())->toBe([]);
 
     app(Tenancy::class)->enter(1, fn () => $product->translations()->firstOrFail()->update(['description' => '<p>Chữ</p>']));
     expect(pduRows())->toBe([]);
-    Bus::assertDispatched(PurgeSiteEdgeCache::class);
+    Bus::assertDispatched(PurgeEdgeLine::class);
+    expect(edgeLineSites())->toBe([1]);
 });
 
 it('reads the old keys of a website once and asks whose a folder is once, outside the batch', function (): void {

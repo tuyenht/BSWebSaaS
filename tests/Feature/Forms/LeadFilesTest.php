@@ -54,7 +54,7 @@ function lfPdf(string $name = 'Hồ sơ Bình.pdf', int $pad = 64): UploadedFile
 
 function lfStore(FormSubmission $lead, UploadedFile $file, string $kind = 'cv', string $field = 'cv'): ?FormSubmissionFile
 {
-    return app(Tenancy::class)->enter($lead->site_id, fn (): ?FormSubmissionFile => app(StoreLeadFile::class)->handle($lead, $field, $kind, $file));
+    return app(Tenancy::class)->enter($lead->site_id, fn (): ?FormSubmissionFile => app(StoreLeadFile::class)->handle($lead, $field, $kind, $file, $kind === 'cv' ? 3 : null));
 }
 
 /**
@@ -196,7 +196,7 @@ it('keeps nothing of a spam lead: no object, no row', function (): void {
 it('takes the object back out when the lead\'s transaction rolls back, or when no row can be written', function (): void {
     $lead = lfLead(1);
     expect(fn () => app(Tenancy::class)->enter(1, function () use ($lead): void {
-        app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', lfPdf());
+        app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', lfPdf(), 3);
         expect(Storage::disk('leads')->allFiles())->toHaveCount(1);
 
         throw new RuntimeException('the request failed after the file');
@@ -219,7 +219,7 @@ it('records nothing when the object cannot be written', function (): void {
 
 it('keeps a lead\'s files only in the lead\'s own website', function (): void {
     $lead = lfLead(1);
-    expect(fn () => app(Tenancy::class)->enter(2, fn () => app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', lfPdf())))->toThrow(LogicException::class);
+    expect(fn () => app(Tenancy::class)->enter(2, fn () => app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', lfPdf(), 3)))->toThrow(LogicException::class);
 
     $file = lfStore($lead, lfPdf());
     expect(app(Tenancy::class)->enter(1, fn () => FormSubmissionFile::query()->count()))->toBe(1)
@@ -340,7 +340,7 @@ it('sweeps each website\'s files of deleted leads: the object first, then the ro
     $audits = $admin->table('audit_logs')->where('action', 'forms.lead_files.swept')->orderBy('site_id')->get();
     expect($audits)->toHaveCount(2)
         ->and($audits->pluck('site_id')->all())->toBe([1, 2])
-        ->and(json_decode((string) $audits[0]->meta, true))->toBe(['count' => 2, 'scheduled' => true]);
+        ->and(json_decode((string) $audits[0]->meta, true))->toBe(['count' => 2, 'expired' => 0, 'scheduled' => true]);
 
     // again: nothing more to do, and no new audit row
     $this->artisan('forms:sweep-files')->expectsOutputToContain('Deleted 0 file(s)')->assertSuccessful();

@@ -343,7 +343,7 @@ it('lets the app add and change, never delete, subscriptions and accounts, and n
             where grantee = 'app_user' and table_name = 'subscriptions' and privilege_type = 'UPDATE' order by column_name
             SQL))->pluck('column_name')->all())->toBe([
             'cancel_at_period_end', 'commitment_ends_at', 'commitment_months', 'current_period_end', 'current_period_start', 'cycle',
-            'item_id', 'next_cycle', 'next_item_id', 'price_id', 'quantity', 'status', 'updated_at',
+            'ending_reminded_at', 'ends_unpaid_at', 'item_id', 'next_cycle', 'next_item_id', 'price_id', 'quantity', 'status', 'updated_at',
         ])
         ->and(ssFailure(fn () => $accounts()->delete()))->toBe('42501')
         ->and(ssFailure(fn () => $accounts()->update(['tenant_id' => $c['other_tenant']])))->toBe('42501')
@@ -590,6 +590,14 @@ it('rolls back and builds again', function (): void {
     } finally {
         $run('up');
         customPlanSetsUp();
+        // the columns added to subscriptions since, dropped with the table
+        DB::setDefaultConnection('pgsql_admin');
+        try {
+            $unpaidEnd = require database_path('migrations/2180_01_01_000000_add_unpaid_end_to_subscriptions.php');
+            DB::transaction(fn () => $unpaidEnd->up());
+        } finally {
+            DB::setDefaultConnection($default);
+        }
     }
 
     $c = ssCatalog();

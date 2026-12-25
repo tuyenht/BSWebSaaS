@@ -64,7 +64,7 @@ final class OAuthFlow
             'response_type' => 'code',
             'scope' => implode(' ', $scopes),
             'state' => $state,
-        ], Cast::arr($cfg['authorize_params'] ?? null));
+        ], Cast::arr(Cast::arr($cfg['purpose_params'] ?? null)[$purpose] ?? $cfg['authorize_params'] ?? null));
 
         // PKCE (S256) — binds this authorization request to the token exchange below.
         if ($codeChallenge !== null) {

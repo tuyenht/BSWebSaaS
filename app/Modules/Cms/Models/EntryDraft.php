@@ -21,9 +21,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * id; the entry's ulid is the address.
  *
  * `content` mirrors the revision snapshot field names:
- * {v, shared: {template_override, cover_media_id, meta, primary_category_id, page_kind},
+ * {v, shared: {template_override, cover_media_id, meta, primary_category_id, page_kind, share_from},
  *  locales: {<locale>: {title, slug, body, excerpt, seo_title, seo_description, og_image_id, author_name}}}.
  * A change saved before author_name existed has no such key; applying it leaves the author as it is.
+ * share_from is the language whose save set or removed the share picture: applying the change writes that
+ * language's picture and drops the other versions' own (null: no language; a restore took the name back).
  * page_kind is held for a page only (null: a plain page); a change without it leaves the page's kind.
  *
  * site_id is not mass-assignable: BelongsToSite stamps it from the tenant context.
@@ -47,7 +49,7 @@ class EntryDraft extends Model
     public const array LOCALE_FIELDS = ['title', 'slug', 'body', 'excerpt', 'seo_title', 'seo_description', 'og_image_id', 'author_name', 'cover_alt', 'focus_keyword'];
 
     /** The fields every language of a change shares (the snapshot's entry fields + the primary category). */
-    public const array SHARED_FIELDS = ['template_override', 'cover_media_id', 'meta', 'primary_category_id', 'page_kind'];
+    public const array SHARED_FIELDS = ['template_override', 'cover_media_id', 'meta', 'primary_category_id', 'page_kind', 'share_from'];
 
     #[\Override]
     protected $fillable = ['entry_id', 'workflow_state', 'assigned_to', 'content', 'created_by', 'updated_by'];

@@ -13,6 +13,7 @@ use App\Modules\Cms\Actions\ContentBlocks\UpdateContentBlock;
 use App\Modules\Cms\ContentBlocks\ContentBlockRules;
 use App\Modules\Cms\ContentBlocks\ContentBlockVersion;
 use App\Modules\Cms\Exceptions\ContentBlockChangeRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Queries\ContentBlockList;
 use App\Modules\Cms\Queries\ContentBlockUsages;
@@ -317,6 +318,8 @@ final class Library extends Component
                 : __('blocks.toast_published_none', ['name' => $block->name]));
         } catch (ContentBlockChangeRejectedException $e) {
             $this->refused($e->reason);
+        } catch (PublishBlockedException $blocked) {
+            $this->toast($blocked->summary(), 'error');
         } catch (AuthorizationException) {
             $this->toast(__('blocks.toast_cannot'), 'error');
         }

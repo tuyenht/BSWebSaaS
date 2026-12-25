@@ -104,9 +104,7 @@ final readonly class StagedUpload
      */
     public function dimensions(): array
     {
-        $info = $this->isImage() ? @getimagesizefromstring($this->contents) : false;
-
-        return $info === false ? [null, null] : [$info[0], $info[1]];
+        return $this->isImage() ? PictureSize::of($this->contents) : [null, null];
     }
 
     /**

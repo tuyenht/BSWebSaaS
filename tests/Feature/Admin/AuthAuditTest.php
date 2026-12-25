@@ -54,7 +54,7 @@ it('records a throttled login once the brute-force cap trips', function (): void
 
 it('records an OTP lockout after too many wrong codes', function (): void {
     $user = User::factory()->create();
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     foreach (range(1, 6) as $ignored) {
         Livewire::test(EmailOtpChallenge::class)->set('code', '000000')->call('verify');
@@ -68,7 +68,7 @@ it('locks the TOTP challenge after too many wrong codes and audits it (parity wi
     $secret = $service->generateSecret();
     $user = User::factory()->create();
     $service->enable($user, $secret, totpCode($secret, -1));
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     foreach (range(1, 6) as $ignored) {
         Livewire::test(TwoFactorChallenge::class)->set('code', '000000')->call('verify')->assertHasErrors('code');
@@ -83,7 +83,7 @@ it('records a successful sign-in with the second factor used', function (): void
     $secret = $service->generateSecret();
     $user = User::factory()->create();
     $service->enable($user, $secret, totpCode($secret, -1));
-    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    stageSecondStep($user);
 
     Livewire::test(TwoFactorChallenge::class)
         ->set('code', (new Google2FA)->getCurrentOtp($secret))

@@ -140,3 +140,32 @@ it('reads the words of a search through the keys, never the whole table', functi
         'product_search_words_product_id_index' => 'product_id = products.id',
     ], ['products_live_updated_idx' => 'site_id']],
 ]);
+
+it('counts each word in the order of the key, up to one past the gather limit', function (string $search, int $gather, array $counts): void {
+    app(Tenancy::class)->enter(1, function () use ($search, $gather, $counts): void {
+        $counted = array_values(array_filter(searchStatements($search, $gather), fn (array $s): bool => str_contains($s['sql'], 'product_search_words')))[0];
+        $words = explode(' ', $search);
+
+        // a limit without an order lets the planner read the whole table when a website has far more matches
+        expect(substr_count($counted['sql'], 'from product_search_words where'))->toBe(count($words))
+            ->and(substr_count($counted['sql'], ' order by word limit ?) as bounded)'))->toBe(count($words));
+
+        // the order is the key's own: with sorts switched off the plan has none and walks the key
+        $plan = DB::transaction(function () use ($counted): string {
+            DB::statement('SET LOCAL enable_sort = off');
+            DB::statement('SET LOCAL enable_seqscan = off');
+
+            return implode("\n", array_map(fn (object $line): string => (string) $line->{'QUERY PLAN'}, DB::select('EXPLAIN '.$counted['sql'], $counted['bindings'])));
+        });
+        expect($plan)->not->toContain('Sort')
+            ->and(substr_count($plan, 'using product_search_words_pkey'))->toBe(count($words), $plan)
+            // the numbers are this website's own, and stop one past the limit
+            ->and(array_values((array) DB::selectOne($counted['sql'], $counted['bindings'])))->toBe($counts);
+    });
+})->with([
+    'fewer than the limit' => ['vong', ProductListQuery::GATHER, [3000]],
+    'more than the limit' => ['vong', 100, [101]],
+    'one more than the limit' => ['vong', 2999, [3000]],
+    'two words, the longest first' => ['loai7 vong', 100, [60, 101]],
+    'no match' => ['zzz', 100, [0]],
+]);

@@ -12,7 +12,7 @@ use App\Modules\Tenancy\Events\PublicSiteChanged;
 /**
  * The changes made outside a website's tenant context that still change its public pages, which the
  * query listener (EdgeCachePurges) never sees: Tenancy announces them after they commit, and each
- * queues the purge of the websites concerned. With no edge configured nothing is queued.
+ * puts the websites concerned in the purge line. With no edge configured nothing is queued.
  *
  * A domain notice counts when it changes where the website's pages answer: a live name that starts
  * or ends failing (a failing primary hands the site's pages back to its other hosts, a recovered one
@@ -23,12 +23,12 @@ final readonly class PurgeOnPublicChange
     /** The DomainNeedsAttention variants that move where the pages answer; the last two lose the names. */
     private const array DOMAIN_VARIANTS = ['failing', 'recovered', 'lost', 'taken_over'];
 
-    public function __construct(private EdgeCache $edge) {}
+    public function __construct(private EdgeCache $edge, private EdgePurgeLine $line) {}
 
     public function site(PublicSiteChanged $event): void
     {
         if (! $this->edge instanceof NullEdgeCache) {
-            PurgeSiteEdgeCache::dispatch($event->siteId, $event->alsoHosts);
+            $this->line->queue($event->siteId, $event->alsoHosts);
         }
     }
 
@@ -46,6 +46,6 @@ final readonly class PurgeOnPublicChange
         }
 
         $lost = $event->variant === 'lost' || $event->variant === 'taken_over';
-        PurgeSiteEdgeCache::dispatch($event->siteId, $lost ? $event->hostnames : []);
+        $this->line->queue($event->siteId, $lost ? $event->hostnames : []);
     }
 }

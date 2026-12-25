@@ -81,3 +81,144 @@ export function showBarOnAutoplay(html, doc = globalThis.document) {
 
     return changed ? tpl.innerHTML : html;
 }
+
+// The quote around a place in the writing area (`body`), or null.
+export function quoteOf(node, body) {
+    const el = node && node.nodeType === 3 ? node.parentNode : node;
+    const at = el && el.closest ? el.closest('blockquote') : null;
+
+    return at && at !== body && body.contains(at) ? at : null;
+}
+
+const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DETAILS|DIV|DL|FIGURE|H[1-6]|HR|IFRAME|OL|P|PRE|SECTION|TABLE|UL|VIDEO)$/;
+
+// Take the quote away and keep what it held: its paragraphs, lists and tables stay as they are, text that
+// stood in it bare becomes a paragraph. The text nodes are moved, never copied, so a caret in them holds. Returns the first piece.
+export function unquote(quote) {
+    const doc = quote.ownerDocument;
+    const out = [];
+    let run = null;
+    for (const n of [...quote.childNodes]) {
+        if (BLOCK.test(n.nodeName)) {
+            run = null;
+            out.push(n);
+        } else if (run || n.nodeType !== 3 || n.textContent.trim() !== '') {
+            if (!run) {
+                run = doc.createElement('p');
+                out.push(run);
+            }
+            run.append(n);
+        }
+    }
+    if (out.length === 0) {
+        out.push(doc.createElement('p'));
+        out[0].append(doc.createElement('br'));
+    }
+    quote.replaceWith(...out);
+
+    return out[0];
+}
+
+// The same place as [node, offset], told from a node inside the quote when it is told from the quote itself
+// (where the editor leaves the caret after making one), so it still stands once the quote is gone.
+export function pointInside(quote, node, offset) {
+    if (node !== quote || !quote.firstChild) {
+        return [node, offset];
+    }
+    const child = quote.childNodes[offset];
+    if (child) {
+        return [child, 0];
+    }
+    const last = quote.lastChild;
+
+    return [last, last.nodeType === 3 ? last.length : last.childNodes.length];
+}
+
+// What shapes a table or a picture is no formatting of the words: it stays when they are cleared.
+const SHAPE = ['width', 'height'];
+const SHAPED = 'table,thead,tbody,tr,td,th,col,colgroup,img';
+// A video with its frame, and what the writing area itself puts in the text while it works.
+const APART = '.video-embed,iframe,jodit,[data-jodit-temp],[data-jodit-selection_marker]';
+
+/**
+ * Take the formatting off everything in `root`, in place (`self`: off `root` as well, a table's cell):
+ * colours, sizes, fonts and alignments, and the <span>/<font> that only carried them. What the text is
+ * made of stays: headings, bold, lists, links, quotes, tables with their widths, pictures with their
+ * size, side and caption, videos.
+ * Returns whether anything went.
+ */
+export function clearFormats(root, self = false) {
+    let gone = false;
+    for (const el of [...(self ? [root] : []), ...root.querySelectorAll('[style],[class],[align],span,font')]) {
+        if (el.closest(APART)) {
+            continue;
+        }
+        const kept = el.matches(SHAPED) ? SHAPE.map((k) => [k, el.style.getPropertyValue(k)]).filter(([, v]) => v !== '') : [];
+        const style = kept.map(([k, v]) => `${k}: ${v};`).join(' ');
+        gone = el.style.cssText !== style || gone;
+        if (style === '') {
+            el.removeAttribute('style');
+        } else {
+            el.setAttribute('style', style);
+        }
+        for (const name of ['class', 'align']) {
+            gone = el.hasAttribute(name) || gone;
+            el.removeAttribute(name);
+        }
+        if (el.matches('span,font')) {
+            gone = true;
+            el.replaceWith(...el.childNodes);
+        }
+    }
+
+    return gone;
+}
+
+// The letter, picture or line break a place stands at, so the place is still there when the element around
+// it is gone. Returns how to put a range's start back there, or false when that is gone too.
+function letterAt(start, from) {
+    let [node, offset, after] = [start, from, false];
+    while (node.firstChild) {
+        const child = node.childNodes[offset];
+        after = !child;
+        node = child || node.lastChild;
+        offset = child ? 0 : node.nodeType === 3 ? node.length : node.childNodes.length;
+    }
+
+    return (body, range) => {
+        if (!body.contains(node)) {
+            return false;
+        }
+        if (node.nodeType === 3 || node === start) {
+            range.setStart(node, offset);
+        } else {
+            range[after ? 'setStartAfter' : 'setStartBefore'](node); // beside a picture, never in it
+        }
+
+        return true;
+    };
+}
+
+/**
+ * «Xóa định dạng» with no words marked: the cells marked in a table, or else the whole text. The change
+ * is one undo step of its own, and the caret stays at its letter. Returns the name of the message.
+ */
+export function clearText(editor, body, live) {
+    // the same text put back changes nothing: the editor only closes the undo step that is open
+    const step = () => (editor.value = editor.getNativeEditorValue());
+    const cells = editor.getInstance('Table', editor.o).getAllSelectedCells().filter((cell) => body.contains(cell));
+    const some = cells.length > 1; // one marked cell is just where the caret is
+    const at = live ? letterAt(live.startContainer, live.startOffset) : null;
+    step();
+    const gone = some ? cells.map((cell) => clearFormats(cell, true)).includes(true) : clearFormats(body);
+    if (!gone) {
+        return 'clearNone';
+    }
+    const caret = body.ownerDocument.createRange();
+    if (at && at(body, caret)) {
+        editor.s.selectRange(caret);
+    }
+    step();
+
+    return some ? 'cleared' : 'clearedAll';
+}

@@ -28,6 +28,8 @@ use Livewire\Livewire;
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
+    enableMembers();
+    enableRoles();
     DB::connection('pgsql_admin')->statement('truncate invitations, invitation_roles, audit_logs, users restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();

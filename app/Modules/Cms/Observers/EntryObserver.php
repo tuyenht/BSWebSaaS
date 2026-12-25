@@ -8,14 +8,17 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\EntryCoverUsage;
 use App\Modules\Cms\Support\HomePages;
+use App\Modules\Cms\Support\LegalDocumentFiles;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Media\Models\Mediable;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 
 /**
  * Keeps the library's "in use" row of an entry's featured picture (EntryCoverUsage) in step with
  * its cover_media_id: written when an entry is created with a picture, its picture changes or it is restored
  * from the Trash, in that save's transaction, whichever path saved it.
  *
- * Cleans an entry's block image and featured picture usage rows when the entry is PERMANENTLY
+ * Cleans an entry's block image, featured picture and document file rows when the entry is PERMANENTLY
  * deleted. `mediables` is a polymorphic soft-attachment (no FK back to entries), so a force-delete
  * would otherwise strand the entry's rows — leaving the media they referenced read as "used" by a gone entry forever
  * (a false "used" in the library filter).
@@ -51,13 +54,24 @@ final class EntryObserver
         }
     }
 
-    /** A move to the Trash (a soft delete) of the Home page is refused; a purge from the Trash is not. */
     /** Back from the Trash: its cover row is made to match its cover_media_id (a no-op when it already does). */
     public function restored(Entry $entry): void
     {
         EntryCoverUsage::sync($entry);
     }
 
+    /**
+     * Back from the Trash is a post more to its section: refused in one the plan does not give, whichever
+     * path asks. One moved there a moment ago was in the section already: it comes back.
+     */
+    public function restoring(Entry $entry): void
+    {
+        if (! PlanWrites::justTrashed($entry->deleted_at)) {
+            app(SectionWrites::class)->guard($entry);
+        }
+    }
+
+    /** A move to the Trash (a soft delete) of the Home page is refused; a purge from the Trash is not. */
     public function deleting(Entry $entry): void
     {
         if (! $entry->isForceDeleting() && HomePages::is($entry)) {
@@ -70,7 +84,7 @@ final class EntryObserver
         Mediable::query()
             ->where('mediable_type', 'entry')
             ->where('mediable_id', $entry->id)
-            ->whereIn('collection', [BlockMediaUsage::COLLECTION, EntryCoverUsage::COLLECTION])
+            ->whereIn('collection', [BlockMediaUsage::COLLECTION, EntryCoverUsage::COLLECTION, LegalDocumentFiles::COLLECTION])
             ->delete();
     }
 }

@@ -48,11 +48,14 @@ const waiting = new WeakSet();
 const ready = new WeakSet();
 document.addEventListener('submit', (e) => {
     const form = formOf(e);
-    if (!form || ready.has(form)) {
-        ready.delete(form);
+    if (!form || ready.delete(form)) {
         return;
     }
     if (form.querySelector('[name="cf-turnstile-response"]')?.value) {
+        // This press goes out itself, so one still held for the check must not follow it.
+        if (!e.defaultPrevented) {
+            waiting.delete(form);
+        }
         return;
     }
     e.preventDefault();
@@ -68,12 +71,17 @@ document.addEventListener('submit', (e) => {
         // when the check had already settled (blocked script, expired token): resend from a later task.
         .then(() => new Promise((r) => setTimeout(r)))
         .then(() => {
-            waiting.delete(form);
             submitter?.removeAttribute('aria-busy');
+            if (!waiting.delete(form)) {
+                return;
+            }
             ready.add(form);
             if (form.requestSubmit) {
+                // The held press went nowhere: signup.js's «sent once» mark on the form must not stop this one.
+                delete form.dataset.suSent;
                 form.requestSubmit(submitter?.form === form ? submitter : undefined);
             } else {
+                // Raises no submit event, so the mark stays and stops a press while this one is on its way.
                 form.submit();
             }
         });

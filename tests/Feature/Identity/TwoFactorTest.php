@@ -39,6 +39,32 @@ it('enables 2FA and stores the secret + recovery codes encrypted at rest', funct
     expect($raw)->toBeString()->not->toBe($secret);
 });
 
+it('keeps when the secret in use was put in place, which a move changes and the date two-step sign-in was turned on does not', function (): void {
+    $this->freezeSecond();
+    $service = app(TwoFactorService::class);
+    $user = User::factory()->create();
+    $secret = $service->generateSecret();
+    $service->enable($user, $secret, totpCode($secret, -1));
+    $on = now();
+    expect($user->fresh()->two_factor_secret_set_at?->equalTo($on))->toBeTrue()
+        ->and($user->fresh()->toArray())->not->toHaveKey('two_factor_secret_set_at');
+
+    $this->travel(5)->days();
+    $other = $service->generateSecret();
+    expect($service->moveTo($user, $service->fingerprint($user), $other, totpCode($other, -1), null))->toBe(TwoFactorService::MOVED);
+
+    // stored, and on the member the caller holds
+    foreach ([$user, $user->fresh()] as $member) {
+        expect($member->two_factor_secret_set_at?->equalTo(now()))->toBeTrue()
+            ->and($member->two_factor_confirmed_at?->equalTo($on))->toBeTrue()
+            ->and($member->authenticatorSetAt()?->equalTo(now()))->toBeTrue()
+            ->and($member->isDirty())->toBeFalse();
+    }
+    // an app from before that time was kept
+    $user->forceFill(['two_factor_secret_set_at' => null])->save();
+    expect($user->fresh()->authenticatorSetAt()?->equalTo($on))->toBeTrue();
+});
+
 it('refuses to enable 2FA with a bad code', function (): void {
     $service = app(TwoFactorService::class);
     $user = User::factory()->create();

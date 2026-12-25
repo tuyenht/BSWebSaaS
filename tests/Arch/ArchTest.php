@@ -22,8 +22,10 @@ test('every tenant model uses the BelongsToSite trait', function (): void {
     // app-layer mirror of RlsCoverageTest's documented exceptions): the RBAC authz pivots
     // scoped in-app by the spatie team key, the host-resolver table read before any tenant
     // context exists, the append-only platform audit trail, and the platform-wide trial claims (a
-    // person's one free trial, kept by the Billing module alone).
-    $exemptTables = ['domains', 'roles', 'model_has_roles', 'model_has_permissions', 'audit_logs', 'trial_claims'];
+    // person's one free trial, kept by the Billing module alone) and abuse reports (the platform's, never
+    // the reported website's to read, kept by the Signup module alone), and the
+    // customers' requests for more AI words or images (the staff's list, kept by the Billing module alone).
+    $exemptTables = ['domains', 'roles', 'model_has_roles', 'model_has_permissions', 'audit_logs', 'trial_claims', 'abuse_reports', 'ai_topup_requests'];
 
     $offenders = [];
 
@@ -89,5 +91,10 @@ arch('pending changes to live content stay out of the storefront')
 //    and moves the addresses. Its refusal and the tree rules stay with the content module and the
 //    callers that answer them (the admin list, a content pack), never a storefront or another module.
 arch('page-tree moves go through MovePage and its rules')
-    ->expect(['App\\Modules\\Cms\\Actions\\MovePage', 'App\\Modules\\Cms\\Exceptions\\PageMoveRejectedException', 'App\\Modules\\Cms\\Support\\PageRules'])
+    ->expect(['App\\Modules\\Cms\\Actions\\MovePage', 'App\\Modules\\Cms\\Support\\PageRules'])
     ->toOnlyBeUsedIn(['App\\Modules\\Cms', 'App\\Modules\\Admin', 'App\\Modules\\Provisioning']);
+
+// an import moves no page: CreateEntryDraft refuses a parent with this exception, and it only reports it (DraftRefusal names the reason)
+arch('a refused page move is answered only where pages are moved or a draft is asked for')
+    ->expect('App\\Modules\\Cms\\Exceptions\\PageMoveRejectedException')
+    ->toOnlyBeUsedIn(['App\\Modules\\Cms', 'App\\Modules\\Admin', 'App\\Modules\\Provisioning', 'App\\Modules\\Import\\Actions\\ImportEntryDrafts', 'App\\Modules\\Import\\Support\\DraftRefusal']);

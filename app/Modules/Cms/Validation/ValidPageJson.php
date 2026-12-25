@@ -7,9 +7,12 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VideoEmbed;
+use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Components\SlideButtons;
 use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
 
@@ -18,7 +21,8 @@ use Illuminate\Contracts\Validation\ValidationRule;
  * SAME registry BlockRenderer dispatches through — so registering a component extends
  * BOTH render and validation with no second list to maintain (the DRY invariant).
  *
- * Validates a bare list of blocks ([{type, props}, …]): each type must be registered
+ * Validates a bare list of blocks ([{type, props}, …]; the block list and every list prop have the
+ * keys 0..n-1, BlockLists): each type must be registered
  * (an unknown "block lạ" is rejected), props must be an object, and every prop the block's
  * §E7 schema types as `url` — at any depth, through list `of` — must use a safe scheme
  * (no javascript:/data:/vbscript: — stored-XSS guard, since url props render into href/src).
@@ -99,8 +103,15 @@ final readonly class ValidPageJson implements ValidationRule
             return;
         }
 
+        // blocks and their items are named by their place: every road renumbers what it stores (BlockLists)
+        if (! array_is_list($value)) {
+            $fail(__('entries.err_blocks_invalid'));
+
+            return;
+        }
+
         if (count($value) > self::MAX_BLOCKS) {
-            $fail(__('entries.err_blocks_too_many', ['max' => self::MAX_BLOCKS]));
+            $fail(__('entries.err_blocks_too_many'));
 
             return;
         }
@@ -125,7 +136,7 @@ final readonly class ValidPageJson implements ValidationRule
             return;
         }
 
-        foreach (array_values($value) as $index => $block) {
+        foreach ($value as $index => $block) {
             $position = $index + 1;
 
             if (! is_array($block)) {
@@ -138,6 +149,13 @@ final readonly class ValidPageJson implements ValidationRule
             if (! is_string($type) || ! $this->registry->has($type) || (! $this->slots && $this->registry->slotOnly($type))) {
                 $shown = is_string($type) ? $type : '?';
                 $fail(__('entries.err_block_unsupported', ['type' => $shown]));
+
+                return;
+            }
+
+            // hidden from visitors is said by `disabled: true` alone: anything else would leave it unclear
+            if (HiddenBlocks::malformed($block)) {
+                $fail(__('entries.err_block_invalid', ['position' => $position]));
 
                 return;
             }
@@ -163,7 +181,20 @@ final readonly class ValidPageJson implements ValidationRule
                 return;
             }
 
+            // a slider whose band buttons are too large to put on its slides (SlideButtons::move left them)
+            if ($type === SlideButtons::TYPE && SlideButtons::tooLargeToMove($block['props'])) {
+                $fail(__('entries.err_body_too_large'));
+
+                return;
+            }
+
             $schema = $this->registry->schemaFor($type);
+            if (! BlockLists::ordered($block['props'], $schema)) {
+                $fail(__('entries.err_block_props_invalid', ['type' => $type]));
+
+                return;
+            }
+
             $html = $this->htmlViolation($block['props'], $schema);
             if ($html !== null) {
                 $fail($html);
@@ -427,7 +458,8 @@ final readonly class ValidPageJson implements ValidationRule
 
     /**
      * Every `enum` prop (at any depth, through list `of`) holds null or one of its declared options,
-     * compared as strings exactly, and every text prop with a `pattern` holds null or a match. The render side falls back to the default for anything else
+     * compared as strings exactly, every `bool` prop null, true or false, and every text prop with a
+     * `pattern` null or a match. The render side falls back to the default for anything else
      * (SectionProps::choice), so this keeps a stored value honest rather than safe.
      */
     private function choicesValid(mixed $data, mixed $schema): bool
@@ -456,6 +488,11 @@ final readonly class ValidPageJson implements ValidationRule
                 }
 
                 continue;
+            }
+
+            // A tick is on or off; without the key the block draws its own default.
+            if ($type === 'bool' && $value !== null && ! is_bool($value)) {
+                return false;
             }
 
             $of = $spec['of'] ?? null;

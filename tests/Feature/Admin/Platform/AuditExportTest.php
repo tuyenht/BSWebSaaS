@@ -4,6 +4,7 @@ use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Livewire\Platform\Audit\Index;
 use App\Modules\Admin\Support\AuditCsvExport;
 use App\Modules\Admin\Support\AuditEntryView;
+use App\Modules\Admin\Support\Export\SpreadsheetText;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
@@ -242,6 +243,15 @@ it('holds the rows the list shows for the same filters, in the same order', func
         ->and($written)->toBe($shown);
 })->with([Index::SORT_NEW, Index::SORT_OLD]);
 
+it('calls an account with no name by its email, as the screen does', function (): void {
+    $helper = User::factory()->create(['name' => ' ']);
+    // the words a website reads in place of a helper's email are kept on the row too
+    auditCsvRow('cms.menu.saved', ['impersonator_id' => $helper->id, 'impersonator_label' => __('admin.support.staff')]);
+
+    $file = (string) $this->actingAs(auditCsvOperator('support'))->get(auditCsvUrl())->assertOk()->streamedContent();
+    expect(auditCsvLines($file)[1][3])->toContain($helper->email)->not->toContain(__('admin.support.staff'));
+});
+
 it('keeps every cell from being read as a formula', function (): void {
     auditCsvRow('cms.menu.saved', [
         'actor_label' => '+SUM(1,2)', 'ip_address' => null, 'site_id' => null,
@@ -258,8 +268,8 @@ it('keeps every cell from being read as a formula', function (): void {
         ["'-2+3", "'@cmd"],
         ["'\rCR", "'\tTab"],
     ])->and($rows[0][5])->toBe('Nền tảng')
-        ->and(AuditCsvExport::cell('Bình thường'))->toBe('Bình thường')
-        ->and(AuditCsvExport::cell(''))->toBe('');
+        ->and(SpreadsheetText::cell('Bình thường'))->toBe('Bình thường')
+        ->and(SpreadsheetText::cell(''))->toBe('');
 });
 
 it('reads a big log a chunk at a time by keyset, every row once, in order', function (): void {

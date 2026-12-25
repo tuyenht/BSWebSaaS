@@ -336,3 +336,23 @@ it('draws a shared block placed in a band as its plain row, never as a block del
             ->assertDontSee(__('entries.ref.gone_name'));
     });
 });
+
+it('opens a band whose lists have other keys as lists, and saves them so', function (): void {
+    $first = ['q' => 'Giá bao nhiêu?', 'a' => 'Liên hệ'];
+    $second = ['q' => 'Bao lâu?', 'a' => 'Hai tuần'];
+    $third = ['q' => 'Ở đâu?', 'a' => 'Hà Nội'];
+    beIn(1, fn () => Taxonomy::query()->whereKey($this->jobs->id)->update(['meta' => ['layout_blocks' => ['after_list' => [
+        'vi' => ['blocks' => [['type' => 'faq', 'props' => ['heading' => 'Hỏi đáp', 'items' => ['a' => $first, 'b' => $second]]]]],
+    ]]]]));
+
+    beIn(1, function () use ($first, $second, $third): void {
+        $page = Livewire::actingAs($this->editor)->test(BandEditor::class, ['ulid' => $this->jobs->ulid, 'slot' => 'after_list']);
+        expect($page->get('blocks')[0]['props']['items'])->toEqual([$first, $second]);
+
+        $page->set('blocks.0.props.items.k', $third);
+        expect($page->get('blocks')[0]['props']['items'])->toEqual([$first, $second, $third]);
+        $page->call('save')->assertHasNoErrors()->assertSet('toastTone', 'success');
+    });
+
+    expect(beStored($this->jobs, 'after_list')['vi']['blocks'][0]['props']['items'])->toEqual([$first, $second, $third]);
+});

@@ -18,13 +18,8 @@ final class TurnstileHosts
 {
     public static function covers(string $host): bool
     {
-        $host = self::normalize($host);
-        if ($host === '') {
-            return false;
-        }
-
         foreach (self::bases() as $entry) {
-            if ($host === $entry || str_ends_with($host, '.'.$entry)) {
+            if (self::within($host, $entry)) {
                 return true;
             }
         }
@@ -32,10 +27,20 @@ final class TurnstileHosts
         return false;
     }
 
+    /** Whether a host is this domain or a name below it. */
+    public static function within(string $host, string $domain): bool
+    {
+        $host = self::normalize($host);
+        $domain = self::normalize($domain);
+
+        return $host !== '' && $domain !== '' && ($host === $domain || str_ends_with($host, '.'.$domain));
+    }
+
     /**
      * The platform base domains (`tenancy.base_domains` and `tenancy.primary_base`), one entry each:
      * the hostnames listed on the widget, and the one list every other "is this the platform's own
-     * zone" check reads (DomainName, the edge cache). Config only; customer domains are never added.
+     * domain" check reads (DomainName, IndexNow). The first is the edge cache's zone when none is
+     * configured. Config only; customer domains are never added.
      *
      * @return list<string>
      */

@@ -492,6 +492,7 @@ final class Create extends Component
             $refused === SiteRefused::ADDRESS => __('admin.psites.wz_err_sub_taken', ['sub' => Str::before($host, '.')]),
             $refused === SiteRefused::NAME => __('admin.psites.wz_err_new_name_taken', ['name' => trim($this->newName)]),
             $refused === SiteRefused::PLAN => __('admin.psites.wz_err_plan'),
+            $refused === SiteRefused::OWNER => __('provisioning.owner_is_staff'),
             default => __('admin.psites.wz_run_failed'),
         };
         if ($refused === null) {

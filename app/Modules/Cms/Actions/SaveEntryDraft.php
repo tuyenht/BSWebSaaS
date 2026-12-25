@@ -13,6 +13,7 @@ use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryDraftApplier;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -62,6 +63,42 @@ final readonly class SaveEntryDraft
     }
 
     /**
+     * Why $actor may not write to a scheduled entry until its schedule is cancelled, or null when they may
+     * (also for anything not scheduled). It is cleared to go live, in every language, as it is stored:
+     * `approved_later` when an approval cleared it (Entry::approvedForLater(): nobody writes to it),
+     * `scheduled_later` when $actor may not publish it. The one rule every write to an entry's content asks, on
+     * the row as it is under its lock; the sentence is `entries.err_` and the reason.
+     *
+     * A move of an approval workflow is the exception (ApplyEntryWorkflowTransition): it follows the
+     * workflow's own rights, writes no content, ends the schedule and sends the content back to review (or to
+     * its writer). Made by a member who may not publish, it never makes anything go live.
+     *
+     * @return 'approved_later'|'scheduled_later'|null
+     */
+    public function scheduleLock(Entry $entry, User $actor): ?string
+    {
+        return match (true) {
+            $entry->approvedForLater() => 'approved_later',
+            $entry->status === 'scheduled' && ! Gate::forUser($actor)->allows('publish', $entry) => 'scheduled_later',
+            default => null,
+        };
+    }
+
+    /**
+     * Whether a save by $actor goes into the entry's pending change (holdsBack) while that change waits for
+     * review: nobody edits it until it is returned.
+     */
+    public function changeLocked(Entry $entry, User $actor): bool
+    {
+        if (! $this->holdsBack($entry, $actor)) {
+            return false;
+        }
+        $change = EntryDraft::query()->where('entry_id', $entry->id)->first();
+
+        return $change !== null && ! $this->workflows->changeIsOpen($this->workflows->forEntry($entry), $change);
+    }
+
+    /**
      * Save one language's text (EntryDraft::LOCALE_FIELDS) and the shared fields
      * (EntryDraft::SHARED_FIELDS) into the change; a field left out keeps the change's value, or
      * the live one. Unknown keys are ignored.
@@ -94,6 +131,7 @@ final readonly class SaveEntryDraft
             if (! Gate::forUser($actor)->allows('update', $entry)) {
                 throw new AuthorizationException(__('entries.err_update_forbidden'));
             }
+            app(SectionWrites::class)->guard($entry);
 
             if ($entry->status !== 'published' || $entry->trashed()) {
                 throw new EntryDraftRejectedException('not_live');
@@ -157,7 +195,7 @@ final readonly class SaveEntryDraft
             if (array_key_exists('page_kind', $readable)) {
                 $sharedNow['page_kind'] = $readable['page_kind'];
             }
-            // Stored as the editor stores a body: each block's type and props, nothing else.
+            // Stored as the editor stores a body: each block's type, props and hidden state, nothing else.
             $textNow['body'] = ['blocks' => $readable['blocks']];
 
             $content['v'] = RecordEntryRevision::FORMAT;
@@ -216,6 +254,7 @@ final readonly class SaveEntryDraft
 
         if ($entry->primaryCategory()?->id !== $categoryId) {
             $this->applier->assertCategory($entry, $categoryId);
+            app(SectionWrites::class)->guardFiling($entry, [$categoryId]);
         }
 
         // Checked on every save, not only a new pick: a change that someone else re-filed outside

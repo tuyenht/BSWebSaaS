@@ -74,14 +74,41 @@ it('prints the bar, the dialog and the footer link where the website asks for co
 
     expect(substr_count($html, 'data-sf-consent='))->toBe(1)
         ->and(substr_count($html, 'data-sf-consent-bar hidden>'))->toBe(1)
+        ->and(substr_count($html, 'data-sf-consent-failed hidden>'))->toBe(2)
+        // the dialog's line stands with the title and the switches, in the part that scrolls
+        ->and($html)->toMatch('/data-sf-consent-scroll>.*sf-cookie-dlg__title.*sf-cookie-dlg__body">\s*<div class="sf-cookie__alert" role="alert">.*sf-cookie-dlg__intro/s')
+        // the bar's line stands with its words, in the part that scrolls when large text leaves little room
+        ->and($html)->toMatch('/<div class="sf-cookie__text">\s*<p class="sf-cookie__title">[^\n]*\n\s*<p class="sf-cookie__body">[^\n]*\n\s*<div class="sf-cookie__alert" role="alert">[^\n]*\n\s*<\/div>\s*<div class="sf-cookie__actions">/')
+        // both sentences of a failure, and the notice for one that comes after the dialog was closed
+        ->toContain('data-mixed="Chưa lưu được. Nhóm bạn vừa tắt đã tắt; nhóm vừa bật thì chưa. Bấm lưu lại để thử lần nữa."')
+        ->toContain('data-sf-consent-lost hidden>')->toContain('aria-label="Đóng thông báo"')
+        ->toContain('data-mixed="Chưa lưu được lựa chọn cookie. Nhóm bạn vừa tắt đã tắt; nhóm vừa bật thì chưa. Mở «Cài đặt cookie» cuối trang để thử lại."')
         ->and($html)->toContain('data-sf-consent="'.e(json_encode(['l' => 'vi', 'v' => $version, 'p' => '/_consent', 'g' => ['analytics', 'ads'], 's' => 1], JSON_UNESCAPED_SLASHES)).'">')
         // the board's words, the three buttons, the dialog and its groups with the tools in use
-        ->toContain('Website dùng cookie')->toContain('>Từ chối</button>')->toContain('>Tùy chọn</button>')->toContain('>Đồng ý tất cả</button>')
+        ->toContain('Website dùng cookie')->toContain('>Từ chối</button>')->toContain('>Tùy chọn</button>')->toContain('>Đồng ý</button>')->toContain('>Đồng ý tất cả</button>')
         ->toContain('<dialog class="sf-cookie-dlg"')->toContain('Cài đặt cookie')
         ->toContain('Đang dùng: Google Analytics 4')->toContain('Đang dùng: Google Ads')
         ->toContain('aria-label="Đóng, không đổi lựa chọn"')
+        // what the island shows later: the waiting button's words, the line for a choice not saved (bar and
+        // dialog) and the one for a browser that keeps no cookie
+        ->toContain('<template data-sf-consent-busy>')->toContain('<span>Đang lưu…</span>')
+        ->toContain('Chưa lưu được lựa chọn, chưa có gì thay đổi. Kiểm tra kết nối mạng rồi bấm lại.')
+        ->toContain('Đã áp dụng cho trang này. Trình duyệt đang chặn cookie nên lần sau website sẽ hỏi lại.')
         // the footer's link that opens the dialog again
         ->toContain('data-sf-consent-open');
+
+    // the buttons in Tab order, with their kinds: a text link, an outlined button, the filled one
+    preg_match_all('~<button type="button" class="(sf-cookie__btn[^"]*)" data-sf-consent-do="([a-z]+)"[^>]*>([^<]+)</button>~', $html, $buttons, PREG_SET_ORDER);
+    expect(array_map(fn (array $b): array => array_slice($b, 1), $buttons))->toBe([
+        ['sf-cookie__btn sf-cookie__btn--link', 'options', 'Tùy chọn'],
+        ['sf-cookie__btn sf-cookie__btn--line', 'reject', 'Từ chối'],
+        ['sf-cookie__btn', 'accept', 'Đồng ý'],
+        ['sf-cookie__btn sf-cookie__btn--link', 'reject', 'Từ chối'],
+        ['sf-cookie__btn sf-cookie__btn--line', 'save', 'Lưu lựa chọn'],
+        ['sf-cookie__btn', 'accept', 'Đồng ý tất cả'],
+    ])
+        // the line that says what was saved carries its three wordings
+        ->and($html)->toContain('<span data-all="Đã lưu: cho phép mọi loại cookie." data-choice="Đã lưu lựa chọn: :groups.">Đã lưu: chỉ dùng cookie cần thiết.</span>');
 
     // nothing pre-checked: only «Cần thiết» is on, and it cannot be switched
     preg_match_all('~role="switch" aria-checked="(true|false)"[^>]*>~', $html, $switches);
@@ -180,7 +207,6 @@ it('prints nothing of it, and keeps the page as it was, where nothing needs cons
         ->and(preg_replace('~<script data-sf-gtag=.*?</script>\s*~s', '', $html))->toBe(preg_replace('~<script data-sf-gtag=.*?</script>\s*~s', '', $before));
 })->with([
     'no tool switched on' => [fn () => null],
-    'a tool that needs no consent (live chat)' => [fn () => cgOn(1, 'tawk', str_repeat('a', 24).'/default')],
     'the website chose «Tắt hỏi»' => [fn () => cgOn(1, 'ga4', 'G-AAAA1111', 'off')],
     'a switched-on row with a malformed id' => [fn () => cgOn(1, 'ga4', 'not-an-id')],
     'a leftover row of the retired Messenger chat' => [fn () => app(Tenancy::class)->enter(1, fn () => SiteIntegration::query()->updateOrCreate(
@@ -188,6 +214,13 @@ it('prints nothing of it, and keeps the page as it was, where nothing needs cons
         ['enabled' => true, 'public_id' => '100063789074118', 'load_strategy' => 'facade'],
     ))],
 ]);
+
+it('asks nothing for a live chat alone, whose own sentence comes at its button', function (): void {
+    cgOn(1, 'tawk', str_repeat('a', 24).'/default');
+
+    expect((string) cgGet($this, 'http://a.test/')->assertOk()->getContent())->toContain('data-sf-chat=')
+        ->not->toContain('sf-cookie')->not->toContain('data-sf-consent')->not->toContain('sf-consent-');
+});
 
 it('gives a visitor with a session the dialog and the footer link, never the bar or the tags, and keeps that page private', function (): void {
     cgOn(1, 'ga4', 'G-AAAA1111');
@@ -200,7 +233,9 @@ it('gives a visitor with a session the dialog and the footer link, never the bar
     $session = cgGet($this->withCookie((string) config('session.cookie'), 'member'), 'http://a.test/')->assertOk();
     $html = (string) $session->getContent();
     expect($html)->toContain('<dialog class="sf-cookie-dlg"')->toContain('data-sf-consent="')->toContain('data-sf-consent-open')
-        ->not->toContain('data-sf-consent-bar')->not->toContain('data-sf-consent-boot')->not->toContain('sf-cookie-room')->not->toContain('data-sf-gtag')
+        ->not->toContain('data-sf-consent-bar')->not->toContain('data-sf-consent-boot')->not->toContain('data-sf-gtag')
+        // the notice of a save that failed names that link: the end of the page can make room for it here too
+        ->toContain('data-sf-consent-lost hidden>')->toContain('<div class="sf-cookie-room" hidden></div>')
         // its own copy: the edge never keeps it, so no visitor gets a page without the bar from it
         ->and((string) $session->headers->get('Cache-Control'))->toContain('no-store')->toContain('private');
 });
@@ -368,7 +403,7 @@ it('links the website’s privacy page in the bar and the footer when it has one
     cgOn(1, 'ga4', 'G-AAAA1111');
     $html = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
     // none yet: the sentence and the footer show no link
-    expect($html)->not->toContain('Chính sách bảo vệ dữ liệu cá nhân');
+    expect($html)->not->toContain('Chính sách bảo vệ dữ liệu cá nhân')->not->toContain('Chính sách dữ liệu cá nhân');
 
     app(Tenancy::class)->enter(1, function (): void {
         $entry = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
@@ -377,8 +412,36 @@ it('links the website’s privacy page in the bar and the footer when it has one
     });
     $html = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
 
-    expect(substr_count($html, 'chinh-sach-bao-mat">Chính sách bảo vệ dữ liệu cá nhân</a>'))->toBe(2);
+    // the bar's short name right after its sentence, the footer's full one
+    expect($html)->toContain('«Cài đặt cookie» cuối trang. <a href="/chinh-sach-bao-mat">Chính sách dữ liệu cá nhân</a></p>')
+        ->and(substr_count($html, 'chinh-sach-bao-mat">Chính sách bảo vệ dữ liệu cá nhân</a>'))->toBe(1);
+
+    // a notice published with words around the link keeps them
+    DB::connection('pgsql_admin')->table('consent_notices')->insert([
+        'site_id' => 1, 'locale' => 'vi', 'version' => '2',
+        'text' => json_encode(['body' => 'Câu riêng.', 'policy_before' => 'Xem', 'policy' => 'Chính sách của chúng tôi', 'policy_after' => '.', 'tools' => ['analytics' => ['Google Analytics 4']]], JSON_THROW_ON_ERROR),
+        'created_at' => now(),
+    ]);
+    expect((string) cgGet($this, 'http://a.test/')->assertOk()->getContent())
+        ->toContain('Câu riêng. Xem <a href="/chinh-sach-bao-mat">Chính sách của chúng tôi</a>.</p>');
 });
+
+it('stands the bar, the saved line and the failed one on the phone’s bottom contact strip exactly where the page prints one', function (?string $layout, bool $docked): void {
+    cgOn(1, 'ga4', 'G-AAAA1111');
+    if ($layout !== null) {
+        app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'floating_contact', 'value' => [
+            'enabled' => true, 'theme' => $layout, 'layout' => $layout, 'position' => 'right', 'offset_x' => 20, 'offset_y' => 24,
+            'channels' => [['key' => 'phone', 'on' => true, 'value' => '0901234567'], ['key' => 'zalo', 'on' => true, 'value' => '0901234567']],
+        ]]));
+    }
+    $html = (string) cgGet($this, 'http://a.test/')->assertOk()->getContent();
+
+    expect(str_contains($html, '<nav class="sf-fc-bar '))->toBe($docked)
+        ->and(str_contains($html, '<div class="sf-cookie sf-cookie--dock" role="region"'))->toBe($docked)
+        ->and(str_contains($html, '<div class="sf-cookie-toast sf-cookie-toast--dock" role="status">'))->toBe($docked)
+        ->and(str_contains($html, '<div class="sf-cookie-toast sf-cookie-toast--dock" role="alert">'))->toBe($docked)
+        ->and(substr_count($html, '--dock'))->toBe($docked ? 3 : 0);
+})->with(['no floating contact' => [null, false], 'round buttons' => ['vertical', false], 'round buttons and the strip' => ['combo', true], 'the strip alone' => ['horizontal', true]]);
 
 it('reads the tools, the words and the privacy page once per page, and nothing for a website without tools', function (): void {
     cgOn(1, 'ga4', 'G-AAAA1111');

@@ -56,7 +56,7 @@ final class DuplicateEntry
         /** @var Entry $copy */
         $copy = DB::transaction(function () use ($entry, $actor): Entry {
             // the plan's cap on pages and posts (the free trial's), under its lock: a copy is a new entry
-            $full = app(EntryCap::class)->refusal();
+            $full = app(EntryCap::class)->refusal($entry->type, $entry->page_kind);
             if ($full !== null) {
                 throw new EntryCapReachedException($full);
             }

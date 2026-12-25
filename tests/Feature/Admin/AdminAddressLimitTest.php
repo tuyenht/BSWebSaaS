@@ -7,7 +7,7 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
-use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -267,7 +267,7 @@ it('adds no query to an admin request, limited or not', function (): void {
 
 it('starts an empty list with the address in use, saves it without purging the edge, and records it', function (): void {
     edgeCacheRecorder();
-    Bus::fake([PurgeSiteEdgeCache::class]);
+    Bus::fake([PurgeEdgeLine::class]); // a purge would wait in the line
     $owner = blockLibraryUser(1, 'owner');
 
     app(Tenancy::class)->enter(1, function () use ($owner): void {
@@ -290,7 +290,8 @@ it('starts an empty list with the address in use, saves it without purging the e
         ['address' => '127.0.0.1', 'note' => 'Máy bạn đang dùng'],
         ['address' => '203.0.113.0/24', 'note' => 'Văn phòng Đà Nẵng'],
     ]])->and(ipAudits())->toBe([['action' => 'settings.admin_ip.on', 'meta' => ['on' => true, 'added' => ['127.0.0.1', '203.0.113.0/24'], 'count' => 2, 'removed' => []]]]);
-    Bus::assertNotDispatched(PurgeSiteEdgeCache::class);
+    Bus::assertNotDispatched(PurgeEdgeLine::class);
+    expect(edgeLineSites())->toBe([]);
 });
 
 it('tells a row’s fault once it is left, and every fault on save', function (): void {
@@ -505,7 +506,7 @@ it('shows another holder of settings.manage the list read-only', function (): vo
 
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(AdvancedSettings::class)
         ->assertSet('readOnly', true)
-        ->assertSee('Chỉ Chủ website đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm và quyền đăng nhập của nhân viên hỗ trợ.')
+        ->assertSee('Chỉ Chủ website đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm, quyền đăng nhập của nhân viên hỗ trợ và đăng nhập không mật khẩu.')
         ->assertSeeHtml('data-adv-ip-row="2"')
         ->assertDontSeeHtml('data-adv-ip-remove')->assertDontSeeHtml('data-adv-ip-add-row')->assertDontSeeHtml('data-adv-ip-add-me')
         ->assertSee('Đã có trong danh sách'));

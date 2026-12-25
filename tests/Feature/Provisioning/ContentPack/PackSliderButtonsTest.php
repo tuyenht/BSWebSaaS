@@ -68,6 +68,19 @@ it('loads a page, the site\'s slots and a category\'s slots with each slide hold
         ->and(ContentPacks::verdict($again, 'setting:storefront.layout_blocks'))->toBe('unchanged');
 });
 
+it('refuses an unsafe band address in a page or a slot, checked as the slide button it becomes', function (): void {
+    $unsafe = psbBandSlider();
+    $unsafe['props']['cta_url'] = 'javascript:alert(1)';
+    ContentPacks::item($this->folder, 'pages.json', 'page:/', fn (array $item): array => ['body' => ['vi' => [$unsafe]]] + $item);
+    ContentPacks::item($this->folder, 'taxonomies.json', 'tax:post_cat/tin-tuc', fn (array $item): array => ['layout_blocks' => ['after_list' => ['vi' => ['blocks' => [$unsafe]]]]] + $item);
+
+    [$exit, $output] = ContentPacks::run();
+
+    expect($exit)->not->toBe(0, $output)
+        ->and($output)->toContain('page:/: body (vi):')
+        ->and($output)->toContain("'after_list' (vi):");
+});
+
 /** Rewrite the setting's ledger line as a load made while the stored body still held the band's buttons recorded it. */
 function psbBandLedger(int $siteId, string $key, mixed $bandShaped): void
 {

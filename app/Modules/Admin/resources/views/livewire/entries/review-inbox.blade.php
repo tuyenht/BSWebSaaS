@@ -116,31 +116,6 @@
         @endforeach
     </div>
 
-    {{-- «Đang tải»: the two panes as grey bars while the list is read again --}}
-    <div wire:loading.delay.grid wire:target="{{ $reloads }}" class="hidden gap-4 lg:grid-cols-[352px_1fr]" data-inbox-loading>
-        <x-bs-admin::card>
-            <x-slot:header><span class="text-sm font-semibold text-text-strong">{{ __('admin.inbox.tab_'.$tab) }}</span></x-slot:header>
-            <div class="-mx-4 divide-y divide-border-soft" aria-hidden="true">
-                @foreach (range(1, 4) as $skeleton)
-                    <div class="flex flex-col gap-[7px] px-4 py-3.5">
-                        <span class="h-3.5 w-[82%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none"></span>
-                        <span class="h-2.5 w-[54%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none"></span>
-                        <span class="h-2.5 w-[64%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none"></span>
-                    </div>
-                @endforeach
-            </div>
-        </x-bs-admin::card>
-        <x-bs-admin::card class="hidden lg:block">
-            <div class="flex flex-col gap-3">
-                <span class="h-7 w-[30%] animate-pulse rounded-full bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
-                <span class="h-3.5 w-[92%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
-                <span class="h-3.5 w-[86%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
-                <span class="h-3.5 w-[74%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
-                <span class="text-[12px] text-text-muted">{{ __('admin.inbox.loading') }}</span>
-            </div>
-        </x-bs-admin::card>
-    </div>
-
     @if ($loadFailed)
         {{-- «Lỗi tải» --}}
         <x-bs-admin::card class="border-danger-base/35" wire:loading.delay.remove wire:target="{{ $reloads }}" data-inbox-load-failed>
@@ -160,8 +135,22 @@
          neither a tab, a filter nor a failed queue read narrows or hides it --}}
     <livewire:admin.entries.review-changes wire:key="inbox-changes" />
 
-    @unless ($loadFailed)
-    <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 @container lg:grid-cols-[352px_minmax(0,1fr)]" wire:loading.delay.remove wire:target="{{ $reloads }}">
+    @if (! $loadFailed && $rows === [] && $search === '' && $sectionFilter === '')
+        {{-- «Trống» (board 17): one card in place of the list and the reader --}}
+        <x-bs-admin::card wire:loading.delay.remove wire:target="{{ $reloads }}" data-inbox-empty>
+            <div class="flex flex-col items-center gap-3 px-2 py-4 text-center">
+                <span class="inline-flex size-[52px] items-center justify-center rounded-full bg-success-soft text-success-text"><x-bs-admin::icon name="ri-check-double" class="size-6" /></span>
+                <p class="text-body font-semibold text-text-strong">{{ __('admin.inbox.empty_title') }}</p>
+                <p class="max-w-[520px] text-small leading-relaxed text-text-muted">{{ __('admin.inbox.empty_'.$tab) }}</p>
+                {{-- This button goes away with the empty list: the keyboard moves to the tab it opens --}}
+                <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="setTab('{{ $tab === 'mine' ? 'queue' : 'mine' }}')" x-on:click="document.querySelector('[data-inbox-tabs] [aria-pressed=false]')?.focus()"><x-bs-admin::icon name="ri-arrow-left-right" />{{ __($tab === 'mine' ? 'admin.inbox.see_queue' : 'admin.inbox.see_mine') }}</x-bs-admin::button>
+            </div>
+        </x-bs-admin::card>
+    @elseif (! $loadFailed)
+    {{-- Out of sight while the bars stand in, never display:none: that would take the keyboard focus, and the letters
+         still being typed, away from the search box in it. The bulk bar, the rows and the post do go (display:none): no key
+         may reach a button nobody sees --}}
+    <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 @container lg:grid-cols-[352px_minmax(0,1fr)]" wire:loading.delay.class="sr-only" wire:target="{{ $reloads }}" data-inbox-panes>
         {{-- LEFT: the queue --}}
         <x-bs-admin::card class="{{ $reader !== null && $detail ? 'hidden lg:block' : '' }}">
             <x-slot:header>
@@ -174,7 +163,7 @@
             {{-- Ticked posts: «Đã chọn N bài» · «Duyệt đăng M bài» (asked first) · «Bỏ chọn», and what happens to the rest --}}
             @if ($bulk !== null)
                 <x-bs-admin::list.bulk :label="__('admin.inbox.bulk_region')" :status="__('admin.inbox.picked', ['count' => $bulk['picked']])"
-                                       clear="clearPicked" :clear-label="__('admin.inbox.bulk_clear')" :skip="$bulk['why']" class="min-[600px]:mx-0!" data-inbox-bulk>
+                                       clear="clearPicked" :clear-label="__('admin.inbox.bulk_clear')" :skip="$bulk['why']" class="min-[600px]:mx-0!" wire:loading.delay.class="hidden" wire:target="{{ $reloads }}" data-inbox-bulk>
                     @if ($bulk['ready'] > 0)
                         <x-bs-admin::button size="sm" color="primary" :title="$bulk['why']" wire:loading.attr="disabled" wire:target="approvePicked"
                                             x-on:click="inboxAsking = true; $bsConfirm({
@@ -209,15 +198,12 @@
                 <x-bs-admin::sort-menu icon-only :options="[['key' => 'wait', 'label' => __('admin.inbox.sort_wait')], ['key' => 'new', 'label' => __('admin.inbox.sort_new')]]" :active="$sortOn" :lit="$sortOn !== 'wait'" set="setSort" />
             </div>
 
+            <div wire:loading.delay.class="hidden" wire:target="{{ $reloads }}" data-inbox-rows>
             @if ($rows === [])
-                <div class="flex flex-col items-center gap-2.5 px-4 py-7 text-center">
-                    <x-bs-admin::icon :name="$search !== '' || $sectionFilter !== '' ? 'ri-search-eye' : 'ri-checkbox-circle'" class="size-6 text-placeholder" />
-                    <p class="max-w-[280px] text-[13px] leading-relaxed text-body-muted">
-                        {{ $search !== '' || $sectionFilter !== '' ? __('admin.inbox.no_match') : __('admin.inbox.empty_'.$tab) }}
-                    </p>
-                    @if ($search !== '' || $sectionFilter !== '')
-                        <x-bs-admin::button color="light" size="sm" wire:click="clearFilters">{{ __('admin.inbox.clear_filters') }}</x-bs-admin::button>
-                    @endif
+                <div class="flex flex-col items-center gap-3 px-4 py-7 text-center">
+                    <x-bs-admin::icon name="ri-search-eye" class="size-6 text-placeholder" />
+                    <p class="max-w-[280px] text-small leading-relaxed text-text-muted">{{ __('admin.inbox.no_match') }}</p>
+                    <x-bs-admin::button color="light" size="sm" wire:click="clearFilters">{{ __('admin.inbox.clear_filters') }}</x-bs-admin::button>
                 </div>
             @else
                 <ul class="-mx-4 divide-y divide-border-soft" data-guide="rows">
@@ -266,6 +252,7 @@
                     </div>
                 @endif
             @endif
+            </div>
         </x-bs-admin::card>
 
         {{-- RIGHT: the reader --}}
@@ -297,7 +284,7 @@
                  screen (board 17 `.sp-detail`: no frame, the phone's safe areas kept clear). Covering, it is a
                  modal dialog: the shell behind it is inert and does not scroll, so Tab and a screen reader stay
                  in the post until «Quay lại». --}}
-            <div class="contents" x-data="{ narrow: false }"
+            <div class="contents" wire:loading.delay.class="hidden" wire:target="{{ $reloads }}" data-inbox-post x-data="{ narrow: false }"
                  x-init="const q = window.matchMedia('(max-width: 63.999rem)'); narrow = q.matches; q.addEventListener('change', (e) => { narrow = e.matches })">
             <section aria-label="{{ __('admin.inbox.reading') }}" data-guide="reader" data-inbox-reader x-data="bsSeoFields({{ $Js::from($seoConfig) }})"
                      x-trap.inert.noscroll.noautofocus.noreturn="narrow && $wire.detail" x-bind:role="narrow && $wire.detail ? 'dialog' : null"
@@ -388,8 +375,8 @@
                         </p>
                     @endif
 
-                    {{-- What the post still lacks (board 17 `missLine`): approving stays possible --}}
-                    @if ($reader['missing'] !== [])
+                    {{-- What the post still lacks (board 17 `missLine`): approving stays possible, so not said where the plan refuses it --}}
+                    @if ($reader['missing'] !== [] && $reader['closed'] === null)
                         <p class="m-0 flex gap-2.5 rounded-r border-l-2 border-warning-base bg-warning-base/15 px-3 py-3 text-small leading-relaxed text-warning-text" data-inbox-missing>
                             <x-bs-admin::icon name="ri-error-warning" class="size-ic shrink-0" />
                             <span class="min-w-0 [overflow-wrap:anywhere]">{{ __('admin.inbox.missing_line', ['items' => implode(', ', $reader['missing'])]) }}</span>
@@ -560,6 +547,12 @@
                 </div>
 
                 {{-- The only place approval actions live (design: foot of the reader), with the walk through the list --}}
+                @if ($reader['closed'] !== null)
+                    <x-bs-admin::alert color="warning" icon="ri-lock" role="note" class="mx-4 mb-2" data-inbox-read-only>
+                        <strong class="block font-semibold">{{ __('admin.inbox.ro_head') }}</strong>
+                        <span class="block">{{ __('entries.err_plan_section_read_only', ['section' => $reader['closed']]) }}</span>
+                    </x-bs-admin::alert>
+                @endif
                 <div @class([
                     'flex flex-wrap items-center gap-2 border-t border-border bg-surface-muted px-4 py-3 lg:rounded-b-md max-[599.98px]:[&_[data-inbox-act]]:flex-[1_1_8.75rem]',
                     'max-lg:pb-[calc(0.75rem+env(safe-area-inset-bottom))]' => $detail,
@@ -598,7 +591,7 @@
                                     </x-bs-admin::button>
                                 @else
                                     <x-bs-admin::button color="light" wire:key="act-{{ $action['key'] }}" data-inbox-act="{{ $action['key'] }}"
-                                                     wire:click="apply({{ $Js::from($action['key']) }})" wire:loading.attr="disabled">
+                                                     wire:click="apply({{ $Js::from($action['key']) }}, {{ $Js::from($reader['ulid']) }})" wire:loading.attr="disabled">
                                         <x-bs-admin::icon name="ri-send-plane" class="size-4" />{{ $action['label'] }}
                                     </x-bs-admin::button>
                                 @endif
@@ -623,7 +616,33 @@
             </div>
         @endif
     </div>
-    @endunless
+    @endif
+
+    {{-- «Đang tải»: the two panes as grey bars while the list is read again. After the panes, so the search box
+         keeps its height on the page and typing scrolls nothing --}}
+    <div wire:loading.delay.grid wire:target="{{ $reloads }}" class="hidden gap-4 lg:grid-cols-[352px_1fr]" data-inbox-loading>
+        <x-bs-admin::card>
+            <x-slot:header><span class="text-body font-semibold text-text-strong">{{ __('admin.inbox.tab_'.$tab) }}</span></x-slot:header>
+            <div class="-mx-4 divide-y divide-border-soft" aria-hidden="true">
+                @foreach (range(1, 4) as $skeleton)
+                    <div class="flex flex-col gap-[7px] px-4 py-3.5">
+                        <span class="h-3.5 w-[82%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none"></span>
+                        <span class="h-2.5 w-[54%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none"></span>
+                        <span class="h-2.5 w-[64%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none"></span>
+                    </div>
+                @endforeach
+            </div>
+        </x-bs-admin::card>
+        <x-bs-admin::card class="hidden lg:block">
+            <div class="flex flex-col gap-3">
+                <span class="h-7 w-[30%] animate-pulse rounded-full bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
+                <span class="h-3.5 w-[92%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
+                <span class="h-3.5 w-[86%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
+                <span class="h-3.5 w-[74%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
+                <span class="text-caption text-text-muted">{{ __('admin.inbox.loading') }}</span>
+            </div>
+        </x-bs-admin::card>
+    </div>
 
     {{-- The reason dialog (board 17 .sp-modal): the post, what the move does, «Lý do *», «Giao cho».
          Focus starts on «Hủy» and goes back to the button that opened it; Esc and the backdrop close it.
@@ -639,25 +658,25 @@
         @if ($noteDialog !== null)
             <div class="flex flex-col gap-3.5" x-data="{ bad: false }">
                 <p class="text-[calc(0.78125rem+var(--user-text-boost))] font-semibold leading-snug text-text [overflow-wrap:anywhere]">{{ $noteDialog['post'] }}</p>
-                <p class="flex items-start gap-2 rounded-r border-l-2 border-warning-base bg-warning-base/15 px-3 py-2.5 text-[12.5px] leading-relaxed text-warning-text">
+                <p class="flex items-start gap-2 rounded-r border-l-2 border-warning-base bg-warning-base/15 px-3 py-2.5 text-small leading-relaxed text-warning-text">
                     <x-bs-admin::icon name="ri-alert" class="mt-0.5 size-4 shrink-0" />
                     <span>{{ $noteDialog['warning'] }}</span>
                 </p>
                 @error('inbox') <x-bs-admin::alert color="danger" icon="ri-error-warning">{{ $message }}</x-bs-admin::alert> @enderror
                 <div class="flex flex-col gap-1.5">
-                    <label for="inbox-note" class="text-xs font-semibold text-text">{{ __('admin.wfb.note_label') }} <span class="text-danger-text" aria-hidden="true">*</span></label>
+                    <label for="inbox-note" class="text-caption font-semibold text-text">{{ __('admin.wfb.note_label') }} <span class="text-danger-text" aria-hidden="true">*</span></label>
                     <textarea id="inbox-note" x-ref="note" wire:model="note" x-on:input="bad = false" rows="4" maxlength="2000" required
                               aria-describedby="inbox-note-err"
                               x-bind:aria-invalid="(bad || {{ $errors->has('note') ? 'true' : 'false' }}).toString()"
-                              class="w-full rounded border px-3 py-2.5 text-[13px] text-text focus:border-primary-text"
+                              class="w-full rounded border px-3 py-2.5 text-small text-text focus:border-primary-text"
                               x-bind:class="bad ? 'border-danger-text ring-[3px] ring-danger-base/15' : 'border-border'"
                               placeholder="{{ __('admin.inbox.note_placeholder') }}"></textarea>
                     <div id="inbox-note-err">
-                        <p x-cloak x-show="bad" class="flex items-center gap-1.5 text-xs font-semibold text-danger-text">
+                        <p x-cloak x-show="bad" class="flex items-center gap-1.5 text-caption font-semibold text-danger-text">
                             <x-bs-admin::icon name="ri-error-warning" class="size-3.5" />{{ __('admin.wfb.note_missing') }}
                         </p>
                         @error('note')
-                            <p x-show="! bad" class="flex items-center gap-1.5 text-xs font-semibold text-danger-text">
+                            <p x-show="! bad" class="flex items-center gap-1.5 text-caption font-semibold text-danger-text">
                                 <x-bs-admin::icon name="ri-error-warning" class="size-3.5" />{{ $message }}
                             </p>
                         @enderror
@@ -665,7 +684,7 @@
                 </div>
                 @if (! ($noteDialog['live'] ?? false) && ($noteDialog['members'] ?? []) !== [])
                 <div class="flex flex-col gap-1.5">
-                    <label for="inbox-assign" class="text-xs font-semibold text-text">{{ __('admin.wfb.assign_label') }} <span class="font-normal text-text-muted">{{ __('admin.wfb.assign_optional') }}</span></label>
+                    <label for="inbox-assign" class="text-caption font-semibold text-text">{{ __('admin.wfb.assign_label') }} <span class="font-normal text-text-muted">{{ __('admin.wfb.assign_optional') }}</span></label>
                     <select id="inbox-assign" wire:model="assignTo" aria-describedby="inbox-assign-err" class="field w-full rounded border border-border bg-surface px-2.5 text-text focus:border-primary-text">
                         <option value="">{{ __('admin.wfb.assign_none') }}</option>
                         @foreach ($noteDialog['members'] as $member)
@@ -673,7 +692,7 @@
                         @endforeach
                     </select>
                     <div id="inbox-assign-err">
-                        @error('assignTo') <p class="text-xs font-semibold text-danger-text">{{ $message }}</p> @enderror
+                        @error('assignTo') <p class="text-caption font-semibold text-danger-text">{{ $message }}</p> @enderror
                     </div>
                 </div>
                 @endif

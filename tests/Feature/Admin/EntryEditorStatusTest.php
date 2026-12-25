@@ -307,7 +307,7 @@ describe('«Hủy hẹn giờ»', function (): void {
         app(Tenancy::class)->enter(1, function () use ($writer): void {
             $page = esPage('hen', 'scheduled', Carbon::parse('2026-11-25 02:30:00 UTC'));
             Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid])
-                ->assertDontSeeHtml('data-sched-band')
+                ->assertDontSeeHtml('data-unsched')
                 ->call('unschedule');
             expect($page->fresh()?->status)->toBe('scheduled');
         });

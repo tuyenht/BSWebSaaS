@@ -70,8 +70,6 @@ final class MediaUploadController
             $request->validate([
                 'tempKey' => ['required', 'string', 'max:255'],
                 'filename' => ['required', 'string', 'max:255'],
-                'width' => ['nullable', 'integer'],
-                'height' => ['nullable', 'integer'],
                 'folder' => ['nullable', 'string', 'max:255'],
             ]);
 
@@ -79,8 +77,6 @@ final class MediaUploadController
                 (string) $request->string('tempKey'),
                 (string) $request->string('filename'),
                 $this->actorId(),
-                $request->has('width') ? $request->integer('width') : null,
-                $request->has('height') ? $request->integer('height') : null,
                 mayRestore: $this->mayRestore(),
                 folderId: $this->folderId($request),
             );

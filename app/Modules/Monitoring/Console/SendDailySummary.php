@@ -9,6 +9,7 @@ use App\Modules\Monitoring\Support\DayWindow;
 use App\Modules\Monitoring\Support\ErrorCounter;
 use App\Modules\Monitoring\Support\ErrorEvent;
 use App\Modules\Monitoring\Support\NoticeMailer;
+use App\Modules\Shared\Support\BotCheck\BotCheckCounts;
 use App\Modules\Shared\Support\Cast;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
@@ -20,7 +21,8 @@ use Throwable;
  * The morning summary of the counting day that just closed (DayWindow): each fault with its count
  * and the sites it hit, the failed jobs still waiting per job class, the scheduled commands that
  * failed, the websites whose newest leads are all spam, and the server disk once it is fuller than monitoring.disk.warn_percent (dev and prod
- * share it; a deploy stops below 5 GB free). Sent only when there is something to say; a fault
+ * share it; a deploy stops below 5 GB free), and one line on what the background bot check would have
+ * turned away the day before (on its own that line sends no mail). Sent only when there is something to say; a fault
  * lasting days so shows up every morning. Scheduled at monitoring.summary_at in monitoring.timezone (routes/console.php).
  */
 final class SendDailySummary extends Command
@@ -118,6 +120,12 @@ final class SendDailySummary extends Command
             ]);
         }
 
+        $botCheck = $this->botCheck($mailer);
+        if ($botCheck !== null) {
+            $lines[] = '';
+            $lines[] = $botCheck;
+        }
+
         $mailer->sendSummary($mailer->t('monitoring.mail.summary.subject', ['date' => $start->format('d/m/Y')]), implode("\n", $lines));
 
         return self::SUCCESS;
@@ -140,6 +148,28 @@ final class SendDailySummary extends Command
 
             return [];
         }
+    }
+
+    /** Yesterday's background bot check in one line, or null without any (or when its counters cannot be read). */
+    private function botCheck(NoticeMailer $mailer): ?string
+    {
+        try {
+            $counts = app(BotCheckCounts::class);
+            $totals = $counts->totals($counts->day(1));
+        } catch (Throwable $e) {
+            Log::warning('monitoring: bot check counters not read for the summary', ['exception_class' => $e::class]);
+
+            return null;
+        }
+        $forms = BotCheckCounts::rates('contact', $totals['contact'] ?? []);
+        $signIns = BotCheckCounts::rates('login', $totals['login'] ?? []);
+
+        return $forms['checked'] + $signIns['checked'] === 0 ? null : $mailer->t('monitoring.mail.summary.bot_check', [
+            'forms' => $mailer->number($forms['checked']),
+            'forms_refused' => $mailer->number($forms['refused']),
+            'signins' => $mailer->number($signIns['checked']),
+            'signins_refused' => $mailer->number($signIns['refused']),
+        ]);
     }
 
     /**

@@ -7,7 +7,8 @@ document.addEventListener('submit', (e) => {
     if (!note) {
         return;
     }
-    if (e.target.querySelector('.lead-form__submit[aria-disabled="true"]')) {
+    // data-label is there only while a send is going; the button may look off for another reason (sf-lead-files.js).
+    if (e.target.querySelector('.lead-form__submit[data-label]')) {
         e.preventDefault();
         e.stopImmediatePropagation();
         return;
@@ -36,9 +37,37 @@ document.addEventListener('submit', (e) => {
     }
 }, true);
 
+// The drop frame, the chosen files and the check of them, only on a page with a file field. Without its answer the
+// browser's own file box stays, and the form sends as it is.
+let files;
+if (document.querySelector('.lead-form__form[action] .lead-form__pick')) {
+    files = import('./sf-lead-files.js');
+    files.catch(() => {});
+}
+
+// The first touch of a form starts the background check of the send (page-check.js, fetched only then); a later one
+// renews it before it runs out. Nothing here waits for it: a send goes out the same with or without its answer.
+let check;
+const touch = (e) => {
+    const form = e.target.closest?.('.lead-form__form[action]');
+    if (form) {
+        (check ??= import('./page-check.js')).then((m) => m.leadForm(form)).catch(() => {});
+    }
+};
+for (const type of ['focusin', 'pointerdown', 'keydown', 'input']) {
+    document.addEventListener(type, touch, { passive: true });
+}
+// A page that came back with errors may have put the cursor in the form before this script ran.
+if (document.activeElement) {
+    touch({ target: document.activeElement });
+}
+
 // How long a send may go on with no new page before the form is given back: the browser's Stop leaves the page
-// as it is and tells no one.
+// as it is and tells no one. Chosen files take longer to go out: 18 more seconds for each whole megabyte, the time a
+// slow phone line (half a megabit a second) needs. Given back sooner, a second press would start the upload again.
 const WAIT = 30000;
+const wait = (form) => WAIT + 18000 * Math.floor([...form.querySelectorAll('[type=file]')].flatMap((box) => [...box.files])
+    .reduce((bytes, file) => bytes + file.size, 0) / 2 ** 20);
 const waits = new WeakMap();
 
 // On window, so it runs after every other listener: a send one of them held (the anti-spam check waiting for
@@ -69,7 +98,7 @@ window.addEventListener('submit', (e) => {
     if (e.submitter && e.submitter !== send) {
         send.dataset.focus = '';
     }
-    waits.set(send, setTimeout(() => giveBack(send), WAIT));
+    waits.set(send, setTimeout(() => giveBack(send), wait(e.target)));
 });
 
 function giveBack(send) {
@@ -89,6 +118,9 @@ function giveBack(send) {
         (failed?.querySelector('button') ?? send).focus({ preventScroll: true });
     }
     delete send.dataset.focus;
+    files?.then((m) => m.refresh(form)).catch(() => {});
+    // what went out with the send is used up: a second send needs an answer of its own
+    check?.then((m) => m.spent(form.elements._check)).catch(() => {});
 }
 
 // A page brought back from the back/forward cache is as it was left, mid-send: give the button back.

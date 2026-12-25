@@ -86,10 +86,12 @@
                         <span class="ms-auto text-caption font-normal text-text-muted" aria-hidden="true" x-data x-text="[...($wire.name ?? '')].length + '/60'">{{ mb_strlen($name) }}/60</span>
                     </label>
                     <input id="roles-name" type="text" maxlength="60" autocomplete="off" placeholder="{{ __('admin.roles.name_ph') }}"
-                        wire:model.live.debounce.500ms="name" wire:blur="checkName" aria-describedby="roles-name-d" @if ($nameError !== '') aria-invalid="true" @endif
-                        class="field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text">
+                        @if ($trim) value="{{ $name }}" readonly aria-readonly="true" @else wire:model.live.debounce.500ms="name" wire:blur="checkName" @endif aria-describedby="roles-name-d" @if ($nameError !== '') aria-invalid="true" @endif
+                        class="field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text read-only:cursor-default read-only:bg-surface-muted read-only:text-text-strong">
                     @if ($nameError !== '')
                         <x-bs-admin::field-error id="roles-name-d" class="mt-1.5">{{ $nameError }}</x-bs-admin::field-error>
+                    @elseif ($trim)
+                        <p id="roles-name-d" class="m-0 mt-1.5 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 size-3.5 shrink-0" /><span>{{ __('admin.roles.trim_name_note') }}</span></p>
                     @else
                         <p id="roles-name-d" class="m-0 mt-1.5 text-small text-text-muted">{{ __('admin.roles.name_hint') }}</p>
                     @endif
@@ -98,14 +100,18 @@
                     <legend class="mb-1.5 p-0 text-body font-semibold text-text-strong">{{ __('admin.roles.level_label') }}</legend>
                     <div class="flex flex-col gap-1.5">
                         @foreach ($editor['levels'] as $opt)
-                            <label wire:key="lv-{{ $opt['level'] }}" class="flex min-h-control cursor-pointer items-center gap-2.5 rounded border border-border-strong px-3 py-1 has-checked:border-primary-text has-checked:bg-primary-soft any-pointer-coarse:min-h-hit">
-                                <input type="radio" name="roles-level" value="{{ $opt['level'] }}" @checked($opt['level'] === $level) wire:click="pickLevel({{ $opt['level'] }})"
+                            <label wire:key="lv-{{ $opt['level'] }}" @class(['flex min-h-control items-center gap-2.5 rounded border border-border-strong px-3 py-1 has-checked:border-primary-text has-checked:bg-primary-soft any-pointer-coarse:min-h-hit', $trim ? 'cursor-default' : 'cursor-pointer'])>
+                                <input type="radio" name="roles-level" value="{{ $opt['level'] }}" @checked($opt['level'] === $level) @if ($trim) disabled @else wire:click="pickLevel({{ $opt['level'] }})" @endif
                                     class="m-0 size-4.5 shrink-0 accent-primary">
                                 <span class="min-w-0 [overflow-wrap:anywhere]">{{ $opt['label'] }}</span>
                             </label>
                         @endforeach
                     </div>
-                    <p id="roles-level-d" class="m-0 mt-1.5 text-small text-text-muted">{{ __('admin.roles.level_hint', ['role' => $editor['me']]) }}</p>
+                    @if ($trim)
+                        <p id="roles-level-d" class="m-0 mt-1.5 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 size-3.5 shrink-0" /><span>{{ __('admin.roles.trim_level_note') }}</span></p>
+                    @else
+                        <p id="roles-level-d" class="m-0 mt-1.5 text-small text-text-muted">{{ __('admin.roles.level_hint', ['role' => $editor['me']]) }}</p>
+                    @endif
                 </fieldset>
             </div>
         </section>
@@ -391,9 +397,13 @@
                         <x-bs-admin::list.cell col="f1">{{ $r['pos'] }}</x-bs-admin::list.cell>
                         <x-bs-admin::list.cell col="f2">
                             <span class="flex flex-col items-start gap-0.5">
+                                @if ($membersOn)
                                 <a href="{{ route('admin.users.index', ['nhom' => [$r['key']]]) }}" wire:navigate @if ($first) data-guide="members" @endif
                                     aria-label="{{ __('admin.roles.members_aria', ['members' => $r['membersText'], 'role' => $r['name']]) }}"
                                     class="inline-flex min-h-control items-center text-primary-text hover:underline any-pointer-coarse:min-h-hit">{{ trans_choice('admin.members.x_members', $r['members'], ['n' => $num($r['members'])]) }}</a>
+                                @else
+                                <span class="inline-flex min-h-control items-center any-pointer-coarse:min-h-hit">{{ trans_choice('admin.members.x_members', $r['members'], ['n' => $num($r['members'])]) }}</span>
+                                @endif
                                 @if ($r['invites'] > 0)
                                     <span class="text-caption text-text-muted [overflow-wrap:anywhere]">{{ trans_choice('admin.roles.invites_waiting', $r['invites'], ['n' => $num($r['invites'])]) }}</span>
                                 @endif
@@ -488,14 +498,7 @@
         </x-bs-admin::drawer>
     @endif
 
-    @if ($dialog !== null)
-        <x-bs-admin::confirm-dialog model="asking" :title="$dialog['title']" :icon="$dialog['icon']" :danger="$dialog['danger']" :ok="$dialog['ok']"
-            confirm="confirmAsk" cancel="cancelAsk" :cancel-label="$dialog['cancel']" :ok-icon="$dialog['icon']">
-            @foreach ($dialog['lines'] as $line)
-                <x-bs-admin::confirm-line icon="ri-information">{{ $line }}</x-bs-admin::confirm-line>
-            @endforeach
-        </x-bs-admin::confirm-dialog>
-    @endif
+    @include('admin::livewire.roles.question')
 
     <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :seq="$toastSeq" :undo="$toastUndo ? 'undoDelete' : null"
         :action="$toastReload ? 'reloadList' : null" :action-label="$toastReload ? __('admin.members.reload') : null" />

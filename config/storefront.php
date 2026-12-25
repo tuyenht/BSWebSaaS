@@ -17,16 +17,24 @@ return [
     // made the first view after it expire at origin speed (Cloudflare revalidates in line, it does
     // not serve the stale copy while it fetches, and answers a Speed Brain prefetch of an expired
     // page with 503). What no purge reaches keeps a shorter one (EdgeCacheHeaders): a host outside
-    // the platform's zone (a customer's own domain) keeps `unpurged_s_maxage`, and every page expires
-    // by the site's next midnight, when what it shows by date alone (a deadline "closing soon") moves.
+    // the edge's zone (a customer's own domain, a second platform domain) keeps `unpurged_s_maxage`,
+    // and every page expires by the site's next midnight, when what it shows by date alone (a deadline
+    // "closing soon") moves.
     'edge_cache' => [
         's_maxage' => (int) env('STOREFRONT_EDGE_S_MAXAGE', 86400),
-        // Seconds between the purge jobs one sweep queues (storefront:purge-edge --all after a deploy):
-        // 100 host names a job. Cloudflare limits purge requests by rate: the Free plan allows 5 a
-        // minute (bucket of 25), so the default of 15 seconds stays under it and leaves room for the
-        // purges sites' own edits send meanwhile. Paid plans (Pro 5 a second, Business 10 a second) can
-        // lower it through STOREFRONT_EDGE_PURGE_PACE.
+        // The one pace of every purge by host name (EdgePurgePace): a call a token, a token back every
+        // `purge_pace_seconds`, at most `purge_burst` saved up; also the space between the jobs one
+        // sweep queues (storefront:purge-edge --all after a deploy). Cloudflare limits purge requests
+        // by rate, per account: all its zones on the same plan share it. The Free plan allows 5 a minute
+        // (bucket of 25), so 15 seconds and 20 stay under it as long as no other zone purges much.
+        // Paid plans (Pro 5 a second, Business 10 a second) can change both through the environment.
+        // This rate sets how long a sweep takes: 10,000 host names are 100 calls, 25 minutes at one every
+        // 15 seconds, and about 110 minutes while the sites' own edits use every token (one call a minute).
         'purge_pace_seconds' => (int) env('STOREFRONT_EDGE_PURGE_PACE', 15),
+        'purge_burst' => (int) env('STOREFRONT_EDGE_PURGE_BURST', 20),
+        // The domain name of the edge's one zone (`services.cloudflare.zone_id`): only names in it are
+        // purged, and only their pages are kept for `s_maxage`. Not set: the first of `tenancy.base_domains`.
+        'zone' => env('STOREFRONT_EDGE_ZONE'),
         'unpurged_s_maxage' => (int) env('STOREFRONT_EDGE_UNPURGED_S_MAXAGE', 300),
         // Kept short: Cloudflare was measured revalidating inline (18/11/2026), so a long window buys
         // nothing, and were an edge or browser ever to serve stale copies asynchronously, a day-long
@@ -36,7 +44,7 @@ return [
         // The search suggestions (EdgeCacheHeaders:suggest): asked several times a second while a visitor
         // types, the same answer for everyone. A change to the site purges them with its pages (the purge
         // is by host); kept a minute, served a minute longer while refetched, so what no purge reaches (a
-        // post whose publish time comes, a refused host purge, a customer domain outside our zone, a site
+        // post whose publish time comes, a refused host purge, a host outside the edge's zone, a site
         // suspended or closed) shows at most two minutes late. Only the typed words may vary the address.
         'suggest' => [
             's_maxage' => (int) env('STOREFRONT_SUGGEST_S_MAXAGE', 60),
@@ -45,12 +53,14 @@ return [
         ],
     ],
 
-    // The policy of a page that printed the website's Google tags (Storefront\Support\PageCsp). Off (the
+    // The policy of a page that printed the website's Google tags, or the ids of its Meta Pixel or TikTok
+    // Pixel (Storefront\Support\PageCsp). One switch for every tool. Off (the
     // default): the round that proves the tags' host list — the exact list goes as
     // Content-Security-Policy-Report-Only, reporting to /_csp-report, while the enforced policy lets
     // images, connections and frames reach any https host. On: that round is over — the enforced policy
     // names exactly the hosts of the tags that may load, and no Report-Only policy is sent. Switch it
-    // on once /_csp-report stays quiet. Scripts are exact in both.
+    // on once /_csp-report stays quiet for each tool the storefront prints; while it is on, a tool added to
+    // the list (TrackingProviders::CSP_SOURCES) is enforced without such a round. Scripts are exact in both.
     'tracking_csp' => [
         'enforce_exact' => (bool) env('STOREFRONT_TRACKING_CSP_ENFORCE_EXACT', false),
     ],

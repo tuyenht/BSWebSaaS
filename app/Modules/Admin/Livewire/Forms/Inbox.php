@@ -8,9 +8,11 @@ use App\Modules\Admin\Support\Leads\LeadCsvExport;
 use App\Modules\Admin\Support\Leads\LeadExportTicket;
 use App\Modules\Admin\Support\Leads\LeadFileRows;
 use App\Modules\Admin\Support\Leads\LeadListQuery;
+use App\Modules\Admin\Support\Leads\LeadSource;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\Routing\FormPagePaths;
+use App\Modules\Forms\Actions\DeleteLeadFile;
 use App\Modules\Forms\Actions\EraseLead;
 use App\Modules\Forms\Actions\SetFormStatus;
 use App\Modules\Forms\Models\Form;
@@ -28,6 +30,7 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -42,6 +45,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Number;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
@@ -105,6 +109,10 @@ final class Inbox extends Component
     /** The lead opened (its ulid); '' = none opened (a wide screen shows the first row). */
     #[Url(as: 'lead', except: '')]
     public string $lead = '';
+
+    /** The lead last drawn on the right, opened or shown first on a wide screen: the only one whose CV can be deleted. */
+    #[Locked]
+    public string $shown = '';
 
     /** The cursor of the last row loaded after "Tải thêm" (`created_at|ulid`, or `rank|created_at|ulid` under «Cần xử lý trước»); null = the first page only. */
     #[Locked]
@@ -384,6 +392,30 @@ final class Inbox extends Component
         $this->guardRead();
         $this->eraseOpen = false;
         $this->erasing = null;
+    }
+
+    /**
+     * «Xoá CV» on a file of the lead on the screen, once its row has asked: that CV goes for good, the lead
+     * and its other files stay. Only a CV with a keeping period, of the lead being shown; LeadPolicy
+     * decides who may, support staff signed in for a member never do it. A CV already deleted, or whose
+     * period has ended, is said to be gone. The page puts the focus back on the files either way.
+     */
+    public function deleteFile(string $ulid): void
+    {
+        $this->guardWrite();
+        app(SupportSession::class)->forbid();
+        $lead = $this->shown === '' ? null : LeadListQuery::leads(trashed: null)->where('ulid', $this->shown)->select(['id', 'ulid'])->first();
+        if ($lead !== null) {
+            Gate::authorize('delete', $lead);
+        }
+        $file = $lead === null || ! Str::isUlid($ulid) ? null
+            : $lead->files()->where('ulid', strtoupper($ulid))->whereNotNull('delete_after')->first(['id', 'ulid', 'original_name']);
+        if ($file !== null && app(DeleteLeadFile::class)->handle($file->ulid)) {
+            $this->say(__('leads.toast_file_deleted', ['name' => $file->original_name]));
+        } else {
+            $this->say(__('leads.file_gone'), 'error');
+        }
+        $this->dispatch('kl-file-gone');
     }
 
     /**
@@ -776,7 +808,9 @@ final class Inbox extends Component
                 // already counted no file
                 $open?->setRelation('files', $open->getAttribute('files_count') === 0
                     ? new Collection
-                    : $open->files()->select(['id', 'ulid', 'form_submission_id', 'field_key', 'original_name', 'size_bytes', 'status'])->get());
+                    : $open->files()->select(['id', 'ulid', 'form_submission_id', 'field_key', 'original_name', 'size_bytes', 'status', 'keep_months', 'delete_after'])->get());
+                // «Khách đến từ đâu» of the lead shown: one statement, none when no lead is
+                $source = $open !== null ? (LeadSource::of([Cast::int($open->getKey())])[Cast::int($open->getKey())] ?? null) : null;
                 $formIds = array_values($forms->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all());
                 $any = $counts['all'] + $counts['spam'] + $counts[LeadListQuery::TRASH] > 0 || $this->filtering() || $this->leadsExist($hidden);
 
@@ -785,6 +819,7 @@ final class Inbox extends Component
                     'counts' => $counts,
                     'rows' => $rows,
                     'open' => $open,
+                    'source' => $source,
                     'formCounts' => $list->formCounts($this->tab, $formIds, $counts[$this->tab] ?? 0),
                     'whenCounts' => $list->whenCounts($this->tab),
                     'total' => $this->filtering() ? $list->total($this->tab) : null,
@@ -802,11 +837,12 @@ final class Inbox extends Component
             });
         } catch (QueryException $e) {
             report($e);
-            $read = ['forms' => new Collection, 'counts' => array_fill_keys([...LeadListQuery::TABS, LeadListQuery::TRASH], 0), 'rows' => new Collection, 'open' => null,
+            $read = ['forms' => new Collection, 'counts' => array_fill_keys([...LeadListQuery::TABS, LeadListQuery::TRASH], 0), 'rows' => new Collection, 'open' => null, 'source' => null,
                 'formCounts' => null, 'whenCounts' => [], 'total' => null, 'picked' => [], 'any' => true, 'contactPage' => null, 'spamUnread' => 0, 'spamUnreadHeld' => 0, 'heldHour' => 0, 'trialMail' => null, 'failed' => true];
         }
 
         $this->selected = array_keys($read['picked']);
+        $this->shown = Cast::string($read['open']?->ulid);
         /** @var Form|null $openForm */
         $openForm = $read['open'] !== null ? $read['forms']->firstWhere('id', $read['open']->form_id) : null;
 
@@ -816,6 +852,7 @@ final class Inbox extends Component
             'rows' => $read['rows'],
             'open' => $read['open'],
             'openForm' => $openForm,
+            'source' => $read['source'],
             'opened' => $this->lead !== '' && $read['open'] !== null,
             'formCounts' => $read['formCounts'],
             'whenCounts' => $read['whenCounts'],
@@ -830,6 +867,8 @@ final class Inbox extends Component
             'files' => $read['open'] !== null ? LeadFileRows::of($read['open']->files, $openForm, app()->getLocale()) : [],
             // «Tải về» for a member given forms.files (a lead in the trash: who may also manage leads)
             'canFiles' => $read['open'] !== null && Gate::allows('downloadFile', $read['open']),
+            // «Xoá» on a CV: who may erase the lead for good, never support staff signed in for a member
+            'canDeleteFile' => $read['open'] !== null && ! app(SupportSession::class)->active() && Gate::allows('delete', $read['open']),
             'offForms' => $this->offForms($read['forms']),
             'filterCount' => count($this->formF) + ($this->when !== '' ? 1 : 0),
             'siteTime' => $siteTime,
@@ -1149,7 +1188,7 @@ final class Inbox extends Component
     /** Where a website writes for a higher plan: the support mailbox, else the platform's sender address. */
     private function supportMail(): string
     {
-        return Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'));
+        return app(PlatformBrand::class)->supportEmail();
     }
 
     private function actingUser(): User

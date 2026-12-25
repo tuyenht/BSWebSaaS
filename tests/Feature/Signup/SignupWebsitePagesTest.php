@@ -8,6 +8,7 @@ use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Jobs\ProvisionSignupWebsite;
 use App\Modules\Signup\Support\PendingSignups;
 use App\Modules\Signup\Support\SignupHandoff;
+use App\Modules\Signup\Support\SignupMade;
 use App\Modules\Signup\Support\SignupProgress;
 use App\Modules\Signup\Support\SignupStore;
 use App\Modules\Tenancy\Models\Site;
@@ -175,6 +176,7 @@ it('runs steps 3 and 4: the account and website made, 4a while it runs, 4b once 
     expect($running->getContent())->toContain(e(__('signup.page.progress.making', ['name' => 'Cơ khí Tân Phát'])))
         ->toContain(__('signup.page.progress.lead'))
         ->toContain('role="progressbar"')
+        ->toContain(e(__('signup.page.progress.preparing', ['host' => 'tanphat.platform.test'])))
         ->toContain('data-su-poll="'.route('signup.progress').'" data-state="queued"')
         ->not->toContain('su-stp')->not->toContain(__('signup.page.have_account'))
         ->not->toContain(route('signup.handoff'))->not->toContain(route('signup.retry'));
@@ -194,6 +196,9 @@ it('runs steps 3 and 4: the account and website made, 4a while it runs, 4b once 
     $tenant = Tenant::query()->where('owner_user_id', $user->id)->sole();
     wpNoIds($ready, $user->id, (int) $tenant->id, (int) Site::query()->where('tenant_id', $tenant->id)->sole()->id);
 
+    // the browser follows the form's redirect only to an origin the page's policy names
+    expect((string) $ready->headers->get('Content-Security-Policy'))->toContain("form-action 'self' https://tanphat.platform.test");
+
     $away = wpSend('POST', '/dang-ky/vao-quan-tri')->assertStatus(303);
     expect((string) $away->headers->get('Location'))->toStartWith('https://tanphat.platform.test/admin/signup/enter?token=');
 });
@@ -205,12 +210,21 @@ it('says why the website is not made yet for every reason a run fails, and offer
     $page = wpPage();
     $html = (string) $page->getContent();
     $why = match ($reason) {
-        'trial_used' => __('signup.page.verify.trial_used', ['paid' => __('signup.page.verify.paid'), 'sign_in' => __('signup.page.verify.sign_in')]),
         'address' => __('signup.page.progress.reason.address', ['host' => 'tanphat.platform.test']),
         default => __('signup.page.progress.reason.'.$reason),
     };
 
-    expect($html)->toContain('<h1 class="su-h">'.__('signup.page.progress.failed').'</h1>')
+    $title = match ($reason) {
+        'trial_used' => __('signup.page.progress.failed_trial'),
+        'account_gone' => __('signup.page.progress.failed_access'),
+        default => __('signup.page.progress.failed'),
+    };
+    $user = User::query()->sole();
+
+    expect($html)->toContain('<h1 class="su-h">'.$title.'</h1>')
+        // the account's email in the header of those two cards only
+        ->and(str_contains($html, '<span class="su-hd__t">'.e($user->email).'</span>'))->toBe(in_array($reason, ['trial_used', 'account_gone'], true))
+        ->and($html)
         ->toContain('role="alert"')
         ->and(wpText($page))->toContain($why)
         ->and(str_contains($html, 'action="'.route('signup.retry').'"'))->toBe($retry)
@@ -222,7 +236,6 @@ it('says why the website is not made yet for every reason a run fails, and offer
     if ($retry) {
         expect($html)->toContain('name="name" value="Cơ khí Tân Phát"')->toContain('value="tanphat"')->toContain('name="type" value="corporate"');
     }
-    $user = User::query()->sole();
     wpNoIds($page, $user->id, (int) Tenant::query()->where('owner_user_id', $user->id)->sole()->id);
 })->with([
     'error' => ['error', true],
@@ -243,6 +256,18 @@ it('shows the support links of 4c when they are set', function (): void {
         ->toContain('href="https://ho-tro.example.vn">'.__('signup.page.progress.support_request').'</a>');
 });
 
+it('offers another account to an email that had its trial, where the sign-in page is set', function (): void {
+    config(['signup.sign_in_url' => 'https://dang-nhap.example.vn']);
+    app(SignupProgress::class)->failed(wpMade(), 'trial_used');
+
+    // the button leaves this account first, then goes to that page
+    $page = wpPage();
+    expect($page->getContent())->toContain('<button type="submit" class="su-btn su-btn--o">'.__('signup.page.progress.other_account').'</button>')
+        ->and((string) $page->headers->get('Content-Security-Policy'))->toContain("form-action 'self' https://dang-nhap.example.vn");
+    wpSend('POST', '/dang-ky/dang-xuat', [SignupWebsiteController::OTHER_ACCOUNT => '1'])->assertStatus(303)->assertRedirect('https://dang-nhap.example.vn');
+    wpSend('GET', '/dang-ky/tien-do')->assertNotFound();
+});
+
 it('hides a support or sign-in link that is not a web address, and a phone with no digits', function (string $url): void {
     config(['signup.support_phone' => 'gọi tổng đài', 'signup.support_url' => $url, 'signup.sign_in_url' => $url]);
     $customer = wpMade();
@@ -254,10 +279,10 @@ it('hides a support or sign-in link that is not a web address, and a phone with 
         ->not->toContain(__('signup.page.progress.call_support'))
         ->not->toContain(__('signup.page.progress.support_request'));
 
-    // the sign-in link of «đã dùng thử» (4c, trial_used): the words without a link
+    // «Đăng nhập tài khoản khác» (4d): no address, no button
     app(SignupProgress::class)->failed($customer, 'trial_used');
     expect((string) wpPage()->getContent())->not->toContain(e($url))
-        ->toContain(e(__('signup.page.verify.sign_in')));
+        ->not->toContain(__('signup.page.progress.other_account'));
 })->with([
     'javascript:' => ['javascript:alert(1)'],
     'no scheme' => ['ho-tro.example.vn/yeu-cau'],
@@ -330,8 +355,10 @@ it('offers the one-time sign-in only on 4b, and the website’s own sign-in page
     app(SignupProgress::class)->failed($customer, 'error');
     expect(wpPage()->getContent())->not->toContain(__('signup.page.progress.open_admin'));
 
-    // 4b, then refused (the website named is not the customer's): the message, and a plain link
-    app(SignupProgress::class)->ready($customer, 'SITEA000000000000000000001', 'tanphat.platform.test');
+    // 4b, then refused (the account's one link was used elsewhere): the message, and a plain link
+    app(SignupProgress::class)->queue($customer, spWebsite()->input(User::query()->sole()->id, 'vi'));
+    spRun(spJob($customer));
+    app(SignupHandoff::class)->claim(User::query()->sole());
     expect(wpPage()->getContent())->toContain('action="'.route('signup.handoff').'"');
     wpSend('POST', '/dang-ky/vao-quan-tri')->assertRedirect(route('signup.progress'));
     $refused = wpPage();
@@ -341,11 +368,12 @@ it('offers the one-time sign-in only on 4b, and the website’s own sign-in page
 
     // half an hour after the account was made: the link from the start
     $this->travel(SignupHandoff::ISSUE_MINUTES + 1)->minutes();
+    expect((string) wpPage()->headers->get('Content-Security-Policy'))->toContain("form-action 'self'")->not->toContain('platform.test');
     expect(wpPage()->getContent())->not->toContain('action="'.route('signup.handoff').'"')
         ->toContain('href="https://tanphat.platform.test/admin/login"');
 });
 
-it('shows step 4 only to the browser that made the account: not found for another account’s customer, page or JSON', function (): void {
+it('shows step 4 only to the browser that made the account, and sends one naming another account’s customer to step 1', function (): void {
     wpMade();
     $mine = $GLOBALS['wpSession'];
     $made = app('session')->driver()->get(SignupWebsiteController::MADE);
@@ -356,8 +384,8 @@ it('shows step 4 only to the browser that made the account: not found for anothe
 
     $other = User::factory()->create();
     $GLOBALS['wpSession'] = $mine;
-    wpSessionPut(SignupWebsiteController::MADE, ['customer' => $made['customer'], 'user' => $other->id, 'at' => now()->getTimestamp()]);
-    wpSend('GET', '/dang-ky/tien-do')->assertNotFound();
+    wpSessionPut(SignupWebsiteController::MADE, ['user' => $other->id, 'stamp' => SignupMade::stampOf($other)] + $made);
+    wpSend('GET', '/dang-ky/tien-do')->assertStatus(303)->assertRedirect(route('signup.start'));
     wpSend('GET', '/dang-ky/tien-do', json: true)->assertNotFound();
 
     // the step-1 address drops a pair its account does not own and starts again
@@ -487,14 +515,14 @@ it('keeps steps 3 and 4 within their query budgets', function (): void {
     // 4a, page and JSON: the ownership of the customer
     expect(countQueries(fn () => wpPage()))->toBeLessThanOrEqual(1);
     expect(countQueries(fn () => wpSend('GET', '/dang-ky/tien-do', json: true)->assertOk()))->toBeLessThanOrEqual(1);
-    // 4b: and the account's email
-    app(SignupProgress::class)->ready($customer, 'SITEA000000000000000000001', 'tanphat.platform.test');
+    // 4b: and that the website is the customer's and open
+    spRun(spJob($customer));
     expect(countQueries(fn () => wpPage()))->toBeLessThanOrEqual(2);
-    // 4c
+    // 4c: the ownership, and whether a website exists (then no name or address is asked for)
     app(SignupProgress::class)->forget($customer);
     app(SignupProgress::class)->queue($customer, spWebsite()->input(User::query()->sole()->id, 'vi'));
     app(SignupProgress::class)->failed($customer, 'error');
-    expect(countQueries(fn () => wpPage()))->toBeLessThanOrEqual(1);
+    expect(countQueries(fn () => wpPage()))->toBeLessThanOrEqual(2);
 });
 
 it('never lets a browser or a cache keep the progress page, which shows the account’s email and website address', function (): void {
@@ -546,7 +574,8 @@ it('answers a second press of step 3 that read the session before the first one 
 
 it('sends a post over the limit to step 1, not step 4, when the session’s account no longer owns its customer', function (): void {
     $customer = wpMade();
-    wpSessionPut(SignupWebsiteController::MADE, ['customer' => $customer, 'user' => User::factory()->create()->id, 'at' => now()->getTimestamp()]);
+    $other = User::factory()->create();
+    wpSessionPut(SignupWebsiteController::MADE, ['customer' => $customer, 'user' => $other->id, 'stamp' => SignupMade::stampOf($other), 'at' => now()->getTimestamp()]);
     config(['signup.posts_per_ip_per_minute' => 1]);
     $limiter = SignupStore::limiter();
     $key = 'signup:posts:'.app(PendingSignups::class)->network(SP_IP);

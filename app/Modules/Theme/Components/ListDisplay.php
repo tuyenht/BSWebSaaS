@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Theme\Components;
 
+use App\Modules\Shared\Support\SafeLink;
+
 /**
  * Resolves the "display" group of a list block (SectionProps::LIST_DISPLAY) into what the view
  * draws: grid or slider, columns, the phone's behaviour, the rotation interval, the arrows and the
@@ -23,8 +25,8 @@ final class ListDisplay
     /** The fewest items a list block may ask for. */
     public const int LIMIT_MIN = 1;
 
-    /** Logos in view at once on a phone's partner slider. */
-    public const int PHONE_LOGOS = 3;
+    /** Logos in view at once on a phone's partner slider (sf-rail.css): from one more on, it slides. */
+    public const int PHONE_LOGOS = 2;
 
     /** The shortest rotation, in seconds. */
     public const int MIN_SECONDS = 3;
@@ -46,6 +48,15 @@ final class ListDisplay
         'testimonial' => ['columns' => 3, 'fit' => 3, 'seconds' => 8, 'arrows' => 'auto'],
         'team' => ['columns' => 4, 'fit' => PHP_INT_MAX, 'seconds' => 5, 'arrows' => 'auto'],
         'branches' => ['columns' => 3, 'fit' => PHP_INT_MAX, 'seconds' => 5, 'arrows' => 'auto'],
+    ];
+
+    /** The card looks of an article list and the kind of list each is; its other looks have no rail. */
+    public const array ENTRY_KINDS = ['icon-cards' => 'icon', 'project-cards' => 'project', 'news-cards' => 'news'];
+
+    /** The looks that are only a number of columns: read while the block has no group, `columns` after. */
+    public const array COLUMN_LOOKS = [
+        'team' => ['grid-3' => '3', 'grid-4' => '4'],
+        'testimonial' => ['grid-2' => '2', 'grid-3' => '3'],
     ];
 
     /**
@@ -85,6 +96,221 @@ final class ListDisplay
     }
 
     /**
+     * The kind of list (AUTO) a block draws with these props, or null when it draws none with a rail.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function kind(string $type, array $props): ?string
+    {
+        return match ($type) {
+            'partners', 'testimonial', 'team', 'branches' => $type,
+            'product_grid' => SectionProps::choice($props, 'variant', SectionProps::PRODUCT_GRID_VARIANTS) === 'overlay' ? 'product-overlay' : 'product',
+            'entry_grid' => self::ENTRY_KINDS[SectionProps::choice($props, 'variant', SectionProps::ENTRY_GRID_VARIANTS)] ?? null,
+            'features' => SectionProps::choice($props, 'variant', SectionProps::FEATURES_VARIANTS) === 'icon-cards' ? 'icon' : null,
+            default => null,
+        };
+    }
+
+    /**
+     * The parts a news card draws: each as saved, or, for a block that says nothing, both in a list saved
+     * before the group and neither in one that has it.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return array{show_category: bool, show_excerpt: bool}
+     */
+    public static function newsCard(array $props): array
+    {
+        $silent = ! self::applies($props);
+
+        return [
+            'show_category' => is_bool($props['show_category'] ?? null) ? $props['show_category'] : $silent,
+            'show_excerpt' => is_bool($props['show_excerpt'] ?? null) ? $props['show_excerpt'] : $silent,
+        ];
+    }
+
+    /**
+     * «Hiện trên mỗi thẻ»: for each look of a list block, the parts of a card it can tick, in the panel's
+     * order, each with what the page draws for a block that does not say. A look that is not here (the job
+     * list, the alternating rows) has none.
+     */
+    private const array CARD_PARTS = [
+        'product_grid' => [
+            'grid' => ['show_image' => true, 'show_price' => true, 'show_compare' => true, 'show_badge' => false, 'show_stock' => true],
+            // the photo is the card itself
+            'overlay' => ['show_price' => true, 'show_compare' => true, 'show_badge' => false, 'show_stock' => true],
+        ],
+        'entry_grid' => [
+            'list' => ['show_image' => true, 'show_category' => true, 'show_excerpt' => true],
+            // an icon, not a photo
+            'icon-cards' => ['show_excerpt' => true, 'show_more' => true],
+            'project-cards' => ['show_image' => true, 'show_excerpt' => true, 'show_more' => false],
+            'news-cards' => ['show_image' => true, 'show_category' => true, 'show_date' => true, 'show_excerpt' => true, 'show_more' => true],
+        ],
+    ];
+
+    /**
+     * The parts a card of this block draws: each as saved, else as the page draws a block that says
+     * nothing (for a news card's category and excerpt, newsCard() says). A part only narrows what the card
+     * holds: what the website hides for every product stays hidden whatever is saved.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return array<string, bool>
+     */
+    public static function cardParts(string $type, array $props): array
+    {
+        $variants = match ($type) {
+            'product_grid' => SectionProps::PRODUCT_GRID_VARIANTS,
+            'entry_grid' => SectionProps::ENTRY_GRID_VARIANTS,
+            default => null,
+        };
+        if ($variants === null) {
+            return [];
+        }
+        $variant = SectionProps::choice($props, 'variant', $variants);
+        $parts = self::CARD_PARTS[$type][$variant] ?? [];
+        foreach ($parts as $part => $drawn) {
+            $parts[$part] = is_bool($props[$part] ?? null) ? $props[$part] : $drawn;
+        }
+        if (! ($parts['show_price'] ?? true)) {
+            unset($parts['show_compare']); // the earlier price stands beside the price or not at all
+        }
+
+        return $variant === 'news-cards' ? array_replace($parts, self::newsCard($props)) : $parts;
+    }
+
+    /**
+     * The settings of the group that change something on the page with these props (whether the block's
+     * schema has them or not). Those of a row that scrolls count wherever the row does: on a wide screen,
+     * or only on a tablet or a phone. How many items are drawn is the most the block may draw.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @param  bool  $tabs  whether the page draws the block's tabs (asked for, and enough sub-categories have posts)
+     * @return list<string>
+     */
+    public static function settings(string $type, array $props, bool $tabs = false): array
+    {
+        $kind = self::kind($type, $props);
+        // the button is drawn only with its words and an address
+        $button = SectionProps::text($props, 'view_all_label') !== '' && SafeLink::href($props['view_all_url'] ?? null) !== null ? ['view_all'] : [];
+        if ($kind === null) {
+            // the alternating rows are always one column of rows: only the button counts
+            return $type === 'entry_grid' && ($props['variant'] ?? null) === 'zigzag' ? $button : [];
+        }
+        // every tab is a grid, whatever the layout says
+        if ($tabs && self::applies($props)) {
+            $props = ['layout' => 'grid'] + $props;
+        }
+
+        $count = self::most($type, $props);
+        $own = match (true) {
+            $tabs => ['columns', 'mobile'],
+            // a list of logos saved before the group wraps freely: only another layout changes it
+            $kind === 'partners' && ! self::applies($props) => ['layout'],
+            default => ['layout', 'columns', 'mobile'],
+        };
+
+        return [...$own, ...self::scrolling($kind, $props, $count), ...$button];
+    }
+
+    /**
+     * What a block saved before the group is given with its first setting, so that the page keeps what it
+     * has drawn so far: the grid with its columns on a wide screen and on a phone, the "view all" button and
+     * the parts of a news card. No setting draws three things of the older lists, which change with the first
+     * one: a tablet's three or four columns become two, a short last row is centred, and the space between
+     * some cards goes from 2rem to 1.5rem. Partner logos get nothing: no setting draws a row that wraps
+     * freely, and the only one offered to them (settings()) asks for another layout.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @param  bool  $tabs  whether the page draws the block's tabs
+     * @return array<array-key, mixed>
+     */
+    public static function begin(string $type, array $props, bool $tabs = false): array
+    {
+        $kind = self::kind($type, $props);
+        if (self::applies($props) || $kind === 'partners') {
+            return $props;
+        }
+
+        $items = self::most($type, $props);
+        $columns = match (true) {
+            isset(self::COLUMN_LOOKS[$type]) => self::COLUMN_LOOKS[$type][SectionProps::choice($props, 'variant', array_keys(self::COLUMN_LOOKS[$type]))],
+            $kind === 'product' => '3',
+            $kind === 'news' && ! $tabs => '4',
+            $type === 'features' && $kind !== null => match (true) {
+                $items <= 2 => '2',
+                $items % 4 === 0 => '4',
+                default => '3',
+            },
+            default => 'auto',
+        };
+        $mobile = match (true) {
+            $kind === null => 'auto',
+            $kind === 'team' && $items > 1 => 'two',
+            default => 'one',
+        };
+        $drawn = ['layout' => 'grid', 'columns' => $columns, 'mobile' => $mobile];
+        if (in_array($type, ['entry_grid', 'product_grid'], true)) {
+            $drawn['view_all'] = $kind === 'product' ? 'hide' : 'show';
+        }
+        if ($kind === 'news') {
+            $drawn += self::newsCard($props);
+        }
+
+        return array_merge($props, $drawn);
+    }
+
+    /**
+     * The settings of a row that scrolls that have an effect in this list of at most $count items. A row
+     * chosen outright has them all while it has no card yet.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return list<string>
+     */
+    private static function scrolling(string $kind, array $props, int $count): array
+    {
+        if ($count === 0 && in_array($props['layout'] ?? null, ['slider', 'slider_small'], true)) {
+            $count = self::SLIDER_MAX;
+        }
+        $plan = self::plan($kind, ['autoplay' => '5'] + $props, $count, $count);
+        // nothing runs past the edge: no more cards than the narrowest screen holds
+        if ($plan === null || $plan['shown'] <= (in_array($plan['mobile'], ['two', 'slider'], true) ? 2 : 1)) {
+            return [];
+        }
+
+        return [
+            ...($plan['interval'] > 0 ? ['autoplay'] : []),
+            ...($plan['scrolls'] || $plan['mobile'] === 'swipe' ? ['arrows'] : []),
+            // a phone's swipe row shows one whole card at a time: a view is a card there
+            ...($plan['scrolls'] ? ['advance'] : []),
+            ...($plan['scrolls'] || $plan['mobile'] === 'swipe' ? ['loop'] : []),
+        ];
+    }
+
+    /**
+     * The most items the block may draw: its own items that hold what a card needs, read as its view reads
+     * them (a name of spaces is no name; a team and the quotes stop at SectionProps::MAX_ITEMS), its limit, or
+     * no bound (the site's branches).
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function most(string $type, array $props): int
+    {
+        $picked = $type === 'product_grid' && SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) === 'picked';
+        $says = static fn (string $field): \Closure => static fn (array $item): bool => SectionProps::text($item, $field) !== '';
+
+        return match (true) {
+            $type === 'partners' => count(array_filter(SectionProps::items($props, 'logos', PHP_INT_MAX), static fn (array $logo): bool => ! in_array($logo['image_url'] ?? null, [null, '', 0], true) || SectionProps::text($logo, 'name') !== '')),
+            $type === 'team' => count(array_filter(SectionProps::items($props, 'members'), $says('name'))),
+            $type === 'testimonial' => count(array_filter(SectionProps::items($props, 'items'), $says('quote'))),
+            // every item is a card
+            $type === 'features' => is_array($props['items'] ?? null) ? count($props['items']) : 0,
+            $picked => is_array($props['product_keys'] ?? null) ? count($props['product_keys']) : 0,
+            $type === 'branches' => PHP_INT_MAX,
+            default => SectionProps::clampInt($props, 'limit', self::LIMIT_MIN, self::LIMIT_MAX, 6),
+        };
+    }
+
+    /**
      * @param  array<array-key, mixed>  $props
      * @param  int  $found  the rows read (a query reads one more than $limit to learn whether more exist)
      * @param  int  $limit  the block's limit (a static list passes its own length)
@@ -109,7 +335,7 @@ final class ListDisplay
             $layout = $count > $fit ? 'slider' : 'grid';
         }
 
-        // Partner logos are a slider on a phone (three in view, rotating) whatever the wide layout is;
+        // Partner logos are a slider on a phone (PHONE_LOGOS in view, rotating) whatever the wide layout is;
         // the other kinds are a swipe row, or one column for one or two items.
         $mobile = SectionProps::choice($props, 'mobile', SectionProps::LIST_DISPLAY['mobile']['options']);
         if ($mobile === 'auto') {

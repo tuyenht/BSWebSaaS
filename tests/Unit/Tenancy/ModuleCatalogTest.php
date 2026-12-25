@@ -5,7 +5,7 @@ use App\Modules\Tenancy\Registry\ModuleCatalog;
 
 /*
  * T2 increment-2 — ModuleCatalog is the source of truth for the admin-nav modules (design.md
- * §15.2). 17 modules, snake_case keys (D7), tri-locale labels, sort order, and a permission_prefix
+ * §15.2). 17 modules, snake_case keys (D7), labels in the four admin languages, sort order, and a permission_prefix
  * that must resolve to a real permission (catalog ⊆ PermissionRegistry — no orphan gates). The
  * render consumer (AdminNav) lands in increment-3; here the catalog is pinned as a tested contract.
  * `taxonomies` + `domains` joined for the RBAC Console: a role's ceiling is "the permissions of the
@@ -27,11 +27,11 @@ it('defines exactly the 17 canonical admin-nav modules with unique snake_case ke
     }
 });
 
-it('gives every module tri-locale labels, a sort order, and a real permission_prefix', function (): void {
+it('gives every module a label in each admin language, a sort order, and a real permission_prefix', function (): void {
     $permissions = PermissionRegistry::permissions();
 
     foreach (ModuleCatalog::all() as $module) {
-        expect($module['label'])->toHaveKeys(['vi', 'en', 'ja'])
+        expect($module['label'])->toHaveKeys(['vi', 'en', 'ja', 'zh'])
             ->and($module)->toHaveKey('sort_order');
 
         $prefix = $module['permission_prefix'] ?? null;

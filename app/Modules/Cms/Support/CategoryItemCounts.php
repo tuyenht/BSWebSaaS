@@ -30,7 +30,7 @@ use Throwable;
  * - A decrement never takes a counter below 0. It is clamped (GREATEST(…, 0)) instead of left to
  *   the CHECK (items_count >= 0), which would turn a counter that has already drifted (a write
  *   path that missed it) into a failed save for the person; `cms:reconcile-category-counts`
- *   corrects the drift every night and logs it.
+ *   corrects the drift at the site's next nightly turn and logs it.
  * - batch() gathers the changes of a bulk action and writes ONE update per category at its end;
  *   a nested batch around each row drops the changes of a row that rolled back. It holds back the
  *   categories' public totals (CategoryPublicCounts) the same way, written after these.

@@ -46,6 +46,7 @@ final class FormTemplates
             'choices' => $choices === '' ? '' : (string) __('form_builder.tpl.'.$choices, [], $locale),
             'accept' => $accept,
             'max_files' => $max,
+            'keep_months' => null, // a CV field's is the member's to choose
         ];
         $kinds = FormFieldTypes::addableFileKinds();
         $file = static fn (string $key, string $label, string $kind, int $max): array => in_array($kind, $kinds, true)

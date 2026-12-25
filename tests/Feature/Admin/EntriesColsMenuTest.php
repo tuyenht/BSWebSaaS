@@ -411,6 +411,7 @@ it('takes a creator\'s disc from the last two words of the name, one letter for 
 
     app(Tenancy::class)->enter(1, function () use ($user, $solo): void {
         grantRole($user, 'editor', ['entries.view']);
+        grantRole($solo, 'editor', ['entries.view']);
         $section = cmSection();
         cmPost($user, 'Ba chữ', $section);
         cmPost($solo, 'Một chữ', $section);

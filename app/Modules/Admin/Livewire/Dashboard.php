@@ -4,20 +4,29 @@ namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Admin\Livewire\Concerns\ManagesGoogleSteps;
+use App\Modules\Admin\Support\AuditLogFilter;
+use App\Modules\Admin\Support\Dashboard\ChartDates;
 use App\Modules\Admin\Support\Dashboard\DashboardReader;
+use App\Modules\Admin\Support\Dashboard\RecentActivity;
 use App\Modules\Admin\Support\Dashboard\StatCards;
-use App\Modules\Admin\Support\Dashboard\StorageCard;
 use App\Modules\Admin\Support\Dashboard\TrialRoom;
+use App\Modules\Admin\Support\Dashboard\ViewsChart;
+use App\Modules\Admin\Support\Dashboard\ViewsRange;
 use App\Modules\Admin\Support\GoogleSteps;
+use App\Modules\Admin\Support\SiteReopenedNotice;
 use App\Modules\Admin\Support\UpgradeInvitation;
+use App\Modules\Billing\Support\PauseReason;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Media\Support\MediaStorage;
+use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\Site;
+use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
@@ -50,7 +59,8 @@ final class Dashboard extends Component
      */
     private const array CARDS = [
         'todo' => 'tq-h-todo', 'start' => 'tq-h-start', 'pages' => 'tq-m-pages', 'posts' => 'tq-m-posts', 'catalog' => 'tq-m-catalog',
-        'contacts' => 'tq-m-contacts', 'storage' => 'tq-m-storage', 'review' => 'tq-h-rev', 'mine' => 'tq-h-wr', 'recent' => 'tq-h-rec',
+        'contacts' => 'tq-m-contacts', 'storage' => 'tq-m-storage', 'review' => 'tq-h-rev', 'mine' => 'tq-h-wr', 'recent' => 'tq-h-rec', 'chart' => 'tq-h-chart',
+        'activity' => 'tq-h-act',
     ];
 
     public string $toastMsg = '';
@@ -66,11 +76,47 @@ final class Dashboard extends Component
     /** 'success', or 'error' for a card that still does not read after "Thử lại" (it stays until closed). */
     public string $toastTone = 'success';
 
+    /** «Website đã mở lại»: the member's sign-in opened the website again, said on this visit until put away. */
+    #[Locked]
+    public bool $reopened = false;
+
+    /** After how many days without a visit it had been paused; null: for another reason, or not known. */
+    #[Locked]
+    public ?int $reopenedIdleDays = null;
+
+    /** The range «Lượt xem website» shows (ViewsRange), for this visit only; render() reads any value it does not know as 7 days. */
+    #[Locked]
+    public string $viewsRange = '7d';
+
+    /** The days last picked under «Chọn ngày» (2026-12-24), kept while another range shows: the box opens on them. */
+    #[Locked]
+    public string $viewsFrom = '';
+
+    #[Locked]
+    public string $viewsTo = '';
+
     /** The card "Thử lại" was pressed on, for this request only (render() says how it went). */
     private ?string $retried = null;
 
     /** Whether the platform invites upgrades, read once per request for the locked cards (null: not read yet). */
     private ?bool $invites = null;
+
+    public function mount(): void
+    {
+        $siteId = app(CurrentSite::class)->id();
+        if (SiteReopenedNotice::take(request(), $siteId)) {
+            $this->reopened = true;
+            $this->reopenedIdleDays = app(PauseReason::class)->idleDays($siteId);
+        }
+    }
+
+    /** «Đã hiểu» on «Website đã mở lại»: the line goes, the focus moves to the page title. */
+    public function ackReopened(): void
+    {
+        $this->actor();
+        $this->reopened = false;
+        $this->dispatch('dash-focus', id: 'tq-h1');
+    }
 
     /**
      * "Thử lại" on a card: the next render reads it again (every card is read on each render).
@@ -80,7 +126,48 @@ final class Dashboard extends Component
     public function retry(string $card): void
     {
         abort_unless(array_key_exists($card, self::CARDS), 404);
+        if ($card === 'chart') {
+            $this->authorizeViews();
+        }
         $this->retried = $card;
+    }
+
+    /** «7 ngày», «30 ngày», «Năm» on «Lượt xem website»; anything else is 7 days. */
+    public function setViewsRange(mixed $range): void
+    {
+        $this->authorizeViews();
+        $this->viewsRange = is_string($range) && in_array($range, ViewsRange::PRESETS, true) ? $range : '7d';
+    }
+
+    /**
+     * «Áp dụng» under «Chọn ngày»: shows the picked days, or answers with the hint that says what to
+     * change (the chart then stays as it is). What no date field sends shows 7 days.
+     */
+    public function applyViewsDays(mixed $from, mixed $to): string
+    {
+        $this->authorizeViews();
+        $from = is_string($from) ? $from : '?';
+        $to = is_string($to) ? $to : '?';
+        $today = app(SiteTime::class)->now();
+        $problem = ViewsRange::problem($from, $to, $today);
+        if ($problem === 'shape') {
+            $this->viewsRange = '7d';
+
+            return '';
+        }
+        if ($problem !== null) {
+            $this->skipRender();
+
+            return __('dash.ch_err_'.$problem, [
+                'days' => ViewsRange::DAYS_BACK,
+                'from' => (new ChartDates(app()->getLocale()))->day(ViewsRange::first($today)),
+            ]);
+        }
+        $this->viewsRange = 'custom';
+        $this->viewsFrom = $from;
+        $this->viewsTo = $to;
+
+        return '';
     }
 
     /** "Ẩn danh sách này": the member puts the first-steps list away on this website. */
@@ -153,7 +240,7 @@ final class Dashboard extends Component
         // showing (a brand-new website finds «Gắn tên miền riêng» there first): two reads, none before.
         $google = $user->can('settings.manage') && ! $startShow ? ['data' => app(GoogleSteps::class)->read(), 'domains' => GoogleSteps::domainsLink()] : null;
 
-        // Dung lượng thư viện — for whoever runs the website's settings, locked while the website has
+        // Dung lượng đã dùng — for whoever runs the website's settings, locked while the website has
         // no media library; one statement (the library meter's running totals and the plan's limit).
         // A link to the library only for those who may open it.
         $storage = $user->can('settings.manage') ? $this->storage(in_array('media', $modules, true), $user->can('media.view')) : null;
@@ -162,10 +249,18 @@ final class Dashboard extends Component
         // locked while the website lacks the module, their totals read in one statement (StatCards).
         $stats = $this->stats($user, $modules);
 
+        // Lượt xem website: one statement for the range it shows, and none for a member it is not drawn for.
+        $views = $this->seesViews($user) ? $this->views() : null;
+
         // 3 · Duyệt bài / Bài của tôi / Nội dung gần đây
         $review = $isReviewer && $workflowOn ? $this->read(fn (): array => $reader->review($user)) : null;
         $mine = $isWriter ? $this->read(fn (): array => $reader->mine($user, $workflowOn)) : null;
         $recent = $user->can('entries.view') ? $this->read(fn (): array => $reader->recent($user, $editor)) : null;
+
+        // 4 · Hoạt động gần đây — for whoever may open «Nhật ký hoạt động», asked as that screen asks it.
+        $activity = AuditLogFilter::mayReadSite($user)
+            ? $this->read(fn (): array => app(RecentActivity::class)->read(app(CurrentSite::class)->id()), quietTimeout: true)
+            : null;
 
         // «Website dùng thử sắp đầy / đã đầy»: nothing off the trial or under 80 %, and nothing when it cannot be read.
         $room = $trialRoom !== null && $site?->getAttribute(TrialRoom::ON_TRIAL) === true
@@ -176,7 +271,7 @@ final class Dashboard extends Component
         // keeps what it printed through redraws); null when they cannot be read, so the box says nothing of them.
         $guideWorkflows = Livewire::isLivewireRequest() ? null : $this->read(fn (): array => $reader->workflowNames())['data'];
 
-        $this->afterRetry(['todo' => $todo, 'start' => $start, 'storage' => $storage['read'] ?? null, 'review' => $review, 'mine' => $mine, 'recent' => $recent]
+        $this->afterRetry(['todo' => $todo, 'start' => $start, 'storage' => $storage['read'] ?? null, 'review' => $review, 'mine' => $mine, 'recent' => $recent, 'chart' => $views['read'] ?? null, 'activity' => $activity]
             + array_fill_keys(array_column(array_filter($stats['cards'], fn (array $c): bool => ! $c['locked']), 'key'), $stats['read']), $editor);
 
         $view = view('admin::livewire.dashboard', [
@@ -192,12 +287,14 @@ final class Dashboard extends Component
             'storage' => $storage,
             'google' => $google,
             'stats' => $stats,
+            'views' => $views,
             'postSections' => $stats['read'] !== null && $user->can('entries.view') ? $reader->postSectionNames() : [],
             'review' => $review,
             'mine' => $mine,
             'workflowOn' => $workflowOn,
             'guideWorkflows' => $guideWorkflows,
             'recent' => $recent,
+            'activity' => $activity,
             'editor' => $editor,
             'canCreate' => $user->can('entries.create'),
             'quick' => $this->quickActions($user, $modules),
@@ -246,25 +343,29 @@ final class Dashboard extends Component
      * @template T
      *
      * @param  Closure(): T  $read
+     * @param  bool  $quietTimeout  a read with a time limit of its own: stopped by it, the card says so and nothing is reported
      * @return array{ok: bool, data: T|null}
      */
-    private function read(Closure $read): array
+    private function read(Closure $read, bool $quietTimeout = false): array
     {
         try {
             return ['ok' => true, 'data' => DB::transaction($read)];
         } catch (QueryException $e) {
-            report($e);
+            if (! $quietTimeout || ! BoundedRead::timedOut($e)) {
+                report($e);
+            }
 
             return ['ok' => false, 'data' => null];
         }
     }
 
     /**
-     * The «Dung lượng thư viện» card: its figures (StorageCard) when the media module is on, read in
-     * a savepoint like every card; else locked, with the plans offered only while the platform
-     * invites upgrades (read in a savepoint too: when it cannot be read the lock offers nothing).
+     * The «Dung lượng đã dùng» card: the library meter's own figures (MediaStorage::figures()) when the
+     * media module is on, read in a savepoint like every card; else locked, with the plans offered only
+     * while the platform invites upgrades (read in a savepoint too: when it cannot be read the lock
+     * offers nothing).
      *
-     * @return array{locked: bool, upsell: bool, link: bool, read: array{ok: bool, data: array{pct: int, warn: bool, used: string, limit: string}|null}|null}
+     * @return array{locked: bool, upsell: bool, link: bool, read: array{ok: bool, data: array{pct: int, over: bool, warn: bool, used: string, limit: string, left: string}|null}|null}
      */
     private function storage(bool $mediaOn, bool $link): array
     {
@@ -276,7 +377,7 @@ final class Dashboard extends Component
         return ['locked' => false, 'upsell' => false, 'link' => $link, 'read' => $this->read(function () use ($locale): array {
             $usage = app(MediaStorage::class)->usage();
 
-            return StorageCard::figures($usage['used'], $usage['limit'], $locale);
+            return MediaStorage::figures($usage['used'], $usage['limit'], $locale);
         })];
     }
 
@@ -319,6 +420,31 @@ final class Dashboard extends Component
         $locked = count($open) < count($cards);
 
         return ['cards' => $cards, 'upsell' => $locked && $this->invites(), 'read' => $read];
+    }
+
+    /** Who sees «Lượt xem website» (board 02): whoever runs the website's settings or edits everyone's content. */
+    private function seesViews(User $user): bool
+    {
+        return $user->can('settings.manage') || $user->can('entries.edit.any');
+    }
+
+    private function authorizeViews(): void
+    {
+        abort_unless($this->seesViews($this->actor()), 403);
+    }
+
+    /**
+     * The «Lượt xem website» card: its range counted from the website's own today, and its numbers, read
+     * in a savepoint like every card.
+     *
+     * @return array{range: ViewsRange, today: CarbonImmutable, read: array{ok: bool, data: array{oldest: string|null, since: string|null, new: bool, pruned: bool, views: array<string, int>}|null}}
+     */
+    private function views(): array
+    {
+        $today = app(SiteTime::class)->now();
+        $range = ViewsRange::of($this->viewsRange, $this->viewsFrom, $this->viewsTo, $today);
+
+        return ['range' => $range, 'today' => $today, 'read' => $this->read(fn (): array => app(ViewsChart::class)->read($range, $today))];
     }
 
     /**
@@ -375,11 +501,16 @@ final class Dashboard extends Component
             'contacts' => __('dash.m_ct'),
             'review' => __('dash.rev_title'),
             'mine' => __('dash.wr_title'),
+            'chart' => __('dash.ch_title'),
+            'activity' => __('dash.act_title'),
             default => __($editor ? 'dash.rec_title_edit' : 'dash.rec_title_view'),
         };
         if ($cards[$card]['ok'] !== true) {
             // the focus stays on "Thử lại", which is still there
-            $this->say(__('dash.retry_failed', ['card' => $label]), tone: 'error');
+            // the sentence that names the help card only while that card lists a way to reach support
+            $this->say(SupportChannels::any(SupportChannels::all())
+                ? __('dash.retry_failed', ['card' => $label])
+                : __('dash.card_error'), tone: 'error');
 
             return;
         }

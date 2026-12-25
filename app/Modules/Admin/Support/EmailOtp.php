@@ -30,12 +30,12 @@ final class EmailOtp
     /**
      * Emails a fresh code. Returns false WITHOUT sending when an hourly abuse cap is hit (per account
      * or per source IP) — a legit login + a few resends stays well under; a flood is dropped. The
-     * cooldown (canResend) is the caller's first gate; these caps are the absolute ceiling.
+     * cooldown (canResend) is the caller's first gate; these caps are the absolute ceiling. A caller
+     * told false says so and from when (opensAt), never that a code was sent.
      */
     public function send(User $user): bool
     {
-        $idKey = 'email-otp-send:'.Cast::int($user->getAuthIdentifier());
-        $ipKey = 'email-otp-send-ip:'.sha1(ClientAddress::current());
+        [$idKey, $ipKey] = self::capKeys($user);
 
         $accountCapped = RateLimiter::tooManyAttempts($idKey, self::MAX_SENDS_PER_HOUR);
         if ($accountCapped || RateLimiter::tooManyAttempts($ipKey, self::MAX_SENDS_PER_HOUR_PER_IP)) {
@@ -68,6 +68,41 @@ final class EmailOtp
         $user->notify($note);
 
         return true;
+    }
+
+    /**
+     * From when a code can be mailed again while an hourly cap is full: unix time, on the full minute
+     * after both caps lift (never too early, and never the exact second); 0 when none is full. It never
+     * says which cap.
+     */
+    public function opensAt(User $user): int
+    {
+        $wait = 0;
+        foreach ($this->caps($user) as $key => $max) {
+            if (RateLimiter::tooManyAttempts($key, $max)) {
+                $wait = max($wait, RateLimiter::availableIn($key));
+            }
+        }
+
+        return $wait > 0 ? (int) ceil((now()->getTimestamp() + $wait) / 60) * 60 : 0;
+    }
+
+    /** Whether a code mailed earlier can still be used. */
+    public function outstanding(User $user): bool
+    {
+        return is_array(Cache::get($this->key($user)));
+    }
+
+    /** @return array{0: string, 1: string} the counters of the hourly caps: the account's, the network address's */
+    private static function capKeys(User $user): array
+    {
+        return ['email-otp-send:'.Cast::int($user->getAuthIdentifier()), 'email-otp-send-ip:'.sha1(ClientAddress::current())];
+    }
+
+    /** @return array<string, int> each hourly cap's counter => its ceiling */
+    private function caps(User $user): array
+    {
+        return array_combine(self::capKeys($user), [self::MAX_SENDS_PER_HOUR, self::MAX_SENDS_PER_HOUR_PER_IP]);
     }
 
     public function verify(User $user, string $code): bool

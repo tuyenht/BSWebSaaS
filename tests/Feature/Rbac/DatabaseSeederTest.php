@@ -2,6 +2,8 @@
 
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
+use App\Modules\Tenancy\Context\Tenancy;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Support\Facades\DB;
 
@@ -26,4 +28,13 @@ it('seeds the platform operator with a ulid and the super_admin role', function 
 
     expect($operator->ulid)->not->toBeNull()
         ->and(app(PlatformAccess::class)->isSuperAdmin($operator))->toBeTrue();
+});
+
+it('refuses an operator address that belongs to a website', function (): void {
+    seedTenancy();
+    $user = User::factory()->create(['email' => 'admin@baoson.net']);
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'viewer', []));
+
+    expect(fn () => $this->seed(DatabaseSeeder::class))->toThrow(RuntimeException::class, 'set another email')
+        ->and(app(PlatformStaffRoster::class)->roleOf($user))->toBeNull();
 });

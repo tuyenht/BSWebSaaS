@@ -44,6 +44,33 @@ class BoundedRead
         });
     }
 
+    /**
+     * The same limit for a read inside the transaction the caller already holds (a website's request
+     * keeps one open for its tenant setting). It runs in a savepoint: a read stopped by its time leaves
+     * the caller's transaction usable, and the limit in force before is put back either way.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $read
+     * @param  int  $milliseconds  how long each statement may run
+     * @return T
+     */
+    public function within(Closure $read, int $milliseconds = 3000): mixed
+    {
+        if (DB::transactionLevel() === 0) {
+            throw new LogicException('This bounded read belongs inside a transaction; none is open.');
+        }
+
+        return DB::transaction(function () use ($read, $milliseconds): mixed {
+            $before = DB::scalar("select current_setting('statement_timeout')");
+            DB::select("select set_config('statement_timeout', ?, true)", [(string) max(1, $milliseconds)]);
+            $result = $read();
+            DB::select("select set_config('statement_timeout', ?, true)", [is_string($before) ? $before : '0']);
+
+            return $result;
+        });
+    }
+
     public static function timedOut(QueryException $e): bool
     {
         return (string) $e->getCode() === self::TIMED_OUT;

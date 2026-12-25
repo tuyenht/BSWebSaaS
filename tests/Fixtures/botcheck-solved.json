@@ -1,0 +1,24 @@
+{
+  "challenge": {
+    "parameters": {
+      "algorithm": "PBKDF2/SHA-256",
+      "cost": 5000,
+      "data": {
+        "s": "contact",
+        "b": "10fb2c296f5606efbaf9c3c8799fbf80"
+      },
+      "expiresAt": 1893456300,
+      "keyLength": 32,
+      "keyPrefix": "75ad5dad7be0cee24d53004fa0c5ca83",
+      "keySignature": "b1b0900c8d914eb9a60f690d2e91471f03356f5d197514a6625b5dd3b8a8ed25",
+      "nonce": "8a8ff7cd2b8b2ee67d54adb04f34a5ee",
+      "salt": "bbf86b6cd43cfa7b54b7ca64b4b88f66"
+    },
+    "signature": "4cf13f256370092d0abf5754185c4c367f73a1f5608da8d2ba1b51a864b43628"
+  },
+  "solution": {
+    "counter": 165,
+    "derivedKey": "75ad5dad7be0cee24d53004fa0c5ca83366ce760e96fa6838a22b5ed6ac0c6bf",
+    "time": 428.1
+  }
+}

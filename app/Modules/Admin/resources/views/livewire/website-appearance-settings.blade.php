@@ -81,7 +81,7 @@
                                         </button>
                                         <div id="{{ $infoId }}" role="note" x-show="info === '{{ $infoId }}'" x-cloak class="{{ $infoBox }}">{{ __('admin.look.hint.search') }}</div>
                                     </div>
-                                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $search ? 'true' : 'false' }}" aria-labelledby="{{ $fid }}-l" wire:click="toggleSearch"></button>
+                                    <x-bs-admin::switch :checked="$search" aria-labelledby="{{ $fid }}-l" wire:click="toggleSearch" />
                                 </div>
                                 @continue
                             @endif

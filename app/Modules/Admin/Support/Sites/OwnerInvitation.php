@@ -47,9 +47,10 @@ final readonly class OwnerInvitation
                     'email' => $user->getEmailForPasswordReset(),
                     'invite' => 1,
                 ], $siteId);
-                $expiresOn = app(SiteTime::class)->forDisplay($this->invites->expiresAt())?->format('d/m/Y H:i') ?? '';
+                $expiresAt = $this->invites->expiresAt();
+                $expiresOn = app(SiteTime::class)->forDisplay($expiresAt)?->format('d/m/Y H:i') ?? '';
 
-                return (new SiteOwnerInvitationNotification($url, $site->name, $expiresOn))->forCurrentSite();
+                return (new SiteOwnerInvitationNotification($url, $site->name, $expiresOn))->validUntil($expiresAt)->forCurrentSite();
             });
 
             $user->notify($notification->locale(self::mailLocale($locale))->afterCommit());

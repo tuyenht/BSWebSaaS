@@ -54,4 +54,20 @@ final class EntryViewCounter
 
         return $drained;
     }
+
+    /**
+     * Put views taken by drain() back, for a write that was rolled back: the next flush counts them.
+     *
+     * @param  array<int, int>  $counts
+     */
+    public function putBack(int $siteId, array $counts): void
+    {
+        try {
+            foreach ($counts as $entryId => $count) {
+                Redis::hincrby(self::KEY_PREFIX.$siteId, (string) $entryId, $count);
+            }
+        } catch (Throwable) {
+            // best-effort analytics, as in record()
+        }
+    }
 }

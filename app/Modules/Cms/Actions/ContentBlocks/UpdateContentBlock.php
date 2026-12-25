@@ -44,7 +44,7 @@ final readonly class UpdateContentBlock
                 Audit::record('cms.content_block.updated', [
                     'auditable_type' => ContentBlock::class,
                     'auditable_id' => $fresh->id,
-                    'meta' => ['key' => $fresh->key, 'before' => $before, 'after' => ['name' => $name, 'region' => $region]],
+                    'meta' => ['key' => $fresh->key, 'name' => $name, 'before' => $before, 'after' => ['name' => $name, 'region' => $region]],
                 ]);
             }
 

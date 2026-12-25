@@ -9,7 +9,11 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryShareImage;
+use App\Modules\Cms\Support\HiddenSections;
+use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use Closure;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Resolves a request (locale, path) to a publishable target within the CURRENT site
@@ -20,6 +24,9 @@ use Closure;
  * («Gỡ khỏi website lúc», expires_at) not yet come. entries:unpublish-due archives an item within a
  * minute of that time; until it does, the item already answers as not found here, checked on the row
  * in hand (no query). The website's Home page is the one exception: «/» never goes dark by itself.
+ * What the website's plan does not give (HiddenSections, PlanWrites::productsShown()) is not found either.
+ * A category or a post of the «Văn bản» section is not publishable while the website's plan leaves the
+ * section out: read with the row itself (LegalDocumentSection::STATE), no query of its own.
  * Staff preview (StorefrontController::preview) does not come through here and still shows it.
  */
 final class RouteResolver
@@ -45,7 +52,8 @@ final class RouteResolver
 
         // Product routes carry only a thin reference — Cms never loads Catalog\Product (keeps the
         // module graph acyclic). The storefront loads the product and enforces published visibility.
-        if ($route->product_id !== null) {
+        // Without products in the website's plan the address is as good as unknown.
+        if ($route->product_id !== null && app(PlanWrites::class)->productsShown()) {
             return new ResolvedProduct($route->product_id, $locale);
         }
 
@@ -116,14 +124,17 @@ final class RouteResolver
         $entry = Entry::query()
             ->whereKey($entryId)
             ->where('status', 'published')
+            // a post of a section the website's plan does not give is not found (HiddenSections)
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
             // the cover's file named by id rides this read (og:image, the post's cover: EntryCover)
             ->addSelect([EntryCover::KEY => EntryCover::keySubquery()])
+            ->selectRaw(...app(LegalDocumentSection::class)->stateOfEntry('entries.id'))
             ->with(['translations' => static fn ($translations) => $translations->select('entry_translations.*')
                 // the share picture the editor picked per language rides this read (og:image: EntryShareImage)
                 ->addSelect([EntryShareImage::KEY => EntryShareImage::keySubquery()])])
             ->first();
 
-        if ($entry === null || $this->expired($entry)) {
+        if ($entry === null || $entry->getAttribute(LegalDocumentSection::STATE) === 'off' || $this->expired($entry)) {
             return null;
         }
 
@@ -150,11 +161,19 @@ final class RouteResolver
 
     private function resolveCategory(int $taxonomyId, string $locale): ?ResolvedCategory
     {
+        // Asked per call: this resolver lives on across requests with the storefront's controller.
+        if (app(HiddenSections::class)->hidesCategory($taxonomyId)) {
+            return null;
+        }
+
         // Eager-load all translations (for hreflang alternates) — net-zero vs the lazy
         // translationFor() it replaces.
-        $taxonomy = Taxonomy::query()->whereKey($taxonomyId)->with('translations')->first();
+        $taxonomy = Taxonomy::query()->whereKey($taxonomyId)
+            ->select('taxonomies.*')
+            ->selectRaw(...app(LegalDocumentSection::class)->stateOfCategory('taxonomies.id'))
+            ->with('translations')->first();
 
-        if ($taxonomy === null) {
+        if ($taxonomy === null || $taxonomy->getAttribute(LegalDocumentSection::STATE) === 'off') {
             return null;
         }
 

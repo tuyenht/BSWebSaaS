@@ -3,7 +3,10 @@
      link draws the button-action control instead. $fieldLabel is what the member reads (PropLabel),
      $fieldKey the prop's own name (option labels); an enum of up to four choices with $segmented
      draws as buttons in a row (board 27), and $live sends the choice at once so the form redraws
-     around it (a stats item's kind). $hint is a line under the field, in red with $hintWarn. --}}
+     around it (a stats item's kind). In the builder's panel ($grouped) a picture is drawn as board 27
+     draws it, and a phone number or an email address has its own keyboard and a plain message when it
+     does not look right (told only: the field is not marked invalid, and what is saved and its check stay
+     the same). $hint is a line under the field, in red with $hintWarn. --}}
 @php
     $buttonView = $fieldType === 'url' ? (($buttons ?? [])[\Illuminate\Support\Str::after($model, 'blocks.')] ?? null) : null;
     $fieldKey ??= $fieldLabel;
@@ -17,10 +20,10 @@
     @include('admin::livewire.entries.partials.button-action', ['button' => $buttonView])
 @elseif ($fieldType === 'enum' && ($segmented ?? false) && count($options ?? []) <= 4)
     <fieldset class="m-0 min-w-0 border-0 p-0"@if ($describedBy !== '') aria-describedby="{{ $describedBy }}"@endif>
-        <legend class="mb-1.5 p-0 text-sm font-medium text-text">{{ $fieldLabel }}</legend>
+        <legend class="mb-1.5 p-0 text-body font-medium text-text">{{ $fieldLabel }}</legend>
         <div class="flex flex-wrap gap-1 rounded-md bg-surface-muted p-1">
             @foreach (($options ?? []) as $option)
-                <label class="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-center rounded px-2 text-center text-sm leading-tight text-text-muted has-checked:bg-surface has-checked:font-semibold has-checked:text-primary-text has-checked:shadow-sm has-focus-visible:outline-2 has-focus-visible:outline-primary-text">
+                <label class="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-center rounded px-2 text-center text-body leading-tight text-text-muted has-checked:bg-surface has-checked:font-semibold has-checked:text-primary-text has-checked:shadow-sm has-focus-visible:outline-2 has-focus-visible:outline-primary-text">
                     <input type="radio" class="sr-only" value="{{ $option }}" {{ $wireModel }}="{{ $model }}">
                     {{ __('entries.opt_'.$fieldKey.'_'.$option) }}
                 </label>
@@ -30,8 +33,44 @@
     @if ($hintId)
         <p id="{{ $hintId }}" class="m-0 -mt-2 text-caption {{ ($hintWarn ?? false) ? 'font-semibold text-danger-text' : 'text-text-muted' }}">{{ $hint }}</p>
     @endif
+@elseif ($fieldType === 'image' && ($grouped ?? false))
+    @php
+        $imagePath = \Illuminate\Support\Str::after($model, 'blocks.');
+        $picId = ($idp ?? '').'pic-'.str_replace('.', '-', $imagePath);
+        $picUrl = is_int($value ?? null) ? (($imageUrls ?? [])[$value] ?? null) : null;
+    @endphp
+    <div class="pb-pic" role="group" aria-labelledby="{{ $picId }}" data-picker-home wire:key="{{ $picId }}">
+        <span class="text-body font-medium text-text" id="{{ $picId }}">{{ $fieldLabel }}</span>
+        @if ($picUrl)
+            <img src="{{ $picUrl }}" alt="" class="pb-pic__v">
+        @else
+            <span class="pb-pic__v pb-pic__v--none"><x-bs-admin::icon name="ri-image" class="size-6" />{{ __('entries.grp.no_image') }}</span>
+        @endif
+        <div class="block-look__actions">
+            <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:island="mediaPicker" wire:click="openBlockImagePicker({{ \Illuminate\Support\Js::from($imagePath) }})">
+                <x-bs-admin::icon name="{{ empty($value) ? 'ri-image-add' : 'ri-image-edit' }}" class="size-4" />{{ empty($value) ? __('entries.image_pick') : __('entries.look_image_change') }}
+            </x-bs-admin::button>
+            @if (! empty($value))
+                <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="clearBlockImage({{ \Illuminate\Support\Js::from($imagePath) }})">
+                    <x-bs-admin::icon name="ri-close" class="size-4" />{{ __('entries.look_image_remove') }}
+                </x-bs-admin::button>
+            @endif
+        </div>
+        @if (! empty($value) && ! str_contains(\Illuminate\Support\Str::after($imagePath, '.props.'), '.'))
+            <p class="m-0 text-caption text-text-muted">{{ __('entries.pb.pic_alt') }}</p>
+        @endif
+    </div>
+@elseif ($fieldType === 'url' && ($grouped ?? false) && in_array($fieldKey, ['phone', 'email'], true))
+    @php $reachId = ($idp ?? '').'e-'.str_replace('.', '-', $model); @endphp
+    <div class="flex min-w-0 flex-col gap-1.5" wire:key="{{ $reachId }}" x-data="reach({{ \Illuminate\Support\Js::from($fieldKey) }}, {{ \Illuminate\Support\Js::from($model) }})">
+        <label class="flex min-w-0 flex-col gap-1.5 text-body font-medium text-text">{{ $fieldLabel }}
+            <input type="{{ $fieldKey === 'phone' ? 'tel' : 'email' }}" inputmode="{{ $fieldKey === 'phone' ? 'tel' : 'email' }}" autocomplete="off" {{ $wireModel }}="{{ $model }}" class="field block w-full rounded border border-border-input bg-surface px-3 font-normal text-text transition-colors focus:border-primary-text"
+                   x-on:blur="told($el.value)" x-on:input="typed($el.value)" x-bind:aria-describedby="bad ? {{ \Illuminate\Support\Js::from($reachId) }} : null">
+        </label>
+        <p class="m-0 text-caption font-semibold text-danger-text" id="{{ $reachId }}" x-show="bad" style="display: none">{{ __('entries.pb.bad_'.$fieldKey) }}</p>
+    </div>
 @else
-<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium text-text">{{ $fieldLabel }}
+<label class="flex min-w-0 flex-col gap-1.5 text-body font-medium text-text">{{ $fieldLabel }}
     @switch($fieldType)
         @case('textarea')
             <textarea {{ $wireModel }}="{{ $model }}" rows="3" class="block min-h-20 w-full rounded border border-border-input bg-surface px-3 py-2 font-normal text-text transition-colors focus:border-primary-text"@if ($describedBy !== '') aria-describedby="{{ $describedBy }}"@endif></textarea>
@@ -55,9 +94,9 @@
                 @if (is_int($value ?? null) && ! empty(($imageUrls ?? [])[$value]))
                     <img src="{{ $imageUrls[$value] }}" alt="" class="image-prop__preview" style="max-width:160px;height:auto;display:block">
                 @endif
-                <button type="button" wire:island="mediaPicker" wire:click="openBlockImagePicker('{{ $imagePath }}')">{{ __('entries.image_pick') }}</button>
+                <button type="button" wire:island="mediaPicker" wire:click="openBlockImagePicker({{ \Illuminate\Support\Js::from($imagePath) }})">{{ __('entries.image_pick') }}</button>
                 @if (! empty($value))
-                    <button type="button" wire:click="clearBlockImage('{{ $imagePath }}')">{{ __('entries.image_clear') }}</button>
+                    <button type="button" wire:click="clearBlockImage({{ \Illuminate\Support\Js::from($imagePath) }})">{{ __('entries.image_clear') }}</button>
                 @endif
             </span>
             @break

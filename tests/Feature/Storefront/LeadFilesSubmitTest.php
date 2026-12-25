@@ -44,7 +44,7 @@ function lfsForm(int $max = 2, string $kind = 'cad', bool $required = false, str
             ['key' => 'name', 'type' => 'text', 'label' => ['vi' => 'Họ tên'], 'is_required' => true, 'sort_order' => 1],
             ['key' => 'phone', 'type' => 'tel', 'label' => ['vi' => 'Điện thoại'], 'is_required' => true, 'sort_order' => 2],
             ['key' => 'drawing', 'type' => 'file', 'label' => ['vi' => 'Bản vẽ kèm theo'], 'is_required' => $required, 'sort_order' => 3,
-                'options' => ['accept' => $kind], 'validation' => ['max_files' => $max]],
+                'options' => ['accept' => $kind], 'validation' => ['max_files' => $max, ...($kind === 'cv' ? ['keep_months' => 3] : [])]],
         ]);
 
         return $form;

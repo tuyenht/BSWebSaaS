@@ -10,6 +10,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
@@ -181,13 +182,15 @@ it('changes or removes ticked members at a fixed cost per member, whatever the n
 
     // the same cost for each further member, whatever the number ticked: AssignRole / RevokeRole per
     // role (their grant checks, the role still out of the trash, the write, the audit row), the member's "roles changed" notice on a
-    // role change (one insert, to the member already loaded), and nothing that grows with the selection
+    // role change (one insert, to the member already loaded), the lock on the person (one before their roles
+    // are read, one for each role granted or revoked), the read that they are not on the platform's staff (one for each role granted), and nothing
+    // that grows with the selection
     expect($five - $one)->toBe(4 * $each)
         ->and($ten - $five)->toBe(5 * $each)
         ->and($each)->toBe($perMember);
 })->with([
-    'new roles (one granted, one revoked)' => ['roles', 15],
-    'removal (one role revoked)' => ['remove', 7],
+    'new roles (one granted, one revoked)' => ['roles', 19],
+    'removal (one role revoked)' => ['remove', 9],
 ]);
 
 it('changes ticked members at a fixed cost per member for an actor limited to some categories', function (): void {
@@ -226,11 +229,38 @@ it('changes ticked members at a fixed cost per member for an actor limited to so
     $each = intdiv($five - $one, 4);
 
     // the lead's own limits are read once, not again for each member (re-reading them was 24 a member);
-    // one of the 23 is the member's "roles changed" notice, one the share lock proving the role is not in the trash
+    // one of the 27 is the member's "roles changed" notice, one the share lock proving the role is not in the trash,
+    // three the lock on the person (before their roles are read, for the role given, for the one taken), one the read that they are not on the
+    // platform's staff
     expect($five - $one)->toBe(4 * $each)
         ->and($ten - $five)->toBe(5 * $each)
-        ->and($each)->toBe(23);
+        ->and($each)->toBe(27);
 });
+
+it('changes or removes ticked members in the order of their ids, whatever order the page lists them in', function (string $action): void {
+    $owner = bulkPickMember('owner');
+    $members = [bulkPickMember('author'), bulkPickMember('author'), bulkPickMember('author')];
+    foreach (['Chi', 'An', 'Bình'] as $i => $name) {
+        $members[$i]->forceFill(['name' => $name])->save();
+    }
+    bulkPickMember('viewer');
+    $locked = [];
+    DB::listen(function (QueryExecuted $query) use (&$locked): void {
+        if (preg_match('/^person-roles:(\d+)$/', (string) ($query->bindings[0] ?? ''), $id) === 1) {
+            $locked[(int) $id[1]] = true;   // each action takes the same lock again
+        }
+    });
+
+    bulkPickPage($owner, function (Testable $page) use ($action, $members): void {
+        $page->call('togglePick', array_map(fn (User $member): string => $member->ulid, $members));
+        match ($action) {
+            'change' => $page->call('openBulkPanel')->set('panelRoles', ['viewer'])->call('saveRoles'),
+            'remove' => $page->call('askRemovePicked')->call('confirmRemove'),
+        };
+    });
+
+    expect(array_keys($locked))->toBe(array_map(fn (User $member): int => $member->id, $members));
+})->with(['change', 'remove']);
 
 it('keeps at most 250 ticks on the server: a longer forged list is cut to its first 250', function (): void {
     $owner = bulkPickMember('owner');

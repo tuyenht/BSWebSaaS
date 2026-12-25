@@ -9,10 +9,12 @@ use App\Modules\Billing\Exceptions\NoYearlyFigure;
 use App\Modules\Billing\Exceptions\RenewalHeldBack;
 use App\Modules\Billing\Exceptions\RenewalSkipped;
 use App\Modules\Billing\Support\BillingLocks;
+use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\HeldPeriod;
 use App\Modules\Billing\Support\OpenedCheckout;
+use App\Modules\Billing\Support\OwedRenewal;
 use App\Modules\Billing\Support\Quote;
 use App\Modules\Billing\Support\QuoteLine;
 use App\Modules\Billing\Support\RenewalCheckouts;
@@ -224,8 +226,30 @@ final readonly class OpenRenewal
             CheckoutCancellation::cancel($locks, null, $checkout, null, 'billing.checkout.replaced');
             $replaced[] = Cast::string($checkout->ulid);
         }
+        self::takeBackDay($subscriptionId);
 
         return ['purpose' => 'renew', 'subscription' => $subscriptionId, 'cycle' => $period->cycle, 'replaced' => $replaced, 'set' => null];
+    }
+
+    /**
+     * Under the subscription's lock: a past due plan's customer was told a day together with the order to pay by
+     * then; with that order gone and another one opened, the day is taken back, and the period roll promises one
+     * again by a mail that names the new order (RollPeriod).
+     */
+    private static function takeBackDay(int $subscriptionId): void
+    {
+        $told = DB::selectOne(<<<'SQL'
+            update subscriptions s set ends_unpaid_at = null, ending_reminded_at = null, updated_at = now()
+            from (select id, ends_unpaid_at from subscriptions where id = ?) was
+            where s.id = was.id and s.status = 'past_due' and s.ends_unpaid_at is not null
+            returning s.ulid, s.site_id, was.ends_unpaid_at as promised
+            SQL, [$subscriptionId]);
+        if ($told instanceof stdClass) {
+            Catalog::audit(null, 'billing.subscription.end_withdrawn', [
+                'subscription' => Cast::string($told->ulid), 'site' => Cast::int($told->site_id),
+                'promised' => Cast::string($told->promised), 'reason' => OwedRenewal::ORDER_REPLACED,
+            ]);
+        }
     }
 
     /**
@@ -259,22 +283,18 @@ final readonly class OpenRenewal
     }
 
     /**
-     * Why staff must price the next period of the running plan subscription $subscriptionId by hand (a
-     * RenewalHeldBack reason), or null when it can be priced: what the period roll names for a plan it
-     * moves past due unpaid. Reads only.
+     * What the next period of the running plan subscription $subscriptionId costs, as its renewal order would
+     * charge it: what the period roll reads of a plan unpaid (OwedRenewal). Reads only.
+     *
+     * @throws RenewalHeldBack staff must price it by hand
      */
-    public static function heldBack(int $subscriptionId): ?string
+    public static function nextPeriod(int $subscriptionId): HeldPeriod
     {
         $over = DB::scalar(<<<'SQL'
             select (commitment_ends_at is not null and commitment_ends_at <= current_period_end) from subscriptions where id = ?
             SQL, [$subscriptionId]);
-        try {
-            self::period($subscriptionId, ['commitment_over' => $over], 'vi');
-        } catch (RenewalHeldBack $e) {
-            return $e->reason;
-        }
 
-        return null;
+        return self::period($subscriptionId, ['commitment_over' => $over], 'vi');
     }
 
     /**

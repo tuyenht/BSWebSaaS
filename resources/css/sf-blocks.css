@@ -481,13 +481,21 @@
     font-size: 0.875rem;
 }
 
+/* The list takes the card's spare height so the buttons line up, its lines packed at the top: a plan with
+   fewer lines than its neighbours keeps them 0.5rem apart, not spread down the card. */
 .sf-plan__features {
     flex: 1;
     display: grid;
+    align-content: start;
     gap: 0.5rem;
     margin: 0;
     padding: 0;
     list-style: none;
+}
+
+/* the button sits at the card's foot even on a plan with no feature lines */
+.sf-plan__cta {
+    margin-top: auto;
 }
 
 .sf-plan__features li {

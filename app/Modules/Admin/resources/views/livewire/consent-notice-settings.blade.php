@@ -1,6 +1,7 @@
 @php
     use App\Modules\Admin\Livewire\ConsentNoticeSettings;
     use App\Modules\Admin\Support\Locales;
+    use App\Modules\Shared\Support\Cast;
     use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
 
     // «Thông báo cookie» (board c-dong-y-cookie, sections 5 and 5b): words per language on the left,
@@ -25,7 +26,9 @@
     $dirtyNames = implode(', ', array_map(fn (string $l): string => Locales::label($l), $dirty === [] ? [$tab] : $dirty));
     $locked = $dirty === [] || $conflict !== null;
     $border = fn (string $part, bool $bad): string => $bad ? 'border-danger-text' : (isset($cmp[$part]) ? 'border-warning-text ring-1 ring-inset ring-warning-text' : 'border-border-input');
-    $describes = fn (string $part, bool $bad): string => trim(($bad ? 'cn-'.$part.'-err ' : '').(isset($cmp[$part]) ? 'cn-'.$part.'-cmp' : ''));
+    $describes = fn (string $part, bool $bad): string => trim(($bad ? 'cn-'.$part.'-err ' : '').(isset($old[$part]) ? 'cn-'.$part.'-old ' : '').(isset($cmp[$part]) ? 'cn-'.$part.'-cmp' : ''));
+    // an empty field whose earlier default the website still shows names no words of its own
+    $hint = fn (string $part): string => isset($old[$part]) ? Cast::string(__('admin.int.cn.by_default')) : $defaults[$part];
     $pillPart = 'max-w-[50%] shrink-0 self-start rounded-full bg-info-soft px-2 py-0.5 text-right text-caption font-semibold text-info-text';
     $gone = 'shrink-0 self-start whitespace-nowrap text-text-muted';
 @endphp
@@ -97,17 +100,20 @@
                     @php($key = 'text.'.$tab.'.'.$part)
                     <label for="cn-{{ $part }}" class="{{ $lab }}">{{ __('admin.int.cn.f_'.$part) }}</label>
                     @if ($part === 'body')
-                        <textarea id="cn-{{ $part }}" rows="4" wire:model.live.blur="{{ $key }}" placeholder="{{ $defaults[$part] }}"
+                        <textarea id="cn-{{ $part }}" rows="4" wire:model.live.blur="{{ $key }}" placeholder="{{ $hint($part) }}"
                                   wire:loading.attr="readonly" wire:target="translate,publish,reloadLatest,discard"
                                   class="field min-h-24 w-full rounded-md border bg-surface px-3 py-2.5 leading-normal {{ $border($part, $errors->has($key)) }}"
                                   @if ($errors->has($key)) aria-invalid="true" @endif
                                   @if ($describes($part, $errors->has($key)) !== '') aria-describedby="{{ $describes($part, $errors->has($key)) }}" @endif></textarea>
                     @else
-                        <input id="cn-{{ $part }}" type="text" wire:model.live.blur="{{ $key }}" placeholder="{{ $defaults[$part] }}" autocomplete="off"
+                        <input id="cn-{{ $part }}" type="text" wire:model.live.blur="{{ $key }}" placeholder="{{ $hint($part) }}" autocomplete="off"
                                wire:loading.attr="readonly" wire:target="translate,publish,reloadLatest,discard"
                                class="field w-full rounded-md border bg-surface px-3 {{ $border($part, $errors->has($key)) }}"
                                @if ($errors->has($key)) aria-invalid="true" @endif
                                @if ($describes($part, $errors->has($key)) !== '') aria-describedby="{{ $describes($part, $errors->has($key)) }}" @endif>
+                    @endif
+                    @if (isset($old[$part]))
+                        @include('admin::livewire.partials.consent-old-default', ['part' => $part, 'words' => $old[$part]])
                     @endif
                     @if (isset($cmp[$part]))
                         @include('admin::livewire.partials.consent-compare', ['part' => $part, 'entry' => $cmp[$part]])
@@ -140,7 +146,7 @@
                             @php($key = 'text.'.$tab.'.'.$part)
                             <div class="min-w-0">
                                 <label for="cn-{{ $part }}" class="sr-only">{{ __('admin.int.cn.f_'.$part) }}</label>
-                                <input id="cn-{{ $part }}" type="text" wire:model.live.blur="{{ $key }}" placeholder="{{ $defaults[$part] }}" autocomplete="off"
+                                <input id="cn-{{ $part }}" type="text" wire:model.live.blur="{{ $key }}" placeholder="{{ $hint($part) }}" autocomplete="off"
                                        wire:loading.attr="readonly" wire:target="translate,publish,reloadLatest,discard"
                                        class="field w-full rounded-md border bg-surface px-3 {{ $border($part, $errors->has($key)) }}"
                                        @if ($errors->has($key)) aria-invalid="true" @endif
@@ -151,7 +157,11 @@
                             </div>
                         @endforeach
                     </div>
+                    {{-- under the row: a button's field is too narrow to hold the line --}}
                     @foreach (['options', 'reject', 'accept'] as $part)
+                        @if (isset($old[$part]))
+                            @include('admin::livewire.partials.consent-old-default', ['part' => $part, 'words' => $old[$part]])
+                        @endif
                         @error('text.'.$tab.'.'.$part)
                             <x-bs-admin::field-error id="cn-{{ $part }}-err" class="mt-1">{{ $message }}</x-bs-admin::field-error>
                         @enderror

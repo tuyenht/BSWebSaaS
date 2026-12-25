@@ -111,7 +111,9 @@ it('renames or moves a block without changing its code, and refuses a change fro
             ->and(blockRefusal(fn () => app(UpdateContentBlock::class)->handle($this->editor, $block, 'Tên', 'popup', $next)))->toBe('region_invalid');
     });
 
-    expect(blockAuditCodes())->toBe(['cms.content_block.created', 'cms.content_block.updated']);
+    expect(blockAuditCodes())->toBe(['cms.content_block.created', 'cms.content_block.updated'])
+        // the log names the block by the name it has now
+        ->and(AuditLog::query()->where('action', 'cms.content_block.updated')->sole()->meta['name'] ?? null)->toBe('Chân trang mới');
 });
 
 it('saves a language checked and cleaned like a page body, and moves the block\'s date', function (): void {
@@ -175,6 +177,7 @@ it('refuses content the page body check refuses, a language the website lacks, a
             ->and(blockRefusal(fn () => $save([['type' => 'cta', 'props' => ['button_url' => 'javascript:alert(1)']]])))->toBe('body_invalid')
             ->and(blockRefusal(fn () => $save(array_fill(0, 101, ['type' => 'cta', 'props' => []]))))->toBe('body_invalid')
             ->and(blockRefusal(fn () => $save(['a' => ['type' => 'cta', 'props' => []]])))->toBe('body_invalid')
+            ->and(blockRefusal(fn () => $save([['type' => 'faq', 'props' => ['items' => ['a' => ['q' => 'Một?', 'a' => 'Có']]]]])))->toBe('body_invalid')
             ->and(blockRefusal(fn () => $save([['type' => 'cta', 'props' => []]], 'en')))->toBe('locale_invalid')
             ->and(blockRefusal(fn () => $save([['type' => 'cta', 'props' => []]], 'vi', 'not-the-token')))->toBe('version_stale')
             ->and(ContentBlockTranslation::query()->count())->toBe(0);

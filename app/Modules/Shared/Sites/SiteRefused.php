@@ -10,8 +10,8 @@ use RuntimeException;
  * A website SiteProvisioner would not make, for a reason the person can act on: the customer already has
  * every website its plan allows (LIMIT, with $count and $limit); the address is not one the platform
  * hands out, is waiting on another website or belongs to another customer (ADDRESS); a customer with the
- * new customer's name appeared meanwhile (NAME); or the new customer's plan is no longer sold (PLAN). Any
- * other failure is thrown as it is.
+ * new customer's name appeared meanwhile (NAME); the new customer's plan is no longer sold (PLAN); or the
+ * owner's email belongs to the platform's own staff (OWNER). Any other failure is thrown as it is.
  */
 final class SiteRefused extends RuntimeException
 {
@@ -22,6 +22,8 @@ final class SiteRefused extends RuntimeException
     public const string NAME = 'name';
 
     public const string PLAN = 'plan';
+
+    public const string OWNER = 'owner';
 
     public function __construct(
         public readonly string $reason,

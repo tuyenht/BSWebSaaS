@@ -551,6 +551,26 @@ it('lets who may pay for the website stop its plan at the period end and go on a
         ->and(DB::table('audit_logs')->where('action', 'billing.subscription.cancel_at_period_end')->pluck('actor_id')->all())->toBe([$owner->id, $owner->id]);
 });
 
+it('refuses who may pay for the website to stop its plan while a commitment runs past the period, not staff', function (): void {
+    $sub = rnwRunning();
+    $owner = blockLibraryUser(1, 'owner');
+    $until = fn (string $end) => DB::connection('pgsql_admin')->table('subscriptions')->where('id', $sub)->update(['commitment_months' => 12, 'commitment_ends_at' => DB::raw($end)]);
+    $stops = fn (): bool => (bool) DB::table('subscriptions')->where('id', $sub)->value('cancel_at_period_end');
+
+    $until("current_period_end + interval '1 month'");
+    expect(rnwRefusal(fn () => app(CancelSubscription::class)->atPeriodEnd($owner, RNW_SITE)))->toBe(CheckoutRefused::COMMITTED)
+        ->and($stops())->toBeFalse()
+        ->and(DB::table('audit_logs')->where('action', 'billing.subscription.cancel_at_period_end')->count())->toBe(0);
+
+    // staff may, and the customer may have it go on again
+    expect(app(CancelSubscription::class)->atPeriodEnd(rnwStaff(), RNW_SITE))->toBeTrue()
+        ->and(app(CancelSubscription::class)->atPeriodEnd($owner, RNW_SITE, false))->toBeTrue();
+
+    // the last period of the commitment: the customer may
+    $until('current_period_end');
+    expect(app(CancelSubscription::class)->atPeriodEnd($owner, RNW_SITE))->toBeTrue()->and($stops())->toBeTrue();
+});
+
 it('refuses to stop a plan inside a support session, to the customer and to staff, before reading the website', function (): void {
     $sub = rnwRunning();
     $owner = blockLibraryUser(1, 'owner');

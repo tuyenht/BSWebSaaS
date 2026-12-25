@@ -21,11 +21,16 @@ use App\Modules\Provisioning\Exceptions\HostnameOwnedByAnotherTenantException;
 use App\Modules\Provisioning\Exceptions\HostnamePendingVerificationException;
 use App\Modules\Provisioning\Exceptions\HostnameReservedLabelException;
 use App\Modules\Provisioning\Exceptions\OwnerChangeRefusedException;
+use App\Modules\Provisioning\Exceptions\OwnerIsPlatformStaffException;
+use App\Modules\Provisioning\Exceptions\SiteAwaitsPaymentException;
 use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
 use App\Modules\Provisioning\Exceptions\TenantSelectionException;
+use App\Modules\Provisioning\Support\FreePlan;
 use App\Modules\Rbac\Models\Permission;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Rbac\Support\PlatformStaffRoster;
+use App\Modules\Tenancy\Context\SiteLocale as CurrentLocales;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DomainName;
@@ -58,6 +63,8 @@ use Spatie\Permission\PermissionRegistrar;
  * the unique primary domain), so it is safe for An Vinh and for site #2..#10000.
  * A re-run must name the site's own customer (HostnameOwnedByAnotherTenantException) and one of
  * its own owners (OwnerChangeRefusedException): provisioning never changes who owns a website.
+ * The owner is never one of the platform's staff (OwnerIsPlatformStaffException), unless they own that
+ * website already and the run is a re-run.
  *
  * Order respects the defense layers: global identity/site rows first, then per-site
  * (RLS) config + RBAC inside the tenant context, then flip the site to 'active'.
@@ -69,7 +76,8 @@ use Spatie\Permission\PermissionRegistrar;
  * count, in the same transaction. What counts is Tenancy\Entitlement\SiteLimit's: every website not
  * soft-deleted, whatever its status (suspended, archived, paused, and one left at `provisioning` by a
  * run that failed midway), except one paid up or waiting for its first payment (one past due
- * counts). Re-running for a website that already exists (same
+ * counts). A website its customer buys (`awaitsPayment`) may be the one past the limit, on the free plan,
+ * and never while another waits for its first payment. Re-running for a website that already exists (same
  * hostname) creates nothing and is never refused, which is also how a failed run is finished.
  *
  * Which customer: an existing website always stays with its own (HostnameOwnedByAnotherTenantException
@@ -96,6 +104,7 @@ final readonly class ProvisionSite
         private SiteResolver $sites,
         private SiteLimit $siteLimit,
         private FindTenant $find,
+        private PlatformStaffRoster $roster,
     ) {}
 
     /**
@@ -105,6 +114,13 @@ final readonly class ProvisionSite
      */
     public function handle(ProvisionSiteData $data, ?Closure $ownerMade = null): Site
     {
+        if ($data->awaitsPayment && ! $data->deferActivation) {
+            throw new \InvalidArgumentException('A website waiting for its payment is opened by its caller, once judged: deferActivation.');
+        }
+        if ($data->newSiteUlid !== null && ! Str::isUlid($data->newSiteUlid)) {
+            throw new \InvalidArgumentException('newSiteUlid is not a ulid.');
+        }
+
         // The stored form, so `AV1.example.net.` re-runs the site of `av1.example.net`.
         try {
             $hostname = DomainName::parse($data->hostname);
@@ -132,7 +148,14 @@ final readonly class ProvisionSite
                 throw new HostnamePendingVerificationException($hostname);
             }
 
+            // Before the website is committed below: a refusal leaves neither it nor a new customer behind.
+            // Asked again under the person's lock, where the role is given.
+            $this->assertNotStaff(User::query()->firstWhere('email', $data->ownerEmail));
+
             [$site, $tenant] = DB::transaction(function () use ($data, $hostname): array {
+                // the plan before the customer, as for a new customer's plan (tenantForNewSite)
+                $freePlan = $data->awaitsPayment ? FreePlan::lockedId() : null;
+
                 // A new customer is created here, in the same transaction as its first website, so
                 // a refusal below or a run that fails before the website exists leaves no customer behind.
                 $tenant = $this->tenantForNewSite($data);
@@ -160,18 +183,29 @@ final readonly class ProvisionSite
                 $limit = $this->siteLimit->max($tenant->id);
 
                 // staff past the limit: only with a person to name in the trail
-                $overLimit = $count >= $limit;
-                if ($overLimit && ! ($data->allowOverLimit && $data->actorUserId !== null)) {
+                $overLimit = ! $data->awaitsPayment && $count >= $limit;
+                if ($data->awaitsPayment) {
+                    // under the customer's lock: an order that makes another website wait names the customer,
+                    // so it committed before this read or comes after this website exists
+                    if ($this->siteLimit->hasAwaiting($tenant->id)) {
+                        throw new SiteAwaitsPaymentException;
+                    }
+                    if (! $this->siteLimit->roomForAwaiting($tenant->id)) {
+                        throw new SiteLimitReachedException($count, $limit);
+                    }
+                } elseif ($overLimit && ! ($data->allowOverLimit && $data->actorUserId !== null)) {
                     throw new SiteLimitReachedException($count, $limit);
                 }
 
                 // forceCreate: plan_id is never mass assigned (Site refuses it); this is one of its writers
                 $site = Site::query()->forceCreate([
                     'tenant_id' => $tenant->id,
-                    // the customer's plan, which every website of theirs carries (ChangeCustomerPlan keeps it)
-                    'plan_id' => $locked->plan_id,
+                    // the customer's plan, which every website of theirs carries (ChangeCustomerPlan keeps it);
+                    // one still to be paid for starts on the free plan, never on what the customer pays elsewhere
+                    'plan_id' => $freePlan ?? $locked->plan_id,
                     'name' => $data->siteName,
                     'status' => 'provisioning',
+                    ...($data->newSiteUlid === null ? [] : ['ulid' => $data->newSiteUlid]),
                 ]);
                 try {
                     Domain::query()->create([
@@ -188,7 +222,7 @@ final readonly class ProvisionSite
                     throw new HostnameOwnedByAnotherTenantException($hostname);
                 }
 
-                $this->recordHistory($tenant, $site, $data->actorUserId);
+                $this->recordHistory($tenant, $site, $data->actorUserId, $data->awaitsPayment);
 
                 if ($overLimit) {
                     // never made past the limit unrecorded: the row is written in this transaction or nothing is
@@ -212,7 +246,11 @@ final readonly class ProvisionSite
 
         // Before any account or role is touched: a re-run never hands the website to someone new.
         // Asked again under the owner lock below, where the owner is actually given.
-        $this->tenancy->enter($site->id, fn () => $this->assertOwnerUnchanged($site->id, $hostname, $data->ownerEmail));
+        $this->tenancy->enter($site->id, function () use ($site, $hostname, $data): void {
+            if (! $this->ownsAlready($site->id, $hostname, $data->ownerEmail)) {
+                $this->assertNotStaff(User::query()->firstWhere('email', $data->ownerEmail));
+            }
+        });
 
         // Functional shape (design.md §15.2): GĐ1 ships only `corporate`. Stamp it idempotently so a
         // re-run also backfills a site provisioned before the type axis existed.
@@ -233,7 +271,7 @@ final readonly class ProvisionSite
             // the check above: they queue here, and the second finds the first one's owner and is
             // refused before its account or role exists.
             DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['site-owner:'.$site->id]);
-            $this->assertOwnerUnchanged($site->id, $hostname, $data->ownerEmail);
+            $ownsAlready = $this->ownsAlready($site->id, $hostname, $data->ownerEmail);
 
             $owner = User::query()->firstWhere('email', $data->ownerEmail);
             if ($owner === null) {
@@ -249,6 +287,12 @@ final readonly class ProvisionSite
                     DB::afterCommit(fn () => $ownerMade($made));
                 }
             }
+            // On the platform's staff or on websites, never both: someone joining the staff right now is
+            // waited for, then seen.
+            $this->roster->lockPerson($owner);
+            if (! $ownsAlready) {
+                $this->assertNotStaff($owner);
+            }
             // Attach membership from the User side (Tenancy must not depend on Identity).
             $owner->tenants()->syncWithoutDetaching([$tenant->id]);
 
@@ -258,6 +302,7 @@ final readonly class ProvisionSite
                     ['is_default' => $locale === $data->defaultLocale, 'enabled' => true],
                 );
             }
+            app(CurrentLocales::class)->forget(); // a run that adds a language to a website: the rest of it sees the new list
 
             SiteProfile::query()->firstOrCreate([], $data->profile);
 
@@ -334,9 +379,11 @@ final readonly class ProvisionSite
      * audited and mailed — never here. Runs inside the website's tenant context; the website's status
      * is read afresh, as it is now.
      *
+     * @return bool whether the email is one of the website's owners already; false: it has none yet
+     *
      * @throws OwnerChangeRefusedException
      */
-    private function assertOwnerUnchanged(int $siteId, string $hostname, string $email): void
+    private function ownsAlready(int $siteId, string $hostname, string $email): bool
     {
         $owners = DB::table('model_has_roles')
             ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
@@ -351,19 +398,28 @@ final readonly class ProvisionSite
         $isOwner = $hasOwner && User::query()->whereIn('id', $owners)->where('email', $email)->exists();
 
         if ($isOwner || (! $hasOwner && Site::query()->whereKey($siteId)->value('status') === 'provisioning')) {
-            return;
+            return $isOwner;
         }
 
         throw new OwnerChangeRefusedException($hostname);
+    }
+
+    /** @throws OwnerIsPlatformStaffException */
+    private function assertNotStaff(?User $owner): void
+    {
+        if ($owner !== null && $this->roster->roleOf($owner) !== null) {
+            throw new OwnerIsPlatformStaffException;
+        }
     }
 
     /**
      * The customer's history (tenant_history), in the same transaction as the rows it tells of: a new
      * customer's creation (with the plan it starts on), then the new website — by its ulid and its
      * name as given, never its bigint id. Both name the staff member who asked ($actorUserId, as
-     * ChangeCustomerPlan does); with none (the console, a seeder) the row shows "Hệ thống".
+     * ChangeCustomerPlan does); with none (the console, a seeder) the row shows "Hệ thống". A website made
+     * to be paid for says so: that is how its customer's next press knows it again (PaidWebsites).
      */
-    private function recordHistory(Tenant $tenant, Site $site, ?int $actorUserId): void
+    private function recordHistory(Tenant $tenant, Site $site, ?int $actorUserId, bool $awaitsPayment): void
     {
         if ($tenant->wasRecentlyCreated) {
             TenantHistory::query()->create([
@@ -377,7 +433,7 @@ final readonly class ProvisionSite
         TenantHistory::query()->create([
             'tenant_id' => $tenant->id,
             'kind' => TenantHistory::KIND_SITE_CREATED,
-            'meta' => ['site' => $site->ulid, 'site_name' => $site->name],
+            'meta' => ['site' => $site->ulid, 'site_name' => $site->name, ...($awaitsPayment ? [TenantHistory::AWAITS_PAYMENT => true] : [])],
             'actor_user_id' => $actorUserId,
         ]);
     }

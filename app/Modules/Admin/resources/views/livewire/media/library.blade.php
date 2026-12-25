@@ -679,6 +679,12 @@
         </x-bs-admin::modal>
     @endif
 
+    @php
+        // what the move takes away, by the number of places; a use no place counts (a post in the Trash) keeps the general sentence
+        $placesLine = fn (int $files): string => $trashPlaces === 0
+            ? __('media.lib.ask_trash_l1')
+            : trans_choice($files === 1 ? 'media.lib.ask_trash_places_one' : 'media.lib.ask_trash_places_many', $trashPlaces, ['places' => $num($trashPlaces)]);
+    @endphp
     @if ($canDelete && $trashKept > 0)
         {{-- some chosen files stay (with «own»: someone else's, or in use; with either half: a brand image); the rest go --}}
         @php
@@ -694,14 +700,14 @@
                 <x-bs-admin::confirm-line icon="ri-user-3">{{ __('media.lib.ask_trash_kept', ['n' => $num($keptOtherN)]) }}</x-bs-admin::confirm-line>
             @endif
             @if ($trashGoUsed)
-                <x-bs-admin::confirm-line icon="ri-links">{{ __('media.lib.ask_trash_l1') }}</x-bs-admin::confirm-line>
+                <x-bs-admin::confirm-line icon="ri-links">{{ $placesLine($goN) }}</x-bs-admin::confirm-line>
             @endif
             <x-bs-admin::confirm-line icon="ri-arrow-go-back">{{ __('media.lib.ask_trash_l2', ['days' => $retention]) }}</x-bs-admin::confirm-line>
         </x-bs-admin::confirm-dialog>
     @elseif ($canDelete)
-        <x-bs-admin::confirm-dialog model="askTrashOpen" :title="__('media.lib.ask_trash_title', ['n' => $num($targetN)])" icon="ri-error-warning"
+        <x-bs-admin::confirm-dialog model="askTrashOpen" :title="$trashGo === 1 && $trashPlaces > 0 ? __('media.lib.ask_trash_used_title') : __('media.lib.ask_trash_title', ['n' => $num($targetN)])" icon="ri-error-warning"
             :ok="__('media.lib.ask_trash_ok')" confirm="confirmTrash" cancel="cancelTrash">
-            <x-bs-admin::confirm-line icon="ri-links">{{ __('media.lib.ask_trash_l1') }}</x-bs-admin::confirm-line>
+            <x-bs-admin::confirm-line icon="ri-links">{{ $placesLine($trashGo) }}</x-bs-admin::confirm-line>
             <x-bs-admin::confirm-line icon="ri-arrow-go-back">{{ __('media.lib.ask_trash_l2', ['days' => $retention]) }}</x-bs-admin::confirm-line>
         </x-bs-admin::confirm-dialog>
     @endif

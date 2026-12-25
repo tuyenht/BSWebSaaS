@@ -1,7 +1,8 @@
 // The floating contact's part of the storefront script (resources/js/storefront.js), in a DOM without a
-// browser: with click tracking on, a click on a contact link announces `bs:contact-click` at once (before
-// the link leaves the page), naming the channel, place, device, page path and kind of link — never the
-// number or the address; the "Liên hệ" button counts only its opening and sends no beacon, "Mua hàng"
+// browser: where the website sends taps to its measuring tools (the link names its kind), a click on a contact
+// link announces `bs:contact-click` at once (before the link leaves the page), naming the channel, place,
+// device, page path and kind of link — never the number or the address; a tap is counted with its beacon
+// either way; the "Liên hệ" button, which only opens the list, does neither; "Mua hàng"
 // does; the "Chép số" code is fetched at idle on a computer only; a first "Chép số" click before that code
 // arrived still copies, and if the code never comes the number is selected. `node --test tests/js/sf-floating-contact.test.mjs`.
 import assert from 'node:assert/strict';
@@ -12,7 +13,7 @@ let load = 0;
 const chunk = () => new URL(`../../resources/js/sf-fc-copy.js?run=${load}`, import.meta.url).href;
 
 const widget = (src = '', track = true) => {
-    const ev = (channel, at, lt) => (track ? ` data-fc="${channel}" data-fc-at="${at}" data-fc-lt="${lt}"` : '');
+    const ev = (channel, at, lt) => ` data-fc="${channel}" data-fc-at="${at}"${track ? ` data-fc-lt="${lt}"` : ''}`;
     return `<div class="sf-fc sf-fc--vertical" data-fc-root${src ? ` data-fc-js="${src}"` : ''}>
     <nav class="sf-fc__float sf-fc__float--right sf-fc__float--dial">
         <ul class="sf-fc__list" id="sf-fc-dial" popover>
@@ -81,21 +82,17 @@ test('the announcement never carries the number, the address or the query string
     assert.deepEqual(Object.keys(events[0]).sort(), ['channel', 'device', 'link_type', 'page_path', 'placement']);
 });
 
-test('the “Liên hệ” button counts its opening only, not its closing', async () => {
-    const { doc, events, click } = await start(widget());
-    const list = doc.getElementById('sf-fc-dial');
-    let open = false;
-    list.matches = (selector) => (selector === ':popover-open' ? open : false);
+test('the “Liên hệ” button, which only opens the list, tells no tool and counts nothing; the channel picked there does', async () => {
+    const { events, beacons, click } = await start(widget());
 
-    click('dial'); // closed: this click opens it
-    open = true;
-    click('dial'); // open: this click closes it
-    assert.deepEqual(events, [{ channel: 'dial', placement: 'dial', device: 'phone', page_path: '/gioi-thieu', link_type: 'none' }]);
+    click('dial');
+    assert.deepEqual([events, beacons], [[], []]);
+    click('zalo');
+    assert.deepEqual([events.length, beacons.length], [1, 1]);
 });
 
 test('a tap on a contact channel is counted with one beacon naming only the channel and the place', async () => {
-    const { doc, beacons, click } = await start(widget());
-    doc.getElementById('sf-fc-dial').matches = () => false;
+    const { beacons, click } = await start(widget());
 
     click('mail-icon');
     click('zalo');
@@ -111,8 +108,7 @@ test('a tap on “Mua hàng” in the phone bar is counted with its beacon, the 
         <li class="sf-fc-bar__item"><a id="bar-zalo" class="sf-fc-bar__link" href="https://zalo.me/0912345678" data-fc="zalo" data-fc-at="bar" data-fc-lt="web">Zalo</a></li>
         <li class="sf-fc-bar__item"><a id="buy" class="sf-fc-bar__link" href="/san-pham" data-fc="buy" data-fc-at="bar" data-fc-lt="page"><span id="buy-label">Mua hàng</span></a></li>
     </ul></nav></div>`;
-    const { doc, events, beacons, click } = await start(bar + widget());
-    doc.getElementById('sf-fc-dial').matches = () => false;
+    const { events, beacons, click } = await start(bar + widget());
 
     click('buy-label'); // a click inside the link counts for the link
     click('bar-zalo');
@@ -124,13 +120,13 @@ test('a tap on “Mua hàng” in the phone bar is counted with its beacon, the 
     assert.deepEqual(events[0], { channel: 'buy', placement: 'bar', device: 'phone', page_path: '/gioi-thieu', link_type: 'page' });
 });
 
-test('nothing is announced or counted with click tracking off', async () => {
+test('with the sending of events off nothing is announced, and a tap is still counted', async () => {
     const { events, beacons, click } = await start(widget('', false));
 
     click('call');
     click('dial');
     assert.deepEqual(events, []);
-    assert.deepEqual(beacons, []);
+    assert.deepEqual(beacons, [['/_click', '{"channel":"phone","placement":"dial"}']]);
 });
 
 test('a page without the widget runs the script and clicks without an error', async () => {

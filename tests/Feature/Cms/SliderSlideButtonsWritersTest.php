@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Support\Settings\SetLayoutBlocks;
+use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Actions\RestoreEntryRevision;
@@ -10,10 +11,13 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Components\SlideButtons;
+use Illuminate\Support\Facades\Validator;
 
 /*
  * The roads that write a «Băng chuyển ảnh» (hero_slider) block without the page editor store it with
@@ -128,5 +132,40 @@ it('puts a version saved with the band\'s buttons into the pending change with e
         expect($page->fresh()->translationFor('vi')->body['blocks'][0]['type'])->toBe('cta')
             ->and(EntryDraft::query()->where('entry_id', $page->id)->sole()->content['locales']['vi']['body']['blocks'][0])
             ->toEqual(['type' => 'hero_slider', 'props' => sswSlideProps()]);
+    });
+});
+
+it('refuses an unsafe band address in the slots, checked as the slide button it becomes', function (): void {
+    $this->actingAs(sswUser('ssw-settings', ['settings.manage']));
+
+    app(Tenancy::class)->enter(1, function (): void {
+        $slider = sswBandSlider();
+        $slider['props']['cta_url'] = 'javascript:alert(1)';
+
+        expect(fn () => app(SetLayoutBlocks::class)->handle(['after_list' => ['vi' => ['blocks' => [$slider]]]]))
+            ->toThrow(SettingsChangeRejected::class);
+        expect(SiteSetting::query()->where('group_name', 'storefront')->where('key', 'layout_blocks')->exists())->toBeFalse();
+    });
+});
+
+it('copies band buttons up to the size limit, and leaves a larger slider as sent for the check to refuse', function (): void {
+    $overhead = strlen(serialize(['cta_label' => str_repeat('a', 10_000)])) - 10_000;
+    $props = static fn (int $length): array => ['slides' => [[], [], [], []], 'cta_label' => str_repeat('a', $length)];
+    $atLimit = intdiv(SlideButtons::MAX_COPIED_BYTES, 4) - $overhead;
+
+    $moved = SlideButtons::move($props($atLimit));
+    expect($moved)->not->toHaveKey('cta_label')
+        ->and(strlen($moved['slides'][3]['cta_label']))->toBe($atLimit);
+
+    $over = [['type' => 'hero_slider', 'props' => $props($atLimit + 1)]];
+    expect(SlideButtons::moveAll($over))->toBe(['blocks' => $over, 'moved' => 0]);
+
+    // many slides and a short value: the body as sent is far under the body limit, its copy would not be
+    $many = ['slides' => array_fill(0, 3_000, []), 'cta_label' => str_repeat('a', 200)];
+    expect(SlideButtons::move($many))->toBe($many);
+    app(Tenancy::class)->enter(1, function () use ($many): void {
+        $check = Validator::make(['blocks' => [['type' => 'hero_slider', 'props' => $many]]], ['blocks' => [app(ValidPageJson::class)]]);
+
+        expect($check->errors()->first('blocks'))->toBe(__('entries.err_body_too_large'));
     });
 });

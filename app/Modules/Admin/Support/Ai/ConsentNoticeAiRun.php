@@ -6,14 +6,13 @@ namespace App\Modules\Admin\Support\Ai;
 
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\Settings\ConsentNoticeWords;
-use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Gate;
 use Throwable;
 
 /**
@@ -47,12 +46,12 @@ final readonly class ConsentNoticeAiRun
     public function __construct(private AiGateway $ai, private AiWordQuota $quota) {}
 
     /**
-     * The sentence for a month with too few AI words left: only a member who handles the website's
-     * billing (CustomerBillingPolicy) is told to buy more; anyone else is told whom to ask.
+     * The sentence for a month with too few AI words left: only a member who may buy more
+     * (AiWordsShort::mayBuy(), or the caller's own answer to it) is told to; anyone else is told whom to ask.
      */
-    public static function outMessage(): string
+    public static function outMessage(?bool $mayBuy = null): string
     {
-        return Cast::string(__(Gate::allows('view', CustomerBilling::class) ? 'admin.int.cn.ai_out' : 'admin.int.cn.ai_out_ask'));
+        return Cast::string(__($mayBuy ?? AiWordsShort::mayBuy() ? 'admin.int.cn.ai_out' : 'admin.int.cn.ai_out_ask'));
     }
 
     /**
@@ -90,9 +89,13 @@ final readonly class ConsentNoticeAiRun
         $reached = false;
         $charged = false;
         try {
-            $held = $this->ai->reserve($slot, $units, $state['limit']);
-            if ($held !== true) {
-                return self::refuse(__('admin.int.cn.ai_paused'));
+            $why = match ($this->ai->reserve($slot, $units, $state['limit'])) {
+                AiReserve::Held => null,
+                AiReserve::Expiring => AiWordsShort::expiringKey(),
+                AiReserve::Full, AiReserve::Busy => 'admin.int.cn.ai_paused',
+            };
+            if ($why !== null) {
+                return self::refuse(__($why));
             }
             $reached = true;
             $slot->begin();

@@ -139,6 +139,20 @@ it('plans the whole run — the empty languages, the words of one part, how many
     });
 });
 
+it('keeps the posts\' own privacy line and left-out sentence: what AI writes there is a draft', function (): void {
+    TextTranslationAgent::fake(fn (string $prompt): array => ['translations' => array_map(fn (string $text): string => $text === 'Báo giá trong ngày' ? '' : 'EN: '.$text, json_decode($prompt, true))]);
+    $member = aipMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aipLanguages('en');
+        $page = aipPage($member);
+        $c = aipOpen($member, $page);
+        expect($c->get('aiBar')['privacy'])->toEndWith('Bản dịch có thể sai — kiểm tra trước khi đăng.')
+            ->and($c->html())->not->toContain('áp dụng ngay trên website — đọc lại')
+            ->and(aipReturned($c->call('aiTranslatePart', 'en'))['lines'])->toContain('1 đoạn chưa dịch được — vẫn là chữ bản Tiếng Việt.');
+    });
+});
+
 it('refuses a run whose parts together need more words than the month has left, sending nothing', function (): void {
     aipFake();
     $member = aipMember();
@@ -150,7 +164,7 @@ it('refuses a run whose parts together need more words than the month has left, 
 
         $c = aipOpen($member, $page)->call('aiTranslatePlan', ['en', 'ja', 'zh']);
         expect(aipReturned($c)['ok'])->toBeFalse()
-            ->and(aipReturned($c)['message'])->toBe(__('entries.ai.err_quota', ['words' => (string) (aipWords() * 3), 'left' => (string) (aipWords() * 3 - 1)]))
+            ->and(aipReturned($c)['message'])->toBe(__('entries.ai.err_quota_month', ['words' => (string) (aipWords() * 3), 'left' => (string) (aipWords() * 3 - 1)]))
             ->and(aipReturned($c)['codes'])->toBe([]);
 
         // a language that is not one of the website's, the default one or an unsaved form: refused too

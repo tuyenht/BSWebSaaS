@@ -81,7 +81,7 @@ final readonly class TrialRoom
         if ($storage) {
             $usage = $this->storage->usage();
             if ($usage['limit'] < FeatureRegistry::LIMIT_MAX * self::MB) {
-                $rows[] = $this->megabytes($usage['used'], $usage['limit'], $locale);
+                $rows[] = $this->room($usage['used'], $usage['limit'], $locale);
             }
         }
         $states = array_column($rows, 'state');
@@ -115,24 +115,21 @@ final readonly class TrialRoom
     }
 
     /**
-     * The storage meter, in megabytes to a tenth: the precision share() decides by.
+     * The storage meter: the library's own figures and words.
      *
      * @return array{key: string, state: 'ok'|'warn'|'full', pct: int, used: string, limit: string, left: string}
      */
-    private function megabytes(int $usedBytes, int $limitBytes, string $locale): array
+    private function room(int $usedBytes, int $limitBytes, string $locale): array
     {
-        $share = MediaStorage::share($usedBytes, $limitBytes);
-        $used = round(max(0, $usedBytes) / self::MB, 1);
-        $limit = round($limitBytes / self::MB, 1);
-        $number = static fn (float $n): string => (string) Number::format($n, maxPrecision: 1, locale: $locale);
+        $room = MediaStorage::figures($usedBytes, $limitBytes, $locale);
 
         return [
             'key' => 'storage',
-            'state' => $share['over'] ? 'full' : ($share['warn'] ? 'warn' : 'ok'),
-            'pct' => $share['pct'],
-            'used' => $number($used),
-            'limit' => $number($limit),
-            'left' => $number(max(0.0, round($limit - $used, 1))),
+            'state' => $room['over'] ? 'full' : ($room['warn'] ? 'warn' : 'ok'),
+            'pct' => $room['pct'],
+            'used' => $room['used'],
+            'limit' => $room['limit'],
+            'left' => $room['left'],
         ];
     }
 }

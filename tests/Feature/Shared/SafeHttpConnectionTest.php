@@ -184,6 +184,22 @@ it('waits for no body when only the status and headers are wanted', function ():
         ->and((hrtime(true) - $started) / 1e9)->toBeLessThan(2.5);
 });
 
+it('gives the status of the address itself: a redirect is the answer and no body is waited for', function (string $path, int $status): void {
+    $port = $this->server->ports['http'];
+    $started = hrtime(true);
+
+    expect(loopbackGuard(['vi-du.test' => ['127.0.0.2']])->status("http://vi-du.test:{$port}{$path}", 5))->toBe($status)
+        ->and($this->server->received())->toHaveCount(1)
+        ->and((hrtime(true) - $started) / 1e9)->toBeLessThan(2.5);
+})->with(['a redirect' => ['/redirect?to=/ok', 302], 'a slow body' => ['/drip', 200]]);
+
+it('gives no status for a certificate that does not verify', function (): void {
+    $port = $this->server->ports['https'];
+
+    expect(connectionRefusal(fn () => loopbackGuard(['vi-du.test' => ['127.0.0.2']])->status("https://vi-du.test:{$port}/ok", 5)))->toBe('fetch_unreachable')
+        ->and($this->server->received())->toBe([]);
+});
+
 it('reads the final answer, not an early one', function (int $maxBytes): void {
     $port = $this->server->ports['http'];
 
@@ -195,6 +211,31 @@ it('cannot be reached when the server leaves in the middle of its answer', funct
 
     expect(connectionRefusal(fn () => loopbackGuard([])->get("http://127.0.0.2:{$port}/cut?status={$status}")))->toBe('fetch_unreachable');
 })->with([200, 500]);
+
+it('keeps the addresses of one family when the name server fails for the other', function (int $failing, array $expected): void {
+    $query = static fn (string $host, int $type): array => match (true) {
+        $type === $failing => throw new ErrorException('dns_get_record(): A temporary server error occurred.'),
+        $type === DNS_A => [['type' => 'A', 'ip' => '93.184.216.34']],
+        default => [['type' => 'AAAA', 'ipv6' => '2606:4700::1111']],
+    };
+
+    expect(SafeHttp::lookup('vi-du.test', $query))->toBe($expected);
+})->with([
+    'none fails' => [0, ['93.184.216.34', '2606:4700::1111']],
+    'IPv6 fails' => [DNS_AAAA, ['93.184.216.34']],
+    'IPv4 fails' => [DNS_A, ['2606:4700::1111']],
+]);
+
+it('asks for the host as a full name, once per family', function (string $host): void {
+    $asked = [];
+    SafeHttp::lookup($host, function (string $name, int $type) use (&$asked): array {
+        $asked[] = [$name, $type];
+
+        return [];
+    });
+
+    expect($asked)->toBe([['vi-du.test.', DNS_A], ['vi-du.test.', DNS_AAAA]]);
+})->with(['vi-du.test', 'vi-du.test.']);
 
 it('takes a failed name lookup for a name with no address', function (): void {
     // a label over 63 letters cannot be asked for: the lookup fails at once, on this machine

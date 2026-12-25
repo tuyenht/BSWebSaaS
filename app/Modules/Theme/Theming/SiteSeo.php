@@ -105,6 +105,17 @@ final class SiteSeo
         return $this->page()['indexable'];
     }
 
+    /**
+     * Whether the website is written out for AI tools (a page's Markdown reading, /llms.txt): only while
+     * search engines may find it and its own switch lets AI tools read it.
+     */
+    public function readableByAi(): bool
+    {
+        $settings = $this->page();
+
+        return $settings['indexable'] && $settings['ai_bots'];
+    }
+
     /** Whether /sitemap.xml is served: only while Google may find the site and the sitemap is on. */
     public function sitemapOn(): bool
     {

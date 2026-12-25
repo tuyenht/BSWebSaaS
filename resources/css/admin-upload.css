@@ -299,3 +299,13 @@
 .mp-cam-err[hidden] { display: none; }
 .mp-cam-err > svg { width: 1.125rem; height: 1.125rem; flex: none; margin-top: 0.15rem; }
 .mp-cam-off { width: 2.25rem; height: 2.25rem; color: var(--color-text-muted); }
+
+/* The picker's list in a narrow place (a phone, a tablet, beside the detail panel): at a larger text size
+   the columns leave the name two or three letters, so file size and dimensions go under the name. Every
+   row has both lines: rows stay equally high. */
+.mp-rows { container-type: inline-size; }
+.mp-more-sub { display: none; }
+@container (width < 40rem) {
+    :root:is([data-text-size='lg'], [data-text-size='xl'], [data-text-size='xxl']) .mp-more-col { display: none; }
+    :root:is([data-text-size='lg'], [data-text-size='xl'], [data-text-size='xxl']) .mp-more-sub { display: block; }
+}

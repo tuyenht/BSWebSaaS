@@ -19,6 +19,8 @@ final class PageMoveWords
         return match ($refused->reason) {
             'too_deep' => self::depth($refused->height),
             'path_taken' => Cast::string(__('entries.move_path_taken', ['path' => $refused->path])),
+            // the schedule that is locked: the page's own, or that of a page under it, by its name
+            'page_scheduled', 'subpage_scheduled' => $refused->sentence,
             default => Cast::string(__('entries.move_refused_'.$refused->reason)),
         };
     }

@@ -10,7 +10,7 @@ use App\Modules\Forms\Models\Form;
 use App\Modules\Shared\Contracts\EdgeCache;
 use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Storefront\EdgeCache\CloudflareEdgeCache;
-use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Storefront\IndexNow\AnnounceSitePages;
 use App\Modules\Storefront\IndexNow\IndexNowKey;
 use App\Modules\Tenancy\Actions\ChangeDefaultSiteLocale;
@@ -112,7 +112,8 @@ function inUrls(): array
 function inEmptyQueue(): void
 {
     Bus::dispatched(AnnounceSitePages::class)->each(fn (AnnounceSitePages $job) => app(UniqueLock::class)->release($job));
-    Bus::fake([AnnounceSitePages::class, PurgeSiteEdgeCache::class]);
+    Bus::fake([AnnounceSitePages::class, PurgeEdgeLine::class]);
+    forgetEdgePurgeLine();
 }
 
 /** @return list<int> the site of each queued job */
@@ -436,7 +437,8 @@ it('remembers what it covered without another announcement or a purge of the pag
     inRun(new AnnounceSitePages(1));
 
     expect(inCovered(1))->toBeNull()->and(inCalls())->toHaveCount(1)->and(inQueued())->toBe([]);
-    Bus::assertNotDispatched(PurgeSiteEdgeCache::class);
+    Bus::assertNotDispatched(PurgeEdgeLine::class);
+    expect(edgeLineSites())->toBe([]);
 });
 
 it('sends every page of a website that was hidden from search engines and opens', function (bool $announcedBefore): void {

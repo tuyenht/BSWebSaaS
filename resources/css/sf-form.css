@@ -423,6 +423,142 @@
     border-color: var(--lf-bad);
 }
 
+/* Drop frame (sf-lead-files.js): the browser's file box lies unseen over the frame, or over the chosen files, so a
+   press, a drop, the keyboard and a screen reader all reach that one box. */
+.lead-form__pick {
+    position: relative;
+}
+
+/* The room the frame will take, so the page does not move when the script puts it there. */
+@media (scripting: enabled) {
+    .lead-form__pick {
+        min-height: 6.25rem;
+    }
+
+    .lead-form__pick:has(.lead-form__row) {
+        min-height: 0;
+    }
+}
+
+.lead-form__pick--on input[type="file"] {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    height: 100%;
+    min-height: 0;
+    opacity: 0;
+}
+
+.lead-form__drop,
+.lead-form__chosen {
+    border-radius: 0.625rem;
+    background: color-mix(in srgb, var(--color-surface) 97%, var(--color-dark));
+    color: var(--color-text);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.lead-form__drop {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    min-height: 6.25rem;
+    padding: 1rem;
+    border: 2px dashed var(--lf-border);
+    text-align: center;
+}
+
+.lead-form__chosen {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 0.75rem;
+    padding: 0.375rem 0.75rem;
+    border: 1px solid var(--lf-border);
+}
+
+.lead-form__drop[hidden],
+.lead-form__chosen[hidden],
+.lead-form__field-error--wrong[hidden] {
+    display: none;
+}
+
+.lead-form__drop strong,
+.lead-form__swap {
+    color: var(--color-primary-text);
+    font-weight: 700;
+}
+
+.lead-form__drop svg,
+.lead-form__row svg {
+    flex: none;
+}
+
+.lead-form__pick--on:hover .lead-form__drop,
+.lead-form__pick--over .lead-form__drop {
+    border-color: var(--color-primary-text);
+}
+
+.lead-form__pick--over :is(.lead-form__drop, .lead-form__chosen) {
+    background: color-mix(in srgb, var(--color-primary) 8%, var(--color-surface));
+}
+
+.lead-form__pick--on:hover .lead-form__swap {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.lead-form__pick--on input[aria-invalid="true"] ~ :is(.lead-form__drop, .lead-form__chosen) {
+    border-color: var(--lf-bad);
+}
+
+.lead-form__pick--on input:focus ~ :is(.lead-form__drop, .lead-form__chosen) {
+    outline: 2px solid var(--lf-focus);
+    outline-offset: 2px;
+}
+
+.lead-form__rows {
+    flex: 1 1 9rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.lead-form__row {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.25rem 0;
+}
+
+.lead-form__row[data-kind="pdf"] svg {
+    color: var(--lf-bad);
+}
+
+.lead-form__row-text {
+    display: block;
+    min-width: 0;
+}
+
+.lead-form__row-name {
+    display: block;
+    color: var(--color-text-strong);
+}
+
+.lead-form__row small {
+    font-size: 0.75rem;
+}
+
+.lead-form__swap {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+}
+
 /* The ring sits outside the border; the transparent outline is what forced-colours mode shows. */
 .lead-form__field :is(input, textarea, select):focus {
     border-color: var(--lf-focus);
@@ -615,6 +751,41 @@
     flex: none;
 }
 
+/* The send carried a file, which the browser does not keep: choose it again (in the banner and under the box). */
+.lead-form__fail-files,
+.lead-form__field-error--wrong,
+.lead-form__field-error--lost {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    font-weight: 600;
+}
+
+.lead-form__fail-files svg,
+.lead-form__field-error--wrong svg,
+.lead-form__field-error--lost svg {
+    flex: none;
+    width: 1.15em;
+    height: 1.15em;
+    margin-top: 0.175em;
+}
+
+.lead-form__fail-files svg {
+    color: var(--lf-bad);
+}
+
+/* It prints the field's label or a file's name, which may be one long word. */
+.lead-form__field-error--wrong span,
+.lead-form__fail-files span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+/* The line under the box goes with the banner: hidden while a send is going or the device is offline. */
+.lead-form__fail[hidden] ~ .lead-form__field .lead-form__field-error--lost {
+    display: none;
+}
+
 .lead-form__fail-retry {
     display: inline-flex;
     align-items: center;
@@ -641,6 +812,13 @@
     background: var(--lf-submit-hover);
 }
 
+/* Off while the CV or the consent tick is missing (sf-lead-files.js); data-label marks a send on its way instead. */
+.lead-form__submit[aria-disabled="true"]:not([data-label]) {
+    background: color-mix(in srgb, var(--color-text) 25%, white);
+    color: var(--color-text-strong);
+    cursor: not-allowed;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .lead-form__field :is(input, textarea, select),
     .lead-form__submit {
@@ -650,6 +828,18 @@
     .lead-form__spin {
         animation: none;
     }
+}
+
+.lead-form__need {
+    margin: 0;
+    color: var(--lf-muted);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    text-align: center;
+}
+
+.lead-form__need:not(:empty) {
+    margin-top: 0.5rem;
 }
 
 .lead-form__note {

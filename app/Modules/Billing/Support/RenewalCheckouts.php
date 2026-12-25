@@ -88,6 +88,24 @@ final class RenewalCheckouts
     }
 
     /**
+     * The renewal order of subscription $subscriptionId (id, code, amount_vnd) still waiting for its payment
+     * (open, or expired and payable late) that fits the very next period it waits for: what its customer
+     * pays now. The newest one, though one waits at a time.
+     */
+    public static function waitingFitting(int $subscriptionId): ?stdClass
+    {
+        $row = DB::selectOne(sprintf(<<<'SQL'
+            select c.id, c.code, c.amount_vnd
+            from subscriptions s join billing_checkouts c on c.subscription_id = s.id
+            where s.id = ? and c.status in ('open', 'expired') and %s
+            order by c.id desc
+            limit 1
+            SQL, self::FITS), [$subscriptionId]);
+
+        return $row instanceof stdClass ? $row : null;
+    }
+
+    /**
      * Inside a BillingLocks transaction that holds subscription $subscriptionId FOR UPDATE and has named it
      * for its counters (BillingLocks::counted()): its renewal orders still waiting (open, or expired and
      * payable late) are cancelled, as the next period they priced is changing; nothing else is locked after

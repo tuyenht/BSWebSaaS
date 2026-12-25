@@ -9,16 +9,20 @@ namespace App\Modules\Theme\Components;
  * buttons (`slides[n].cta_label` / `cta_url` and `cta2_label` / `cta2_url`, each link with its typed
  * value `<prop>_do`, ButtonLink). A slide whose button label is blank has no such button.
  *
- * An older block kept one pair of buttons for the whole band, at the top of its props. move() gives
- * every slide the band's button fields it does not hold yet (board 27 `slMig`) and drops the band's
- * own: what the page shows does not change. A link moves with its typed value as one: a slide that
- * holds either part of a link keeps its own. Until every stored body has been moved
- * (cms:slider-slide-buttons), forSlide() reads a slide's button from the band when the slide holds
- * none of its own, so a page saved in the old shape keeps its buttons.
+ * An older block kept one pair of buttons for the whole band, at the top of its props. The page never
+ * reads them. move() gives every slide the band's button fields it does not hold yet (board 27
+ * `slMig`) and drops the band's own; a link moves with its typed value as one, so a slide that holds
+ * either part of a link keeps its own. The page, shared-block and category-band editors (on opening,
+ * saving and previewing), a restored version, the block slots and a content pack run it. A copy of a
+ * stored body (a duplicate, an AI translation, a pending change put live) is taken as it is, and
+ * relies on cms:slider-slide-buttons having run.
  */
 final class SlideButtons
 {
     public const string TYPE = 'hero_slider';
+
+    /** The most bytes move() adds to one slider (the band's fields times its slides): as much as a whole page body may hold. */
+    public const int MAX_COPIED_BYTES = 262_144;
 
     /** The band's button fields an older block holds, in groups that move together (a link with its typed value). */
     private const array GROUPS = [
@@ -47,16 +51,31 @@ final class SlideButtons
     }
 
     /**
+     * Whether giving each slide its copy of the band's button fields would add more than
+     * MAX_COPIED_BYTES, far beyond any slider a person writes.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function tooLargeToMove(array $props): bool
+    {
+        $slides = is_array($props['slides'] ?? null) ? count($props['slides']) : 0;
+        $band = array_intersect_key($props, array_flip(array_merge(...self::GROUPS)));
+
+        return $band !== [] && $slides * strlen(serialize($band)) > self::MAX_COPIED_BYTES;
+    }
+
+    /**
      * $props with the band's buttons moved onto each slide that holds none of its own (a field at a
      * time; a link and its typed value together) and the band's own fields dropped. Props with no
-     * band button come back as they were, so a second run changes nothing.
+     * band button come back as they were, so a second run changes nothing. So do props too large to
+     * copy (tooLargeToMove): the check of what is stored (ValidPageJson) refuses them.
      *
      * @param  array<array-key, mixed>  $props
      * @return array<array-key, mixed>
      */
     public static function move(array $props): array
     {
-        if (! self::hasBand($props)) {
+        if (! self::hasBand($props) || self::tooLargeToMove($props)) {
             return $props;
         }
 
@@ -153,6 +172,9 @@ final class SlideButtons
         $moved = 0;
         foreach ($blocks as $i => $block) {
             if (is_array($block) && ($block['type'] ?? null) === self::TYPE && is_array($block['props'] ?? null) && self::hasBand($block['props'])) {
+                if (self::tooLargeToMove($block['props'])) {
+                    continue;
+                }
                 $block['props'] = self::move($block['props']);
                 $blocks[$i] = $block;
                 $moved++;
@@ -163,24 +185,20 @@ final class SlideButtons
     }
 
     /**
-     * The two buttons slide $slide shows: its own fields, or the band's for a field group it does not
-     * hold (a body not moved yet). Each is its label and the props its link is read from (ButtonLink::of).
+     * The two buttons slide $slide shows, from its own fields: each its label and the props its link is
+     * read from (ButtonLink::of).
      *
      * @param  array<array-key, mixed>  $slide
-     * @param  array<array-key, mixed>  $props
      * @return array{cta: array{label: string, link: array{href: string, blank: bool, download: bool}|null}, cta2: array{label: string, link: array{href: string, blank: bool, download: bool}|null}}
      */
-    public static function forSlide(array $slide, array $props): array
+    public static function forSlide(array $slide): array
     {
-        $out = [];
-        foreach (['cta', 'cta2'] as $button) {
-            $label = self::holdsAny($slide, [$button.'_label']) ? $slide : $props;
-            $link = self::holdsAny($slide, [$button.'_url', $button.'_url'.ButtonLink::SUFFIX]) ? $slide : $props;
-            $out[$button] = ['label' => SectionProps::text($label, $button.'_label'), 'link' => ButtonLink::of($link, $button.'_url')];
-        }
+        $button = static fn (string $name): array => [
+            'label' => SectionProps::text($slide, $name.'_label'),
+            'link' => ButtonLink::of($slide, $name.'_url'),
+        ];
 
-        /** @var array{cta: array{label: string, link: array{href: string, blank: bool, download: bool}|null}, cta2: array{label: string, link: array{href: string, blank: bool, download: bool}|null}} $out */
-        return $out;
+        return ['cta' => $button('cta'), 'cta2' => $button('cta2')];
     }
 
     /**

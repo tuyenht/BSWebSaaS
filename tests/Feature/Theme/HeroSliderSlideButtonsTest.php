@@ -1,14 +1,16 @@
 <?php
 
+use App\Modules\Admin\Support\Builder\LayoutForStorage;
 use App\Modules\Shared\Support\BuilderPreview;
+use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SlideButtons;
 use Illuminate\Support\Facades\View;
 
 /*
  * Each slide of the home slider («Băng chuyển ảnh») holds its own two buttons; a blank label is no
- * button on that slide. A block saved in the older shape (one pair of buttons for the whole band)
- * keeps showing them on every slide that holds none of its own, and SlideButtons::move gives each
- * slide its copy and drops the band's, so the page shows the same buttons before and after. In the
+ * button on that slide. The page reads no button of the band: SlideButtons::move, which every road
+ * that writes an older block (one pair of buttons for the whole band) runs, gives each slide without
+ * its own a copy and drops the band's. In the
  * page builder's preview nothing turns by itself, each slide names its place in the block's list and
  * an empty slide is drawn too (a visitor's page skips it).
  */
@@ -50,7 +52,7 @@ it('draws each slide with its own buttons, and none where its label is blank', f
     ]);
 });
 
-it('draws a body in the older shape with the band buttons on every slide, and the same once moved', function (): void {
+it('reads no band button, and draws an older body moved with them on each slide', function (): void {
     $old = [
         'slides' => [
             ['heading' => 'Một'],
@@ -59,16 +61,32 @@ it('draws a body in the older shape with the band buttons on every slide, and th
         'cta_label' => 'Báo giá', 'cta_url' => '/lien-he',
         'cta2_label' => 'Tin tức', 'cta2_url' => '/tin-tuc',
     ];
-    $before = ownButtonsSlider($old['slides'], array_diff_key($old, ['slides' => true]));
     $moved = SlideButtons::move($old);
-    $after = ownButtonsSlider($moved['slides'], array_diff_key($moved, ['slides' => true]));
 
-    expect(slideButtonsOf($before))->toBe([
+    expect(slideButtonsOf(ownButtonsSlider($old['slides'], array_diff_key($old, ['slides' => true]))))->toBe([
+        '',
+        'Riêng → /rieng',
+    ])->and(slideButtonsOf(ownButtonsSlider($moved['slides'], array_diff_key($moved, ['slides' => true]))))->toBe([
         'Báo giá → /lien-he | Tin tức → /tin-tuc',
         'Riêng → /rieng | Tin tức → /tin-tuc',
-    ])
-        ->and(slideButtonsOf($after))->toBe(slideButtonsOf($before))
-        ->and($after)->toBe($before);
+    ]);
+});
+
+it('draws the buttons of a band-shaped slider saved from the page, shared block or category band screen', function (): void {
+    $stored = app(LayoutForStorage::class)->blocks([['type' => 'hero_slider', 'props' => [
+        'slides' => [['heading' => 'Một'], ['heading' => 'Hai', 'cta_label' => '', 'cta_url' => '/bo-qua']],
+        'cta_label' => 'Báo giá', 'cta_url' => '/lien-he',
+    ]]]);
+    $props = $stored[0]['props'];
+
+    expect(slideButtonsOf(ownButtonsSlider($props['slides'], array_diff_key($props, ['slides' => true]))))->toBe(['Báo giá → /lien-he', '']);
+});
+
+it('offers no band button in the schema', function (): void {
+    $schema = app(ComponentRegistry::class)->schemaFor('hero_slider');
+
+    expect($schema)->not->toHaveKeys(['cta_label', 'cta_url', 'cta2_label', 'cta2_url'])
+        ->and($schema['slides']['of'])->toHaveKeys(['cta_label', 'cta_url', 'cta2_label', 'cta2_url']);
 });
 
 it('moves the band buttons onto each slide that holds none of its own, a link with its typed value', function (): void {

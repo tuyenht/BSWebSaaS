@@ -12,6 +12,7 @@ use App\Modules\Storefront\Search\SearchText;
 use App\Modules\Storefront\Search\SiteSearch;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -258,6 +259,26 @@ function searchBulkEntries(array $rows, array $words = []): array
 
     return $ids;
 }
+
+it('counts each word in the order of the word table’s key, the exact word and the prefix alike', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $post = searchEntry('Khuôn mẫu');
+        $product = searchProduct('Khuôn mẫu');
+        $sent = [];
+        DB::listen(function (QueryExecuted $query) use (&$sent): void {
+            $sent[] = $query->sql;
+        });
+
+        expect(searchIds('khuon ma'))->toBe([SiteSearch::PRODUCTS => [$product->id], SiteSearch::OTHER => [$post->id]]);
+
+        // one count per word in each table; a plan on a test-sized table says nothing about a big one: check the SQL
+        $sql = implode("\n", $sent);
+        foreach (['entry_search_words' => 'entry_id', 'product_site_words' => 'product_id'] as $table => $item) {
+            expect(substr_count($sql, "from (select 1 from {$table} where"))->toBe(2)
+                ->and(preg_match_all("/from \(select 1 from {$table} where [^()]*order by word, {$item} limit \?\) as bounded/", $sql))->toBe(2);
+        }
+    });
+});
 
 it('walks the posts and pages as one stream, so continuing never passes over an item not yet examined', function (): void {
     app(Tenancy::class)->enter(1, function (): void {

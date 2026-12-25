@@ -16,7 +16,12 @@
     // read it here instead of duplicating its hex so a brand change never leaves a stale swatch.
     $brand = 'var(--color-primary)';
     $isDarkScheme = $axis === 'scheme' && $value === 'dark';
-    $canvas = $isDarkScheme ? '#0f1729' : '#ffffff';
+    $canvas = match (true) {
+        $isDarkScheme => '#0f1729',
+        // follow the device: half light, half dark
+        $axis === 'scheme' && $value === 'auto' => 'linear-gradient(to right, #ffffff 50%, #0f1729 50%)',
+        default => '#ffffff',
+    };
     $bar = $isDarkScheme ? 'rgb(255 255 255 / 0.14)' : '#eff2f7';
     $sidebar = match (true) {
         $axis === 'sidebar' && $value === 'light' => '#ffffff',
@@ -36,7 +41,11 @@
 @endphp
 <label class="group block cursor-pointer">
     <input type="radio" name="{{ $name }}" value="{{ $value }}" class="peer sr-only"
-           @if ($store) :checked="$store.adminTheme.state.{{ $axis }} === '{{ $value }}'"
+           @if ($store) :checked="{{ match (true) {
+               $axis !== 'scheme' => "\$store.adminTheme.state.{$axis} === '{$value}'",
+               $value === 'auto' => '$store.adminTheme.schemeAuto',
+               default => "! \$store.adminTheme.schemeAuto && \$store.adminTheme.state.scheme === '{$value}'",
+           } }}"
            @change="$store.adminTheme.set('{{ $axis }}', '{{ $value }}')" @endif
            {{ $attributes }}>
     <span class="flex h-14 overflow-hidden rounded border border-border transition-all peer-checked:border-accent peer-checked:ring-2 peer-checked:ring-accent/30 peer-focus-visible:ring-2 peer-focus-visible:ring-accent/60"
@@ -48,5 +57,5 @@
             <span class="mx-1.5 h-1.5 w-2/3 rounded-full" style="background: {{ $bar }}"></span>
         </span>
     </span>
-    <span class="mt-1.5 block text-center text-xs font-medium text-body-muted transition-colors group-has-[:checked]:text-accent">{{ $label }}</span>
+    <span class="mt-1.5 block text-center text-caption font-medium text-text-muted transition-colors group-has-[:checked]:text-primary-text">{{ $label }}</span>
 </label>

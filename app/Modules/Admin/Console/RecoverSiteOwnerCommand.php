@@ -9,7 +9,6 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Actions\RecoverSiteOwner;
 use App\Modules\Rbac\Exceptions\RoleChangeRejectedException;
 use App\Modules\Rbac\Support\PlatformAccess;
-use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -117,12 +116,10 @@ final class RecoverSiteOwnerCommand extends Command
             }
 
             $at = app(SiteTime::class)->now()->format('d/m/Y H:i');
-            $locale = app(SiteLocale::class)->default();
             $notices = [];
             foreach ([...$owners, $newOwner] as $person) {
                 $notices[] = [$person, (new OwnerRecoveredNotification($siteName, $newOwner->email, $reason, $at))
-                    ->forCurrentSite()
-                    ->locale($locale)];
+                    ->forCurrentSite()];
             }
 
             return $notices;

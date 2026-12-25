@@ -109,7 +109,7 @@ it('finalizes a staged upload over HTTP → 200 {ulid} + a site-stamped row', fu
     Cache::put(PresignMediaUpload::ownershipKey($tempKey), 1, now()->addMinutes(5));
 
     $this->actingAs($editor)
-        ->postJson('http://a.test/admin/media/register', ['tempKey' => $tempKey, 'filename' => 'Bảng Giá.png', 'width' => 1, 'height' => 1])
+        ->postJson('http://a.test/admin/media/register', ['tempKey' => $tempKey, 'filename' => 'Bảng Giá.png', 'width' => 4000, 'height' => 3000])
         ->assertOk()
         ->assertJsonStructure(['ulid']);
 

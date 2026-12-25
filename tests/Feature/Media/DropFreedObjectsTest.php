@@ -359,7 +359,7 @@ it('is told of every file being stored for a new row', function (Closure $store)
     'a direct upload' => [function (): void {
         Storage::disk('r2')->put('_incoming/s1/01x.png', (string) UploadedFile::fake()->image('x.png', 5, 5)->getContent());
         Cache::put(PresignMediaUpload::ownershipKey('_incoming/s1/01x.png'), 1, 300);
-        app(RegisterMediaUpload::class)->handle('_incoming/s1/01x.png', 'x.png', null, 5, 5);
+        app(RegisterMediaUpload::class)->handle('_incoming/s1/01x.png', 'x.png');
     }],
     'a seed file' => [function (): void {
         Storage::disk('r2')->put('seed/nen-abcd1234.png', 'x');
@@ -386,7 +386,7 @@ it('gets the copy of an upload that rolls back, which deletes nothing itself', f
     'a direct upload' => [function (): void {
         Storage::disk('r2')->put('_incoming/s1/01x.png', (string) UploadedFile::fake()->image('x.png', 5, 5)->getContent());
         Cache::put(PresignMediaUpload::ownershipKey('_incoming/s1/01x.png'), 1, 300);
-        app(RegisterMediaUpload::class)->handle('_incoming/s1/01x.png', 'x.png', null, 5, 5);
+        app(RegisterMediaUpload::class)->handle('_incoming/s1/01x.png', 'x.png');
     }],
 ]);
 
@@ -402,7 +402,7 @@ it('searches every column that can hold a file’s address, or says why not', fu
         'audit_logs' => $sent, 'form_submissions' => $sent, 'form_submission_files' => 'private lead files, another disk folder', 'workflow_log' => $sent,
         'site_notifications' => $sent, 'invitations' => $sent, 'mail_logs' => $sent, 'ai_usage_events' => $sent,
         'entry_search_words' => $derived, 'product_search_words' => $derived, 'product_site_words' => $derived, 'taxonomy_search_words' => $derived,
-        'lead_search_terms' => $derived, 'contact_click_daily' => $derived, 'mail_daily' => $derived, 'ai_usage_holds' => $derived, 'site_counters' => $derived, 'routes' => $derived,
+        'lead_search_terms' => $derived, 'contact_click_daily' => $derived, 'page_view_daily' => $derived, 'mail_daily' => $derived, 'ai_usage_holds' => $derived, 'site_counters' => $derived, 'site_near_limits' => $derived, 'routes' => $derived,
         'block_usages' => $words, 'content_blocks' => $words, 'form_placements' => $words, 'menu_assignments' => $words, 'menu_item_translations' => $words,
         'mediables' => $words, 'media_folders' => $words, 'model_has_permissions' => $words, 'model_has_roles' => $words, 'roles' => $words,
         'site_locales' => $words, 'workflow_states' => $words, 'workflow_transitions' => $words, 'workflows' => $words, 'tenant_probes' => $words,
@@ -410,10 +410,14 @@ it('searches every column that can hold a file’s address, or says why not', fu
         'site_integrations' => 'tag ids, codes and sealed keys', 'consent_notices' => $derived, 'consent_records' => $sent, 'lead_attributions' => $sent,
         'subscriptions' => 'codes and states of what a website pays for',
         'billing_checkouts' => 'codes, states and the payment gateway\'s own pay link for one payment: never a file of the media library',
+        'ai_post_drafts' => 'texts AI drafted for one person, gone after seven days: no page shows them, and no picture stands in them',
         'trial_claims' => 'a kind word and a keyed hash of an email or a phone number: never a file of the media library',
+        'abuse_reports' => 'what a visitor wrote to the platform about a website: no page shows it as a picture or a link',
+        'ai_topup_requests' => 'a customer\'s message and the staff\'s one line of answer, shown as plain text: never a file of the media library',
         'legal_document_details' => 'a document\'s number, the name of the body that issued it and a state word: never a file of the media library',
         'import_runs' => 'a record of one import: the old website\'s host, kinds and states: never a file of the media library',
         'import_items' => 'one page or file of an import: its address on the old website, a kind, a state and a problem word; the file it brings becomes a media row',
+        'mcp_grants' => 'an outside application a member let work in the website: a public id and scope words: never a file of the media library',
         'media' => 'the rows themselves, asked by key (storage_key, moved_from, seed_source); the rest is plain words',
         'content_sections.*' => $words, 'entries.*' => $words, 'entry_drafts.*' => $words, 'entry_revisions.*' => $words, 'entry_translations.*' => $words,
         'content_block_translations.*' => $words, 'forms.*' => $words, 'form_fields.*' => $words, 'mail_templates.*' => $words, 'menu_items.*' => $words,

@@ -4,6 +4,9 @@ use App\Modules\Admin\Livewire\Settings\Redirects;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Redirects\RedirectBook;
+use App\Modules\Cms\Redirects\RedirectLookup;
+use App\Modules\Cms\Routing\RedirectRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -153,6 +156,66 @@ it('adds a redirect from what was typed or pasted, kept as the storefront looks 
     expect(rdStored(1, '/trang-cu'))->toBe(['from' => '/trang-cu', 'to' => '/gioi-thieu', 'code' => 302, 'source' => 'manual', 'trashed' => false]);
 });
 
+it('keeps both addresses without the default language’s code, as the storefront looks them up', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+
+    rdIn(fn () => rdScreen($admin)->call('openAdd')
+        ->set('edFrom', '/vi/gioi-thieu.html')
+        ->set('edTo', '/VI/ve-chung-toi?a=1')
+        ->call('save')->assertHasNoErrors());
+
+    expect(rdStored(1, '/gioi-thieu.html'))->toMatchArray(['from' => '/gioi-thieu.html', 'to' => '/ve-chung-toi?a=1']);
+});
+
+it('takes a language’s code off as often as the storefront does', function (string $path, string $code, bool $every, string $left): void {
+    expect(RedirectRules::withoutCode($path, $code, $every))->toBe($left);
+})->with([
+    'none' => ['/cu.html', 'vi', true, '/cu.html'],
+    'a word that starts with the code' => ['/video/cu', 'vi', true, '/video/cu'],
+    'the code alone' => ['/vi', 'vi', true, '/'],
+    'with a query' => ['/vi?a=1', 'vi', true, '/?a=1'],
+    'with an anchor' => ['/VI#x', 'vi', true, '/#x'],
+    'several' => ['/vi/vi//vi/cu', 'vi', true, '/cu'],
+    'only the first one' => ['/en/en/old', 'en', false, '/en/old'],
+    'an empty part after the first one stays' => ['/en//old', 'en', false, '//old'],
+    'the first one alone, with a query' => ['/en?a=1', 'en', false, '/?a=1'],
+    'never another host' => ['/vi//evil.example/x', 'vi', true, '/evil.example/x'],
+    'nothing at all' => ['', 'vi', true, ''],
+]);
+
+it('finds a loop of another language’s addresses that repeat its code', function (string $from, string $to, ?string $message): void {
+    $errors = rdIn(fn (): array => app(RedirectBook::class)->problems(null, 'en', $from, $to, ['a.test']));
+
+    expect($errors)->toBe($message === null ? [] : ['to' => __($message)]);
+})->with([
+    'the same address' => ['/en/en/old', '/en/en/old', 'admin.rd.err_same'],
+    'two addresses that differ by one code' => ['/en/old', '/en/en/old', null],
+]);
+
+it('follows stored addresses as the storefront does when it looks for a loop, one row at a time or in a batch', function (string $locale, array $stored, string $from, string $to, bool $loop): void {
+    foreach ($stored as $old => $new) {
+        rdRow(1, $old, $new, ['locale' => $locale]);
+    }
+    $check = fn (bool $batch): array => rdIn(function () use ($locale, $from, $to, $batch): array {
+        $book = app(RedirectBook::class);
+        $lookup = $batch ? new RedirectLookup : null;
+        if ($lookup !== null) {
+            $book->preload($lookup, [[$locale, $from, $to]], ['a.test']);
+        }
+
+        return $book->problems(null, $locale, $from, $to, ['a.test'], lookup: $lookup);
+    });
+
+    foreach ([false, true] as $batch) {
+        expect(array_keys($check($batch)))->toBe($loop ? ['to'] : []);
+    }
+})->with([
+    'a letter outside ASCII, stored as it is' => ['vi', ['/x' => '/cũ'], '/cũ', '/x', true],
+    'the default language’s code in a stored address' => ['vi', ['/x' => '/vi/vi/cu'], '/cu', '/x', true],
+    'another language’s code repeated, a loop' => ['en', ['/x' => '/en/old'], '/en/en/old', '/x', true],
+    'another language’s code repeated, another address' => ['en', ['/x' => '/en/old'], '/en/old', '/x', false],
+]);
+
 it('says what is wrong with each field, as it is left and on save', function (string $from, string $to, string $field, string $message): void {
     $admin = blockLibraryUser(1, 'admin');
     rdRow(1, '/da-co', '/noi-khac');
@@ -173,6 +236,10 @@ it('says what is wrong with each field, as it is left and on save', function (st
     'protocol-relative new address' => ['/cu', '//evil.example/x', 'to', 'admin.rd.err_to_site'],
     'script address' => ['/cu', 'javascript:alert(1)', 'to', 'admin.rd.err_to_site'],
     'the same address' => ['/Cu/', '/cu', 'to', 'admin.rd.err_same'],
+    'the same address behind the default language’s code' => ['/cu.html', '/vi/cu.html', 'to', 'admin.rd.err_same'],
+    'a part the browser resolves away' => ['/cu.html', '/./cu.html', 'to', 'admin.rd.err_to_site'],
+    'the same, encoded, in the old address' => ['/a/%2E%2e/cu', '/moi', 'from', 'admin.rd.err_from_site'],
+    'a loop behind the default language’s code' => ['/VI/a', '/vi/b', 'to', 'admin.rd.err_loop'],
     'an old address in use' => ['/da-co/', '/moi', 'from', 'admin.rd.err_taken'],
     'a loop' => ['/a', '/b', 'to', 'admin.rd.err_loop'],
 ]);

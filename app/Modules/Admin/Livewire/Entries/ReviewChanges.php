@@ -8,9 +8,12 @@ use App\Modules\Admin\Support\Entries\PendingChangeDiff;
 use App\Modules\Admin\Support\Entries\SubPageTakenText;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
+use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\IncompleteLegalDocumentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -18,8 +21,11 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\SectionWrites;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\ContentSection;
@@ -170,7 +176,7 @@ final class ReviewChanges extends Component
         $move = match ($mode) {
             'view' => null,
             'approve' => $this->publishMove($workflow, $this->movesOf($workflow, $entry, $change), $key),
-            'return' => $this->noteMove($workflow, $this->movesOf($workflow, $entry, $change), $key),
+            'return' => $this->noteMove($workflow, app(SectionWrites::class)->changeMovesTaken($entry, $workflow, $this->movesOf($workflow, $entry, $change)), $key),
             default => false,
         };
         if ($move === false || ($mode !== 'view' && $move === null)) {
@@ -455,7 +461,7 @@ final class ReviewChanges extends Component
         $stages = $this->queue()['stages'];
         $byType = $this->queue()['workflows']->keyBy('applies_to_type');
 
-        $writers = User::query()->whereKey($changes->pluck('updated_by')->filter()->unique()->values()->all())->pluck('name', 'id')->all();
+        $writers = SitePersonName::named(array_values($changes->map(static fn (EntryDraft $change): ?int => $change->updated_by)->all()), app(CurrentSite::class)->id());
         $categoryIds = [];
         foreach ($changes as $change) {
             $categoryIds[] = PendingChangeDiff::targetCategory($change);
@@ -470,6 +476,7 @@ final class ReviewChanges extends Component
         $covers = PendingChangeDiff::coverRefs($changes);
         $scopes = app(CategoryScopes::class);
         $actor = $this->actor();
+        $writes = app(SectionWrites::class);
 
         $rows = [];
         foreach ($changes as $change) {
@@ -484,11 +491,17 @@ final class ReviewChanges extends Component
             $moves = $entry->type === 'post' && $target !== null && ! $scopes->coversId($actor, $target)
                 ? []
                 : $this->movesOf($workflow, $entry, $change);
+            $closed = $writes->limits() ? $writes->closedName($section) : null;
+            if ($closed !== null) {
+                // the plan does not give the section: only the moves that give the change back are offered
+                $moves = array_values(array_filter($moves, static fn (WorkflowTransition $move): bool => $writes->allowsMoveTo($entry, $workflow->states->firstWhere('key', $move->to_state), ofChange: true)));
+            }
             $multi = $this->waitingStages($workflow) >= 2;
             $publish = $this->publishMove($workflow, $moves);
             $back = $this->noteMove($workflow, $moves, null);
             $shown = $multi ? $this->moveButtons($workflow, $moves) : [];
             $why = match (true) {
+                $closed !== null => Cast::string(__('entries.err_plan_section_read_only', ['section' => $closed])),
                 $multi && $shown === [] => Cast::string(__('admin.inbox.chg_why_none')),
                 ! $multi && $publish === null => Cast::string(__('admin.inbox.chg_why_approve')),
                 default => null,
@@ -499,8 +512,7 @@ final class ReviewChanges extends Component
             $primary = $entry->type === 'post' ? $entry->primaryCategory()?->id : null;
             $rowsDiff = $diff->between($entry, $change, $live, $primary, static fn (array $ids): array => array_intersect_key($names, array_flip($ids)), $order, $covers)['rows'];
 
-            $writer = $change->updated_by !== null ? ($writers[$change->updated_by] ?? null) : null;
-            $by = is_string($writer) ? $writer : Cast::string(__('admin.inbox.chg_writer_gone'));
+            $by = $writers[$change->updated_by ?? 0] ?? Cast::string(__('admin.inbox.chg_writer_gone'));
             $at = app(SiteTime::class)->forDisplay($change->updated_at)?->format('H:i d/m') ?? '';
             $langs = $this->localeNames($change);
             $step = $multi ? $this->stateLabel($workflow, (string) $change->workflow_state) : null;
@@ -516,7 +528,7 @@ final class ReviewChanges extends Component
                 'at' => $at,
                 'step' => $step,
                 'pair' => ! $multi && $publish !== null,
-                'return' => ! $multi && $publish !== null ? $back?->key : null,
+                'return' => ! $multi && ($publish !== null || $closed !== null) ? $back?->key : null,
                 'approve' => ! $multi ? $publish?->key : null,
                 'moves' => $shown,
                 'why' => $why,
@@ -632,6 +644,12 @@ final class ReviewChanges extends Component
             $said = $refused->getMessage();   // names what the document still lacks
         } catch (InvalidTransitionException) {
             $error = 'admin.wfb.err_stale';
+        } catch (EntryCapReachedException|SectionReadOnlyException $full) {
+            $error = 'entries.err_pages_full';
+            $said = $full->getMessage();   // the number the plan holds, «try again», or the section it does not give
+        } catch (PublishBlockedException $blocked) {
+            $said = $blocked->getMessage();
+            $error = 'entries.pf.refused';
         } catch (AuthorizationException) {
             $error = 'admin.wfb.err_forbidden';
         } catch (EntryNotGovernedException) {
@@ -800,9 +818,7 @@ final class ReviewChanges extends Component
 
     private function writerName(EntryDraft $change): string
     {
-        $name = $change->updated_by !== null ? User::query()->whereKey($change->updated_by)->value('name') : null;
-
-        return is_string($name) ? $name : Cast::string(__('admin.inbox.chg_writer_gone'));
+        return SitePersonName::named([$change->updated_by], $change->site_id)[$change->updated_by ?? 0] ?? Cast::string(__('admin.inbox.chg_writer_gone'));
     }
 
     /** The row after $ulid on screen (or before it, at the end): where focus goes when it leaves. */

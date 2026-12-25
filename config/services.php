@@ -52,9 +52,9 @@ return [
         'api_token' => env('CLOUDFLARE_API_TOKEN'),
         // Optional: the account id for the Workers quota check; unset = taken from R2_ENDPOINT.
         'account_id' => env('CLOUDFLARE_ACCOUNT_ID'),
-        // The edge cache in front of the public pages: the zone of the platform's domain and a
-        // token allowed only "Zone → Cache Purge" on it (a separate token: the one above is the
-        // account token for R2). Either unset → nothing is purged; pages age out after
+        // The edge cache in front of the public pages: the id of its zone (storefront.edge_cache.zone is
+        // that zone's name) and a token allowed only "Zone → Cache Purge" on it (a separate token: the
+        // one above is the account token for R2). Either unset → nothing is purged; pages age out after
         // storefront.edge_cache.s_maxage.
         'zone_id' => env('CLOUDFLARE_ZONE_ID'),
         'purge_token' => env('CLOUDFLARE_PURGE_TOKEN'),

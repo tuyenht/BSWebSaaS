@@ -63,8 +63,21 @@
 @endphp
 <x-bs-admin::settings-shell active="seo" :unsaved="$changes" :invalid="$errorCount" live-errors first-error="seo-first-error" :first-error-detail="['group' => $firstErrorGroup]">
     <x-slot:more><x-bs-admin::settings-restore-more :name="__('admin.seoset.title')" /></x-slot:more>
+    {{-- showSitemap(): «Bật sitemap» (the Google list, here or through `?open=sitemap`) opens «Nâng cao»,
+         brings the switch to the middle and focuses it; it never flips it. On another language the switch
+         is read-only, so the page goes back to the source language first (the draft is kept). The
+         bringing and focusing is bsShowSwitch (resources/js/admin-show-switch.js). --}}
     <div class="@container/seo flex flex-col gap-4" data-set-form
-         x-data="{ open: {{ Js::from($groupKeys[0]) }}, info: null }"
+         x-data="{
+             open: {{ Js::from($openSitemap ? 'advanced' : $groupKeys[0]) }}, info: null,
+             showSitemap() {
+                 this.open = 'advanced';
+                 window.bsShowSwitch(this.$root, 'seo-sitemap',
+                     document.getElementById('seo-sitemap')?.disabled ? this.$wire.setLang({{ Js::from($defaultLocale) }}) : null);
+             },
+         }"
+         @if ($openSitemap) x-init="showSitemap()" @endif
+         x-on:seo-show-sitemap="showSitemap()"
          x-on:seo-first-error.window="open = $event.detail.group; $nextTick(() => $el.querySelector('[aria-invalid=true]:not([disabled]), [data-ferr-focus]')?.focus())"
          x-on:seo-gg-focus.window="$nextTick(() => document.getElementById($event.detail.id)?.focus())"
          x-on:keydown.escape="if (info) { const b = $el.querySelector('[aria-controls=\'' + info + '\']'); info = null; b?.focus() }">
@@ -86,7 +99,7 @@
             <div class="overflow-hidden rounded-[9px] border border-border bg-surface p-4" data-google-steps-panel>
                 @include('admin::partials.google-steps', [
                     'gg' => $google, 'ggId' => 'asf-h-gg', 'ggHidMsg' => __('admin.gsteps.hidden_text_settings'),
-                    'ggSeoUrl' => null, 'ggDomainUrl' => $googleDomains, 'ggRestoreHere' => true,
+                    'ggSeoUrl' => null, 'ggSitemapUrl' => null, 'ggDomainUrl' => $googleDomains, 'ggRestoreHere' => true,
                 ])
             </div>
             @foreach (SeoSettings::GROUPS as $group => $fields)
@@ -238,12 +251,9 @@
                                             <div id="{{ $infoId }}" role="note" x-show="info === '{{ $infoId }}'" x-cloak class="{{ $infoBox }}">{{ $hint }}</div>
                                         @endif
                                     </div>
-                                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $on ? 'true' : 'false' }}" aria-labelledby="{{ $fid }}-l"
-                                            @if ($locked) aria-disabled="true" disabled
-                                            @else
-                                                @if ($forcedOff) aria-disabled="true" aria-describedby="{{ $lockId }}" @endif
-                                                wire:click="{{ match ($key) { 'indexable' => 'toggleIndexable', 'ai_bots' => 'toggleAiBots', default => 'toggleSitemap' } }}"
-                                            @endif></button>
+                                    <x-bs-admin::switch id="{{ $fid }}" :checked="$on" aria-labelledby="{{ $fid }}-l" :disabled="$locked"
+                                        :aria-disabled="! $locked && $forcedOff ? 'true' : null" :aria-describedby="! $locked && $forcedOff ? $lockId : null"
+                                        :wire:click="match ($key) { 'indexable' => 'toggleIndexable', 'ai_bots' => 'toggleAiBots', default => 'toggleSitemap' }" />
                                 </div>
                                 @continue
                             @endif
@@ -311,7 +321,7 @@
                                 <span class="flex min-h-control flex-wrap items-center gap-x-[7px] max-md:min-h-7 gap-y-1 {{ $label }}">
                                     <label for="{{ $fid }}" class="cursor-pointer">{{ __('admin.seoset.f.'.$key) }}</label>
                                     @if ($perLang && $multi)
-                                        <span class="inline-flex shrink-0 items-center rounded-sm bg-primary-soft px-1.5 py-px text-caption font-bold text-primary-text uppercase">{{ $lang }}</span>
+                                        <span class="inline-flex shrink-0 items-center rounded-sm bg-primary-soft px-1.5 py-px text-caption font-bold text-primary-text">{{ \App\Modules\Admin\Support\LangName::short($lang) }}</span>
                                     @endif
                                     @if ($locked)
                                         <span class="inline-flex shrink-0 items-center gap-1 rounded-sm bg-surface-muted px-1.5 py-px text-caption font-bold text-text-muted" title="{{ __('admin.gs.shared_title') }}">

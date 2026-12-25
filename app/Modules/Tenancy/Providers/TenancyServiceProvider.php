@@ -22,6 +22,7 @@ use App\Modules\Tenancy\Domains\DnsTransport;
 use App\Modules\Tenancy\Domains\NetDnsTransport;
 use App\Modules\Tenancy\Domains\SystemDnsLookup;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Services\SiteCounterBatch;
 use Closure;
@@ -78,6 +79,9 @@ final class TenancyServiceProvider extends ServiceProvider
         // Entitlement memoizes a site's module keys for the request (the admin nav and the page
         // both ask); scoped so the memo never outlives the request or the job.
         $this->app->scoped(Entitlement::class);
+
+        // PlanWrites remembers what the plan lets a website write for the request, scoped for the same reason.
+        $this->app->scoped(PlanWrites::class);
 
         // Public DNS, behind an interface so tests answer without the network. By default asked of
         // each domain's authoritative servers, so a verdict never rests on a resolver's cache;

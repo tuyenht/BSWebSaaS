@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Context\TenantRequestFaulted;
 use App\Modules\Tenancy\Context\TenantTransactionAborted;
 use App\Modules\Tenancy\Database\TrackedPostgresConnection;
 use Illuminate\Support\Facades\DB;
@@ -137,6 +138,6 @@ it('lets PDO constants, PDOException and comments through', function (): void {
     expect(rawPdoOffenders($source))->toBe([]);
 });
 
-arch('the aborted-transaction sentinel never leaves Tenancy::enter')
-    ->expect(TenantTransactionAborted::class)
+arch('the aborted-transaction and faulted-request sentinels never leave Tenancy::enter')
+    ->expect([TenantTransactionAborted::class, TenantRequestFaulted::class])
     ->toOnlyBeUsedIn(Tenancy::class);

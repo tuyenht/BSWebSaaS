@@ -10,8 +10,7 @@
     button: the rotation pauses while a mouse is over the band or focus is inside it (see sf-slider.js).
     `autoplay` is in seconds (0 = off, else 5–15); `overlay` darkens the photo 55–80% (default 60):
     white text over a white photo still reads 4.76:1 at 55%. Each slide has its own two buttons (a
-    blank label = none); a body saved in the older shape, one pair for the whole band, shows the
-    band's on each slide that holds none of its own (SlideButtons).
+    blank label = none); the band has none (SlideButtons).
     In the page builder's preview (BuilderPreview) nothing rotates, so the slide being edited stays,
     and each slide names its place in the block's list (data-pb-slide), for the builder's own arrows,
     dots and «Ảnh n/N» (sf-builder-bridge.js). There each empty slide up to the fifth
@@ -39,7 +38,7 @@
             'srcset' => $sfImage !== null && $sfRaw !== null ? (($srcsets ?? [])[$sfRaw] ?? null) : null,
             'heading' => $sfHeading,
             'subheading' => \App\Modules\Theme\Components\SectionProps::text($sfSlide, 'subheading'),
-            'buttons' => \App\Modules\Theme\Components\SlideButtons::forSlide($sfSlide, (array) $props),
+            'buttons' => \App\Modules\Theme\Components\SlideButtons::forSlide($sfSlide),
             'at' => $sfAt,
         ];
         if ($sfFilled && ++$sfShown === 5) {

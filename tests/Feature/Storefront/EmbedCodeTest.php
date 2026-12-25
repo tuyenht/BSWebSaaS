@@ -76,6 +76,17 @@ function ecHasNone(string $html): void
     }
 }
 
+it('leaves the code out of a page read out as Markdown, whatever the code leaves open', function (string $format): void {
+    ecOn(1, ['body_top' => '<textarea>'.EC_CODE['body_top']]);
+
+    $response = ecGet($this, 'http://a.test/?format='.$format)->assertOk();
+
+    expect((string) $response->headers->get('Content-Type'))->toStartWith('text/markdown')
+        ->and((string) $response->getContent())->toContain('Trang chủ Ánh Kim Hà')->not->toContain('ec-body-top')
+        ->and(app(SiteEmbedCode::class)->printed())->toBeFalse()
+        ->and((string) ecGet($this, 'http://a.test/')->assertOk()->getContent())->toContain(EC_CODE['body_top']);
+})->with(['markdown', 'llms']);
+
 it('prints the code in its four places for a visitor with no session, and loosens only that page’s policy', function (string $path): void {
     ecOn(1);
 

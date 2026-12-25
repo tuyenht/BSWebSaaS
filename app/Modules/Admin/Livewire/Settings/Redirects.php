@@ -334,6 +334,10 @@ final class Redirects extends Component
     {
         $this->authorized();
         $this->clean();
+        // before the checks: what they read must include all an import running now is writing
+        if (! $this->waitTurn()) {
+            return;
+        }
         if (! $this->checkFields(['from', 'to'])) {
             $this->dispatch('rd-first-error');
 
@@ -702,11 +706,40 @@ final class Redirects extends Component
         try {
             return $import->run($read['rows'], $this->hosts(), $this->external(), $write);
         } catch (QueryException $e) {
+            if (self::waitedTooLong($e)) {
+                $this->csvError = (string) __('admin.settings.busy');
+
+                return null;
+            }
             report($e);
             $this->csvError = (string) __('admin.rd.csv_failed');
 
             return null;
         }
+    }
+
+    /** Take the website's turn to write redirects (RedirectImport::takeTurn); false, and said so, when it is not free in time. */
+    private function waitTurn(): bool
+    {
+        try {
+            // a savepoint: a wait that is given up leaves the request's transaction usable
+            DB::transaction(static fn () => app(RedirectImport::class)->takeTurn());
+        } catch (QueryException $e) {
+            if (! self::waitedTooLong($e)) {
+                throw $e;
+            }
+            $this->notify(__('admin.settings.busy'), 'error');
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /** lock_not_available: a lock wait reached lock_timeout. */
+    private static function waitedTooLong(QueryException $e): bool
+    {
+        return ($e->errorInfo[0] ?? null) === '55P03';
     }
 
     private function csvReset(bool $keepFile = false): void

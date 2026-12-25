@@ -87,9 +87,9 @@
                                     <span id="video-autoplay-h" class="text-[calc(0.75rem+var(--user-text-boost))] leading-[1.45] text-text-muted">{!! str_replace(':muted', '<b>'.e(__('catalog.video_autoplay_muted')).'</b>', e(__('catalog.video_autoplay_hint', ['muted' => ':muted']))) !!}</span>
                                 @endif
                             </span>
-                            <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $on ? 'true' : 'false' }}" aria-labelledby="video-{{ $local }}-l"@if ($local === 'autoplay') aria-describedby="video-autoplay-h"@endif
-                                    x-bind:aria-checked="{{ $local }} ? 'true' : 'false'"
-                                    x-on:click="{{ $local }} = ! {{ $local }}; $wire.$set('{{ $prop }}', {{ $local }}, false)"></button>
+                            <x-bs-admin::switch :checked="$on" aria-labelledby="video-{{ $local }}-l" :aria-describedby="$local === 'autoplay' ? 'video-autoplay-h' : null"
+                                x-bind:aria-checked="{{ $local }} ? 'true' : 'false'"
+                                x-on:click="{{ $local }} = ! {{ $local }}; $wire.$set('{{ $prop }}', {{ $local }}, false)" />
                         </div>
                     @endforeach
                 </div>

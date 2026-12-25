@@ -50,6 +50,14 @@ final class EdgeCachePurges
         'consent_choice_daily',
         // the contact-button click tally: written by visitors, read by the admin's statistics
         'contact_click_daily',
+        // the website's page views per day: counted from the visitors' beacon, no page prints the number
+        'page_view_daily',
+        // who has what open in an editor, renewed every half minute: read by the admin's editors
+        'edit_sessions',
+        // the limits it has nearly used up: measured at night, read by the platform's console
+        'site_near_limits',
+        // posts AI is writing, before a person puts anything of them in a post: read by the admin's editor
+        'ai_post_drafts',
         // which pages show which form: written with the page that shows it, read by the admin
         'form_placements',
         // unpublished drafts and past versions: publishing one writes entries / entry_translations
@@ -61,6 +69,8 @@ final class EdgeCachePurges
         'form_submission_files', 'form_submissions', 'lead_attributions', 'lead_search_terms', 'lead_spam_seen',
         // an import's own record, its runs and the pages and files each one brought: read by the admin only
         'import_items', 'import_runs',
+        // the outside applications members let work in the website: read by the connection check only
+        'mcp_grants',
         // admin members: invitations, their roles, the categories a member may edit
         'invitation_category_scopes', 'invitation_roles', 'invitations', 'member_category_scopes',
         // the website's mail log, its day counts and its mail templates: the admin's email settings
@@ -86,6 +96,7 @@ final class EdgeCachePurges
         private readonly CurrentSite $current,
         private readonly EdgeCache $edge,
         private readonly EdgeCachePause $pause,
+        private readonly EdgePurgeLine $line,
     ) {}
 
     /**
@@ -143,7 +154,7 @@ final class EdgeCachePurges
 
         DB::afterCommit(function () use ($siteId): void {
             unset($this->marked[$siteId]);
-            PurgeSiteEdgeCache::dispatch($siteId);
+            $this->line->queue($siteId);
         });
     }
 

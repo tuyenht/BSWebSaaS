@@ -8,6 +8,7 @@
     'why' => null,
     'show' => 'true',
     'only' => null,
+    'view' => false,
     'note' => true,
     'part' => 'all',
 ])
@@ -26,13 +27,13 @@
     // giving the Alpine call that opens that version, so each chip (and menu row) is a button.
     // `note` false leaves the "Chưa dịch" note out (a record in the Trash); `part="note"` draws that note alone,
     // as its own last item of the meta line (the card), the other call drawing the chips and the note in front of them.
-    // A screen whose editor opens only some versions passes `only` (the locales that open) and `why` as a
-    // closure taking the locale: every other chip is a locked one with that locale's reason, never a link.
+    // A screen that opens only some versions passes `only` (the locales that open): every other chip is a
+    // locked one saying `why`, never a link.
+    // `view` is for a member who may read but not change: the versions that open are named «Xem bản …».
     $locales = array_values($locales);
     $has = array_values($has);
     $canAny = $href instanceof \Closure || $run instanceof \Closure;
     $canEdit = fn (string $lc): bool => $canAny && ($only === null || in_array($lc, $only, true));
-    $whyFor = fn (string $lc): ?string => $why instanceof \Closure ? $why($lc) : $why;
     $anyLocked = collect($locales)->contains(fn (string $lc): bool => ! $canEdit($lc));
     // Short name ("Anh"), the name inside a sentence ("tiếng Anh") and on its own ("Tiếng Anh");
     // a locale without a short name reads as its upper-case code.
@@ -117,12 +118,12 @@
                                 @if ($run instanceof \Closure && $canEdit($lc))
                                     <button type="button" role="menuitem" class="list-mi" x-on:click="close(false); {{ $run($lc) }}">
                                         <span class="list-mi-tx">{{ $langName($lc) }} <span class="list-mi-st">{{ $stText($lc) }}</span></span>
-                                        <span class="list-mi-act">{{ $s === 'empty' ? __('entries.add_translation') : __('entries.edit_action') }}</span>
+                                        <span class="list-mi-act">{{ $s === 'empty' ? __('entries.add_translation') : __($view ? 'admin.view' : 'entries.edit_action') }}</span>
                                     </button>
                                 @elseif ($canEdit($lc))
                                     <a href="{{ $href($lc) }}" wire:navigate role="menuitem" class="list-mi" x-on:click="close(false)">
                                         <span class="list-mi-tx">{{ $langName($lc) }} <span class="list-mi-st">{{ $stText($lc) }}</span></span>
-                                        <span class="list-mi-act">{{ $s === 'empty' ? __('entries.add_translation') : __('entries.edit_action') }}</span>
+                                        <span class="list-mi-act">{{ $s === 'empty' ? __('entries.add_translation') : __($view ? 'admin.view' : 'entries.edit_action') }}</span>
                                     </a>
                                 @else
                                     <button type="button" role="menuitem" aria-disabled="true" class="list-mi">
@@ -131,9 +132,9 @@
                                 @endif
                             @endforeach
                         </div>
-                        @foreach (collect($locales)->reject($canEdit)->map($whyFor)->filter()->unique() as $lockedWhy)
-                            <p class="list-lmw"><x-bs-admin::icon name="ri-lock" class="size-ic-sm shrink-0 list-lmw-i" /> {{ $lockedWhy }}</p>
-                        @endforeach
+                        @if ($anyLocked && $why)
+                            <p class="list-lmw"><x-bs-admin::icon name="ri-lock" class="size-ic-sm shrink-0 list-lmw-i" /> {{ $why }}</p>
+                        @endif
                     </div>
                 </span>
             @else
@@ -149,7 +150,7 @@
                             @php
                                 $tip = $s === 'empty'
                                     ? __($isSrc($lc) ? 'entries.lc_add_tip_source' : 'entries.lc_add_tip', ['lang' => $lang])
-                                    : __($s === 'src' ? 'entries.lc_edit_source' : 'entries.lc_edit', ['lang' => $lang]);
+                                    : __(($view ? 'entries.lc_view' : 'entries.lc_edit').($s === 'src' ? '_source' : ''), ['lang' => $lang]);
                                 $aria = __('entries.lc_named', ['label' => $s === 'empty' ? __($isSrc($lc) ? 'entries.lc_add_source' : 'entries.lc_add', ['lang' => $lang]) : $tip, 'title' => $name]);
                             @endphp
                             @if ($run instanceof \Closure)
@@ -164,7 +165,7 @@
                                 $what = $s === 'empty'
                                     ? __($isSrc($lc) ? 'entries.lc_missing_source' : 'entries.lc_missing', ['lang' => $lang])
                                     : __($s === 'src' ? 'entries.lc_has_source' : 'entries.lc_has', ['lang' => $langName($lc)]);
-                                $label = __('entries.lc_reason', ['state' => $what, 'why' => $whyFor($lc)]);
+                                $label = __('entries.lc_reason', ['state' => $what, 'why' => $why]);
                             @endphp
                             <button type="button" class="list-lc" data-s="{{ $s }}" x-ref="lc_{{ $lc }}"
                                 title="{{ $label }}" aria-label="{{ $label }}" aria-expanded="false"
@@ -181,8 +182,8 @@
                             <span class="list-menu list-pop" role="group" aria-label="{{ $head }}" x-show="pop === {{ $Js::from($lc) }}" x-cloak>
                                 <span class="list-pop-h">{{ $head }}</span>
                                 <span class="list-pop-t">{{ __('entries.lc_state_'.$stKey($lc)) }}</span>
-                                @if ($whyFor($lc))
-                                    <span class="list-pop-w"><x-bs-admin::icon name="ri-lock" class="size-ic-sm shrink-0 list-lmw-i" /> {{ $whyFor($lc) }}</span>
+                                @if ($why)
+                                    <span class="list-pop-w"><x-bs-admin::icon name="ri-lock" class="size-ic-sm shrink-0 list-lmw-i" /> {{ $why }}</span>
                                 @endif
                             </span>
                         @endforeach

@@ -32,7 +32,8 @@ artisan() {
             if [ -e "$FAKE/log-emptied-on-reload" ]; then : > "$FAKE_PROD/storage/logs/laravel.log"; fi
             if [ -e "$FAKE/log-on-reload" ]; then cat "$FAKE/log-on-reload" >> "$FAKE_PROD/storage/logs/laravel.log"; fi
             echo "ok $1" ;;
-        view:clear|view:cache|optimize|rbac:sync|media:reconcile-content-usage|fake:oneoff|fake:pre) echo "ok $1" ;;
+        rbac:sync) if [ -e "$FAKE/fail-sync-once" ]; then rm -f "$FAKE/fail-sync-once"; echo "sync failed"; exit 1; fi; echo "ok $1" ;;
+        view:clear|view:cache|optimize|media:reconcile-content-usage|fake:oneoff|fake:pre) echo "ok $1" ;;
         list) # a long list with the command near the top, like the real one: a reader that stops at the match cuts the writer off
             [ -e "$FAKE/no-purge-command" ] || echo "storefront:purge-edge   Drop the pages kept at the edge"
             seq -f 'fake:command-%g   A command' 1 20000 ;;
@@ -114,7 +115,10 @@ case "$1" in
                    elif [ "$2" = -r ]; then case "$3" in *"echo 1"*) echo 1 ;; *logging*) if [ -e "$FAKE/log-channel" ]; then cat "$FAKE/log-channel"; else echo "single=/app/storage/logs/laravel.log debug"; fi ;; *config.php*) echo unset ;; *) exit 3 ;; esac
                    else exit 3; fi ;;
             *:curl) shift; curl_sim "$@" ;;
-            *:composer) echo "Nothing to install, update or remove" ;;
+            *:composer) # which compiled view the old workers would still draw: a file older than its source is compiled again
+                if [ "$FAKE_PROD/storage/framework/views/page.php" -nt "$FAKE_PROD/routes/console.php" ] \
+                    && [ -n "$(find "$FAKE_PROD/storage/framework/views/page.php" -newermt '+1 hour')" ]; then echo "VIEWS held" >> "$FAKE/calls.log"; fi
+                echo "Nothing to install, update or remove" ;;
             *:sh) echo "env= dotenv-lines=0" ;;
             *) echo "stub docker: exec no answer: $name $*" >&2; exit 3 ;;
         esac ;;

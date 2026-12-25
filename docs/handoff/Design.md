@@ -170,3 +170,18 @@ Test (Pest): danh sách việc theo từng tổ hợp (khóa có/không × ứng
 ```
 Port 1:1 hai trạng thái mới của khung «Chụp ảnh» ở bảng 13-chon-anh (công tắc «Máy ảnh (#1687)»: «Máy ảnh đang bận», «Gửi ảnh không được»). Câu chữ đúng như bảng.
 ```
+
+## Việc 14. Trang «Văn bản» trên website khách (PR 3 của #1381, owner 24/12/2026)
+
+- **Issue:** #1381 (báo cáo bằng comment vào đây). Chuyển từ phòng TT3 (Việc 8, PR 3) vì TT3 đang tồn nhiều PR; phần máy và màn quản trị (PR 2) vẫn của TT3.
+- **Bản vẽ:** canvas `c-van-ban-tai-lieu-ung-tuyen` mục 5a–5h (5h: phân trang chỉ «← Trang trước / Trang sau →», #1810; 5g-2: «hết hiệu lực một phần» khi bài không có nội dung). Port theo bản canvas mới nhất (`chung.md`).
+- **Điều kiện bắt đầu:** Bước 1 — ngay (`LegalDocumentList`, `LegalDocumentDetail`, `LegalDocumentValidity` đã có trên main từ #1729). Bước 2 — khi `git grep -n "document_file" origin/main -- app/Modules/Cms` có kết quả (phần máy tệp văn bản của TT3), hoặc TT3 đã comment điều đó vào #1381.
+- **Xong khi:** hai PR đã merge, guardrails + CI xanh, số Lighthouse/axe các trang Văn bản dán vào #1381 (§6; thêm trang danh sách và một trang chi tiết vào `.lighthouserc.cjs`).
+
+```
+Ranh giới tệp (không sửa chung tệp với TT3): Design sửa themes/default/** (mẫu danh sách + chi tiết văn bản), app/Modules/Storefront/** (route/controller/rendering trang Văn bản), khoá lang storefront.legal_documents.* (đủ en.json để lang:check xanh), .lighthouserc.cjs. KHÔNG sửa app/Modules/Cms/**, app/Modules/Admin/**, migrations, mediables — cần thêm gì ở phần máy (cột, truy vấn, quyền) thì comment vào #1381 cho TT3, không tự làm.
+
+Bước 1 — PR 3a (tầng session nếu không chạm §2): trang danh sách + trang chi tiết theo 5a–5g, 5h: form lọc GET chạy không cần JS (loại, năm, cơ quan, tình trạng, ô tìm); trang có bộ lọc/tìm: noindex,follow + canonical về trang gốc; phân trang con trỏ của LegalDocumentList (không số trang, không tổng — ADR-18), rel=prev/next, con trỏ lạ → khối 5c; chi tiết: số hiệu, ngày ban hành, ngày hiệu lực, cơ quan, trích yếu, tình trạng («Chưa có hiệu lực» suy ra từ ngày theo SiteTime), câu «hết hiệu lực một phần» (5g / 5g-2); bộ nhớ đệm hết hạn lúc 0 giờ theo SiteTime; JSON-LD + breadcrumbs theo .claude/rules/storefront-seo.md; mục tắt theo gói (sections.legal_documents) → 404 như không tồn tại. Chỗ xem tệp để ô giữ chỗ «chưa có tệp» (5f) cho tới bước 2.
+Bước 2 — PR 3b (tầng owner, §2 tải tệp: Opus + Fable 5.2): xem PDF bằng iframe của trình duyệt, URL R2 ký ngắn hạn, Content-Disposition inline CHỈ cho PDF đã kiểm magic bytes, CSP frame-src + sandbox; ảnh hiện thẳng; tệp chính rồi phụ lục theo sort_order của nhóm document_file.
+Kiểm thử: lọc từng tiêu chí và kết hợp; tìm «Quyết định số 15» / «QĐ 15/2026» / «15/2026»; trang trước/sau đúng thứ tự ngày ban hành mới trước, bản nháp không lọt ra; mục tắt → 404; cô lập hai website (A không thấy văn bản của B); Query Budget cho danh sách; cwv + axe xanh.
+```

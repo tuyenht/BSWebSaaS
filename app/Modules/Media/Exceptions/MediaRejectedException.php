@@ -34,8 +34,9 @@ final class MediaRejectedException extends DomainException
 
     /**
      * @param  array<string, int|string>  $replace  placeholders of the sentence, e.g. the HTTP status
+     * @param  int  $taken  how many bytes had been downloaded when a link was refused, where that is known
      */
-    public function __construct(public readonly string $reason, private readonly array $replace = [])
+    public function __construct(public readonly string $reason, private readonly array $replace = [], public readonly int $taken = 0)
     {
         parent::__construct($reason);
     }
@@ -58,9 +59,35 @@ final class MediaRejectedException extends DomainException
         return new self('storage_failed');
     }
 
+    /** The HTTP status a link answered with; null when that is not why it was refused. */
+    public function status(): ?int
+    {
+        $status = $this->replace['status'] ?? null;
+
+        return is_int($status) ? $status : null;
+    }
+
+    /**
+     * The file's size and the space left, as written, when it is refused for space while some is left; else null.
+     *
+     * @return array{size: string, left: string}|null
+     */
+    public function room(): ?array
+    {
+        $size = $this->replace['size'] ?? null;
+        $left = $this->replace['left'] ?? null;
+
+        return $this->reason === 'storage_full' && is_string($size) && is_string($left) ? ['size' => $size, 'left' => $left] : null;
+    }
+
     /** The sentence to show, in the current locale. */
     public function userMessage(): string
     {
-        return __(self::KEYS[$this->reason] ?? 'media.err_'.$this->reason, $this->replace);
+        // a refusal for space that names the room left has its own sentence
+        $key = $this->reason === 'storage_full' && isset($this->replace['left'])
+            ? 'media.err_quota_left'
+            : (self::KEYS[$this->reason] ?? 'media.err_'.$this->reason);
+
+        return __($key, $this->replace);
     }
 }

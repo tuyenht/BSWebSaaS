@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Support;
 
+use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Theme\Theming\StorefrontSettings;
@@ -21,10 +22,12 @@ use Throwable;
  * The code runs only where it cannot reach a signed-in session (ThirdPartyCode, the rule the
  * website's tracking tags share): no request that carries a session, no preview, no request with no
  * resolved website host, and no page the layout does not print it on (the 404, the website's state
- * pages, maintenance). Switched off, the code is kept but never printed: the way back when a
- * pasted code breaks the website. Nor is it printed where the website's plan lacks
- * `tracking.integrations` (the free trial: SiteIntegrations::FEATURE_INTEGRATIONS, the tracking tools'
- * key), which reads in the same settings query; it is kept as it was saved.
+ * pages, maintenance). Nor does a page read out as Markdown carry it (PageFormat): the code is no
+ * content, and unclosed tags in it could make the parser build a page many times its size.
+ * Switched off, the code is kept but never printed: the way back when a pasted code breaks the
+ * website. Nor is it printed where the website's plan lacks `tracking.integrations` (the free
+ * trial: SiteIntegrations::FEATURE_INTEGRATIONS, the tracking tools' key), which reads in the same
+ * settings query; it is kept as it was saved.
  *
  * Read through the storefront's one settings read (StorefrontSettings): a page pays no query for it.
  * Registered scoped: take() remembers that this response printed code, which is what loosens the
@@ -131,7 +134,7 @@ final class SiteEmbedCode
      */
     private function decide(): array
     {
-        if (! ThirdPartyCode::mayRun(request())) {
+        if (! ThirdPartyCode::mayRun(request()) || PageFormat::of(request()) !== null) {
             return [];
         }
 

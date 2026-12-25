@@ -1,20 +1,25 @@
 <?php
 
 use App\Modules\Admin\Http\Controllers\AccessRequestController;
+use App\Modules\Admin\Http\Controllers\AiCallExportController;
 use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
+use App\Modules\Admin\Http\Controllers\EditPresenceController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\HintPreferenceController;
 use App\Modules\Admin\Http\Controllers\LeadExportController;
 use App\Modules\Admin\Http\Controllers\LeadFileDownloadController;
+use App\Modules\Admin\Http\Controllers\LocaleSwitchController;
 use App\Modules\Admin\Http\Controllers\MediaFileDownloadController;
 use App\Modules\Admin\Http\Controllers\OAuthController;
+use App\Modules\Admin\Http\Controllers\PricePageController;
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
 use App\Modules\Admin\Http\Controllers\SessionController;
 use App\Modules\Admin\Http\Controllers\SupportBackController;
 use App\Modules\Admin\Http\Controllers\SupportSignInController;
 use App\Modules\Admin\Http\Controllers\ThemePreferenceController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
+use App\Modules\Admin\Http\Middleware\ConsoleFrontPage;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
 use App\Modules\Admin\Http\Middleware\KeepFlashOnNavWarm;
 use App\Modules\Admin\Http\Middleware\OwnSpeculationRules;
@@ -22,10 +27,12 @@ use App\Modules\Admin\Http\Middleware\RecordAdminVisit;
 use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\ResumePausedSite;
+use App\Modules\Admin\Http\Middleware\SecretLinkPage;
 use App\Modules\Admin\Http\Middleware\SetLocale;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Livewire\AcceptInvitation;
 use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Livewire\Activity\Index as ActivityIndex;
 use App\Modules\Admin\Livewire\AdminUiSettings;
 use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Livewire\Blocks\Editor as BlockEditor;
@@ -55,14 +62,21 @@ use App\Modules\Admin\Livewire\LoginSecuritySettings;
 use App\Modules\Admin\Livewire\Media\Library as MediaLibrary;
 use App\Modules\Admin\Livewire\Menus\Index as MenusIndex;
 use App\Modules\Admin\Livewire\Notifications;
+use App\Modules\Admin\Livewire\NotMe;
+use App\Modules\Admin\Livewire\Platform\Ai\Index as AiConsoleIndex;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as AuditIndex;
 use App\Modules\Admin\Livewire\Platform\Notifications as PlatformNotifications;
+use App\Modules\Admin\Livewire\Platform\Overview as PlatformOverview;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
+use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
+use App\Modules\Admin\Livewire\Platform\Settings\General as PlatformGeneralSettings;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as SiteDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as SiteIndex;
+use App\Modules\Admin\Livewire\Platform\Staff\Accept as StaffAccept;
+use App\Modules\Admin\Livewire\Platform\Staff\Index as StaffIndex;
 use App\Modules\Admin\Livewire\Platform\Support\Index as SupportSessionsIndex;
 use App\Modules\Admin\Livewire\Platform\Tenants\Detail;
 use App\Modules\Admin\Livewire\Platform\Tenants\Index;
@@ -72,6 +86,8 @@ use App\Modules\Admin\Livewire\SearchResults;
 use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
 use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
+use App\Modules\Admin\Livewire\Settings\PlanUsage;
+use App\Modules\Admin\Livewire\Settings\PlanUsageLog;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
 use App\Modules\Admin\Livewire\SocialSettings;
 use App\Modules\Admin\Livewire\TwoFactorChallenge;
@@ -80,25 +96,33 @@ use App\Modules\Admin\Livewire\WebsiteAppearanceSettings;
 use App\Modules\Admin\Livewire\WorkflowSettings;
 use App\Modules\Admin\Navigation\SettingsMenu;
 use App\Modules\Admin\Support\Leads\LeadExportTicket;
-use App\Modules\Admin\Support\Locales;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Mcp\Http\AuthenticatorFirst;
+use App\Modules\Mcp\Http\Controllers\AuthorizeController;
+use App\Modules\Mcp\Http\Middleware\ConsentHeaders;
+use App\Modules\Mcp\Http\Middleware\RequireConnectionsOn;
 use App\Modules\Media\Http\Controllers\MediaUploadController;
+use App\Modules\Signup\Http\Controllers\AbuseReportController;
+use App\Modules\Signup\Http\Controllers\GoogleSignupController;
 use App\Modules\Signup\Http\Controllers\SignupController;
 use App\Modules\Signup\Http\Controllers\SignupHandoffController;
 use App\Modules\Signup\Http\Controllers\SignupWebsiteController;
 use App\Modules\Signup\Http\Middleware\ThrottleSignupPosts;
 use App\Modules\Storefront\Http\Controllers\ConsentNoticePreviewController;
 use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
+use App\Modules\Storefront\Http\Controllers\IssueBotCheck;
+use App\Modules\Storefront\Http\Controllers\LlmsTxtController;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
 use App\Modules\Storefront\Http\Controllers\ProductPreviewController;
 use App\Modules\Storefront\Http\Controllers\RecordConsent;
 use App\Modules\Storefront\Http\Controllers\RecordContactClick;
 use App\Modules\Storefront\Http\Controllers\RecordCspReport;
 use App\Modules\Storefront\Http\Controllers\RecordEntryView;
+use App\Modules\Storefront\Http\Controllers\RecordPageView;
 use App\Modules\Storefront\Http\Controllers\SearchController;
 use App\Modules\Storefront\Http\Controllers\SearchSuggestController;
 use App\Modules\Storefront\Http\Controllers\SitemapController;
@@ -106,9 +130,11 @@ use App\Modules\Storefront\Http\Controllers\StorefrontController;
 use App\Modules\Storefront\Http\Middleware\ConditionalGet;
 use App\Modules\Storefront\Http\Middleware\EdgeCacheHeaders;
 use App\Modules\Storefront\Http\Middleware\PreloadHeadAssets;
+use App\Modules\Storefront\Http\Middleware\ServePageFormat;
 use App\Modules\Storefront\Http\Middleware\ShowSiteStatePage;
 use App\Modules\Storefront\Http\Middleware\StorefrontSession;
 use App\Modules\Storefront\IndexNow\IndexNowKey;
+use App\Modules\Storefront\Markdown\PageFormat;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Http\Controllers\CaddyAskController;
 use App\Modules\Tenancy\Http\Middleware\ServeOnPrimaryDomain;
@@ -137,12 +163,21 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/login', Login::class)->name('platform.login');
         Route::get('/forgot-password', ForgotPassword::class)->name('platform.password.request');
         Route::get('/reset-password', ResetPassword::class)->name('platform.password.reset');
+        // «Không phải tôi» in the notice of a changed sign-in email; its limit is per address, apart from sign-in
+        Route::get('/email/not-me', NotMe::class)->middleware([SecretLinkPage::class, 'throttle:30,1,not-me'])->name('platform.email.not-me');
         Route::get('/otp/challenge', EmailOtpChallenge::class)->name('platform.otp.challenge');
         Route::get('/two-factor/challenge', TwoFactorChallenge::class)->name('platform.two-factor.challenge');
         // "Phiên làm việc đã hết" — where a request refused for an ended session lands.
         Route::get('/session-expired', [SessionController::class, 'expired'])->name('platform.session.expired');
         // «Xoá và thoát» asks at the moment of the exit whether the session is still signed in (no redirect for a guest).
         Route::get('/session/state', [SessionController::class, 'state'])->middleware('throttle:60,1,session-state')->name('platform.session.state');
+
+        // The mailed invitation to the platform's staff, open to guests and to someone signed in: the page
+        // decides the road. The token is 64 random characters.
+        Route::get('/staff/invitations/{token}', StaffAccept::class)
+            ->where('token', '[A-Za-z0-9]{64}')
+            ->middleware('throttle:30,1,staff-accept')   // a count of its own: an unnamed one is shared
+            ->name('platform.staff.accept');
 
         // Email verification target (signed, no auth) — mirrors the tenant route with a
         // platform-plane redirect, so an operator's verify link lands on the operator login.
@@ -164,31 +199,33 @@ Route::domain((string) config('tenancy.platform_host'))
         })->name('platform.verification.verify');
 
         // Switch UI locale on the platform console — mirrors admin.locale so the shared auth
-        // layout's language switcher (AdminPlane::route('locale')) resolves on this plane too.
-        Route::get('/locale', function () {
-            $set = (string) request('set');
-            if (in_array($set, Locales::codes(), true)) {
-                session(['locale' => $set]);
-            }
-
-            return back(fallback: route('platform.login'));
-        })->name('platform.locale');
-
-        // The console host's front page: a signed-in member goes on to the console; a visitor (and the
-        // Google/Facebook app reviews, which need a public page saying what the app is) gets the intro.
-        Route::get('/', function () {
-            if (Auth::check()) {
-                return redirect()->route('platform.tenants.index');
-            }
-
-            return view('admin::platform-intro');
-        })->name('platform.dashboard');
+        // layout's language switcher (AdminPlane::route('locale')) resolves on this plane too. It saves a
+        // signed-in member's pick to their account, so a session that was ended may not use it.
+        Route::get('/locale', LocaleSwitchController::class)
+            ->middleware(['auth.session', TrackSignedInDevice::class])->name('platform.locale');
 
         // A website's admin address typed on the console host. This host carries no website, so the
         // tenant admin routes would answer "not found": «/admin» means the console's first page (a
-        // guest signs in on the way and lands there after).
-        Route::get('/'.config('admin.prefix', 'admin'), fn () => redirect()->route('platform.tenants.index'))
-            ->name('platform.admin-address');
+        // guest signs in on the way and lands there after; the front page itself would show them the intro).
+        Route::get('/'.config('admin.prefix', 'admin'), function () {
+            if (Auth::check()) {
+                return redirect()->route('platform.dashboard');
+            }
+            redirect()->setIntendedUrl(route('platform.dashboard'));
+
+            return redirect()->route('platform.login');
+        })->name('platform.admin-address');
+    });
+
+// The platform's public price page, one address per language: read by anyone, so no session and no cookie;
+// the language is the address's, never a visitor's choice kept elsewhere. Closed until it is switched on
+// (config billing.price_page.enabled).
+Route::domain((string) config('tenancy.platform_host'))
+    ->middleware([OwnSpeculationRules::class, 'web'])
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->group(function (): void {
+        Route::get('/bang-gia', [PricePageController::class, 'show'])->name('platform.price-page');
+        Route::get('/en/pricing', [PricePageController::class, 'show'])->name('platform.price-page.en');
     });
 
 // …and any deeper «/admin/…» address there is an unknown console address (the same answer as the
@@ -205,9 +242,27 @@ Route::domain((string) config('tenancy.platform_host'))
 // authenticator app, or an e-mailed code for staff without one); working here also needs the app
 // turned on (owner decision 03/12/2026): without it an operator reaches only the account page and
 // what it uses (RequireConsoleAuthenticator, also on /livewire/update).
+$consoleSignedIn = [AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class];
+
+// A signed-in operator allows an outside application (Claude Code) to work in one website; the other MCP
+// addresses, which the application itself calls, are in App\Modules\Mcp\routes.php. "Not found" while
+// connections are off, before anybody is sent to sign in. Without the authenticator app the screen says so
+// itself: the way to the account page would lose the request.
 Route::domain((string) config('tenancy.platform_host'))
-    ->middleware([AddServerTiming::class, OwnSpeculationRules::class, 'web', KeepFlashOnNavWarm::class, 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class])
+    ->middleware([ConsentHeaders::class, RequireConnectionsOn::class, ...$consoleSignedIn])
     ->group(function (): void {
+        Route::get('/mcp/oauth/authorize', ['uses' => AuthorizeController::class.'@show', RequireConsoleAuthenticator::NOTICE => AuthenticatorFirst::class])->name('mcp.oauth.authorize');
+        Route::post('/mcp/oauth/authorize', [AuthorizeController::class, 'decide'])->name('mcp.oauth.decide');
+    });
+
+Route::domain((string) config('tenancy.platform_host'))
+    ->middleware($consoleSignedIn)
+    ->group(function (): void {
+        // The console host's front page: «Tổng quan» for the platform's staff; a visitor (and the
+        // Google/Facebook app reviews, which need a public page saying what the app is) gets the intro
+        // from ConsoleFrontPage, which answers before `auth` does.
+        Route::get('/', PlatformOverview::class)->middleware(ConsoleFrontPage::class)->name('platform.dashboard');
+
         // Operator tenant management (read-only). `tenants` is GLOBAL (D6) — queried with no
         // tenant context; addressed by ulid (D2, never the raw id).
         Route::get('/tenants', Index::class)->name('platform.tenants.index');
@@ -230,6 +285,14 @@ Route::domain((string) config('tenancy.platform_host'))
         // «Tải về bảng tính (CSV)»: the rows the log's search and filters select, in its order; the
         // controller asks platform.audit.view and "not a support session" itself.
         Route::get('/audit/export', AuditExportController::class)->middleware('throttle:10,1')->name('platform.audit.export');
+        // «Nhân sự vận hành»: the platform's own staff; needs platform.users.manage (checked by the
+        // component on every request, actions included).
+        Route::get('/staff', StaffIndex::class)->name('platform.staff.index');
+        // «Điều phối AI», read only; which tabs a staff group opens is checked by the component on every request.
+        Route::get('/ai', AiConsoleIndex::class)->name('platform.ai.index');
+        // «Xuất CSV» of its log: the calls the tab's search and result select; the controller asks who may read
+        // them, and "not a support session", itself.
+        Route::get('/ai/export', AiCallExportController::class)->middleware('throttle:10,1')->name('platform.ai.export');
         // "Đăng nhập hỗ trợ": every support session, read out of the audit trail; needs
         // platform.sites.impersonate (checked by the component on every request, actions included).
         Route::get('/support', SupportSessionsIndex::class)->name('platform.support.index');
@@ -241,6 +304,8 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/notifications', PlatformNotifications::class)->name('platform.notifications');
         // The top-bar search's quick results (JSON): any operator; each group asks the right of its own screen.
         Route::get('/search/quick', [QuickSearchController::class, 'platform'])->middleware('throttle:'.QuickSearchController::LIMITER)->name('platform.search.quick');
+        // «Kết quả tìm kiếm», the full results of the same search: any operator; each group asks the right of its own screen.
+        Route::get('/search', PlatformSearchResults::class)->name('platform.search');
         // "Tài khoản của tôi": the operator's own account, the same page as a website's (own
         // profile, password, two-step sign-in, devices, linked accounts, preferences).
         Route::get('/account', Account::class)->name('platform.account');
@@ -260,6 +325,8 @@ Route::domain((string) config('tenancy.platform_host'))
         // changing it platform.billing.manage (checked by the component on every request, actions included).
         Route::get('/pricing', PricingIndex::class)->name('platform.pricing.index');
 
+        // «Thông tin»: the platform's name, tagline and support channels (super_admin only, checked by the component on every request).
+        Route::get('/settings/general', PlatformGeneralSettings::class)->name('platform.settings.general');
         Route::get('/settings/email', EmailSettings::class)->defaults('scope', 'platform')->name('platform.settings.email');
         // The platform's shared Google/Facebook sign-in apps (super_admin only, checked by the component on every request).
         Route::get('/settings/social', SocialSettings::class)->defaults('scope', 'platform')->name('platform.settings.social');
@@ -290,8 +357,9 @@ Route::domain((string) config('tenancy.platform_host'))
     });
 
 // ── Customer sign-up — its own host (SIGNUP_HOST), NO tenant context, registered only when a host is
-//    set. GuardSignupHost (first in the web group) answers "not found" for every address on the host
-//    while sign-up is switched off (SIGNUP_ENABLED) and for any route not named signup.…, and gives
+//    set. GuardSignupHost (ahead of the web group's session) answers "not found" for every address on the host
+//    while sign-up is switched off (SIGNUP_ENABLED; the page that reports a website stays open) and for
+//    any route not named signup.…, and gives
 //    the host __Host- session and XSRF cookies. Plain server-drawn pages and form posts (no Livewire:
 //    the host keeps the strict storefront CSP, and its guard serves no route but these). ──
 if (($signupHost = SignupHost::host()) !== null) {
@@ -301,20 +369,41 @@ if (($signupHost = SignupHost::host()) !== null) {
             Route::get('/dang-ky', [SignupController::class, 'show'])->name('signup.start');
             Route::middleware(ThrottleSignupPosts::class)->group(function (): void {
                 Route::post('/dang-ky', [SignupController::class, 'start'])->name('signup.store');
+                // «Tiếp tục với Google», and «Tạo tài khoản» and «Dùng email khác» on the card it leads to
+                Route::post('/dang-ky/google', [GoogleSignupController::class, 'start'])->name('signup.google');
+                Route::post('/dang-ky/google/hoan-tat', [GoogleSignupController::class, 'complete'])->name('signup.google.complete');
+                Route::post('/dang-ky/google/email-khac', [GoogleSignupController::class, 'other'])->name('signup.google.other');
                 Route::post('/dang-ky/xac-minh', [SignupController::class, 'verify'])->name('signup.verify');
                 Route::post('/dang-ky/gui-lai-ma', [SignupController::class, 'resend'])->name('signup.resend');
                 Route::post('/dang-ky/doi-email', [SignupController::class, 'changeEmail'])->name('signup.change-email');
+                Route::post('/dang-ky/lam-lai', [SignupController::class, 'restart'])->name('signup.restart');
                 // step 3 «Website đầu tiên», and «Thử lại» and «Mở trang quản trị» on step 4
                 Route::post('/dang-ky/website', [SignupWebsiteController::class, 'complete'])->name('signup.website');
                 Route::post('/dang-ky/thu-lai', [SignupWebsiteController::class, 'retry'])->name('signup.retry');
                 Route::post('/dang-ky/vao-quan-tri', [SignupWebsiteController::class, 'handoff'])->name('signup.handoff');
+                Route::post('/bao-lam-dung', [AbuseReportController::class, 'send'])->name('signup.report.send');
             });
+            // «Báo lạm dụng» on a free-trial website's footer line (Theme's TrialNotices builds the link)
+            Route::get('/bao-lam-dung', [AbuseReportController::class, 'show'])->name('signup.report');
+            // «Đăng xuất» and «Đăng nhập tài khoản khác» on step 4: never refused by the count of posts, it only forgets
+            Route::post('/dang-ky/dang-xuat', [SignupWebsiteController::class, 'leave'])->name('signup.leave');
+            // back from Google (oauth.callback sends the browser here, with a single-use token or nothing)
+            Route::get('/dang-ky/google/tro-ve', [GoogleSignupController::class, 'back'])->name('signup.google.return');
             // step 4, the website being made (its page, or JSON for signup.js), for the account made in this browser only
             Route::get('/dang-ky/tien-do', [SignupWebsiteController::class, 'progress'])->name('signup.progress');
             // «Địa chỉ xem thử» checked while typing, at step 3 or 4 only (counted per network)
             Route::get('/dang-ky/kiem-dia-chi', [SignupWebsiteController::class, 'address'])->name('signup.address');
         });
 }
+
+// ── Tenant admin — getting one's own account back with a mailed link: no address limit and no state of the
+//    website stops these two pages (AccountRecoveryPages says why, and lets their updates through). ─────
+Route::prefix(config('admin.prefix', 'admin'))
+    ->middleware([OwnSpeculationRules::class, 'web', SetCurrentSite::class, EnforceSupportSession::class, SetLocale::class])
+    ->group(function (): void {
+        Route::get('/reset-password', ResetPassword::class)->name('admin.password.reset');
+        Route::get('/email/not-me', NotMe::class)->middleware([SecretLinkPage::class, 'throttle:30,1,not-me'])->name('admin.email.not-me');
+    });
 
 // ── Tenant admin — login (guest, tenant context). A free trial paused as idle keeps its sign-in pages
 //    (site.active:paused): its owner or an admin signing in opens it again (ResumePausedSite, below).
@@ -324,7 +413,6 @@ Route::prefix(config('admin.prefix', 'admin'))
     ->group(function (): void {
         Route::get('/login', Login::class)->name('admin.login');
         Route::get('/forgot-password', ForgotPassword::class)->name('admin.password.request');
-        Route::get('/reset-password', ResetPassword::class)->name('admin.password.reset');
         Route::get('/two-factor/challenge', TwoFactorChallenge::class)->name('admin.two-factor.challenge');
         // "Phiên làm việc đã hết" — where a request refused for an ended session lands.
         Route::get('/session-expired', [SessionController::class, 'expired'])->name('admin.session.expired');
@@ -349,6 +437,13 @@ Route::prefix(config('admin.prefix', 'admin'))
         // Social-login session completes here (origin host) via a single-use token from the
         // centralized callback — see the global oauth.callback route below.
         Route::get('/oauth/finish', [OAuthController::class, 'finish'])->name('admin.oauth.finish');
+
+        // Linking a sign-in account or connecting the site's mailbox ends here, on the website's own
+        // host, after the same checks of the signed-in session as its start: the controller stores the
+        // provider's answer only for the member and the browser that began.
+        Route::get('/oauth/return', [OAuthController::class, 'finishOnSite'])
+            ->middleware(['auth.session', TrackSignedInDevice::class, 'throttle:30,1,oauth-return'])
+            ->name('admin.oauth.return');
 
         // Support sign-in: the console's single-use link lands here (a GET — CSP form-action 'self'
         // forbids a cross-host form post) and signs the staff member in as the chosen member.
@@ -387,16 +482,9 @@ Route::prefix(config('admin.prefix', 'admin'))
             return redirect()->route('admin.login')->with('status', __('auth.email_verified'));
         })->name('admin.verification.verify');
 
-        // Switch UI locale (the language switcher links here). Session-scoped, applied
-        // by SetLocale; only accepts codes that have a lang/{code}.json file on disk.
-        Route::get('/locale', function () {
-            $set = (string) request('set');
-            if (in_array($set, Locales::codes(), true)) {
-                session(['locale' => $set]);
-            }
-
-            return back(fallback: route('admin.login'));
-        })->name('admin.locale');
+        // Switch UI locale (the language switcher links here); same guard as on the console.
+        Route::get('/locale', LocaleSwitchController::class)
+            ->middleware(['auth.session', TrackSignedInDevice::class])->name('admin.locale');
     });
 
 // ── Tenant admin plane — protected (auth + tenant context + site membership). A free trial paused as
@@ -422,6 +510,9 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::get('/settings/seo', SeoSettings::class)->middleware('can:settings.manage')->name('admin.settings.seo');
         Route::get('/settings/email', EmailSettings::class)->middleware('can:settings.manage')->name('admin.settings.email');
         Route::get('/settings/social', SocialSettings::class)->middleware('can:settings.manage')->name('admin.settings.social');
+        // «Gói & mức dùng»: the website's plan, what it uses of it and the AI words left. Read-only.
+        Route::get('/settings/plan-usage', PlanUsage::class)->middleware('can:settings.manage')->name('admin.settings.plan-usage');
+        Route::get('/settings/plan-usage/log', PlanUsageLog::class)->middleware('can:settings.manage')->name('admin.settings.plan-usage.log');
         Route::get('/settings/appearance', WebsiteAppearanceSettings::class)->middleware('can:settings.manage')->name('admin.settings.appearance');
         Route::get('/settings/admin-ui', AdminUiSettings::class)->middleware('can:settings.manage')->name('admin.settings.admin-ui');
         Route::get('/settings/languages', LanguageSettings::class)->middleware('can:settings.manage')->name('admin.settings.languages');
@@ -478,6 +569,12 @@ Route::prefix(config('admin.prefix', 'admin'))
         // member without roles.manage sees the screen's own no-permission card.
         Route::get('/roles', RolesIndex::class)->name('admin.roles.index');
 
+        // «Nhật ký hoạt động»: who did what on this website. No `can:` here either: a member without
+        // activity.view sees the screen's own no-permission card, and the component asks again on every
+        // later request. Its file (CSV) asks activity.view and "not a support session" itself.
+        Route::get('/activity', ActivityIndex::class)->name('admin.activity.index');
+        Route::get('/activity/export', [AuditExportController::class, 'site'])->middleware('throttle:10,1')->name('admin.activity.export');
+
         // Dev-only design-system showcase (component mount() aborts in production).
         Route::get('/_gallery', ComponentGallery::class)->name('admin.gallery');
 
@@ -510,6 +607,13 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::post('/content/{ulid}/builder-preview', BuilderPreviewController::class)
             ->middleware('throttle:'.BuilderPreviewController::LIMITER)
             ->name(BuilderPreviewController::ROUTE);
+
+        // An open editor's sign of life and its goodbye (EditPresence): the item by kind and ulid in the
+        // body. The controller asks for the right to change that item itself, on every beat.
+        Route::middleware('throttle:'.EditPresenceController::LIMITER)->group(function (): void {
+            Route::post('/edit-presence', [EditPresenceController::class, 'beat'])->name('admin.edit-presence.beat');
+            Route::post('/edit-presence/leave', [EditPresenceController::class, 'leave'])->name('admin.edit-presence.leave');
+        });
 
         // Chuyên mục (?section=…): the component re-checks taxonomies.manage on every request (boot) and per method.
         Route::get('/taxonomies', CategoriesIndex::class)->middleware('can:taxonomies.manage')->name('admin.taxonomies.index');
@@ -591,7 +695,8 @@ Route::prefix(config('admin.prefix', 'admin'))
 
 // Centralized OAuth2 callback — the ONE canonical redirect URI (project main domain) shared
 // by all tenants + the platform. No tenant context: the controller resolves the origin from
-// single-use state, enters that tenant, then stores (email) or bounces back to log in (social).
+// single-use state, enters that tenant, exchanges the code and bounces back to the website, which
+// finishes there (a console link is finished here: the console is this host).
 Route::get('/oauth/callback', [OAuthController::class, 'callback'])
     ->middleware('web')
     ->name('oauth.callback');
@@ -642,14 +747,35 @@ Route::post('/forms/{key}', FormSubmissionController::class)
     ->middleware([SetCurrentSite::class, 'site.active'])
     ->name('storefront.forms.submit');
 
-// ── Storefront page views — POST /_view/{entry ulid}, sent by the visitor's browser (sf-view.js)
-//    so a page served from the edge is counted too. Public like the lead form: no session, no
-//    cookie, no CSRF token (it records a tally, acts as nobody); per-IP rate limit, bots ignored.
+// ── Background bot check — GET /_check/{contact|login}, asked by the page's own script when a visitor
+//    starts on a contact form or a sign-in page: one signed challenge as JSON, never stored. No
+//    session, no cookie; per-address rate limit. On a website's host it is bound to that website (a
+//    paused one too: its people still sign in); the platform console's host, first here, has none. ──
+Route::domain((string) config('tenancy.platform_host'))
+    ->get(IssueBotCheck::PATH.'/{scope}', IssueBotCheck::class)
+    ->whereIn('scope', ['login'])
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->name('platform.bot-check');
+Route::get(IssueBotCheck::PATH.'/{scope}', IssueBotCheck::class)
+    ->whereIn('scope', ['contact', 'login'])
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->middleware([SetCurrentSite::class, 'site.active:paused'])
+    ->name('storefront.bot-check');
+
+// ── Storefront page views — POST /_view/{entry ulid} for a page or post, POST /_view for the website's
+//    other pages (lists, tags, products), sent by the visitor's browser (sf-view.js) so a page served
+//    from the edge is counted too. Public like the lead form: no session, no
+//    cookie, no CSRF token (it records a tally, acts as nobody); one per-IP rate limit for both, bots and
+//    posts another website sends ignored.
 Route::post('/_view/{entry}', RecordEntryView::class)
     ->where('entry', '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}')
     ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
     ->middleware([SetCurrentSite::class, 'site.active'])
     ->name('storefront.views.record');
+Route::post(RecordPageView::PATH, RecordPageView::class)
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->middleware([SetCurrentSite::class, 'site.active'])
+    ->name('storefront.views.record-page');
 
 // ── Storefront contact button taps — POST /_click, sent by the visitor's browser (sendBeacon) when a
 //    contact button is tapped. Public like the page views: no session, no cookie, no CSRF token; the
@@ -684,7 +810,7 @@ Route::post(RecordCspReport::PATH, RecordCspReport::class)
 $storefrontSessionless = [StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class];
 $storefrontPage = [
     StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, 'site.active',
-    ConditionalGet::class, PreloadHeadAssets::class, EdgeCacheHeaders::class,
+    ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
 ];
 
 // ── Per-tenant sitemap + robots (same middleware as storefront; registered BEFORE the
@@ -707,6 +833,15 @@ Route::get('/robots.txt', function (Request $request, SiteSeo $seo) {
 
     return response($seo->robotsTxt($sitemap), 200, ['Content-Type' => 'text/plain; charset=utf-8', 'X-Content-Type-Options' => 'nosniff']);
 })->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
+
+// The website's index for AI tools (LlmsTxtController): the default language unprefixed, every other
+// public language under its prefix, like the search page's addresses. Before the catch-all page route,
+// which refuses any address with a dot in it.
+Route::get(PageFormat::INDEX_PATH, LlmsTxtController::class)
+    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
+Route::get('/{locale}'.PageFormat::INDEX_PATH, LlmsTxtController::class)
+    ->where('locale', '[A-Za-z]{2}(-[A-Za-z0-9]{2,8})?')
+    ->withoutMiddleware($storefrontSessionless)->middleware($storefrontPage);
 
 // The website's IndexNow key, read by the search engines to check that an announcement of its pages
 // (AnnounceSitePages) comes from it. Only this website's own key answers; any other name of that shape
@@ -742,7 +877,7 @@ Route::prefix(config('admin.prefix', 'admin'))
 //    page here too; its slug is reserved, so no content can take the address (PathBuilder). ─────────
 $storefrontSearch = [
     StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
-    ConditionalGet::class, PreloadHeadAssets::class, EdgeCacheHeaders::class,
+    ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
 ];
 Route::get(PathBuilder::SEARCH_PATH, SearchController::class)
     ->withoutMiddleware($storefrontSessionless)->middleware($storefrontSearch);
@@ -770,5 +905,5 @@ Route::fallback(StorefrontController::class)
     ->withoutMiddleware($storefrontSessionless)
     ->middleware([
         StorefrontSession::class, ServeOnPrimaryDomain::class, SetCurrentSite::class, ShowSiteStatePage::class,
-        ConditionalGet::class, PreloadHeadAssets::class, EdgeCacheHeaders::class,
+        ConditionalGet::class, PreloadHeadAssets::class, ServePageFormat::class, EdgeCacheHeaders::class,
     ]);

@@ -8,6 +8,8 @@ use App\Modules\Billing\Actions\OpenRenewal;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Exceptions\RenewalHeldBack;
 use App\Modules\Billing\Support\CheckoutSwitch;
+use App\Modules\Billing\Support\OwedRenewal;
+use App\Modules\Billing\Support\RenewalCheckouts;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +29,8 @@ use Throwable;
  *
  * A renewal held back for staff (RenewalHeldBack) or refused by the checkout's own checks (no invoice
  * details, no bank account, …) is logged as a warning and named in the output, every pass until it is
- * settled; a free plan (nothing to pay) opens nothing. One subscription failing never stops the others: the
+ * settled; so is a past due plan with no day promised to end whose customer cannot pay or be told
+ * (OwedRenewal). A free plan (nothing to pay) opens nothing. One subscription failing never stops the others: the
  * failure is reported and the pass ends with a failure status.
  */
 final class RenewSubscriptions extends Command
@@ -64,7 +67,9 @@ final class RenewSubscriptions extends Command
             $after = ['1970-01-01 00:00:00+00', 0];
             do {
                 $rows = DB::select(<<<'SQL'
-                    select id, ulid, current_period_end from subscriptions
+                    select id, ulid, current_period_end,
+                        (status = 'past_due' and ends_unpaid_at is null and not cancel_at_period_end and site_id is not null) as undated
+                    from subscriptions
                     where status = ? and kind = 'plan' and current_period_end <= now() + make_interval(days => ?)
                         and (status = 'past_due' or current_period_end > now())
                         and (current_period_end, id) > (?::timestamptz, ?)
@@ -78,19 +83,24 @@ final class RenewSubscriptions extends Command
                     $after = [Cast::string($row->current_period_end), Cast::int($row->id)];
                     $ulid = Cast::string($row->ulid);
                     try {
-                        $checkout = $renewals->handle(Cast::int($row->id));
+                        try {
+                            $checkout = $renewals->handle(Cast::int($row->id));
+                        } catch (CheckoutRefused $e) {
+                            // nothing to pay: no order, as for a plan whose renewal is not due
+                            $checkout = $e->reason === CheckoutRefused::ZERO_TOTAL ? null : throw $e;
+                        }
                         if ($checkout !== null) {
                             $opened++;
                             $this->line("Opened renewal order {$checkout->code} of subscription {$ulid}: {$checkout->amountVnd} VND.");
+                        } elseif (Cast::bool($row->undated)) {
+                            $held += $this->undated(Cast::int($row->id), $ulid);
                         }
                     } catch (RenewalHeldBack $e) {
                         $held++;
                         $this->heldBack($ulid, $e->reason, $e->text(), $e->getPrevious());
                     } catch (CheckoutRefused $e) {
-                        if ($e->reason !== CheckoutRefused::ZERO_TOTAL) {
-                            $held++;
-                            $this->heldBack($ulid, $e->reason, $e->text(), null);
-                        }
+                        $held++;
+                        $this->heldBack($ulid, $e->reason, $e->text(), null);
                     } catch (Throwable $e) {
                         $failed++;
                         report($e);
@@ -103,6 +113,22 @@ final class RenewSubscriptions extends Command
         $this->info("Opened {$opened} renewal order(s); {$held} held back for staff; {$failed} failed.");
 
         return $failed === 0 ? self::SUCCESS : self::FAILURE;
+    }
+
+    /**
+     * A past due plan with no day promised to end: named on every pass while its customer cannot pay or be told,
+     * as it runs unpaid until staff act. 1 when named. A paid renewal that no longer fits is the roll's to name.
+     */
+    private function undated(int $subscriptionId, string $ulid): int
+    {
+        $why = RenewalCheckouts::nextPaid($subscriptionId) ? null : OwedRenewal::of($subscriptionId)->why;
+        if ($why === null) {
+            return 0;
+        }
+        Log::warning('billing: a plan runs past due with no day to end, until staff act', ['subscription' => $ulid, 'reason' => $why]);
+        $this->warn("Subscription {$ulid}: past due with no day promised ({$why}): ".OwedRenewal::text($why));
+
+        return 1;
     }
 
     private function heldBack(string $ulid, string $reason, string $text, ?Throwable $cause): void

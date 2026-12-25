@@ -6,6 +6,7 @@ namespace App\Modules\Tenancy\Context;
 
 use App\Modules\Tenancy\Models\SiteLocale as SiteLocaleModel;
 use App\Modules\Tenancy\Models\SiteSetting;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -40,6 +41,9 @@ final class SiteLocale
 
     /** @var array<int, list<string>> per site id (request-scoped) */
     private array $former = [];
+
+    /** @var array<int, array{at: CarbonImmutable|null, codes: list<string>}> per site id (request-scoped) */
+    private array $moved = [];
 
     public function __construct(private readonly CurrentSite $current) {}
 
@@ -165,11 +169,54 @@ final class SiteLocale
         return $this->former[$this->current->id()] ??= $this->loadFormer();
     }
 
+    /**
+     * When the default language last changed (the former defaults are recorded then), null when no change is
+     * on record. Read once a request.
+     */
+    public function defaultChangedAt(): ?CarbonImmutable
+    {
+        return $this->record()['at'];
+    }
+
+    /**
+     * Every language on record as a former default, the most recent first, whatever its state now (the order
+     * a share picture is taken in). The same read as defaultChangedAt().
+     *
+     * @return list<string>
+     */
+    public function recordedDefaults(): array
+    {
+        return $this->record()['codes'];
+    }
+
+    /** @return array{at: CarbonImmutable|null, codes: list<string>} */
+    private function record(): array
+    {
+        // one language: its default never changed hands
+        if (count($this->codes()) < 2) {
+            return ['at' => null, 'codes' => []];
+        }
+        $siteId = $this->current->id();
+        if (! array_key_exists($siteId, $this->moved)) {
+            $row = SiteSetting::query()->where('site_id', $siteId)->where('group_name', self::FORMER_GROUP)
+                ->where('key', self::FORMER_KEY)->first(['value', 'updated_at']);
+            $at = $row?->getAttribute('updated_at');
+            $value = $row?->getAttribute('value');
+            $codes = is_array($value) && is_array($value['codes'] ?? null) ? $value['codes'] : [];
+            $this->moved[$siteId] = [
+                'at' => $at instanceof \DateTimeInterface ? CarbonImmutable::instance($at) : null,
+                'codes' => array_values(array_filter($codes, is_string(...))),
+            ];
+        }
+
+        return $this->moved[$siteId];
+    }
+
     /** Drop the current site's memo — for a writer that changed its locales within this request. */
     public function forget(): void
     {
         if ($this->current->hasId()) {
-            unset($this->memo[$this->current->id()], $this->former[$this->current->id()]);
+            unset($this->memo[$this->current->id()], $this->former[$this->current->id()], $this->moved[$this->current->id()]);
         }
     }
 

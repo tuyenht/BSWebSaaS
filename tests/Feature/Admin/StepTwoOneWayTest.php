@@ -50,7 +50,7 @@ function oneWayMember(bool $app, bool $passkey): array
     }
     Auth::logout();
     session()->forget(['passkey.assert', 'passkey.register', AccountPasskeys::FRESH_GRANT]);
-    session(['2fa.user_id' => $user->id]);
+    stageSecondStep($user);
 
     return [$user->fresh(), $secret];
 }

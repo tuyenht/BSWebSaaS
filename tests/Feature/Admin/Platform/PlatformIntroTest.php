@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Hash;
 
 /*
  * The console host's front page. A visitor sees what the app is (the Google/Facebook sign-in app
- * reviews need a public home page that explains it); a signed-in member goes on to the console.
+ * reviews need a public home page that explains it); the platform's staff, signed in, get «Tổng quan».
  */
 
 beforeEach(function (): void {
@@ -35,6 +35,20 @@ it('shows a visitor the public intro instead of the sign-in page', function (): 
     expect(session('url.intended'))->toBeNull();
 });
 
+it('gives the visitor\'s page the baseline security headers, each once', function (): void {
+    $headers = $this->get('http://'.config('tenancy.platform_host').'/')->assertOk()->headers;
+
+    foreach ([
+        'Strict-Transport-Security' => 'max-age=31536000; includeSubDomains',
+        'X-Content-Type-Options' => 'nosniff',
+        'X-Frame-Options' => 'SAMEORIGIN',
+        'Referrer-Policy' => 'strict-origin-when-cross-origin',
+        'Permissions-Policy' => 'geolocation=(), microphone=(), camera=()',
+    ] as $name => $value) {
+        expect($headers->all($name))->toBe([$value], $name);
+    }
+});
+
 it('shows the intro to an operator who has passed the password but not the second step yet', function (): void {
     // Half-way through sign-in the session holds only the pending second-factor user; nobody is
     // signed in. «/» must treat that as a visitor, and the console itself must still ask to sign in.
@@ -42,19 +56,20 @@ it('shows the intro to an operator who has passed the password but not the secon
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     $host = 'http://'.config('tenancy.platform_host');
 
-    $this->withSession(['2fa.user_id' => $operator->getKey()])->get($host.'/')
+    stageSecondStep($operator, (string) config('tenancy.platform_host'));
+    $this->get($host.'/')
         ->assertOk()
         ->assertSee(__('intro.signin_heading'));
     $this->assertGuest();
 
-    $this->withSession(['2fa.user_id' => $operator->getKey()])->get($host.'/tenants')
+    stageSecondStep($operator, (string) config('tenancy.platform_host'));
+    $this->get($host.'/tenants')
         ->assertRedirect(route('platform.login'));
     $this->assertGuest();
 });
 
 it('shows no console data to a session whose password has since changed', function (): void {
-    // «/» itself runs no session check: it sends a signed-in member on to the console, whose
-    // session check signs out a session holding the old password and sends it to sign in.
+    // the console's session check signs out a session holding the old password and sends it to sign in
     $operator = User::factory()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     $staleHash = $operator->getAuthPassword();
@@ -84,12 +99,12 @@ it('leaves out a policy link whose address is not configured', function (): void
     $this->get($host)->assertOk()->assertDontSee('class="intro-links"', false);
 });
 
-it('sends a signed-in operator on to the console', function (): void {
-    $operator = User::factory()->create();
+it('gives a signed-in operator «Tổng quan» instead of the intro', function (): void {
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
 
     $this->actingAs($operator)->get('http://'.config('tenancy.platform_host').'/')
-        ->assertRedirect(route('platform.tenants.index'));
+        ->assertOk()->assertSee(__('admin.overview.desc'))->assertDontSee(__('intro.signin_heading'));
 });
 
 it('turns away a signed-in non-operator: the console answers forbidden, never the intro', function (): void {

@@ -94,8 +94,8 @@
                                 <x-bs-admin::icon name="ri-lock-2" class="size-3.5" />{{ __('admin.lng.lock') }}
                             </button>
                         @else
-                            <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $r['on'] ? 'true' : 'false' }}"
-                                    wire:click="toggleEnabled('{{ $r['code'] }}')" title="{{ $onTip }}" aria-label="{{ $onTip }}"></button>
+                            <x-bs-admin::switch :checked="$r['on']"
+                                wire:click="toggleEnabled('{{ $r['code'] }}')" title="{{ $onTip }}" aria-label="{{ $onTip }}" />
                         @endif
                     </span>
 
@@ -107,8 +107,8 @@
                         @elseif ($r['lock'])
                             <span class="text-[calc(0.75rem+var(--user-text-boost))] text-text-muted"><span aria-hidden="true">—</span><span class="sr-only">{{ $lockAria }}</span></span>
                         @else
-                            <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $r['pub'] ? 'true' : 'false' }}"
-                                    wire:click="togglePublic('{{ $r['code'] }}')" title="{{ $pubTip }}" aria-label="{{ $pubTip }}"></button>
+                            <x-bs-admin::switch :checked="$r['pub']"
+                                wire:click="togglePublic('{{ $r['code'] }}')" title="{{ $pubTip }}" aria-label="{{ $pubTip }}" />
                         @endif
                     </span>
 

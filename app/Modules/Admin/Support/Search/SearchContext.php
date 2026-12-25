@@ -87,6 +87,28 @@ final class SearchContext
     }
 
     /**
+     * The SQL that counts the word rows of pages and posts starting with $needle, up to GATHER + 1 in each
+     * language, with its bindings.
+     *
+     * @param  list<string>  $locales
+     * @return array{0: literal-string, 1: list<int|string>}
+     */
+    public static function entryWordCount(string $needle, int $siteId, array $locales): array
+    {
+        [$range, $values] = WordRange::of('word', $needle);
+        // one branch per language, in the order of the primary key (site_id, locale, word, entry_id): each stays a
+        // range of it, where a bare LIMIT lets the planner read the whole table for a website that fills most of it
+        $parts = [];
+        $bindings = [];
+        foreach ($locales as $locale) {
+            $parts[] = "(select count(*) from (select 1 from entry_search_words where site_id = ? and locale = ? and {$range} order by word limit ?) as bounded)";
+            $bindings = [...$bindings, $siteId, $locale, ...$values, self::GATHER + 1];
+        }
+
+        return [$parts === [] ? '0' : implode(' + ', $parts), $bindings];
+    }
+
+    /**
      * @return array{entries: list<int>, products: list<int>, categories: list<int>}
      */
     private function readPlan(): array
@@ -97,14 +119,11 @@ final class SearchContext
         $bindings = [];
         foreach ($needles as $i => $needle) {
             [$range, $values] = WordRange::of('word', $needle);
-            // one branch per language: each stays a range of the primary key (site_id, locale, word, entry_id)
-            $parts = [];
-            foreach ($this->locales as $locale) {
-                $parts[] = "(select count(*) from (select 1 from entry_search_words where site_id = ? and locale = ? and {$range} limit ?) as bounded)";
-                $bindings = [...$bindings, $site, $locale, ...$values, self::GATHER + 1];
-            }
-            $select[] = ($parts === [] ? '0' : implode(' + ', $parts))." as e{$i}";
-            $select[] = "(select count(*) from (select 1 from product_search_words where site_id = ? and {$range} limit ?) as bounded) as p{$i}";
+            [$entries, $entryBindings] = self::entryWordCount($needle, $site, $this->locales);
+            $select[] = "{$entries} as e{$i}";
+            $bindings = [...$bindings, ...$entryBindings];
+            // in the order of its primary key (site_id, word, product_id), for the same reason as entryWordCount()
+            $select[] = "(select count(*) from (select 1 from product_search_words where site_id = ? and {$range} order by word limit ?) as bounded) as p{$i}";
             $bindings = [...$bindings, $site, ...$values, self::GATHER + 1];
         }
 

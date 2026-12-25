@@ -7,6 +7,7 @@ use App\Modules\Shared\Contracts\PageLinks;
 use App\Modules\Shared\Support\BuilderPreview;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SchemaHtml;
 use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Components\SectionProps;
@@ -37,6 +38,10 @@ use Illuminate\Contracts\View\Factory as ViewFactory;
  * the blocks a shared block brings carry the reference's place), and the empty mark of a shared block
  * that shows nothing is drawn as a zero-height `<div data-pb-i data-pb-empty>`. Nothing else changes:
  * no wrapper, no extra element in the page's flow. A visitor's page never carries either.
+ *
+ * A block hidden from visitors (HiddenBlocks) is never drawn, except in that frame, where a hidden block
+ * of the page's own body is drawn in its place with `data-pb-hidden` too. It leads nothing there: the
+ * page's first block and its high-priority image are chosen among the blocks visitors get.
  */
 final readonly class BlockRenderer
 {
@@ -196,6 +201,10 @@ final readonly class BlockRenderer
      */
     public function renderBodies(array $bodies, array $context = [], bool $ownBody = true, bool $leadAnyBlock = false): array
     {
+        foreach ($bodies as $position => $body) {
+            $bodies[$position] = $ownBody && $position === 0 ? HiddenBlocks::drawn($body) : HiddenBlocks::body($body);
+        }
+
         // Pass 1 — collect every media_id an image prop references across the whole page.
         $ids = [];
         $anchors = [];
@@ -255,6 +264,7 @@ final readonly class BlockRenderer
                 }
 
                 $place = $marks && $isOwn && is_int($block[BuilderPreview::INDEX] ?? null) ? $block[BuilderPreview::INDEX] : null;
+                $hidden = HiddenBlocks::is($block);
                 $type = $block['type'] ?? null;
                 if ($place !== null && $type === BuilderPreview::EMPTY_TYPE) {
                     $state = match ($block['state'] ?? null) {
@@ -262,7 +272,7 @@ final readonly class BlockRenderer
                         'hidden' => 'hidden',
                         default => 'gone',
                     };
-                    $html .= '<div data-pb-i="'.$place.'" data-pb-empty="'.$state.'"></div>';
+                    $html .= '<div data-pb-i="'.$place.'" data-pb-empty="'.$state.'"'.($hidden ? ' data-pb-hidden' : '').'></div>';
 
                     continue;
                 }
@@ -272,6 +282,9 @@ final readonly class BlockRenderer
 
                 /** @var array<string, mixed> $props */
                 $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+                if ($hidden) {
+                    $props['motion'] = 'none';
+                }
                 $component = $this->registry->get($type);
                 $schema = $this->registry->schemaFor($type);
                 /** @var array<string, mixed> $resolved */
@@ -282,16 +295,16 @@ final readonly class BlockRenderer
                 );
 
                 $band = $this->videoBand($resolved);
-                $bgVideo = $bgVideo || $band !== [];
+                $bgVideo = $bgVideo || ($band !== [] && ! $hidden);
 
                 /** @var view-string $view a theme section view (ComponentRegistry) */
                 $view = $component->view();
                 $image = $resolved['bg_image'] ?? null;
-                $wrapper = StyleProps::wrapper($props, $type, $first, is_string($image) ? $image : null, ! $isOwn);
+                $wrapper = StyleProps::wrapper($props, $type, $first && ! $hidden, is_string($image) ? $image : null, ! $isOwn);
                 // The page's one high-priority image: the block that leads the page claims it (a block with a
                 // background photo through the sf-section wrapper, any other through its own view).
                 $wrapperPhoto = $wrapper !== null && $wrapper['image'] !== null;
-                $resolved['_high'] = $high && ! $wrapperPhoto;
+                $resolved['_high'] = $high && ! $hidden && ! $wrapperPhoto;
                 $section = $this->views->make($view, $component->data($resolved) + ['srcsets' => $srcsets, 'thumbs' => $thumbs, 'alts' => $alts, 'dims' => $dims, 'sfSlot' => $isOwn ? [] : $context] + $band)->render();
 
                 // A block that draws nothing gets no wrapper either (an empty band would still take a margin),
@@ -300,9 +313,12 @@ final readonly class BlockRenderer
                     'wrapper' => $wrapper,
                     'section' => $section,
                     'srcset' => $wrapper['image'] !== null ? ($srcsets[$wrapper['image']] ?? null) : null,
-                    'eager' => $high,
+                    'eager' => $high && ! $hidden,
                 ])->render();
-                $html .= $place !== null ? self::marked($drawn, $place) : $drawn;
+                $html .= $place !== null ? self::marked($drawn, $place, $hidden) : $drawn;
+                if ($hidden) {
+                    continue;
+                }
                 // The claim is spent once a block drew any image; a block with none passes it on, but only
                 // on a page whose layout has no photo of its own above the body.
                 $high = $high && $leadAnyBlock && ! $wrapperPhoto && ! str_contains($section, '<img');
@@ -318,9 +334,10 @@ final readonly class BlockRenderer
      * $html with `data-pb-i="$place"` on its first element. What comes before it is passed over whole:
      * comments, <script>, <style>, <template> and <noscript> elements with what they hold (a JSON-LD
      * script ahead of a block holds markup-like text that is no element), and <link> / <meta> tags. A
-     * block that draws nothing, or whose leading element is never closed, stays as it is.
+     * block that draws nothing, or whose leading element is never closed, stays as it is. With $hidden
+     * the element says that visitors do not get the block (`data-pb-hidden`).
      */
-    public static function marked(string $html, int $place): string
+    public static function marked(string $html, int $place, bool $hidden = false): string
     {
         $skip = 'script|style|template|noscript';
         $at = 0;
@@ -334,7 +351,7 @@ final readonly class BlockRenderer
             if ($m[3][0] !== null) {
                 $end = $m[3][1] + strlen($m[3][0]);
 
-                return substr($html, 0, $end).' data-pb-i="'.$place.'"'.substr($html, $end);
+                return substr($html, 0, $end).' data-pb-i="'.$place.'"'.($hidden ? ' data-pb-hidden' : '').substr($html, $end);
             }
             $at = $m[0][1] + strlen((string) $m[0][0]);
         }

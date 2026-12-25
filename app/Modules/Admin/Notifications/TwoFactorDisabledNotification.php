@@ -24,8 +24,9 @@ use Throwable;
  * sentence, a move its `moved` sentence. A passkey added or removed (one more way through step
  * two) reads `passkey_added` / `passkey_removed`, naming the host it works on.
  *
- * Queued like the other tenant mails (WithinSite isolation + re-applied tenant mailer); the
- * in-app row is written by the worker inside that same site context.
+ * Queued like the other tenant mails (WithinSite isolation + re-applied mailer); the in-app row is
+ * written by the worker inside that same site context. The mail leaves through the platform's outbox
+ * only: it is about the account every website shares.
  */
 final class TwoFactorDisabledNotification extends Notification implements ShouldQueue, ToSiteDatabase
 {
@@ -45,16 +46,26 @@ final class TwoFactorDisabledNotification extends Notification implements Should
 
     private string $host = '';
 
+    /** The passkey added signs in without the password on $host (Passkey::mayReplacePassword(), its switch on then). Plain, like $moved. */
+    private bool $passkeyAlone = false;
+
+    /** The passkey was added on the platform's console: the worker that writes the mail is on no host. Plain, like $moved. */
+    private bool $onConsole = false;
+
     public function __construct(
         private readonly string $disabledAt,
         private readonly bool $turnedOn = false,
         bool $moved = false,
         ?bool $passkeyAdded = null,
         string $host = '',
+        bool $passkeyAlone = false,
+        bool $onConsole = false,
     ) {
         $this->moved = $moved;
         $this->passkeyAdded = $passkeyAdded;
         $this->host = $host;
+        $this->passkeyAlone = $passkeyAlone;
+        $this->onConsole = $onConsole;
     }
 
     /** Which event this notice tells: 'disabled', 'enabled', 'moved', 'passkey_added' or 'passkey_removed'. */
@@ -102,16 +113,25 @@ final class TwoFactorDisabledNotification extends Notification implements Should
         return ['kind' => 'security.two_factor_disabled', 'data' => [...$sentence, 'at' => $this->disabledAt, ...$host]];
     }
 
+    protected function platformOutboxOnly(): bool
+    {
+        return true;
+    }
+
     public function toMail(object $notifiable): MailMessage
     {
-        $this->applyTenantMailer();
+        $this->applyPlatformMailer();
 
         $mail = 'two_factor_'.$this->event();
+        $intro = $mail.'_intro';
+        if ($this->passkeyAdded === true && $this->passkeyAlone) {
+            $intro .= $this->onConsole ? '_first_console' : '_first';
+        }
 
         return (new MailMessage)
             ->subject(__("notifications.mail.{$mail}_subject"))
             ->greeting(__('rbac.invitation.mail_greeting'))
-            ->line(__("notifications.mail.{$mail}_intro", ['at' => $this->disabledAt, 'host' => $this->host]))
+            ->line(__("notifications.mail.{$intro}", ['at' => $this->disabledAt, 'host' => $this->host]))
             ->line(__("notifications.mail.{$mail}_action"));
     }
 }

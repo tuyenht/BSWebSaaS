@@ -62,6 +62,7 @@ for (const [key, chunk] of Object.entries(manifest)) {
     current.entries[label(key)] = { js: total(js), css: total(css) };
   }
   (chunk.dynamicImports ?? []).forEach((k) => lazyKeys.add(k));
+  if (chunk.isWorkerEntry) lazyKeys.add(key); // a web worker (`?worker`): no chunk imports it, a script starts it
 }
 for (const key of lazyKeys) {
   const { js, css } = initialFiles(key);

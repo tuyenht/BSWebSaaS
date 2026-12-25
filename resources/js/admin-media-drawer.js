@@ -6,19 +6,22 @@
 // line under the chips, the «n/188» counter, the «x/y bản có mô tả» progress, and how many fields
 // differ from what is stored (data-orig), told to the footer as the window event 'mdrw-dirty'.
 // After «Lưu» the server's 'media-detail-saved' names the first language in error, which then
-// shows with its field focused. «Sao chép» copies the file address; the toast is the page's.
+// shows with its field focused. «Dịch» fills the empty languages of the form (admin-ai-fill.js). «Sao chép» copies the file address; the toast is the page's.
 // «Thay tệp» is the part 'bsMediaReplace', beside the panel (its dialog must not be trapped in it).
+import { aiFill } from './admin-ai-fill.js';
 import { presign } from './media-upload-pipeline.js';
 
 /**
- * @param {{ source: string, names: Record<string, string>, few: boolean, near: number, w: Record<string, string> }} cfg
+ * @param {{ source: string, names: Record<string, string>, few: boolean, near: number, w: Record<string, string>, ai: object | null }} cfg
  *   the source language, the website languages' names by code (source first), whether every chip
- *   shows (three languages or fewer), the recommended description length, and the words the part writes.
+ *   shows (three languages or fewer), the recommended description length, the words the part writes,
+ *   and «Dịch» as aiFill() takes it (null: not offered).
  */
 export function mediaDrawer(cfg) {
     let copyTimer = null;
 
     return {
+        ...aiFill(cfg.ai),
         lang: cfg.source,
         source: cfg.source,
         names: cfg.names,
@@ -34,12 +37,14 @@ export function mediaDrawer(cfg) {
         copied: false,
 
         init() {
+            this.aiStart();
             this.scan();
             setTimeout(() => this.scan(), 0); // after Livewire has filled the wire:model fields
         },
 
         destroy() {
             clearTimeout(copyTimer);
+            this.aiEnd();
         },
 
         field(c) {
@@ -60,15 +65,15 @@ export function mediaDrawer(cfg) {
 
         st(c) {
             if (this.filled[c]) {
-                return 'full';
+                return this.aiFresh(c) ? 'ai' : 'full';
             }
 
             return c === this.source ? 'miss' : 'empty';
         },
 
-        /** The shared language dot's kind (.lb-dot): green, warning (the source missing) or dashed. */
+        /** The shared language dot's kind (.lb-dot): green, just translated by AI, being translated, warning (the source missing) or dashed. */
         dot(c) {
-            return { full: 'full', miss: 'partial', empty: 'empty' }[this.st(c)];
+            return this.aiWait.includes(c) ? 'busy' : { full: 'full', ai: 'ai', miss: 'partial', empty: 'empty' }[this.st(c)];
         },
 
         tip(c) {
@@ -109,7 +114,7 @@ export function mediaDrawer(cfg) {
                 return 'src';
             }
 
-            return this.filled[this.lang] ? 'full' : 'warn';
+            return { full: 'full', ai: 'ai' }[this.st(this.lang)] || 'warn';
         },
 
         line() {
@@ -117,7 +122,7 @@ export function mediaDrawer(cfg) {
                 return this.w.lineSource;
             }
 
-            return (this.filled[this.lang] ? this.w.lineFull : this.w.lineEmpty).split(':name').join(this.names[this.lang]);
+            return { full: this.w.lineFull, ai: this.w.lineAi, empty: this.w.lineEmpty }[this.st(this.lang)].split(':name').join(this.names[this.lang]);
         },
 
         toggle() {
@@ -160,6 +165,9 @@ export function mediaDrawer(cfg) {
 
         /** The server's answer to «Lưu» (after its redraw): recount, and show the language in error. */
         saved(e) {
+            if (e && e.detail && e.detail.ok) {
+                this.aiSaved();
+            }
             setTimeout(() => {
                 this.scan();
                 const l = e && e.detail ? e.detail.lang : '';
@@ -283,7 +291,7 @@ export function mediaReplace(cfg) {
                 await wire.replaceDetail(cfg.ulid, tempKey);
             } catch (e) {
                 if (abort === mine) {
-                    wire.replaceFailed(e && typeof e.reason === 'string' ? e.reason : 'unexpected');
+                    wire.replaceFailed(e && typeof e.reason === 'string' ? e.reason : 'unexpected', file.size);
                 }
             } finally {
                 if (abort === mine) {

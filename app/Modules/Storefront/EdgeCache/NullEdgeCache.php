@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\EdgeCache;
 
 use App\Modules\Shared\Contracts\EdgeCache;
+use App\Modules\Shared\Support\EdgePurgeAnswer;
 
 /**
  * No edge to purge (local, CI, or no Cloudflare token yet): cached pages simply age out after
@@ -12,9 +13,9 @@ use App\Modules\Shared\Contracts\EdgeCache;
  */
 final class NullEdgeCache implements EdgeCache
 {
-    public function purgeHosts(array $hosts): bool
+    public function purgeHosts(array $hosts): EdgePurgeAnswer
     {
-        return true;
+        return EdgePurgeAnswer::Done;
     }
 
     public function purgeUrls(array $urls): bool

@@ -28,6 +28,10 @@ use App\Modules\Theme\Theming\StorefrontSettings;
  *    exempts non-identifying measurement alone; the ad signals stay denied there too;
  *  - configures Google Analytics at once, and loads gtag.js with the page (`now`) or once the page
  *    has loaded and the browser is idle (`idle`, the recommended strategy);
+ *  - tells Google Analytics, and it alone (`send_to`), of a tap on a floating contact button
+ *    (`bs:contact-click`, storefront.js) where the website chose «Tắt hỏi», unless the browser asks not
+ *    to be tracked by then; where the website asks, resources/js/sf-consent.js does it, as it knows
+ *    what the visitor's newest choice allows;
  *  - keeps Google's cookies on this website's own host (`cookie_domain`, for Analytics and Ads alike):
  *    by default gtag.js writes them on the highest parent domain it may, where every website under
  *    the same platform domain would share — and the consent banner delete — one another's;
@@ -38,7 +42,7 @@ use App\Modules\Theme\Theming\StorefrontSettings;
  * Nothing either where the website's plan lacks `tracking.integrations` (the free trial): its tools stay
  * stored, unprinted (SiteIntegrations::FEATURE_INTEGRATIONS, read in the same query as the tools).
  *
- * Reads the website's switched-on Google tools in one query, once per request, only when the partial
+ * Reads the website's switched-on Google tools, and its live chats (chats(), printed by ChatWidget), in one query, once per request, only when the partial
  * asks and only for a website whose «Tích hợp» screen was ever saved: that save writes the tools and
  * the `tracking`/`config` setting in one transaction, and the setting rides the page's one settings
  * read, so most websites never pay a query for tags they do not have. A writer of site_integrations
@@ -75,7 +79,8 @@ final class GoogleTag
         .'w.gtag=gtag;'
         ."gtag('consent','default',{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',analytics_storage:c.a&&!g?'granted':'denied',wait_for_update:500});"
         ."gtag('set','ads_data_redaction',true);gtag('js',new Date());"
-        ."if(c.ga4&&!g){gtag('config',c.ga4,o);if(c.now)load();else w.addEventListener('load',function(){'requestIdleCallback' in w?w.requestIdleCallback(load,{timeout:5000}):setTimeout(load,1)})}"
+        ."if(c.ga4&&!g){gtag('config',c.ga4,o);if(c.now)load();else w.addEventListener('load',function(){'requestIdleCallback' in w?w.requestIdleCallback(load,{timeout:5000}):setTimeout(load,1)});"
+        ."if(c.a)d.addEventListener('bs:contact-click',function(e){if(!p())try{gtag('event','contact_click',Object.assign({},e.detail,{send_to:c.ga4,transport_type:'beacon'}))}catch(x){}})}"
         .'})(window,document);';
 
     /**
@@ -98,6 +103,9 @@ final class GoogleTag
 
     /** @var list<string> the tools this response printed */
     private array $tools = [];
+
+    /** @var array<string, string> the website's switched-on live chats, tool => accepted id (ChatWidget) */
+    private array $chats = [];
 
     public function __construct(private readonly StorefrontSettings $settings) {}
 
@@ -123,6 +131,31 @@ final class GoogleTag
         $this->printed = true;
 
         return json_encode($this->forPage, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+    }
+
+    /**
+     * The website's switched-on live chats, read with its tags in the same query: filled only once a page
+     * asked for its tags (take()), so empty on every page that takes none and wherever outside code may not run.
+     *
+     * @return array<string, string> tool => accepted id
+     */
+    public function chats(): array
+    {
+        return $this->chats;
+    }
+
+    /**
+     * chats() of the website in context as a public page where outside code may run gets them, through a
+     * fresh instance as visitorStatus() does.
+     *
+     * @return array<string, string> tool => accepted id
+     */
+    public static function savedChats(StorefrontSettings $settings): array
+    {
+        $reader = new self($settings);
+        $reader->tagsFor($settings->get(self::SETTINGS_GROUP, self::SETTINGS_KEY));
+
+        return $reader->chats;
     }
 
     /** Whether this response printed a Google tag. */
@@ -202,7 +235,7 @@ final class GoogleTag
             ->select(['id', 'provider', 'public_id', 'load_strategy'])
             ->selectRaw($allowed, $bindings)
             ->where('enabled', true)
-            ->whereIn('provider', self::TOOLS)
+            ->whereIn('provider', [...self::TOOLS, ...ChatWidget::TOOLS])
             ->whereNotNull('public_id')
             ->orderBy('provider')
             ->get();
@@ -217,6 +250,11 @@ final class GoogleTag
             $id = (string) $row->public_id;
             // checked again here: a hand-edited row can put nothing but a well-formed id into a page
             if (! TrackingProviders::accepts($row->provider, $id)) {
+                continue;
+            }
+            if (in_array($row->provider, ChatWidget::TOOLS, true)) {
+                $this->chats[$row->provider] = $id;
+
                 continue;
             }
             if ($row->provider === 'ga4') {

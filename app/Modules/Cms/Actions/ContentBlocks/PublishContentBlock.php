@@ -7,6 +7,7 @@ namespace App\Modules\Cms\Actions\ContentBlocks;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Cms\ContentBlocks\ContentBlockRules;
 use App\Modules\Cms\Exceptions\ContentBlockChangeRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Identity\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -24,6 +25,7 @@ final readonly class PublishContentBlock
     /**
      * @throws AuthorizationException
      * @throws ContentBlockChangeRejectedException
+     * @throws PublishBlockedException
      */
     public function handle(User $actor, ContentBlock $block, bool $publish = true): ContentBlock
     {
@@ -34,6 +36,10 @@ final readonly class PublishContentBlock
             $status = $publish ? ContentBlock::PUBLISHED : ContentBlock::DRAFT;
             if ($fresh->status === $status) {
                 return $fresh;
+            }
+            if ($publish) {
+                // visitors read it on every page it is placed on: judged as a page is
+                PublishBlockedException::guardShared($fresh);
             }
 
             $fresh->forceFill(['status' => $status])->save();

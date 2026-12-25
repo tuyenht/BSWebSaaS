@@ -251,14 +251,37 @@ it('keeps a menu that is still shown unless the deletion is confirmed', function
         $menu = newMenu();
         addItem($menu, homeLink());
         app(AssignMenu::class)->handle($actor, 'primary', 'vi', $menu);
+        newMenu('Menu chân trang');
 
         expect(menuRefusal(fn () => app(DeleteMenu::class)->handle(test()->editor, $menu)))->toBe('menu_in_use')
-            ->and(Menu::query()->count())->toBe(1);
+            ->and(Menu::query()->count())->toBe(2);
 
         app(DeleteMenu::class)->handle(test()->editor, $menu, evenIfAssigned: true);
-        expect(Menu::query()->count())->toBe(0)
+        expect(Menu::query()->count())->toBe(1)
             ->and(MenuItem::query()->count())->toBe(0)
             ->and(MenuAssignment::query()->count())->toBe(0);
+    });
+});
+
+it('never deletes the last menu of a website, confirmed or not, and locks the menus before it counts', function (): void {
+    $actor = menuManager();
+    app(Tenancy::class)->enter(2, fn () => newMenu('Menu website khác'));
+
+    inSiteOne(function () use ($actor): void {
+        $menu = newMenu();
+        $second = newMenu('Menu phụ');
+
+        DB::enableQueryLog();
+        app(DeleteMenu::class)->handle($actor, $second);
+        $queries = array_column(DB::getQueryLog(), 'query');
+        DB::disableQueryLog();
+        $lock = array_key_first(array_filter($queries, fn (string $q): bool => str_contains($q, 'from "menus"') && str_ends_with($q, 'for update')));
+        $delete = array_key_first(array_filter($queries, fn (string $q): bool => str_starts_with($q, 'delete from "menus"')));
+        expect($lock)->not->toBeNull()->and($delete)->toBeGreaterThan($lock);
+
+        expect(menuRefusal(fn () => app(DeleteMenu::class)->handle($actor, $menu)))->toBe('menu_last')
+            ->and(menuRefusal(fn () => app(DeleteMenu::class)->handle($actor, $menu, evenIfAssigned: true)))->toBe('menu_last')
+            ->and(Menu::query()->count())->toBe(1);
     });
 });
 

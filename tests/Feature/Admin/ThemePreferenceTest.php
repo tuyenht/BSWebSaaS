@@ -1,5 +1,7 @@
 <?php
 
+use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
@@ -7,6 +9,9 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Http\Request;
+use Illuminate\Support\Js;
+use Livewire\Livewire;
 
 /*
  * Per-user Customizer persistence (fetch/JSON endpoints behind the floating launcher).
@@ -114,14 +119,14 @@ it('drops the whole override on reset so the site default shows through', functi
         ->and($preferences['other'])->toBe('kept'); // reset touches only the theme namespace
 });
 
-it('resets only the scheme on the platform console, keeping tenant-plane pins', function (): void {
+it('resets the scheme and the text size on the platform console, keeping tenant-plane pins', function (): void {
     $host = (string) config('tenancy.platform_host');
     $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
     $operator = $operator->fresh();
-    $operator->preferences = ['theme' => ['scheme' => 'dark', 'sidebar' => 'light', 'sidebar_size' => 'sm']];
+    $operator->preferences = ['theme' => ['scheme' => 'dark', 'text_size' => 'xl', 'sidebar' => 'light', 'sidebar_size' => 'sm']];
     $operator->save();
 
     $this->actingAs($operator->fresh())
@@ -130,7 +135,7 @@ it('resets only the scheme on the platform console, keeping tenant-plane pins', 
         ->assertJsonPath('attributes.data-bs-theme', 'light')
         ->assertJsonPath('attributes.data-sidebar-size', 'sm');
 
-    // The console launcher only shows Scheme — its reset must not silently drop the
+    // The console launcher shows the scheme and the text size — its reset must not silently drop the
     // operator's sidebar pins for tenant admins, nor the shared sidebar size.
     expect($operator->fresh()->preferences['theme'])->toBe(['sidebar' => 'light', 'sidebar_size' => 'sm']);
 });
@@ -221,4 +226,78 @@ it('keeps saving choices made on purpose, and other members\' looks, in a suppor
 
     expect($member->fresh()->preferences)->toBe(['start' => ['hidden' => true]])
         ->and($other->fresh()->preferences['theme'])->toBe(['scheme' => 'dark']);
+});
+
+/** <html>'s opening tag of a page, where the look is printed. */
+function lookHtmlTag(string $html): string
+{
+    preg_match('/<html[^>]*>/', $html, $tag);
+
+    return $tag[0] ?? '';
+}
+
+it('saves each text size and "follow the device" from the panel, and My account reads the same choice', function (string $size): void {
+    $user = prefMember();
+
+    $this->actingAs($user)
+        ->postJson('http://a.test/admin/theme-preference', ['text_size' => $size, 'scheme' => 'auto'])
+        ->assertOk()
+        ->assertJsonPath('attributes.data-text-size', $size)
+        ->assertJsonPath('attributes.data-scheme-auto', 'true');
+
+    expect($user->fresh()->preferences['theme'])->toEqual(['text_size' => $size, 'scheme' => 'auto']);
+
+    app()->instance('request', Request::create('http://a.test/admin/account'));
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user->fresh())->test(Account::class, ['tab' => 'prefs'])
+        ->assertViewHas('prefs', fn (array $prefs): bool => $prefs['textSize'] === $size && $prefs['ownTextSize'] && $prefs['scheme'] === 'auto')
+        // and a change there tells the open panel whether the size is the member's own
+        ->call('resetTextSize')
+        ->assertDispatched('admin-chrome-changed', fn (string $name, array $params): bool => $params['ownTextSize'] === false));
+})->with(['md', 'lg', 'xl', 'xxl']);
+
+it('gives back the text size alone, and the website\'s size shows again', function (): void {
+    $user = prefMember();
+    app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('admin_theme', 'config', ['text_size' => 'lg']));
+    $user->preferences = ['theme' => ['text_size' => 'xxl', 'scheme' => 'dark']];
+    $user->save();
+
+    $this->actingAs($user->fresh())
+        ->deleteJson('http://a.test/admin/theme-preference', ['axis' => 'text_size'])
+        ->assertOk()
+        ->assertJsonPath('attributes.data-text-size', 'lg')
+        ->assertJsonPath('attributes.data-bs-theme', 'dark');
+    expect($user->fresh()->preferences['theme'])->toBe(['scheme' => 'dark']);
+
+    $this->actingAs($user->fresh())
+        ->deleteJson('http://a.test/admin/theme-preference', ['axis' => 'sidebar'])
+        ->assertStatus(422);
+});
+
+it('draws the text size steps and "follow the device" in the panel, in the website\'s size until the member chooses', function (): void {
+    $user = prefMember();
+    app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('admin_theme', 'config', ['text_size' => 'lg']));
+
+    $html = (string) $this->actingAs($user)->get('http://a.test/admin')->assertOk()->getContent();
+
+    expect(lookHtmlTag($html))->toContain('data-text-size="lg"')
+        ->and($html)->toContain('role="radiogroup" aria-labelledby="ct-fs-h"', ':data-size="opt[0]"', (string) Js::from([
+            ['md', '0.875rem', __('admin.account.fs_md')], ['lg', '1rem', __('admin.account.fs_lg')],
+            ['xl', '1.125rem', __('admin.account.fs_xl')], ['xxl', '1.25rem', __('admin.account.fs_xxl')],
+        ]))
+        ->toContain(e(__('admin.account.fs_site')), e(__('admin.account.fs_reset')), 'name="ct-scheme" value="auto"', 'ownTextSize: false', 'data-look-meta');
+});
+
+it('shows only the text size and the scheme in the console\'s panel', function (): void {
+    $host = (string) config('tenancy.platform_host');
+    $operator = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    $html = (string) $this->actingAs($operator->fresh())->get("http://{$host}/tenants")->assertOk()->getContent();
+
+    expect($html)->toContain('data-look-text-size', 'name="ct-scheme" value="auto"')
+        ->not->toContain('name="ct-topbar"')->not->toContain('name="ct-sidebar"');
+
+    $this->actingAs($operator->fresh())->postJson("http://{$host}/theme-preference", ['text_size' => 'xl', 'scheme' => 'auto'])
+        ->assertOk()->assertJsonPath('attributes.data-text-size', 'xl')->assertJsonPath('attributes.data-scheme-auto', 'true');
 });

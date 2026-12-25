@@ -5,17 +5,17 @@ use Symfony\Component\Finder\Finder;
 /*
  * Chokepoint guard (design.md §15.3, §2): every role MUTATION in app code must route through
  * a guarded role action (AssignRole / RevokeRole) — a stray assignRole/removeRole/syncRoles
- * would bypass the role.level escalation guard. Only those actions + the two verified system
- * callers (bootstrap, provisioning) may mutate roles directly. Adding another caller fails this test.
+ * would bypass the role.level escalation guard. Only those actions, the platform staff's
+ * roster and the two system callers listed may mutate roles directly. Adding another caller fails this test.
  */
 
 it('routes every role mutation through a guarded role action', function (): void {
     $allowed = [
         'app/Modules/Rbac/Actions/AssignRole.php',            // guarded grant chokepoint
         'app/Modules/Rbac/Actions/RevokeRole.php',            // guarded revoke chokepoint
-        'app/Modules/Rbac/Console/BootstrapSuperAdmin.php',   // system bootstrap (verified)
         'app/Modules/Provisioning/Actions/ProvisionSite.php', // system provisioning (verified)
         'app/Modules/Rbac/Actions/RecoverSiteOwner.php',      // operator console: reason + audit in the same transaction
+        'app/Modules/Rbac/Support/PlatformStaffRoster.php',   // platform staff: one lock, last administrator kept
     ];
 
     $pattern = '/->\s*(assignRole|removeRole|syncRoles)\s*\(/';

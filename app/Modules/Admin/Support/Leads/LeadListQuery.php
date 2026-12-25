@@ -565,7 +565,10 @@ final class LeadListQuery
         $bindings = [];
         foreach ($needles as $i => $needle) {
             [$range, $values] = LeadSearchTerms::range('term', $needle);
-            $select[] = "(select count(*) from (select 1 from lead_search_terms where site_id = ? and {$range} limit ?) as bounded) as c{$i}";
+            // in the order of the primary key (site_id, term, lead_id): a bare limit lets the planner read the whole
+            // table when a website has far more matches than the limit; a whole word leaves only lead_id to order by
+            $order = $range === 'term = ?' ? 'lead_id' : 'term';
+            $select[] = "(select count(*) from (select 1 from lead_search_terms where site_id = ? and {$range} order by {$order} limit ?) as bounded) as c{$i}";
             $bindings = [...$bindings, $siteId, ...$values, $this->gather + 1];
         }
         $row = (array) DB::selectOne('select '.implode(', ', $select), $bindings);

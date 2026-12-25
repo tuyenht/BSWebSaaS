@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
  * The two migrations behind the files a visitor sends with a lead. The table: a website's own rows
  * (RLS enabled and forced, one isolation policy), the lead's foreign key set to NULL when the lead is
  * deleted, the index for one lead's files and the partial index the sweeper walks; down() drops it
- * all and up() builds it again. The permission: every role that manages leads is given forms.files,
+ * all and up() builds it again (with the two later ones that add a CV's keeping period to it). The permission: every role that manages leads is given forms.files,
  * the «Chỉ xem» role (forms.view only) is not; down() takes the permission away.
  */
 
@@ -34,6 +34,14 @@ function lfmShape(): array
     ];
 }
 
+/** The later migrations that add a CV's keeping period to the table: a rebuilt table needs them again. */
+function lfmPeriodUp(): void
+{
+    $columns = require base_path('database/migrations/2165_01_01_000000_add_keeping_period_to_form_submission_files.php');
+    DB::transaction(fn () => $columns->up());
+    (require base_path('database/migrations/2166_01_01_000000_index_expiring_form_submission_files.php'))->up();
+}
+
 it('builds the lead files table a website keeps to itself, and takes it down and up again', function (): void {
     $migration = require base_path('database/migrations/2090_01_01_000100_create_form_submission_files_table.php');
     $previous = DB::getDefaultConnection();
@@ -56,11 +64,13 @@ it('builds the lead files table a website keeps to itself, and takes it down and
         expect(DB::connection('pgsql_admin')->scalar("select to_regclass('form_submission_files')"))->toBeNull();
 
         DB::transaction(fn () => $migration->up());
+        lfmPeriodUp();
         expect(lfmShape())->toEqual($after);
     } finally {
         if (DB::connection('pgsql_admin')->scalar("select to_regclass('form_submission_files')") === null) {
             DB::transaction(fn () => $migration->up());
         }
+        lfmPeriodUp();
         DB::setDefaultConnection($previous);
     }
 });

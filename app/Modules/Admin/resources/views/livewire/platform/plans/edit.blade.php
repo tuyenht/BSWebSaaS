@@ -77,7 +77,7 @@
                             </div>
                             <div class="flex items-center gap-2.5">
                                 <span class="text-body text-text">{{ $statusText[$status] }}</span>
-                                <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $sold ? 'true' : 'false' }}" aria-labelledby="plan-sold-l" wire:click="toggleSold"></button>
+                                <x-bs-admin::switch :checked="$sold" aria-labelledby="plan-sold-l" wire:click="toggleSold" />
                             </div>
                         </div>
                     </div>

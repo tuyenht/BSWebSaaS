@@ -3,7 +3,7 @@
      narrow editor, the phone's one bar), then the cards in the board's order. Main column: Thông tin sản
      phẩm (name; slug and summary in the "Thêm tùy chọn" group), Ảnh sản phẩm, Giá & tồn kho (the
      price; in the group the stock and the sale with its start and end; folded behind a note while the
-     website only presents its products), Mô tả, the shared "Hiện thế nào trên Google" card, the "Thêm
+     website shows visitors no price), Mô tả, the shared "Hiện thế nào trên Google" card, the "Thêm
      tùy chọn" button. Side column: Đăng (status, first publication, last save, what visitors see),
      then in the group Chuyên mục and Mã & nhãn (SKU, «Nổi bật», «Bán chạy»). The group stays open or
      closed per browser (localStorage 'bs-editor'), and opens (with the price card) when a field in it
@@ -18,6 +18,7 @@
     use App\Modules\Admin\Support\SeoFields;
     use Illuminate\Support\Js;
 
+    $upsell = $readOnly && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->asksMember();
     $bandIcons = ['empty' => 'ri-edit', 'short' => 'ri-arrow-up', 'near' => 'ri-arrow-right-up', 'good' => 'ri-check', 'long' => 'ri-error-warning', 'over' => 'ri-close-circle'];
     // The name and summary meters are the shared part's (bsSeoFields): the name measured like a title, the summary like a short description.
     $infoConfig = SeoFields::clientConfig(['excerpt' => 'summary', 'title' => 'name', 'description' => null, 'pageTitle' => null, 'slug' => 'slug'], $address);
@@ -44,7 +45,6 @@
     $moneyBox = 'flex min-w-0 items-center rounded-md border border-border-input bg-surface-muted focus-within:border-primary-text has-aria-invalid:border-danger-text';
     $fold = 'flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border bg-surface-muted px-3 py-2.5 text-small text-text';
     $subLabel = 'mb-1.5 block text-small font-medium text-text-strong';
-    $stockWords = ['none' => __('catalog.ed.stock_hint_none'), 'out' => __('catalog.ed.stock_hint_out'), 'in' => __('catalog.ed.stock_hint_in')];
     $stockKind = static fn (?string $typed): string => ($digits = preg_replace('/\D/', '', (string) $typed)) === '' ? 'none' : ((int) $digits === 0 ? 'out' : 'in');
     // the product's own fields: changed by who may manage it, in the website's default language only
     $editShared = $canEdit && ! $sharedLock;
@@ -53,7 +53,7 @@
     <x-bs-admin::editor-frame :title="$frame['title']" :crumbs="$frame['crumbs']" :description="$frame['description']" :guide="$frame['guide']"
                               :back-url="route('admin.catalog.index')" :back-label="__('catalog.ed.back_title')"
                               :note="$note" :save-config="$saveConfig" :actions="$actions" target="save,publish,publishDraft,unpublish,toDraft"
-                              :preview="$frame['preview']" :preview-bar="false" :trash="$frame['trash']" :trash-hint="$frame['trash'] !== null ? __('catalog.menu_trash_hint') : null"
+                              :preview="$frame['preview']" :preview-bar="false" :trash="$frame['trash']" :trash-hint="$frame['trash'] !== null ? __($readOnly ? 'catalog.ro_menu_trash_hint' : 'catalog.menu_trash_hint') : null"
                               :name="$name !== '' ? $name : $frame['title']">
         {{-- the ⋮'s status moves (the board's): a published product can be taken off the website or put back
              to draft, an archived one put back to draft — each a full save, a field to fix stops it --}}
@@ -67,12 +67,19 @@
                 <span class="list-mwhy">{{ __($status === 'published' ? 'catalog.ed.menu_to_draft_hint_live' : 'catalog.ed.menu_to_draft_hint_archived') }}</span>
             </x-slot:menu>
         @endif
-        @unless ($canEdit)
+        @if ($readOnly)
+            <x-bs-admin::read-only-strip :title="__('catalog.ro_title')" :text="\App\Modules\Admin\Support\UpgradeInvitation::words('catalog.ro_text', $upsell)" :offer="$upsell" />
+        @endif
+        @if ($presence !== null)
+            @include('admin::partials.edit-presence-strip')
+        @endif
+        {{-- the role's own «Chỉ được xem»: a member the plan alone stops reads the strip above instead --}}
+        @if ($roRole !== null || (! $canEdit && ! $readOnly))
             <div class="flex items-start gap-2.5 rounded-md border border-[color-mix(in_srgb,var(--color-primary-text)_26%,var(--color-surface))] bg-[color-mix(in_srgb,var(--color-primary-text)_7%,var(--color-surface))] px-3.5 py-3 text-body text-text-strong" role="note" data-state="readonly">
                 <x-bs-admin::icon name="ri-eye" class="mt-0.5 size-[min(24px,calc(1.125rem+var(--user-text-boost)))] shrink-0 text-primary-text" />
                 <p class="m-0 min-w-0 flex-1"><b>{{ __('catalog.ed.ro_lead') }}</b> {{ $roRole !== null ? __('catalog.ed.ro_text', ['role' => $roRole]) : __('catalog.ed.ro_text_plain') }}</p>
             </div>
-        @endunless
+        @endif
         @if (count($langBar) > 1)
             {{-- The language bar (board 09) with «Dịch sang N ngôn ngữ» / «Dịch bản X», or «Dịch — đang khóa» while
                  the plan gives no AI words and no paid lot is live; a version opens with its name field focused. --}}
@@ -114,7 +121,7 @@
                         </div>
 
                         <div x-show="more" x-cloak>
-                            <x-bs-admin::slug-field id="catalog-slug" :label="__('catalog.card_opt_slug')" :base="$address['base']" :live="$liveUrl"
+                            <x-bs-admin::slug-field id="catalog-slug" :label="__('catalog.card_opt_slug')" :base="$address['base']" :live="$liveUrl" :opens="$publicUrl !== null"
                                 :saved="$saved['slug'] ?? ''" :value="$slug" :locale="$locale" :chip="$chip" :readonly="! $canEdit"
                                 :hint="__('catalog.ed.slug_hint')" :placeholder="__('catalog.ed.slug_ph')" />
                             @error('slug') <span hidden x-init="setMore(true)"></span> @enderror
@@ -352,13 +359,13 @@
                                 <x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $glyph }}" /><span>{{ __('catalog.ed.video_stored_no_image') }}</span>
                             </p>
                         @endif
-                        @error('imageMediaIds') <p class="mt-1 text-sm text-danger-text">{{ $message }}</p> @enderror
-                        @error('imageMediaIds.*') <p class="mt-1 text-sm text-danger-text">{{ $message }}</p> @enderror
+                        @error('imageMediaIds') <p class="mt-1 text-body text-danger-text">{{ $message }}</p> @enderror
+                        @error('imageMediaIds.*') <p class="mt-1 text-body text-danger-text">{{ $message }}</p> @enderror
                     </div>
                 </section>
 
                 {{-- Giá & tồn kho (board 09): the price; in the group the stock and the sale. A website that only
-                     presents its products folds the card behind a note (the amounts are kept); a field to fix
+                     shows visitors no price folds the card behind a note (the amounts are kept); a field to fix
                      inside it opens it. Two columns while the card is wide enough. --}}
                 <section class="@container rounded-md border border-border bg-surface shadow-card" aria-labelledby="ped-h-price" x-data="{ priceOpen: false }">
                     <div class="{{ $cardHead }}">
@@ -368,7 +375,7 @@
                         @endif
                     </div>
                     <div class="flex flex-col gap-4 p-4">
-                        @unless ($selling)
+                        @unless ($priced)
                             <div class="{{ $fold }}" x-show="! priceOpen">
                                 <x-bs-admin::icon name="ri-presentation" class="size-[min(24px,calc(1.125rem+var(--user-text-boost)))] shrink-0 text-primary-text" />
                                 <span class="min-w-0 flex-[1_1_16rem]">{{ __('catalog.ed.fold_note') }} {{ $priceCard['keep'] }}</span>
@@ -382,8 +389,8 @@
                                 </x-bs-admin::button>
                             </div>
                         @endunless
-                        <div id="catalog-price-fields" class="flex flex-col gap-4" @unless ($selling) x-show="priceOpen" x-cloak @endunless>
-                            @unless ($selling)
+                        <div id="catalog-price-fields" class="flex flex-col gap-4" @unless ($priced) x-show="priceOpen" x-cloak @endunless>
+                            @unless ($priced)
                                 <div class="{{ $fold }}">
                                     <x-bs-admin::icon name="ri-presentation" class="size-[min(24px,calc(1.125rem+var(--user-text-boost)))] shrink-0 text-primary-text" />
                                     <span class="min-w-0 flex-[1_1_16rem]">{{ __('catalog.ed.fold_intro') }}</span>
@@ -475,7 +482,7 @@
                                 @endif
                             </div>
                         @endif
-                        @error('description') <p class="mt-1 text-sm text-danger-text">{{ $message }}</p> @enderror
+                        @error('description') <p class="mt-1 text-body text-danger-text">{{ $message }}</p> @enderror
                     </div>
                 </section>
 
@@ -627,10 +634,15 @@
 
     </x-bs-admin::editor-frame>
 
-    {{-- «Hoàn tác» after a picture is taken off the product (the save bar along the bottom of a narrow editor: raised above it) --}}
-    <x-bs-admin::toast :message="$toastMsg" :seq="$toastSeq" dismiss="closeToast" :undo="$undo !== null ? 'undoLast' : null" :raised="$canEdit" />
+    {{-- «Hoàn tác» after a picture is taken off the product; after «Lấy bản mới» it holds the only copy of what was typed, so it stays (the save bar along the bottom of a narrow editor: raised above it) --}}
+    <x-bs-admin::toast :message="$toastMsg" :seq="$toastSeq" dismiss="closeToast" :undo="$undo !== null ? 'undoLast('.$toastSeq.')' : null" :sticky="$undo === 'taken'" :raised="$canEdit" />
 
     <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" save="save" discard="resetChanges" :body="$leave['body']" :save-label="$leave['save']" />
+
+    @if ($stale !== null)
+        {{-- Somebody else saved this product since the form was loaded: the post editor's question (design 07) --}}
+        @include('admin::partials.stale-question', ['item' => 'product', 'keptKey' => null])
+    @endif
 
     {{-- Shared library picker (WithMediaLibraryPicker): gallery mode marks already-attached
          images and stays open for multi-pick; editor mode inserts at the caret and closes. --}}

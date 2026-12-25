@@ -9,7 +9,9 @@ use App\Modules\Cms\Support\EntryFormPlacements;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormPlacement;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\RollingCursor;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Support\SiteTurns;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -25,14 +27,22 @@ use Throwable;
  *
  * Site by site in each site's tenant context, --chunk page languages at a time by id (keyset), each
  * chunk in a transaction of its own; the Trash and drafts too (what is live is decided when reading).
- * A site that fails is logged and skipped, and the command exits non-zero.
+ * A site that fails is logged and skipped, and the command exits non-zero. A site with no form at all
+ * has no rows to check or to drop (a row goes with its form), so its pages are not read.
+ *
+ * - With --rolling=N: per site, only the next N page languages after where the previous run stopped
+ *   (RollingCursor), so successive runs check them all; rows of languages that are gone still go.
+ * - With --minutes: the run stops on time and the next one goes on with the sites that were left
+ *   (SiteTurns). --site ignores the turn.
  */
 final class ReconcileFormPlacements extends Command
 {
     #[\Override]
     protected $signature = 'forms:placements
         {--site= : Only this site (its id); default every site}
-        {--chunk=500 : Page languages read per step}';
+        {--chunk=500 : Page languages read per step}
+        {--rolling= : Only the next N page languages of each site after where the last run stopped}
+        {--minutes= : Stop after this many minutes and go on from there the next run; default no limit}';
 
     #[\Override]
     protected $description = 'Check which pages show which form against the page bodies, and write again the ones that differ (safe to re-run)';
@@ -40,8 +50,24 @@ final class ReconcileFormPlacements extends Command
     public function handle(Tenancy $tenancy): int
     {
         $chunk = max(1, Cast::int($this->option('chunk'), 500));
+        $rolling = $this->option('rolling');
+        if ($rolling !== null) {
+            $rolling = filter_var($rolling, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($rolling === false) {
+                $this->error('--rolling must be a whole number of page languages, 1 or more.');
+
+                return self::INVALID;
+            }
+        }
+        $minutes = SiteTurns::minutes($this->option('minutes'));
+        if ($minutes === false) {
+            $this->error('--minutes must be a whole number of minutes, 1 or more.');
+
+            return self::INVALID;
+        }
         $only = $this->option('site');
-        $siteIds = $tenancy->siteIds();
+        $turns = new SiteTurns($tenancy, 'forms:placements', $only === null ? $minutes : null);
+        $siteIds = $turns->walk();
         if ($only !== null) {
             // a typo must never read as "checked, nothing to correct"
             $raw = (string) $only;   // an int when called from code (Artisan::call)
@@ -58,12 +84,25 @@ final class ReconcileFormPlacements extends Command
         foreach ($siteIds as $siteId) {
             $sites++;
             try {
-                $after = 0;
-                do {
-                    [$read, $after, $fixed] = $tenancy->enter($siteId, fn (): array => $this->step($siteId, $after, $chunk));
+                if (! $tenancy->enter($siteId, fn (): bool => DB::table('forms')->where('site_id', $siteId)->exists())) {
+                    continue;
+                }
+                $step = function (int $after, int $limit) use ($tenancy, $siteId, &$checked, &$corrected): array {
+                    [$read, $last, $fixed] = $tenancy->enter($siteId, fn (): array => $this->step($siteId, $after, $limit));
                     $checked += $read;
                     $corrected += $fixed;
-                } while ($read === $chunk);
+
+                    return [$read, $last];
+                };
+
+                if ($rolling === null) {
+                    $after = 0;
+                    do {
+                        [$read, $after] = $step($after, $chunk);
+                    } while ($read === $chunk);
+                } else {
+                    RollingCursor::roll(self::cursorKey($siteId), $rolling, $chunk, $step);
+                }
 
                 $corrected += $tenancy->enter($siteId, fn (): int => EntryFormPlacements::dropOrphans());
             } catch (Throwable $e) {
@@ -73,7 +112,7 @@ final class ReconcileFormPlacements extends Command
             }
         }
 
-        $this->info("Checked {$checked} page language(s) on {$sites} site(s); corrected {$corrected}.");
+        $this->info("Checked {$checked} page language(s) on {$sites} site(s); corrected {$corrected}.".$turns->note());
         if ($failed > 0) {
             $this->error("Failed on {$failed} site(s); see the log.");
 
@@ -81,6 +120,12 @@ final class ReconcileFormPlacements extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /** Where the rolling check of a site stopped: the last page language id it read (0: the start). */
+    public static function cursorKey(int $siteId): string
+    {
+        return "forms:placements:rolling:{$siteId}";
     }
 
     /**

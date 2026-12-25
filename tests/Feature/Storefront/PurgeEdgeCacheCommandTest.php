@@ -1,18 +1,19 @@
 <?php
 
 use App\Modules\Shared\Contracts\EdgeCache;
+use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
+use App\Modules\Storefront\EdgeCache\EdgePurgePace;
 use App\Modules\Storefront\EdgeCache\NullEdgeCache;
 use App\Modules\Storefront\EdgeCache\PurgeEdgeHosts;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Log;
 
 /*
  * `storefront:purge-edge` drops edge-cached pages by host name, 100 names per Cloudflare call: every
  * website's (--all, after a deploy that changes how pages look) or the ones named. Names outside the
- * platform's zone are never sent. With no edge configured it says so and does nothing.
+ * edge's zone are never sent. With no edge configured it says so and does nothing.
  */
 
 beforeEach(function (): void {
@@ -89,14 +90,13 @@ it('names a website it does not know, and fails', function (): void {
     expect($edge->calls)->toBe([]);
 });
 
-it('retries a refused batch later, purging its homes at once', function (): void {
+it('retries a refused batch later, purging its homes at once, and leaves it to the purge line after the last try', function (): void {
     $edge = edgeCacheRecorder(hostsAccepted: false);
-    Exceptions::fake(); // the report would add a log line of its own
     Log::spy();
 
     $job = (new PurgeEdgeHosts(['a.test', 'congty-an.vn', 'b.test']))->withFakeQueueInteractions();
     $job->job->attempts = 2;
-    $job->handle($edge);
+    $job->handle($edge, app(EdgePurgePace::class), app(EdgePurgeLine::class));
 
     $job->assertReleased();
     expect($job->job->releaseDelay)->toBeGreaterThanOrEqual(120)->toBeLessThanOrEqual(150);
@@ -104,9 +104,10 @@ it('retries a refused batch later, purging its homes at once', function (): void
 
     $last = (new PurgeEdgeHosts(['a.test']))->withFakeQueueInteractions();
     $last->job->attempts = 5;
-    $last->handle($edge);
+    $last->handle($edge, app(EdgePurgePace::class), app(EdgePurgeLine::class));
     $last->assertNotReleased();
-    Log::shouldHaveReceived('error')->once();
+    expect(edgeLineMembers())->toBe(['h:a.test']);
+    Log::shouldNotHaveReceived('error'); // not given up: the line's alarm speaks when it still waits
 });
 
 it('says nothing is configured, and queues nothing, without an edge', function (): void {

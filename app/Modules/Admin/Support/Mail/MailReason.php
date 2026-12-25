@@ -17,8 +17,9 @@ use Throwable;
  *  - connection: the server could not be reached or stopped answering.
  *  - rejected: any other 5xx answer (an address or the message refused).
  *  - refused_host / config: no exception — the website's own server is not allowed, or nothing could
- *    be set up, and the mail went to the log mailer (TenantMailer::apply(), MailSendContext).
- *    A stored secret that no longer decrypts or an unusable setting thrown at send time is `config`.
+ *    be set up, and the mail was not sent (the log mailer: TenantMailer::apply(), MailSendContext).
+ *    A stored secret that no longer decrypts, an unusable setting thrown at send time or a platform
+ *    outbox that could not be used on any try (PlatformOutboxNotReady) is `config`.
  *  - other: anything else.
  */
 final class MailReason
@@ -39,7 +40,7 @@ final class MailReason
 
     private static function one(Throwable $e): ?string
     {
-        if ($e instanceof DecryptException || $e instanceof MailerArgumentException) {
+        if ($e instanceof DecryptException || $e instanceof MailerArgumentException || $e instanceof PlatformOutboxNotReady) {
             return 'config';
         }
 

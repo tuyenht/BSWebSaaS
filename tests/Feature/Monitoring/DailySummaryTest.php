@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use App\Modules\Monitoring\Console\SendDailySummary;
 use App\Modules\Monitoring\Support\DayWindow;
+use App\Modules\Monitoring\Support\NoticeMailer;
+use App\Modules\Shared\Support\BotCheck\BotCheckCounts;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Scheduling\CacheEventMutex;
@@ -14,6 +16,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
 
 /*
@@ -92,6 +95,24 @@ it('is scheduled at 08:00 Vietnam time while the app clock stays UTC', function 
         ->and($event)->not->toBeNull()
         ->and($event?->expression)->toBe('0 8 * * *')
         ->and($event?->timezone)->toBe('Asia/Ho_Chi_Minh');
+});
+
+it('deletes the failed jobs older than 30 days every night, and only those', function (): void {
+    $event = monitoringScheduled('queue:prune-failed');
+    expect($event)->not->toBeNull()
+        ->and($event?->expression)->toBe('50 3 * * *')
+        ->and($event?->timezone)->toBe('UTC')
+        ->and($event?->withoutOverlapping)->toBeTrue();
+    foreach (['old' => now()->subDays(31), 'kept' => now()->subDays(29)] as $queue => $at) {
+        DB::connection('pgsql_admin')->table('failed_jobs')->insert([
+            'uuid' => (string) Str::uuid(), 'connection' => 'redis', 'queue' => $queue, 'payload' => '{}', 'exception' => 'x', 'failed_at' => $at,
+        ]);
+    }
+
+    // the command exactly as it is scheduled
+    $this->artisan((string) Str::after((string) $event?->command, "'artisan' "))->assertSuccessful();
+
+    expect(DB::connection('pgsql_admin')->table('failed_jobs')->whereIn('queue', ['old', 'kept'])->pluck('queue')->all())->toBe(['kept']);
 });
 
 it('counts the day from 08:00 to 08:00 Vietnam time', function (): void {
@@ -352,4 +373,23 @@ it('keeps listing the other websites when reading one website fails', function (
     $text = (string) summaryTextAtMorning();
 
     expect($text)->toContain('b.test')->not->toContain('a.test');
+});
+
+it('adds one line on the background bot check of the day before, and sends no mail for it alone', function (): void {
+    $this->travelTo(Carbon::parse('2026-10-10 01:00:30', 'UTC'));
+    $counts = app(BotCheckCounts::class);
+    $keys = ['botcheck:20261009', 'botcheck:20261009:all'];
+    Redis::del(...$keys);
+    $this->travelTo(Carbon::parse('2026-10-09 05:00:00', 'UTC'));
+    $counts->add(1, 'contact', ['verified']);
+    $counts->add(1, 'contact', ['missing']);
+    $counts->add(null, 'login', ['verified', 'passed']);
+
+    expect(summaryTextAtMorning())->toBeNull();
+
+    $this->travelTo(Carbon::parse('2026-10-09 05:00:00', 'UTC'));
+    report(monitoringSummaryFault());
+    $line = app(NoticeMailer::class)->t('monitoring.mail.summary.bot_check', ['forms' => '2', 'forms_refused' => '1', 'signins' => '1', 'signins_refused' => '0']);
+    expect(summaryTextAtMorning())->toContain($line);
+    Redis::del(...$keys);
 });

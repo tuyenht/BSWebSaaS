@@ -8,6 +8,8 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Support\HiddenSections;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\DB;
 
@@ -15,8 +17,9 @@ use Illuminate\Support\Facades\DB;
  * The breadcrumb trail of a storefront page: "Home / … / current". One trail feeds both the page's
  * BreadcrumbList JSON-LD (`url`, absolute) and the visible breadcrumb (`href`, the site path), so
  * the two always list the same levels. A category's levels come from its tree path (ids, root
- * first), a page's from its parent pages; a level with no name in the page's language, or a parent
- * page that is not published, is left out rather than linked to a page that does not open.
+ * first), a page's from its parent pages; a level with no name in the page's language, a category of a
+ * section the website may not show, or a parent page that is not published, is left out rather than
+ * linked to a page that does not open.
  *
  * A top-level category or page costs no query; a nested category costs one read for its
  * ancestors' names, a nested page one walk up its parents plus one read each for those pages,
@@ -73,17 +76,20 @@ final readonly class Breadcrumbs
     /**
      * A category and the categories above it, root first, each linking to its list page. The
      * category's own translation is passed in when the caller already holds it (no read for it).
+     * One the website's plan hides is left out: its page is not there.
      *
      * @return list<Crumb>
      */
     public function category(Taxonomy $category, string $locale, ?string $name = null, ?string $slug = null): array
     {
         $crumbs = [];
-        $ancestors = $this->ancestorIds($category);
+        $hidden = app(HiddenSections::class);
+        $ancestors = array_values(array_filter($this->ancestorIds($category), static fn (int $id): bool => ! $hidden->hidesCategory($id)));
         if ($ancestors !== []) {
             $names = TaxonomyTranslation::query()
                 ->whereIn('taxonomy_id', $ancestors)
                 ->where('locale', $locale)
+                ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomy_translations.taxonomy_id'))
                 ->get(['taxonomy_id', 'name', 'slug'])
                 ->keyBy('taxonomy_id');
             foreach ($ancestors as $id) {
@@ -94,6 +100,9 @@ final readonly class Breadcrumbs
             }
         }
 
+        if ($hidden->hidesCategory($category->id)) {
+            return $crumbs;
+        }
         if ($name === null || $slug === null) {
             $translation = $category->translationFor($locale);
             if ($translation === null) {

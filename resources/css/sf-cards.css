@@ -112,6 +112,11 @@
     flex: 1;
 }
 
+/* Whatever part comes last keeps the same room below it. */
+.entry-grid__card > :last-child {
+    padding-bottom: 1rem;
+}
+
 .entry-grid__empty {
     color: var(--sch-body, var(--color-text-secondary));
     font-style: italic;
@@ -410,7 +415,7 @@
 .sf-card__shade {
     position: absolute;
     inset: 0;
-    background: linear-gradient(to top, rgb(0 0 0 / 0.8), rgb(0 0 0 / 0.4) 50%, transparent);
+    background: linear-gradient(to top, rgb(9 14 26 / 0.35), rgb(9 14 26 / 0) 60%);
 }
 
 .sf-card--project .sf-card__shade {
@@ -449,11 +454,14 @@
     position: absolute;
     inset: auto 0 0;
     z-index: 1;
-    padding: 1.5rem;
+    padding: 2rem 1.5rem 1.5rem;
+    /* behind every word, however many lines they take: 0.6 at the least, which keeps white 12px words readable
+       on a white photo; it fades in the padding above them */
+    background: linear-gradient(to top, rgb(9 14 26 / 0.86), rgb(9 14 26 / 0.6) calc(100% - 1.25rem), rgb(9 14 26 / 0));
 }
 
 .sf-card--product-overlay .sf-card__label {
-    color: var(--color-primary);
+    color: #fff;
     font-size: 0.75rem;
     line-height: 1rem;
     letter-spacing: 0.05em;
@@ -462,7 +470,41 @@
 
 .sf-card--product-overlay .sf-card__title {
     color: #fff;
-    transition: color 0.3s;
+}
+
+/* A product's price and stock, on every product card (partials/sf-offer). */
+.entry-grid__price,
+.entry-grid__stock {
+    padding: 0 1rem 0.25rem;
+}
+
+.sf-card__price,
+.entry-grid__price {
+    color: var(--color-primary-text);
+    font-weight: 700;
+}
+
+.sf-card__was,
+.sf-card__stock,
+.entry-grid__was,
+.entry-grid__stock {
+    color: var(--color-text);
+    font-size: 0.875rem;
+    font-weight: 400;
+}
+
+.sf-card--product-overlay :is(.sf-card__price, .sf-card__was, .sf-card__stock) {
+    color: #fff;
+}
+
+.sf-card__off,
+.entry-grid__off {
+    display: inline-block;
+    padding: 0 0.375rem;
+    border-radius: 0.25rem;
+    background: #b91c1c;
+    color: #fff;
+    font-size: 0.75rem;
 }
 
 /* Project card. */
@@ -478,6 +520,15 @@
 
 .sf-band--dark .sf-card--project .sf-card__title {
     color: var(--color-primary);
+}
+
+.sf-band--dark .sf-card--project .sf-card__more {
+    color: var(--color-primary-on-dark, var(--color-on-dark, #fff));
+}
+
+/* In a block the row's tallest card has no room left above "Xem dự án": the gap is its own. */
+.sf-card--project:not(.sf-card--list) .sf-card__text + .sf-card__more {
+    padding-top: 1rem;
 }
 
 /* An excerpt is body text (not a name), so it alone may be cut at four lines. */
@@ -786,10 +837,6 @@
 
     .sf-card--product-overlay:hover .sf-card__hover {
         opacity: 1;
-    }
-
-    .sf-card--product-overlay:hover .sf-card__title {
-        color: var(--color-primary);
     }
 
     .sf-band--dark .sf-card--project:hover {

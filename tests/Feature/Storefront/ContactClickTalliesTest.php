@@ -238,7 +238,7 @@ it('never writes the same taps twice when Valkey fails right after the write com
     Redis::clearResolvedInstance('redis');
     try {
         $this->artisan('contact:flush-clicks')
-            ->expectsOutputToContain('the written taps could not be cleared; the next run drops them.')
+            ->expectsOutputToContain('the written counts could not be cleared; the next run drops them.')
             ->assertSuccessful();
     } finally {
         app()->instance('redis', $real);
@@ -280,7 +280,7 @@ it('drains taps a run killed mid-batch left in a live buffer, with no new tap to
 });
 
 it('refuses to claim or put back taps another run already moved, so they are never written twice', function (): void {
-    $counter = app(ContactClickCounter::class);
+    $counter = app(ContactClickCounter::class)->buffer;
 
     expect(fn () => $counter->claim(2))->toThrow(RuntimeException::class, 'another run has them')
         ->and(fn () => $counter->release(2))->toThrow(RuntimeException::class, 'cannot be put back');

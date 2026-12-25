@@ -20,8 +20,9 @@ return [
     // left out is not offered in «Biểu mẫu», its starting field is left out of new forms, and a
     // field already set to it is neither shown on the website nor collected. CVs are held back by
     // default: a recruiting site must delete the CV of anyone it does not hire (personal data
-    // protection law 91/2025, art. 25), and that shorter keeping period is not built yet. Adding
-    // `cv` here (`cad,cv,img`) turns them on. Drawings and pictures (`cad`, `img`) also need the
+    // protection law 91/2025, art. 25). Each CV field has its own keeping period for that
+    // (CvKeepingPeriod), without which it takes no CV; turning CVs on, by adding `cv` here
+    // (`cad,cv,img`), is a decision of its own. Drawings and pictures (`cad`, `img`) also need the
     // website's plan to take them (`forms.attachments`) once attachments_by_plan is on; CVs depend
     // on this setting alone.
     'file_kinds' => array_values(array_filter(array_map('trim', explode(',', (string) env('FORMS_FILE_KINDS', 'cad,img'))))),

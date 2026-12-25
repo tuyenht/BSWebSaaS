@@ -8,10 +8,10 @@ use App\Modules\Catalog\Support\ProductSiteWords;
 use App\Modules\Cms\Support\EntrySearchWords;
 use App\Modules\Cms\Support\TaxonomySearchWords;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\RollingCursor;
 use App\Modules\Shared\Support\SiteSearchWords;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -98,7 +98,7 @@ final class RebuildSiteSearchWords extends Command
                             [$read, $after] = $step($after, $chunk);
                         } while ($read === $chunk);
                     } else {
-                        $this->roll($siteId, $table, $rolling, $chunk, $step);
+                        RollingCursor::roll(self::cursorKey($siteId, $table), $rolling, $chunk, $step);
                     }
                 } catch (Throwable $e) {
                     $failed++;
@@ -129,38 +129,6 @@ final class RebuildSiteSearchWords extends Command
     public static function cursorKey(int $siteId, string $table): string
     {
         return "search:words:rolling:{$table}:{$siteId}";
-    }
-
-    /**
-     * Check the next $count items of $table's kind of $siteId after the stored cursor, $chunk at a time,
-     * and move the cursor on; past the last item the cursor goes back to the start for the next run (or
-     * at once, when the stored cursor was already past it).
-     *
-     * @param  callable(int, int): array{0: int, 1: int}  $step  [items read, last id read]
-     */
-    private function roll(int $siteId, string $table, int $count, int $chunk, callable $step): void
-    {
-        $key = self::cursorKey($siteId, $table);
-        $after = Cast::int(Cache::get($key), 0);
-        $readThisRun = 0;
-        while ($count > 0) {
-            $limit = min($chunk, $count);
-            [$read, $last] = $step($after, $limit);
-            $count -= $read;
-            $readThisRun += $read;
-            if ($read < $limit) {
-                if ($read === 0 && $readThisRun === 0 && $after > 0) {
-                    $after = 0;   // the stored cursor was past the last item: start again now
-
-                    continue;
-                }
-                $after = 0;
-
-                break;
-            }
-            $after = $last;
-        }
-        Cache::forever($key, $after);
     }
 
     /**

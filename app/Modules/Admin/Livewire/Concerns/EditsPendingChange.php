@@ -5,13 +5,18 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\Entries\PendingChangeDiff;
 use App\Modules\Admin\Support\Entries\SubPageTakenText;
 use App\Modules\Admin\Support\EntryProseBody;
+use App\Modules\Admin\Support\LangBar;
+use App\Modules\Admin\Support\LangName;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
 use App\Modules\Cms\Actions\DiscardEntryDraft;
 use App\Modules\Cms\Actions\SaveEntryDraft;
+use App\Modules\Cms\Exceptions\EntryCapReachedException;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
+use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -19,14 +24,17 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
-use App\Modules\Identity\Models\User;
+use App\Modules\Cms\Support\SectionWrites;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
@@ -139,7 +147,7 @@ trait EditsPendingChange
      * this language when it holds some, its picture and its main category, filed with the stored
      * others as the applier will file it (EntryDraft::filingUnder). Returns the change's main category.
      */
-    private function openPendingChange(EntryDraft $change): ?int
+    private function openPendingChange(Entry $entry, EntryDraft $change): ?int
     {
         $this->changeSeen = $change->version();
         $text = $change->content['locales'][$this->locale] ?? null;
@@ -157,9 +165,12 @@ trait EditsPendingChange
                 $this->focusKeyword = Cast::string($text['focus_keyword']);
             }
         }
-        // «Ảnh chia sẻ» is every language's, held in the default language's text (Editor::shareToStore)
-        $shareText = $change->content['locales'][app(SiteLocale::class)->default()] ?? null;
-        if (is_array($shareText) && array_key_exists('og_image_id', $shareText)) {
+        // «Ảnh chia sẻ» is every language's, held in the text of the language applying writes it from
+        // (EntryShareImage::setBy); a change that leaves it alone keeps what the website shows
+        $setBy = EntryShareImage::setBy($change);
+        $shareText = $setBy !== null ? ($change->content['locales'][$setBy] ?? null) : null;
+        if (is_array($shareText) && array_key_exists('og_image_id', $shareText)
+            && (is_string($change->content['shared']['share_from'] ?? null) || MediaRefs::id($shareText['og_image_id']) !== MediaRefs::id($entry->translationFor((string) $setBy)?->og_image_id))) {
             $this->loadShare($shareText['og_image_id']);
         }
         $shared = $change->content['shared'] ?? [];
@@ -258,6 +269,9 @@ trait EditsPendingChange
         [$coverId, $meta] = $cover;
         $text['cover_alt'] = ($coverId !== null || EntryCover::metaValue($meta) !== '') && $this->coverAlt !== '' ? $this->coverAlt : null;
         $shared = ['cover_media_id' => $coverId, 'meta' => $meta] + ($this->type === 'post' && $filing !== [] ? ['primary_category_id' => $filing[0]] : []);
+        if (array_key_exists('og_image_id', $this->shareWrite)) {
+            $shared['share_from'] = $this->locale;
+        }
         // «Thuộc tính bài» goes into the change too, from the website's default language (every language's)
         if ($this->type === 'post' && ! $this->sharedLocked() && $this->postPropsRead) {
             $before = $change !== null && array_key_exists('template_override', $change->content['shared'] ?? []) ? $change->content['shared']['template_override'] : $entry->template_override;
@@ -313,8 +327,10 @@ trait EditsPendingChange
                 return false;
             }
         }
-        // the share picture only when this save writes it (the form changed it)
-        if (array_key_exists('og_image_id', $text) && MediaRefs::id($live->getAttribute('og_image_id')) !== MediaRefs::id($text['og_image_id'])) {
+        // the share picture only when this save writes it (the form changed it); another version holding its own
+        // would lose it, so that is a change too
+        if (array_key_exists('og_image_id', $text) && (MediaRefs::id($this->shareHeld($entry, $live)) !== MediaRefs::id($text['og_image_id'])
+            || EntryShareImage::othersHold($entry, $this->locale))) {
             return false;
         }
 
@@ -337,7 +353,7 @@ trait EditsPendingChange
      */
     private function liveBodyAsSaved(EntryTranslation $live): array
     {
-        $blocks = array_values(Cast::arr($live->body['blocks'] ?? []));
+        $blocks = BlockLists::blocks(Cast::arr($live->body['blocks'] ?? []));
         if (! $this->prose) {
             return $blocks;
         }
@@ -431,11 +447,27 @@ trait EditsPendingChange
             try {
                 app(ApplyEntryDraft::class)->handle($entry, $this->user(), $this->changeSeen);
             } catch (EntryDraftRejectedException $refused) {
+                if ($refused->reason === 'subpage_scheduled') {
+                    // the link field shows this language only: another one's link is named, by the buttons
+                    $refused->locale === $this->locale
+                        ? $this->addError('slug', $refused->userMessage())
+                        : $this->addError('workflow', LangBar::name($refused->locale).': '.$refused->userMessage());
+
+                    return;
+                }
                 $this->changeRefused($refused->reason, $refused->path, $refused->locale);
 
                 return;
-            } catch (AuthorizationException) {
-                $this->addError('workflow', Cast::string(__('admin.wfb.err_forbidden')));
+            } catch (EntryCapReachedException $full) {
+                $this->addError('workflow', $full->getMessage());
+
+                return;
+            } catch (PublishBlockedException $blocked) {
+                $this->blocked($blocked);   // the change still holds an error of «Kiểm tra trước khi đăng»
+
+                return;
+            } catch (AuthorizationException $refused) {
+                $this->addError('workflow', SectionReadOnlyException::said($refused) ?? Cast::string(__('admin.wfb.err_forbidden')));
 
                 return;
             }
@@ -527,7 +559,7 @@ trait EditsPendingChange
         }
         [$workflow, $change] = $this->changeContext($entry);
         $back = $workflow !== null && $change !== null
-            ? collect(app(EntryWorkflowResolver::class)->changeMovesFor($workflow, $entry, $change, $this->user()))
+            ? collect(app(SectionWrites::class)->changeMovesTaken($entry, $workflow, app(EntryWorkflowResolver::class)->changeMovesFor($workflow, $entry, $change, $this->user())))
                 ->first(fn (WorkflowTransition $t): bool => $t->requires_note && ! $this->publishesAt($workflow, $t->to_state))
             : null;
         if (! $back instanceof WorkflowTransition) {
@@ -535,11 +567,11 @@ trait EditsPendingChange
 
             return;
         }
-        $writer = $change->updated_by !== null ? User::query()->whereKey($change->updated_by)->value('name') : null;
+        $writer = $this->changeWriter($entry, $change);
         if ($this->moveChangeOn($entry, $back->key, $note)) {
             $this->changeReturnOpen = false;
             $this->changeNote = '';
-            $this->dispatch('bs-toast', text: Cast::string(__('entries.chg.t_returned', ['by' => is_string($writer) ? $writer : __('entries.chg.someone')])));
+            $this->dispatch('bs-toast', text: Cast::string(__('entries.chg.t_returned', ['by' => $writer])));
         }
     }
 
@@ -577,8 +609,16 @@ trait EditsPendingChange
             $this->addError('workflow', Cast::string(__('admin.wfb.err_stale')));
 
             return false;
-        } catch (AuthorizationException) {
-            $this->addError('workflow', Cast::string(__('admin.wfb.err_forbidden')));
+        } catch (EntryCapReachedException $full) {
+            $this->addError('workflow', $full->getMessage());
+
+            return false;
+        } catch (PublishBlockedException $blocked) {
+            $this->blocked($blocked);
+
+            return false;
+        } catch (AuthorizationException $refused) {
+            $this->addError('workflow', SectionReadOnlyException::said($refused) ?? Cast::string(__('admin.wfb.err_forbidden')));
 
             return false;
         } catch (EntryNotGovernedException) {
@@ -826,17 +866,19 @@ trait EditsPendingChange
      * The band above the form while the entry is live and its edits are held back (board 07): where
      * the change stands, what visitors see, and the moves this member may make — or the line that
      * says an edit will be held back, before there is a change. Null when edits go straight live.
+     * $readOnly (the plan does not give the section): no edit is asked for, and of a stored change's moves only
+     * reading, giving back and dropping it stay.
      *
      * @return array{tone: 'info'|'warning', icon: string, head: string, sub: string, acts: list<array{do: string, label: string, icon: string, soft: bool, why: string|null, key: string|null}>, ask: array{title: string, ok: string, lines: list<string>}, discard: list<string>, return: array{by: string}, diff: array{sub: string, rows: list<array{lang: string|null, label: string, now: string, seen: string}>}}|null
      */
-    private function changeBand(?Workflow $workflow, ?Entry $entry): ?array
+    private function changeBand(?Workflow $workflow, ?Entry $entry, bool $readOnly = false): ?array
     {
         if (! $entry instanceof Entry || $this->status !== 'published') {
             return null;
         }
         $change = $this->pendingChange($entry);
         $held = $workflow !== null || ! $this->mayPublish;
-        if ($change === null && ! $held) {
+        if ($change === null && ($readOnly || ! $held)) {
             return null;
         }
         $noun = $this->changeNoun();
@@ -851,13 +893,16 @@ trait EditsPendingChange
         $diff = $this->changeDiff($entry, $change);
         $langs = $this->localeNames(array_values(array_unique(array_filter(array_column($diff['rows'], 'code')))));
         $count = $diff['rows'] !== [] ? ' '.Cast::string(__('entries.chg.sub_count', ['n' => count($diff['rows']), 'langs' => $langs !== '' ? $langs : Locales::label($this->locale)])) : '';
-        $writer = $change->updated_by !== null ? User::query()->whereKey($change->updated_by)->value('name') : null;
-        $by = is_string($writer) ? $writer : Cast::string(__('entries.chg.someone'));
+        $by = $this->changeWriter($entry, $change);
         $at = app(SiteTime::class)->forDisplay($change->updated_at)?->format('H:i d/m') ?? '';
         $compare = $act('diff', 'entries.chg.btn_compare', 'ri-git-commit');
         $discard = $act('discard', 'entries.chg.btn_discard', 'ri-arrow-go-back');
         $resolver = app(EntryWorkflowResolver::class);
         $moves = $workflow !== null ? $resolver->changeMovesFor($workflow, $entry, $change, $this->user()) : [];
+        $reviews = $moves !== [];
+        if ($readOnly && $workflow !== null) {
+            $moves = array_values(array_filter($moves, static fn (WorkflowTransition $move): bool => app(SectionWrites::class)->allowsMoveTo($entry, $workflow->states->firstWhere('key', $move->to_state), ofChange: true)));
+        }
 
         $band = match (true) {
             $workflow === null && ! $this->mayPublish => ['tone' => 'info', 'icon' => 'ri-time',
@@ -871,10 +916,16 @@ trait EditsPendingChange
             ! $resolver->changeIsOpen($workflow, $change) => ['tone' => 'warning', 'icon' => 'ri-lock',
                 'head' => Cast::string(__('entries.chg.head_sent', ['noun' => $noun, 'by' => $by, 'at' => $at])),
                 'sub' => $old.' '.Cast::string(__('entries.chg.sub_locked')).$count,
-                'acts' => [...($moves !== [] ? [$compare] : []), ...$this->moveActs($workflow, $moves, $act),
+                'acts' => [...($reviews ? [$compare] : []), ...$this->moveActs($workflow, $moves, $act),
                     $act('discard', 'entries.chg.btn_discard', 'ri-arrow-go-back', false, Cast::string(__('entries.change_err_change_pending')))]],
             default => $this->openBand($entry, $change, $noun, $by, $at, $old, [$compare, $discard]),
         };
+
+        if ($readOnly) {
+            // nothing here says to edit on, to send or to update the website
+            $band['sub'] = $old.$count;
+            $band['acts'] = array_values(array_filter($band['acts'], static fn (array $act): bool => $act['do'] !== 'apply'));
+        }
 
         $draftLangs = $this->localeNames($diff['drafts']);
         $changeLangs = $this->localeNames(array_map('strval', array_keys($change->content['locales'])));
@@ -900,9 +951,17 @@ trait EditsPendingChange
             'return' => ['by' => $by],
             'diff' => [
                 'sub' => Cast::string(__('entries.chg.diff_sub', ['n' => count($diff['rows']), 'langs' => $langs !== '' ? $langs : $changeLangs])),
-                'rows' => array_map(static fn (array $row): array => ['lang' => $row['code'] !== null ? strtoupper($row['code']) : null, 'label' => $row['label'], 'now' => $row['now'], 'seen' => $row['seen']], $diff['rows']),
+                'rows' => array_map(static fn (array $row): array => ['lang' => $row['code'] !== null ? LangName::short($row['code']) : null, 'label' => $row['label'], 'now' => $row['now'], 'seen' => $row['seen']], $diff['rows']),
             ],
         ];
+    }
+
+    /** Who wrote the change, as SitePersonName names them. */
+    private function changeWriter(Entry $entry, EntryDraft $change): string
+    {
+        return $change->updated_by === null
+            ? Cast::string(__('entries.chg.someone'))
+            : (SitePersonName::named([$change->updated_by], $entry->site_id)[$change->updated_by] ?? SitePersonName::left());
     }
 
     /**
@@ -917,11 +976,11 @@ trait EditsPendingChange
             ? (app(WorkflowTrail::class)->lastMoves([$entry->id], WorkflowEngine::TARGET_CHANGE)[$entry->id] ?? null)
             : null;
         if ($last !== null && $last['note'] !== null && $last['to'] === $change->workflow_state) {
-            $who = $last['actor_id'] !== null ? User::query()->whereKey($last['actor_id'])->value('name') : null;
+            $who = SitePersonName::named([$last['actor_id']], $entry->site_id);
 
             return ['tone' => 'warning', 'icon' => 'ri-reply',
                 'head' => Cast::string(__('entries.chg.head_returned', [
-                    'by' => is_string($who) ? $who : __('entries.chg.someone'),
+                    'by' => $who[$last['actor_id'] ?? 0] ?? __('entries.chg.someone'),
                     'at' => app(SiteTime::class)->forDisplay($last['at'])?->format('H:i d/m') ?? $at,
                 ])),
                 'sub' => Cast::string(__('entries.chg.sub_returned', ['note' => Str::limit($last['note'], 300)])),
@@ -967,15 +1026,17 @@ trait EditsPendingChange
      */
     private function changeDiff(Entry $entry, EntryDraft $change): array
     {
-        $locales = array_map('strval', array_keys($change->content['locales']));
+        // every language, not only the change's: a share picture set here also drops the others' own
         /** @var Collection<string, EntryTranslation> $live */
-        $live = EntryTranslation::query()->where('entry_id', $entry->id)->whereIn('locale', $locales)->get()->keyBy('locale');
+        $live = EntryTranslation::query()->where('entry_id', $entry->id)->get()->keyBy('locale');
         $livePrimary = $this->type === 'post' ? ($this->storedCategories($entry)[0] ?? null) : null;
         $names = static fn (array $ids): array => array_map(Cast::string(...), TaxonomyTranslation::query()->whereIn('taxonomy_id', $ids)
             ->where('locale', app(SiteLocale::class)->default())->pluck('name', 'taxonomy_id')->all());
 
         // the covers named by id (a read only when one is)
-        $covers = MediaRefs::rows([$change->content['shared']['cover_media_id'] ?? null, $entry->cover_media_id]);
+        $covers = MediaRefs::rows([$change->content['shared']['cover_media_id'] ?? null, $entry->cover_media_id,
+            ...array_values($live->map(static fn (EntryTranslation $t): ?int => $t->og_image_id)->all()),
+            ...array_values(array_map(static fn (array $text): mixed => $text['og_image_id'] ?? null, $change->content['locales']))]);
 
         return app(PendingChangeDiff::class)->between($entry, $change, $live, $livePrimary, $names, app(SiteLocale::class)->enabled(), $covers);
     }

@@ -1672,6 +1672,7 @@ it('says each other refused reason in the dialog, titled by the move, writing no
                 DB::connection('pgsql_admin')->table('site_locales')->insert([
                     'site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now(),
                 ]);
+                app(SiteLocale::class)->forget(); // read before the insert: the notice of the publishing is in the reader's language
                 app(SaveEntryDraft::class)->handle($post->fresh(), $author, 'en', ['title' => 'English edit', 'slug' => 'english-edit']);
                 // English switched off on the site after the change was written in it
                 DB::connection('pgsql_admin')->table('site_locales')->where('site_id', 1)->where('locale', 'en')->update(['enabled' => false, 'is_public' => false]);

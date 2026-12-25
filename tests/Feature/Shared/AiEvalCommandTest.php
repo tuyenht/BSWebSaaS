@@ -1,12 +1,26 @@
 <?php
 
+use App\Modules\Shared\Ai\Console\WritePostEval;
+use App\Modules\Shared\Ai\PostWriterAgent;
 use App\Modules\Shared\Ai\TextTranslationAgent;
+use App\Modules\Shared\Ai\Writing\PostAudience;
+use App\Modules\Shared\Ai\Writing\PostBrief;
+use App\Modules\Shared\Ai\Writing\PostBriefLimits;
+use App\Modules\Shared\Ai\Writing\PostExtra;
+use App\Modules\Shared\Ai\Writing\PostKind;
+use App\Modules\Shared\Ai\Writing\PostLength;
+use App\Modules\Shared\Ai\Writing\PostTone;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\File;
+use Laravel\Ai\Responses\Data\Meta;
+use Laravel\Ai\Responses\Data\TextUsage;
+use Laravel\Ai\Responses\StructuredTextResponse;
+use Symfony\Component\Console\Output\BufferedOutput;
 
 /*
  * `php artisan ai:eval translate` (AI P0): the An Vinh samples (tests/Fixtures/ai-eval/translate,
  * vi → en/ja/zh) through each model, with the score, cost and latency printed per model and language.
- * The agent is faked: never a real call.
+ * `ai:eval write_post` writes a post for each brief of made-up companies. The agent is faked: never a real call.
  */
 
 beforeEach(function (): void {
@@ -124,4 +138,137 @@ it('keeps going and records the error when the repair call fails', function (): 
     $out = Artisan::output();
 
     expect($code)->toBe(0)->and($out)->toContain('RuntimeException')->toContain('vi → ja')->toContain('vi → zh');
+});
+
+/** An outline, a section and titles in order, by what the step was sent; $broken refuses the rows whose heading it is. */
+function aieFakePosts(string $text, ?string $broken = null, ArrayObject $calls = new ArrayObject): void
+{
+    PostWriterAgent::fake(function (string $prompt, $attachments, $provider, string $model) use ($text, $broken, $calls) {
+        $calls[] = $model;
+        $sent = json_decode($prompt, true);
+        $answer = match (true) {
+            isset($sent['digest']) && ! isset($sent['section']) => ['titles' => ['Bake bread at home', 'Bread without a machine', 'Your first loaf'], 'excerpt' => 'How to bake a first loaf at home with what is in the kitchen.'],
+            isset($sent['section']) => ['blocks' => $sent['section']['heading'] === $broken ? [] : [['kind' => 'paragraph', 'text' => $text]]],
+            default => ['rows' => array_map(static fn (int $i): array => ['heading' => "Part {$i} of baking", 'question' => 'What should be done first here?', 'points' => [], 'words' => 50, 'part' => 'none'], [1, 2, 3])],
+        };
+
+        return new StructuredTextResponse($answer, (string) json_encode($answer), new TextUsage(1_000, 100), new Meta('anthropic', $model));
+    });
+}
+
+/** @return array{int, string} */
+function aieWritePost(array $options = ['--force' => true], ?callable $run = null): array
+{
+    $dir = sys_get_temp_dir().'/ai-eval-write-post-'.getmypid();
+    File::ensureDirectoryExists($dir);
+    File::put($dir.'/bread.json', (string) json_encode(['topic' => 'Baking bread', 'kind' => 'social', 'language' => 'en', 'length' => 'short', 'extras' => []]));
+    File::put($dir.'/broken.json', '{"topic": ""}');
+    try {
+        $options = ['task' => 'write_post', '--fixtures' => $dir, '--model' => ['claude-sonnet-5-5'], ...$options];
+
+        return $run === null ? [Artisan::call('ai:eval', $options), Artisan::output()] : [$run($options), ''];
+    } finally {
+        File::deleteDirectory($dir);
+    }
+}
+
+it('writes a whole post for each brief and prints its words, tokens, cost and failed steps, before the job is switched on', function (): void {
+    $text = trim(str_repeat('knead the dough well ', 10));
+    aieFakePosts($text);
+    [$code, $out] = aieWritePost();
+
+    // 5 calls: 5,000 tokens in at 2 USD and 500 out at 10 USD per million
+    expect(config('bs-ai.write_post.enabled'))->toBeFalse()
+        ->and($code)->toBe(0)
+        ->and($out)->toMatch('/claude-sonnet-5-5\s*\|\s*bread\s*\|\s*120 \/ 150\s*\|\s*5\s*\|\s*0\s*\|\s*5000 \(0\)\s*\|\s*500\s*\|\s*0\.0150\s*\|\s*0\s*\|\s*\|/')
+        ->and($out)->toContain('1 brief(s) × 1 model(s) × 1 run(s) = 1 post(s), at most 28 paid provider calls. Models: claude-sonnet-5-5.')
+        ->and($out)->toContain('broken: no brief in the file, skipped.')
+        ->and($out)->not->toContain('knead');
+});
+
+it('goes on after a row that fails, names it, and counts the repair and the figures left', function (): void {
+    aieFakePosts(trim(str_repeat('knead the dough well ', 10)).' for 12 minutes', 'Part 2 of baking');
+    [$code, $out] = aieWritePost();
+
+    // each step once, the row that is refused twice
+    expect($code)->toBe(0)->and($out)->toMatch('/\|\s*86 \/ 150\s*\|\s*6\s*\|\s*1\s*\|[^\n]*\|\s*2\s*\|\s*row 2 unusable\s*\|/');
+});
+
+it('asks before it pays for posts, and starts nothing on a no or where nobody can answer', function (): void {
+    aieFakePosts(trim(str_repeat('knead the dough well ', 10)));
+
+    [$code, $out] = aieWritePost(['--no-interaction' => true]);
+    expect($code)->toBe(1)->and($out)->toContain('at most 28 paid')->toContain('Nothing was written and nothing paid for.')->toContain('--force');
+    aieWritePost(['--repeat' => 3, '--no-repair' => true], fn (array $options): int => $this->artisan('ai:eval', $options)
+        ->expectsOutputToContain('= 3 post(s), at most 42 paid')->expectsConfirmation('Start?', 'no')->assertExitCode(1)->run());
+    PostWriterAgent::assertNeverPrompted();
+
+    aieWritePost([], fn (array $options): int => $this->artisan('ai:eval', $options)->expectsConfirmation('Start?', 'yes')->assertExitCode(0)->run());
+    PostWriterAgent::assertPromptedTimes(5);
+});
+
+it('prints a post before the next one starts, so a run that stops keeps what was paid for', function (): void {
+    $calls = new ArrayObject;
+    aieFakePosts(trim(str_repeat('knead the dough well ', 10)), calls: $calls);
+    // the calls made so far, noted at each line of a post
+    $output = new class($calls) extends BufferedOutput
+    {
+        /** @var list<int> */
+        public array $made = [];
+
+        public function __construct(private readonly ArrayObject $calls)
+        {
+            parent::__construct();
+        }
+
+        protected function doWrite(string $message, bool $newline): void
+        {
+            if (str_starts_with($message, '| claude')) {
+                $this->made[] = count($this->calls);
+            }
+        }
+    };
+    aieWritePost([], fn (array $options): int => Artisan::call('ai:eval', [...$options, '--force' => true, '--repeat' => 2], $output));
+
+    expect($output->made)->toBe([5, 10]);
+});
+
+it('writes the rows that sum a post up after the others, with the post in short', function (): void {
+    $rows = [];
+    $text = str_repeat('Knead the dough well, let it rest and bake it until the crust is brown and hard all over. ', 6);
+    PostWriterAgent::fake(function (string $prompt) use (&$rows, $text): array {
+        $sent = json_decode($prompt, true);
+        if (isset($sent['section'])) {
+            $sums = $sent['section']['part'] === PostExtra::Summary->value;
+            $rows[] = [$sums, str_contains($sent['digest'] ?? '', 'Knead the dough')];
+
+            return ['blocks' => [$sums ? ['kind' => 'summary', 'items' => [$text]] : ['kind' => 'paragraph', 'text' => $text]]];
+        }
+
+        return isset($sent['digest'])
+            ? ['titles' => ['Bake bread at home', 'Bread without a machine', 'Your first loaf'], 'excerpt' => 'How to bake a first loaf at home with what is in the kitchen.']
+            : ['rows' => array_map(static fn (string $part): array => ['heading' => 'Baking the bread', 'question' => 'What should be done first here?', 'points' => [], 'words' => 50, 'part' => $part], [PostExtra::Summary->value, 'none', 'none'])];
+    });
+    $brief = new PostBrief('Baking bread', PostKind::Guide, PostAudience::Retail, PostTone::Plain, PostLength::Short, 'en', extras: [PostExtra::Summary]);
+    $line = WritePostEval::run('bread', $brief, 'claude-sonnet-5-5', false);
+
+    expect($rows)->toBe([[false, false], [false, false], [true, true]])->and(end($line))->toBe('');
+});
+
+it('asks a provider for no post without its key', function (): void {
+    config(['ai.providers.anthropic.key' => '']);
+    PostWriterAgent::fake();
+
+    expect(aieWritePost()[0])->toBe(1);
+    PostWriterAgent::assertNeverPrompted();
+});
+
+it('holds ten briefs the writer would take, of several kinds, one of them in English', function (): void {
+    $briefs = WritePostEval::briefs(base_path('tests/Fixtures/ai-eval/write_post'));
+    $limits = PostBriefLimits::configured();
+
+    expect($briefs)->toHaveCount(10)
+        ->and(array_map(static fn ($brief): ?object => $brief === null ? new stdClass : $limits->problem($brief), $briefs))->each->toBeNull()
+        ->and(array_unique(array_map(static fn ($brief): string => $brief->kind->value, array_values($briefs))))->toHaveCount(8)
+        ->and(array_count_values(array_map(static fn ($brief): string => $brief->language, array_values($briefs))))->toBe(['vi' => 9, 'en' => 1]);
 });

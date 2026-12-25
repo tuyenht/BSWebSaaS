@@ -8,7 +8,7 @@ export function csrfToken() {
 }
 
 /**
- * An image's pixel dimensions (best-effort) so register can persist width/height (anti-CLS).
+ * An image's pixel dimensions (best-effort) for the upload list; the server reads its own from the bytes.
  * Resolves {width, height} or null (non-image / unreadable).
  */
 export async function imageDimensions(file) {
@@ -156,8 +156,6 @@ export function usePipeline(uppy, cfg, AwsS3, XHRUpload) {
             body: JSON.stringify({
                 tempKey: file.meta.tempKey,
                 filename: file.name,
-                width: file.meta.width ?? null,
-                height: file.meta.height ?? null,
                 folder: file.meta.folder || null,
             }),
         });

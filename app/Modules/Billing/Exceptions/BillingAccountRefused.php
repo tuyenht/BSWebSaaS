@@ -7,7 +7,7 @@ namespace App\Modules\Billing\Exceptions;
 use RuntimeException;
 
 /**
- * A customer's invoice details (billing_accounts) that could not be saved for a reason staff, or later the
+ * A customer's invoice details (billing_accounts) that could not be saved for a reason staff, or the
  * customer, should read in plain words: a condition of the running system, never a programming error.
  * Nothing was written. The message IS the reason key; text() is the reason in the current language.
  *

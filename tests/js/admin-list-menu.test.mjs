@@ -81,7 +81,7 @@ test('a row\'s menu is built once from its own list\'s kit', () => {
     const tpl = document.getElementById('t');
     assert.equal(lm.build(tpl), true);
     const built = tpl.content.firstElementChild;
-    assert.equal(built.outerHTML, '<div role="menu"><a title="Bài <1>">x</a><hr></div>');
+    assert.equal(built.outerHTML, '<div role="menu"><a title="Bài &lt;1&gt;">x</a><hr></div>');
     assert.equal(built.querySelector('a').getAttribute('title'), 'Bài <1>');
     tpl.setAttribute('data-lm', '["entries","p",[],{}]');
     assert.equal(lm.build(tpl), true);

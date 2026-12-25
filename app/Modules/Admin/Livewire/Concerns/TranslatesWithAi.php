@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\Ai\AiTranslatable;
 use App\Modules\Admin\Support\Ai\AiTranslationRun;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Ai\AiWordsShort;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
@@ -20,7 +21,7 @@ use Throwable;
 
 /**
  * «Dịch sang N ngôn ngữ» and «Dịch bản X» on an editor's language bar (board 07 for posts and pages,
- * board 09 for products), with the month's AI words beside them («Còn N từ AI»).
+ * board 09 for products, board 15 for forms), with the month's AI words beside them («Còn N từ AI»).
  *
  * On the source version (the site's default language) the button names every EMPTY version; on an
  * empty version it names that one. On a version that holds text it is «Dịch lại bản X» (owner's decision
@@ -40,6 +41,11 @@ use Throwable;
  *    was the one open.
  * A version made this way is marked «AI vừa dịch — chưa kiểm» until it is saved (Ai\AiTranslationRun).
  *
+ * An editor whose versions are filled text by text (the form editor, an Ai\AiFillsMissing item) gives
+ * readAiBar() the words each version misses: the button then fills what is missing in any version, a half
+ * filled one too, says the words it uses, and never becomes «Dịch lại bản X». What AI writes there is on the
+ * website at once, so its privacy line asks to read it right after, not before publishing.
+ *
  * Synchronous on purpose, not a queued job: one language is one AI call of at most
  * bs-ai.translate.budget seconds, under Octane's 30 s request limit, and the member sees each version
  * as soon as it exists with no polling. A page too long for one call is refused before the call
@@ -51,17 +57,20 @@ use Throwable;
  * the stored item, the module's entitlement for products), takes languages only among the site's enabled
  * ones other than its default, and refuses while the form holds unsaved changes (AI translates the
  * SAVED source). Without the provider's key the button is drawn disabled with the reason and the
- * endpoints refuse. An editor that draws the plan's lock (aiLockable(): the product editor, board 09)
+ * endpoints refuse. An editor that draws the plan's lock (aiLockable(): the product editor, board 09, and the form editor, board 15)
  * shows «Dịch — đang khóa» while its plan gives no AI words and no paid lot is live, and its endpoints
- * refuse then too. Used by
- * the content editor (Entries\Editor) and the product editor (Catalog\Editor), whose properties
- * (`ulid`, `locale`, `multiLocale`) and hooks below it reads.
+ * refuse then too. Used by the content editor (Entries\Editor), the product editor (Catalog\Editor) and
+ * the form editor (Forms\FormEditor), whose properties (`ulid`, `locale`, `multiLocale`) and hooks below
+ * it reads.
  *
  * @phpstan-import-type Result from AiTranslationRun
  * @phpstan-import-type Plan from AiTranslationRun
  */
 trait TranslatesWithAi
 {
+    /** The sentence for no word left, asked once a request: who is offered to buy costs a permission read. */
+    private ?string $aiOutWords = null;
+
     /**
      * The AI button of the language bar (readAiBar), read with the bar; empty: no button.
      *
@@ -156,7 +165,7 @@ trait TranslatesWithAi
         $why = $this->aiRefusal($code);
         if ($why !== null || ! is_string($code)) {
             $message = Cast::string(__($why ?? 'entries.ai.err_language'));
-            $this->dispatch('bs-toast', text: $message, icon: 'error', stay: true);
+            $this->dispatch('bs-toast', text: $message, icon: 'error', stay: true, close: __('admin.close'));
 
             return self::aiRefused($message);
         }
@@ -164,7 +173,7 @@ trait TranslatesWithAi
         $confirmed = $replace === true && is_string($version) && $version !== '' ? $version : null;
         $result = app(AiTranslationRun::class)->run($this->aiItem(), app(SiteLocale::class)->default(), $code, $confirmed);
         if (! $result['ok']) {
-            $this->dispatch('bs-toast', text: $result['message'], icon: 'error', stay: true);
+            $this->dispatch('bs-toast', text: $result['message'], icon: 'error', stay: true, close: __('admin.close'));
 
             return $result;
         }
@@ -190,7 +199,8 @@ trait TranslatesWithAi
 
     /**
      * Why $code cannot be translated into now (a lang key), or null: an item saved, a site in several
-     * languages, $code one of its enabled ones other than the default, AI on, the plan or a paid lot giving AI
+     * languages, $code one of its enabled ones other than the default, the item open to changes under the
+     * website's plan (aiClosed()), AI on, the plan or a paid lot giving AI
      * words where the editor draws its lock, and no unsaved change.
      */
     private function aiRefusal(mixed $code): ?string
@@ -199,6 +209,10 @@ trait TranslatesWithAi
         if ($this->ulid === null || ! $this->multiLocale || ! is_string($code)
             || $code === $languages->default() || ! in_array($code, $languages->enabled(), true)) {
             return 'entries.ai.err_language';
+        }
+        $closed = $this->aiClosed();
+        if ($closed !== null) {
+            return $closed;
         }
         if (! AiGateway::enabled(AiTask::Translate)) {
             return 'entries.ai.off';
@@ -220,13 +234,19 @@ trait TranslatesWithAi
      * The button as the bar draws it: its words, the versions it fills, why it is off, and the month's
      * AI words (one query, only while AI is on). Empty for a member who may not edit this item
      * ($mayEdit, asked only while AI is on). Where the editor draws the plan's lock (aiLockable()) and
-     * the plan gives no AI words and no paid lot does, `locked` (board 09 «Dịch — đang khóa»), with no quota.
+     * the plan gives no AI words and no paid lot does, `locked` (boards 09 and 15 «Dịch — đang khóa»), with no quota.
+     *
+     * $missing: the AI words each version still needs, by language, from an editor whose versions are filled
+     * text by text (board 15); null for one that fills whole empty versions. `targets` then names every
+     * version the button may ever fill from here, whatever each misses now: the plan leaves out the complete
+     * ones, so a bar drawn before a save made a text missing still asks for the right versions.
      *
      * @param  Closure(): bool  $mayEdit
      * @param  list<array{code: string, label: string, kind: string, done: int, total: int, href: string, current: bool, source: bool, public: bool, live: bool}>  $items
+     * @param  array<string, int>|null  $missing
      * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, left?: int|null, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>, locked?: bool}
      */
-    private function readAiBar(Closure $mayEdit, array $items, ?Model $owner = null): array
+    private function readAiBar(Closure $mayEdit, array $items, ?Model $owner = null, ?array $missing = null): array
     {
         // AI off: the button is drawn disabled with the reason, at no cost (no query); on, it is drawn
         // only for a member who may edit this item, with the month's words read beside it
@@ -242,7 +262,7 @@ trait TranslatesWithAi
             if ($item['current']) {
                 $current = $item;
             }
-            if (! $item['source'] && $item['kind'] === 'empty') {
+            if (! $item['source'] && ($missing === null ? $item['kind'] === 'empty' : ($missing[$item['code']] ?? 0) > 0)) {
                 $empty[] = $item['code'];
             }
         }
@@ -259,9 +279,14 @@ trait TranslatesWithAi
         } else {
             // an empty version is filled; one that holds text is translated again once confirmed
             $targets = [$current['code']];
-            $label = Cast::string(__($current['kind'] === 'empty' ? 'entries.ai.to_one' : 'entries.ai.again_one', ['lang' => $current['label']]));
+            $label = Cast::string(__($missing !== null || $current['kind'] === 'empty' ? 'entries.ai.to_one' : 'entries.ai.again_one', ['lang' => $current['label']]));
         }
-        $replace = ! $current['source'] && $current['kind'] !== 'empty';
+        $replace = $missing === null && ! $current['source'] && $current['kind'] !== 'empty';
+        $cost = 0;
+        if ($missing !== null) {
+            $cost = array_sum($current['source'] ? array_intersect_key($missing, array_flip($empty)) : [$missing[$current['code']] ?? 0]);
+            $targets = $current['source'] ? array_values(array_diff(array_column($items, 'code'), [$current['code']])) : $targets;
+        }
         $effect = $replace ? $this->aiAgainEffect($current['code'], $owner) : '';
         $note = $replace ? $this->aiAgainNote(false, $effect) : '';
 
@@ -282,11 +307,15 @@ trait TranslatesWithAi
         } elseif ($state !== null) {
             ['quota' => $quota, 'quotaTip' => $quotaTip, 'low' => $low] = self::aiQuotaWords($state);
             if ($state['left'] <= 0) {
-                $why = Cast::string(__('entries.ai.err_out'));
+                $why = $this->aiOutWords ??= AiWordsShort::out();
             }
         }
         if ($why === null && $targets === []) {
             $why = Cast::string(__('entries.ai.none_empty'));
+        }
+        $left = $state['left'] ?? 0;
+        if ($why === null && $missing !== null && ($cost === 0 || $cost > $left)) {
+            $why = Cast::string($cost === 0 ? __('form_builder.ai.none') : __('form_builder.ai.short', self::aiCostWords($cost, $left)));
         }
         $source = LangBar::name(app(SiteLocale::class)->default());
         $tip = $replace
@@ -298,14 +327,16 @@ trait TranslatesWithAi
             'targets' => $targets,
             'names' => $names,
             'why' => $why,
-            'tip' => Cast::string(__($tip, ['source' => $source, 'lang' => $current['label']])),
+            'tip' => Cast::string($missing !== null
+                ? __('form_builder.ai.tip', self::aiCostWords($cost, max(0, $left - $cost)))
+                : __($tip, ['source' => $source, 'lang' => $current['label']])),
             'quota' => $quota,
             'quotaTip' => $quotaTip,
             'low' => $low,
             // the month's words whenever they were read (locked too), so the editor never reads them twice
             'left' => $state['left'] ?? null,
             'busy' => Cast::string(__($replace ? 'entries.ai.busy_again' : 'entries.ai.busy')),
-            'privacy' => Cast::string(__('entries.ai.privacy')),
+            'privacy' => Cast::string(__($missing !== null ? 'form_builder.ai.privacy' : 'entries.ai.privacy')),
             // on the source version a run fills every empty version, one part per language, side by side
             'many' => $current['source'],
             // «Dịch lại bản X»: asked first (the editor's confirmation), `:words` filled in from the plan
@@ -339,6 +370,12 @@ trait TranslatesWithAi
         ];
     }
 
+    /** @return array{words: string, left: string} */
+    private static function aiCostWords(int $cost, int $left): array
+    {
+        return ['words' => number_format($cost, 0, ',', '.'), 'left' => number_format($left, 0, ',', '.')];
+    }
+
     /**
      * The plan has no AI assistant and no paid lot stands in for it: a customer who bought words uses them.
      *
@@ -346,31 +383,20 @@ trait TranslatesWithAi
      */
     private static function aiNoWords(array $state): bool
     {
-        return $state['limit'] <= 0 && $state['left'] <= 0;
+        return AiWordQuota::none($state);
     }
 
     /**
      * The month's words as the bar says them: the chip, its tooltip, and whether few are left. The
-     * tooltip's «đã dùng» is what the month's allowance paid, beside the allowance; what is left counts
-     * the paid lots too.
+     * tooltip's «đã dùng» is what the month's allowance paid, beside the allowance; the paid words left
+     * stand on their own while there are some. The chip counts both.
      *
      * @param  array{used: int, limit: int, left: int, from_lots: int, lots_left: int}  $state
      * @return array{quota: string, quotaTip: string, low: bool}
      */
     private static function aiQuotaWords(array $state): array
     {
-        $left = number_format($state['left'], 0, ',', '.');
-
-        return [
-            'quota' => Cast::string(__($state['left'] > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => $left])),
-            'quotaTip' => Cast::string(__('entries.ai.quota_tip', [
-                'limit' => number_format($state['limit'], 0, ',', '.'),
-                'used' => number_format($state['used'] - $state['from_lots'], 0, ',', '.'),
-                'left' => $left,
-            ])),
-            // few: a fifth or less of what the month had, the paid words counted
-            'low' => $state['limit'] + $state['from_lots'] + $state['lots_left'] >= $state['left'] * 5,
-        ];
+        return AiWordQuota::labels($state);
     }
 
     /**
@@ -385,7 +411,7 @@ trait TranslatesWithAi
         }
         $this->aiBar = ['left' => $state['left'], ...self::aiQuotaWords($state)] + $this->aiBar;
         if ($state['left'] <= 0) {
-            $this->aiBar['why'] = Cast::string(__('entries.ai.err_out'));
+            $this->aiBar['why'] = $this->aiOutWords ??= AiWordsShort::out();
         }
     }
 
@@ -409,6 +435,9 @@ trait TranslatesWithAi
     /** The editor's gate of a change to the stored item (403 / 404 otherwise). */
     abstract private function aiAuthorize(): void;
 
+    /** Why the website's plan takes no change to this item (a lang key), so no AI word is spent on it; null when it does. */
+    abstract private function aiClosed(): ?string;
+
     /** The stored item the editor shows, as the AI run fills it. */
     abstract private function aiItem(): AiTranslatable;
 
@@ -421,6 +450,6 @@ trait TranslatesWithAi
     /** Read the language bar (and the AI button) again after a version was written. */
     abstract private function aiRefreshBar(): void;
 
-    /** Whether the editor draws the plan's lock while its plan gives no AI words and no paid lot is live (board 09). */
+    /** Whether the editor draws the plan's lock while its plan gives no AI words and no paid lot is live (boards 09 and 15). */
     abstract private function aiLockable(): bool;
 }

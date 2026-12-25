@@ -98,6 +98,7 @@ if (wait && resend) {
 // Nothing changes how it looks.
 const once = [...document.querySelectorAll('form[data-su-once]')];
 once.forEach((form) => {
+    let timer;
     form.addEventListener('submit', (e) => {
         if (e.defaultPrevented) {
             return;
@@ -109,7 +110,9 @@ once.forEach((form) => {
         form.dataset.suSent = '1';
         // The button itself stays enabled: a stopped or failed send must never leave it dead, and a
         // greyed button is not on the board. Stop or Esc can be followed by a fresh press after a moment.
-        window.setTimeout(() => delete form.dataset.suSent, 8000);
+        // Counted from the newest send: one the bot check held first (sf-turnstile.js) starts the wait again.
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => delete form.dataset.suSent, 8000);
     });
 });
 window.addEventListener('pageshow', () => {

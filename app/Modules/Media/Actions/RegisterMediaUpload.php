@@ -48,7 +48,7 @@ final readonly class RegisterMediaUpload
      * @param  int|null  $folderId  the folder a new file goes in (resolved by the caller inside this site);
      *                              a file already here keeps the folder it has
      */
-    public function handle(string $tempKey, string $filename, ?int $createdBy = null, ?int $width = null, ?int $height = null, string $collection = 'library', bool $mayRestore = false, ?int $folderId = null): Media
+    public function handle(string $tempKey, string $filename, ?int $createdBy = null, string $collection = 'library', bool $mayRestore = false, ?int $folderId = null): Media
     {
         MediaKey::assertConfigured(); // fail loud + clean if the R2 disk has no bucket/creds (.env drift)
 
@@ -99,6 +99,7 @@ final readonly class RegisterMediaUpload
 
         // 8) Persist — BelongsToSite stamps site_id; createOrFirst is race-safe on (site,collection,hash).
         // 9) Count a row really created into the library's storage total, as the last write.
+        [$width, $height] = $upload->dimensions(); // read from the bytes, never told by the browser
         $create = function () use ($collection, $hash, $slug, $finalKey, $filename, $mime, $upload, $width, $height, $createdBy, $folderId): Media {
             $media = Media::query()->createOrFirst(
                 ['collection' => $collection, 'hash' => $hash],

@@ -271,26 +271,113 @@ it('tells the member when the sitemap address is copied, and gives it to copy by
     });
 });
 
-it('keeps the sitemap task without an address to copy while «Tạo sitemap.xml tự động» is off, the settings page following its switch', function (): void {
+/** The markup of the sitemap task alone. */
+function ggSitemapRow(string $html): string
+{
+    expect(preg_match('~data-google-step="s".*?(?=data-google-step="g")~s', $html, $row))->toBe(1);
+
+    return $row[0];
+}
+
+it('asks for the sitemap switch instead of an address while «Tạo sitemap.xml tự động» is off, on both screens', function (): void {
     $admin = ggMember();
     ggOwnDomain();
     ggSetting('seo', 'config', ['sitemap' => false]);
 
+    $dashboard = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->getContent();
+    $settings = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(SeoSettings::class)->html());
+
+    foreach ([$dashboard, $settings] as $html) {
+        $row = ggSitemapRow($html);
+        expect($row)->toContain('Gửi sitemap cho Google')
+            ->toContain('Sitemap đang tắt nên chưa có địa chỉ để gửi cho Google. Bật “Tạo sitemap.xml tự động” trước, rồi quay lại làm việc này.')
+            ->toContain('Chờ bật sitemap')
+            ->toContain('text-warning-text')
+            ->toContain('aria-label="Bật sitemap: mở công tắc “Tạo sitemap.xml tự động”"')
+            ->not->toContain('Chưa làm')
+            ->not->toContain('sitemap.xml</p>')
+            ->not->toContain('sitemapCopied')
+            ->not->toContain('search.google.com')
+            ->not->toContain('markGoogleStep');
+    }
+    expect(ggSitemapRow($dashboard))->toContain('href="http://a.test/admin/settings/seo?open=sitemap"')
+        ->and(ggSitemapRow($settings))->toContain("\$dispatch('seo-show-sitemap')")
+        ->and($settings)->toContain('x-on:seo-show-sitemap="showSitemap()"')
+        ->toContain('id="seo-sitemap"');
+});
+
+it('opens the settings page at the sitemap switch from «Bật sitemap», without flipping it', function (): void {
+    $admin = ggMember();
+    ggOwnDomain();
+    ggSetting('seo', 'config', ['sitemap' => false]);
+
+    $this->actingAs($admin)->get('http://a.test/admin/settings/seo?open=sitemap')->assertOk()
+        ->assertSeeHtml("open: 'advanced'")
+        ->assertSeeHtml('x-init="showSitemap()"')
+        ->assertSeeHtml('id="seo-sitemap" class="switch hit-area" role="switch" aria-checked="false"');
+
+    $this->actingAs($admin)->get('http://a.test/admin/settings/seo')->assertOk()
+        ->assertSeeHtml("open: 'google'")
+        ->assertDontSeeHtml('x-init="showSitemap()"');
+});
+
+it('counts a marked sitemap task as not done while the sitemap is off, and keeps the mark', function (): void {
+    $admin = ggMember();
+    ggOwnDomain();
+    ggSetting('storefront', 'verification', ['google' => ['on' => true, 'token' => str_repeat('a', 24)]]);
+    ggSetting('seo', 'google_steps', ['marks' => ['s' => true, 'g' => true], 'hidden' => true]);
+    ggSetting('seo', 'config', ['sitemap' => false]);
+
     $html = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()
-        ->assertSee('Gửi sitemap cho Google')
-        ->assertSeeHtml('href="https://search.google.com/search-console/sitemaps"')
-        ->assertSee('Đánh dấu đã xong: Gửi sitemap cho Google')
-        ->assertDontSee('https://anvinh.test/sitemap.xml')
-        ->assertDontSee('Sao chép địa chỉ sitemap')
+        ->assertSee('Đã xong 2/3 việc chính.')
+        ->assertDontSee('Đã xong cả 3 việc chính.')
+        ->assertDontSee('Ẩn danh sách này')
         ->getContent();
-    expect($html)->not->toContain('sitemapCopied');
+    expect($html)->toContain('data-google-step="s" data-done="false"'); // put away before, shown again
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(Dashboard::class)
+            ->call('markGoogleStep', 's', false)
+            ->call('hideGoogleSteps')
+            ->assertSee('Chờ bật sitemap');
+    });
+    expect(ggStored())->toEqual(['marks' => ['s' => true, 'g' => true], 'hidden' => true]);
+
+    ggSetting('seo', 'config', ['sitemap' => true]);
+    $this->actingAs($admin)->get('http://a.test/admin')->assertOk()
+        ->assertDontSee('Gửi sitemap cho Google')
+        ->assertDontSee('Chờ bật sitemap'); // done again, so put away again
+});
+
+it('follows the sitemap switch of the draft, and marks nothing while the row shows it off', function (): void {
+    $admin = ggMember();
+    ggOwnDomain();
+    ggSetting('seo', 'google_steps', ['marks' => ['s' => true]]);
 
     app(Tenancy::class)->enter(1, function () use ($admin): void {
         Livewire::actingAs($admin)->test(SeoSettings::class)
-            ->assertDontSee('https://anvinh.test/sitemap.xml')
-            ->call('toggleSitemap')
+            ->assertSee('Đã xong 1/3 việc chính.')
             ->assertSee('https://anvinh.test/sitemap.xml')
-            ->assertSee('Sao chép địa chỉ sitemap');
+            ->call('toggleSitemap')
+            ->assertSee('Chờ bật sitemap')
+            ->assertSee('Đã xong 0/3 việc chính.')
+            ->assertDontSee('https://anvinh.test/sitemap.xml')
+            ->call('markGoogleStep', 's', false)
+            ->call('toggleSitemap')
+            ->assertDontSee('Chờ bật sitemap')
+            ->assertSee('Đã xong 1/3 việc chính.')
+            ->assertSee('Bỏ đánh dấu: Gửi sitemap cho Google');
+    });
+    expect(ggStored()['marks']['s'])->toBeTrue();
+
+    // stored off, on in the draft: the row is back at once, with its mark
+    ggSetting('seo', 'config', ['sitemap' => false]);
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(SeoSettings::class)
+            ->assertSee('Đã xong 0/3 việc chính.')
+            ->call('toggleSitemap')
+            ->assertSee('Đã xong 1/3 việc chính.')
+            ->assertSee('Bỏ đánh dấu: Gửi sitemap cho Google');
     });
 });
 

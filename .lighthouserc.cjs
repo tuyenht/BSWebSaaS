@@ -36,7 +36,8 @@ module.exports = {
       // contact cards) and /ban-tin (a news card grid with child-category chips).
       url: [`${origin}/`, `${origin}/lien-he`, `${origin}/tin-tuc`, `${origin}/do-kiem`, `${origin}/ban-tin`,
         `${origin}/khanh-thanh-xuong-moi`, `${origin}/do-kiem-gioi-thieu`, `${origin}/do-kiem-noi-dung`, `${origin}/do-kiem-thuong-mai`,
-        `${origin}/dao-tao-may-5-truc`, `${origin}/do-ga-kiem-tap-lo`, `https://${consentHost}/`],
+        `${origin}/dao-tao-may-5-truc`, `${origin}/do-ga-kiem-tap-lo`,
+        `${origin}/van-ban`, `${origin}/quyet-dinh-15-2026-qd-tp`, `https://${consentHost}/`],
       numberOfRuns: 3,
       // No startServerCommand: the job's "Serve the storefront over HTTP/2 + TLS" step has already
       // started PHP's built-in server behind scripts/cwv-serve.php (gzips HTML, CSS and JS the way
@@ -62,6 +63,8 @@ module.exports = {
         // Joined 08/12 at the owner's request: a post in a child category and a product's page. LCP and JS warn until
         // their own CI samples show headroom; accessibility, best practices and SEO gate at 100 from today.
         { matchingUrlPattern: '/(dao-tao-may-5-truc|do-ga-kiem-tap-lo)$', assertions: budgets('warn') },
+        // The list of official documents and one document's page: LCP and JS warn until their own CI samples show headroom.
+        { matchingUrlPattern: '/(van-ban|quyet-dinh-15-2026-qd-tp)$', assertions: budgets('warn') },
         // Joined with the consent bar's site: its home, with the bar a first-time visitor sees. LCP and JS warn until its
         // own CI samples show headroom.
         { matchingUrlPattern: `^https://${esc(consentHost)}/$`, assertions: budgets('warn') },

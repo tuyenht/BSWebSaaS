@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\VideoEmbed;
 use App\Modules\Tenancy\Context\OwnHosts;
 use App\Modules\Theme\Chrome\BranchMap;
 use App\Modules\Theme\Chrome\StorefrontChrome;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Seo\DescriptionFallback;
@@ -50,6 +51,7 @@ final readonly class PageRenderer
      */
     public function scriptFlags(array $body): array
     {
+        $body = HiddenBlocks::body($body);
         $flags = [];
         if ((self::sliderHints($body, null, $this->media)['sliderScript'] ?? false) || self::hasRails($body)) {
             $flags['sliderScript'] = true;
@@ -80,7 +82,11 @@ final readonly class PageRenderer
     {
         /** @var view-string $layout a theme layout name (TemplateResolver) */
         $layout = $this->templates->layoutFor($type, $templateOverride, $categoryTemplate);
-        $leadBlock = $this->blocks->leadType($body);
+        // What a visitor gets leads the page and describes it; the builder's own frame also draws the
+        // hidden blocks, and gets the scripts they need.
+        $visible = HiddenBlocks::body($body);
+        $body = HiddenBlocks::drawn($body);
+        $leadBlock = $this->blocks->leadType($visible);
         // The blocks of the slots around the page (LayoutSlots) are drawn with the body; the scripts
         // they need load like the body's own.
         $slots = self::slots($extra);
@@ -92,9 +98,9 @@ final readonly class PageRenderer
         // The slider script also drives the list rows (a list block that carries the display group).
         $extra += self::hasRails($scripts) ? ['sliderScript' => true] : [];
         // FAQPage structured data from the question blocks the page draws (body and slots).
-        $extra += ($faq = self::faqLd($scripts)) !== null ? ['faqLd' => $faq] : [];
+        $extra += ($faq = self::faqLd(HiddenBlocks::body($scripts))) !== null ? ['faqLd' => $faq] : [];
         // The scroll-in motion script loads only on a page with a block that moves.
-        $extra += $this->blocks->moves($body) || ($slots['blocks'] !== [] && $this->blocks->moves(['blocks' => self::slotBlockList($slots['blocks'])], true)) ? ['sectionsScript' => true] : [];
+        $extra += $this->blocks->moves($visible) || ($slots['blocks'] !== [] && $this->blocks->moves(['blocks' => self::slotBlockList($slots['blocks'])], true)) ? ['sectionsScript' => true] : [];
         // The click-to-load video script loads only on a page with a video it can play.
         $extra += self::playsVideo($scripts) || $this->blocks->playsRichVideo($scripts) ? ['videoScript' => true] : [];
         // The count-up script loads only on a page with a stats block that holds a number.
@@ -222,7 +228,7 @@ final readonly class PageRenderer
     {
         $blocks = [];
         foreach (is_array($extra['slotBlocks'] ?? null) ? $extra['slotBlocks'] : [] as $slot => $list) {
-            $kept = array_values(array_filter(is_array($list) ? $list : [], 'is_array'));
+            $kept = array_values(array_filter(is_array($list) ? HiddenBlocks::visible($list) : [], 'is_array'));
             if (is_string($slot) && $kept !== []) {
                 $blocks[$slot] = $kept;
             }
@@ -312,12 +318,13 @@ final readonly class PageRenderer
      * site's default in the page's language; the head falls back to the brand description), and
      * `noindex, nofollow` on every page while the site is hidden from search engines (over any
      * robots line the page asked for). The page's language and the site's name come from the
-     * chrome the controller already resolved: no query here.
+     * chrome the controller already resolved: no query here. `readableByAi`: whether the head may name
+     * the page's Markdown reading and the website's llms.txt.
      *
      * @param  array{title?: string|null, description?: string|null, home?: bool, pageTitle?: string}  $seo  `pageTitle`: the name the title template is given when it differs from the heading (a parent added to keep titles unique)
      * @param  array<string, mixed>  $extra
      * @param  string|null  $fallback  the page's own words (DescriptionFallback), the head's last choice of description
-     * @return array{seoTitle: string, seoDescription: string|null, seoFallback: string|null, robots?: string}
+     * @return array{seoTitle: string, seoDescription: string|null, seoFallback: string|null, readableByAi: bool, robots?: string}
      */
     private function head(array $seo, string $title, array $extra, ?string $fallback = null): array
     {
@@ -326,6 +333,7 @@ final readonly class PageRenderer
             'seoTitle' => $this->seo->title($seo['title'] ?? null, $seo['pageTitle'] ?? $title, $seo['home'] ?? false, $locale, Cast::string(data_get($extra, 'brand.name'))),
             'seoDescription' => $this->seo->description($seo['description'] ?? null, $locale),
             'seoFallback' => $fallback === null || $fallback === '' ? null : $fallback,
+            'readableByAi' => $this->seo->readableByAi(),
         ];
         if (! $this->seo->indexable()) {
             $head['robots'] = SiteSeo::HIDDEN;
@@ -519,7 +527,7 @@ final readonly class PageRenderer
             if (! is_array($block) || ! is_string($block['type'] ?? null)) {
                 continue;
             }
-            $isLead = ! $leadFound && $block['type'] === $leadType;
+            $isLead = ! $leadFound && ! HiddenBlocks::is($block) && $block['type'] === $leadType;
             $leadFound = $leadFound || $isLead;
             if ($block['type'] !== 'page_header') {
                 continue;

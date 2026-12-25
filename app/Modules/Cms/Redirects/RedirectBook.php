@@ -36,6 +36,8 @@ use LogicException;
  * the website may ($external: the member holds the right and the website's switch is on), another
  * website's address, stored exactly as SafeLink::externalHttps() gives it. An old address under a
  * path the application's own routes use (sign-in, /admin…: RedirectRules::reservedFrom) is refused.
+ * So is an old address of a default-language redirect that starts with another public language: the
+ * storefront opens it as that language's address, so the redirect could never run.
  * Every change that makes, alters or removes a redirect to another website leaves an audit row
  * (who, from, to) in the same transaction: the change does not happen unaudited.
  */
@@ -73,10 +75,24 @@ final class RedirectBook
         if ($path === null) {
             return null;
         }
-        $path = (string) preg_replace('/[?#].*\z/s', '', $path);
-        $path = mb_strtolower($path);
 
-        return $path === '/' ? '/' : rtrim($path, '/');
+        return RedirectRules::lookupPath($path);
+    }
+
+    /**
+     * Where the storefront looks next when it follows a row to the stored new address $to; null for another
+     * website. The row's own language code is already off a stored address: a further one is part of the path,
+     * except the default language's, which changes nothing however often it stands there.
+     *
+     * @param  list<string>  $hosts
+     */
+    private function leadsTo(string $to, string $locale, array $hosts): ?string
+    {
+        if (! SafeLink::isSitePath($to)) {
+            return $this->oldPath($to, $locale, $hosts);
+        }
+
+        return RedirectRules::lookupPath($locale === $this->locales->default() ? RedirectRules::withoutCode($to, $locale, every: true) : $to);
     }
 
     /**
@@ -127,6 +143,9 @@ final class RedirectBook
             $errors['from'] = __('admin.rd.err_from_site');
         } elseif ($this->rules->reservedFrom($from)) {
             $errors['from'] = __('admin.rd.err_from_system');
+        } elseif ($locale === $this->locales->default() && $this->locales->isPublic(explode('/', trim($from, '/'))[0])) {
+            // the default language's own code is off by now (oldPath): the storefront opens this as that language's address
+            $errors['from'] = __('admin.rd.err_from_prefixed');
         }
         if (trim($toRaw) === '') {
             $errors['to'] = __('admin.rd.err_to_empty');
@@ -144,7 +163,7 @@ final class RedirectBook
 
         $selfId = $ulid === null ? null : $this->find($ulid, false)?->id;
         $lookup = $ulid === null ? $lookup : null;
-        if ($from === $this->oldPath($to, $locale, $hosts)) {
+        if ($from === $this->leadsTo($to, $locale, $hosts)) {
             return ['to' => __('admin.rd.err_same')];
         }
 
@@ -186,7 +205,7 @@ final class RedirectBook
                 $next = [];
                 foreach ($frontier as $path) {
                     $to = $lookup->next($locale, $path);
-                    $at = $to === null ? null : $this->oldPath($to, $locale, $hosts);
+                    $at = $to === null ? null : $this->leadsTo($to, $locale, $hosts);
                     if ($at !== null && ! $lookup->has($locale, $at)) {
                         $next[] = $at;
                     }
@@ -485,14 +504,14 @@ final class RedirectBook
     private function loopThrough(string $locale, string $from, string $to, ?int $self, array $hosts, ?RedirectLookup $lookup): ?array
     {
         $chain = [$from, $to];
-        $at = $this->oldPath($to, $locale, $hosts);
+        $at = $this->leadsTo($to, $locale, $hosts);
         for ($hop = 0; $hop < self::CHAIN_MAX && $at !== null; $hop++) {
             $next = $this->nextOf($locale, $at, $self, $lookup);
             if ($next === null) {
                 return null;
             }
             $chain[] = $next;
-            $at = $this->oldPath($next, $locale, $hosts);
+            $at = $this->leadsTo($next, $locale, $hosts);
             if ($at === $from) {
                 return $chain;
             }
@@ -516,7 +535,8 @@ final class RedirectBook
     /**
      * What a person typed or pasted, as a path of this site in the row's language: spaces trimmed
      * (inner ones become "-"), the site's own scheme and host taken off, a leading "/" added, the
-     * language prefix of a non-default language taken off, non-ASCII letters percent-encoded.
+     * language's own code in front taken off (the default language's too: the storefront looks an
+     * address up without it), non-ASCII letters percent-encoded.
      * Null for an address on another website.
      *
      * @param  list<string>  $hosts
@@ -542,17 +562,13 @@ final class RedirectBook
             return $this->sitePath('//'.$value, $locale, $hosts);
         }
 
-        $value = '/'.ltrim($value, '/');
-        if ($locale !== $this->locales->default()) {
-            $prefix = '/'.$locale;
-            if (strcasecmp($value, $prefix) === 0) {
-                $value = '/';
-            } elseif (str_starts_with(strtolower($value), $prefix.'/')) {
-                $value = substr($value, strlen($prefix));
-            }
+        $value = RedirectRules::withoutCode('/'.ltrim($value, '/'), $locale, every: $locale === $this->locales->default());
+        // a browser resolves "." and ".." before it asks, so such an address would never be looked up as stored
+        if (preg_match('~\A[^?#]*/(?:\.|%2e){1,2}(?:[/?#]|\z)~i', $value) === 1) {
+            return null;
         }
 
-        return (string) preg_replace_callback('/[^\x21-\x7E]/u', static fn (array $c): string => rawurlencode($c[0]), $value);
+        return RedirectRules::encoded($value);
     }
 
     /** @param  list<string>  $hosts */

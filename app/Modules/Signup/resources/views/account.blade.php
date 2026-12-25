@@ -1,16 +1,14 @@
 {{--
-    Step 1 «Tạo tài khoản» (board 1a/1c; errors 1b): each error under its field, one summary line at
+    Step 1 «Tạo tài khoản» (board 1a/1c; errors 1b, 1e, 1f): each error under its field, one summary line at
     the top of the card (role=alert), the cursor in the first field to fix. Both ticks start empty;
-    the second is optional. «Email này đã có tài khoản» shows only after that address's code was
+    the second is optional. «Tiếp tục với Google» only when the platform has its Google app ready. «Email này đã có tài khoản» shows only after that address's code was
     proved (step 2 sends the person back here): the form itself answers a used and a new address alike.
 --}}
 @extends('signup::layout', ['title' => __('signup.page.account.title')])
 
 @section('card')
 @php
-    $link = static fn (?string $url, string $text, bool $newTab = false): string => $url === null
-        ? e($text)
-        : '<a class="su-lk" href="'.e($url).'"'.($newTab ? ' target="_blank" rel="noopener"' : '').'>'.e($text).'</a>';
+    $link = static fn (?string $url, string $text): string => $url === null ? e($text) : '<a class="su-lk" href="'.e($url).'">'.e($text).'</a>';
     $bad = [
         'name' => $errors->has('name'),
         'email' => $emailTaken || $errors->has('email'),
@@ -23,19 +21,22 @@
     $form = $errors->first('form') ?: ($gone ? __('signup.page.error.gone') : '');
     $described = static fn (string $field, string ...$more): string => trim(implode(' ', [...$more, ($bad[$field] ?? false) ? 'su-'.$field.'-err' : '']));
 @endphp
+@include('signup::partials.steps', ['current' => 1])
+<h1 class="su-h">{{ __('signup.page.account.title') }}</h1>
+<p class="su-ld">{{ __('signup.page.account.lead') }}</p>
+
+@if ($form !== '' || $toFix > 0)
+    <div class="su-al su-al--bad" role="alert">
+        @include('signup::partials.icon', ['name' => $form === __('signup.page.error.ip_limit') ? 'clock' : 'alert'])
+        <span>{{ \App\Modules\Signup\Http\Controllers\SignupController::withSupport(trim($form.' '.($toFix > 0 ? trans_choice('signup.page.account.to_fix', $toFix, ['count' => $toFix]) : ''))) }}</span>
+    </div>
+@endif
+
+@if ($googleReady)
+    @include('signup::partials.google-button', ['label' => __('signup.page.google.button'), 'or' => __('signup.page.google.or_fill')])
+@endif
 <form method="post" action="{{ route('signup.store') }}" novalidate data-su-once>
     @csrf
-    @include('signup::partials.steps', ['current' => 1])
-    <h1 class="su-h">{{ __('signup.page.account.title') }}</h1>
-    <p class="su-ld">{{ __('signup.page.account.lead') }}</p>
-
-    @if ($form !== '' || $toFix > 0)
-        <div class="su-al su-al--bad" role="alert">
-            @include('signup::partials.icon', ['name' => 'alert'])
-            <span>{{ trim($form.' '.($toFix > 0 ? trans_choice('signup.page.account.to_fix', $toFix, ['count' => $toFix]) : '')) }}</span>
-        </div>
-    @endif
-
     <label class="su-fl" for="su-name">{{ __('signup.page.field.name') }}</label>
     <div @class(['su-in', 'bad' => $bad['name']])>
         <input id="su-name" name="name" type="text" autocomplete="name" maxlength="100" required value="{{ old('name') }}"
@@ -75,22 +76,11 @@
     <p class="su-hint" id="su-password-hint">{{ __('signup.page.field.password_hint') }}</p>
     @error('password')<p class="su-err" id="su-password-err">@include('signup::partials.icon', ['name' => 'alert'])<span>{{ $message }}</span></p>@enderror
 
-    <div class="su-ck">
-        <input id="su-terms" name="terms" type="checkbox" value="1" required @checked(old('terms'))
-            @if ($bad['terms']) aria-invalid="true" aria-describedby="su-terms-err" @endif @if ($first === 'terms') autofocus @endif>
-        <label for="su-terms">{!! __('signup.page.field.terms', ['terms' => $link($termsUrl, __('signup.page.field.terms_link'), true), 'privacy' => $link($privacyUrl, __('signup.page.field.privacy_link'), true)]) !!}</label>
-    </div>
-    @error('terms')<p class="su-err" id="su-terms-err">@include('signup::partials.icon', ['name' => 'alert'])<span>{{ $message }}</span></p>@enderror
+    @include('signup::partials.ticks', ['first' => $first])
 
-    <div class="su-ck">
-        <input id="su-marketing" name="marketing" type="checkbox" value="1" @checked(old('marketing'))>
-        <label for="su-marketing">{{ __('signup.page.field.marketing') }}</label>
-    </div>
+    @include('signup::partials.bot')
 
-    @if ($turnstileKey !== null)
-        <div class="cf-turnstile su-ts" data-sitekey="{{ $turnstileKey }}" data-appearance="interaction-only"></div>
-    @endif
-
-    <div class="su-go"><button type="submit" class="su-btn su-btn--f">{{ __('signup.page.account.continue') }}</button></div>
+    {{-- the check above failed: the cursor on the button, so its message is in view --}}
+    <div class="su-go"><button type="submit" class="su-btn su-btn--f" @if ($errors->has('bot')) autofocus aria-describedby="su-bot-err" @endif>{{ __('signup.page.account.continue') }}</button></div>
 </form>
 @endsection

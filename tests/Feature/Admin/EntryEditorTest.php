@@ -458,7 +458,7 @@ it('saves a scheduled page, or an old page still in the retired private, without
     $editor = User::factory()->create();
 
     $tenancy->enter(1, function () use ($editor, $status): void {
-        grantRole($editor, 'editor', ['entries.view', 'entries.edit.any']);
+        grantRole($editor, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
         $entry = Entry::query()->create(['type' => 'page', 'status' => $status, 'author_id' => $editor->id, 'published_at' => now()->addDay()]);
         $entry->translations()->create(['locale' => 'vi', 'title' => 'Sắp ra mắt', 'slug' => 'sap-ra-mat', 'status' => 'draft', 'body' => ['blocks' => []]]);
 

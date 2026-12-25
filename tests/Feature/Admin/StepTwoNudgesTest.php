@@ -57,7 +57,7 @@ function ndStage(User $user): void
 {
     Auth::logout();
     session()->forget(['passkey.assert', 'passkey.register', AccountPasskeys::FRESH_GRANT]);
-    session(['2fa.user_id' => $user->id]);
+    stageSecondStep($user);
 }
 
 /** Passes the app's step with the code $step steps away (each one passes once), in a browser without passkeys unless $pk. */
@@ -132,6 +132,17 @@ it('reminds a member who came in by the emailed code to turn on the authenticato
     expect(session()->has(AccountPasskeys::FRESH_GRANT))->toBeFalse()
         ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
 });
+
+it('hands the reminder that stays on screen the form token of the new session', function (string $by): void {
+    session()->regenerateToken();
+    $before = session()->token();
+    [$user, $secret] = $by === 'app' ? ndAppMember(1) : [ndSiteMember(User::factory()->create()), ''];
+
+    $page = $by === 'app' ? ndPassApp($user, $secret) : ndPassEmail($user);
+
+    $page->assertNoRedirect()->assertSet('phase', 'offer')->assertSeeHtml('class="auth-glass" data-csrf="'.session()->token().'"');
+    expect(session()->token())->toBeString()->not->toBe($before);
+})->with(['app', 'email']);
 
 it('reminds a member with fewer than three recovery codes to make a new set, louder as they run out', function (int $left, string $tone, string $title, string $line): void {
     [$user, $secret] = ndAppMember($left);
@@ -325,7 +336,7 @@ it('reminds console staff who came in by the emailed code of nothing: the consol
     ndPassEmail($user, pk: true)
         ->assertSet('phase', 'done')
         ->assertSet('offerKind', '')
-        ->assertRedirect(route('platform.tenants.index'));
+        ->assertRedirect(route('platform.dashboard'));
     $this->assertAuthenticatedAs($user);
 });
 

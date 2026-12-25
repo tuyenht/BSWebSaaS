@@ -11,6 +11,7 @@ use App\Modules\Admin\Support\Members\MemberDirectory;
 use App\Modules\Cms\Actions\InviteMemberWithCategories;
 use App\Modules\Cms\Exceptions\CategoryScopeRejectedException;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Rbac\Actions\InviteMember;
 use App\Modules\Rbac\Actions\RevokeInvitation;
 use App\Modules\Rbac\Exceptions\InvitationRejectedException;
@@ -20,6 +21,7 @@ use App\Modules\Rbac\Support\RoleHierarchyGuard;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
@@ -94,6 +96,8 @@ trait ManagesInvitations
             $this->say(__('admin.role_change_denied'), 'error');
 
             return;
+        } catch (PasswordReplaced) {
+            throw new AuthenticationException;   // what the next request of this session is told
         } catch (InvitationRejectedException $e) {
             // withdrawn or accepted by now: said as when it is gone from the list
             $this->say($e->reason === 'invalid' ? __('admin.members.inv_gone') : __('rbac.invitation.error_'.$e->reason), 'error', reload: $e->reason === 'invalid');
@@ -110,7 +114,7 @@ trait ManagesInvitations
     /** "Hủy lời mời…": ask first — the link stops working at once and cannot be brought back. */
     public function askRevoke(string $ulid): void
     {
-        $this->ensureInviter();
+        $this->ensureInviter(cleanUp: true);
         if ($this->refusedLocked()) {
             return;
         }
@@ -130,7 +134,7 @@ trait ManagesInvitations
 
     public function confirmRevoke(): void
     {
-        $this->ensureInviter();
+        $this->ensureInviter(cleanUp: true);
         $ulid = $this->revokeFor;
         $this->cancelRevoke();
         if ($this->refusedLocked()) {
@@ -152,6 +156,7 @@ trait ManagesInvitations
             return;
         }
         $this->say(__('admin.members.inv_revoked', ['email' => $invitation->email]));
+        $this->focusCleanUp();
     }
 
     /** "Mời lại" on a withdrawn invitation: the invite dialog, filled with its address, the roles you may grant, its message and its category limits. */
@@ -227,9 +232,9 @@ trait ManagesInvitations
     }
 
     /** The invitation write methods: the member may manage members AND send invitations. */
-    private function ensureInviter(): void
+    private function ensureInviter(bool $cleanUp = false): void
     {
-        $this->ensureOpen();
+        $this->ensureOpen($cleanUp);
         abort_unless($this->mayInvite(), 403);
     }
 

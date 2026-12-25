@@ -743,9 +743,11 @@ test('a step back that fails goes back to the entry of the page on screen, and L
     await failedStep(on);
     window.addEventListener('popstate', lw);
     await settle();
-    for (let i = 0; i < 1000 && heard.length < 2; i++) {
+    for (let i = 0; i < 1000 && window.location.pathname !== '/admin/content'; i++) {
         await turn();
     }
+    await turn();
+    mock.timers.tick(50);
     window.removeEventListener('popstate', lw);
     assert.equal(state(), 'failed');
     assert.equal(window.location.pathname, '/admin/content');
@@ -767,11 +769,14 @@ test('a browser that never says it is back: the address is written, and the link
     await settle();
     assert.equal(state(), 'failed');
     assert.deepEqual(go.mock.calls.map((call) => call.arguments), [[1]]);
-    go.mock.restore();
     visits.length = 0;
     $('retry').click();
+    mock.timers.tick(1000);
+    mock.timers.tick(1000);
+    assert.deepEqual(go.mock.calls.map((call) => call.arguments), [[1], [1], [1]], 'asked again twice');
     assert.equal(window.location.pathname, '/admin/media');
     mock.timers.tick(1000);
+    go.mock.restore();
     assert.equal(window.location.pathname, '/admin/content');
     assert.deepEqual(visits, ['https://a.test/admin/media', 'https://a.test/admin/media']);
     assert.equal(state(), 'busy');

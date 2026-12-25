@@ -217,7 +217,7 @@ describe('saving', function (): void {
         app()->setLocale('vi');
         expect(__('entries.err_block_button_page_missing'))->toStartWith('Một')->toEndWith('nút.')
             ->and(__('entries.btn_kind_page'))->toBe('Mở trang trong website')
-            ->and(__('entries.btn_err_url_unsafe'))->toStartWith('Liên kết')
+            ->and(__('entries.btn_err_url_unsafe'))->toStartWith('Địa chỉ này')
             ->and(__('entries.btn_url_new_tab'))->toBe('Mở ở thẻ mới')
             ->and(__('entries.btn_err_file_gone'))->toStartWith('Tệp')->toEndWith('khác.');
     });
@@ -461,7 +461,7 @@ describe('older plain addresses and mail headers', function (): void {
     })->with([
         'hero' => [fn (string $v): array => ['heading' => 'Ảnh mẫu', 'cta_label' => 'Ấn liên hệ', 'cta_url' => $v], 'hero', 'hero__cta'],
         'hero, second button' => [fn (string $v): array => ['heading' => 'Ảnh mẫu', 'cta2_label' => 'Ấn liên hệ', 'cta2_url' => $v], 'hero', 'hero__cta--secondary'],
-        'hero slider' => [fn (string $v): array => ['slides' => [['heading' => 'Ảnh mẫu']], 'cta_label' => 'Ấn liên hệ', 'cta_url' => $v], 'hero_slider', 'sf-slide__cta'],
+        'hero slider' => [fn (string $v): array => ['slides' => [['heading' => 'Ảnh mẫu', 'cta_label' => 'Ấn liên hệ', 'cta_url' => $v]]], 'hero_slider', 'sf-slide__cta'],
         'about' => [fn (string $v): array => ['heading' => 'Ảnh mẫu', 'cta_label' => 'Ấn liên hệ', 'cta_url' => $v], 'about', 'about__cta'],
         'cta' => [fn (string $v): array => ['heading' => 'Ảnh mẫu', 'button_label' => 'Ấn liên hệ', 'button_url' => $v], 'cta', 'cta__button'],
         'cta, rounded look' => [fn (string $v): array => ['heading' => 'Ảnh mẫu', 'variant' => 'rounded', 'button_label' => 'Ấn liên hệ', 'button_url' => $v], 'cta', 'cta__button--pill'],
@@ -487,7 +487,7 @@ describe('older plain addresses and mail headers', function (): void {
     it('draws no link for an older address that is unsafe, in every button template', function (string $value): void {
         foreach ([
             'hero' => ['heading' => 'Ảnh mẫu', 'cta_label' => 'Ấn liên hệ', 'cta_url' => $value],
-            'hero_slider' => ['slides' => [['heading' => 'Ảnh mẫu']], 'cta_label' => 'Ấn liên hệ', 'cta_url' => $value],
+            'hero_slider' => ['slides' => [['heading' => 'Ảnh mẫu', 'cta_label' => 'Ấn liên hệ', 'cta_url' => $value]]],
             'about' => ['heading' => 'Ảnh mẫu', 'cta_label' => 'Ấn liên hệ', 'cta_url' => $value],
             'cta' => ['heading' => 'Ảnh mẫu', 'button_label' => 'Ấn liên hệ', 'button_url' => $value],
             'partners' => ['logos' => [['image_url' => 'https://cdn.example.com/logo.png', 'name' => 'Ấn phẩm hồ sơ', 'url' => $value]]],

@@ -4,6 +4,7 @@
     'act' => null,
     'external' => false,
     'grip' => null,
+    'tip' => null,
 ])
 @php
     // A record's name: a link to its editor (plain text when it has none, such as a Trash row),
@@ -14,6 +15,7 @@
     // `external` opens the href in a new tab instead of inside the admin (a record's public page).
     // `grip` (['title' => tip, 'off' => bool]) puts a tree's drag grip first: the row is dragged by it,
     // and an `off` grip is greyed with the reason as its tip (the host's script reads data-grip).
+    // `tip` says what the link opens where that is not the usual (a read-only form).
     // A `tag` slot sits after the name, before the ✎ (the pages list's «Trang chủ» chip).
 @endphp
 <span {{ $attributes->merge(['class' => 'list-tl']) }}>
@@ -21,7 +23,7 @@
         <span class="list-grip" data-grip aria-hidden="true" title="{{ $grip['title'] }}" draggable="{{ $grip['off'] ? 'false' : 'true' }}"@if ($grip['off']) data-off="1"@endif><x-bs-admin::icon name="ri-draggable" class="list-grip-i" /></span>
     @endif
     @if ($href)
-        <a href="{{ $href }}" {!! $external ? 'target="_blank" rel="noopener"' : 'wire:navigate' !!} class="list-name">{!! trim($slot) !!}</a>
+        <a href="{{ $href }}" {!! $external ? 'target="_blank" rel="noopener"' : 'wire:navigate' !!} class="list-name"@if ($tip !== null) title="{{ $tip }}"@endif>{!! trim($slot) !!}</a>
     @elseif ($act)
         <button type="button" wire:click="{{ $act }}" class="list-name cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit]">{!! trim($slot) !!}</button>
     @else

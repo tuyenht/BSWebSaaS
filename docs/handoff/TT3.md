@@ -80,7 +80,8 @@ Báo cáo #1388 mục 7. Khuyến nghị của phiên điều phối (không ph�
 
 - **Issue:** #1381 (báo cáo bằng comment vào đây). Quyết định cuối của owner: 17/12/2026 21:50 (bình luận chốt trong #1381).
 - **Bản vẽ:** canvas 1797519124-a7d9, vẽ trong Admin Shell: bảng 01 (menu `legal_documents`), 05 (danh sách, `contentType=legal_documents`), 07 (trình soạn, `kind=legal_documents`), 10 (Loại văn bản, `section=legal_documents`); trang website ở `c-van-ban-tai-lieu-ung-tuyen` mục 5a–5g. Port 1:1, không tự dựng UI khác.
-- **Xong khi:** đủ 3 PR dưới đây đã merge, guardrails + CI xanh.
+- **Xong khi:** phần máy «tệp văn bản và danh sách» (#1381, bình luận 23/12, phương án C `mediables` nhóm `document_file`) và PR 2 đã merge, guardrails + CI xanh. PR 3 (trang website) do phòng Design làm (owner 24/12).
+- **Thứ tự (owner 24/12):** Văn bản đã chậm 6 ngày → sau PR đang làm dở, việc này đứng TRƯỚC các việc mới khác của phòng: phần máy tệp văn bản → PR 2 màn quản trị. Ngay khi phần máy tệp văn bản lên `main`, comment vào #1381 «document_file đã có trên main (<sha>)» để phòng Design làm bước 2 của PR 3.
 
 ```
 PR 1 — sửa PR #1729 (migration 2139 chưa phát hành, sửa thẳng; tầng owner: review Opus + Fable 5.2):
@@ -97,7 +98,7 @@ PR 2 — màn quản trị theo bảng 01/05/07/10:
   - Danh sách: hàng lọc tối đa 4 nút (thứ tự FPRI ở bảng 05) + «Lọc thêm», áp chung mọi danh sách; lọc Năm/Cơ quan/Hiệu lực KHÔNG có số đếm (ADR-18); Loại giữ số đếm (taxonomies.items_count); sắp mặc định ngày ban hành mới trước, keyset (site_id, issued_on DESC, entry_id); ô tìm: chữ đầu là tên loại → lọc loại + phần còn lại tìm trong từ của số hiệu và trích yếu.
   - Trình soạn: thẻ «Thông tin văn bản» + «Tệp văn bản» (mediables collection riêng, sort_order: tệp chính rồi phụ lục); chỉ PDF và ảnh (JPG/PNG/WebP) ≤ 10 MB — dùng đúng đường tải tệp hiện có, KHÔNG mở DOCX/XLSX; đủ các trạng thái tệp trên bảng 07 (Tweak «Văn bản: trạng thái tải tệp»).
   - Loại văn bản: không chuyển sang mục khác; xoá loại còn văn bản thì phải chuyển sang loại khác (không «Bỏ gắn»).
-PR 3 — trang website theo mục 5a–5g: form lọc GET không cần JS; trang lọc/tìm noindex,follow + canonical; PDF xem bằng iframe của trình duyệt, URL R2 ký ngắn hạn, Content-Disposition inline chỉ cho PDF đã kiểm magic bytes, CSP frame-src + sandbox; ảnh hiện thẳng; bộ nhớ đệm hết hạn lúc 0 giờ (SiteTime); dán số Lighthouse/axe (§6).
+PR 3 — **(owner 24/12: CHUYỂN SANG PHÒNG Design, việc 14 của Design.md; TT3 không làm, chỉ trả lời câu hỏi về phần máy)** — trang website theo mục 5a–5g: form lọc GET không cần JS; trang lọc/tìm noindex,follow + canonical; PDF xem bằng iframe của trình duyệt, URL R2 ký ngắn hạn, Content-Disposition inline chỉ cho PDF đã kiểm magic bytes, CSP frame-src + sandbox; ảnh hiện thẳng; bộ nhớ đệm hết hạn lúc 0 giờ (SiteTime); dán số Lighthouse/axe (§6).
 Kiểm thử: như cũ + nháp thiếu trường, partial, trùng với văn bản ở Thùng rác, 3 đường đăng, ẩn theo gói, tìm «Quyết định số 15» / «QĐ 15/2026».
 ```
 

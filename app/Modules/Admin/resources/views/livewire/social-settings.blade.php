@@ -95,8 +95,8 @@
                                     @endif
                                     @if ($available)
                                         <span class="inline-flex justify-self-end @max-[37.4999rem]/sl:col-start-3 @max-[37.4999rem]/sl:row-start-1">
-                                            <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $isOn ? 'true' : 'false' }}"
-                                                    wire:click="toggle('{{ $key }}')" aria-label="{{ $switchLabel }}" title="{{ $switchLabel }}"></button>
+                                            <x-bs-admin::switch :checked="$isOn"
+                                                wire:click="toggle('{{ $key }}')" aria-label="{{ $switchLabel }}" title="{{ $switchLabel }}" />
                                         </span>
                                     @elseif (! $platform)
                                         <span class="inline-flex items-center gap-1.5 justify-self-end rounded-full border border-border bg-surface-hover px-2.5 py-0.5 text-caption font-semibold whitespace-nowrap text-text-muted @max-[37.4999rem]/sl:col-start-3 @max-[37.4999rem]/sl:row-start-1">

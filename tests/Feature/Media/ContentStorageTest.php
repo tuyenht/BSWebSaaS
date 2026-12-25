@@ -125,7 +125,7 @@ it('receives a visitor\'s form and its file on a website far past its plan', fun
         $form = Form::query()->create(['key' => 'lien-he', 'name' => ['vi' => 'Liên hệ'], 'status' => 'active']);
         $lead = app(SubmitForm::class)->handle($form, ['name' => 'Bình', 'phone' => '0901234567', 'message' => 'Cần báo giá']);
 
-        return app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent('ho-so.pdf', "%PDF-1.4\n".str_repeat('x', 300)));
+        return app(StoreLeadFile::class)->handle($lead, 'cv', 'cv', UploadedFile::fake()->createWithContent('ho-so.pdf', "%PDF-1.4\n".str_repeat('x', 300)), 3);
     });
 
     expect($file?->status)->toBe(FormSubmissionFile::STORED)

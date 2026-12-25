@@ -52,6 +52,7 @@ const MEDIA_LIFECYCLE_OTHER_MODELS = [
     'app/Modules/Catalog/Support/ProductGallery.php' => ['sync: ProductImage->delete' => 'a product’s gallery rows'],
     'app/Modules/Cms/Support/BlockMediaUsage.php' => ['sync: $rows->delete' => 'media attachments', 'forget: Mediable->delete' => 'media attachments'],
     'app/Modules/Cms/Support/EntryCoverUsage.php' => ['sync: $rows->delete' => 'media attachments ×3'],
+    'app/Modules/Cms/Support/LegalDocumentFiles.php' => ['write: self->delete' => 'media attachments'],
     'app/Modules/Media/Jobs/DeleteLargeMediaFolder.php' => ['deleteRowIfSmall: $row->delete' => 'a media folder'],
     'app/Modules/Media/Observers/MediaObserver.php' => ['forceDeleting: Mediable->delete' => 'media attachments'],
     'app/Modules/Provisioning/Actions/PromoteAnVinhProductPostsToCatalog.php' => [

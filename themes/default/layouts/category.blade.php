@@ -2,6 +2,9 @@
 <html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}>
 <head>
 @include('theme::partials.head')
+@if (isset($legalDocuments))
+@include('theme::partials.legal-styles')
+@endif
 @include('theme::partials.tracking', ['trackingSlot' => 'head'])
 @include('theme::partials.embed-code', ['embedSlot' => 'head'])
 </head>
@@ -10,6 +13,10 @@
     <a class="sf-skip" href="#noi-dung">{{ __('storefront.skip_to_content') }}</a>
 @include('theme::partials.consent-bar')
     @include('theme::partials.header', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
+@if (isset($legalDocuments))
+{{-- the «Văn bản» section has a list of its own --}}
+@include('theme::partials.legal-documents')
+@else
     <main class="category" id="noi-dung" tabindex="-1">
         @include('theme::partials.sf-breadcrumb', ['crumbs' => $crumbsShown ?? $breadcrumb ?? [], 'class' => 'category__crumbs'])
         <h1 class="category__title">{{ $title }}</h1>
@@ -40,12 +47,13 @@
                 </nav>
             @endif
         @else
-            @include('theme::partials.sf-empty-state', ['title' => __('storefront.empty_category_title'), 'text' => __('storefront.empty_category_text'), 'button' => null])
+            @include('theme::partials.sf-empty-state', ['title' => __($emptyKey ?? 'storefront.empty_category_title'), 'text' => isset($emptyKey) ? '' : __('storefront.empty_category_text'), 'button' => null])
         @endif
 @if (trim((string) (($slotHtml ?? [])['after_list'] ?? '')) !== '')
         <div class="slot-band">{!! $slotHtml['after_list'] !!}</div>
 @endif
     </main>
+@endif
 @include('theme::partials.embed-code', ['embedSlot' => 'body_end'])
     @include('theme::partials.footer', ['menu' => $menu ?? [], 'brand' => $brand ?? null])
 @include('theme::partials.embed-code', ['embedSlot' => 'foot'])

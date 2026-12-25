@@ -338,6 +338,13 @@ it('reports a failed read and offers to try again, keeping the filters', functio
     Exceptions::assertReported(QueryException::class);
 });
 
+it('says a session ended because the member of staff took their account back', function (): void {
+    $staff = slStaff('support');
+    slEnd(slSession($staff, ago: 5), 'staff_taken_back');
+
+    Livewire::actingAs($staff)->test(Index::class)->assertSee(__('admin.support.list.why_staff_taken_back'));
+});
+
 it('links each session to its website and to its own entries in the system log', function (): void {
     $staff = slStaff('support');
     $code = slSession($staff, site: 2);

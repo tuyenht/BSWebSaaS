@@ -360,7 +360,7 @@ it('ties each error message to its field', function (): void {
     $bound = (string) $this->blade('<x-bs-admin::input name="contact-email" wire:model="email" />');
 
     expect($field)->toContain('aria-describedby="email-hint email-error"')
-        ->toContain('<p id="email-error" class="mt-1 text-sm text-danger-text">Email chưa đúng.</p>')
+        ->toContain('<p id="email-error" class="mt-1 text-body text-danger-text">Email chưa đúng.</p>')
         ->and($bound)->toContain('aria-invalid="true"')
         ->toContain('aria-describedby="contact-email-error"')
         ->toContain('<p id="contact-email-error"')
@@ -561,6 +561,8 @@ it('saves the product Google fields through the shared part into the same column
  * (one site_settings read) decides the path before the slug, and nothing else on the screen reads it.
  * Saving is 6 since the save locks the entry row before it writes the translation (measured 6), so a
  * check of the storefront search words waits for it instead of writing the old title's words back.
+ * Saving is 7 since the mark of what this save stored is read back once (EntryMark): the open form tells by it
+ * whether somebody else wrote since.
  */
 const SEO_FIELDS_OPEN_BUDGET = 3;
-const SEO_FIELDS_SAVE_BUDGET = 6;
+const SEO_FIELDS_SAVE_BUDGET = 7;

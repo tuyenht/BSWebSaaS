@@ -2,6 +2,7 @@
 
 use App\Modules\Rbac\Listeners\FlushRbacTeamContext;
 use App\Modules\Tenancy\Listeners\FlushTenancyContext;
+use App\Modules\Tenancy\Listeners\ReleaseFailedOperation;
 use Laravel\Octane\Contracts\OperationTerminated;
 use Laravel\Octane\Events\RequestHandled;
 use Laravel\Octane\Events\RequestReceived;
@@ -115,7 +116,12 @@ return [
             // CollectGarbage::class,
         ],
 
+        // A request that ends here never reaches RequestTerminated: its state is released first,
+        // because a report that fails would stop the listeners after it.
         WorkerErrorOccurred::class => [
+            ReleaseFailedOperation::class,
+            FlushTenancyContext::class,
+            FlushRbacTeamContext::class,
             ReportException::class,
             StopWorkerIfNecessary::class,
         ],

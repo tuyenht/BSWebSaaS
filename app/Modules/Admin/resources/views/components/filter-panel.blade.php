@@ -38,6 +38,7 @@
     //            button in the sheet, and to its own button from 900px, to show it only at some widths (the groups:
     //            `min-[900px]:hidden`; the media library's «Thư mục» while its folder column is hidden).
     //            rank: the section's place on the row (lowest first; the sheet keeps the order given).
+    //            short: a shorter name for the section's button on the row; its panel, and the sheet, keep the full label.
     //            toggle: array{call: string, on: bool, label: string} — an on/off filter in place of options: a pressed
     //            button on the row and a checkbox row in the sheet, the first running the host's
     //            public method `call`, the second bound to its property `model`.
@@ -204,15 +205,15 @@
             <button type="button" x-ref="button" data-fsec="{{ $section['key'] }}" data-act="{{ $section['on'] ? '1' : '0' }}"
                     @click="open ? hide() : show()"
                     :aria-expanded="open ? 'true' : 'false'" aria-controls="lfs-{{ $uid }}-{{ $section['key'] }}"
-                    @if ($showChoice !== null && ! $section['multiple']) aria-label="{{ $section['label'].': '.($section['on'] ? $section['summary'] : $showChoice) }}" @endif
+                    @if ($showChoice !== null && ! $section['multiple']) aria-label="{{ $section['label'].': '.($section['on'] ? $section['summary'] : $showChoice) }}" @elseif (($section['short'] ?? $section['label']) !== $section['label']) title="{{ $section['label'] }}" @endif
                     class="{{ $secPill }} {{ $secState($section['on']) }}">
                 @if ($section['icon'] ?? null)
                     <x-bs-admin::icon :name="$section['icon']" class="{{ $pillIcon($section['on']) }}" />
                 @endif
                 @if ($showChoice !== null && ! $section['multiple'])
-                    <span class="max-w-[9em] truncate">{{ $section['on'] ? $section['summary'] : $section['label'] }}</span>
+                    <span class="max-w-[9em] truncate">{{ $section['on'] ? $section['summary'] : ($section['short'] ?? $section['label']) }}</span>
                 @else
-                    <span>{{ $section['label'] }}</span>
+                    <span>{{ $section['short'] ?? $section['label'] }}</span>
                 @endif
                 <x-bs-admin::icon name="chevron-down" class="{{ $pillIcon($section['on']) }}" />
             </button>

@@ -75,7 +75,8 @@ let returning = null;
 let held = null;
 // that way back: how many entries it goes, and the number of the entry it ends on
 let way = null;
-const RETURN_MS = 1000;
+const RETURN_MS = 1000; // the browser has had time to get there
+const STEP_MS = 50; // no other step of the same moment is still to come
 
 // the wire:navigate link an event happened on (wire:navigate or a modifier such as wire:navigate.hover), or null
 export function navLinkOf(target) {
@@ -264,30 +265,56 @@ function goHome() {
     if (home === null || returning !== null) {
         return;
     }
-    const steps = home.state?.bsNav - window.history.state?.bsNav;
-    if (steps !== 0 && Math.abs(steps) < 1000) {
-        returning = setTimeout(arrive, RETURN_MS); // should the browser never say that it is there
-        goBy(steps, window.history.state.bsNav);
-    } else {
+    const rest = toHome(window.history.state);
+    if (rest === 0 || rest === null) {
         settleHome();
+    } else {
+        goBy(rest, window.history.state.bsNav);
     }
 }
 
-function goBy(steps, from) {
+// How far the entry of the page on screen is from `entry`; null when the two are not known to be of one series.
+function toHome(entry) {
+    const rest = home?.state?.bsNav - entry?.bsNav;
+    return Math.abs(rest) < 1000 ? rest : null;
+}
+
+// `tries`: how often the browser may still be asked again, should it not say within a second that it is there.
+function goBy(steps, from, tries = 2) {
     way = { steps, to: from + steps };
+    wait(RETURN_MS, tries);
     window.history.go(steps);
+}
+
+// When no other step comes within `ms`: the way back is over if the browser stands at its end, else it goes on.
+function wait(ms, tries = 2) {
+    clearTimeout(returning);
+    returning = setTimeout(() => {
+        const at = window.history.state;
+        const rest = toHome(at);
+        if (rest === 0 || rest === null || tries === 0) {
+            arrive();
+        } else {
+            goBy(rest, at.bsNav, tries - 1);
+        }
+    }, ms);
 }
 
 // A step seen while our way back is on its way. The visitor's own, pressed just before it, comes first and
 // moves its end by as much: the way back is then finished from there, so that no other entry is taken for ours.
-function onTheWay(at) {
-    const rest = home?.state?.bsNav - at;
-    if (rest === 0 || ! (Math.abs(rest) < 1000)) {
+// The visitor's may also end on the entry of the page on screen with ours still to come, or come just after ours:
+// that entry counts as reached once no other step follows.
+function onTheWay(entry) {
+    const rest = toHome(entry);
+    if (rest === null) {
         arrive();
-    } else if (at === way.to) {
-        goBy(rest, at);
+    } else if (rest === 0) {
+        way.to = entry.bsNav + way.steps;
+        wait(STEP_MS);
+    } else if (entry.bsNav === way.to) {
+        goBy(rest, entry.bsNav);
     } else {
-        way.to = at + way.steps;
+        way.to = entry.bsNav + way.steps;
     }
 }
 
@@ -353,7 +380,7 @@ export function watchHistory(win) {
     win.addEventListener('popstate', (e) => {
         if (returning !== null) {
             e.stopImmediatePropagation(); // our own way back: Livewire would open its copy of the page
-            onTheWay(e.state?.bsNav); // the entry of this step: the browser may already be further
+            onTheWay(e.state); // the entry of this step: the browser may already be further
             return;
         }
         left = here;

@@ -528,8 +528,8 @@ it('marks each move in the trail with the last word\'s first letter, a letter ty
 
         $html = Livewire::actingAs($author->fresh())->test(Editor::class, ['ulid' => $post->ulid])->html();
 
-        expect($html)->toContain('text-accent">Á</span>')
-            ->not->toContain('text-accent">A</span>');
+        expect($html)->toContain('text-primary-text">Á</span>')
+            ->not->toContain('text-primary-text">A</span>');
     });
 });
 

@@ -1,6 +1,8 @@
 <?php
 
 use App\Modules\Admin\Livewire\Platform\Audit\Index;
+use App\Modules\Admin\Support\AuditEntryView;
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -284,7 +286,7 @@ it('lets the website and device pieces of a phone row wrap inside the row instea
 
     $html = (string) $this->actingAs(auditOperator('support'))->get("http://{$host}/audit")->assertOk()->getContent();
 
-    foreach (['w-42.5' => 'Nha khoa Tâm Đức', 'w-37.5' => '14.232.10.5 · '] as $width => $text) {
+    foreach (['w-42.5' => 'Nha khoa Tâm Đức', 'w-37.5' => "14.232.10.5\u{A0}· "] as $width => $text) {
         $pattern = '/<span class="([^"]*(?<=\\s|")'.preg_quote($width, '/').'\\s[^"]*)">'.preg_quote($text, '/').'/u';
         expect(preg_match($pattern, $html, $m))->toBe(1, "missing: {$text}")
             ->and(explode(' ', $m[1]))->toContain('@max-[47.9375rem]:max-w-full', '@max-[47.9375rem]:shrink');
@@ -316,6 +318,15 @@ it('shows a support row as the staff member on behalf of the member, with the re
         ->assertSet('open', '')
         ->assertDontSee('Lý do của phiên');
 });
+
+it('says why a support session ended, whatever the reason', function (string $why): void {
+    $row = auditRow('support.session.ended', ['site_id' => 1, 'meta' => ['why' => $why]]);
+
+    Livewire::actingAs(auditOperator('support'))->test(Index::class)
+        ->call('openDetail', $row->ulid)
+        ->assertSee(__('admin.audit.meta.why_'.$why))
+        ->assertDontSee('admin.audit.meta.why_');
+})->with(['left', 'expired', 'replaced', 'logged_out', 'member_ended', 'ended_by', 'another_site', 'another_host', 'staff_lost_right', 'staff_taken_back', 'switched_off', 'site_inactive', 'member_removed']);
 
 it('reads one page with a fixed number of queries, however many rows it shows', function (): void {
     $budget = function (int $rows): int {
@@ -386,7 +397,8 @@ it('names a plan feature by its name, never its key, and keeps at most 50 choice
     $row = auditRow('tenancy.site.feature_overridden', ['site_id' => 1, 'meta' => ['feature' => 'gone.feature', 'value' => true]]);
 
     $page = Livewire::actingAs(auditOperator('support'))->test(Index::class)
-        ->assertSee('Số ngôn ngữ tối đa')
+        ->assertSee('Số ngôn ngữ')
+        ->assertDontSee('Số ngôn ngữ tối đa') // the plan screens' own word for it
         ->assertDontSee('locales.max')
         ->call('openDetail', $row->ulid)
         ->assertDontSee('gone.feature');
@@ -396,8 +408,31 @@ it('names a plan feature by its name, never its key, and keeps at most 50 choice
 
     // the name shown is what search finds
     $page->set('people', [])->call('closeDetail')->set('q', 'so ngon ngu')
-        ->assertSee('Số ngôn ngữ tối đa');
+        ->assertSee('Số ngôn ngữ');
     expect($page->viewData('rows'))->toHaveCount(1);
+
+    // and so does the registry's name, still shown on a customer's own page
+    expect($page->set('q', 'Số ngôn ngữ tối đa')->viewData('rows'))->toHaveCount(1);
+});
+
+it('writes a limit in the details with its unit, and a switch as on or off', function (): void {
+    $limit = auditRow('tenancy.site.feature_overridden', ['site_id' => 1, 'meta' => ['feature' => 'media.storage_mb', 'value' => 2000, 'was' => 500]]);
+    $switch = auditRow('tenancy.site.feature_overridden', ['site_id' => 1, 'meta' => ['feature' => 'rbac.custom_roles', 'value' => true, 'was' => false]]);
+    $values = fn (AuditLog $row): array => array_column((new AuditEntryView([], 'BS'))->details($row), 'value');
+
+    expect($values($limit))->toEqualCanonicalizing([PlanFeatureText::value('media.storage_mb', 2000), PlanFeatureText::value('media.storage_mb', 500)])
+        ->and(PlanFeatureText::value('media.storage_mb', 2000))->toBe('2.000 MB')
+        ->and($values($switch))->toEqualCanonicalizing([__('admin.audit.meta.on'), __('admin.audit.meta.off')]);
+
+    // the number is found as the screen writes it, as it is kept, and nowhere but on a limit
+    auditRow('cms.menu.saved', ['meta' => ['name' => 'Trình đơn', 'value' => 2000]]);
+    $page = Livewire::actingAs(auditOperator('support'))->test(Index::class);
+    foreach (['2.000 MB', '2,000', '2.000', '500 MB'] as $typed) {
+        expect($page->set('q', $typed)->viewData('rows')->pluck('ulid')->all())->toBe([$limit->ulid], $typed);
+    }
+    foreach (['2.001 MB', '2.000 ngôn ngữ'] as $typed) {
+        expect($page->set('q', $typed)->viewData('rows')->count())->toBe(0, $typed);
+    }
 });
 
 it('opens one entry from a link, and ignores a link to nothing', function (): void {
@@ -495,4 +530,17 @@ it('reads an oldest-first page with the same number of queries as a newest-first
     $old = countQueries(fn () => Livewire::actingAs($operator)->withQueryParams(['sort' => 'old'])->test(Index::class)->set('per', 10));
 
     expect($old)->toBe($new);
+});
+
+it('calls an account with no name by its email in the person filter, on a row or not', function (): void {
+    $helper = User::factory()->create(['name' => '']);
+    // the words a website reads in place of a helper's email are kept on the row too
+    auditRow('cms.menu.saved', ['impersonator_id' => $helper->id, 'impersonator_label' => __('admin.support.staff')]);
+
+    $page = Livewire::actingAs(auditOperator('support'))->test(Index::class);
+    expect(array_column($page->viewData('peopleChoices'), 'label'))->toBe([$helper->email]);
+
+    $page->set('people', [$helper->ulid])->set('q', 'không có dòng nào như vậy');
+    expect($page->viewData('rows')->count())->toBe(0)
+        ->and(array_column($page->viewData('peopleChoices'), 'label'))->toBe([$helper->email]);
 });

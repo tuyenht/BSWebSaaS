@@ -92,7 +92,7 @@ describe('buttons and title per status', function (): void {
                 ->assertViewHas('actions', ['secondary' => null, 'primary' => 'Cập nhật', 'primaryAction' => 'publish', 'primaryIcon' => 'ri-refresh'])
                 ->assertDontSee('Lưu nháp')
                 ->assertSee('(ghi lần đăng đầu)')
-                ->assertSee('Có — không kèm giá, nút “Liên hệ báo giá”')   // a brochure site, the default
+                ->assertSee('Có — không kèm giá, nút “Yêu cầu báo giá”')   // a brochure site, the default
                 ->assertSee('Rời trang này bây giờ thì phần vừa sửa sẽ mất.')
                 ->assertSee('Cập nhật và rời đi');
         });
@@ -622,6 +622,7 @@ describe('query budget', function (): void {
             $ulid = shellProduct('draft')->ulid;
         });
 
+        warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
         $get = countQueries(fn () => $this->actingAs($user)->get("http://a.test/admin/catalog/{$ulid}/edit")->assertOk());
         // the price card names the website's clock (its time zone, read once on opening)
         expect($get)->toBeLessThanOrEqual(28); // +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address)
@@ -632,8 +633,9 @@ describe('query budget', function (): void {
             $auto = countQueries(fn () => $editor->call('autosave')->assertHasNoErrors());
         });
         // the edit right is asked about the stored product (read once per request) and the member's
-        // product-category limits (read once per request)
-        expect($auto)->toBeLessThanOrEqual(21);
+        // product-category limits (read once per request); +2: the categories and the pictures stored now, compared
+        // with what the form was opened on before anything is written over
+        expect($auto)->toBeLessThanOrEqual(23);
     });
 
     it('opens the edit screen for a member limited to some product categories, and read only, within the same ceiling as an unlimited manager', function (): void {
@@ -651,6 +653,7 @@ describe('query budget', function (): void {
             DB::connection('pgsql_admin')->table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $member->id, 'taxonomy_id' => $category]);
         }
         app(CategoryScopes::class)->forget();
+        warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
 
         // the product's categories are read once, for the limits and the form both
         foreach ([$lead, $viewer] as $member) {

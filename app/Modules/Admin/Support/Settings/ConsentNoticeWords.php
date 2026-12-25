@@ -42,22 +42,44 @@ final class ConsentNoticeWords
 
     /**
      * The member's own words of $locale in $text: exactly the edited parts without the spaces around
-     * them, '' for a part that is blank or holds the platform's own words for it (the bar shows those
-     * words either way).
+     * them, '' for a part that is blank or holds the platform's own words for it, today's or earlier ones
+     * (ConsentNotices::defaultsEver(): a published snapshot holds the defaults of its day for a part left
+     * blank). A website that typed exactly an earlier default is read as blank too.
      *
      * @param  array<mixed>  $text
      * @return array<string, string>
      */
     public static function own(string $locale, array $text): array
     {
-        $defaults = ConsentNotices::defaultText($locale);
+        $defaults = ConsentNotices::defaultsEver($locale);
         $own = self::fields($text);
         foreach ($own as $part => $value) {
             $value = self::trim($value);
-            $own[$part] = $value === ($defaults[$part] ?? null) ? '' : $value;
+            $own[$part] = in_array($value, $defaults[$part] ?? [], true) ? '' : $value;
         }
 
         return $own;
+    }
+
+    /**
+     * The words the website still shows for parts it left blank that are no longer the platform's
+     * default: what the newest published $text of $locale holds where that is an earlier default.
+     *
+     * @param  array<mixed>  $text
+     * @return array<string, string> by part
+     */
+    public static function outdated(string $locale, array $text): array
+    {
+        $today = ConsentNotices::defaultText($locale);
+        $ever = ConsentNotices::defaultsEver($locale);
+        $old = [];
+        foreach (self::fields($text) as $part => $value) {
+            if ($value !== ($today[$part] ?? '') && in_array($value, $ever[$part] ?? [], true)) {
+                $old[$part] = $value;
+            }
+        }
+
+        return $old;
     }
 
     /**

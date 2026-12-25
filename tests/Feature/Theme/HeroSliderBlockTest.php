@@ -31,7 +31,8 @@ function threeSlides(): array
 }
 
 it('renders each slide as a labelled group with slide 1 as the high-priority image', function (): void {
-    $html = heroSlider(threeSlides(), ['cta_label' => 'Báo giá', 'cta_url' => '/lien-he'], [
+    $slides = array_map(static fn (array $slide): array => $slide + ['cta_label' => 'Báo giá', 'cta_url' => '/lien-he'], threeSlides());
+    $html = heroSlider($slides, [], [
         'https://files.test/s/a.webp?w=1280' => 'https://files.test/s/a.webp?w=640 640w, https://files.test/s/a.webp?w=1280 1280w',
     ]);
 
@@ -94,7 +95,7 @@ it('keeps the overlay readable', function (mixed $overlay, string $opacity): voi
 ]);
 
 it('drops a button whose link is unsafe and escapes slide text', function (string $url): void {
-    $html = heroSlider([['heading' => '<script>alert(1)</script>']], ['cta_label' => 'Đi', 'cta_url' => $url, 'cta2_label' => 'Xem', 'cta2_url' => '/san-pham']);
+    $html = heroSlider([['heading' => '<script>alert(1)</script>', 'cta_label' => 'Đi', 'cta_url' => $url, 'cta2_label' => 'Xem', 'cta2_url' => '/san-pham']]);
 
     expect($html)->not->toContain('>Đi</a>')
         ->and($html)->toContain('href="/san-pham">Xem</a>')

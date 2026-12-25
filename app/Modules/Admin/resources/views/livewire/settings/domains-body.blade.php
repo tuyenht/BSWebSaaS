@@ -262,8 +262,7 @@
                         <span id="tm-www-l" class="block font-semibold text-text-strong">{{ __('admin.domains_dlg_www_label') }} · {{ $addWww ? __('admin.domains_dlg_www_on') : __('admin.domains_dlg_www_off') }}</span>
                         <span class="block text-small text-text-muted">{{ __($addWww ? 'admin.domains_dlg_www_hint_on' : 'admin.domains_dlg_www_hint_off', ['n' => $n]) }}</span>
                     </div>
-                    <button type="button" role="switch" aria-checked="{{ $addWww ? 'true' : 'false' }}" aria-labelledby="tm-www-l" wire:click="toggleWww"
-                            class="switch hit-area"></button>
+                    <x-bs-admin::switch :checked="$addWww" aria-labelledby="tm-www-l" wire:click="toggleWww" />
                 </div>
                 @if ($preview['name'] !== '')
                     <x-bs-admin::alert color="info" class="text-small">{{ __('admin.domains_dlg_preview', ['run' => $preview['runs'], 'alt' => $preview['alt']]).($preview['typedWww'] && $addWww ? ' '.__('admin.domains_dlg_preview_www_note') : '') }}</x-bs-admin::alert>
