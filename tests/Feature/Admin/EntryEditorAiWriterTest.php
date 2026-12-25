@@ -872,6 +872,46 @@ it('asks about the outline whose answer was lost before the post was saved, and 
     Queue::assertPushed(WritePostStep::class, 1);
 })->with(['the same button', 'the way back']);
 
+it('asks about the first outline of a new post whose answer was lost before the post was saved, and charges no second one', function (string $press, bool $over): void {
+    eawSection('news');
+    Queue::fake();
+    $draft = $over ? eawDraft($this->user) : null;
+    $c = eawEditor($this->user, ['section' => 'news']);
+    eawOn(fn () => $c->set('title', 'Bài đầu'));
+    $panel = eawPanel($c, $this->user)->assertSet('asks', $over);
+    if ($over) {
+        eawOn(fn () => $panel->call('startOver'));
+    }
+    eawOn(fn () => $panel->set('form.topic', 'Gõ ở đây'));
+    // the start reached the server; the panel never heard of it
+    $new = eawOn(fn (): array => app(AiPostDrafts::class)->start($this->user, new PostBrief(kind: PostKind::Guide, audience: PostAudience::Retail, tone: PostTone::Professional, length: PostLength::Medium, topic: 'Gõ ở đây', language: 'vi'), null, $draft))['draft'];
+    $post = eawFirstSave($c);
+    eawRedrawn($c, $panel)->assertSet('asks', false);
+
+    eawOn(fn () => $press === 'the same button' ? $panel->call('start', $draft) : $panel->call('shut')->call('open'));
+    $panel->assertSet('asks', true)->assertSet('seen.ulid', $new['ulid'])->assertSet('form.topic', 'Gõ ở đây');
+    expect(eawRow($new['ulid'])->entry_id)->toBeNull();
+    eawOn(fn () => $panel->call('resumeDraft')->assertSet('asks', false)->assertSet('step', 'outline'));
+    expect(eawRow($new['ulid'])->entry_id)->toBe($post);
+    Queue::assertPushed(WritePostStep::class, 1);
+})->with(['the same button', 'closed and opened'])->with(['no draft before it' => [false], 'one started over' => [true]]);
+
+it('starts at one press where the draft chosen not to go on with is not of the post saved since', function (): void {
+    eawSection('news');
+    Queue::fake();
+    $draft = eawDraft($this->user);
+    $c = eawEditor($this->user, ['section' => 'news']);
+    eawOn(fn () => $c->set('title', 'Bài đầu'));
+    $panel = eawPanel($c, $this->user);
+    eawOn(fn () => $panel->call('startOver')->set('form.topic', 'Gõ ở đây'));
+    $post = eawFirstSave($c);
+    eawRedrawn($c, $panel);
+    eawOn(fn () => $panel->call('start', $draft)->assertSet('asks', false)->assertSet('notice', '')->assertSet('step', 'outline'));
+    expect(eawRow($panel->get('seen')['ulid'])->entry_id)->toBe($post)
+        ->and(eawRow($draft['ulid'])->entry_id)->toBeNull();
+    Queue::assertPushed(WritePostStep::class, 1);
+});
+
 it('offers a saved post whose own draft is gone no draft of a new post', function (string $first): void {
     eawSection('news');
     Queue::fake();
