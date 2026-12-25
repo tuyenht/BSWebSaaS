@@ -2,6 +2,7 @@
 
 use App\Modules\Shared\Support\ConcurrencyError;
 use Illuminate\Database\DeadlockException;
+use Illuminate\Database\LostConnectionException;
 use Illuminate\Database\QueryException;
 
 /*
@@ -61,3 +62,7 @@ it('leaves every other failure to the best-effort code', function (Throwable $e)
     'a unique violation' => fn (): Throwable => queryErrorWithState('23505', 'ERROR: duplicate key value violates unique constraint'),
     'not a database error' => fn (): Throwable => new RuntimeException('mail transport failed'),
 ]);
+
+it('recognises the refusal of a transaction that went with its connection', function (): void {
+    expect(ConcurrencyError::is(new LostConnectionException('The database connection was lost inside this transaction.')))->toBeTrue();
+});

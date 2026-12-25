@@ -20,6 +20,7 @@ use App\Modules\Billing\Support\QuoteLine;
 use App\Modules\Billing\Support\RenewalCheckouts;
 use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Database\LostConnectionException;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 use stdClass;
@@ -310,6 +311,8 @@ final readonly class OpenRenewal
             $period = HeldPeriod::forNextPeriod($subscriptionId, $locale);
         } catch (NoYearlyFigure $e) {
             throw new RenewalHeldBack(RenewalHeldBack::NO_YEARLY_FIGURE, $e);
+        } catch (LostConnectionException $e) {
+            throw $e;   // a LogicException too, but it says nothing about the period
         } catch (LogicException $e) {
             throw new RenewalHeldBack(RenewalHeldBack::UNREADABLE, $e);
         }
