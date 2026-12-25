@@ -47,8 +47,8 @@
 #   load_writing_guide: copies the platform's private writing guide for AI translation (kept outside the repository on this
 #     host, pinned by its SHA-256) into prod's storage, stores it with `ai:writing-guide`, and removes the copy. Its version is
 #     the first 12 characters of the SHA-256 of the text, and the day. The command writes one row of platform_settings and one
-#     line of the Audit log, in one transaction. Steps 0 and 5 ask for one of the two versions known here, so no other text is
-#     written over. Preview 1 = this version is not stored yet.
+#     line of the Audit log, in one transaction. Steps 0 and 5, and step 7 right before it loads, ask for one of the two
+#     versions known here, so no other text is written over. Preview 1 = this version is not stored yet.
 #   fill_notice_search: `notifications:search-text --all` writes the search text of notices again from their own facts, only
 #     where it differs. It is a derived column: no fact of a notice changes. The command has no preview: preview 1 = it has not
 #     run to its end in this release yet. Verify runs it once more: it may write no more rows than notices came in since.
@@ -229,13 +229,19 @@ oneoff_load_writing_guide() {
         apply)
             [ -s "$GUIDE_SRC" ] || die "không thấy tệp hướng dẫn viết $GUIDE_SRC, chưa nạp gì. $REL_AGAIN"
             [ "$(sha256sum "$GUIDE_SRC" | cut -c1-16)" = "$GUIDE_SHA256" ] || die "tệp hướng dẫn viết khác bản đã soát ($GUIDE_SHA256), chưa nạp gì. $REL_AGAIN"
+            # asked again: a guide may have been loaded by hand since step 5, or between two runs of step 7
+            x=$(q "$GUIDE_NOW_SQL") || die "không đọc được phiên bản hướng dẫn viết đang dùng, chưa nạp gì. $REL_AGAIN"
+            case "$x" in
+                "$GUIDE_EARLIER"|"$GUIDE_VERSION") ;;
+                *) die "hướng dẫn viết đang dùng là '${x:0:12}', không phải phiên bản $GUIDE_EARLIER: có người đã đổi. Chưa nạp gì, bản đó giữ nguyên. $REL_AGAIN" ;;
+            esac
             install -m 0644 "$GUIDE_SRC" "$PROD/$copy" || die "không chép được tệp hướng dẫn viết vào máy chủ, chưa nạp gì. $REL_AGAIN"
             x=$(art ai:writing-guide "/app/$copy" 2>&1) || rc=$?
             rm -f "$PROD/$copy"
             if [ "$rc" != 0 ]; then
-                # the command's own refusals only: a database error repeats the statement, and with it the private text
+                # the command's own refusals only: the text is private, and no other line of the command is needed here
                 grep -E '^The (file|guide) [^{}]{1,200} Nothing was changed\.$' <<<"$x" | sed 's/^/     /' || true
-                die "ai:writing-guide lỗi (mã $rc), bản sao tạm đã xoá, hướng dẫn cũ vẫn dùng. $REL_AGAIN"
+                die "ai:writing-guide lỗi (mã $rc), bản sao tạm đã xoá. $REL_AGAIN"
             fi
             grep -qE "^Writing guide set: version ${GUIDE_VERSION}-[0-9-]{10}, [0-9,]+ characters\.\$" <<<"$x" || die "ai:writing-guide không báo đã nạp phiên bản $GUIDE_VERSION. $REL_AGAIN"
             echo "OK   đã nạp hướng dẫn viết cho AI dịch, phiên bản $GUIDE_VERSION" ;;
