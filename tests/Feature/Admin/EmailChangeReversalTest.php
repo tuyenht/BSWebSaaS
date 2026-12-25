@@ -930,13 +930,14 @@ it('records how many websites the account made since the doubtful moment, and no
     $user = erMember();
     $token = erChange($user, erAddress());
     $line = EmailChangeReversals::doubtfulSince(EmailChangeReversal::query()->where('user_id', $user->id)->sole()->changed_at);
-    $row = fn (User $by, string $action, CarbonInterface $at): bool => DB::connection('pgsql_admin')->table('audit_logs')
-        ->insert(['ulid' => (string) Str::ulid(), 'actor_id' => $by->id, 'action' => $action, 'created_at' => $at]);
+    $row = fn (User $by, string $action, CarbonInterface $at, int $site = 1): bool => DB::connection('pgsql_admin')->table('audit_logs')
+        ->insert(['ulid' => (string) Str::ulid(), 'actor_id' => $by->id, 'site_id' => $site, 'action' => $action, 'created_at' => $at]);
     $row($user, 'provisioning.site.provisioned', $line);
-    $row($user, 'provisioning.site.provisioned', now());
-    $row($user, 'provisioning.site.provisioned', $line->subSecond());   // before it
-    $row($user, 'provisioning.site.limit_overridden', now());
-    $row(erMember(), 'provisioning.site.provisioned', now());
+    $row($user, 'provisioning.site.provisioned', now(), 2);
+    $row($user, 'provisioning.site.provisioned', now(), 2);   // its making run again
+    $row($user, 'provisioning.site.provisioned', $line->subSecond(), 3);   // before it
+    $row($user, 'provisioning.site.limit_overridden', now(), 4);
+    $row(erMember(), 'provisioning.site.provisioned', now(), 5);
 
     expect(erReversals()->use($token))->not->toBeNull();
 
