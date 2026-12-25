@@ -98,7 +98,9 @@ function pyrOrder(string $code, int $amount = 110_000, bool $other = false, int 
             'tax_code' => 'vat', 'vat_rate_bp' => 1000,
         ]);
     });
-    $made = CarbonImmutable::now()->subDays($daysOld)->subHour();
+    // An hour back, but never into the day before: the screen counts the days left in calendar days.
+    $at = CarbonImmutable::now()->subDays($daysOld);
+    $made = $at->subHour()->max($at->setTimezone(Index::ZONE)->startOfDay())->setTimezone('UTC');
     backdateCheckout($ulid, $made, $made->addDays(7));
 
     return $ulid;
