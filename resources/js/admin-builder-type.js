@@ -180,7 +180,7 @@ function holder(props, path) {
 }
 
 // everything a block says but one field: two that differ are not the same block with other words typed there
-function restOf(props, path) {
+export function restOf(props, path) {
     const copy = JSON.parse(JSON.stringify(props ?? {}));
     const [box, key] = holder(copy, path);
     if (box) {
