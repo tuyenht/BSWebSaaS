@@ -80,6 +80,14 @@ function pyrOther(): array
     ])];
 }
 
+/** The days left the page counts for an order made an hour ago: it is due in seven days, one fewer by date in the first hour after midnight. */
+function pyrDaysLeft(): int
+{
+    $now = CarbonImmutable::now(Index::ZONE);
+
+    return (int) $now->startOfDay()->diffInDays($now->subHour()->addDays(7)->startOfDay());
+}
+
 /** An order of services of customer 1 (of another when $other), made $daysOld days and an hour ago, to be paid within 7 days of it. */
 function pyrOrder(string $code, int $amount = 110_000, bool $other = false, int $daysOld = 0): string
 {
@@ -195,7 +203,7 @@ it('moves the money to the other order of the same customer due exactly that, an
     $page = Livewire::actingAs($staff)->test(Index::class)->call('setTab', Index::REVIEW)->call('openSettle', $key)
         // the one order that fits is chosen; the time the bank received the money is not kept, so staff type it
         ->assertSet('target', $target)->assertSet('receivedAt', '')
-        ->assertSee([__('admin.payments.way_move'), 'R5KT8MWD', __('admin.payments.due_left', ['n' => 7]), __('admin.payments.targets_note')])
+        ->assertSee([__('admin.payments.way_move'), 'R5KT8MWD', __('admin.payments.due_left', ['n' => pyrDaysLeft()]), __('admin.payments.targets_note')])
         ->assertDontSee('Z3PQ7HNC')->assertDontSee('X4THER22')->assertDontSee(__('admin.payments.no_target', ['amount' => '110.000 ₫']))
         ->set('way', 'move')->set('note', 'Khách báo nhầm đơn')->call('settle')
         ->assertSet('settleOpen', true)->assertHasErrors('receivedAt')->assertDispatched('payments-focus', id: 'pay-moved-received');
@@ -355,7 +363,7 @@ it('takes a second transfer on a paid order for staff to settle, and compares it
     $ulid = pyrOrder('C8VJ4MRT');
     app(ConfirmPayment::class)->handle($staff, $ulid, 110_000, 'FTFIRST', now());
     $page = Livewire::actingAs($staff)->test(Index::class)->call('setTab', PaymentDesk::PAID)
-        ->assertSeeHtml("openRecord('{$ulid}')")->assertSee(__('admin.payments.tab_paid'))->assertDontSee(__('admin.payments.due_left', ['n' => 7]))
+        ->assertSeeHtml("openRecord('{$ulid}')")->assertSee(__('admin.payments.tab_paid'))->assertDontSee(__('admin.payments.due_left', ['n' => pyrDaysLeft()]))
         ->call('openRecord', $ulid)->assertSet('recording', true)->assertSeeHtml('paid: true')->assertDontSee(__('admin.payments.result_under', ['amount' => '110.000 ₫']))
         // less than the order: it is not asked to be paid in full again
         ->set('receivedAt', CarbonImmutable::now(Index::ZONE)->format('Y-m-d\TH:i'))->set('amount', '50000')->set('reference', 'FTSECOND')->call('record');
