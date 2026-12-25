@@ -189,3 +189,15 @@ it('puts a list\'s selection bar under a menu that lies over the page, in the dr
         ->and((string) file_get_contents(resource_path('css/admin-chrome.css')))
         ->toContain(".admin-shell-wrapper:has(> .admin-sidebar[role='dialog']) [data-bulk-bar] { z-index: 19; }");
 });
+
+it('draws the chosen entry of the horizontal menu as a line under it, not as the bar of the vertical menu', function (): void {
+    $css = (string) file_get_contents(resource_path('css/admin-chrome.css'));
+    $top = ":root[data-layout='horizontal'] .admin-sidebar :where(nav > ul > li > a, nav > ul > li > div > button, .nav-more > button):is(.is-trail, a[aria-current])";
+    $rule = static fn (string $selector): string => (string) strstr(substr((string) strstr($css, $selector.' {'), strlen($selector) + 2), '}', true);
+
+    expect($rule($top))->toContain('box-shadow: none')->toContain('color: var(--color-sidebar-fg-active)')
+        ->and($rule($top.'::before'))->toContain('border-block-end: 3px solid')
+        // A list's chosen entry: bold, without the bar.
+        ->and($rule(":root[data-layout='horizontal'] .admin-sidebar nav :is(ul ul, .nav-more) a[aria-current]"))
+        ->toContain('box-shadow: none')->toContain('font-weight: 600');
+});
