@@ -13,6 +13,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Database\Eloquent\Builder;
@@ -22,7 +23,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * The hand-picked products of a product grid (board 27): what each chosen one is and a search by
  * name to add more. Names and results are given only to a member who may see products on a website
- * that has the catalog, within the product categories they are limited to. Products are named by ulid.
+ * that has the catalog, within the product categories they are limited to. Products are named by ulid. On a
+ * website whose plan shows no products none is offered, and the form says so on every chosen one.
  *
  * Registered scoped (AdminServiceProvider): the chosen products of every grid on the page are read in one
  * query and kept for the request, however many times a form is drawn.
@@ -98,6 +100,12 @@ final class ProductPicker
             && $user->can('catalog.view');
     }
 
+    /** Whether the website's plan shows its products to visitors. */
+    public function shown(): bool
+    {
+        return app(PlanWrites::class)->productsShown();
+    }
+
     /**
      * What each chosen product of the hand-picked grids in $blocks is to the member, by upper-case ulid:
      * its name when they may see it (else null), and whether it is gone from the website (deleted, not
@@ -148,7 +156,8 @@ final class ProductPicker
             $chosen[strtoupper(Cast::string($row->ulid ?? null))] = [
                 'name' => $mine ? $this->nameOf($row) : null,
                 'gone' => $gone,
-                'out' => $mine && ! $gone && (bool) ($row->unlisted ?? false),
+                // nothing is said about stock where the plan shows no product at all
+                'out' => $mine && ! $gone && (bool) ($row->unlisted ?? false) && $this->shown(),
             ];
         }
 
@@ -165,7 +174,7 @@ final class ProductPicker
      */
     public function results(string $search, array $chosen, string $locale): array
     {
-        if (! $this->allowed()) {
+        if (! $this->allowed() || ! $this->shown()) {
             return [];
         }
         $search = trim(mb_substr($search, 0, self::QUERY_MAX));

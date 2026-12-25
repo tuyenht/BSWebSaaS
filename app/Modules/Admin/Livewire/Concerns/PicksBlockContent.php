@@ -129,7 +129,7 @@ trait PicksBlockContent
     /** ✕ on a chosen product: the focus goes to the row that took its place, else to the search. */
     public function removePickedProduct(int $index, int $item): void
     {
-        $this->removePicked($index, $item, 'product_grid', 'product_keys', 'pp', static fn (): bool => app(ProductPicker::class)->allowed());
+        $this->removePicked($index, $item, 'product_grid', 'product_keys', 'pp', static fn (): bool => app(ProductPicker::class)->allowed() && app(ProductPicker::class)->shown());
     }
 
     /** ✕ on a chosen post. */
@@ -164,8 +164,14 @@ trait PicksBlockContent
 
         $this->removeItem($index, $prop, $item);
         $left = count($list['items']) - 1;
-        // without the search (no right to see them) the last row's removal goes to the row above
-        $this->focusPicked($item < $left ? "{$prefix}-{$index}-{$item}-del" : ($searches() ? "{$prefix}-{$index}" : "{$prefix}-{$index}-".($item - 1).'-del'));
+        // without the search (no right to see them, or a plan that shows none) the last row's removal goes to
+        // the row above, and the only row's to the list, which says it is empty
+        $this->focusPicked(match (true) {
+            $item < $left => "{$prefix}-{$index}-{$item}-del",
+            $searches() => "{$prefix}-{$index}",
+            $left > 0 => "{$prefix}-{$index}-".($item - 1).'-del',
+            default => "{$prefix}-{$index}-list",
+        });
     }
 
     /** The blocks changed places: what is typed and open belongs to a position, so it is dropped. */
@@ -189,7 +195,7 @@ trait PicksBlockContent
         $list = $this->resolveList($index, 'product_keys');
         $picker = app(ProductPicker::class);
         if ($list === null || ($this->blocks[$index]['type'] ?? null) !== 'product_grid'
-            || preg_match(SectionProps::ULID_PATTERN, $key) !== 1 || ! $picker->allowed()) {
+            || preg_match(SectionProps::ULID_PATTERN, $key) !== 1 || ! $picker->allowed() || ! $picker->shown()) {
             return;
         }
 
