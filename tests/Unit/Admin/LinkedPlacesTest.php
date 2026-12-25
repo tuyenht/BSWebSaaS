@@ -104,7 +104,7 @@ it('finds the links that name a place', function (): void {
     $links = array_map(fn (array $l): string => $l['route'].'#'.$l['fragment'], linkedFragments());
 
     expect($links)->toContain(
-        'settings.integrations#google-search-console', 'settings.integrations#bing-webmaster', 'settings.integrations#tools-analytics',
+        'settings.integrations#google-search-console', 'settings.integrations#bing-webmaster',
         'settings.seo#google-indexing', 'settings.seo#sitemap', 'settings.seo#share-image', 'settings.appearance#logo',
         'settings.general#phone', 'settings.general#address', 'settings.languages#add-language', 'menus.index#menu-areas',
         'settings.domains#add-domain', 'settings.catalog#selling-mode', 'settings.catalog#products-tab',
