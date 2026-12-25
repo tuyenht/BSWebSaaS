@@ -33,12 +33,20 @@ final readonly class ConsentRules
     {
         $application = $this->application($asked, $lock);
         $site = $this->sites->connectable($asked->websiteUlid);
-        if ($application === null || $site === null || $site['id'] !== $siteId || ! in_array($site['status'], self::OPEN, true)) {
+        // the website before the application: a closed one answers as one that does not exist, whoever asks
+        if ($site === null || $site['id'] !== $siteId || ! in_array($site['status'], self::OPEN, true)) {
+            return StopScreen::Closed;
+        }
+        if ($application === null) {
             return StopScreen::Expired;
         }
 
-        if (! $this->staff->allows($user) || ! $this->addresses->admits($request)) {
-            return StopScreen::NotAllowed;
+        $refused = $this->staff->refusal($user);
+        if ($refused !== null) {
+            return $refused;
+        }
+        if (! $this->addresses->admits($request)) {
+            return StopScreen::OutsideNetwork;
         }
 
         $grant = McpGrant::query()->where('oauth_client_id', $application->id)->first(['user_id', 'revoked_at']);

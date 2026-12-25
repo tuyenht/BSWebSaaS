@@ -621,3 +621,14 @@ it('lists directions as a built-in channel that is not a preset, as a map pin, w
         ->and(FloatingContact::clean('url', 'javascript:alert(1)'))->toBeNull()
         ->and(FloatingContact::clean('url', 'geo:21.0,105.8'))->toBeNull();
 });
+
+it('gives the call number for a place outside the group, also while the group is switched off', function (mixed $raw, ?array $expected): void {
+    expect(FloatingContact::callNumber($raw))->toBe($expected);
+})->with([
+    'the group is off' => [['enabled' => false, 'channels' => [['key' => 'zalo', 'on' => true, 'value' => '0911'], ['key' => 'phone', 'on' => true, 'value' => '0912 345 678']]], ['href' => 'tel:0912345678', 'text' => '0912 345 678']],
+    'the call channel is off' => [['channels' => [['key' => 'phone', 'on' => false, 'value' => '0912345678']]], null],
+    'not a number' => [['channels' => [['key' => 'phone', 'on' => true, 'value' => 'javascript:alert(1)']]], null],
+    'no channels' => [['enabled' => true], null],
+    'never saved' => [null, null],
+    'broken channels' => [['channels' => ['phone', ['key' => 'phone', 'on' => true, 'value' => ['0912345678']]]], null],
+]);

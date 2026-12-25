@@ -26,7 +26,7 @@
 - **`async`**: loader ngoài không chặn parse (analytics).
 - **`defer`**: chạy sau khi DOM sẵn sàng.
 - **`idle`**: nạp khi trình duyệt rảnh (`requestIdleCallback`) — cho công cụ không cấp thiết.
-- **`interaction-lazy`**: **chat (Zalo OA/Messenger/Tawk) chỉ tải khi khách bấm nút chat** hoặc cuộn/di chuột lần đầu → **không ảnh hưởng LCP**. Đây là mặc định cho mọi widget nặng.
+- **`interaction-lazy`**: **chat (Zalo OA/Messenger/Tawk) chỉ tải khi khách bấm nút «Chat»** và đồng ý ở câu báo của nút (Tawk.to, Zalo OA; cuộn hay di chuột không tải gì) → **không ảnh hưởng LCP**. Đây là mặc định cho mọi widget nặng.
 - **Proxy qua tên miền trung gian** (`sgtm.baoson.net` / first‑party): loader & collector đi qua subdomain của hệ thống để (a) same‑origin → CSP gọn, (b) cache/nén ở edge, (c) né adblock. Cân nhắc **Partytown** (web worker) cho script bên thứ 3 còn sót.
 - Luôn: `preconnect` tới origin đang bật; không script render‑blocking; tôn trọng ngân sách JS ≤30KB (bật server‑side để giữ ngưỡng).
 
