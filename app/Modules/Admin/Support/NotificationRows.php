@@ -110,6 +110,8 @@ final class NotificationRows
             'member.access_requested' => ['ri-user-add', 'info'],
             'member.upgrade_requested' => ['ri-vip-crown-2', 'info'],
             'member.role_changed' => ['ri-shield-user', 'info'],
+            'system.ai_topup_done' => ['ri-customer-service-2', 'ok'],
+            'ai.topup_requested' => ['ri-customer-service-2', 'warn'],
             'promotion.submitted' => ['ri-coupon-3', 'warn'],
             'promotion.approved' => ['ri-checkbox-circle-line', 'ok'],
             'promotion.rejected' => ['ri-close-circle', 'danger'],

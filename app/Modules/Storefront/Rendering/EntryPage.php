@@ -217,7 +217,9 @@ final readonly class EntryPage
         if ($preview) {
             unset($extra['viewBeacon'], $extra['canonical'], $extra['ogImage']);
             $extra['preview'] = true;
-            $extra['previewLive'] = $entry->status === 'published';
+            // the band's «on the website now»: not for a post the website's plan hides
+            $main = $entry->type === 'post' ? $entry->primaryCategory() : null;
+            $extra['previewLive'] = $entry->status === 'published' && ! ($main !== null && app(HiddenSections::class)->hidesPostsOf($main->id));
             $extra['robots'] = 'noindex, nofollow';
         }
 

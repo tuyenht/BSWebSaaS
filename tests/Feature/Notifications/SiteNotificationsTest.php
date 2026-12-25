@@ -215,7 +215,7 @@ it('adds the kind of a member asking for a larger plan, and refuses to roll back
 function latestNotificationKinds(): void
 {
     /** @var Migration $latest */
-    $latest = require database_path('migrations/2190_01_01_000000_add_upgrade_requested_notification_kind.php');
+    $latest = require database_path('migrations/2200_01_01_000100_add_ai_topup_notification_kinds.php');
     $latest->up();
 }
 

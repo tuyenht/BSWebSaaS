@@ -10,7 +10,12 @@ use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Queries\PublishChecklist;
+use App\Modules\Cms\Routing\FormPagePaths;
+use App\Modules\Cms\Support\EntryViewCounter;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
+use App\Modules\Forms\Models\Form;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
@@ -798,6 +803,43 @@ it('shows a member the preview of a hidden post, with none of its hidden neighbo
         ->not->toContain('/tin-kinzz"')->not->toContain('/bai-hai-kinzz"');
 });
 
+it('says in the preview of a published item whether visitors see it: not while the plan hides it', function (string $part, array $without, string $item, string $address): void {
+    phwPlan($without);
+    $at = phwSite($part);
+    $user = User::factory()->create();
+    phwIn(fn () => grantRole($user, 'phw', ['entries.view', 'entries.edit.any', 'catalog.view', 'catalog.manage']));
+    app(TeamContext::class)->forget();
+    $band = function () use ($user, $address, $at, $item): string {
+        phwFresh();
+
+        return (string) $this->actingAs($user->fresh())->withSession(['auth.password_confirmed_at' => time()])
+            ->get('http://a.test/admin/'.sprintf($address, $at[$item]->ulid))->assertOk()->getContent();
+    };
+
+    expect($band())->toContain(__('storefront.preview_band'))->not->toContain(__('storefront.preview_band_live'));
+    config(['tenancy.writes_by_plan' => false]);
+    expect($band())->toContain(__('storefront.preview_band_live'));
+})->with([
+    'a post' => ['news', PHW_NO_NEWS, 'first', 'content/%s/preview'],
+    'a product' => ['products', PHW_NO_PRODUCTS, 'product', 'catalog/%s/preview'],
+]);
+
+it('names as the page of a form only one the plan shows', function (): void {
+    phwPlan(PHW_NO_NEWS);
+    $at = phwSite('news');
+    $blocks = [['type' => 'form', 'props' => ['form_key' => 'bao-gia']]];
+    $form = phwIn(fn (): Form => Form::query()->create(['key' => 'bao-gia', 'name' => ['vi' => 'Báo giá'], 'status' => 'active']));
+    $where = fn (): array => phwIn(fn (): array => app(FormPagePaths::class)->of([$form->id], 'vi'));
+
+    phwIn(fn (): Entry => phwPost('Bài có biểu mẫu', 'bai-bieu-mau', [$at['news']], blocks: $blocks));
+    expect($where())->toBe([]);
+    phwIn(fn (): Entry => phwPost('Dịch vụ có biểu mẫu', 'dich-vu-bieu-mau', [$at['services']], blocks: $blocks));
+    expect($where())->toBe([$form->id => '/dich-vu-bieu-mau']);
+
+    config(['tenancy.writes_by_plan' => false]);
+    expect($where())->toBe([$form->id => '/bai-bieu-mau']);
+});
+
 it('asks nothing and draws the same page while the switch is off, and reads the plan once when everything is given', function (string $path): void {
     phwPlan(['module.catalog' => false, 'sections.news' => false] + PHW_ALL);
     $at = phwSite('news');
@@ -819,19 +861,101 @@ it('asks nothing and draws the same page while the switch is off, and reads the 
     [$given, $same] = $visit();
     phwPlan(PHW_NO_NEWS);
     [$closed] = $visit();
+    phwIn(function () use ($at): void {   // five levels more, and more beside them, under the closed section
+        $above = $at['newsChild'];
+        foreach (range(1, 5) as $level) {
+            $above = phwCategory("Tầng {$level}", "tang-{$level}", parent: $above);
+            phwCategory("Bên {$level}", "ben-{$level}", parent: $above);
+        }
+    });
+    [$deep] = $visit();
+    phwPlan(['module.catalog' => false] + PHW_NO_NEWS);
+    [$bare] = $visit();
 
     expect($plain)->toContain(PHW_MARK)
         // the lines that differ, so a failure names them
         ->and(array_values(array_diff(explode("\n", $plain), explode("\n", $same))))->toBe([])
         ->and($same === $plain)->toBeTrue()
         ->and($given - $off)->toBe(1)
-        // the plan's one read, then the closed sections' categories: what they cover, the tree below it (one
-        // read a level) and which section takes each
-        ->and($closed - $off)->toBeLessThanOrEqual(PHW_EXTRA);
-})->with(['/trang-khoi', '/dich-vu-mo', '/bai-mo', '/tim-kiem?q=gamma', '/tim-kiem/goi-y?q=gamma', '/sitemap.xml']);
+        ->and($closed - $off)->toBeLessThanOrEqual(PHW_EXTRA)
+        ->and($deep - $off)->toBeLessThanOrEqual(PHW_EXTRA)
+        // without products: their categories, one read more
+        ->and($bare - $off)->toBeLessThanOrEqual(PHW_EXTRA + 1);
+})->with(['/trang-khoi', '/trang-thuong', '/dich-vu-mo', '/bai-mo', '/do-ga-mot-thuong', '/the/nhan-chung', '/khong-co-trang-nay', '/tim-kiem?q=gamma', '/tim-kiem/goi-y?q=gamma', '/sitemap.xml', '/llms.txt']);
 
-/** The most reads a page of a website with a closed section adds: the plan (1) and the closed categories (7). */
-const PHW_EXTRA = 8;
+/** The most reads a page of a website with closed sections adds, however deep their trees: the plan (1) and the closed categories (1). */
+const PHW_EXTRA = 2;
+
+it('answers for each website by its own plan when one pass reads several', function (): void {
+    $one = phwSite('news');
+    $two = phwSite('news', 2);
+    phwPlan(PHW_NO_NEWS);
+    phwPlan(PHW_NO_PRODUCTS, 2);
+    app()->forgetScopedInstances();
+    $hidden = app(HiddenSections::class);   // one instance for the whole pass, as in a job over several websites
+    $ask = static fn (int $site, array $at): array => app(Tenancy::class)->enter($site, static fn (): array => [
+        $hidden->hidesCategory($at['newsChild']->id), $hidden->hidesPostsOf($at['news']->id), $hidden->hidesCategory($at['group']->id), $hidden->hidesPostsOf($at['services']->id),
+    ]);
+
+    expect($ask(1, $one))->toBe([true, true, false, false])
+        ->and($ask(2, $two))->toBe([false, false, true, false])
+        ->and($ask(1, $one))->toBe([true, true, false, false]);
+});
+
+it('counts no view of a post the plan does not show, and counts it again with the plan', function (): void {
+    phwPlan(PHW_ALL);
+    $at = phwSite('news');
+    $views = app(EntryViewCounter::class);
+    $views->drain(1);
+    $visit = function () use ($at, $views): array {
+        phwFresh();
+        foreach (['first', 'open', 'page'] as $name) {
+            test()->post('http://a.test/_view/'.$at[$name]->ulid)->assertNoContent();
+        }
+
+        return $views->drain(1);
+    };
+    $all = [$at['first']->id => 1, $at['open']->id => 1, $at['page']->id => 1];
+
+    expect($visit())->toEqual($all);
+    phwPlan(PHW_NO_NEWS);
+    expect($visit())->toEqual([$at['open']->id => 1, $at['page']->id => 1]);
+    phwPlan(PHW_ALL);
+    expect($visit())->toEqual($all);
+
+    // the plan's one read, then the closed sections' categories; without products alone, the plan's read only
+    $reads = static function () use ($at): int {
+        phwFresh();
+
+        return countQueries(fn () => test()->post('http://a.test/_view/'.$at['open']->ulid)->assertNoContent());
+    };
+    config(['tenancy.writes_by_plan' => false]);
+    $off = $reads();
+    config(['tenancy.writes_by_plan' => true]);
+    phwPlan(['module.catalog' => false] + PHW_NO_NEWS);
+    expect($reads() - $off)->toBe(2);
+    phwPlan(PHW_NO_PRODUCTS);
+    expect($reads() - $off)->toBe(1);
+});
+
+it('tells the member before publishing of a link to a page the plan does not show', function (string $part, array $without, array $hidden): void {
+    phwPlan(PHW_ALL);
+    phwSite($part);
+    $dead = static fn (): array => phwIn(function () use ($hidden): array {
+        $blocks = array_map(static fn (string $path): array => ['type' => 'cta', 'props' => ['heading' => 'Xem', 'button_label' => 'Xem', 'button_url' => $path]],
+            [...$hidden, '/bai-mo', '/dich-vu-mo', '/trang-thuong', '/khong-co-trang-nay']);
+
+        return array_column(array_filter(app(PublishChecklist::class)->check(['vi' => $blocks]), static fn (array $item): bool => $item['level'] === 'warn'), 'index');
+    });
+    $unknown = count($hidden) + 3;
+
+    expect($dead())->toBe([$unknown]);
+    phwPlan($without);
+    expect($dead())->toBe([...array_keys($hidden), $unknown]);
+})->with([
+    'news and jobs' => ['news', PHW_NO_NEWS, ['/tin-kinzz', '/bai-mot-kinzz', '/bai-hai-kinzz', '/tuyen-kinzz']],
+    'products' => ['products', PHW_NO_PRODUCTS, ['/hang-kinzz', '/nhom-kinzz', '/do-ga-mot-kinzz']],
+]);
 
 it('empties the page cache when the plan or a value of the website changes', function (): void {
     $plan = phwPlan(PHW_NO_NEWS);
