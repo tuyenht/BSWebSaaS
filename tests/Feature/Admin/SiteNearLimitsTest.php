@@ -36,6 +36,11 @@ beforeEach(function (): void {
     $admin->table('tenants')->where('id', 1)->update(['plan_id' => $this->plan]);
 });
 
+afterEach(function (): void {
+    // the time of measuring outlives the tables a later file empties
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'site_limits')->delete();
+});
+
 /** The website now stores $megabytes. */
 function nearStore(int $site, float $megabytes): void
 {
