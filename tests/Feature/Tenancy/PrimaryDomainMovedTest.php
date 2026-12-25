@@ -10,6 +10,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Laravel\Octane\CurrentApplication;
 
 /*
  * A website that moves from one domain name of its own to another is told of inside the change
@@ -135,4 +136,22 @@ it('undoes the move when what listens to it fails', function (): void {
 it('notes no move of another website', function (): void {
     expect(fn () => app(Tenancy::class)->enter(1, fn () => event(new PrimaryDomainMoved(2, 'shop.example', 'new.example'))))->toThrow(LogicException::class)
         ->and(pdmNoted())->toBeFalse();
+});
+
+it('notes the move in a request run as Octane\'s Worker runs it, in a sandbox of the booted application', function (): void {
+    pdmDomain('shop.example', primary: true);
+    pdmDomain('new.example');
+    $base = app();
+    $base->forgetScopedInstances();
+    CurrentApplication::set($sandbox = clone $base);
+
+    try {
+        $sandbox->make(Tenancy::class)->enter(1, fn () => $sandbox->make(SetPrimaryDomain::class)->handle('new.example'));
+    } finally {
+        $sandbox->flush();
+        CurrentApplication::set($base);
+    }
+
+    expect(pdmPrimary())->toBe('new.example')
+        ->and(pdmNoted())->toBeTrue();
 });

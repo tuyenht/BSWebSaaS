@@ -684,8 +684,26 @@ it('starts every hand-marked task again on an address reached by way of the plat
             ->assertSee('Gửi sitemap cho Google');
     });
     expect(ggStored()['hidden'])->toBeFalse();
-
 })->with(['dashboard' => Dashboard::class, 'settings' => SeoSettings::class]);
+
+it('counts the marks again once the website is back on the address they were set for', function (): void {
+    $admin = ggMember();
+    ggMoved();
+    ggSetting('storefront', 'verification', ['google' => ['on' => true, 'token' => str_repeat('a', 24)]]);
+    ggAttach('anvinh-moi.test');
+    $mark = fn (string $step, string $shown) => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(Dashboard::class)->call('markGoogleStep', $step, true, $shown));
+    $mark('m', 'anvinh.test');
+    $mark('s', 'anvinh.test');
+    $mark('g', 'anvinh.test');
+
+    ggMakePrimary('a.test');
+    ggMakePrimary('anvinh-moi.test');
+    $mark('m', 'anvinh-moi.test'); // nothing else is marked there, so the earlier marks are still kept
+    ggMakePrimary('a.test');
+    ggMakePrimary('anvinh.test');
+
+    $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->assertSee('Đã xong 3/4 việc chính.');
+});
 
 it('marks nothing from a page that still shows the address the website went by before', function (): void {
     $admin = ggMember();

@@ -488,7 +488,9 @@ final class AdminServiceProvider extends ServiceProvider
         // A primary the platform chose on its own goes on the site's trail like one chosen by hand.
         Event::listen(DomainMadePrimary::class, NoteAutomaticPrimaryDomain::class);
         // A website that moved to another domain of its own is asked to tell Google, in the same transaction.
-        Event::listen(PrimaryDomainMoved::class, NoteMoveForGoogle::class);
+        // Made in the running request: one built by the dispatcher comes from the booted application, which knows
+        // no website.
+        Event::listen(static fn (PrimaryDomainMoved $event) => app(NoteMoveForGoogle::class)->handle($event));
         // A visitor's form reached the website: their «Xác nhận đã nhận liên hệ» mail (template `contact`).
         Event::listen(LeadReceived::class, SendLeadAcknowledgement::class);
         Event::listen(IdleSitesPaused::class, MailPausedSiteOwners::class);
