@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Support;
 
+use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Shared\Support\BuilderPreview;
 use App\Modules\Shared\Support\Cast;
@@ -333,12 +334,31 @@ final class ReusableBlockExpander
                 $bodies[Cast::string($row->ulid)][Cast::string($row->locale)] = $blocks;
             }
             foreach ($missing as $ulid) {
-                $known[$ulid] = $bodies[$ulid][$locale] ?? $bodies[$ulid][$default] ?? null;
+                $known[$ulid] = $bodies[$ulid][$locale]
+                    ?? (isset($bodies[$ulid][$default]) ? self::writtenIn($bodies[$ulid][$default], $default) : null);
             }
             $this->loaded[$siteId][$locale] = $known;
         }
 
         return array_intersect_key($known, array_flip($ulids));
+    }
+
+    /**
+     * The blocks of a body drawn on another language's page: a list of posts is told which language its
+     * words, and so a category it names by slug, are in.
+     *
+     * @param  list<array<array-key, mixed>>  $blocks
+     * @return list<array<array-key, mixed>>
+     */
+    private static function writtenIn(array $blocks, string $language): array
+    {
+        return array_map(static function (array $block) use ($language): array {
+            if (($block['type'] ?? null) === GridCategoryKey::TYPE && is_array($block['props'] ?? null)) {
+                $block['props'][EntryGridComponent::SLUG_LANGUAGE] = $language;
+            }
+
+            return $block;
+        }, $blocks);
     }
 
     /**

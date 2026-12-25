@@ -7,7 +7,9 @@
     $plKeys = array_values(is_array($block['props'][$plProp] ?? null) ? $block['props'][$plProp] : []);
     $plUpper = array_map(static fn ($key): string => is_string($key) ? strtoupper($key) : '', $plKeys);
     $plChosen = $plPicker->chosen($blocks, $plLocale);
-    $plMay = $plPicker->allowed();
+    // a plan without products: the list is kept and said to be, and there is nothing to search
+    $plPlan = $plPicker->shown() ? null : __('entries.pick_products_plan');
+    $plMay = $plPicker->allowed() && $plPlan === null;
     $plMax = is_int($spec['max'] ?? null) ? $spec['max'] : \App\Modules\Theme\Components\SectionProps::PRODUCT_PICK_MAX;
     $plTyped = isset($this) && is_string($this->productQuery[$i] ?? null) ? $this->productQuery[$i] : '';
     $plSearch = $plMay && isset($this) && ($this->productOpen ?? null) === $i;
