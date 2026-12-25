@@ -172,7 +172,9 @@
             </div>
         </x-bs-admin::card>
     @elseif (! $loadFailed)
-    <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 @container lg:grid-cols-[352px_minmax(0,1fr)]" wire:loading.delay.remove wire:target="{{ $reloads }}">
+    {{-- Out of sight while the bars stand in, never display:none: that would take the keyboard focus, and the letters
+         still being typed, away from the search box in it --}}
+    <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 @container lg:grid-cols-[352px_minmax(0,1fr)]" wire:loading.delay.class="sr-only" wire:target="{{ $reloads }}" data-inbox-panes>
         {{-- LEFT: the queue --}}
         <x-bs-admin::card class="{{ $reader !== null && $detail ? 'hidden lg:block' : '' }}">
             <x-slot:header>
