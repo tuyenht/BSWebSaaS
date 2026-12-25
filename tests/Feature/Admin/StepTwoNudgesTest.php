@@ -99,7 +99,7 @@ function ndLaterMark(User $user): mixed
 
 function ndAccountSecurity(): string
 {
-    return route('admin.account', ['tab' => 'security']);
+    return route('admin.account', ['tab' => 'security']).'#ac-h-tfa';
 }
 
 /** Makes $user a member of website 1 (one role there), as everyone who may open its admin is. */

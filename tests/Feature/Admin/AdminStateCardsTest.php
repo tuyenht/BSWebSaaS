@@ -275,8 +275,8 @@ it('shows «0/6» on a new website for whoever runs it', function (): void {
     $this->actingAs($member)->get('http://a.test/admin')->assertOk()
         ->assertSee(__('dash.start_progress', ['done' => 0, 'total' => 6]))
         ->assertSee(__('dash.step_langs'))->assertSee(__('dash.step_menus'))
-        ->assertSee('href="'.route('admin.settings.languages').'"', false)
-        ->assertSee('href="'.route('admin.menus.index').'"', false);
+        ->assertSee('href="'.route('admin.settings.languages').'#add-language"', false)
+        ->assertSee('href="'.route('admin.menus.index').'#menu-areas"', false);
 });
 
 it('offers no «Chọn ngôn ngữ» on a one-language plan, so the list can finish', function (): void {

@@ -368,7 +368,7 @@ it('lets it sign in alone once it passed step two with a check of the person, an
         ->and($row['data']['host'])->toBe($host)
         ->and(__('notifications.security.two_factor_disabled.passkey_alone', $row['data']))->toContain($host, $row['data']['at'])
         ->and(pstOn($host, fn () => NotificationLink::for((new SiteNotification)->forceFill($row)))['url'] ?? null)
-        ->toBe(route($host === PST_CONSOLE ? 'platform.account' : 'admin.account', ['tab' => 'security'], false));
+        ->toBe(route($host === PST_CONSOLE ? 'platform.account' : 'admin.account', ['tab' => 'security'], false).'#ac-h-pk');
 })->with([
     'a website, Vietnamese' => [PST_A, 'vi', 'Khóa truy cập nay đăng nhập thẳng được', 'Từ nay khóa này đăng nhập thẳng trên '.PST_A.', không cần mật khẩu.'],
     'a website, English' => [PST_A, 'en', 'Your passkey can now sign in directly', 'It can now sign in directly on '.PST_A.', with no password.'],

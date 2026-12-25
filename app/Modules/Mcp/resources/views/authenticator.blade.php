@@ -14,7 +14,7 @@
         <li>{!! __('mcp.authenticator.step_back', ['again' => '<b>'.e($again).'</b>']) !!}</li>
     </ol>
     <div class="auth-step-block">
-        <a class="auth-submit auth-submit--big" href="{{ route('platform.account', ['tab' => 'security']) }}" target="_blank" rel="noopener">@include('mcp::icon', ['name' => 'external-link'])<span>{{ $turnOn }}</span></a>
+        <a class="auth-submit auth-submit--big" href="{{ route('platform.account', ['tab' => 'security']) }}#ac-h-tfa" target="_blank" rel="noopener">@include('mcp::icon', ['name' => 'external-link'])<span>{{ $turnOn }}</span></a>
         <a id="mc-again" class="auth-submit auth-submit--secondary" href="{{ $continue }}" @if ($notYet) aria-describedby="mc-not-yet" @endif><span>{{ $again }}</span></a>
         @if ($notYet)
             <div class="auth-alert auth-alert--error auth-alert--icon" id="mc-not-yet" role="alert">@include('mcp::icon', ['name' => 'error-warning'])<span>{{ __('mcp.authenticator.not_yet', ['page' => $page]) }}</span></div>

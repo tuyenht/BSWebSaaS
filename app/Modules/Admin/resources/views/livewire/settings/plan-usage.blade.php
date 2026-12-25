@@ -108,10 +108,10 @@
             @if ($words === false)
                 @include('admin::livewire.settings.partials.plan-usage-notice', $failed('words', __('admin.pu.words')))
             @elseif ($words !== null)
-                <section class="{{ $card }}" aria-labelledby="pu-words-h" data-pu-words="{{ $words['state'] }}">
+                <section class="{{ $card }}" aria-labelledby="pu-words-h" data-pu-words="{{ $words['state'] }}" data-jump="pu-words">
                     <div class="{{ $head }}">
                         <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph.' text-primary-text'" />
-                        <h2 id="pu-words-h" tabindex="-1" class="m-0 text-body font-semibold text-text-strong">{{ __('admin.pu.words') }}</h2>
+                        <h2 id="pu-words-h" data-jump-focus tabindex="-1" class="m-0 text-body font-semibold text-text-strong">{{ __('admin.pu.words') }}</h2>
                         <span class="{{ $chip }} {{ $tone[['ok' => 'ok', 'low' => 'warn', 'out' => 'danger', 'none' => 'mute'][$words['state']]] }}">{{ __(['ok' => 'admin.pu.words_ok', 'low' => 'admin.pu.state.low', 'out' => 'admin.pu.words_out', 'none' => 'admin.pu.state.none'][$words['state']]) }}</span>
                     </div>
                     <div class="flex flex-col gap-3 px-4 py-3.5">
@@ -251,10 +251,10 @@
             @elseif ($plansListed)
                 {{-- how the plans are paid is the reader's own view: kept in the browser, untouched by a redraw; drawn anew
                      only once a plan that could not be read is known, for its row says so and has no price --}}
-                <section id="pu-plans" class="{{ $card }} @container scroll-mt-4" aria-labelledby="pu-plans-h" data-pu-plans wire:key="pu-plans-{{ $plan === false ? 'any' : 'own' }}" x-data="{ year: false }">
+                <section id="pu-plans" class="{{ $card }} @container scroll-mt-4" aria-labelledby="pu-plans-h" data-pu-plans data-jump="pu-plans" wire:key="pu-plans-{{ $plan === false ? 'any' : 'own' }}" x-data="{ year: false }">
                     <div class="{{ $head }}">
                         <x-bs-admin::icon name="ri-vip-crown" :class="$glyph.' text-primary-text'" />
-                        <h2 id="pu-plans-h" tabindex="-1" class="m-0 min-w-0 flex-[1_1_12.5rem] text-body font-semibold text-text-strong">{{ __('admin.pu.plans') }}</h2>
+                        <h2 id="pu-plans-h" data-jump-focus tabindex="-1" class="m-0 min-w-0 flex-[1_1_12.5rem] text-body font-semibold text-text-strong">{{ __('admin.pu.plans') }}</h2>
                         @if ($sold['off'] !== null)
                             <span role="radiogroup" aria-label="{{ __('admin.pu.pay') }}" class="ms-auto flex max-w-full flex-wrap items-center gap-2" wire:ignore
                                   x-on:keydown="if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes($event.key)) { $event.preventDefault(); year = ! year; $nextTick(() => $el.querySelector('[aria-checked=true]').focus()) }">
