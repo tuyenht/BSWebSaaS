@@ -118,4 +118,14 @@
         @endforeach
     </ol>
 </section>
+{{-- The title and description for Google come from the editor's own suggestion, at its price, which stands at its button:
+     this one closes the panel and leads there. Drawn only where the editor has that button. --}}
+<section data-aw-seo class="{{ $card }}" aria-labelledby="aw-l-seo" x-data="{ ask: null, init() { this.ask = document.querySelector('[data-seo-ask]'); } }" x-show="ask" x-cloak>
+    <h3 id="aw-l-seo" class="m-0 border-b border-border bg-surface-muted px-3 py-2 text-small font-semibold text-text-strong">{{ $say('seo_part') }}</h3>
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+        @php($seoReady = in_array('body', $filled, true))
+        <p id="aw-seo-why" class="m-0 min-w-0 flex-[1_1_14rem] text-caption text-text-muted">{{ $say($seoReady ? 'seo_next' : 'seo_first') }}</p>
+        <x-bs-admin::button variant="outline" color="neutral" size="sm" :disabled="! $seoReady" aria-describedby="aw-seo-why" x-on:click="toSuggestion()"><x-bs-admin::icon name="ri-google" :class="$sm" />{{ __('entries.seo_ai.btn') }}</x-bs-admin::button>
+    </div>
+</section>
 <p class="m-0 flex items-start gap-2 rounded-md border border-border bg-surface-muted px-3 py-2.5 text-caption text-text-muted"><x-bs-admin::icon name="ri-shield-check" :class="$sm.' mt-0.5 text-success-text'" /><span>{{ $say('draft_note') }}</span></p>
