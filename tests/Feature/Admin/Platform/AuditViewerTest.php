@@ -1,6 +1,8 @@
 <?php
 
 use App\Modules\Admin\Livewire\Platform\Audit\Index;
+use App\Modules\Admin\Support\AuditEntryView;
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -395,7 +397,8 @@ it('names a plan feature by its name, never its key, and keeps at most 50 choice
     $row = auditRow('tenancy.site.feature_overridden', ['site_id' => 1, 'meta' => ['feature' => 'gone.feature', 'value' => true]]);
 
     $page = Livewire::actingAs(auditOperator('support'))->test(Index::class)
-        ->assertSee('Số ngôn ngữ tối đa')
+        ->assertSee('Số ngôn ngữ')
+        ->assertDontSee('Số ngôn ngữ tối đa') // the plan screens' own word for it
         ->assertDontSee('locales.max')
         ->call('openDetail', $row->ulid)
         ->assertDontSee('gone.feature');
@@ -405,8 +408,31 @@ it('names a plan feature by its name, never its key, and keeps at most 50 choice
 
     // the name shown is what search finds
     $page->set('people', [])->call('closeDetail')->set('q', 'so ngon ngu')
-        ->assertSee('Số ngôn ngữ tối đa');
+        ->assertSee('Số ngôn ngữ');
     expect($page->viewData('rows'))->toHaveCount(1);
+
+    // and so does the registry's name, still shown on a customer's own page
+    expect($page->set('q', 'Số ngôn ngữ tối đa')->viewData('rows'))->toHaveCount(1);
+});
+
+it('writes a limit in the details with its unit, and a switch as on or off', function (): void {
+    $limit = auditRow('tenancy.site.feature_overridden', ['site_id' => 1, 'meta' => ['feature' => 'media.storage_mb', 'value' => 2000, 'was' => 500]]);
+    $switch = auditRow('tenancy.site.feature_overridden', ['site_id' => 1, 'meta' => ['feature' => 'rbac.custom_roles', 'value' => true, 'was' => false]]);
+    $values = fn (AuditLog $row): array => array_column((new AuditEntryView([], 'BS'))->details($row), 'value');
+
+    expect($values($limit))->toEqualCanonicalizing([PlanFeatureText::value('media.storage_mb', 2000), PlanFeatureText::value('media.storage_mb', 500)])
+        ->and(PlanFeatureText::value('media.storage_mb', 2000))->toBe('2.000 MB')
+        ->and($values($switch))->toEqualCanonicalizing([__('admin.audit.meta.on'), __('admin.audit.meta.off')]);
+
+    // the number is found as the screen writes it, as it is kept, and nowhere but on a limit
+    auditRow('cms.menu.saved', ['meta' => ['name' => 'Trình đơn', 'value' => 2000]]);
+    $page = Livewire::actingAs(auditOperator('support'))->test(Index::class);
+    foreach (['2.000 MB', '2,000', '2.000', '500 MB'] as $typed) {
+        expect($page->set('q', $typed)->viewData('rows')->pluck('ulid')->all())->toBe([$limit->ulid], $typed);
+    }
+    foreach (['2.001 MB', '2.000 ngôn ngữ'] as $typed) {
+        expect($page->set('q', $typed)->viewData('rows')->count())->toBe(0, $typed);
+    }
 });
 
 it('opens one entry from a link, and ignores a link to nothing', function (): void {

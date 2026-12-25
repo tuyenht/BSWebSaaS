@@ -73,6 +73,7 @@ use App\Modules\Admin\Livewire\Platform\Ai\Index as PlatformAiIndex;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog as PlatformAuditCleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as PlatformAuditIndex;
 use App\Modules\Admin\Livewire\Platform\NotificationBell as PlatformNotificationBell;
+use App\Modules\Admin\Livewire\Platform\Overview as PlatformOverview;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlatformPlansEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlatformPlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PlatformPricingIndex;
@@ -114,6 +115,7 @@ use App\Modules\Admin\Support\Mail\UnsentTransport;
 use App\Modules\Admin\Support\NoticeWords;
 use App\Modules\Admin\Support\SecretCipherBox;
 use App\Modules\Admin\Support\SecurityReminder;
+use App\Modules\Admin\Support\SentInvitations;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
@@ -356,6 +358,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.blocks.library', BlockLibrary::class);
         Livewire::component('admin.blocks.editor', BlockEditor::class);
         Livewire::component('admin.categories.index', CategoriesIndex::class);
+        Livewire::component('admin.platform.overview', PlatformOverview::class);
         Livewire::component('admin.platform.settings.general', PlatformGeneralSettings::class);
         Livewire::component('admin.platform.tenants.index', PlatformTenantsIndex::class);
         Livewire::component('admin.platform.tenants.detail', PlatformTenantsDetail::class);
@@ -460,6 +463,8 @@ final class AdminServiceProvider extends ServiceProvider
         // When and on which host each session signed in: an ended session the index may have forgotten is
         // told apart by the time, and a session holds on its own host only (SessionHost).
         Event::listen(SignedIn::class, TrackSignedInDevice::signedIn(...));
+        // A sign-in ends what the browser could still do for an account it took back without one.
+        Event::listen(SignedIn::class, SentInvitations::close(...));
         // A sign-in taken back with its request's transaction leaves no entry in the index.
         Event::listen(CurrentDeviceLogout::class, TrackSignedInDevice::signedOutHere(...));
 

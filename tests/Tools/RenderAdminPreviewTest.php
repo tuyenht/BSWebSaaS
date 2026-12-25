@@ -89,6 +89,7 @@ use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
+use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
@@ -99,6 +100,7 @@ use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryTags;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Forms\Actions\StoreLeadFile;
 use App\Modules\Forms\Models\Form;
@@ -123,6 +125,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Shared\Http\SafeHttp;
+use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Storefront\Models\ContactClickDaily;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\PermalinkConfig;
@@ -141,6 +144,7 @@ use App\Modules\Tenancy\Registry\ModuleCatalog;
 use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
+use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Carbon\CarbonImmutable;
 use Database\Seeders\AiCatalogSeeder;
 use Database\Seeders\BillingCatalogSeeder;
@@ -453,6 +457,32 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         // the list has a card to press
         ->toMatch('/data-pb-i="3".*<li>.*Máy mới về xưởng.*data-pb-i="4"/s');
     file_put_contents($dir.'/editor-builder-frame-'.$typed->ulid.'.html', $typeFrame);
+    // a page of blocks with something to add on the page itself: banners with no picture and no second button, a
+    // slider, places for a picture with none in them, plans with room for more lines, a block hidden from visitors
+    $addBlocks = [
+        ['type' => 'hero', 'props' => ['heading' => 'Gia công cơ khí chính xác', 'subheading' => 'Giao đúng hẹn', 'cta_label' => 'Nhận báo giá', 'cta_url' => '/bao-gia']],
+        ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Máy phay 5 trục', 'subheading' => 'Dung sai nhỏ'], ['heading' => 'Tiện CNC', 'cta_label' => 'Xem máy', 'cta_url' => '/may']]]],
+        ['type' => 'page_header', 'props' => ['title' => 'Giới thiệu công ty', 'subtitle' => 'Thiết kế, chế tạo đồ gá và gia công CNC']],
+        ['type' => 'about', 'props' => ['heading' => 'Về chúng tôi', 'paragraphs' => ['Xưởng cơ khí chính xác phục vụ các nhà máy phía Bắc.']]],
+        ['type' => 'team', 'props' => ['heading' => 'Đội ngũ', 'members' => [['name' => 'Nguyễn Lan', 'role' => 'Kỹ sư'], ['name' => 'Trần Minh', 'role' => 'Quản đốc']]]],
+        ['type' => 'testimonial', 'props' => ['heading' => 'Khách nói', 'items' => [['quote' => 'Giao đúng hẹn, đúng bản vẽ.', 'name' => 'Anh Hải']]]],
+        ['type' => 'pricing', 'props' => ['heading' => 'Bảng giá', 'plans' => [
+            ['name' => 'Gói lẻ', 'features' => "Một chi tiết\nBáo giá trong ngày", 'cta_label' => 'Chọn gói', 'cta_url' => '/lien-he'], ['name' => 'Gói lô', 'price' => 500000],
+        ]]],
+        ['type' => 'hero', 'disabled' => true, 'props' => ['heading' => 'Băng đang ẩn']],
+    ];
+    $adds = app(Tenancy::class)->enter(1, function () use ($owner, $addBlocks): Entry {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Thêm trên trang', 'slug' => 'them-tren-trang', 'status' => 'draft', 'body' => ['blocks' => $addBlocks]]);
+
+        return $entry;
+    });
+    app('livewire')->flushState();
+    file_put_contents($dir.'/editor-add.html', $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$adds->ulid.'/edit?builder=1')->assertOk()->getContent());
+    app('livewire')->flushState();
+    file_put_contents($dir.'/editor-builder-frame-'.$adds->ulid.'.html', $this->actingAs($owner)->post('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$adds->ulid.'/builder-preview', [
+        'locale' => 'vi', 'title' => 'Thêm trên trang', 'blocks' => json_encode($addBlocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'nonce' => str_repeat('0', 32),
+    ])->assertOk()->getContent());
     // the post and its category are for these two screens only
     app(Tenancy::class)->enter(1, function () use ($typeCategory, $typePost): void {
         $typePost->taxonomies()->detach();
@@ -1117,6 +1147,49 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($top)->get($platform.'/settings/email')->assertOk()->getContent();
     expect($html)->toContain('id="platform-sidebar"')->not->toContain('id="admin-sidebar"');
     file_put_contents($dir.'/system-email.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    // the console's «Tổng quan»: names waiting, failing and stopped beside the system email not set up; nothing
+    // to do; a platform with no customer; every part refused by the database
+    $admin = DB::connection('pgsql_admin');
+    $mailKept = $admin->table('platform_settings')->where('group_name', 'email')->get()->map(fn (object $row): array => (array) $row)->all();
+    $overviewShot = function (string $name) use ($dir, $platform, $top): string {
+        Cache::forget('admin:overview:domains:v1');
+        $this->flushSession();
+        $html = (string) $this->actingAs($top)->get($platform.'/')->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+
+        return $html;
+    };
+    $admin->table('platform_settings')->where('group_name', 'email')->delete();
+    $names = [];
+    foreach (['cho-tro.example' => [null, null, 2], 'dang-hong.example' => [40, 3, 40], 'da-ngung.example' => [null, 31, 60]] as $host => [$verified, $failing, $made]) {
+        $site = $admin->table('sites')->insertGetId(['ulid' => (string) Str::ulid(), 'tenant_id' => $admin->table('tenants')->min('id'), 'code' => 'zv'.str_pad((string) $made, 4, '0'),
+            'name' => 'Website '.$host, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+        $names[] = $site;
+        $admin->table('domains')->insert(['site_id' => $site, 'hostname' => $host, 'kind' => 'custom', 'is_primary' => true, 'created_at' => now()->subDays($made), 'updated_at' => now(),
+            'verified_at' => $verified === null ? null : now()->subDays($verified), 'failing_since' => $failing === null ? null : now()->subDays($failing)]);
+    }
+    expect($overviewShot('overview'))->toContain('data-ov-group="wait"')->toContain('data-ov-group="broken"')->toContain('data-ov-group="stopped"')->toContain('data-ov-group="mail"');
+    $admin->table('sites')->whereIn('id', $names)->delete();
+    $ownNames = $admin->table('domains')->where('kind', 'custom')->get()->map(fn (object $row): array => (array) $row)->all();
+    $admin->table('domains')->where('kind', 'custom')->delete();
+    app(PlatformSettings::class)->put('email', 'config', ['provider' => 'gmail', 'method' => 'oauth', 'oauth' => ['provider' => 'google', 'refresh_token' => 'preview']]);
+    expect($overviewShot('overview-ok'))->toContain(__('admin.overview.all_ok'));
+    $admin->table('domains')->insert($ownNames);
+    $admin->table('platform_settings')->where('group_name', 'email')->delete();
+    $admin->table('platform_settings')->insert($mailKept);
+    Cache::put('admin:customers:base-counts:v1', ['all' => 0, 'active' => 0, 'suspended' => 0], 30);
+    expect($overviewShot('overview-empty'))->toContain(__('admin.overview.empty_title'));
+    Cache::forget('admin:customers:base-counts:v1');
+    app()->instance(BoundedRead::class, new class extends BoundedRead
+    {
+        public function run(Closure $read, int $milliseconds = 3000): mixed
+        {
+            throw new QueryException('pgsql', 'select 1', [], new PDOException('stopped'));
+        }
+    });
+    expect($overviewShot('overview-error'))->toContain(__('admin.overview.error_title'));
+    app()->forgetInstance(BoundedRead::class);
+    Cache::forget('admin:overview:domains:v1');
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/social')->assertOk()->getContent();
     expect($html)->toContain(e(__('admin.sl.providers_site')));
@@ -1572,6 +1645,9 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // and Google Analytics 4 connected, so its «Gửi sự kiện thử» is drawn
     app(Tenancy::class)->enter(1, function (): void {
         SiteIntegration::query()->updateOrCreate(['provider' => 'ga4'], ['enabled' => true, 'public_id' => 'G-8XY2AVML7Q', 'load_strategy' => 'idle']);
+        // both live chats: the second one's row says that only one shows
+        SiteIntegration::query()->updateOrCreate(['provider' => 'tawk'], ['enabled' => true, 'public_id' => '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', 'load_strategy' => 'facade']);
+        SiteIntegration::query()->updateOrCreate(['provider' => 'zalo_oa'], ['enabled' => true, 'public_id' => '1234567890', 'load_strategy' => 'facade']);
         SiteSetting::query()->updateOrCreate(['group_name' => 'tracking', 'key' => 'config'], ['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]);
     });
     // first on a plan without the tools (the saved ones paused, «Xem gói nâng cấp» for the owner), then with them
@@ -1600,7 +1676,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     try {
         $this->flushSession();
         $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
-        expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"', 'data-int-policy-note');
+        expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"', 'data-int-policy-note', 'data-int-chat="both"');
         file_put_contents($dir.'/integrations.html', $html);
     } finally {
         app(Tenancy::class)->enter(1, fn () => $privacy->forceDelete());
@@ -2731,6 +2807,33 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($viewer)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/catalog/'.$filed.'/edit')->assertOk()->getContent();
     expect($html)->toContain('data-state="readonly"', 'ped-strip')->not->toContain('wire:click="publish"');
     file_put_contents($dir.'/product-editor-readonly.html', $html);
+    // The product list, the editor and the news section's categories on a plan that gives neither products
+    // nor the news section: the «Chỉ xem» strip, for the owner. The website's own values are put back.
+    app('auth')->forgetGuards();
+    $this->flushSession();
+    config(['tenancy.writes_by_plan' => true]);
+    $features = ['module.catalog', 'sections.news'];
+    $before = app(Tenancy::class)->enter(1, fn (): array => SiteFeature::query()->whereIn('feature_key', $features)->pluck('value', 'feature_key')->all());
+    app(Tenancy::class)->enter(1, function () use ($features): void {
+        foreach ($features as $feature) {
+            SiteFeature::query()->updateOrCreate(['feature_key' => $feature], ['value' => false]);
+        }
+    });
+    foreach (['product-list-plan' => '/admin/catalog', 'product-editor-plan' => '/admin/catalog/'.$filed.'/edit', 'categories-plan' => '/admin/taxonomies?section=posts'] as $name => $path) {
+        app()->forgetScopedInstances();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        expect($html)->toContain('data-read-only-strip');
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    app(Tenancy::class)->enter(1, function () use ($features, $before): void {
+        foreach ($features as $feature) {
+            array_key_exists($feature, $before)
+                ? SiteFeature::query()->updateOrCreate(['feature_key' => $feature], ['value' => $before[$feature]])
+                : SiteFeature::query()->where('feature_key', $feature)->delete();
+        }
+    });
+    config(['tenancy.writes_by_plan' => false]);
+    app()->forgetScopedInstances();
     app('auth')->forgetGuards();
     $this->flushSession();
     $html = $this->get('http://'.ADMIN_PREVIEW_HOST.'/admin/session-expired')->assertOk()->getContent();
@@ -3120,6 +3223,45 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
+    // The posts list and its Trash, a post, the pages list at the plan's number of pages and the approval
+    // inbox, as a plan that gives neither the news section nor another page shows them: for the owner.
+    config(['tenancy.writes_by_plan' => true]);
+    app('auth')->forgetGuards();
+    $this->flushSession();
+    [$newsPost, $newsWaiting] = app(Tenancy::class)->enter(1, function () use ($owner): array {
+        SiteFeature::query()->updateOrCreate(['feature_key' => 'sections.news'], ['value' => false]);
+        SiteFeature::query()->updateOrCreate(['feature_key' => 'site.pages_max'], ['value' => 1]);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        $category = ContentSection::query()->where('key', 'posts')->firstOrFail()->taxonomy_id;
+        $written = [];
+        foreach (['published' => 'Bài đã đăng', 'pending' => 'Bài đang chờ duyệt'] as $status => $title) {
+            $post = Entry::query()->create(['type' => 'post', 'status' => $status, 'workflow_state' => $status, 'author_id' => $owner->id, 'meta' => [], 'published_at' => $status === 'published' ? now()->subDay() : null]);
+            $post->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => 'bai-chi-xem-'.$status, 'status' => $status === 'published' ? 'published' : 'draft', 'body' => ['blocks' => []]]);
+            $post->assignCategories([(int) $category]);
+            $written[] = $post->ulid;
+        }
+
+        return $written;
+    });
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => [], 'deleted_at' => now()->subHour()])
+        ->assignCategories([(int) ContentSection::query()->where('key', 'posts')->firstOrFail()->taxonomy_id]));
+    foreach ([
+        'posts-plan' => '/admin/content?section=posts',
+        'posts-trash-plan' => '/admin/content?section=posts&tab=trash',
+        'pages-plan-full' => '/admin/content',
+        'post-editor-plan' => '/admin/content/'.$newsPost.'/edit',
+    ] as $name => $path) {
+        app()->forgetScopedInstances();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        expect($html)->toContain('data-read-only-strip');
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    app()->forgetScopedInstances();
+    $reviewPage = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/review?tab=queue')->assertOk()->getContent();
+    $inbox = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($owner)->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $newsWaiting)));
+    expect($inbox)->toContain('data-inbox-read-only');
+    file_put_contents($dir.'/review-inbox-plan.html', $swap($reviewPage, $inbox, 'app\\.modules\\.admin\\.livewire\\.entries\\.review-inbox'));
+    config(['tenancy.writes_by_plan' => false]);
 
     // «Văn bản», switched on last so that no screen above has it in its menu: the list with every state of
     // validity, a draft with no day issued and a long title, and the screen of its types.
@@ -3161,6 +3303,57 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
         expect($html)->toContain(...$shown);
         file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+
+    // A document in the post editor: its facts with a main file and two annexes (one with a long name); a
+    // publish stopped with what is missing named; a number another document has; and the cards only read, in
+    // a language that is not the website's default.
+    [$document, $unfinished] = app(Tenancy::class)->enter(1, function () use ($owner): array {
+        $files = [];
+        foreach ([
+            ['quyet-dinh-15-2026-qd-ubnd', 'application/pdf', 2_450_000],
+            ['phu-luc-1-danh-muc-chat-thai-cong-nghiep-phai-thu-gom-va-phan-loai-tai-nguon-tren-dia-ban-thanh-pho-ha-noi-giai-doan-2026-2030', 'application/pdf', 780_000],
+            ['phu-luc-2-ban-do-diem-tap-ket', 'image/png', 1_200_000],
+        ] as [$slug, $mime, $size]) {
+            $ending = $mime === 'image/png' ? '.png' : '.pdf';
+            $hash = hash('sha256', 'legal-document-'.$slug);
+            $files[] = Media::query()->create(['collection' => 'library', 'slug' => $slug, 'hash' => $hash, 'original_filename' => $slug.$ending,
+                'storage_key' => 's/library/'.$slug.'-'.substr($hash, 0, 12).$ending, 'disk' => 'r2', 'mime' => $mime, 'size' => $size])->ulid;
+        }
+        $ofNumber = fn (string $number): Entry => Entry::query()->whereKey(LegalDocumentDetail::query()->where('doc_number', $number)->value('entry_id'))->firstOrFail();
+        $document = $ofNumber('08/2026/QĐ-CT');   // in force from a day still to come
+        app(LegalDocumentFiles::class)->sync($document, $files, $owner);
+        $document->translations()->create(['locale' => 'en', 'title' => 'Working rules of the office departments', 'slug' => 'office-working-rules', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        return [$document, Entry::query()->whereHas('translations', fn ($t) => $t->where('slug', 'van-ban-7'))->firstOrFail()];
+    });
+    $documentPage = function (Entry $entry, string $query = '') use ($owner): string {
+        $this->flushSession();
+        app('livewire')->flushState();
+
+        return (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$entry->ulid.'/edit'.$query)->assertOk()->getContent();
+    };
+    $html = $documentPage($document);
+    expect($html)->toContain('data-legal-facts', trim((string) json_encode('08/2026/QĐ-CT'), '"'), 'phu-luc-2-ban-do-diem-tap-ket', e(__('legal_documents.ed.add_annex')))->not->toContain('id="entry-cover-h"');
+    file_put_contents($dir.'/legal-document-editor.html', $html);
+    $readOnly = $documentPage($document, '?locale=en');
+    expect($readOnly)->toContain('data-legal-facts', 'id="entry-legal-ro"')->not->toContain('id="entry-legal-add"');
+    file_put_contents($dir.'/legal-document-editor-read.html', $readOnly);
+    $html = $documentPage($unfinished);
+    $documentForm = fn (): Testable => Livewire::actingAs($owner)->test(App\Modules\Admin\Livewire\Entries\Editor::class, ['ulid' => $unfinished->ulid]);
+    foreach ([
+        'legal-document-editor-missing' => ['id="entry-legal-miss"', fn () => $documentForm()->call('publish')],
+        'legal-document-editor-newer' => ['id="entry-legal-newer"', function () use ($documentForm, $unfinished, $owner) {
+            $form = $documentForm();
+            app(SaveLegalDocument::class)->handle($unfinished->fresh(), new LegalDocumentData('07/2026/TB', null, 'Phòng Hành chính', null, LegalDocumentValidity::InForce), $owner);
+
+            return $form->set('legalIssuer', 'Ban Giám đốc')->call('save');
+        }],
+        'legal-document-editor-duplicate' => ['id="entry-legal-dup"', fn () => $documentForm()->set('legalNumber', '08/2026/QĐ-CT')->set('legalIssued', '2026-02-10')->set('legalIssuer', 'Công ty Demo')->call('save')],
+    ] as $name => [$shown, $state]) {
+        $part = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($state()));
+        expect($part)->toContain($shown);
+        file_put_contents($dir.'/'.$name.'.html', $swap($html, $part, 'admin\\.entries\\.editor'));
     }
 
     // a floor, not the exact number: branches that each add a screen do not all have to edit this line

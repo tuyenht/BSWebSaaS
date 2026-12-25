@@ -700,7 +700,7 @@
 
             {{-- Unsaved changes before another language or the list --}}
             <div x-show="guard" x-cloak class="sx-udw" x-on:click.self="guard = null" x-on:keydown.escape.stop="guard = null">
-                <div class="sx-ud" role="dialog" aria-modal="true" aria-labelledby="tpl-ud-t" aria-describedby="tpl-ud-d" x-trap.noscroll="guard">
+                <div class="sx-ud" role="dialog" aria-modal="true" aria-labelledby="tpl-ud-t" aria-describedby="tpl-ud-d" x-trap.noscroll="$drawn(guard)">
                     <h2 id="tpl-ud-t">{{ __('admin.mt_guard_title') }}</h2>
                     <p id="tpl-ud-d" x-text="guard && guard.text"></p>
                     <div class="sx-ud-foot">
