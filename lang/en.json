@@ -12395,6 +12395,8 @@
     "entries.pb.ie_kept": "The title cannot be empty — the old words were kept",
     "entries.pb.ie_lost": "What you just typed was not kept because this block had just changed (deleted, moved or undone). Click the text on the page and type it again.",
     "entries.pb.ie_off": "The text cannot be edited on the page yet because that part has not finished loading. You can still edit it in the “Content” tab on the right, or reload the page to try again.",
+    "entries.pb.ie_link": "Link to…",
+    "entries.pb.ie_done_tip": "Done (Enter)",
     "entries.pb.add_btn": "Add a button",
     "entries.pb.add_btn2": "Add a second button",
     "entries.pb.add_line": "Add an item",
