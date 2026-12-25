@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Dashboard;
 use App\Modules\Admin\Livewire\SeoSettings;
+use App\Modules\Admin\Support\GoogleSteps;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -86,7 +87,7 @@ it('lists the four tasks on the primary domain, verify and Bing done from the sa
         ->assertSee('Nhập mã xác minh')
         ->assertSee('Nhập mã Bing')
         ->assertSeeHtml('href="https://www.google.com/search?q=site:anvinh.test"')
-        ->assertSeeHtml('href="https://search.google.com/search-console/sitemaps"')
+        ->assertSeeHtml('href="https://search.google.com/search-console/sitemaps?resource_id=sc-domain%3Aanvinh.test"')
         ->assertDontSee('Ẩn danh sách này');
     expect(substr_count($page->getContent(), 'Đánh dấu đã xong:'))->toBe(2)
         ->and(preg_match_all('~<a href="https://(www\.google\.com|search\.google\.com)/[^"]*"[^>]*target="_blank" rel="noopener"~', $page->getContent()))->toBe(2);
@@ -101,10 +102,17 @@ it('lists the four tasks on the primary domain, verify and Bing done from the sa
         ->assertSee('Xem mã')
         ->assertDontSee('Nhập mã xác minh')
         ->assertDontSee('Nhập mã Bing')
+        // verified by the code: Google knows the website by its address, not as a whole domain
+        ->assertSeeHtml('href="https://search.google.com/search-console/sitemaps?resource_id=https%3A%2F%2Fanvinh.test%2F"')
         ->getContent();
     expect($html)->toContain('data-google-step="v" data-done="true"')
         ->and($html)->toContain('data-google-step="b" data-done="true"')
         ->and($html)->toContain('data-google-step="s" data-done="false"');
+});
+
+it('opens the property of the domain without www, and of the address with it', function (): void {
+    expect(GoogleSteps::searchConsoleUrl('www.anvinh.test', false))->toBe('https://search.google.com/search-console/sitemaps?resource_id=sc-domain%3Aanvinh.test')
+        ->and(GoogleSteps::searchConsoleUrl('www.anvinh.test', true))->toBe('https://search.google.com/search-console/sitemaps?resource_id=https%3A%2F%2Fwww.anvinh.test%2F');
 });
 
 it('marks and unmarks the sitemap and see-on-Google tasks, for this website only', function (): void {
