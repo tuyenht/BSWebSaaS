@@ -44,6 +44,9 @@ import './admin-list-menu.js';
 // and the element is aria-busy meanwhile ([data-repeat] buttons may be pressed again). Before the picker's.
 import './admin-click-guard.js';
 
+// `x-trap="$drawn(open)"`: a focus trap starts once its box is drawn.
+import './admin-drawn-trap.js';
+
 // «Đang mở trang…» while a wire:navigate page is on its way: the bar at once, the layer after 0.4 s, the
 // slow-connection line after 8 s (<x-bs-admin::nav-loading>).
 import './admin-nav-loading.js';

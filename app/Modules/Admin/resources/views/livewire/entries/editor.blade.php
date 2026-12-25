@@ -465,9 +465,9 @@
                                        measure() { const el = this.$refs.list; if (! el) { return; } const end = el.getBoundingClientRect().bottom; let n = 0;
                                            el.querySelectorAll('.ped-cr').forEach((r) => { const b = r.getBoundingClientRect(); if (b.height >= 1 && b.bottom > end + 1) { n++; } }); this.below = n; },
                                        phone() { return window.matchMedia('(max-width: 599.98px), (max-height: 500px)').matches; },
-                                       open() { this.adding = true; this.ask = false; this.$nextTick(() => (this.phone() ? this.$refs.casX : this.$refs.casIn)?.focus()); },
+                                       open() { this.adding = true; this.ask = false; requestAnimationFrame(() => requestAnimationFrame(() => (this.phone() ? this.$refs.casX : this.$refs.casIn)?.focus())); },
                                        close() { if (this.name.trim() !== '') { this.ask = true; this.$nextTick(() => this.$refs.casStay?.focus()); return; } this.end(); },
-                                       end() { this.adding = false; this.name = ''; this.ask = false; this.$nextTick(() => this.$refs.casOpen?.focus()); },
+                                       end() { this.adding = false; this.name = ''; this.ask = false; requestAnimationFrame(() => requestAnimationFrame(() => this.$refs.casOpen?.focus())); },
                                        async add() { if (this.name.trim() === '') { this.$refs.casIn?.focus(); return; } if (await $wire.addCategory(this.name)) { this.end(); } else { this.$nextTick(() => this.$refs.casIn?.focus()); } } }"
                              x-init="$nextTick(() => measure()); new MutationObserver(() => measure()).observe($refs.list, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] })"
                              x-effect="q; $nextTick(() => measure())" x-on:resize.window.debounce.150ms="measure()">
@@ -549,7 +549,7 @@
                                 </div>
                                 @if ($categoryCard['add']['lock'] === null)
                                     <div class="entry-cas-w" x-show="adding" x-cloak x-on:click.self="phone() && close()">
-                                        <div class="entry-cas" role="group" aria-labelledby="entry-cas-t" x-trap.inert.noscroll="adding && phone()"
+                                        <div class="entry-cas" role="group" aria-labelledby="entry-cas-t" x-trap.inert.noscroll="$drawn(adding && phone())"
                                              x-on:keydown.escape.stop.prevent="ask ? (ask = false) : (phone() ? close() : end())">
                                             <div class="entry-cas-h">
                                                 <h2 id="entry-cas-t">{{ __('entries.ed.cat_add') }}</h2>
