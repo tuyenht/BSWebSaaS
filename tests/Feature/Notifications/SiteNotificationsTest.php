@@ -65,6 +65,18 @@ function noticeKinds(int $site, User $user): array
         ->where('user_id', $user->id)->orderByDesc('id')->pluck('kind')->all());
 }
 
+it('stores the notice of every job a queue worker runs, not of the first one only', function (): void {
+    $people = [1 => noticeMember(1, 'editor'), 2 => noticeMember(2, 'editor')];
+
+    foreach ([1, 2, 1] as $site) {
+        $notice = app(Tenancy::class)->enter($site, fn () => (new TwoFactorDisabledNotification('25/12/2026 06:00'))->forCurrentSite());
+        app()->forgetScopedInstances();   // what a worker does before each job
+        app(Tenancy::class)->enter($site, fn () => Notification::sendNow($people[$site], $notice, [SiteDatabaseChannel::class]));
+    }
+
+    expect(noticeKinds(1, $people[1]))->toHaveCount(2)->and(noticeKinds(2, $people[2]))->toHaveCount(1);
+});
+
 it('keeps the kind registry and the database CHECK in step', function (): void {
     $definition = (string) DB::connection('pgsql_admin')->scalar(
         "select pg_get_constraintdef(oid) from pg_constraint where conname = 'site_notifications_kind_check'"
@@ -165,6 +177,37 @@ it('adds the member access kinds, and refuses to roll back while notices of them
         ->and(fn () => $insert('member.role_changed'))->not->toThrow(QueryException::class);
 });
 
+it('adds the kind of a member asking for a larger plan, and refuses to roll back while notices of it exist', function (): void {
+    /** @var Migration $migration */
+    $migration = require database_path('migrations/2190_01_01_000000_add_upgrade_requested_notification_kind.php');
+    $user = User::factory()->create();
+    $insert = fn (string $kind) => DB::connection('pgsql_admin')->table('site_notifications')->insert([
+        'ulid' => (string) str()->ulid(), 'site_id' => 1, 'user_id' => $user->id, 'kind' => $kind, 'data' => '{}',
+    ]);
+    $insert('member.upgrade_requested');
+    $insert('workflow.scheduled');
+
+    $original = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_admin');
+    try {
+        expect(fn () => $migration->down())->toThrow(RuntimeException::class, '1 notices of the kinds');
+        $kindsAfterRefusal = DB::table('site_notifications')->orderBy('kind')->pluck('kind')->all();
+
+        DB::table('site_notifications')->where('kind', 'member.upgrade_requested')->delete();
+        $migration->down();
+        $listAfterDown = (string) DB::scalar("select pg_get_constraintdef(oid) from pg_constraint where conname = 'site_notifications_kind_check'");
+        $migration->up();
+        $migration->up();   // re-runnable after a mid-run failure
+    } finally {
+        latestNotificationKinds();
+        DB::setDefaultConnection($original);
+    }
+
+    expect($kindsAfterRefusal)->toBe(['member.upgrade_requested', 'workflow.scheduled'])
+        ->and($listAfterDown)->not->toContain('member.upgrade_requested')->toContain("'workflow.scheduled'")->toContain("'member.role_changed'")
+        ->and(fn () => $insert('member.upgrade_requested'))->not->toThrow(QueryException::class);
+});
+
 /**
  * The kind CHECK as the newest migration leaves it: a test that replays an older one must not leave
  * the shared database refusing kinds added since.
@@ -172,7 +215,7 @@ it('adds the member access kinds, and refuses to roll back while notices of them
 function latestNotificationKinds(): void
 {
     /** @var Migration $latest */
-    $latest = require database_path('migrations/2087_01_01_000100_add_workflow_scheduled_notification_kind.php');
+    $latest = require database_path('migrations/2190_01_01_000000_add_upgrade_requested_notification_kind.php');
     $latest->up();
 }
 

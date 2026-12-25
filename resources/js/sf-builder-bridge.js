@@ -34,6 +34,9 @@
 // chosen): a click on them asks the editor (`text`), which answers `edit` when one of its plain-text fields
 // holds them. Each text drawn from such a field names it with a mark no one sees (WordMarks): the marks are
 // taken out of the page first, the names kept. A page that cannot load that part says so (`notype`).
+// What can be added to the chosen block on the page (`adds`: a second button, a plan's line, a picture) is
+// drawn by sf-builder-add.js, loaded when there is any; a press says the field's name (`add`), and the
+// editor's `start` opens the words just added for typing.
 
 const nonce = document.querySelector('meta[name="bs-pb"]')?.content;
 const error = document.querySelector('meta[name="bs-pb-error"]');
@@ -96,7 +99,7 @@ if (nonce && window.parent !== window && error) {
     gap.inert = true;
     let count = 0;
     let names = [];
-    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '', off: '' };
+    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '', off: '', offShort: '' };
     let chosen = null;
     let boxes = [];
     // how much larger than drawn the page is (1 / the frame's scale): real pixels to the page's own
@@ -210,6 +213,7 @@ if (nonce && window.parent !== window && error) {
         const to = ((k % s.slides.length) + s.slides.length) % s.slides.length;
         s.root.querySelector(`[data-sf-dot="${to}"]`)?.click();
         paintSlider(i);
+        add?.paint();
 
         return Number.parseInt(s.slides[to].dataset.pbSlide, 10);
     };
@@ -304,6 +308,7 @@ if (nonce && window.parent !== window && error) {
         layer.append(end);
         place();
         type?.built();
+        add?.paint();
     };
 
     // «Chèn khối» at the top of the chosen block, and at its bottom (the next line drawn), stay shown
@@ -356,11 +361,18 @@ if (nonce && window.parent !== window && error) {
         const pill = document.createElement('span');
         pill.className = 'pbx-off';
         pill.setAttribute('aria-hidden', 'true');
-        pill.textContent = words.off;
+        const long = document.createElement('span');
+        long.textContent = words.off;
+        pill.append(long);
+        pill.dataset.short = words.offShort || words.off; // what a phone-wide page shows instead
         pick.append(pill);
     };
 
     let queued = false;
+    // the part that adds on the page (sf-builder-add.js), once the editor offered something to add
+    let add = null;
+    let addWait = null;
+    let adds = null;
     const place = () => {
         queued = false;
         boxes = measure();
@@ -368,7 +380,7 @@ if (nonce && window.parent !== window && error) {
         for (const el of layer.children) {
             const i = Number(el.dataset.i);
             const box = boxes[i] ?? null;
-            if (el.classList.contains('pbx-ring')) {
+            if (el.classList.contains('pbx-ring') || el.classList.contains('pbx-add')) {
                 continue;
             }
             if (el.classList.contains('pbx-end')) {
@@ -405,6 +417,7 @@ if (nonce && window.parent !== window && error) {
         }
         marks();
         near();
+        add?.place();
         tell();
     };
 
@@ -471,6 +484,8 @@ if (nonce && window.parent !== window && error) {
             blocks().forEach((el) => ro.observe(el));
         }
         window.addEventListener('resize', later);
+        // a block that rises into place as it is scrolled to (sf-in-rise) changes no size: its end is told here
+        document.addEventListener('animationend', later);
         const follow = (e) => {
             mouse = e.type === 'pointermove' && e.pointerType === 'mouse' ? e : null;
             near();
@@ -599,7 +614,8 @@ if (nonce && window.parent !== window && error) {
     layer.addEventListener('click', (e) => {
         const b = e.target.closest('button');
         // a slider's own arrows and dots answer by themselves (sliderControls)
-        if (!b || !layer.contains(b) || b.closest('.pbx-sl')) {
+        // and so do the ones that add (sf-builder-add.js)
+        if (!b || !layer.contains(b) || b.closest('.pbx-sl, .pbx-add')) {
             return;
         }
         const i = Number(b.dataset.i);
@@ -653,6 +669,17 @@ if (nonce && window.parent !== window && error) {
             later();
         } else if (d.type === 'edit') {
             type?.edit(d);
+        } else if (d.type === 'start' && whole(d.i) && typeof d.path === 'string') {
+            typeLoad().then(() => type?.start(d.i, d.path));
+        } else if (d.type === 'adds' && Number.isInteger(d.i) && Array.isArray(d.list)) {
+            adds = d;
+            if (d.list.length > 0) {
+                // a page that cannot load it shows no such button: the right panel has every field
+                addWait ??= import('./sf-builder-add.js').then(({ adding }) => {
+                    add = adding({ layer, send, field: (n) => fields.get(n) ?? '', inv: () => inv });
+                }).catch(() => {});
+            }
+            addWait?.then(() => add?.set(adds));
         } else if (d.type === 'stop') {
             type?.stop(d);
         } else if (d.type === 'texts') {
