@@ -10,6 +10,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
 use App\Modules\Workflow\Models\Workflow;
@@ -333,5 +334,27 @@ it('never moves an entry that sits in the Trash, even one the screen loaded befo
         expect($row->status)->toBe('pending')
             ->and($row->workflow_state)->toBe('pending')
             ->and(SiteRoute::query()->count())->toBe(0);
+    });
+});
+
+it('takes the default-language text along when a move first puts a post on the website from another language', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.submit', 'entries.approve']);
+        SiteLocale::query()->updateOrCreate(['locale' => 'vi'], ['is_default' => true, 'enabled' => true, 'is_public' => true]);
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        $entry = newsPost();
+        $entry->translations()->create(['locale' => 'en', 'title' => 'News', 'slug' => 'news', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        activeNewsWorkflow();
+        $action = app(ApplyEntryWorkflowTransition::class);
+        $statuses = fn (): array => $entry->translations()->orderBy('locale')->pluck('status', 'locale')->all();
+
+        $action->handle($entry->fresh(), 'en', $editor->fresh(), 'submit');
+        expect($statuses())->toBe(['en' => 'pending', 'vi' => 'draft']);
+
+        $action->handle($entry->fresh(), 'en', $editor->fresh(), 'approve');
+        expect($statuses())->toBe(['en' => 'published', 'vi' => 'published'])
+            ->and(SiteRoute::query()->where('entry_id', $entry->id)->orderBy('locale')->pluck('locale')->all())->toBe(['en', 'vi']);
     });
 });

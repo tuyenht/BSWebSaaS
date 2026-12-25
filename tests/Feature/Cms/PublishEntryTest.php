@@ -2,6 +2,11 @@
 
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Cms\Actions\PublishEntry;
+use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Cms\Exceptions\RouteConflictException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
+use App\Modules\Cms\Enums\EntryStatus;
+use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
@@ -336,5 +341,149 @@ it('judges a send or a publish on the entry as it is now, not as the screen load
             ->toThrow(AuthorizationException::class)
             ->and(Entry::withTrashed()->find($gone->id)->status)->toBe('draft')
             ->and(SiteRoute::query()->where('path', '/vua-xoa')->exists())->toBeFalse();
+    });
+});
+
+/**
+ * A new page of a website whose default language is Vietnamese, with a text in Vietnamese and one in
+ * English, both drafts.
+ *
+ * @param  array<string, mixed>  $viBody
+ */
+function twoLanguageDraftPage(User $author, array $viBody = ['blocks' => []]): Entry
+{
+    SiteLocale::query()->updateOrCreate(['locale' => 'vi'], ['is_default' => true, 'enabled' => true, 'is_public' => true]);
+    SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+    $page = makeDraftPage($author, 'gioi-thieu', 'Giới thiệu', $viBody);
+    $page->translations()->create(['locale' => 'en', 'title' => 'About', 'slug' => 'about', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+    return $page;
+}
+
+/** @return array<string, string> */
+function languageStatuses(Entry $entry): array
+{
+    return $entry->translations()->orderBy('locale')->pluck('status', 'locale')->all();
+}
+
+/** @return array<string, string> */
+function languageAddresses(Entry $entry): array
+{
+    return SiteRoute::query()->where('entry_id', $entry->id)->orderBy('locale')->pluck('path', 'locale')->all();
+}
+
+it('takes the default-language text along when a new page is published from another language', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.publish']);
+        SiteLocale::query()->updateOrCreate(['locale' => 'ja'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        $page = twoLanguageDraftPage($editor, ['blocks' => [['type' => 'hero', 'props' => ['heading' => 'Giới thiệu']]]]);
+        $page->translations()->create(['locale' => 'ja', 'title' => 'Ja', 'slug' => 'ja-page', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        $done = app(PublishEntry::class)->attempt($page->fresh(), 'en', $editor->fresh());
+
+        expect($done)->toBe(['status' => 'published', 'moved' => true, 'with' => 'vi'])
+            ->and(languageStatuses($page))->toBe(['en' => 'published', 'ja' => 'draft', 'vi' => 'published'])
+            ->and(array_keys(languageAddresses($page)))->toBe(['en', 'vi']);
+    });
+
+    $this->get('http://a.test/gioi-thieu')->assertOk();
+});
+
+it('publishes only the asked language of an entry that is already live', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.publish']);
+        $page = twoLanguageDraftPage($editor);
+        $page->update(['status' => 'published']);
+
+        expect(app(PublishEntry::class)->attempt($page->fresh(), 'en', $editor->fresh())['with'])->toBeNull()
+            ->and(languageStatuses($page))->toBe(['en' => 'published', 'vi' => 'draft']);
+    });
+});
+
+it('publishes an entry with no default-language text in the asked language alone', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.publish']);
+        $page = twoLanguageDraftPage($editor);
+        $page->translations()->where('locale', 'vi')->delete();
+
+        expect(app(PublishEntry::class)->attempt($page->fresh(), 'en', $editor->fresh())['with'])->toBeNull()
+            ->and(languageStatuses($page))->toBe(['en' => 'published']);
+    });
+});
+
+it('leaves the default-language text alone once it has been on the website', function (string $how): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $how): void {
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.publish']);
+        $page = twoLanguageDraftPage($editor);
+        app(PublishEntry::class)->handle($page->fresh(), 'vi', $editor->fresh());
+
+        if ($how === 'taken down') {
+            app(TransitionEntryStatus::class)->handle($page->fresh(), EntryStatus::Draft, $editor->fresh());
+        } else {
+            // scheduled again and then cancelled: the publication date is gone, the address stays
+            app(TransitionEntryStatus::class)->handle($page->fresh(), EntryStatus::Scheduled, $editor->fresh(), now()->addDay());
+            app(TransitionEntryStatus::class)->unschedule($page->fresh(), $editor->fresh());
+            expect($page->fresh()->published_at)->toBeNull();
+        }
+        $page->translations()->where('locale', 'vi')->update(['status' => 'draft']);   // rewritten meanwhile
+
+        expect(app(PublishEntry::class)->attempt($page->fresh(), 'en', $editor->fresh())['with'])->toBeNull()
+            ->and(languageStatuses($page))->toBe(['en' => 'published', 'vi' => 'draft']);
+    });
+})->with(['taken down', 'unscheduled']);
+
+it('refuses both languages and changes nothing when the default-language text cannot go live', function (): void {
+    config()->set('cms.publish_check.enforce', true);
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.publish']);
+        $page = twoLanguageDraftPage($editor, ['blocks' => [['type' => 'cta', 'props' => ['heading' => '[Mã số doanh nghiệp]']]]]);
+
+        expect(fn () => app(PublishEntry::class)->handle($page->fresh(), 'en', $editor->fresh()))->toThrow(PublishBlockedException::class)
+            ->and($page->fresh()->status)->toBe('draft')
+            ->and(languageStatuses($page))->toBe(['en' => 'draft', 'vi' => 'draft'])
+            ->and(languageAddresses($page))->toBe([]);
+    });
+});
+
+it('rolls the whole publish back when the default-language address is taken', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.publish']);
+        $other = makeDraftPage($editor, 'gioi-thieu');
+        app(PublishEntry::class)->handle($other->fresh(), 'vi', $editor->fresh());
+        $page = twoLanguageDraftPage($editor);
+        $page->translations()->where('locale', 'vi')->update(['slug' => 'trung']);
+        $other->translations()->update(['slug' => 'trung']);
+        app(PublishEntry::class)->handle($other->fresh(), 'vi', $editor->fresh());
+
+        expect(fn () => app(PublishEntry::class)->handle($page->fresh(), 'en', $editor->fresh()))->toThrow(RouteConflictException::class)
+            ->and($page->fresh()->status)->toBe('draft')
+            ->and(languageStatuses($page))->toBe(['en' => 'draft', 'vi' => 'draft'])
+            ->and(languageAddresses($page))->toBe([]);
+    });
+});
+
+it('sends the default-language text for review together with the one sent from another language', function (): void {
+    $author = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($author): void {
+        grantRole($author, 'author', ['entries.edit.own', 'entries.submit']);
+        $page = twoLanguageDraftPage($author);
+
+        expect(app(PublishEntry::class)->attempt($page->fresh(), 'en', $author->fresh()))
+            ->toBe(['status' => 'pending', 'moved' => true, 'with' => 'vi'])
+            ->and(languageStatuses($page))->toBe(['en' => 'pending', 'vi' => 'pending'])
+            ->and(languageAddresses($page))->toBe([]);
     });
 });

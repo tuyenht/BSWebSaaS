@@ -11,6 +11,7 @@ use App\Modules\Cms\Exceptions\SectionReadOnlyException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryPublicCounts;
+use App\Modules\Cms\Support\DefaultLanguageText;
 use App\Modules\Cms\Support\EntryDraftFolder;
 use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
@@ -40,6 +41,9 @@ use RuntimeException;
  * content live, so a site may call its final stage anything. Rejecting live content back down
  * therefore takes it offline again, which is the point of an approval gate. A pending change to
  * the live entry is folded into it then (EntryDraftFolder), in the same transaction.
+ *
+ * A move that first puts the entry on the website from another language takes the default-language text
+ * along, as «Đăng» does (DefaultLanguageText).
  */
 final readonly class ApplyEntryWorkflowTransition
 {
@@ -53,6 +57,7 @@ final readonly class ApplyEntryWorkflowTransition
         private EntryDraftFolder $folder,
         private LegalDocumentPublication $documents,
         private PublicationDate $publicationDate,
+        private DefaultLanguageText $defaultText,
     ) {}
 
     /**
@@ -117,10 +122,15 @@ final readonly class ApplyEntryWorkflowTransition
             $destination = $this->engine->apply(
                 $workflow, $transitionKey, $fromState, $actor, $entry->id, $locale, $note, $assignTo,
             );
+            // judged before anything is written: the default-language text that goes live with this one
+            $along = $destination->is_published ? $this->defaultText->goingWith($entry, $locale) : null;
+            $going = $along === null ? [$locale] : [$locale, $along->locale];
             // not live past its end time (the move and its trail row roll back with the refusal)
             if ($destination->is_published) {
                 ExpiredContentException::guard($entry->expires_at);
-                $this->documents->guard($entry, $locale);   // nor an official document before its facts are complete
+                foreach ($going as $language) {
+                    $this->documents->guard($entry, $language);   // nor an official document before its facts are complete
+                }
             }
             // live, or sent for review from the start: never with a template's sample text, a placeholder
             // or a reference that leads nowhere; sent back, moved between review stages, or off the
@@ -128,7 +138,7 @@ final readonly class ApplyEntryWorkflowTransition
             if ($destination->is_published || (! $destination->is_initial && ! $destination->is_terminal && $fromState === $workflow->initialState()?->key)) {
                 // a live entry that stays live puts up nothing it already shows; one leaving the website for
                 // review is judged on all it would put back
-                PublishBlockedException::guard($entry, going: [$locale], keepsLive: $wasLive && $destination->is_published);
+                PublishBlockedException::guard($entry, going: $going, keepsLive: $wasLive && $destination->is_published);
             }
 
             // Map the workflow stage onto the public lifecycle: live only when the stage says so;
@@ -161,6 +171,7 @@ final readonly class ApplyEntryWorkflowTransition
             // read under the lock (the translation in hand was read before it); asked only where it matters
             $languageWasLive = $wasLive && $destination->is_published && $entry->translationFor($locale)?->status === 'published';
             $translation->update(['status' => $status]);
+            $along?->update(['status' => $status]);
 
             // Leaving the website: a pending change of the live entry goes into it, nobody's work lost.
             if ($wasLive && $status !== 'published') {
@@ -169,6 +180,9 @@ final readonly class ApplyEntryWorkflowTransition
 
             if ($destination->is_published) {
                 $this->routes->sync($entry, $locale, $translation->slug);
+                if ($along !== null) {
+                    $this->routes->sync($entry, $along->locale, $along->slug);
+                }
                 // a page's sub-pages follow the address it went live at (left behind while it was offline);
                 // a page already live: only a language going live now
                 if (! $wasLive) {
