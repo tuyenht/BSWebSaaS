@@ -261,6 +261,10 @@ final class Editor extends Component
     #[Locked]
     public array $langBar = [];
 
+    /** No bar (a one-language site): the entry is published, its one version is not. */
+    #[Locked]
+    public bool $soleVersionOff = false;
+
     /**
      * Whether the full-screen builder is open (openBuilder / closeBuilder, or an address with ?builder=1):
      * only then is every block's form drawn a second time in its right panel, so an editor that never
@@ -1878,6 +1882,8 @@ final class Editor extends Component
      */
     private function readLangBar(Entry $entry): void
     {
+        $this->soleVersionOff = ! $this->multiLocale && $entry->status === EntryStatus::Published->value
+            && ! $entry->translations()->where('locale', $this->locale)->where('status', EntryStatus::Published->value)->exists();
         if (! $this->multiLocale) {
             $this->langBar = [];
             $this->aiBar = [];
@@ -5277,7 +5283,7 @@ final class Editor extends Component
         return false;
     }
 
-    /** Whether the open language's version is not published, as the language bar read it (no bar: a one-language site). */
+    /** Whether the open language's version of a published entry is not published, as readLangBar() read it. */
     private function openVersionUnpublished(): bool
     {
         foreach ($this->langBar as $version) {
@@ -5286,7 +5292,7 @@ final class Editor extends Component
             }
         }
 
-        return false;
+        return $this->soleVersionOff;
     }
 
     /**

@@ -11155,6 +11155,8 @@
     "form_builder.thanks_page_off": "The page “:title” is no longer published — visitors see the fallback thank-you message below. Publish the page again, or choose another page.",
     "form_builder.thanks_page_gone": "The chosen thank-you page was deleted — visitors see the fallback thank-you message below. Choose another page, or choose “Show the thank-you message on the page”.",
     "form_builder.thanks_page_off_option": ":title (no longer published)",
+    "form_builder.thanks_page_shut": "Visitors cannot open the page “:title” yet, so they see the fallback thank-you message below. Open the page and publish a version visitors can see, or choose another page.",
+    "form_builder.thanks_page_shut_option": ":title (visitors cannot open it yet)",
     "form_builder.thanks_page_gone_option": "The chosen page (deleted)",
     "form_builder.thanks_page_open": "Open Pages",
     "form_builder.thanks_page_no_tr": "The page “:title” has no :lang version yet. Translate it under Pages so :lang visitors reach the page in their own language.",

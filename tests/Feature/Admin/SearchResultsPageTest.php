@@ -347,6 +347,18 @@ it('shows exactly the groups the search lets the member see, and opens no row by
         ->assertSeeText(__('entries.status_scheduled'));
 });
 
+it('says «Chưa đăng» of a published row whose version visitors cannot open', function (): void {
+    $admin = ksPageMember(1, ['entries.view', 'entries.edit.any']);
+    app(Tenancy::class)->enter(1, function (): void {
+        ksPageSections();
+        ksPageEntry('Khuôn chưa mở', 'published')->translations()->update(['status' => 'draft']);
+    });
+
+    ksPageTest($admin, ['q' => 'khuôn'])->assertSeeText('Khuôn chưa mở')
+        ->assertSeeText(__('entries.status_not_public'))->assertDontSeeText(__('entries.status_published'))
+        ->assertSeeHtml('data-s="draft"')->assertDontSeeHtml('data-s="published"');
+});
+
 it('marks the typed words in each title, accents and case aside', function (): void {
     $admin = ksPageMember(1, KS_PAGE_RIGHTS);
     ksPageOn(function () use ($admin): void {

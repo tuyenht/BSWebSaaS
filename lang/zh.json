@@ -11155,6 +11155,8 @@
     "form_builder.thanks_page_off": "页面“:title”已取消发布——访客正在看到下方的备用感谢语。请重新发布该页面，或选择其他页面。",
     "form_builder.thanks_page_gone": "所选的感谢页面已被删除——访客正在看到下方的备用感谢语。请选择其他页面，或选择“在页面上显示感谢语”。",
     "form_builder.thanks_page_off_option": ":title（已取消发布）",
+    "form_builder.thanks_page_shut": "访客暂时无法打开页面“:title”，因此看到的是下方的备用感谢语。请打开该页面并发布访客可以查看的版本，或选择其他页面。",
+    "form_builder.thanks_page_shut_option": ":title（访客暂时无法打开）",
     "form_builder.thanks_page_gone_option": "所选页面（已删除）",
     "form_builder.thanks_page_open": "打开“页面”",
     "form_builder.thanks_page_no_tr": "页面“:title”还没有“:lang”版本。请在“页面”中翻译它，让“:lang”访客到达同语言的页面。",

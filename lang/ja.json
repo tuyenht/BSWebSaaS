@@ -11155,6 +11155,8 @@
     "form_builder.thanks_page_off": "ページ「:title」は公開が停止されています。お客様には下の予備のお礼メッセージが表示されます。ページを再公開するか、別のページを選んでください。",
     "form_builder.thanks_page_gone": "選んだお礼ページは削除されています。お客様には下の予備のお礼メッセージが表示されます。別のページを選ぶか、「ページ上にお礼のメッセージを表示」を選んでください。",
     "form_builder.thanks_page_off_option": ":title（公開停止）",
+    "form_builder.thanks_page_shut": "訪問者はまだページ「:title」を開けないため、下の予備のお礼メッセージが表示されています。ページを開いて訪問者が見られる版を公開するか、別のページを選んでください。",
+    "form_builder.thanks_page_shut_option": ":title（訪問者はまだ開けません）",
     "form_builder.thanks_page_gone_option": "選んだページ（削除済み）",
     "form_builder.thanks_page_open": "「ページ」を開く",
     "form_builder.thanks_page_no_tr": "ページ「:title」にはまだ「:lang」版がありません。「ページ」で翻訳すると、「:lang」のお客様が同じ言語のページへ移動できます。",

@@ -498,14 +498,14 @@ trait ShowsEntryRevisions
                     && (is_string($change->content['shared']['share_from'] ?? null)
                         || EntryShareImage::heldBy($change, $entry, $this->locale) !== $content['og_image_id'])));
         }
-        $status = $entry->status;
 
         return [
             'ulid' => $version['ulid'],
             'title' => Cast::string(__('entries.rev.ask_title', ['at' => $this->revisionTime($version['at'])])),
-            'live' => $status === 'published',
+            // visitors read the restored text at once only where they can open this version now
+            'live' => $entry->status === 'published' && ! $this->openVersionUnpublished() && $this->openLanguagePublic(),
             'liveLine' => Cast::string(__('entries.rev.ask_pub', ['unit' => $this->unit()])),
-            'statusLine' => Cast::string(__('entries.rev.ask_status', ['status' => Cast::string(__('entries.ed.pill_'.$status))])),
+            'statusLine' => Cast::string(__('entries.rev.ask_status', ['status' => $this->statusPill()['label']])),
             'oneLocale' => $this->multiLocale && ! $shared && ! $share ? Cast::string(__('entries.rev.ask_one_loc', ['lang' => Locales::label($this->locale)])) : null,
             'shared' => $shared || $share,
             // the cover or the layout themselves: what the line after the restore names

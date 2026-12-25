@@ -11155,6 +11155,8 @@
     "form_builder.thanks_page_off": "Trang «:title» đã ngừng xuất bản — khách đang thấy lời cảm ơn dự phòng bên dưới. Xuất bản lại trang, hoặc chọn trang khác.",
     "form_builder.thanks_page_gone": "Trang cảm ơn đã chọn đã bị xóa — khách đang thấy lời cảm ơn dự phòng bên dưới. Chọn một trang khác, hoặc chọn «Hiện lời cảm ơn trên trang».",
     "form_builder.thanks_page_off_option": ":title (đã ngừng xuất bản)",
+    "form_builder.thanks_page_shut": "Khách chưa mở được trang «:title» nên đang thấy lời cảm ơn dự phòng bên dưới. Mở trang ra đăng bản khách xem được, hoặc chọn trang khác.",
+    "form_builder.thanks_page_shut_option": ":title (khách chưa mở được)",
     "form_builder.thanks_page_gone_option": "Trang đã chọn (đã bị xóa)",
     "form_builder.thanks_page_open": "Mở mục Trang",
     "form_builder.thanks_page_no_tr": "Trang «:title» chưa có bản :lang. Dịch trang này ở mục Trang để khách :lang tới đúng trang cùng ngôn ngữ.",

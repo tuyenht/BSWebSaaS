@@ -256,15 +256,25 @@ it('says of a live row what visitors can open: «Chưa đăng», or the other la
         SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
         adminFindEntry('Bơm một', 'published', $admin);
         adminFindEntry('Bơm hai', 'published', $admin)->translations()->update(['status' => 'draft']);
+        SiteLocale::query()->updateOrCreate(['locale' => 'ja'], ['is_default' => false, 'enabled' => true, 'is_public' => false]);
+        $closed = adminFindEntry('Bơm bốn', 'published', $admin);
+        $closed->translations()->update(['status' => 'draft']);
+        $closed->translations()->create(['locale' => 'ja', 'title' => 'ポンプ', 'slug' => 'ponpu', 'status' => 'published', 'body' => ['blocks' => []]]);
         $english = adminFindEntry('Bơm ba', 'published', $admin);
         $english->translations()->update(['status' => 'draft']);
         $english->translations()->create(['locale' => 'en', 'title' => 'Pump', 'slug' => 'pump', 'status' => 'published', 'body' => ['blocks' => []]]);
     });
 
-    $hits = collect(adminFindGroups(1, $admin, 'bom')['type:pages']->hits)->keyBy('title');
-    expect([$hits['Bơm một']->status, $hits['Bơm một']->statusText])->toBe(['published', null])
-        ->and([$hits['Bơm hai']->status, $hits['Bơm hai']->statusText])->toBe(['draft', __('entries.status_not_public')])
-        ->and([$hits['Bơm ba']->status, $hits['Bơm ba']->statusText])->toBe(['published', __('entries.status_published_langs', ['names' => LangName::short('en')])]);
+    // each looked for by its own name: a group shows five rows, one for every language that matches
+    $said = function (string $title) use ($admin): array {
+        $hit = collect(adminFindGroups(1, $admin, $title)['type:pages']->hits)->firstOrFail(fn (SearchHit $hit): bool => $hit->title === $title);
+
+        return [$hit->status, $hit->statusText];
+    };
+    expect($said('Bơm một'))->toBe(['published', null])
+        ->and($said('Bơm hai'))->toBe(['draft', __('entries.status_not_public')])
+        ->and($said('Bơm bốn'))->toBe(['draft', __('entries.status_not_public')])
+        ->and($said('Bơm ba'))->toBe(['published', __('entries.status_published_langs', ['names' => LangName::short('en')])]);
 });
 
 it('shows what the list shows: the editor on a row it would open, the list searching for its title on any other', function (): void {

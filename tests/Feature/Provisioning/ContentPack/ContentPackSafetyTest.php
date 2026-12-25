@@ -202,6 +202,18 @@ it('does not bring back what staff deleted unless the item is forced, and then r
         ->and(EntryTranslation::query()->where('slug', 'thiet-ke-mau')->count())->toBe(1));
 });
 
+it('keeps a forced restore of what staff deleted as published again', function (): void {
+    ContentPacks::load();
+    ContentPacks::in($this->siteId, fn () => Entry::query()->whereKey(EntryTranslation::query()->where('slug', 'thiet-ke-mau')->value('entry_id'))->firstOrFail()->delete());
+    ContentPacks::item($this->folder, 'posts.json', 'post:thiet-ke-mau', fn (array $item): array => ['excerpt' => ['vi' => 'Dịch vụ khuôn đúc.']] + $item);
+
+    [$exit, $output] = ContentPacks::load('demo-co', ['post:thiet-ke-mau']);
+    expect($exit)->toBe(0, $output);
+    ContentPacks::in($this->siteId, fn () => expect(EntryRevision::query()->where('locale', 'vi')
+        ->where('entry_id', EntryTranslation::query()->where('slug', 'thiet-ke-mau')->value('entry_id'))
+        ->orderByDesc('id')->firstOrFail()->kind->value)->toBe('publish'));
+});
+
 it('keeps the category totals through a load, a staff trash and a forced restore', function (): void {
     $dichVu = fn (): int => ContentPacks::in($this->siteId, fn (): int => (int) Taxonomy::query()
         ->whereKey(TaxonomyTranslation::query()->where('slug', 'dich-vu')->value('taxonomy_id'))->value('items_count'));

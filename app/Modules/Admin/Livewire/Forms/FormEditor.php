@@ -795,8 +795,8 @@ final class FormEditor extends Component
     }
 
     /**
-     * The page $ulid names, whatever its state: `live` (a published page of this website), `off` (not
-     * published), `gone` (in the Trash, another kind of entry or another website's: nothing of this site).
+     * The page $ulid names, whatever its state: `live` (a page of this website visitors can open), `off` (not
+     * published, or `shut`: published with no version visitors can open), `gone` (in the Trash, another kind of entry or another website's: nothing of this site).
      * Looked up once per request, whoever asks (the check on save, the picker, the notes).
      *
      * @return array{state: string, entry: Entry|null}
@@ -838,7 +838,7 @@ final class FormEditor extends Component
      * shows a page renamed, unpublished or added meanwhile as it was before; ThanksPageSearch bounds what
      * that costs whatever the website holds.
      *
-     * @return array{options: list<array{ulid: string, title: string, disabled: bool}>, search: array{chosen: array{title: string, path: string|null}|null, rows: list<array{ulid: string, title: string, path: string|null}>, query: string, more: bool, partial: bool}|null, state: string, title: string, path: string|null, missing: bool}|null
+     * @return array{options: list<array{ulid: string, title: string, disabled: bool}>, search: array{chosen: array{title: string, path: string|null}|null, rows: list<array{ulid: string, title: string, path: string|null}>, query: string, more: bool, partial: bool}|null, state: string, shut: bool, title: string, path: string|null, missing: bool}|null
      */
     private function thanksView(): ?array
     {
@@ -868,11 +868,13 @@ final class FormEditor extends Component
         $links = app(PageLinks::class);
         $mainPaths = $links->paths(array_values(array_unique([...array_keys($titles), ...($chosenLive ? [$chosen] : [])])), $this->source);
 
-        // the chosen page as it is named whatever its state: published, no longer published, or deleted
+        // published still, with no version visitors can open: it never stopped, so it is not said to have
+        $shut = $current['state'] === 'off' && $current['entry']?->status === 'published';
+        // the chosen page as it is named whatever its state: published, not open to visitors, or deleted
         $chosenTitle = match (true) {
             $chosen === '' => null,
             $chosenLive => $this->pageTitle($current['entry']),
-            $current['entry'] !== null && $current['state'] === 'off' => (string) __('form_builder.thanks_page_off_option', ['title' => $this->pageTitle($current['entry'])]),
+            $current['entry'] !== null && $current['state'] === 'off' => (string) __($shut ? 'form_builder.thanks_page_shut_option' : 'form_builder.thanks_page_off_option', ['title' => $this->pageTitle($current['entry'])]),
             default => (string) __('form_builder.thanks_page_gone_option'),
         };
 
@@ -914,6 +916,7 @@ final class FormEditor extends Component
             'options' => array_values($options),
             'search' => $search,
             'state' => $current['state'],
+            'shut' => $shut,
             'title' => $current['entry'] !== null ? $this->pageTitle($current['entry']) : '',
             'path' => $path,
             'missing' => $missing,

@@ -41,7 +41,8 @@ final class MenuSources
 
     /**
      * Item id → its source, for the items that link to a page, category or product. kind:
-     * page|post|category|product; state: live|unpublished|trashed|gone.
+     * page|post|category|product; state: live|unpublished|trashed|gone. A page or post is `live` when visitors
+     * can open it in one of their languages: a menu in another one leaves it out (MenuResolver), unsaid here.
      *
      * @param  Collection<int, MenuItem>  $items
      * @param  list<string>  $locales  the languages the menu is written for

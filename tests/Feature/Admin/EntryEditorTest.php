@@ -2,9 +2,12 @@
 
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
+use App\Modules\Cms\Actions\RecordEntryRevision;
 use App\Modules\Cms\Actions\TransitionEntryStatus;
 use App\Modules\Cms\Enums\EntryStatus;
+use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
@@ -528,6 +531,50 @@ it('reads «Chưa đăng» with «Đăng» on an unpublished version of a live e
             ]))
             ->assertViewHas('pill', ['status' => 'draft', 'label' => __('entries.ed.pill_lang_closed')])
             ->assertSee(__('entries.ed.vis_lang_closed'))->assertDontSee(__('entries.ed.vis_published'));
+    });
+});
+
+it('tells in the restore question whether visitors read the restored text at once', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
+        $page = twoVersionEditorPage(englishOpen: false);
+        $page->update(['status' => 'published', 'published_at' => now()->subDay()]);
+        $page->translations()->where('locale', 'vi')->update(['status' => 'published']);
+        $ask = function (string $locale) use ($editor, $page): array {
+            app(RecordEntryRevision::class)->forLocale($page, $page->translations()->where('locale', $locale)->firstOrFail(), RevisionKind::Edit, null);
+            $version = EntryRevision::query()->where('entry_id', $page->id)->where('locale', $locale)->firstOrFail();
+
+            return Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => $locale])
+                ->call('loadRevisions')->call('askRestore', $version->ulid)->get('revAsk');
+        };
+
+        expect($ask('vi')['live'])->toBeTrue()
+            ->and([$ask('en')['live'], $ask('en')['statusLine']])->toBe([false, __('entries.rev.ask_status', ['status' => __('entries.status_not_public')])]);
+
+        $page->translations()->where('locale', 'en')->update(['status' => 'published']);
+        expect([$ask('en')['live'], $ask('en')['statusLine']])->toBe([false, __('entries.rev.ask_status', ['status' => __('entries.ed.pill_lang_closed')])]);
+    });
+});
+
+it('reads «Chưa đăng» on a one-language website whose live entry has no published version, until it is published', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
+        SiteLocale::query()->updateOrCreate(['locale' => 'vi'], ['is_default' => true, 'enabled' => true, 'is_public' => true]);
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()->subDay()]);
+        $page->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertSet('langBar', [])
+            ->assertViewHas('pill', ['status' => 'draft', 'label' => __('entries.status_not_public')])
+            ->assertSee(__('entries.ed.vis_version_off'))->assertDontSee(__('entries.ed.vis_published'))
+            ->call('publish')
+            ->assertViewHas('pill', ['status' => 'published', 'label' => __('entries.ed.pill_published')])
+            ->assertSee(__('entries.ed.vis_published'));
+        expect($page->translations()->firstOrFail()->status)->toBe('published');
     });
 });
 

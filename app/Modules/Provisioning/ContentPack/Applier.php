@@ -561,6 +561,7 @@ final class Applier
             ] + ($isPost ? $this->postCover([], $desired) : ['meta' => []]) + $parent);
         } else {
             $entry = Entry::withTrashed()->findOrFail($planned->recordId);
+            $live = $entry->trashed() ? [] : $this->liveIn($entry);   // in the trash nothing is on the website
             if ($entry->trashed()) {
                 if ($isPost) {
                     // the plan is asked about the section the pack puts the post in, not the one it was trashed from
@@ -569,7 +570,6 @@ final class Applier
                 }
                 $entry->restore();   // a forced re-create of an item staff put in the trash
             }
-            $live = $this->liveIn($entry);
             $this->recordRevisions($entry, null);
             // Past its end time («Gỡ khỏi website lúc») a reload never puts it back up: it keeps the status
             // it has (the sweep takes a still-live one down) and its dates, so no pack date crosses the end.
@@ -683,6 +683,7 @@ final class Applier
 
     /**
      * Keep a version of each language: as published where this load put it on the website, else as an edit.
+     * A text equal to its newest version keeps that version as it is (RecordEntryRevision), whatever its kind.
      *
      * @param  list<string>|null  $live  the languages that were on the website before the load; null before it writes
      */
