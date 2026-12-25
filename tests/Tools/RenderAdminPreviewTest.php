@@ -1722,13 +1722,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         file_put_contents($dir.'/'.$name.'.html', $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/search'.$query)->assertOk()->getContent());
     }
 
-    // The same page on the console: a customer and a website (found by its domain, with its status), and its start.
+    // The same page on the console: a customer, a website (found by its domain, with its status) and the
+    // staff whose address holds the word, and its start.
     foreach (['search-platform' => '?q=preview', 'search-platform-start' => ''] as $name => $query) {
         $this->flushSession();
         $html = (string) $this->actingAs($top)->get($platform.'/search'.$query)->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
         if ($query !== '') {
-            expect($html)->toContain('ksg-customers-', 'ksg-sites-', __('admin.search_page.site_active'));
+            expect($html)->toContain('ksg-customers-', 'ksg-sites-', 'ksg-staff-', __('admin.search_page.site_active'));
         }
     }
 

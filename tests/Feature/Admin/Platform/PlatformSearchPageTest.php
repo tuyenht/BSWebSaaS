@@ -26,8 +26,11 @@ use Spatie\Permission\PermissionRegistrar;
  * is PlatformSearchTest's; the shared page's own states are SearchResultsPageTest's.
  */
 
-/** The page opened with words, a cold request on warm caches (measured, see the budget tests below): 7, and the bell's unread count. */
-const PSP_BUDGET_GET = 8;
+/**
+ * The page opened with words, a cold request on warm caches (measured, see the budget tests below): 7, the
+ * bell's unread count, and the matching staff with their count.
+ */
+const PSP_BUDGET_GET = 10;
 
 /** One «Xem thêm»: the operator's roles, the cursor's row, the next rows, their count. */
 const PSP_BUDGET_MORE = 5;
@@ -81,6 +84,16 @@ function pspSite(string $name, string $status = 'active'): void
 {
     DB::connection('pgsql_admin')->table('sites')->insert(['ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'name' => $name, 'status' => $status,
         'created_at' => now(), 'updated_at' => now()]);
+}
+
+/** $count members of the platform's staff, named «$name 1», «$name 2»… */
+function pspStaff(string $name, int $count): void
+{
+    foreach (range(1, $count) as $i) {
+        $person = User::factory()->create(['name' => "{$name} {$i}"]);
+        app(PlatformAccess::class)->onPlatform(fn () => $person->assignRole('support'));
+    }
+    app(PlatformAccess::class)->forgetMemo();
 }
 
 /** The page as a Livewire component on the console for $user, opened at the address $query. */
@@ -149,12 +162,10 @@ it('opens in the console\'s frame at «Gõ từ khóa để tìm», in the board
     expect($html)->toContain('id="platform-sidebar"')
         ->and($dom->querySelector('title')?->textContent)->toContain('Kết quả tìm kiếm')
         ->and(trim((string) $dom->querySelector('main h1')?->textContent))->toBe('Kết quả tìm kiếm')
-        ->and(trim((string) $dom->querySelector('main h1 + p')?->textContent))->toBe('Mọi thứ khớp từ khóa trong khách hàng, website và các màn của nền tảng — chỉ những gì bạn được xem.')
+        ->and(trim((string) $dom->querySelector('main h1 + p')?->textContent))->toBe('Mọi thứ khớp từ khóa trong khách hàng, website, nhân sự vận hành và các màn của nền tảng — chỉ những gì bạn được xem.')
         // the field's example is the console's own, not the website page's
         ->and($dom->querySelector('#ks-q')?->getAttribute('placeholder'))->toBe('Ví dụ: tên khách hàng, tên miền')
-        ->and(trim((string) $dom->querySelector('[data-ks-state="start"] p')?->textContent))->toBe('Tìm trong khách hàng, website và các màn của nền tảng. Ví dụ: tên khách hàng, tên miền.')
-        // no staff group yet, so none is promised
-        ->and(mb_strtolower((string) $dom->querySelector('[data-ks]')?->textContent))->not->toContain('nhân sự');
+        ->and(trim((string) $dom->querySelector('[data-ks-state="start"] p')?->textContent))->toBe('Tìm trong khách hàng, website, nhân sự vận hành và các màn của nền tảng. Ví dụ: tên khách hàng, tên miền.');
 });
 
 it('speaks the reader\'s language', function (string $locale, string $example): void {
@@ -247,8 +258,8 @@ it('takes the console\'s own group keys only, and nothing the browser sets', fun
     $page->assertSet('type', '')->assertSet('lang', '');
     expect(array_keys(pspShown($page)))->toBe(['customers', 'sites']);
 
-    // the website page's groups, the staff group (no screen yet) and anything else are refused
-    foreach (['products', 'members', 'settings', 'type:pages', 'staff', "sites\x00", ''] as $key) {
+    // the website page's groups and anything else are refused
+    foreach (['products', 'members', 'settings', 'type:pages', "sites\x00", ''] as $key) {
         $page->call('showMore', $key)->assertHasErrors('key');
     }
     $page->call('pickType', 'products')->assertHasErrors('key');
@@ -374,13 +385,14 @@ it('answers on the console alone: nothing inside a website\'s context', function
 
 it('opens the page on a flat query budget whatever the number of matches', function (int $count): void {
     pspData('Website Lò Hơi', $count);
+    pspStaff('Website người giữ', $count);
     $operator = pspOperator('super_admin');
     // warm the shared caches (permissions) as a second visit would find them; the per-request memo starts empty
     $this->actingAs($operator)->withSession(['locale' => 'vi'])->get(pspUrl('/search?q=website'))->assertOk();
     app(PlatformAccess::class)->forgetMemo();
 
     $queries = countQueries(fn () => $this->actingAs($operator)->withSession(['locale' => 'vi'])->get(pspUrl('/search?q=website'))->assertOk()
-        ->assertSee('ksg-screens-', false)->assertSee('ksg-customers-', false)->assertSee('ksg-sites-', false));
+        ->assertSee('ksg-screens-', false)->assertSee('ksg-customers-', false)->assertSee('ksg-sites-', false)->assertSee('ksg-staff-', false));
 
     expect($queries)->toBeLessThanOrEqual(PSP_BUDGET_GET);
 })->with([3, 30]);
@@ -414,3 +426,17 @@ it('reads only the group\'s next rows on «Xem thêm», on a flat query budget',
         // the websites are not read again, and no row is skipped by an OFFSET
         ->and(implode("\n", $sql))->not->toMatch('/from "?sites"?\b/')->not->toMatch('/\boffset\b/i');
 })->with([3, 30]);
+
+it('draws the staff group after customers and websites, and «Xem thêm» adds its next people', function (): void {
+    pspData('Lò Hơi', 1);
+    pspStaff('Lò Hơi người', 7);
+    $page = pspPage(pspOperator('super_admin'), ['q' => 'lo hoi']);
+
+    $shown = $page->viewData('shown');
+    expect(array_column($shown, 'key'))->toBe(['customers', 'sites', 'staff'])
+        ->and($shown[2]['label'])->toBe('Nhân sự vận hành')
+        ->and($shown[2]['icon'])->toBe('ri-user-star')
+        ->and($shown[2]['rows'][0]['statusText'])->toBeNull();
+    $page->assertSeeText('Xem thêm 2 kết quả nhân sự vận hành')->call('showMore', 'staff');
+    expect(pspShown($page)['staff'])->toHaveCount(7);
+});

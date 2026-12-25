@@ -28,6 +28,8 @@ final class PlatformNotificationKinds
             'promotion.submitted' => ['group' => 'promotion', 'right' => PlatformAccess::SUPER_ADMIN],
             'promotion.approved' => ['group' => 'promotion', 'right' => 'platform.billing.manage'],
             'promotion.rejected' => ['group' => 'promotion', 'right' => 'platform.billing.manage'],
+            // a customer asked for more AI words or images
+            'ai.topup_requested' => ['group' => 'ai', 'right' => 'platform.ai.requests'],
         ];
     }
 
