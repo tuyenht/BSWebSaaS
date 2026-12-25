@@ -2224,6 +2224,15 @@ body.sorting .pb-rows__end {
         padding: 0;
     }
 
+    /* with large words the two buttons go under the block's name instead of breaking it */
+    .pb-sel {
+        flex-wrap: wrap;
+    }
+
+    .pb-sel__n {
+        flex-basis: 7em;
+    }
+
     .pb-ib.pb-desel {
         padding: 0 10px;
         font-size: calc(0.75rem + var(--user-text-boost));
