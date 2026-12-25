@@ -321,7 +321,7 @@ export function typeParts({ mark }) {
             const item = /^([a-z_]+)\.(\d+)/.exec(path);
             const link = linkOf(path);
             const button = link !== null && buttonOf(panel, d.i, link) ? link : null;
-            this.typing = { ask: d.ask, i: d.i, id, path, rest: twin ? restOf(b.props, path) : null, button, pre, was: value, last: el.value, said: value, next: null, dirty: this.dirty, sent: false, late: false, held: null, go: null, timer: null };
+            this.typing = { ask: d.ask, i: d.i, id, path, rest: restOf(this.typeProps(d.i)?.props, path), button, pre, was: value, last: el.value, said: value, next: null, dirty: this.dirty, sent: false, late: false, held: null, go: null, timer: null };
             this.tell('edit', {
                 ask: d.ask, value, multi: pre === '' && el.tagName === 'TEXTAREA' && !own, max: el.maxLength > 0 ? el.maxLength - pre.length : null,
                 name: nameOf(el), ph: this.say(emptyKey(path)),
@@ -344,10 +344,15 @@ export function typeParts({ mark }) {
             }
         },
 
-        // the block is still as it was when one of its equal words was opened: an item that takes another place
-        // meanwhile puts the same words under the same name
+        // The field is still the one that was opened. Words said once in the block tell that by themselves; for
+        // words another field says too, or none at all, the rest of the block has to be as it was: an item that
+        // takes another place meanwhile puts the same words under the same name
         typeSame(t) {
-            return t.rest === null || restOf(this.typeProps(t.i)?.props, t.path) === t.rest;
+            const props = this.typeProps(t.i)?.props ?? {};
+            const [box, key] = holder(props, t.path);
+            const words = clean(box?.[key]);
+
+            return (words !== '' && holders(props, words).length < 2) || restOf(props, t.path) === t.rest;
         },
 
         // the field being typed in, if it is still there and holds what was typed
