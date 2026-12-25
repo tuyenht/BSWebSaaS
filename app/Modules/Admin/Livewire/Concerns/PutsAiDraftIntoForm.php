@@ -199,8 +199,12 @@ trait PutsAiDraftIntoForm
             }
             $writer = [...$this->askOffer($writer), 'at' => $at];
         }
+        $anew = $writer['at'] !== ($this->writer['at'] ?? '');
         if ($writer['offer'] === '' && $writer['filed']['of'] !== $this->filedAnew()) {
-            $writer['filed'] = $this->writerFiling();
+            [$writer['filed'], $anew] = [$this->writerFiling(), true];
+        }
+        if ($anew) {
+            $writer['texts'] = $this->hasTextsToRead($writer);
         }
         $this->writer = $writer;
         $marks = $this->aiPartMarks();
@@ -243,7 +247,9 @@ trait PutsAiDraftIntoForm
      */
     private function askWriter(array $writer): array
     {
-        return [...$this->askOffer($writer), 'filed' => $this->writerFiling()];
+        $writer = [...$this->askOffer($writer), 'filed' => $this->writerFiling()];
+
+        return [...$writer, 'texts' => $this->hasTextsToRead($writer)];
     }
 
     /**
@@ -254,10 +260,18 @@ trait PutsAiDraftIntoForm
     {
         $offer = $this->writerRefusal();
 
-        return [
-            ...$writer, 'offer' => $offer, 'lure' => $offer === 'plan' && app(UpgradeInvitation::class)->isOn(),
-            'texts' => $offer !== '' && $this->ulid !== null && AiGateway::enabled(AiTask::Rewrite) && $this->hasUpgradeTexts(),
-        ];
+        return [...$writer, 'offer' => $offer, 'lure' => $offer === 'plan' && app(UpgradeInvitation::class)->isOn()];
+    }
+
+    /**
+     * Whether an entry that takes no text of AI, as stored or as the form files it, has texts of this person's run
+     * to read: asked where one is refused, and at no other.
+     *
+     * @param  Writer  $writer
+     */
+    private function hasTextsToRead(array $writer): bool
+    {
+        return ($writer['offer'] !== '' || $writer['filed']['why'] !== '') && $this->ulid !== null && AiGateway::enabled(AiTask::Rewrite) && $this->hasUpgradeTexts();
     }
 
     /**

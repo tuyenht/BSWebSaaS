@@ -382,7 +382,7 @@ function aubShut(string $road, string $ulid, User $user): void
 function aubReads(Testable $box, string $why): void
 {
     $html = $box->html();
-    expect($box->viewData('step'))->toBe('done')->and($html)->toContain('data-up-why', e($why), e(__('admin.close')));
+    expect($box->viewData('step'))->toBe('done')->and($html)->toContain('data-up-why', e($why), e(__('admin.close')), 'tabindex="0" role="region"');
     foreach ($box->viewData('view')['changes'] as $change) {
         expect($html)->toContain(e(trim($change['was'])), e(trim($change['now'])));
     }
@@ -1137,6 +1137,7 @@ it('shows a run under way that the entry will take no more of, lets it be stoppe
     aubSchedule($post);
     $box = aubReopened($editor, $this->user);
     expect($box->viewData('step'))->toBe('run')->and($box->html())->toContain('data-up-why', 'wire:click="stop"', 'wire:poll');
+    expect($box->html())->not->toContain(e(__('entries.upgrade_ai.note_running')));
 
     if ($stop) {
         aubOn(fn () => $box->call('stop')->assertSet('notice', ''));
@@ -1188,6 +1189,24 @@ it('opens those texts also over an emptied body, and for nobody but the person w
     expect(aubButton($other))->toBeNull();
     aubOn(fn () => $other->call('openBodyAi')->assertSet('upgrade', null)->assertDispatched('bs-toast', text: __('entries.write_ai.err_plan')));
 });
+
+it('reads as open where the form files the post under a category that takes no texts, and as off without texts to read', function (bool $has): void {
+    $post = aubEntry();
+    if ($has) {
+        aubDone($this->user, $post, ['polish']);
+    }
+    $legal = aubOn(function (): int {
+        $category = Taxonomy::query()->create(['ulid' => (string) Str::ulid(), 'vocabulary' => 'post_cat', 'position' => 0]);
+        ContentSection::query()->create(['key' => LegalDocumentSection::KEY, 'label' => 'Văn bản', 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 2]);
+
+        return $category->id;
+    });
+    $editor = aubEditor($this->user, ['ulid' => $post]);
+    aubOn(fn () => $editor->set('categoryId', $legal));
+    $button = aubButton($editor);
+    expect(str_contains((string) $button, 'aria-disabled="true"'))->toBe(! $has);
+    aubOn(fn () => $has ? $editor->call('openBodyAi')->assertNotSet('upgrade', null) : $editor->call('openBodyAi')->assertSet('upgrade', null)->assertDispatched('bs-toast'));
+})->with(['with texts' => [true], 'without' => [false]]);
 
 it('answers with the reason alone where a run has written nothing', function (): void {
     $editor = aubPressed($this->user, $post = aubEntry());

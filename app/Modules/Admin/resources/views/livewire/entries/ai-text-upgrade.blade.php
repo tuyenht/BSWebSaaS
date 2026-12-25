@@ -84,6 +84,7 @@
                 <x-bs-admin::sr-live wire:key="up-live">{{ match (true) {
                     $said !== '' => $said,
                     $reads && $step === 'done' => $why.($coming ? ' '.$t('stopped_coming') : ''),
+                    $step === 'run' && $reads && $queued => $why,
                     $step === 'run' => ($reads ? $why.' ' : '').($queued ? $t('queued') : $t('running', ['n' => count($jobs)]).($writing === false || $writing === null ? '' : ' '.$name($jobs[$writing]['key']))),
                     $step === 'done' => trim($rested.' '.($landed ? $t('finished', ['done' => $good, 'all' => count($jobs)]) : ($rested !== '' ? '' : $t($good > 0 ? 'state_nothing' : ($coming ? 'stopped_coming' : ($view['status'] === 'stopped' ? 'state_stopped' : 'state_failed')))))).($coming && $good > 0 ? ' '.$t('stopped_coming') : ''),
                     $step === 'locked' => $why,
@@ -111,7 +112,9 @@
                      },
                  }" @endif>
                 {{-- this part scrolls; the actions under it stay in sight --}}
-                <div class="flex min-h-0 flex-1 flex-col gap-3.5 overflow-auto px-5 py-4">
+                <div class="flex min-h-0 flex-1 flex-col gap-3.5 overflow-auto px-5 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+                     {{-- with nothing to press among the texts, the keyboard scrolls them from here --}}
+                     @if ($reads && $step === 'done') tabindex="0" role="region" aria-label="{{ $t('title') }}" @endif>
                     @if ($said !== '')
                         <x-bs-admin::alert color="warning" icon="ri-error-warning" role="presentation" data-up-notice>{{ $said }}</x-bs-admin::alert>
                     @endif
@@ -176,10 +179,13 @@
                             <p class="m-0 text-small text-text-muted">{{ $t('confirm_note') }}</p>
                         </div>
                     @elseif ($step === 'run')
-                        <p class="m-0 flex items-start gap-2 rounded bg-primary-soft px-3 py-2.5 text-small text-primary-text">
-                            <x-bs-admin::icon :name="$queued ? 'ri-time' : 'ri-loader-4'" :class="$icon.($queued ? '' : ' animate-spin motion-reduce:animate-none')" />
-                            <span class="min-w-0">{{ $queued ? $t('queued') : $t('running', ['n' => count($jobs)]) }}</span>
-                        </p>
+                        {{-- where the entry takes no more, the next step ends the run: nothing is said of what comes after --}}
+                        @unless ($reads && $queued)
+                            <p class="m-0 flex items-start gap-2 rounded bg-primary-soft px-3 py-2.5 text-small text-primary-text">
+                                <x-bs-admin::icon :name="$queued ? 'ri-time' : 'ri-loader-4'" :class="$icon.($queued ? '' : ' animate-spin motion-reduce:animate-none')" />
+                                <span class="min-w-0">{{ $queued ? $t('queued') : $t('running', ['n' => count($jobs)]) }}</span>
+                            </p>
+                        @endunless
                         @foreach ($jobs as $i => $job)
                             @php
                                 $state = match (true) { $i === $writing => 'writing', $job['state'] === 'nothing' => 'done', default => $job['state'] };
@@ -274,7 +280,7 @@
                         <x-bs-admin::button data-act variant="outline" color="neutral" x-show="sure" x-cloak x-on:click="ask(false)">{{ $t('go_back') }}</x-bs-admin::button>
                         <x-bs-admin::button data-act data-up-sure x-show="sure" x-cloak x-on:click="run()" x-bind:disabled="sending"><x-bs-admin::icon name="ri-sparkling-2" :class="$icon" />{{ $t('go_on') }}</x-bs-admin::button>
                     @elseif ($step === 'run')
-                        <span class="min-w-0 flex-[1_1_10rem] max-[599.98px]:basis-full text-caption text-text-muted">{{ $t($queued ? 'note_queued' : 'note_running') }}</span>
+                        <span class="min-w-0 flex-[1_1_10rem] max-[599.98px]:basis-full text-caption text-text-muted">{{ $reads ? '' : $t($queued ? 'note_queued' : 'note_running') }}</span>
                         <x-bs-admin::button data-act variant="outline" color="neutral" x-on:click="hide()">{{ $t('close_box') }}</x-bs-admin::button>
                         <x-bs-admin::button data-act variant="outline" color="neutral" wire:click="stop" wire:loading.attr="disabled" wire:target="stop"><x-bs-admin::icon name="ri-stop-circle" :class="$icon" />{{ $t($queued ? 'cancel_wait' : 'stop') }}</x-bs-admin::button>
                     @elseif ($step === 'done')
