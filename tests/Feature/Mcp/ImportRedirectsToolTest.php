@@ -158,7 +158,7 @@ it('keeps a typed redirect in the language its old address is opened in', functi
     ]]);
 
     expect(mcpRdtSaid($answer))->toBe(['created', 'created', 'created', 'failed fields_invalid', 'failed fields_invalid', 'created'])
-        ->and(array_unique(array_column(array_slice($answer['items'], 3, 2), 'problem')))->toBe([__('import.address_language', [], 'vi')])
+        ->and(array_unique(array_column(array_slice($answer['items'], 3, 2), 'problem')))->toBe([__('import.address_prefixed', [], 'vi')])
         ->and(mcpRdtHeld())->toBe(['vi /about-us /en/about 301', 'en /team-old /about 301', 'en /old /ve 301', 'en /xa /about 301']);
     $this->get('http://a.test/en/xa')->assertStatus(301)->assertRedirect('http://a.test/en/about');
     $this->get('http://a.test/about-us')->assertStatus(301)->assertRedirect('http://a.test/en/about');
@@ -270,6 +270,10 @@ it('limits the redirects a website tries in a day, and looks again before it wri
     expect($filled)->toBeTrue()->and(mcpRdtHeld())->toBe([])->and((int) RateLimiter::attempts($key))->toBe(CallLimits::REDIRECTS_A_DAY);
 
     mcpToolRefused(mcpTool($this->token, 'import_redirects', ['source_host' => 'cu.example', 'trial' => false, 'rows' => [['from' => '/cu', 'to' => '/moi']]]), 'busy');
+    // and without room nothing is looked up
+    $filled = false;
+    mcpToolRefused(mcpTool($this->token, 'import_redirects', $ask), 'busy');
+    expect($filled)->toBeFalse();
     expect(mcpRdtCall($this->token, trial: true)['created'])->toBe(1);
 });
 

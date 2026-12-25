@@ -47,7 +47,7 @@ function mcpRdrAnswer(array $results, bool $trial = false, bool $found = true, s
     $round = new RedirectRound(array_map(static fn (int $place): ImportedRedirect => new ImportedRedirect('vi', $from.$place, '/moi-'.$place, '301'), $places), $found);
     $items = array_map(static fn (int $place): ImportItemResult => new ImportItemResult($place + 1, 'x', $results[$place][0], $results[$place][2] ?? null, code: $results[$place][1] ?? null), $places);
 
-    return $round->reported(new ImportReport($trial, $trial ? null : 'RUN', $items))->answer($trial, str_repeat('c', 250), 'vi');
+    return $round->reported(new ImportReport($trial, $trial ? null : 'RUN', $items))->answer($trial, str_repeat('c', 250));
 }
 
 it('takes rows of the right form, 301 when they do not say', function (): void {
@@ -87,11 +87,15 @@ it('takes the path of an old address written in full, or of a new one on this we
     'a path' => ['/gioi-thieu', '/moi', '/gioi-thieu', '/moi'],
     'another website' => ['https://khac.example/a', 'https://khac.example/b', 'https://khac.example/a', 'https://khac.example/b'],
     'a new address on the old website' => ['/a', 'https://cu.example/b', '/a', 'https://cu.example/b'],
+    'its name without https://' => ['www.cu.example/a', 'moi.example/b', '/a', '/b'],
+    'no first slash, and spaces' => [' gioi-thieu.html ', ' moi', '/gioi-thieu.html', '/moi'],
+    'a new address on the old website, without https://' => ['/a', 'cu.example/b', '/a', 'https://cu.example/b'],
+    'another port, without https://' => ['cu.example:8080/a', '/moi', 'cu.example:8080/a', '/moi'],
     'another port' => ['https://cu.example:8080/a', '/moi', 'https://cu.example:8080/a', '/moi'],
 ]);
 
 it('answers a call that found none with zeros and where to go on', function (): void {
-    expect((new RedirectRound([], true))->answer(true, 'tiep', 'vi'))->toBe([
+    expect((new RedirectRound([], true))->answer(true, 'tiep'))->toBe([
         'trial' => true, 'run' => null, 'created' => 0, 'skipped' => 0, 'failed' => 0, 'not_reached' => 0, 'items' => [], 'more_items' => 0, 'next_cursor' => 'tiep',
     ])->and(mcpRdrAnswer([[ImportOutcome::Created]], found: false))->not->toHaveKey('next_cursor');
 });
@@ -144,8 +148,7 @@ it('gives addresses only under old, without an e-mail address, and cleans every 
     $row = mcpRdrAnswer([[ImportOutcome::Failed, ImportProblem::FieldsInvalid, "Vòng: /a\u{202E} → thu@cu.example"]], from: '/cu?email=thu@cu.example&n=')['items'][0];
 
     expect(array_keys($row))->toBe(['position', 'outcome', 'code', 'problem', 'next', 'old'])->and($row['old'])->toBe(['from' => '/cu?email=[…]&n=0', 'to' => '/moi-0'])
-        ->and($row['problem'])->toBe('Vòng: /a → […]')
-        ->and(mcpRdrAnswer([[ImportOutcome::Failed, ImportProblem::FieldsInvalid, __('import.address_prefixed', [], 'vi')]])['items'][0]['problem'])->toBe(__('import.address_language', [], 'vi'));
+        ->and($row['problem'])->toBe('Vòng: /a → […]');
 });
 
 it('counts as tried what the import looked at', function (): void {

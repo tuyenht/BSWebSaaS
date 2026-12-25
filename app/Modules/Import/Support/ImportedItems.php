@@ -116,7 +116,8 @@ final readonly class ImportedItems
     }
 
     /**
-     * The redirect that takes a visitor who opens $from here to what opens at $to here, both without a host.
+     * The redirect that takes a visitor who opens $from here to what opens at $to here, both without a host and with
+     * their first «/».
      *
      * It is kept in the language $from is opened in, for under another one no visitor would ever meet it. One of
      * another language than the default leads to that language only: when $to is not of it, the redirect is given
@@ -130,7 +131,7 @@ final readonly class ImportedItems
         return $opened === $default || $opened !== $this->opensIn($to)
             ? new ImportedRedirect($default, $from, $to, $code)
             // the storefront takes the default language's code off before it looks at the next one
-            : new ImportedRedirect($opened, RedirectRules::withoutCode($from, $default, every: true), $to, $code);
+            : new ImportedRedirect($opened, RedirectRules::withoutCode($from, $default, every: true), RedirectRules::withoutCode($to, $default, every: true), $code);
     }
 
     private function opensIn(string $address): string

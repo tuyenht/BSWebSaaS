@@ -10,7 +10,6 @@ use App\Modules\Import\Data\ImportReport;
 use App\Modules\Import\Enums\ImportOutcome;
 use App\Modules\Import\Enums\ImportProblem;
 use App\Modules\Import\Support\SourceAddress;
-use App\Modules\Shared\Support\Cast;
 use Closure;
 
 /**
@@ -76,9 +75,28 @@ final readonly class RedirectRound
      */
     public static function typed(array $rows, string $host, array $own, Closure $leading): self
     {
+        $known = [$host, ...$own];
+
         return new self(array_map(static fn (ImportedRedirect $row): ImportedRedirect => $leading(
-            SourceAddress::pathOn(trim($row->from), [$host, ...$own]) ?? $row->from, SourceAddress::pathOn(trim($row->to), $own) ?? $row->to, $row->code,
+            self::address($row->from, $known, $known), self::address($row->to, $known, $own), $row->code,
         ), $rows), false);
+    }
+
+    /**
+     * The path of $typed on one of $here, else $typed as the import reads it: «name/path» is an address in full when
+     * the name is one of $known, and a path without its first «/» gets one.
+     *
+     * @param  list<string>  $known
+     * @param  list<string>  $here
+     */
+    private static function address(string $typed, array $known, array $here): string
+    {
+        $address = trim($typed);
+        if (SourceAddress::pathOn('https://'.$address, $known) !== null) {
+            $address = 'https://'.$address;
+        }
+
+        return SourceAddress::pathOn($address, $here) ?? (preg_match('~\A(?:[/?#]|[a-z][a-z0-9+.-]*:|\z)~i', $address) === 1 ? $address : '/'.$address);
     }
 
     /** @return list<ImportedRedirect> */
@@ -106,7 +124,7 @@ final readonly class RedirectRound
      * @param  string|null  $cursor  where to go on, for a call that looked them up
      * @return non-empty-array<string, mixed>
      */
-    public function answer(bool $trial, ?string $cursor, string $language): array
+    public function answer(bool $trial, ?string $cursor): array
     {
         $results = $this->ranked($trial);
         $answer = [
@@ -120,10 +138,7 @@ final readonly class RedirectRound
             'more_items' => count($results),
             ...($this->found ? ['next_cursor' => $cursor] : []),
         ];
-        $rows = array_map(
-            fn (ImportItemResult $result): array => $this->row($result, $language),
-            array_slice($results, 0, intdiv(AnswerLength::MOST, self::SHORTEST)),
-        );
+        $rows = array_map($this->row(...), array_slice($results, 0, intdiv(AnswerLength::MOST, self::SHORTEST)));
         $answer['items'] = AnswerLength::fitting($rows, $answer);
         $answer['more_items'] -= count($answer['items']);
         usort($answer['items'], static fn (array $one, array $other): int => $one['position'] <=> $other['position']);
@@ -156,7 +171,7 @@ final readonly class RedirectRound
     }
 
     /** @return array{position: int, outcome: string, code: string|null, problem: string|null, next: string|null, old: array{from: string|null, to: string|null}} */
-    private function row(ImportItemResult $result, string $language): array
+    private function row(ImportItemResult $result): array
     {
         $redirect = $this->redirects[$result->position - 1];
 
@@ -164,8 +179,7 @@ final readonly class RedirectRound
             'position' => $result->position,
             'outcome' => $result->outcome->value,
             'code' => $result->code?->value,
-            // the import's own sentence speaks of a column for the language, which a file has
-            'problem' => $result->problem === Cast::string(__('import.address_prefixed', [], $language)) ? Cast::string(__('import.address_language', [], $language)) : OldText::clean($result->problem, OldText::PROBLEM),
+            'problem' => OldText::clean($result->problem, OldText::PROBLEM),
             'next' => $result->code === null ? null : self::next($result->code),
             'old' => ['from' => OldText::clean($redirect->from, self::ADDRESS), 'to' => OldText::clean($redirect->to, self::ADDRESS)],
         ];

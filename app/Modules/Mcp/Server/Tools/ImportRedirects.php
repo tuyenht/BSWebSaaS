@@ -157,7 +157,7 @@ final class ImportRedirects extends WebsiteTool
             ), $language);
         }
 
-        return $round->answer($trial, $next === null ? null : $this->cursors->write($this->name(), $connection->siteId(), $next), $language);
+        return $round->answer($trial, $next === null ? null : $this->cursors->write($this->name(), $connection->siteId(), $next));
     }
 
     /**
