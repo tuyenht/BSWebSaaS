@@ -11,10 +11,11 @@ use App\Modules\Shared\Support\Cast;
 
 /**
  * The pictures of some items of a WordPress website, each address once in the order of the items: those of the
- * texts as WpHtml leaves them, and the covers. An address stands here as the old website wrote it, to be fetched,
- * never to be shown. MAX addresses are looked at, whatever they are; `more` says how many others there are.
+ * texts as WpHtml leaves them, and the covers. An address stands here as the old website wrote it, never to be
+ * shown, and made whole (WpPicture::whole) to be fetched. MAX addresses are looked at, whatever they are; `more`
+ * says how many others there are.
  *
- * @phpstan-type Found array{id: int, address: string, picture: WpPicture, bare: bool}
+ * @phpstan-type Found array{id: int, address: string, whole: string, picture: WpPicture, bare: bool}
  */
 final readonly class WpPictures
 {
@@ -23,7 +24,7 @@ final readonly class WpPictures
 
     /**
      * @param  list<Found>  $found  id: the first item it stands in; bare: it stands in a text without a description
-     * @param  list<array{id: int, address: string}>  $unreadable  no full address of a file: within its website, or written into the text (data:)
+     * @param  list<array{id: int, address: string}>  $unreadable  no address of a file: from the folder of its page, or written into the text (data:)
      * @param  list<int>  $textNotRead  ids of the items whose text passes a limit of OldHtml
      */
     private function __construct(public array $found, public array $unreadable, public array $textNotRead, public int $more) {}
@@ -33,12 +34,13 @@ final readonly class WpPictures
     {
         $keys = new TextKeys;
         $found = $bares = $unreadable = $textNotRead = $more = [];
-        $note = static function (WpItem $item, string $address, bool $bare) use ($keys, &$found, &$bares, &$unreadable, &$more): void {
+        $note = static function (WpItem $item, string $address, bool $bare) use ($host, $keys, &$found, &$bares, &$unreadable, &$more): void {
             $address = trim($address);
             if ($address === '') {
                 return;
             }
-            $key = $keys->of($address);
+            $whole = WpPicture::whole($address, $item->link, $host);
+            $key = $keys->of($whole);
             if (isset($bares[$key])) {
                 $bares[$key] = $bares[$key] || $bare;
 
@@ -49,11 +51,11 @@ final readonly class WpPictures
 
                 return;
             }
-            $picture = WpPicture::of($address);
+            $picture = WpPicture::of($whole);
             if ($picture === null) {
                 $unreadable[] = ['id' => $item->id, 'address' => $address];
             } else {
-                $found[$key] = ['id' => $item->id, 'address' => $address, 'picture' => $picture];
+                $found[$key] = ['id' => $item->id, 'address' => $address, 'whole' => $whole, 'picture' => $picture];
             }
             $bares[$key] = $bare;
         };

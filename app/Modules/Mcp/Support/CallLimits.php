@@ -10,10 +10,10 @@ use App\Modules\Mcp\Exceptions\ToolRefused;
 use Illuminate\Support\Facades\RateLimiter;
 
 /**
- * How many pictures the tools may bring into one website in a day, counted from the first one: those tried, for
- * each may be a download. And how many tools one person and one website may run in a minute, over all their connections. They come on top
- * of the limit of the connection itself (AuthenticateConnection). A call refused for the person is not counted
- * for the website.
+ * How many pictures the tools may bring into one website in a day, counted from the first one: every one that may
+ * have been downloaded, whatever became of it. And how many tools one person and one website may run in a minute,
+ * over all their connections. They come on top of the limit of the connection itself (AuthenticateConnection). A
+ * call refused for the person is not counted for the website.
  */
 final readonly class CallLimits
 {
@@ -33,7 +33,8 @@ final readonly class CallLimits
     }
 
     /**
-     * Whether the website may still try all the pictures of one call today.
+     * Whether the website may still try all the pictures of one call today. Only while the place of OldWebsites is
+     * held does the answer stand until the call has counted its own.
      *
      * @throws ToolRefused
      */

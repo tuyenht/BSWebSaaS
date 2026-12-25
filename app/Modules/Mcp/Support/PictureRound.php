@@ -10,6 +10,8 @@ use App\Modules\Import\Data\ImportReport;
 use App\Modules\Import\Enums\ImportOutcome;
 use App\Modules\Import\Enums\ImportProblem;
 use App\Modules\Import\Support\ImportedItems;
+use App\Modules\Import\Support\SourceAddress;
+use App\Modules\Import\WordPress\SourceHost;
 use App\Modules\Import\WordPress\WpItems;
 use App\Modules\Import\WordPress\WpPicture;
 use App\Modules\Import\WordPress\WpPictures;
@@ -21,8 +23,9 @@ use App\Modules\Import\WordPress\WpPictures;
  *  - One picture, whatever sizes of it the texts name, is counted once. Two sizes of a name without an original
  *    may be two pictures (WpPicture): they are told apart once one of them came in under its own address, and a
  *    text finds each only by its own.
- *  - `goes_on` comes to an end: it is true only when this call brought a picture in, or tried one for the first
- *    time and wrote that down, while others were never tried; both can happen only once for a picture. Or
+ *  - `goes_on` comes to an end: it is true only when this call found the file of a picture for the library while
+ *    another one was not sent, whether that one was never tried or failed before; or when it tried one for the
+ *    first time and wrote that down while others were never tried. Both can happen only once for a picture. Or
  *    when the import says it of the pictures it was given, by the same rule (ImportImages). Never when something
  *    ended the call that sending it again does not change.
  *
@@ -40,14 +43,11 @@ final readonly class PictureRound
 
     private const array ENDS = [ImportProblem::StorageFull, ImportProblem::Forbidden, ImportProblem::WebsiteClosed, ImportProblem::ConnectionLost];
 
-    /** What is answered of a picture without a download. */
-    private const array NOT_TRIED = [ImportProblem::NotReached, ImportProblem::WebsiteClosed, ImportProblem::AlreadyHere, ImportProblem::FileInTrash];
-
     /**
-     * @param  int  $fresh  addresses never tried before this call
-     * @param  list<Found>  $sent
+     * @param  array<string, State>  $before  what became of the pictures before this call
+     * @param  list<int>  $sent  places in WpPictures::$found, in the order of the report
      */
-    private function __construct(private WpItems $items, private WpPictures $pictures, private int $fresh = 0, private array $sent = [], private ?ImportReport $report = null) {}
+    private function __construct(private WpItems $items, private WpPictures $pictures, private array $before = [], private array $sent = [], private ?ImportReport $report = null) {}
 
     public static function of(WpItems $items, WpPictures $pictures): self
     {
@@ -75,42 +75,71 @@ final readonly class PictureRound
     {
         $places = array_flip(array_keys($states));
         $new = $sizes = $again = $order = [];
-        foreach ($this->pictures->found as $one) {
+        foreach ($this->pictures->found as $at => $one) {
             ['key' => $key, 'state' => $state] = self::standing($one['picture'], $states);
             if ($state === 'here') {
                 continue;
             }
             if ($state !== null) {
-                $again[] = $one;
+                $again[] = $at;
                 $order[] = $places[$key];
             } elseif (isset($new[$key])) {
-                $sizes[] = $one;
+                $sizes[] = $at;
             } else {
-                $new[$key] = $one;
+                $new[$key] = $at;
             }
         }
         asort($order);
 
-        return new self($this->items, $this->pictures, count($new) + count($sizes), array_slice([
-            ...array_values($new), ...$sizes, ...array_map(static fn (int $place): array => $again[$place], array_keys($order)),
+        return new self($this->items, $this->pictures, $states, array_slice([
+            ...array_values($new), ...$sizes, ...array_map(static fn (int $place): int => $again[$place], array_keys($order)),
         ], 0, $most));
     }
 
     /** @return list<ImportedPicture> */
     public function batch(): array
     {
-        return array_map(static fn (array $one): ImportedPicture => new ImportedPicture($one['address']), $this->sent);
+        return array_map(fn (int $at): ImportedPicture => new ImportedPicture($this->pictures->found[$at]['whole']), $this->sent);
     }
 
     public function reported(ImportReport $report): self
     {
-        return new self($this->items, $this->pictures, $this->fresh, $this->sent, $report);
+        return new self($this->items, $this->pictures, $this->before, $this->sent, $report);
     }
 
-    /** How many pictures this call tried to bring in. */
-    public function tried(): int
+    /** How many pictures this call may have downloaded, or asked for: all of them, or those that stand on $host. */
+    public function tried(?SourceHost $host = null): int
     {
-        return count(array_filter($this->report->items ?? [], static fn (ImportItemResult $row): bool => ! in_array($row->code, self::NOT_TRIED, true)));
+        return count(array_filter($this->report->items ?? [], fn (ImportItemResult $row): bool => $this->wasTried($row)
+            && ($host === null || SourceAddress::pathOn($this->sentAt($row)['picture']->candidates[0]['url'] ?? '', [$host->name]) !== null)));
+    }
+
+    /**
+     * Whether the picture may have been downloaded for this answer. None is sent that is here, so one that is
+     * «already here» was found so by its content, or came in under another size of this call: counted all the same.
+     * One whose file was known to be in the Trash is answered without a download.
+     */
+    private function wasTried(ImportItemResult $row): bool
+    {
+        $one = $this->sentAt($row);
+
+        return match ($row->code) {
+            ImportProblem::NotReached, ImportProblem::WebsiteClosed => false,
+            ImportProblem::FileInTrash => $one === null || self::standing($one['picture'], $this->before)['state'] !== 'trash',
+            default => true,
+        };
+    }
+
+    /** Whether this call found the file of a picture for the library: new, there by its content, or in the Trash. */
+    private function foundOne(): bool
+    {
+        return array_any($this->report->items ?? [], fn (ImportItemResult $row): bool => in_array($row->code, [null, ImportProblem::AlreadyHere, ImportProblem::FileInTrash], true) && $this->wasTried($row));
+    }
+
+    /** @return Found|null */
+    private function sentAt(ImportItemResult $row): ?array
+    {
+        return $this->pictures->found[$this->sent[$row->position - 1] ?? -1] ?? null;
     }
 
     /**
@@ -120,7 +149,7 @@ final readonly class PictureRound
      */
     public function stoodStill(array $states): bool
     {
-        return $this->report !== null && $this->tried() === 0 && $this->fresh > 0 && $this->freshLeft($states) >= $this->fresh;
+        return $this->report !== null && $this->tried() === 0 && ($fresh = $this->neverTried($this->before)) > 0 && $this->neverTried($states) >= $fresh;
     }
 
     /**
@@ -149,7 +178,7 @@ final readonly class PictureRound
         $ended = false;
         foreach ($this->report->items ?? [] as $result) {
             $ended = $ended || in_array($result->code, self::ENDS, true);
-            $one = $this->sent[$result->position - 1] ?? null;
+            $one = $this->sentAt($result);
             $key = $one === null ? null : self::standing($one['picture'], $states)['key'];
             if ($one !== null && $result->outcome === ImportOutcome::Failed && ! isset($known[$key])) {
                 $known[$key] = true;
@@ -166,7 +195,9 @@ final readonly class PictureRound
             'here' => count($by['here']),
             'brought' => $this->report?->count(ImportOutcome::Created) ?? 0,
             'left' => count($by['left']),
-            'goes_on' => ! $ended && ($this->report?->goesOn === true || ($by['left'] !== [] && $this->freshLeft($states) < $this->fresh)),
+            'goes_on' => $this->report !== null && ! $ended && ($this->report->goesOn === true
+                || ($by['left'] !== [] && $this->neverTried($states) < $this->neverTried($this->before))
+                || ($this->foundOne() && $this->oneNotSent($states))),
             'failed' => [],
             'more_failed' => $failing,
             'without_alt' => count($by['bare']),
@@ -204,9 +235,22 @@ final readonly class PictureRound
     }
 
     /** @param  array<string, State>  $states */
-    private function freshLeft(array $states): int
+    private function neverTried(array $states): int
     {
         return count(array_filter($this->pictures->found, static fn (array $one): bool => self::standing($one['picture'], $states)['state'] === null));
+    }
+
+    /**
+     * Whether one is left that this call did not send and that may come in: one in the Trash does not.
+     *
+     * @param  array<string, State>  $states  after the call
+     */
+    private function oneNotSent(array $states): bool
+    {
+        return array_any(
+            array_diff_key($this->pictures->found, array_flip($this->sent)),
+            static fn (array $one): bool => in_array(self::standing($one['picture'], $states)['state'], [null, 'failed'], true),
+        );
     }
 
     /**

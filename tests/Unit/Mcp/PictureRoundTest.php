@@ -19,6 +19,8 @@ use App\Modules\Mcp\Support\OldWebsites;
 use App\Modules\Mcp\Support\PictureRound;
 use Illuminate\Config\Repository;
 use Illuminate\Container\Container;
+use Random\Engine\Mt19937;
+use Random\Randomizer;
 
 /*
  * Which pictures one call of import_images tries, what it says of them, and that whoever follows goes_on stops.
@@ -44,12 +46,65 @@ function mcpRoundOf(array $names, string $alt = 'x', ?WpItems $items = null): Pi
 
 function mcpRoundAt(string $name): string
 {
-    return str_contains($name, ':') || $name[0] === '/' ? $name : 'https://cu.example/'.$name;
+    return str_contains($name, ':') || in_array($name[0], ['/', '.'], true) ? $name : 'https://cu.example/'.$name;
 }
 
 function mcpRoundKey(string $name): string
 {
     return (string) WpPicture::address(mcpRoundAt($name))?->key;
+}
+
+/**
+ * What ImportImages does with the pictures of one call, without files: which of their addresses gives what, tried
+ * in order until the first that does not say «gone»; one row for a failure, under the original's address; a picture
+ * that came in takes the failures of its other addresses away; and by its own rule whether to go on.
+ *
+ * @param  array<string, 'here'|'trash'|'failed'>  $rows  by key, the one written longest ago first; written on
+ * @param  Closure(string): (ImportProblem|null)  $gives  what is at an address; null: a new file
+ * @param  int  $atOnce  how many the time is enough for
+ */
+function mcpRoundImport(PictureRound $round, array &$rows, Closure $gives, int $atOnce): PictureRound
+{
+    $came = $firstFailure = $limit = false;
+    $asked = 0;
+    $codes = $left = [];
+    foreach ($round->batch() as $place => $one) {
+        $keys = array_column(WpPicture::of($one->sourceUrl)->candidates, 'key', 'url');
+        $known = array_find($keys, static fn (string $key): bool => in_array($rows[$key] ?? null, ['here', 'trash'], true));
+        if ($known !== null) {
+            $codes[$place] = $rows[$known] === 'here' ? ImportProblem::AlreadyHere : ImportProblem::FileInTrash;
+
+            continue;
+        }
+        if ($asked >= $atOnce) {
+            $codes[$place] = ImportProblem::NotReached;
+            $left[] = $keys;
+            $limit = true;
+
+            continue;
+        }
+        $asked++;
+        foreach ($keys as $url => $key) {
+            $code = $gives($url);
+            if ($code !== ImportProblem::NotFound) {
+                break;
+            }
+        }
+        $codes[$place] = $code;
+        if (in_array($code, [null, ImportProblem::AlreadyHere, ImportProblem::FileInTrash], true)) {
+            $came = true;
+            $rows = array_filter($rows, static fn (string $state, string $of): bool => $state !== 'failed' || ! in_array($of, $keys, true), ARRAY_FILTER_USE_BOTH);
+            $rows[$key] = $code === ImportProblem::FileInTrash ? 'trash' : 'here';
+        } else {
+            $firstFailure = $firstFailure || array_intersect_key($rows, array_flip($keys)) === [];
+            $first = array_first($keys);
+            unset($rows[$first]);
+            $rows[$first] = 'failed';
+        }
+    }
+    $goesOn = $limit && ($came || ($firstFailure && array_any($left, static fn (array $keys): bool => array_intersect_key($rows, array_flip($keys)) === [])));
+
+    return mcpRoundReport($round, $codes, $goesOn);
 }
 
 /** @return list<string> the names of the files a round tries */
@@ -64,7 +119,12 @@ function mcpRoundReport(PictureRound $round, array $came, bool $goesOn = false):
     return $round->reported(new ImportReport(false, '01JZZZZZZZZZZZZZZZZZZZZZZR', array_map(static fn (?ImportProblem $code, int $place): ImportItemResult => new ImportItemResult(
         $place + 1,
         '',
-        $code === null ? ImportOutcome::Created : (in_array($code, [ImportProblem::NotReached, ImportProblem::WebsiteClosed], true) ? ImportOutcome::NotReached : ImportOutcome::Failed),
+        match ($code) {
+            null => ImportOutcome::Created,
+            ImportProblem::NotReached, ImportProblem::WebsiteClosed => ImportOutcome::NotReached,
+            ImportProblem::AlreadyHere => ImportOutcome::Skipped,
+            default => ImportOutcome::Failed,
+        },
         $code === null ? null : 'Vì sao',
         code: $code,
     ), $came, array_keys($came)), goesOn: $goesOn));
@@ -110,11 +170,115 @@ it('comes to an end for whoever follows goes_on, however many fail for ever', fu
         ->and([$answer['here'], $answer['left'], count($answer['failed']) + $answer['more_failed']])->toBe([$all - $bad, 0, $bad]);
 })->with([[60, 25, 20], [60, 60, 20], [45, 3, 2], [20, 0, 20]]);
 
+it('brings in what failed while the old website was down, call by call, once it is back', function (): void {
+    $round = mcpRoundOf(array_map(static fn (int $n): string => "{$n}.jpg", range(1, 60)));
+    $rows = array_fill_keys(array_map(static fn (int $n): string => mcpRoundKey("{$n}.jpg"), range(1, 60)), 'failed');
+    $said = [];
+    do {
+        $answer = mcpRoundImport($round->choose($rows, BringImages::MAX_ITEMS), $rows, static fn (): null => null, 20)->answer([7], $rows, '');
+        $said[] = [$answer['here'], $answer['more_failed'], $answer['goes_on']];
+    } while ($answer['goes_on'] && count($said) < 10);
+
+    expect($said)->toBe([[20, 40, true], [40, 20, true], [60, 0, false]]);
+});
+
+it('goes on to the other size when the first one came in and the original is gone', function (): void {
+    $names = array_map(static fn (int $n): string => "{$n}.jpg", range(1, 19));
+    $round = mcpRoundOf([...$names, 'p-300x200.jpg', 'p-600x400.jpg']);
+    $rows = array_fill_keys(array_map(mcpRoundKey(...), [...$names, 'p.jpg']), 'failed');
+    $gives = static fn (string $url): ?ImportProblem => str_contains($url, '/p-') ? null : ImportProblem::NotFound;
+    $first = $round->choose($rows, 20);
+    $answer = mcpRoundImport($first, $rows, $gives, 20)->answer([7], $rows, '');
+    $then = $round->choose($rows, 20);
+    $last = mcpRoundImport($then, $rows, $gives, 20)->answer([7], $rows, '');
+
+    expect(mcpRoundNames($first)[19])->toBe('p-300x200.jpg')
+        ->and([$answer['here'], $answer['left'], $answer['goes_on']])->toBe([1, 1, true])
+        ->and(mcpRoundNames($then)[0])->toBe('p-600x400.jpg')
+        ->and([$last['here'], $last['left'], $last['goes_on']])->toBe([2, 0, false]);
+});
+
+it('goes on after pictures the library had already, but not for those in its Trash', function (?string $rest, bool $goesOn): void {
+    $names = array_map(static fn (int $n): string => "{$n}.jpg", range(1, 21));
+    $before = array_filter([mcpRoundKey('21.jpg') => $rest]);
+    $round = mcpRoundReport(mcpRoundOf($names)->choose($before, 20), array_fill(0, 20, ImportProblem::AlreadyHere));
+    $after = [...array_fill_keys(array_map(mcpRoundKey(...), array_slice($names, 0, 20)), 'here'), ...$before];
+
+    expect($round->answer([7], $after, '')['goes_on'])->toBe($goesOn);
+})->with(['one never tried' => [null, true], 'one that failed' => ['failed', true], 'one in the Trash' => ['trash', false]]);
+
+it('ends for every caller who follows goes_on, whatever the old website gives and when', function (): void {
+    $dice = new Randomizer(new Mt19937(20261225));
+    $longest = 0;
+    foreach (range(1, 400) as $case) {
+        $names = [];
+        foreach (range(1, $dice->getInt(1, 45)) as $n) {
+            foreach ($dice->pickArrayKeys(['.jpg' => 1, '-300x200.jpg' => 1, '-600x400.jpg' => 1, '.jpg?w=300' => 1], $dice->getInt(1, 3)) as $size) {
+                $names[] = $n.$size;
+            }
+        }
+        $names = $dice->shuffleArray($names);
+        $round = mcpRoundOf($names);
+        $rows = [];
+        foreach ($names as $name) {
+            $was = [null, 'failed', 'failed', 'here', 'trash'][$dice->getInt(0, 4)];
+            // the row of a failure is the original's
+            $was === null ? null : $rows[$was === 'failed' ? WpPicture::of(mcpRoundAt($name))->candidates[0]['key'] : mcpRoundKey($name)] ??= $was;
+        }
+        $rows = array_filter([...array_fill_keys($dice->shuffleArray(array_keys($rows)), ''), ...$rows]);
+        // some addresses never give a file; every other one gives or fails as it likes at each asking
+        $gone = [];
+        $luck = $dice->getInt(0, 9);
+        $gives = static function (string $url) use ($dice, $luck, &$gone): ?ImportProblem {
+            if ($gone[$url] ??= $dice->getInt(0, 3) === 0) {
+                return ImportProblem::NotFound;
+            }
+
+            return $dice->getInt(0, 9) < $luck ? [null, null, ImportProblem::AlreadyHere, ImportProblem::FileInTrash][$dice->getInt(0, 3)] : ImportProblem::FetchFailed;
+        };
+
+        $calls = 0;
+        do {
+            $tries = $round->choose($rows, BringImages::MAX_ITEMS);
+            if ($tries->batch() === []) {
+                $answer = $tries->answer([7], $rows, '');
+                break;
+            }
+            $report = mcpRoundImport($tries, $rows, $gives, $dice->getInt(1, 20));
+            expect($report->stoodStill($rows))->toBeFalse();
+            $answer = $report->answer([7], $rows, '');
+            $calls++;
+            // each further call found a file for a picture, or tried one for the first time
+        } while ($answer['goes_on'] && $calls <= 2 * count($names));
+
+        $longest = max($longest, $calls);
+        $unsent = array_diff(mcpRoundNames($round->choose([], PHP_INT_MAX)), mcpRoundNames($tries));
+        $forgotten = array_filter($unsent, static fn (string $name): bool => array_intersect_key($rows, array_column(WpPicture::of(mcpRoundAt($name))->candidates, 'key', 'key')) === []);
+        expect($answer['goes_on'])->toBeFalse("case {$case} never ends")->and($forgotten)->toBe([], "case {$case} leaves some untried");
+    }
+
+    expect($longest)->toBeGreaterThan(5);
+});
+
+it('counts every picture that may have been downloaded, and at the old website only those that stand there', function (): void {
+    $same = mcpRoundReport(mcpRoundOf(array_map(static fn (int $n): string => "{$n}.jpg", range(1, 20)))->choose([], 20), array_fill(0, 20, ImportProblem::AlreadyHere));
+    $round = mcpRoundOf(['a.jpg', '/b.jpg', 'https://www.cu.example/c-300x200.jpg', '//cdn.example/d.jpg', 'https://khac.example/e.jpg', 'f.jpg', 'thung.jpg'])
+        ->choose([mcpRoundKey('thung.jpg') => 'trash'], 20);
+    $mixed = mcpRoundReport($round, [null, ImportProblem::FileInTrash, ImportProblem::NotFound, ImportProblem::TooLarge, ImportProblem::AlreadyHere, ImportProblem::NotReached, ImportProblem::FileInTrash]);
+    $host = SourceHost::of('cu.example', ['moi.example']);
+
+    expect([$same->tried(), $same->tried($host)])->toBe([20, 20])
+        // not the one out of time, nor the one that was known to be in the Trash
+        ->and([$mixed->tried(), $mixed->tried($host)])->toBe([5, 3])
+        ->and($round->tried())->toBe(0);
+});
+
 it('does not go on when something ended the call that calling again does not change', function (ImportProblem $why): void {
-    $round = mcpRoundOf(['a.jpg', 'b.jpg', 'c.jpg'])->choose([], 20);
+    // d.jpg is not even sent
+    $round = mcpRoundOf(['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg'])->choose([], 3);
     $answer = mcpRoundReport($round, [null, $why, ImportProblem::NotReached])->answer([7], [mcpRoundKey('a.jpg') => 'here'], '');
 
-    expect([$answer['goes_on'], $answer['brought'], $answer['left'], $answer['more_failed']])->toBe([false, 1, 2, 0])
+    expect([$answer['goes_on'], $answer['brought'], $answer['left'], $answer['more_failed']])->toBe([false, 1, 3, 0])
         ->and($answer['failed'][0])->toBe(['old_id' => 7, 'code' => $why->value, 'problem' => 'Vì sao', 'old' => ['address' => 'https://cu.example/b.jpg']]);
 })->with([ImportProblem::StorageFull, ImportProblem::Forbidden, ImportProblem::ConnectionLost]);
 
@@ -138,13 +302,14 @@ it('knows a call that tried nothing', function (array $came, array $states, bool
 ]);
 
 it('gives an address only under old, without its query, cleaned and cut', function (): void {
-    $round = mcpRoundOf(['a.jpg?X-Signature=bimat&amp;mail=thu@mail.example', "thu.ha@mail.example/\u{202E}b.jpg", '/wp-content/c.jpg?k=bimat', 'data:image/png;base64,bimat'])->choose([], 20);
-    $answer = mcpRoundReport($round, [ImportProblem::FetchFailed, ImportProblem::FetchFailed])->answer([7], [], 'Không phải địa chỉ');
+    $round = mcpRoundOf(['a.jpg?X-Signature=bimat&amp;mail=thu@mail.example', "thu.ha@mail.example/\u{202E}b.jpg", '/wp-content/c.jpg?k=bimat', '../d.jpg?k=bimat', 'data:image/png;base64,bimat'])->choose([], 20);
+    $answer = mcpRoundReport($round, array_fill(0, 3, ImportProblem::FetchFailed))->answer([7], [], 'Không phải địa chỉ');
     $said = (string) json_encode($answer, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     $outside = (string) json_encode([...$answer, 'failed' => array_map(static fn (array $row): array => array_diff_key($row, ['old' => 1]), $answer['failed'])], JSON_UNESCAPED_SLASHES);
 
     expect($said)->not->toContain('bimat')->not->toContain('mail.example')->not->toMatch('/\x{202E}/u')->toContain('Không phải địa chỉ')
         ->and(array_column(array_column($answer['failed'], 'old'), 'address'))->toContain('https://cu.example/a.jpg')->toContain('data:image/png')->toContain('/wp-content/c.jpg')
+        ->and($round->batch()[2]->sourceUrl)->toBe('https://cu.example/wp-content/c.jpg?k=bimat')
         ->and($outside)->not->toContain('cu.example')->not->toContain('wp-content');
 });
 
@@ -185,5 +350,6 @@ it('tells the application when to call it and when to stop', function (): void {
     $said = (new ReflectionProperty(ImportImages::class, 'description'))->getDefaultValue();
 
     expect($said)->toContain('after list_old_items and before the drafts')->toContain('While goes_on is true, send the same call again')->toContain('never two at once')
-        ->toContain('tell the person about them')->toContain('no SVG and no AVIF')->toContain('get_website')->toContain('at most '.BringImages::MAX_ITEMS.' are tried');
+        ->toContain('tell the person about them')->toContain('no SVG and no AVIF')->toContain('get_website')->toContain('at most '.BringImages::MAX_ITEMS.' are tried')
+        ->toContain('after storage_full it may be sent once more');
 });
