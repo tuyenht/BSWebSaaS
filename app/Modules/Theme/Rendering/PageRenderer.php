@@ -353,7 +353,8 @@ final readonly class PageRenderer
     {
         foreach (is_array($body['blocks'] ?? null) ? $body['blocks'] : [] as $block) {
             $props = is_array($block) && ($block['type'] ?? null) === 'entry_grid' && is_array($block['props'] ?? null) ? $block['props'] : null;
-            if ($props === null) {
+            // a hand-picked list draws no tabs
+            if ($props === null || ($props['source'] ?? null) === 'picked') {
                 continue;
             }
             $variant = $props['variant'] ?? 'list';
