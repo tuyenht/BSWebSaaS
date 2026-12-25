@@ -250,8 +250,10 @@ it('says why an adjustment waits, offers no number for it, and lets it be withdr
     app(WithdrawInvoiceRequest::class)->handle($staff, $up, 'Nhập nhầm');
     expect($row($down)['why'])->toBe('Các hóa đơn điều chỉnh sẽ làm số tiền đã xuất hóa đơn của đơn này (trước thuế hoặc tiền thuế) nhỏ hơn 0.');
 
-    // opened before its turn came, the refusal stands at the head of the dialog
-    pivTyped($staff, $down)->call('record')->assertSet('issuing', true)->assertSet('failure.reason', 'below_zero')->assertSee(__('billing.invoice.refusal.below_zero'));
+    // asked from a list read when it could still be issued, no dialog opens and the whole reason is said; withdrawing it, the
+    // dialog sends staff to the accountant, for no number can be entered
+    Livewire::actingAs($staff)->test(Invoices::class)->call('openIssue', $down)->assertSet('issuing', false)->assertSee(__('billing.invoice.refusal.below_zero'))
+        ->call('openWithdraw', $down)->assertSet('withdrawing', true)->assertSee(__('admin.payments.inv_withdraw_check_waiting'))->assertDontSee(__('admin.payments.inv_withdraw_check'));
     foreach (['en', 'ja', 'zh'] as $locale) {
         app()->setLocale($locale);
         $why = $row($down)['why'];
@@ -331,7 +333,7 @@ it('says at the head of the dialog what no field is to blame for, what was typed
         ->assertSee(__('billing.invoice.refusal.'.$reason))->assertSet('number', '00001301')->assertDispatched('payments-focus', id: 'inv-failure')->assertDispatched(Invoices::CHANGED);
 
     $refused(pivTyped($staff, $ulid), 'number_taken');
-    $refused(pivTyped($staff, $later), 'earlier_adjustment');
+    Livewire::actingAs($staff)->test(Invoices::class)->call('openIssue', $later)->assertSet('issuing', false)->assertSee(__('billing.invoice.refusal.earlier_adjustment'));
 
     // another person recorded it while the dialog was open
     $page = pivTyped($staff, $ulid);
@@ -394,8 +396,49 @@ it('withdraws a request with a reason, once, and never an original', function ()
 
     $late->call('withdraw')->assertSet('withdrawing', true)->assertSet('failure.reason', 'not_withdrawable')->assertSet('reason', 'Nhập nhầm');
     $original = pivInvoice(pivOrder('K7M2QX9P'));
-    $open($original)->set('reason', 'x')->call('withdraw')->assertSet('failure.reason', 'not_withdrawable');
+    Livewire::actingAs($staff)->test(Invoices::class)->call('openWithdraw', $original)->assertSet('withdrawing', false)->assertSee(__('billing.invoice.refusal.not_withdrawable'));
     expect(pivStatus($original))->toBe('requested');
+});
+
+it('tells who enters the number that the request was withdrawn: before opening, or once in the open dialog', function (): void {
+    $staff = pivStaff();
+    $order = pivOrder('C8VJ4MRT');
+    $ulid = pivAdjustment($order, pivIssued($staff, $order), 100_000, 10_000, 20);
+    $list = Livewire::actingAs($staff)->test(Invoices::class)->assertSeeHtml("openIssue('{$ulid}')");
+    $page = pivTyped($staff, $ulid);
+    app(WithdrawInvoiceRequest::class)->handle(pivStaff(), $ulid, 'Nhập nhầm');
+    Notification::fake();
+
+    foreach (['openIssue' => 'issuing', 'openWithdraw' => 'withdrawing'] as $method => $dialog) {
+        $list->call($method, $ulid)->assertSet($dialog, false)->assertSet('invoice', '')->assertSee(__('admin.payments.inv_withdrawn_already'))
+            ->assertDontSeeHtml('inv-row-'.$ulid)->assertDispatched(Invoices::CHANGED);
+    }
+
+    $page->call('record')->assertSet('issuing', true)->assertSet('failure.reason', Invoices::WITHDRAWN)->assertSee(__('admin.payments.inv_withdrawn_meanwhile'))
+        ->assertSet('number', '00001301')->assertDispatched('payments-focus', id: 'inv-failure')->assertDispatched(Invoices::CHANGED);
+    expect(pivStatus($ulid))->toBe('failed');
+    Notification::assertNothingSent();
+
+    // it was issued on Bkav all the same: the next press records it
+    $page->call('record')->assertSet('issuing', false)->assertHasNoErrors();
+    expect(pivStatus($ulid))->toBe('issued');
+});
+
+it('opens each invoice with empty fields, nothing carried over from the one before', function (): void {
+    $staff = pivStaff();
+    $order = pivOrder('C8VJ4MRT');
+    $adjustment = pivAdjustment($order, pivIssued($staff, $order), 100_000, 10_000, 20);
+    $other = pivInvoice(pivOrder('K7M2QX9P'));
+    $page = pivTyped($staff, $adjustment, '1C26 TBS-XYZ12345', '0', code: 'BK7Q2M9XZ', url: 'http://tracuu.bkav.test')->call('record')->assertHasErrors('series');
+    $empty = function (Testable $page): void {
+        foreach (['series', 'number', 'issuedAt', 'lookupCode', 'lookupUrl', 'reason', 'failure.text', 'result.text'] as $field) {
+            $page->assertSet($field, '');
+        }
+        $page->assertHasNoErrors()->assertSet('toldWithdrawn', false);
+    };
+    $empty($page->call('openIssue', $other)->assertSet('issuing', true)->assertSet('invoice', $other));
+    $page->call('openWithdraw', $adjustment)->set('reason', str_repeat('a', 501))->call('withdraw')->assertHasErrors('reason');
+    $empty($page->call('openIssue', $other)->assertSet('withdrawing', false));
 });
 
 it('opens no dialog for an invoice that is gone or issued already, or for a name that is none', function (): void {

@@ -17,10 +17,10 @@
             <tbody>
                 @foreach ($rows as $r)
                     <tr wire:key="inv-row-{{ $r['ulid'] }}" class="align-middle">
-                        <td class="[overflow-wrap:anywhere]">{{ $r['kind'] }}@if ($r['change'] !== '')<br><span class="text-small text-text-muted tabular-nums">{{ $r['change'] }}</span>@endif</td>
+                        <td class="[overflow-wrap:anywhere]">{{ $r['kind'] }}@if ($r['change'] !== '')<br><span class="text-small text-text-muted tabular-nums">@include('admin::livewire.platform.payments.partials.invoice-parts', ['text' => $r['change']])</span>@endif</td>
                         <td class="[overflow-wrap:anywhere]"><b class="block font-mono text-text-strong">{{ $r['code'] }}</b>{{ $r['buyer'] }}</td>
                         <td class="font-semibold whitespace-nowrap text-text-strong tabular-nums">{{ $r['amount'] }}</td>
-                        <td class="tabular-nums">{{ $r['waited'] }}</td>
+                        <td class="tabular-nums">@include('admin::livewire.platform.payments.partials.invoice-parts', ['text' => $r['waited']])</td>
                         <td><x-bs-admin::badge soft :color="$r['color']">{{ $r['badge'] }}</x-bs-admin::badge>@if ($r['why'] !== '')<br><span class="text-small text-text-muted">{{ $r['why'] }}</span>@endif</td>
                         @if ($mayWrite)
                             <td class="w-px whitespace-nowrap">
@@ -42,11 +42,11 @@
                     <b class="min-w-0 text-text-strong [overflow-wrap:anywhere]">{{ $r['kind'] }}</b>
                     <x-bs-admin::badge soft :color="$r['color']">{{ $r['badge'] }}</x-bs-admin::badge>
                 </div>
-                @if ($r['change'] !== '')<span class="text-small text-text-muted tabular-nums">{{ $r['change'] }}</span>@endif
+                @if ($r['change'] !== '')<span class="text-small text-text-muted tabular-nums">@include('admin::livewire.platform.payments.partials.invoice-parts', ['text' => $r['change']])</span>@endif
                 <span class="[overflow-wrap:anywhere]"><b class="block font-mono text-text-strong">{{ $r['code'] }}</b>{{ $r['buyer'] }}</span>
                 <dl class="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 [&_dd]:m-0 [&_dd]:[overflow-wrap:anywhere] [&_dt]:text-text-muted">
                     <dt>{{ __('admin.payments.col_amount') }}</dt><dd class="font-semibold text-text-strong tabular-nums">{{ $r['amount'] }}</dd>
-                    <dt>{{ __('admin.payments.inv_col_waited') }}</dt><dd class="tabular-nums">{{ $r['waited'] }}</dd>
+                    <dt>{{ __('admin.payments.inv_col_waited') }}</dt><dd class="tabular-nums">@include('admin::livewire.platform.payments.partials.invoice-parts', ['text' => $r['waited']])</dd>
                     @if ($r['why'] !== '')<dt>{{ __('admin.payments.inv_why') }}</dt><dd>{{ $r['why'] }}</dd>@endif
                 </dl>
                 @if ($mayWrite)

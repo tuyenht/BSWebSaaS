@@ -44,6 +44,9 @@ final class Invoices extends Component
     /** Told to Index when an invoice may have left the list, so that its tab counts again. */
     public const string CHANGED = 'payments-invoices-changed';
 
+    /** `failure.reason` when the request was withdrawn while its dialog was open. */
+    public const string WITHDRAWN = 'withdrawn';
+
     #[Locked]
     public int $pages = 1;
 
@@ -88,6 +91,10 @@ final class Invoices extends Component
     #[Locked]
     public int $resultSeq = 0;
 
+    /** The dialog has said that this request was withdrawn since it opened: the next press records the invoice all the same. */
+    #[Locked]
+    public bool $toldWithdrawn = false;
+
     public function boot(): void
     {
         $user = auth()->user();
@@ -108,12 +115,12 @@ final class Invoices extends Component
 
     public function openIssue(string $ulid): void
     {
-        $this->issuing = $this->open($ulid);
+        $this->issuing = $this->open($ulid, true);
     }
 
     public function openWithdraw(string $ulid): void
     {
-        $this->withdrawing = $this->open($ulid);
+        $this->withdrawing = $this->open($ulid, false);
     }
 
     /** «Ghi là đã xuất». A second press after the first went through finds no invoice open and does nothing. */
@@ -127,6 +134,16 @@ final class Invoices extends Component
         $row = app(InvoiceQueue::class)->invoice($user, $this->invoice);
         if ($row === null) {
             $this->refused(new InvoiceRefused(InvoiceRefused::INVOICE_NOT_FOUND));
+            $this->focusFirstError();
+
+            return;
+        }
+
+        // withdrawn while the dialog was open: said once, then recorded, for Bkav may really have issued it
+        if (self::withdrawn($row) && ! $this->toldWithdrawn) {
+            $this->toldWithdrawn = true;
+            $this->failure = ['reason' => self::WITHDRAWN, 'text' => __('admin.payments.inv_withdrawn_meanwhile')];
+            $this->changed();
             $this->focusFirstError();
 
             return;
@@ -338,19 +355,44 @@ final class Invoices extends Component
         return preg_match('/\A.+?(?:。|\.(?=\s|\z))/us', $text, $m) === 1 ? $m[0] : $text;
     }
 
-    /** Whether the dialog may open for invoice $ulid; the line above the list says why not. */
-    private function open(string $ulid): bool
+    /**
+     * Whether the dialog may open for invoice $ulid, to enter its number ($issue) or to withdraw it. The list may be
+     * older than what others did: the invoice is read again, and the line above the list says why the dialog stays shut.
+     */
+    private function open(string $ulid, bool $issue): bool
     {
         $row = app(InvoiceQueue::class)->invoice($this->writer(), $ulid);
         $this->resetDialog();
-        if ($row === null || $row['status'] === 'issued') {
-            $this->sayRefused(new InvoiceRefused($row === null ? InvoiceRefused::INVOICE_NOT_FOUND : InvoiceRefused::ALREADY_ISSUED));
+        if ($row !== null && self::withdrawn($row)) {
+            $this->say('info', 'ri-refresh', __('admin.payments.inv_withdrawn_already'));
 
             return false;
         }
-        $this->invoice = $row['invoice'];
+        $reason = match (true) {
+            $row === null => InvoiceRefused::INVOICE_NOT_FOUND,
+            $row['status'] === 'issued' => InvoiceRefused::ALREADY_ISSUED,
+            $issue => $row['waiting'],
+            $row['kind'] === 'original' => InvoiceRefused::NOT_WITHDRAWABLE,
+            default => null,
+        };
+        if ($reason !== null) {
+            $this->sayRefused(new InvoiceRefused($reason));
+
+            return false;
+        }
+        $this->invoice = $ulid;
 
         return true;
+    }
+
+    /**
+     * A replacement or an adjustment staff withdrew: it is never asked again, so `failed` says no more than that.
+     *
+     * @param  array{kind: string, status: string}  $row
+     */
+    private static function withdrawn(array $row): bool
+    {
+        return $row['status'] === 'failed' && $row['kind'] !== 'original';
     }
 
     /** Puts a refusal where the open dialog shows it: under its field, or at the head. */
@@ -419,7 +461,7 @@ final class Invoices extends Component
     private function resetDialog(): void
     {
         $this->clearFailure();
-        $this->issuing = $this->withdrawing = false;
+        $this->issuing = $this->withdrawing = $this->toldWithdrawn = false;
         $this->invoice = $this->series = $this->number = $this->issuedAt = $this->lookupCode = $this->lookupUrl = $this->reason = '';
         $this->result = ['color' => '', 'icon' => '', 'text' => ''];
     }
