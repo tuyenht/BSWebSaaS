@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Livewire\Categories;
 
 use App\Modules\Admin\Livewire\Concerns\FillsFormWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Support\Ai\AiFormTexts;
 use App\Modules\Admin\Support\Categories\CategoryAiTexts;
 use App\Modules\Admin\Support\Categories\CategoryBands;
@@ -147,6 +148,7 @@ final class Index extends Component
     public function mount(): void
     {
         $this->section = Cast::string(request()->query('section'));
+        app(MenuPlace::class)->put($this->section, MenuPlace::TAXONOMY);
         $open = request()->query('open');
         $this->open = $this->isUlid($open) ? $open : '';
         $this->flash = Cast::string(session(BandEditor::FLASH));

@@ -179,9 +179,9 @@ trait PutsAiDraftIntoForm
      * hidden while the website shows no invitation to upgrade); edits: whether AI edits a text that is there (UpgradesTextWithAi); ai: whether the plan has the writer; why: the sentence it is off with; plan: the line
      * about a plan without the writer on an empty post, with the way to the plans for who may buy; category: the
      * one the form files the post under anew; marks and filled: what the fields hold; undo: the fields whose AI
-     * text still stands. $shut: the bar offers no save. No query while nothing the offer turns on has changed.
+     * text still stands; seo: the suggestion for Google as the panel shows it (writerSeo), null before the panel is there. $shut: the bar offers no save. No query while nothing the offer turns on has changed.
      *
-     * @return array{button: bool, ai: bool, edits: bool, why: string|null, plan: array{url: string|null}|null, on: bool, filled: list<string>, marks: array<string, string>, category: string|null, undo: list<string>}|null
+     * @return array{button: bool, ai: bool, edits: bool, why: string|null, plan: array{url: string|null}|null, on: bool, filled: list<string>, marks: array<string, string>, category: string|null, undo: list<string>, seo: array{why: string|null, pair: array{title: string, description: string}|null, at: string|null, saw: string}|null}|null
      */
     private function writerCard(bool $shut): ?array
     {
@@ -215,6 +215,7 @@ trait PutsAiDraftIntoForm
             'marks' => $marks,
             'category' => $writer['filed']['ulid'],
             'undo' => array_values(array_filter(array_keys($writer['undo']), $this->aiPartStands(...))),
+            'seo' => $writer['on'] ? $this->writerSeo() : null,
         ];
     }
 

@@ -887,8 +887,8 @@
        "variant": "cards",
        "heading": "Thông tin liên hệ",
        "address": "Số nhà, đường, phường/xã, tỉnh/thành phố",
-       "phone": "tel:0900000000",
-       "email": "mailto:info@example.com",
+       "phone": "0900000000",
+       "email": "info@example.com",
        "zalo": "https://zalo.me/0900000000",
        "hours": "8:00 – 17:30, thứ 2 – thứ 7"
       }

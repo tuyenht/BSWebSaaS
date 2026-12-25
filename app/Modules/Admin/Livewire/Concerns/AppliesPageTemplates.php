@@ -172,7 +172,7 @@ trait AppliesPageTemplates
             $this->showUpgradeAgain();
             $this->blocks = [];
             $this->lookSplit = [];
-            $this->closeProductSearch();
+            $this->closePickSearch();
         }
 
         return $this->placeBlocks($blocks, $at);

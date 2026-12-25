@@ -79,9 +79,13 @@ use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog as PlatformAuditClea
 use App\Modules\Admin\Livewire\Platform\Audit\Index as PlatformAuditIndex;
 use App\Modules\Admin\Livewire\Platform\NotificationBell as PlatformNotificationBell;
 use App\Modules\Admin\Livewire\Platform\Overview as PlatformOverview;
+use App\Modules\Admin\Livewire\Platform\Payments\Index as PlatformPaymentsIndex;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlatformPlansEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlatformPlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PlatformPricingIndex;
+use App\Modules\Admin\Livewire\Platform\Promotions\Edit as PlatformPromotionsEdit;
+use App\Modules\Admin\Livewire\Platform\Promotions\Index as PlatformPromotionsIndex;
+use App\Modules\Admin\Livewire\Platform\Promotions\Show as PlatformPromotionsShow;
 use App\Modules\Admin\Livewire\Platform\SearchResults as PlatformSearchResults;
 use App\Modules\Admin\Livewire\Platform\Settings\General as PlatformGeneralSettings;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as PlatformSitesDetail;
@@ -101,6 +105,7 @@ use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Admin\Livewire\Users\Index as UsersIndex;
 use App\Modules\Admin\Models\PlatformSetting;
 use App\Modules\Admin\Navigation\AdminNav;
+use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Navigation\PlatformNav;
 use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\AdminPlane;
@@ -108,6 +113,7 @@ use App\Modules\Admin\Support\AdminSignedInSession;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\CatalogPriceFloor;
 use App\Modules\Admin\Support\Builder\CategoryPicker;
+use App\Modules\Admin\Support\Builder\EntryPicker;
 use App\Modules\Admin\Support\Builder\FormPicker;
 use App\Modules\Admin\Support\Builder\ListCount;
 use App\Modules\Admin\Support\Builder\ProductPicker;
@@ -135,6 +141,7 @@ use App\Modules\Billing\Events\IdleSitesPaused;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
+use App\Modules\Import\Support\ImportedPublicationDate;
 use App\Modules\Notifications\Contracts\NoticeWording;
 use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Events\PlatformStaffRemoved;
@@ -143,6 +150,7 @@ use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Contracts\AdminAddressRule;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
+use App\Modules\Shared\Contracts\OriginalPublicationDate;
 use App\Modules\Shared\Contracts\PriceFloor;
 use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Shared\Contracts\SignedInSession;
@@ -221,9 +229,12 @@ final class AdminServiceProvider extends ServiceProvider
         $this->app->scoped(CategoryPicker::class);
         // A block form's chosen products and forms, read once for the page it draws.
         $this->app->scoped(ProductPicker::class);
+        $this->app->scoped(EntryPicker::class);
         $this->app->scoped(FormPicker::class);
         // How many items the page draws in each list block, read once for the panel that says it.
         $this->app->scoped(ListCount::class);
+        // Where the open screen sits in the side menu, said by the screen and read by the layout.
+        $this->app->scoped(MenuPlace::class);
         // Feature modules record a mail that failed in the website's mail log through Shared.
         $this->app->bind(MailFailureRecorder::class, MailLogWriter::class);
         // The storefront asks whether a signed-in session still holds by the admin's rules, through Shared.
@@ -234,6 +245,8 @@ final class AdminServiceProvider extends ServiceProvider
         // Billing's SchedulePrice refuses a price under the floor; the costs behind it are read here.
         $this->app->bind(PriceFloor::class, CatalogPriceFloor::class);
         $this->app->bind(NoticeWording::class, NoticeWords::class);
+        // Cms asks when an imported entry was first published through Shared; the imported rows stay in Import.
+        $this->app->bind(OriginalPublicationDate::class, ImportedPublicationDate::class);
     }
 
     public function boot(): void
@@ -388,6 +401,10 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.platform.plans.index', PlatformPlansIndex::class);
         Livewire::component('admin.platform.plans.edit', PlatformPlansEdit::class);
         Livewire::component('admin.platform.pricing.index', PlatformPricingIndex::class);
+        Livewire::component('admin.platform.payments.index', PlatformPaymentsIndex::class);
+        Livewire::component('admin.platform.promotions.index', PlatformPromotionsIndex::class);
+        Livewire::component('admin.platform.promotions.edit', PlatformPromotionsEdit::class);
+        Livewire::component('admin.platform.promotions.show', PlatformPromotionsShow::class);
         Livewire::component('admin.platform.search-results', PlatformSearchResults::class);
 
         // Password-reset mail is NOT the framework default notification: ForgotPassword dispatches

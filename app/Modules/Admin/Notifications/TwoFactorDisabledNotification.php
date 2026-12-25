@@ -22,7 +22,8 @@ use Throwable;
  * it tells that the authenticator app was moved to a new phone (two-step sign-in stays on). All
  * read the one locked kind `security.two_factor_disabled`; switching on reads its `enabled`
  * sentence, a move its `moved` sentence. A passkey added or removed (one more way through step
- * two) reads `passkey_added` / `passkey_removed`, naming the host it works on.
+ * two) reads `passkey_added` / `passkey_removed`, naming the host it works on; one the account had that
+ * signs in without the password from now on reads `passkey_alone`, the same way.
  *
  * Queued like the other tenant mails (WithinSite isolation + re-applied mailer); the in-app row is
  * written by the worker inside that same site context. The mail leaves through the platform's outbox
@@ -46,10 +47,13 @@ final class TwoFactorDisabledNotification extends Notification implements Should
 
     private string $host = '';
 
-    /** The passkey added signs in without the password on $host (Passkey::mayReplacePassword(), its switch on then). Plain, like $moved. */
+    /**
+     * The passkey added signs in without the password on $host (Passkey::mayReplacePassword(), its switch on then);
+     * with $passkeyAdded null, one the account had does so from now on. Plain, like $moved.
+     */
     private bool $passkeyAlone = false;
 
-    /** The passkey was added on the platform's console: the worker that writes the mail is on no host. Plain, like $moved. */
+    /** The passkey is the platform's console's: the worker that writes the mail is on no host. Plain, like $moved. */
     private bool $onConsole = false;
 
     public function __construct(
@@ -68,12 +72,13 @@ final class TwoFactorDisabledNotification extends Notification implements Should
         $this->onConsole = $onConsole;
     }
 
-    /** Which event this notice tells: 'disabled', 'enabled', 'moved', 'passkey_added' or 'passkey_removed'. */
+    /** Which event this notice tells: 'disabled', 'enabled', 'moved', 'passkey_added', 'passkey_removed' or 'passkey_alone'. */
     private function event(): string
     {
         return match (true) {
             $this->passkeyAdded === true => 'passkey_added',
             $this->passkeyAdded === false => 'passkey_removed',
+            $this->passkeyAlone => 'passkey_alone',
             $this->moved => 'moved',
             $this->turnedOn => 'enabled',
             default => 'disabled',
@@ -108,7 +113,7 @@ final class TwoFactorDisabledNotification extends Notification implements Should
     {
         $sentence = $this->event() === 'disabled' ? [] : ['sentence' => $this->event()];
 
-        $host = $this->passkeyAdded === null ? [] : ['host' => $this->host];
+        $host = $this->passkeyAdded === null && ! $this->passkeyAlone ? [] : ['host' => $this->host];
 
         return ['kind' => 'security.two_factor_disabled', 'data' => [...$sentence, 'at' => $this->disabledAt, ...$host]];
     }
@@ -126,12 +131,16 @@ final class TwoFactorDisabledNotification extends Notification implements Should
         $intro = $mail.'_intro';
         if ($this->passkeyAdded === true && $this->passkeyAlone) {
             $intro .= $this->onConsole ? '_first_console' : '_first';
+        } elseif ($this->event() === 'passkey_alone' && $this->onConsole) {
+            $intro .= '_console';
         }
+        // what to do when it was not the member is the same as for a passkey added
+        $action = $this->event() === 'passkey_alone' ? 'two_factor_passkey_added_action' : $mail.'_action';
 
         return (new MailMessage)
             ->subject(__("notifications.mail.{$mail}_subject"))
             ->greeting(__('rbac.invitation.mail_greeting'))
             ->line(__("notifications.mail.{$intro}", ['at' => $this->disabledAt, 'host' => $this->host]))
-            ->line(__("notifications.mail.{$mail}_action"));
+            ->line(__("notifications.mail.{$action}"));
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Support;
 
+use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\Cast;
@@ -462,7 +463,9 @@ final readonly class BlockLayoutTranslation
     {
         $keys = [];
         foreach ($blocks as $block) {
-            $key = GridCategoryKey::of(Cast::arr($block['props'] ?? null)['taxonomy_key'] ?? null);
+            $props = Cast::arr($block['props'] ?? null);
+            // a hand-picked list keeps its category key unused
+            $key = ($block['type'] ?? null) === GridCategoryKey::TYPE && EntryGridComponent::picked($props) ? null : GridCategoryKey::of($props['taxonomy_key'] ?? null);
             if ($key !== null) {
                 $keys[$key] = true;
             }

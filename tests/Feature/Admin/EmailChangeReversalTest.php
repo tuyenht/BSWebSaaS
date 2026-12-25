@@ -20,6 +20,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\DeadlockException;
@@ -918,11 +919,29 @@ it('leaves one audit row, with no token, hash or new password in it', function (
         ->and($rows[0]->actor_label)->toBe($old)
         ->and(json_decode((string) $rows[0]->meta, true))->toMatchArray([
             'outcome' => 'restored', 'passkeys_removed' => 1, 'social_links_removed' => 0, 'authenticator_removed' => false, 'devices_signed_out' => 1,
-            'staff_invitations_accepted' => 0, 'website_invitations_accepted' => 0,
+            'staff_invitations_accepted' => 0, 'website_invitations_accepted' => 0, 'websites_created' => 0,
         ])
         ->and($text)->not->toContain($token)->not->toContain(hash('sha256', $token))
         ->and($text)->not->toContain((string) $result?->resetToken)->not->toContain($new);
     Queue::assertNothingPushed();
+});
+
+it('records how many websites the account made since the doubtful moment, and no one else\'s', function (): void {
+    $user = erMember();
+    $token = erChange($user, erAddress());
+    $line = EmailChangeReversals::doubtfulSince(EmailChangeReversal::query()->where('user_id', $user->id)->sole()->changed_at);
+    $row = fn (User $by, string $action, CarbonInterface $at, int $site = 1): bool => DB::connection('pgsql_admin')->table('audit_logs')
+        ->insert(['ulid' => (string) Str::ulid(), 'actor_id' => $by->id, 'site_id' => $site, 'action' => $action, 'created_at' => $at]);
+    $row($user, 'provisioning.site.provisioned', $line);
+    $row($user, 'provisioning.site.provisioned', now(), 2);
+    $row($user, 'provisioning.site.provisioned', now(), 2);   // its making run again
+    $row($user, 'provisioning.site.provisioned', $line->subSecond(), 3);   // before it
+    $row($user, 'provisioning.site.limit_overridden', now(), 4);
+    $row(erMember(), 'provisioning.site.provisioned', now(), 5);
+
+    expect(erReversals()->use($token))->not->toBeNull();
+
+    expect(erAuditMeta($user)['websites_created'])->toBe(2);
 });
 
 it('sends the same number of statements however many passkeys, links, devices and requests there are', function (bool $taken, int $statements): void {
@@ -947,9 +966,9 @@ it('sends the same number of statements however many passkeys, links, devices an
     };
 
     expect([$count(1), $count(6)])->toBe([$statements, $statements]);
-    // three of them for the record: the staff's accepted invitations, the account's websites, and the return
-    // to the page's own website. Each website it is on, up to a fixed number, adds its own (SentInvitationsPageTest)
-})->with(['the address goes back' => [false, 21], 'another account holds it' => [true, 20]]);
+    // four of them for the record: the staff's accepted invitations, the account's websites, the return
+    // to the page's own website, and the websites it made. Each website it is on, up to a fixed number, adds its own (SentInvitationsPageTest)
+})->with(['the address goes back' => [false, 22], 'another account holds it' => [true, 21]]);
 
 // ── the purge ────────────────────────────────────────────────────────────────
 

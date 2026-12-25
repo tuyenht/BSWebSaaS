@@ -44,6 +44,8 @@ use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\RouteSync;
+use App\Modules\Cms\Support\EditPresence;
+use App\Modules\Cms\Support\EditTargetKind;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
@@ -700,6 +702,36 @@ describe('the editor', function (): void {
         SeoPairAgent::assertNeverPrompted();
     });
 
+    it('refuses the writing panel its suggestion for Google, asked for or used, with the plan\'s words and no charge', function (): void {
+        resetAiLedger();
+        config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key', 'tenancy.writes_by_plan' => false]);
+        $asked = 0;
+        SeoPairAgent::fake(function () use (&$asked): array {
+            $asked++;
+
+            return ['title' => 'Chọn thép làm nhà xưởng đúng tải trọng', 'description' => 'Cách chọn thép cho nhà xưởng: đọc tải trọng, so các loại thép hình và tính chi phí trước khi đặt hàng.'];
+        });
+        $used = fn (): int => (int) DB::connection('pgsql_admin')->table('ai_usage_events')->sum('units_charged');
+        $draft = pscPost($this->news);
+
+        // asked for while the plan gave the section
+        $form = pscIn(function () use ($draft) {
+            SiteFeature::query()->create(['feature_key' => 'ai.words_monthly', 'value' => 1000]);
+
+            return Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $draft->ulid])
+                ->set('bodyHtml', '<p>Chọn thép theo tải trọng, khẩu độ và cách liên kết của nhà xưởng.</p>')->call('suggestSeoInWriter', null)->assertReturned(['ok' => true, 'said' => '']);
+        });
+        $charged = $used();
+        $pair = $form->get('seoProposal');
+        expect($asked)->toBe(1)->and($charged)->toBeGreaterThan(0);
+
+        config(['tenancy.writes_by_plan' => true]);
+        $refused = ['ok' => false, 'said' => pscWords()];
+        pscIn(fn () => $form->call('acceptSeoInWriter', '')->assertReturned($refused)->assertSet('seoTitle', '')
+            ->call('suggestSeoInWriter', md5($pair['title']."\n".$pair['description']))->assertReturned($refused)->assertSet('seoProposal', $pair));
+        expect($asked)->toBe(1)->and($used())->toBe($charged);
+    });
+
     it('writes no AI version, and charges none, when the plan stops giving the section while the AI answers', function (): void {
         resetAiLedger();
         config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
@@ -855,6 +887,44 @@ it('counts no one as editing a post whose section the plan does not give: its fo
         $closed->translations()->update(['title' => 'Tên khác']);
         $form->call('savedByAnother')->assertReturned(null);
     });
+});
+
+it('lets a post of a closed section go to the Trash or off the website while a form left open on it still beats', function (): void {
+    $other = pscMember();
+    [$live, $draft, $open] = [pscPost($this->news, 'published'), pscPost($this->news), pscPost($this->services)];
+    pscIn(function () use ($other, $live, $draft, $open): void {
+        foreach ([$live, $draft, $open] as $post) {
+            app(EditPresence::class)->touch(EditTargetKind::Entry, $post->id, $other);
+        }
+    });
+
+    pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'services'])->assertSeeHtml('data-guide="row-lock"')
+        ->call('trash', $open->ulid));
+    pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])->assertDontSeeHtml('data-guide="row-lock"')
+        ->call('changeStatus', $live->ulid, 'draft')->call('trash', $draft->ulid));
+
+    $rows = DB::connection('pgsql_admin')->table('entries')->get(['id', 'status', 'deleted_at'])->keyBy('id');
+    expect($rows[$open->id]->deleted_at)->toBeNull()
+        ->and($rows[$live->id]->status)->toBe('draft')
+        ->and($rows[$draft->id]->deleted_at)->not->toBeNull();
+});
+
+it('judges a post somebody has open by the section it is filed in, in a list of every post', function (): void {
+    $other = pscMember();
+    [$shut, $open] = [pscPost($this->news), pscPost($this->services)];
+    pscIn(function () use ($other, $shut, $open): void {
+        ContentSection::query()->create(['key' => 'moi-bai', 'label' => 'Mọi bài', 'entry_type' => 'post', 'taxonomy_id' => null, 'permission_prefix' => 'entries', 'sort_order' => 3]);
+        foreach ([$shut, $open] as $post) {
+            app(EditPresence::class)->touch(EditTargetKind::Entry, $post->id, $other);
+        }
+    });
+    pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'moi-bai'])
+        ->assertViewHas('rowLock', fn (array $held): bool => array_keys($held) === [$open->ulid])
+        ->tap(fn ($screen) => expect(substr_count($screen->html(), 'data-guide="row-lock"'))->toBe(1))
+        ->call('trash', $open->ulid)->call('trash', $shut->ulid));
+
+    $gone = DB::connection('pgsql_admin')->table('entries')->whereIn('id', [$shut->id, $open->id])->whereNotNull('deleted_at')->pluck('id')->all();
+    expect($gone)->toBe([$shut->id]);
 });
 
 it('redraws a form in a closed section without reading the post or its categories again', function (): void {

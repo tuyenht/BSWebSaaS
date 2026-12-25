@@ -68,6 +68,21 @@ function countQueries(Closure $callback): int
 
 /*
 |--------------------------------------------------------------------------
+| Age of an order
+|--------------------------------------------------------------------------
+| An order is dated by the database when it is opened, and its dates are frozen. A test that needs an
+| older one opens it, then moves its dates with the guards off for that one statement.
+*/
+function backdateCheckout(string $ulid, DateTimeInterface $made, DateTimeInterface $payBy): void
+{
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($ulid, $made, $payBy): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('billing_checkouts')->where('ulid', $ulid)->update(['created_at' => $made, 'expires_at' => $payBy]);
+    });
+}
+
+/*
+|--------------------------------------------------------------------------
 | Category totals helper
 |--------------------------------------------------------------------------
 | The categories of $siteId whose stored items_count differs from a fresh count of their posts
@@ -110,6 +125,9 @@ function seedTenancy(): void
     // restart: a line an earlier test left would be read as this test's own.
     // Deleted, not truncated: a truncate rebuilds every month's partition, about 70 ms at each call.
     $admin->statement('delete from audit_logs');
+    // The settings of the plans are the platform's, no website's: one a test turned on (the invitation to a higher
+    // plan) would change the words of every lock in the tests after it.
+    $admin->table('platform_settings')->where('group_name', 'plans')->delete();
     // A removed website's code stays reserved (never issued again); truncate removes none, but a test
     // that deleted site A or B would otherwise keep its code from the next seed.
     $admin->table('reserved_site_codes')->where('reason', 'deleted_site')->delete();

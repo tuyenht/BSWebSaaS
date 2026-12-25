@@ -65,9 +65,9 @@
                         <span style="background:{{ $c['button'] }};color:{{ $c['button_text'] }}">{{ __('entries.look_sample_button') }}</span>
                     </span>
                     <span>{{ __('entries.look_scheme_'.$set) }}</span>
-                    @if ($c['readable'] !== null)
+                    @if ($c['readable'] === false)
                         <span class="flex items-center gap-1 text-caption font-semibold text-text">
-                            <x-bs-admin::icon :name="$c['readable'] ? 'ri-checkbox-circle' : 'ri-error-warning'" class="size-3.5 shrink-0 {{ $c['readable'] ? 'text-success-text' : 'text-warning-text' }}" />{{ __($c['readable'] ? 'entries.look_readable' : 'entries.look_hard_to_read') }}
+                            <x-bs-admin::icon name="ri-error-warning" class="size-3.5 shrink-0 text-warning-text" />{{ __('entries.look_hard_to_read') }}
                         </span>
                     @endif
                     <span class="block-look__hint">{{ __('entries.look_scheme_'.$set.'_desc') }}</span>

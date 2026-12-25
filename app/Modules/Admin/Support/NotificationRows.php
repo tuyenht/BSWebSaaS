@@ -99,7 +99,7 @@ final class NotificationRows
             'lead.new' => ['ri-mail', 'ok'],
             'security.new_device_login' => ['ri-device', 'danger'],
             'security.two_factor_disabled' => match ($sentence) {
-                'enabled', 'passkey_added', 'social_linked' => ['ri-shield-check', 'warn'], // a new way to sign in
+                'enabled', 'passkey_added', 'passkey_alone', 'social_linked' => ['ri-shield-check', 'warn'], // a new way to sign in
                 'moved', 'passkey_removed' => ['ri-shield-keyhole', 'info'], // still on, one way changed
                 default => ['ri-shield-cross', 'danger'],
             },

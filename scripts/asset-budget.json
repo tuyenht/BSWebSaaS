@@ -10,7 +10,7 @@
     },
     "resources/css/admin-builder.css": {
       "js": 0,
-      "css": 7569
+      "css": 8086
     },
     "resources/css/storefront.css": {
       "js": 0,
@@ -121,7 +121,7 @@
       "css": 0
     },
     "resources/js/sf-builder-bridge.js": {
-      "js": 6793,
+      "js": 6960,
       "css": 0
     },
     "resources/js/sf-footer-rot.js": {
@@ -227,7 +227,7 @@
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 46406,
+      "js": 47961,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -283,7 +283,7 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 19833,
+      "js": 20480,
       "css": 0
     },
     "resources/js/sf-builder-add.js": {
@@ -303,7 +303,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 45364,
+      "js": 46847,
       "css": 0
     },
     "resources/js/admin-bell.js": {
