@@ -63,11 +63,11 @@ if (document.activeElement) {
 }
 
 // How long a send may go on with no new page before the form is given back: the browser's Stop leaves the page
-// as it is and tells no one. Chosen files take longer to go out: 16 more seconds for each whole megabyte, the time a
+// as it is and tells no one. Chosen files take longer to go out: 18 more seconds for each whole megabyte, the time a
 // slow phone line (half a megabit a second) needs. Given back sooner, a second press would start the upload again.
 const WAIT = 30000;
-const wait = (form) => WAIT + 16000 * ([...form.elements].flatMap((box) => [...(box.files ?? [])])
-    .reduce((bytes, file) => bytes + file.size, 0) >> 20);
+const wait = (form) => WAIT + 18000 * Math.floor([...form.querySelectorAll('[type=file]')].flatMap((box) => [...box.files])
+    .reduce((bytes, file) => bytes + file.size, 0) / 2 ** 20);
 const waits = new WeakMap();
 
 // On window, so it runs after every other listener: a send one of them held (the anti-spam check waiting for

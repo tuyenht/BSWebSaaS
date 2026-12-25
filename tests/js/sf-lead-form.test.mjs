@@ -169,7 +169,7 @@ test('a send with files keeps the button off for as long as a slow line needs to
     doc.querySelector('.lead-form__form').append(box);
 
     submit('send');
-    mock.timers.tick(93000);
+    mock.timers.tick(101000);
     assert.deepEqual(state(doc), going);
     submit('send');
     assert.deepEqual(sent, ['lead-form__form'], 'a second press starts nothing while the files go out');
