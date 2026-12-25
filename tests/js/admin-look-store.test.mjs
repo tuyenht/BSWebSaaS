@@ -187,6 +187,19 @@ test('a website size changed on another page shows or hides "back to the default
     assert.equal(store.textSizeDiffers, false, 'their own size was given back elsewhere');
 });
 
+test('a page brought back by Back says nothing new about the text size', async () => {
+    const store = page();
+    store.set('text_size', 'xl');
+    await done(store);
+    document.dispatchEvent(new window.CustomEvent('livewire:navigate', { detail: { cached: true } }));
+    nextPageSaying('lg', false); // as it was first loaded, before the choice
+    assert.equal(store.textSizeDiffers, true, 'the choice made since then stands');
+
+    document.dispatchEvent(new window.CustomEvent('livewire:navigate', { detail: { cached: false } }));
+    nextPageSaying('xl', true);
+    assert.equal(store.textSizeDiffers, false, 'a page from the server is believed again');
+});
+
 test('a size still being saved stays their own on a page that does not know it yet', async () => {
     const store = page();
     store.set('text_size', 'xl');

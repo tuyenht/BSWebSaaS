@@ -20,16 +20,9 @@
 
 .fs-box .fs-four > button {
     min-width: 0;
-    min-height: var(--spacing-control);
     padding-inline: 0.25rem;
     font-size: calc(0.875rem + var(--user-text-boost));
     overflow-wrap: anywhere;
-}
-
-@media (any-pointer: coarse) {
-    .fs-box .fs-four > button {
-        min-height: var(--spacing-hit);
-    }
 }
 
 @container (max-width: 20em) {
