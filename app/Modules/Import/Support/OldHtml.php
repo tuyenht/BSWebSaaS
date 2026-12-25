@@ -25,9 +25,21 @@ final readonly class OldHtml
         // control characters mean nothing in a text, and the parser notes a mistake for each
         $html = (string) preg_replace('/[\x00-\x08\x0B\x0E-\x1F\x7F]++/', '', mb_scrub($html, 'UTF-8'));
 
+        // no end tags of our own: in a `<textarea>` left open they would be words of the text
         return OldHtmlScan::limit($html)
-            ?? HTMLDocument::createFromString('<!DOCTYPE html><html><body>'.$html.'</body></html>', LIBXML_NOERROR, 'UTF-8')->body
+            ?? HTMLDocument::createFromString('<!DOCTYPE html><html><body>'.$html, LIBXML_NOERROR, 'UTF-8')->body
             ?? OldHtmlLimit::Unclear;
+    }
+
+    /**
+     * What stands in $body, written out, or the limit it passes: formatting opened again in many blocks and signs
+     * written longer than they were read make it many times as long as the text it was read from.
+     */
+    public static function written(HTMLElement $body): string|OldHtmlLimit
+    {
+        $html = $body->innerHTML;
+
+        return strlen($html) > OldHtmlScan::MAX_BYTES ? OldHtmlLimit::Bytes : $html;
     }
 
     /**

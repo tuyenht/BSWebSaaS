@@ -3,6 +3,7 @@
 use App\Modules\Import\Support\OldHtml;
 use App\Modules\Import\Support\OldHtmlLimit;
 use App\Modules\Import\Support\OldHtmlScan;
+use App\Modules\Import\Support\SourceAddress;
 use App\Modules\Import\Text\TextComparer;
 use App\Modules\Import\WordPress\WpHtml;
 
@@ -44,6 +45,7 @@ it('refuses a text that would cost the parser too much, at once and in both read
     'more bytes than are read' => [fn (): string => str_repeat('a', OldHtmlScan::MAX_BYTES + 1), OldHtmlLimit::Bytes],
     'formatting left open before many paragraphs' => [fn (): string => '<p>'.oldHtmlPieces(450, fn (int $i): string => "<b a=$i>").'</p>'.str_repeat('<p>x</p>', 1000), OldHtmlLimit::Copied],
     'one long attribute left open before many paragraphs' => [fn (): string => '<p><b a="'.str_repeat('a', 100_000).'"></p>'.str_repeat('<p>x</p>', 1000), OldHtmlLimit::Copied],
+    'one long attribute whose signs are written longer than they are read' => [fn (): string => '<p><b class="'.str_repeat('&', 10_000).'">'.str_repeat('<p>a', 3600), OldHtmlLimit::Copied],
     'elements inside each other' => [fn (): string => str_repeat('<div>', 40_000), OldHtmlLimit::Open],
     'attributes of one tag' => [fn (): string => '<p'.oldHtmlPieces(40_000, fn (int $i): string => " a$i").'>x</p>', OldHtmlLimit::Attributes],
     'attributes spread over many body tags' => [fn (): string => oldHtmlPieces(40_000, fn (int $i): string => "<body a$i>"), OldHtmlLimit::Attributes],
@@ -57,6 +59,30 @@ it('refuses a text that would cost the parser too much, at once and in both read
     'signs out of place in a tag' => [fn (): string => '<a '.str_repeat('"', 500_000).'>', OldHtmlLimit::Pieces],
     'slashes in a tag' => [fn (): string => '<a '.str_repeat('/', 500_000).'>', OldHtmlLimit::Pieces],
 ]);
+
+it('refuses a text that is longer than it may be once it is written out', function (): void {
+    $html = '<p>'.str_repeat('& ', 200_000).'</p>';
+
+    expect(WpHtml::of($html, [])->notRead)->toBe(OldHtmlLimit::Bytes)->and(WpHtml::of($html, [])->html)->toBe('')
+        ->and(WpHtml::of('<p>'.str_repeat('& ', 100_000).'</p>', [])->notRead)->toBeNull();
+});
+
+it('looks an address up once, however many blocks the link stands in', function (): void {
+    $host = implode(array_map(mb_chr(...), range(0x4E00, 0x4E00 + 679)));
+    foreach ([$host, mb_substr($host, 0, 250)] as $name) {
+        $html = '<p><a href="//'.$name.'">'.str_repeat('<p>a', 14_000);
+        $from = hrtime(true);
+        // looked up first, then refused for its length
+        expect(WpHtml::of($html, ['cu.example'])->notRead)->toBe(OldHtmlLimit::Bytes)->and((hrtime(true) - $from) / 1e9)->toBeLessThan(2.0);
+
+        $from = hrtime(true);
+        $compared = TextComparer::compare($html, $html, ['cu.example']);
+        expect($compared->tooLong)->toBeTrue()->and($compared->factsMissing)->toBe([])->and((hrtime(true) - $from) / 1e9)->toBeLessThan(4.0);
+    }
+    // a longer one is not looked up at all, whatever would be left of it
+    expect(SourceAddress::host('cu'.str_repeat("\u{AD}", 100).'.example'))->toBe('cu.example')
+        ->and(SourceAddress::host('cu'.str_repeat("\u{AD}", 300).'.example'))->toBeNull();
+});
 
 it('is not fooled by tags that only look closed', function (string $unit): void {
     [$limit, $seconds] = oldHtmlRefusal(str_repeat($unit, 2000));

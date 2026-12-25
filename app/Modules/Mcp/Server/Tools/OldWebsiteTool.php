@@ -51,9 +51,25 @@ abstract class OldWebsiteTool extends WebsiteTool
     /**
      * Refuses what can be refused before the old website is looked for. Outside any context.
      *
+     * @param  array<string, mixed>  $input
+     *
      * @throws ToolRefused
      */
-    protected function admit(Connection $connection, OpenWebsite $website): void {}
+    protected function admit(Connection $connection, OpenWebsite $website, array $input): void {}
+
+    /**
+     * What stands for the reading in a call that says everything itself: nothing is asked of the old website then,
+     * and its place on the platform is not taken. Null when it has to be read.
+     *
+     * @param  array<string, mixed>  $input
+     * @return TRead|null
+     *
+     * @throws ToolRefused
+     */
+    protected function given(SourceHost $host, array $input): mixed
+    {
+        return null;
+    }
 
     /**
      * What else has to be fetched because of what was read, for a tool that brings files in: the place on the
@@ -87,11 +103,11 @@ abstract class OldWebsiteTool extends WebsiteTool
     final protected function run(Connection $connection, array $input, OpenWebsite $website, CallNotes $notes): array
     {
         $until = hrtime(true) + OldWebsites::SECONDS * 1_000_000_000;
-        $this->admit($connection, $website);
+        $this->admit($connection, $website, $input);
         $websites = app(OldWebsites::class);
         $host = $websites->host($connection, Cast::string($input['source_host'] ?? null));
         $notes->oldHost = $host->name;
-        $read = $websites->read($connection->siteId(), $host, $notes, fn (WpRest $old): mixed => $this->follow($connection, $website, $host, $this->read($old, $input), $until));
+        $read = $this->given($host, $input) ?? $websites->read($connection->siteId(), $host, $notes, fn (WpRest $old): mixed => $this->follow($connection, $website, $host, $this->read($old, $input), $until));
 
         return $this->tell($connection, $website, $host, $input, $read, $until);
     }

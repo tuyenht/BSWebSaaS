@@ -14,11 +14,13 @@ use InvalidArgumentException;
  * Google description) are the old website's text; `slug` is the link to give it here (empty: made from
  * the title). A post is filed under `categoryUlid`; a page may stand under the page imported from
  * `parentSourceUrl`. `sourcePublishedAt` is kept with the import and publishes
- * nothing: the entry takes it as its date when a person first puts it live here.
+ * nothing: the entry takes it as its date when a person first puts it live here. `seoTitle` is the Google title.
+ * `coverUrl` is the address of a picture in this website's library, as pictures in `html` are named, and `coverAlt`
+ * describes it in this language.
  *
  * `translationOf` is the old address of another language of the same item: this text then becomes one
  * more language of the page or post that item is here. The category and the parent page are that one's,
- * so the two fields of this item are not read.
+ * so the two fields of this item are not read; neither is `coverUrl`, for the cover is every language's.
  *
  * `sourceHash` is the SHA-256 (64 lower-case hex digits) of the old text as the caller read it, for one
  * that sends another text than it read: the next import then compares old text with old text. Without it
@@ -40,10 +42,22 @@ final readonly class ImportedEntry
         public ?DateTimeInterface $sourcePublishedAt = null,
         public ?string $translationOf = null,
         public ?string $sourceHash = null,
+        public string $seoTitle = '',
+        public string $coverUrl = '',
+        public string $coverAlt = '',
     ) {
         if ($sourceHash !== null && preg_match('/\A[0-9a-f]{64}\z/', $sourceHash) !== 1) {
             throw new InvalidArgumentException('The hash of the old text must be a SHA-256 in lower-case hex digits.');
         }
+    }
+
+    /** The same item with its text and cover naming pictures by other addresses. */
+    public function withPictures(string $html, string $coverUrl): self
+    {
+        return new self(
+            $this->kind, $this->locale, $this->sourceUrl, $this->title, $html, $this->slug, $this->excerpt, $this->seoDescription, $this->categoryUlid,
+            $this->parentSourceUrl, $this->sourcePublishedAt, $this->translationOf, $this->sourceHash, $this->seoTitle, $coverUrl, $this->coverAlt,
+        );
     }
 
     /** Whether this is one more language of another old item, not a page or post of its own. */

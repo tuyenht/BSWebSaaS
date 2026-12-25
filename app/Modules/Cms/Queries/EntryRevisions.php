@@ -121,6 +121,13 @@ final readonly class EntryRevisions
         return ['ulid' => $row->ulid, 'kind' => $row->kind, 'at' => $row->created_at, 'who' => $who];
     }
 
+    /** Whether a version of the entry's text in $locale was kept when the entry went public, or as public before versions were kept. */
+    public function keptAtPublication(Entry $entry, string $locale): bool
+    {
+        return EntryRevision::query()->where('entry_id', $entry->id)->where('locale', $locale)
+            ->whereIn('kind', [RevisionKind::Publish->value, RevisionKind::Baseline->value])->exists();
+    }
+
     /**
      * How many revisions one language of an entry has. Retention keeps that number small (the newest
      * cms.revisions.keep, plus younger ones), and the count reads the history index alone.

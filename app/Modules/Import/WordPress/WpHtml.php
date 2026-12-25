@@ -17,7 +17,7 @@ use Dom\Element;
  * picture that loads late gets its real address, and a link to a page of the old website keeps only its path.
  * A link to a file there (a brochure, a full-size picture) stays whole, for no page here answers it, and is
  * listed in `files`. Picture addresses stay whole, to be fetched. `notRead`: the text passes a limit of
- * OldHtml, and `html` is empty.
+ * OldHtml, and `html` is empty. `isEmpty`: it was read, and holds no word and no picture a visitor would see.
  */
 final readonly class WpHtml
 {
@@ -36,6 +36,7 @@ final readonly class WpHtml
         public int $forms,
         public array $files,
         public ?OldHtmlLimit $notRead = null,
+        public bool $isEmpty = false,
     ) {}
 
     /** @param list<string> $oldHosts the host names of the old website */
@@ -61,19 +62,43 @@ final readonly class WpHtml
         }
         $keys = new TextKeys;
         $files = [];
+        // a link left open stands in every later block: each address is looked up once
+        $paths = [];
         foreach ($body->querySelectorAll('a[href], area[href]') as $link) {
             $href = trim(Cast::string($link->getAttribute('href')));
-            $path = SourceAddress::pathOn($href, $oldHosts);
+            $key = $keys->of($href);
+            if (! array_key_exists($key, $paths)) {
+                $paths[$key] = SourceAddress::pathOn($href, $oldHosts);
+            }
+            $path = $paths[$key];
             // one written without its host is on the old website too
             $local = $path ?? (preg_match('~\A(?:/(?!/)|(?:\.\.?/)*+wp-content/uploads/)~i', $href) === 1 ? $href : null);
             if ($local !== null && preg_match(self::FILE, substr($local, 0, strcspn($local, '?#'))) === 1) {
-                $files[$keys->of($href)] = $href;
+                $files[$key] = $href;
             } elseif ($path !== null) {
                 $link->setAttribute('href', $path);
             }
         }
 
-        return new self(OldHtml::withoutPiledMarks(trim($body->innerHTML)), $forms, array_values($files));
+        $written = OldHtml::written($body);
+        if ($written instanceof OldHtmlLimit) {
+            return new self('', 0, [], $written);
+        }
+        $html = OldHtml::withoutPiledMarks(trim($written));
+
+        return new self($html, $forms, array_values($files), isEmpty: self::showsNothing($body));
+    }
+
+    /** Takes out what a visitor does not see, so the body is of no use afterwards. */
+    private static function showsNothing(Element $body): bool
+    {
+        if (array_any(iterator_to_array($body->querySelectorAll('img'), false), static fn (Element $image): bool => trim(Cast::string($image->getAttribute('src'))) !== '')) {
+            return false;
+        }
+        // what stands between their tags is for a browser that does not know them
+        self::drop($body, 'iframe, noembed, noframes, object, audio, video');
+
+        return preg_match('/[^\s\p{Z}\p{Cc}\p{Cf}]/u', Cast::string($body->textContent)) !== 1;
     }
 
     private static function drop(Element $body, string $selector): int

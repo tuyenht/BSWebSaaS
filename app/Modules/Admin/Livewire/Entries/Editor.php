@@ -2691,7 +2691,8 @@ final class Editor extends Component
         $was = $this->status;
 
         try {
-            $this->status = app(PublishEntry::class)->handle($entry, $this->locale, $this->user());
+            $done = app(PublishEntry::class)->attempt($entry, $this->locale, $this->user());
+            $this->status = $done['status'];
             // live now: the end time that waited is written; a refusal is said under its field, the input kept
             $expiryRefused = $expiryWaits && ! $this->applyExpiry($entry->refresh());
             $typed = $this->expiresAt;
@@ -2704,7 +2705,14 @@ final class Editor extends Component
             $this->liveAddress = $this->routedAddress($entry->id);
             $this->readLangBar($entry->refresh());   // the version is live now: what «Dịch lại» writes to follows it
             $unit = $this->unit();
+            $inline = static fn (string $code): string => (string) __('entries.lang_inline', ['name' => LangName::short($code)]);
             $this->dispatch('bs-toast', text: match (true) {
+                // published, yet visitors can open no version: say so, with the reason
+                $this->status === 'published' && $this->noVersionOpen() => __('entries.ed.toast_published_unseen', ['lang' => $inline($this->locale), 'main' => $inline(app(SiteLocale::class)->default())]),
+                // the open language is closed to visitors: only the default version is there for them, taken along or back with the page
+                $this->status === 'published' && $was !== 'published' && ! $this->openLanguagePublic() && $this->mainVersionLive() => __('entries.ed.toast_published_main', ['unit' => $unit, 'lang' => $inline($this->locale), 'main' => $inline(app(SiteLocale::class)->default())]),
+                $this->status === 'published' && ! $this->openLanguagePublic() => __('entries.ed.toast_lang_closed', ['lang' => $inline($this->locale)]),
+                $this->status === 'published' && $was !== 'published' && $done['with'] !== null => __('entries.ed.toast_published_with', ['unit' => $unit, 'lang' => $inline($this->locale), 'main' => $inline($done['with'])]),
                 $this->status === 'published' && $was !== 'published' => __('entries.ed.toast_published', ['unit' => $unit]),
                 $this->status === 'published' => __('entries.ed.toast_updated'),
                 $this->status === 'pending' => __('entries.ed.toast_sent', ['unit' => $unit]),
@@ -2725,6 +2733,12 @@ final class Editor extends Component
         }
     }
 
+    /** Whether visitors can open no version of the saved entry (as the language bar read it; none on a one-language site). */
+    private function noVersionOpen(): bool
+    {
+        return $this->langBar !== [] && array_filter($this->langBar, static fn (array $version): bool => $version['live'] && $version['public']) === [];
+    }
+
     /**
      * «Chưa đăng được» (board 07 `_builderBlock`): the content still holds errors of «Kiểm tra trước khi
      * đăng»; the first three, each with its language, and where to see them all.
@@ -2742,13 +2756,21 @@ final class Editor extends Component
 
     /**
      * A publication refused because an address it would write is taken: the page's own (under its link
-     * field), or one of its sub-pages' that it moves along (the page's link is free, so the sentence
-     * names the sub-page's address instead, above the form).
+     * field), its default version's going up with the open one, or one of its sub-pages' that it moves along
+     * (the open link is free, so the sentence names the other address instead, above the form).
      */
     private function addressTaken(RouteConflictException $e, Entry $entry): void
     {
         if ($e->subPageOf($entry->id)) {
             $this->addError('workflow', __('entries.subpage_path_taken', ['path' => $e->address($this->locale)]));
+
+            return;
+        }
+        // the default version's address, going up with the open one: this link field is not the one to change
+        if ($e->locale !== null && $e->locale !== $this->locale) {
+            $this->addError('workflow', __($e->reserved() ? 'entries.version_path_reserved' : 'entries.version_path_taken', [
+                'lang' => __('entries.lang_inline', ['name' => LangName::short($e->locale)]), 'path' => $e->address(),
+            ]));
 
             return;
         }
@@ -2840,9 +2862,12 @@ final class Editor extends Component
             return;
         }
 
+        $moved = $stored !== null ? $this->storedLocale($stored) : $this->locale;
+        // off the website, a version keeps its own «published»: visitors had it only while the post was up
+        $mainWasLive = $entry->status === EntryStatus::Published->value && $this->mainVersionLive();
         try {
             $destination = app(ApplyEntryWorkflowTransition::class)->handle(
-                $entry, $stored !== null ? $this->storedLocale($stored) : $this->locale, $this->user(), $key, $note !== '' ? $note : null, $assignTo,
+                $entry, $moved, $this->user(), $key, $note !== '' ? $note : null, $assignTo,
             );
         } catch (RouteConflictException $e) {
             $this->addressTaken($e, $entry);
@@ -2884,6 +2909,9 @@ final class Editor extends Component
         $this->loadTrail($entry->id);
         $folded = $this->changeFolded($entry);
         $this->readLangBar($entry);   // what «Dịch lại» writes to follows the post's status
+        // the default version went up with the one moved: said, since this screen shows the other one
+        $main = app(SiteLocale::class)->default();
+        $mainUp = $moved !== $main && $entry->status === EntryStatus::Published->value && ! $mainWasLive && $this->mainVersionLive();
 
         $stepLabel = $workflow->states()->where('key', $destination)->value('label');
 
@@ -2891,7 +2919,7 @@ final class Editor extends Component
         $this->dispatch('bs-toast', text: Cast::string(__('admin.wfb.moved', [
             'action' => $transition->label,
             'step' => is_string($stepLabel) ? $stepLabel : $destination,
-        ])).($folded ? ' '.Cast::string(__('entries.chg.t_folded', ['noun' => $this->changeNoun()])) : ''));
+        ])).($mainUp ? ' '.Cast::string(__('entries.ed.toast_main_up', ['main' => __('entries.lang_inline', ['name' => LangName::short($main)])])) : '').($folded ? ' '.Cast::string(__('entries.chg.t_folded', ['noun' => $this->changeNoun()])) : ''));
     }
 
     /** "Xem thêm": the next keyset page of the trail, appended below what is already shown. */
@@ -5225,6 +5253,42 @@ final class Editor extends Component
         return $this->type === 'page' ? (string) __('entries.noun_page') : mb_strtolower($this->listLabel);
     }
 
+    /** Whether visitors can open the website in the open language, as the language bar read it (no bar: a one-language site). */
+    private function openLanguagePublic(): bool
+    {
+        foreach ($this->langBar as $version) {
+            if ($version['current']) {
+                return $version['public'];
+            }
+        }
+
+        return true;
+    }
+
+    /** Whether the default language's version is published, as the language bar read it. */
+    private function mainVersionLive(): bool
+    {
+        foreach ($this->langBar as $version) {
+            if ($version['source']) {
+                return $version['live'];
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether the open language's version is not published, as the language bar read it (no bar: a one-language site). */
+    private function openVersionUnpublished(): bool
+    {
+        foreach ($this->langBar as $version) {
+            if ($version['current']) {
+                return ! $version['live'];
+            }
+        }
+
+        return false;
+    }
+
     /**
      * The status pill of the "Đăng" card: the saved status (a new entry reads as a draft).
      *
@@ -5233,6 +5297,14 @@ final class Editor extends Component
     private function statusPill(): array
     {
         $status = $this->status ?? 'draft';
+        // a live entry, but not the version that is open: it is not on the website
+        if ($status === 'published' && $this->openVersionUnpublished()) {
+            return ['status' => 'draft', 'label' => (string) __('entries.status_not_public')];
+        }
+        // published, in a language the website does not show visitors yet
+        if ($status === 'published' && ! $this->openLanguagePublic()) {
+            return ['status' => 'draft', 'label' => (string) __('entries.ed.pill_lang_closed')];
+        }
         $key = 'entries.ed.pill_'.$status;
 
         return ['status' => $status, 'label' => Lang::has($key) ? (string) __($key) : $status];
@@ -5305,7 +5377,7 @@ final class Editor extends Component
                 // a new entry set to «Hẹn giờ đăng» is not updated yet: its button reads «Đăng» (board 07)
                 'primary' => (string) __(match (true) {
                     ! $canPublish => 'entries.ed.save_plain',
-                    $this->ulid === null => 'entries.publish',
+                    $this->ulid === null, $status === 'published' && $this->openVersionUnpublished() => 'entries.publish',
                     default => 'entries.ed.update',
                 }),
                 'primaryAction' => $canPublish && $status === 'published' ? 'publish' : 'save',

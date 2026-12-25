@@ -7,8 +7,10 @@ use App\Modules\Admin\Support\Sites\SiteDirectory;
 use App\Modules\Admin\Support\Sites\SitePermissions;
 use App\Modules\Billing\Support\PauseReason;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Contracts\WebsiteConnections;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Context\TenantContextMismatch;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -21,6 +23,7 @@ use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Livewire\Component;
+use Throwable;
 
 /**
  * One website on the platform (design 04, detail): its name, status and address, then the tabs
@@ -33,6 +36,8 @@ use Livewire\Component;
  * platform-wide tables (D6): no tenant context is entered.
  *
  * A paused free trial says since when and why, with «Mở lại» (ReopenDialog) for who may change websites.
+ * «Tổng quan» also says how many outside applications (Claude Code) are connected to it, which ConnectionsDialog
+ * lists and stops; Mcp counts them in the website's own context.
  *
  * An unknown ulid answers 404 with the design's "not found" card inside the console.
  */
@@ -80,6 +85,10 @@ final class Detail extends Component
         $this->js("if (! document.activeElement || document.activeElement === document.body) document.getElementById('ws-title')?.focus()");
     }
 
+    /** A connection was stopped (ConnectionsDialog): the render counts them again. */
+    #[On(ConnectionsDialog::CHANGED)]
+    public function connectionsChanged(): void {}
+
     public function updatedTab(): void
     {
         $this->clean();
@@ -124,10 +133,25 @@ final class Detail extends Component
             // the lock on «Mở lại» (the board's manageWhy)
             'manageLock' => $site->status === 'paused' ? $permissions->manageLock($user) : null,
             'canManage' => $permissions->canManage($user),
+            'connections' => $this->tab === 'tong-quan' ? $this->connections(Cast::int($site->getKey())) : null,
         ]);
         $view->title($site->name);
 
         return $view;
+    }
+
+    /** How many applications are connected to the website; false when that could not be read, null when there is no card for it. */
+    private function connections(int $siteId): int|false|null
+    {
+        try {
+            return app(WebsiteConnections::class)->openCount($siteId);
+        } catch (TenantContextMismatch $e) {
+            throw $e;   // nothing may go on after it
+        } catch (Throwable $e) {
+            report($e);
+
+            return false;
+        }
     }
 
     /** The tab comes from the browser: keep only one the screen draws. */

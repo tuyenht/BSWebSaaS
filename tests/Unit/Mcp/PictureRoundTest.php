@@ -372,6 +372,19 @@ it('stays within an answer, says how many failed besides, and is quick for endle
         ->and((hrtime(true) - $began) / 1e9)->toBeLessThan(2.0);
 });
 
+it('takes for lost only what it knows and what has no address to fetch, under any size of the picture', function (): void {
+    $pictures = ['none' => null, 'new' => WpPicture::of(mcpRoundAt('new.png')), 'other' => WpPicture::of(mcpRoundAt('other.png'))];
+    foreach (['failed', 'trash', 'here'] as $state) {
+        $pictures[$state] = WpPicture::of(mcpRoundAt("{$state}-300x200.png"));
+        $states[mcpRoundKey("{$state}.png")] = $state;
+    }
+    $states[mcpRoundKey('nobody.png')] = 'failed';
+
+    expect(PictureRound::lost($pictures, $states))->toBe(['none' => true, 'failed' => true, 'trash' => true, 'here' => true])
+        ->and(PictureRound::keysOf($pictures))->toContain(mcpRoundKey('failed.png'), mcpRoundKey('failed-300x200.png'), mcpRoundKey('new.png'))
+        ->and(PictureRound::keysOf(['none' => null]))->toBe([]);
+});
+
 it('names the items that were not read as compare_texts does', function (): void {
     $items = new WpItems(
         [new WpItem(id: 1, type: 'page', link: 'https://cu.example/a/'), new WpItem(id: 5, type: 'page', link: 'https://cu.example/b/', html: str_repeat('<b>', 100_000))],

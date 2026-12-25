@@ -57,12 +57,35 @@ final readonly class PictureRound
     /** @return list<string> every key one of the pictures may be known by */
     public function keys(): array
     {
+        return self::keysOf(array_column($this->pictures->found, 'picture'));
+    }
+
+    /**
+     * @param  array<array-key, WpPicture|null>  $pictures
+     * @return list<string> every key one of them may be known by, to ask ImportedItems::pictures()
+     */
+    public static function keysOf(array $pictures): array
+    {
         $keys = [];
-        foreach ($this->pictures->found as $one) {
-            array_push($keys, ...array_column($one['picture']->candidates, 'key'));
+        foreach (array_filter($pictures) as $picture) {
+            array_push($keys, ...array_column($picture->candidates, 'key'));
         }
 
         return array_values(array_unique($keys));
+    }
+
+    /**
+     * Which of some pictures that a text finds no file for here (LocalPictures) import_images does not bring in: one
+     * whose address is none it can fetch (null), and one it knows already, so that failed or whose file is in the
+     * Trash. One never tried, or whose file was deleted for good, is still to be brought in.
+     *
+     * @param  array<string, WpPicture|null>  $missing
+     * @param  array<string, State>  $states
+     * @return array<string, true> by the same keys
+     */
+    public static function lost(array $missing, array $states): array
+    {
+        return array_fill_keys(array_keys(array_filter($missing, static fn (?WpPicture $one): bool => $one === null || self::standing($one, $states)['state'] !== null)), true);
     }
 
     /**

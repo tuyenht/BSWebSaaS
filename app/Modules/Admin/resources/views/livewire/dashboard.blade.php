@@ -609,7 +609,11 @@
                                     <div class="flex min-w-0 flex-col gap-1">
                                         <div class="{{ $tt }}">{{ $row['title'] }}</div>
                                         <div class="{{ $lm }}">
-                                            <x-bs-admin::status-pill :status="$row['status']">{{ __('entries.status_'.$row['status']) }}</x-bs-admin::status-pill>
+                                            <x-bs-admin::status-pill :status="$row['instead'] === [] ? 'draft' : $row['status']">{{ match (true) {
+                                                $row['instead'] === [] => __('entries.status_not_public'),
+                                                $row['instead'] !== null => __('entries.status_published_langs', ['names' => implode(', ', array_map(\App\Modules\Admin\Support\LangName::short(...), $row['instead']))]),
+                                                default => __('entries.status_'.$row['status']),
+                                            } }}</x-bs-admin::status-pill>
                                             <span>{{ $meta([$row['section'], $row['author'], $stamp($row['updated_at'])]) }}</span>
                                         </div>
                                     </div>
