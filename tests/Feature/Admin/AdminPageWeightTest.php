@@ -79,8 +79,8 @@ it('keeps the post editor within its page weight', function (): void {
         // to the website's size and the «Theo máy» tile (5.3 KB)
         // and the support desk's channels at the end of «Hướng dẫn», on every screen that has one (1.3 KB)
         // 331.1 KB before «… đang sửa bài này» (board 07) on a saved post: its strip and the sentences its script says (1.7 KB)
-        // 332.8 KB before the cards of «Văn bản» (board 07): not drawn here, but the form carries their empty fields (1.3 KB)
-        ->and($weight['kb'])->toBeLessThanOrEqual(334.6)
+        // 333.6 KB before the cards of «Văn bản» (board 07): not drawn here, but the form carries their empty fields (1.3 KB)
+        ->and($weight['kb'])->toBeLessThanOrEqual(335.2)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
         // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>;
@@ -93,5 +93,6 @@ it('keeps the post editor within its page weight', function (): void {
         // 19 more with the look panel's text sizes (10) and its «Theo máy» tile (9)
         // 5 more with the support desk's channels at the end of «Hướng dẫn»: the heading, the list and one row per channel that is set
         // 7 more with «… đang sửa bài này» (two boxes, head, line, icon and its shared copy; none per person)
-        ->and($weight['elements'])->toBeLessThanOrEqual(1544);
+        // 3 more with the groups that turn the form off when the plan does not give the post's section
+        ->and($weight['elements'])->toBeLessThanOrEqual(1547);
 });

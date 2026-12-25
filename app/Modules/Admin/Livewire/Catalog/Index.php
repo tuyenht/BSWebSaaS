@@ -470,7 +470,7 @@ final class Index extends Component
             return;
         }
         $product->delete();
-        $this->say(__('catalog.toast_trashed', ['name' => $this->nameOf($product)]), 'success', ['kind' => 'untrash', 'ulid' => $ulid]);
+        $this->say(__('catalog.toast_trashed', ['name' => $this->nameOf($product)]).$this->lateTrashWarning(), 'success', ['kind' => 'untrash', 'ulid' => $ulid]);
     }
 
     /**
@@ -493,7 +493,7 @@ final class Index extends Component
         if ($asDraft) {
             $product->forceFill(['status' => 'draft'])->save();
         }
-        $this->say($asDraft ? __('catalog.toast_restored', ['name' => $this->nameOf($product)]) : __('catalog.toast_undone'), 'success', ['kind' => 'retrash', 'ulid' => $ulid, 'status' => $before]);
+        $this->say($asDraft ? __('catalog.toast_restored', ['name' => $this->nameOf($product)]) : __('catalog.ro_restored', ['count' => 1]), 'success', ['kind' => 'retrash', 'ulid' => $ulid, 'status' => $before]);
     }
 
     /** The status menu on a row: published, draft or archived. A product in the Trash is refused. */
@@ -780,7 +780,7 @@ final class Index extends Component
     public function trashedNote(): void
     {
         $this->guardWrite('viewAny');
-        $this->say(__('catalog.trash_note'), 'info');
+        $this->say(__($this->readOnlyByPlan() ? 'catalog.ro_trash_open' : 'catalog.trash_note'), 'info');
     }
 
     /**
@@ -879,7 +879,7 @@ final class Index extends Component
         $this->selected = [];
         $this->say(
             ($done === 1 && $last !== null ? __('catalog.toast_trashed', ['name' => $this->loadedName($last)]) : __('catalog.bulk_trashed', ['count' => $done]))
-                .($busy > 0 ? ' '.__('catalog.bulk_held', ['count' => $busy]) : ''),
+                .($busy > 0 ? ' '.__('catalog.bulk_held', ['count' => $busy]) : '').$this->lateTrashWarning(),
             'success',
             ['kind' => 'bulk_untrash', 'items' => $undo],
         );
@@ -892,8 +892,15 @@ final class Index extends Component
         $done = 0;
         $undo = [];
         $asDraft = app(PlanWrites::class)->productsWritable();
-        if (! $this->atomic(function () use ($asDraft, &$done, &$undo): void {
+        $late = false;
+        if (! $this->atomic(function () use ($asDraft, &$done, &$undo, &$late): void {
             foreach ($this->pickRows($this->selected, true) as $product) {
+                // with no products in the plan only the slips among the ticked rows come back; the others stay
+                if (! $asDraft && ! PlanWrites::justTrashed($product->deleted_at)) {
+                    $late = true;
+
+                    continue;
+                }
                 $this->guardRow('restore', $product);
                 $undo[$product->ulid] = $product->status;
                 $product->restore();
@@ -906,13 +913,17 @@ final class Index extends Component
             return;
         }
         if ($done === 0) {
+            // every ticked row is past its minutes: said in the plan's words
+            if ($late) {
+                ProductsReadOnlyException::guard();
+            }
             $this->staleSelection();
 
             return;
         }
-        $this->selected = [];
+        $this->selected = $late ? array_values(array_diff($this->selected, array_keys($undo))) : [];
         $this->say(
-            $asDraft ? __('catalog.bulk_restored', ['count' => $done]) : __('catalog.toast_undone'),
+            $asDraft ? __('catalog.bulk_restored', ['count' => $done]) : __('catalog.ro_restored', ['count' => $done]),
             'success',
             ['kind' => 'bulk_retrash', 'items' => $undo],
         );
@@ -1337,13 +1348,18 @@ final class Index extends Component
     }
 
     /**
-     * The products among $rows somebody else has open in the editor.
+     * The products among $rows somebody else has open in the editor: none while the plan takes no products,
+     * for nobody can save one then.
      *
      * @param  EloquentCollection<int, Product>  $rows
      * @return array<int, array{label: string, why: string, said: string, unsaved: string, tip: string}> by product id
      */
     private function holds(EloquentCollection $rows): array
     {
+        if ($this->readOnlyByPlan()) {
+            return [];
+        }
+
         return app(ProductHolds::class)->on(array_values(array_map(static fn (mixed $id): int => Cast::int($id), $rows->modelKeys())), $this->actingUser());
     }
 
@@ -1416,10 +1432,11 @@ final class Index extends Component
         $cap = max(1, Cast::int(config('admin.catalog_list_cap', ProductListQuery::CAP)));
         $sortOn = $this->sorting();
         $canManage = Gate::allows('create', Product::class);
+        $readOnly = $this->readOnlyByPlan();
 
         try {
             // a savepoint inside the request's tenancy transaction: a failed read leaves it usable for the page
-            $read = DB::transaction(function () use ($locales, $selling, $priced, $cap, $sortOn, $canManage): array {
+            $read = DB::transaction(function () use ($locales, $selling, $priced, $cap, $sortOn, $canManage, $readOnly): array {
                 $tree = $this->categoryTree();
                 $this->catF = $tree->known($this->catF);
                 $filter = $this->listFilter($tree);
@@ -1435,7 +1452,7 @@ final class Index extends Component
                 $this->loadRows($page['rows']);
                 $picked = $this->pruneSelection($list);
                 // one read for the page and the ticked rows of other pages; the Trash locks nothing
-                $holds = $canManage && $this->tab !== 'trash'
+                $holds = $canManage && ! $readOnly && $this->tab !== 'trash'
                     ? app(ProductHolds::class)->on(array_values(array_unique([...array_map(static fn (mixed $id): int => Cast::int($id), $page['rows']->modelKeys()), ...array_column($picked, 'id')])), $this->actingUser())
                     : [];
 
@@ -1449,7 +1466,25 @@ final class Index extends Component
 
         $dialog = $this->catOpen && $this->catTargets !== [] && isset($read['tree']) ? $this->categoryDialog($read['tree']) : null;
 
+        // past its minutes in the Trash a product cannot come back while the plan takes no products
+        $late = [];
+        $freshPicked = 0;
+        if ($readOnly && $this->tab === 'trash') {
+            foreach ($read['rows'] as $row) {
+                if (! PlanWrites::justTrashed($row->deleted_at)) {
+                    $late[] = $row->ulid;
+                }
+            }
+            $picked = array_keys($read['picked'] ?? []);
+            $freshPicked = $picked === [] ? 0 : $this->products(trashed: true)->whereIn('ulid', $picked)
+                ->where('deleted_at', '>=', now()->subMinutes(PlanWrites::UNDO_MINUTES))->count();
+        }
+
         return view('admin::livewire.catalog.index', [
+            'readOnly' => $readOnly,
+            'canWrite' => $canManage && ! $readOnly,
+            'late' => $late,
+            'freshPicked' => $freshPicked,
             'rows' => $read['rows'],
             'selected' => array_keys($read['picked'] ?? []),
             'selectedStatus' => array_map(static fn (array $row): string => $row['status'], $read['picked'] ?? []),
@@ -1528,6 +1563,18 @@ final class Index extends Component
     private function sortKeys(): array
     {
         return [...self::SORTS_ALWAYS, ...($this->priced() ? self::SORTS_PRICE : []), ...($this->brochure() ? [] : self::SORTS_STOCK)];
+    }
+
+    /** The website's plan takes no product write (PlanWrites, asked once per request). */
+    private function readOnlyByPlan(): bool
+    {
+        return ! app(PlanWrites::class)->productsWritable();
+    }
+
+    /** What a move to the Trash adds when the plan takes no products: the minutes it may be taken back in. */
+    private function lateTrashWarning(): string
+    {
+        return $this->readOnlyByPlan() ? ' '.__('catalog.ro_trashed_late') : '';
     }
 
     /** Whether this site only presents its products (read once per request: the sort checks ask for it again and again). */

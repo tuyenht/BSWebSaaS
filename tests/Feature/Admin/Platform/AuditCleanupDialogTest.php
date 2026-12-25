@@ -211,10 +211,11 @@ it('asks for a month when none is chosen, and takes only a month the list offers
 
 it('counts the chosen month exactly before the delete button can be used', function (): void {
     $month = acdMonth(-13);
+    $operator = acdOperator('super_admin'); // seeds, which clears the trail: before the lines
     acdRow($month.'-03 00:00:00+00');
     acdRow($month.'-04 00:00:00+00');
 
-    Livewire::actingAs(acdOperator('super_admin'))->test(CleanupDialog::class)
+    Livewire::actingAs($operator)->test(CleanupDialog::class)
         ->call('openDialog')->call('loadMonths')->set('month', $month)->call('next')
         ->assertSee('Đang đếm số ghi chép của tháng '.acdLabel($month).'…')
         ->assertSee('Bước 2/2 · Xác nhận xóa')
