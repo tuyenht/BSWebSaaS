@@ -1071,6 +1071,33 @@ it('lists the features every plan has by their short name, and gives a price box
     expect($feats)->toContain('w-[8.5rem] shrink-0 text-right')->not->toMatch('/class="field [^"]*w-full[^"]*w-\[8\.5rem\]/');
 });
 
+it('says of each feature every plan has whether it runs, and nothing where that is not known', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+    $names = ['feature.float' => 'Nút liên hệ nổi', 'feature.export' => 'Tự xuất dữ liệu', 'feature.mail' => 'Email thông báo', 'feature.aistart' => 'AI kèm gói', 'feature.prnew' => 'Tính năng mới'];
+    foreach ($names as $code => $name) {
+        app(SaveItem::class)->create($staff, ['code' => $code, 'kind' => 'feature', 'is_included_everywhere' => true, 'text' => ['name' => $name]]);
+    }
+    // the catalog's own «Sắp có» wins over the board's state
+    DB::connection('pgsql_admin')->table('billing_items')->where('code', 'feature.mail')->update(['is_coming_soon' => true]);
+
+    // support reads the same states
+    foreach ([$staff, prStaff('support')] as $user) {
+        $html = Livewire::actingAs($user)->test(Index::class)->html();
+        $row = fn (string $code): string => Str::before(Str::after($html, 'wire:key="ft-'.$code.'"'), '</tr>');
+
+        expect($row('feature.float'))->toContain('Nút liên hệ nổi', __('admin.pricing_ft_running'))->not->toContain(__('admin.pricing_soon'));
+        foreach (['feature.export', 'feature.mail'] as $code) {
+            expect($row($code))->toContain($names[$code], __('admin.pricing_soon'))->not->toContain(__('admin.pricing_ft_running'));
+        }
+        foreach (['feature.aistart', 'feature.prnew'] as $code) {
+            expect($row($code))->toContain($names[$code])->not->toContain(__('admin.pricing_ft_running'))->not->toContain(__('admin.pricing_soon'));
+        }
+        // a feature sold on its own keeps its switch
+        expect($row($c['feature']))->toContain('role="switch"')->not->toContain(__('admin.pricing_ft_running'));
+    }
+});
+
 it('keeps a table\'s hidden column names inside its own scroll frame, so a phone never scrolls the whole page', function (): void {
     $staff = prStaff();
     prCatalog($staff);

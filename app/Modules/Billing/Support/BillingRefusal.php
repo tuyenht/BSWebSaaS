@@ -60,6 +60,18 @@ final class BillingRefusal
         return self::sqlState($e) === '40P01';
     }
 
+    /**
+     * What a failed write may be reported as: its kind, and of a broken rule PostgreSQL's first line, which names the
+     * rule (and may name a transfer's bank reference). The lines after it quote the refused row, a customer's details with
+     * it, so the error itself is not reported.
+     */
+    public static function kind(Throwable $e): string
+    {
+        $state = self::sqlState($e);
+
+        return $e::class.' (SQLSTATE '.($state ?? 'none').')'.(str_starts_with((string) $state, '23') ? ': '.self::firstLine($e) : '');
+    }
+
     /** The constraint or unique index a 23505 or 23514 names, from the error's first line. */
     public static function constraint(Throwable $e): ?string
     {

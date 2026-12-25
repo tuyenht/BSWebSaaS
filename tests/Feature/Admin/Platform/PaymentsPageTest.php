@@ -236,7 +236,7 @@ it('shows the queue on the console to staff who may view payments, by code, neve
 it('lets nobody without the right read or write through any method', function (): void {
     $ulid = payOrder('K7M2QX9P');
     $reader = payStaff('support');
-    foreach ([['openRecord', $ulid], ['record'], ['openSettle', 'order:'.$ulid], ['settle']] as $call) {
+    foreach ([['openRecord', $ulid], ['record'], ['openSettle', 'order:'.$ulid], ['settle'], ['openBuyer', 'order:'.$ulid], ['saveBuyer']] as $call) {
         Livewire::actingAs($reader)->test(Index::class)->call(...$call)->assertForbidden();
     }
 
@@ -245,7 +245,7 @@ it('lets nobody without the right read or write through any method', function ()
     app(PlatformAccess::class)->onPlatform(fn () => Role::findByName('support', PermissionRegistry::GUARD)->revokePermissionTo('platform.billing.view'));
     app(PlatformAccess::class)->forgetMemo();
     Livewire::actingAs($other)->test(Index::class)->assertSee(__('admin.payments.no_right'))->assertDontSee('K7M2QX9P');
-    foreach ([['setTab', 'paid'], ['loadMore'], ['retry'], ['openRecord', $ulid], ['record'], ['openSettle', 'x'], ['settle']] as $call) {
+    foreach ([['setTab', 'paid'], ['loadMore'], ['retry'], ['openRecord', $ulid], ['record'], ['openSettle', 'x'], ['settle'], ['openBuyer', 'x'], ['closeBuyer'], ['saveBuyer']] as $call) {
         Livewire::actingAs($other)->test(Index::class)->call(...$call)->assertForbidden();
     }
     expect(payStatus($ulid))->toBe('open');
@@ -481,12 +481,12 @@ it('asks why before a reference once dismissed is used again', function (): void
 it('says what an excess and a late transfer did', function (): void {
     $staff = payStaff();
     payTyped($staff, payOrder('K7M2QX9P'), '170.000')->call('record')
-        ->assertSee(__('admin.payments.result_over', ['amount' => '170.000 ₫', 'code' => 'K7M2QX9P', 'excess' => '60.000 ₫']))
+        ->assertSee(__('admin.payments.result_over_no_mail', ['amount' => '170.000 ₫', 'code' => 'K7M2QX9P', 'excess' => '60.000 ₫']))
         ->call('setTab', Index::REVIEW)->assertSee([__('admin.payments.kind_overpaid'), '60.000 ₫']);
 
     // made 11 days ago, to be paid by 20/12, the money came on 24/12
     payTyped($staff, payOrder('P9ZD3KEV', 11), reference: 'FTLATE')->call('record')
-        ->assertSee(__('admin.payments.result_late', ['code' => 'P9ZD3KEV', 'due' => '20/12', 'received' => '24/12']));
+        ->assertSee(__('admin.payments.result_late_no_mail', ['code' => 'P9ZD3KEV', 'due' => '20/12', 'received' => '24/12']));
 });
 
 it('takes a late transfer up to the last minute of the last day it names, and sends a later one to «Cần xem lại»', function (string $at, bool $taken): void {
@@ -494,7 +494,7 @@ it('takes a late transfer up to the last minute of the last day it names, and se
     $ulid = payOrder('K7M2QX9P', 15);
     $page = payTyped(payStaff(), $ulid, at: $at)->call('record')->assertSet('recording', false);
     if ($taken) {
-        $page->assertSee(__('admin.payments.result_late', ['code' => 'K7M2QX9P', 'due' => '16/12', 'received' => '23/12']));
+        $page->assertSee(__('admin.payments.result_late_no_mail', ['code' => 'K7M2QX9P', 'due' => '16/12', 'received' => '23/12']));
     } else {
         $page->assertSee([__('admin.payments.result_review_lead'), __('admin.payments.result_review')])
             ->call('setTab', Index::REVIEW)->assertSee([__('admin.payments.kind_transfer_other'), 'FT26358K2Q9X']);
@@ -537,7 +537,7 @@ it('promises no late transfer for a change of a running plan once its time to pa
     expect(payStatus($change['ulid']))->toBe('paid');
 });
 
-it('sends money received late for a change of a running plan to «Cần xem lại», naming no wrong reason', function (): void {
+it('sends money received late for a change of a running plan to «Cần xem lại», saying that the plan does not change', function (): void {
     $this->travelBack();
     $staff = payStaff();
     $change = payChange($staff, 3);
@@ -545,10 +545,37 @@ it('sends money received late for a change of a running plan to «Cần xem lạ
     // the dialog gives the minute, for the transfer has to be in by then
     payTyped($staff, $change['ulid'], (string) $change['amount'], at: payDaysAgo(1))->assertSee($until->format('H:i d/m/Y'))
         ->call('record')->assertSet('recording', false)
-        ->assertSee(__('admin.payments.result_review'))->assertDontSee(__('admin.payments.result_review_lead'))
+        ->assertSee([__('admin.payments.result_change_late_lead'), __('admin.payments.result_review')])->assertDontSee(__('admin.payments.result_review_lead'))
         ->call('setTab', Index::REVIEW)->assertSee(__('admin.payments.kind_transfer_other'));
     expect(payStatus($change['ulid']))->not->toBe('paid');
 });
+
+it('blames no late day for money it cannot apply when that is not why', function (string $which): void {
+    $this->travelBack();
+    $staff = payStaff();
+    if ($which === 'change') {
+        // paid in its time, but the plan runs in another period by now
+        $order = payChange($staff, 3);
+        DB::connection('pgsql_admin')->transaction(function ($admin): void {
+            $admin->statement('set local session_replication_role = replica');
+            $admin->statement("update subscriptions set current_period_end = current_period_end + interval '1 day'");
+        });
+        $at = payDaysAgo(4);
+    } else {
+        // past its time, and the plan now stops at the end of its period
+        $order = payRenewal();
+        payPass($order['plan'], '12 days');
+        DB::connection('pgsql_admin')->transaction(function ($admin): void {
+            $admin->statement('set local session_replication_role = replica');
+            $admin->statement('update subscriptions set cancel_at_period_end = true');
+        });
+        $at = payDaysAgo(0);
+    }
+    payTyped($staff, $order['ulid'], (string) $order['amount'], at: $at)->call('record')->assertSet('recording', false)
+        ->assertSee(__('admin.payments.result_review'))
+        ->assertDontSee(__('admin.payments.result_change_late_lead'))->assertDontSee(__('admin.payments.result_review_lead'));
+    expect(payStatus($order['ulid']))->not->toBe('paid');
+})->with(['a change paid in time' => 'change', 'a late renewal' => 'renewal']);
 
 it('lists a change of a running plan as closed after the same 7 days', function (): void {
     $this->travelBack();
@@ -586,7 +613,7 @@ it('keeps the same transfer for a cancelled order once, however often it is reco
 it('takes no order, thing to settle or page count from the browser', function (string $property, mixed $value): void {
     $page = Livewire::actingAs(payStaff())->test(Index::class);
     expect(fn () => $page->set($property, $value))->toThrow(CannotUpdateLockedPropertyException::class);
-})->with([['order', '01JFX0000000000000000000AA'], ['settling', 'order:x'], ['pages', 9], ['needsNote', true]]);
+})->with([['order', '01JFX0000000000000000000AA'], ['settling', 'order:x'], ['pages', 9], ['needsNote', true], ['unreadable', true]]);
 
 it('says where the list stops, and how to find an older order', function (): void {
     $most = PaymentDesk::PAGE * PaymentDesk::PAGES_MAX;
