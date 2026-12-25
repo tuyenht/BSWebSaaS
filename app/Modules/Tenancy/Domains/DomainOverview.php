@@ -40,6 +40,36 @@ final readonly class DomainOverview
         return $this->lost > 0 && $this->allowance->without($this->lost)->allowsOneMore($limit);
     }
 
+    /** Whether visitors land on a name of the site's own. */
+    public function runsOnOwn(): bool
+    {
+        return array_any($this->custom(), fn (DomainGroup $group): bool => $group->primary);
+    }
+
+    /**
+     * The one name kept beside the site's own main name that only sends visitors on to it, for which
+     * the plan asks no place; null when there is none, or none of the others works.
+     */
+    public function keptBeside(): ?DomainGroup
+    {
+        return $this->runsOnOwn() ? $this->working() : null;
+    }
+
+    /**
+     * The name of its own the site only has to run on to be allowed one more under $limit: it still
+     * runs on its platform subdomain and uses exactly what the plan gives.
+     */
+    public function roomByRunningOn(int $limit): ?DomainGroup
+    {
+        return ! $this->runsOnOwn() && $this->used === $limit ? $this->working() : null;
+    }
+
+    /** The latest added of the site's own names that work and are not the main one. */
+    private function working(): ?DomainGroup
+    {
+        return array_find(array_reverse($this->custom()), fn (DomainGroup $group): bool => ! $group->primary && $group->state === 'active');
+    }
+
     public function find(string $name): ?DomainGroup
     {
         foreach ($this->groups as $group) {

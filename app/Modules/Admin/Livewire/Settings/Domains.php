@@ -1320,9 +1320,15 @@ final class Domains extends Component
             return __('admin.domains_limit_none');
         }
 
+        $ready = $overview->roomByRunningOn($limit);
+
+        if ($ready !== null) {
+            return __('admin.domains_limit_make_primary', ['name' => DomainName::display($ready->name)]).' '.__('admin.domains_limit_contact');
+        }
+
         $text = __('admin.domains_limit_full', ['l' => $limit, 'u' => $overview->used]);
 
-        if ($overview->lostMakeRoom($limit)) {
+        if (! $overview->runsOnOwn() && $overview->lostMakeRoom($limit)) {
             $text .= ' '.__('admin.domains_limit_lost');
         }
 
