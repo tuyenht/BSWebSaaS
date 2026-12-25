@@ -63,8 +63,11 @@
     $release = \App\Modules\Admin\Support\DialogLock::RELEASE;
     $data = $alpine
         ? '{ get open() { return !!('.$state.'); }, '.$release.' }'
-        : "{ flag: \$wire.entangle('".$model."').live, shut: false, get open() { return !! this.flag && ! this.shut; },"
-            ." init() { this.\$watch('flag', (v) => { if (v) { this.shut = false; } }); }, dismiss() { this.shut = true; this.\$wire.".$cancel.'().catch(() => { this.shut = false; }); }, '.$release.' }';
+        : "{ flag: \$wire.entangle('".$model."').live, shut: false, get open() { return !! this.flag && ! this.shut; }, opener: null,"
+            ." init() { this.\$watch('flag', (v) => { if (v) { this.shut = false; } });"
+            // the trap gives the focus back to what had it as it started: nothing, when the opener was turned off by then
+            ." this.\$watch('open', (v) => { if (v) { this.opener = window.bsOpener?.(this.\$root) ?? null; return; }"
+            ." const back = this.opener; this.opener = null; this.\$nextTick(() => setTimeout(() => { const at = document.activeElement; if (back && back.isConnected && (at === document.body || this.\$root.contains(at))) back.focus(); })); }); }, dismiss() { this.shut = true; this.\$wire.".$cancel.'().catch(() => { this.shut = false; }); }, '.$release.' }';
 @endphp
 <div x-data="{{ $data }}" data-bs-modal
      x-effect="if (open) { document.body.style.overflow = 'hidden'; } else { unlock(); }"

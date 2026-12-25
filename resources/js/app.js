@@ -47,6 +47,10 @@ import './admin-click-guard.js';
 // `x-trap="$drawn(open)"`: a focus trap starts once its box is drawn.
 import './admin-drawn-trap.js';
 
+// What a dialog gives the focus back to, though the button that opened it was turned off meanwhile
+// (window.bsOpener).
+import './admin-opener.js';
+
 // «Đang mở trang…» while a wire:navigate page is on its way: the bar at once, the layer after 0.4 s, the
 // slow-connection line after 8 s (<x-bs-admin::nav-loading>).
 import './admin-nav-loading.js';
