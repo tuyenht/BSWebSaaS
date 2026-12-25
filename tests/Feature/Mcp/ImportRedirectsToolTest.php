@@ -85,7 +85,7 @@ it('leads the old addresses of what moved to where it is live, and leaves the re
     $answer = mcpRdtCall($this->token);
     expect($answer['items'])->toBe($trial['items'])->and($answer['next_cursor'])->toBeNull()->and($answer['run'])->toBeString()
         ->and($answer['items'][0])->toBe(['position' => 1, 'outcome' => 'created', 'code' => null, 'problem' => null, 'next' => null, 'old' => ['from' => '/gioi-thieu-cu/', 'to' => '/gioi-thieu']])
-        ->and(array_slice(mcpRdtHeld(), 1))->toBe(['vi /gioi-thieu-cu /gioi-thieu 301', 'vi /about-us /en/about 301', 'en /team-old /team 301']);
+        ->and(array_slice(mcpRdtHeld(), 1))->toBe(['vi /gioi-thieu-cu /gioi-thieu 301', 'en /team-old /team 301', 'vi /about-us /en/about 301']);
 
     $this->get('http://a.test/gioi-thieu-cu/')->assertStatus(301)->assertRedirect('http://a.test/gioi-thieu');
     $this->get('http://a.test/about-us')->assertStatus(301)->assertRedirect('http://a.test/en/about');
@@ -93,6 +93,14 @@ it('leads the old addresses of what moved to where it is live, and leaves the re
 
     // nothing is left to do then: zeros, not an error
     expect(mcpRdtCall($this->token))->toMatchArray(['run' => null, 'created' => 0, 'skipped' => 0, 'failed' => 0, 'items' => [], 'more_items' => 0, 'next_cursor' => null]);
+});
+
+it('leads one old address of two languages to the page of the language it is opened in', function (): void {
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
+    mcpRdtMoved('https://cu.example/hai-thu-tieng', '/both', locale: 'en');
+    mcpRdtMoved('https://cu.example/hai-thu-tieng', '/ca-hai');
+
+    expect(mcpRdtSaid(mcpRdtCall($this->token)))->toBe(['created', 'skipped source_changed'])->and(mcpRdtHeld())->toBe(['vi /hai-thu-tieng /ca-hai 301']);
 });
 
 it('refuses an old address under the code of another language than its page has, wherever that would lead', function (): void {
@@ -141,11 +149,18 @@ it('refuses a cursor of another tool or website', function (): void {
 it('keeps a typed redirect in the language its old address is opened in', function (): void {
     DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
     mcpPage(1, '/about', locale: 'en');
+    // live in both languages, but another page
     mcpPage(1, '/ve');
-    $answer = mcpRdtCall($this->token, ['rows' => [['from' => '/about-us', 'to' => '/en/about'], ['from' => 'https://cu.example/en/team-old', 'to' => '/en/about'], ['from' => '/en/ve-cu', 'to' => '/ve']]]);
+    mcpPage(1, '/ve', locale: 'en');
+    $answer = mcpRdtCall($this->token, ['rows' => [
+        ['from' => '/about-us', 'to' => '/en/about'], ['from' => 'https://cu.example/en/team-old', 'to' => '/en/about'], ['from' => 'https://a.test/en/old', 'to' => 'https://a.test/en/ve'],
+        ['from' => '/en/ve-cu', 'to' => '/ve'], ['from' => '/en/tam', 'to' => '/ve', 'code' => 302], ['from' => '/vi/en/xa', 'to' => '/en/about'],
+    ]]);
 
-    expect(mcpRdtSaid($answer))->toBe(['created', 'created', 'failed fields_invalid'])
-        ->and(mcpRdtHeld())->toBe(['vi /about-us /en/about 301', 'en /team-old /about 301']);
+    expect(mcpRdtSaid($answer))->toBe(['created', 'created', 'created', 'failed fields_invalid', 'failed fields_invalid', 'created'])
+        ->and(array_unique(array_column(array_slice($answer['items'], 3, 2), 'problem')))->toBe([__('import.address_language', [], 'vi')])
+        ->and(mcpRdtHeld())->toBe(['vi /about-us /en/about 301', 'en /team-old /about 301', 'en /old /ve 301', 'en /xa /about 301']);
+    $this->get('http://a.test/en/xa')->assertStatus(301)->assertRedirect('http://a.test/en/about');
     $this->get('http://a.test/about-us')->assertStatus(301)->assertRedirect('http://a.test/en/about');
     $this->get('http://a.test/en/team-old')->assertStatus(301)->assertRedirect('http://a.test/en/about');
 });
@@ -168,8 +183,8 @@ it('says of typed rows what each came to, adds the good ones, and skips them the
     expect(mcpRdtSaid($answer))->toBe($said)->and($answer['items'])->toBe($trial['items'])->and($answer)->not->toHaveKey('next_cursor')
         ->and([$answer['created'], $answer['skipped'], $answer['failed'], $answer['not_reached'], $answer['more_items']])->toBe([2, 2, 4, 0, 0])
         ->and(mcpRdtHeld())->toBe(['vi /cu /moi 301', 'vi /tam /nhap 302'])
-        // tried are those added and those refused
-        ->and((int) RateLimiter::attempts('mcp-redirects-website:1'))->toBe(6)
+        // one that is skipped costs a place too: the import keeps a note of it
+        ->and((int) RateLimiter::attempts('mcp-redirects-website:1'))->toBe(8)
         ->and(DB::connection('pgsql_admin')->table('import_runs')->where('ulid', $answer['run'])->value('source_kind'))->toBe('manual');
     foreach ($answer['items'] as $row) {
         expect(($row['next'] === null) === ($row['code'] === null))->toBeTrue();
@@ -256,6 +271,20 @@ it('limits the redirects a website tries in a day, and looks again before it wri
 
     mcpToolRefused(mcpTool($this->token, 'import_redirects', ['source_host' => 'cu.example', 'trial' => false, 'rows' => [['from' => '/cu', 'to' => '/moi']]]), 'busy');
     expect(mcpRdtCall($this->token, trial: true)['created'])->toBe(1);
+});
+
+it('gives every place back when the website is closed while the redirects are looked up', function (): void {
+    mcpRdtMoved('https://cu.example/cu', '/moi');
+    $closed = false;
+    DB::listen(static function (QueryExecuted $query) use (&$closed): void {
+        if (! $closed && str_contains($query->sql, 'from "import_items"')) {
+            $closed = true;
+            DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'paused']);
+        }
+    });
+    mcpToolRefused(mcpTool($this->token, 'import_redirects', ['source_host' => 'cu.example', 'trial' => false, 'from_imported' => true]), 'website_closed');
+
+    expect($closed)->toBeTrue()->and(mcpRdtHeld())->toBe([])->and((int) RateLimiter::attempts('mcp-redirects-website:1'))->toBe(0);
 });
 
 it('begins no list once its time is over, says to send the same call again, and counts nothing', function (): void {

@@ -6,6 +6,7 @@ namespace App\Modules\Import\Support;
 
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Redirects\RedirectBook;
+use App\Modules\Cms\Routing\RedirectRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Import\Data\ImportedRedirect;
 use App\Modules\Import\Models\ImportItem;
@@ -78,14 +79,10 @@ final readonly class ImportedItems
     }
 
     /**
-     * The redirects still `needed` among the next MOVED imported pages and posts after the one numbered $after, in
-     * the order of page(): from the old address of each one that came from $host to where it is live here. The
-     * number to go on from is like that of page(), null after the last one; redirects refused each time never
-     * stand in its way.
-     *
-     * A redirect is kept in the language its old address is opened in here. One of another language than the default
-     * leads to that language only: an old address under another one's code is given as it stands, for ImportRedirects
-     * to refuse with the reason.
+     * The redirects still `needed` among the next MOVED imported pages and posts after the one numbered $after:
+     * from the old address of each one that came from $host to where it is live here. In the order of page(), but
+     * first those of the language their old address is opened in. The number to go on from is like that of page(),
+     * null after the last one; redirects refused each time never stand in its way.
      *
      * @return array{redirects: list<ImportedRedirect>, next: int|null}
      */
@@ -105,26 +102,42 @@ final readonly class ImportedItems
         $here = $this->here($rows);
         $states = $this->redirects($rows, $here);
 
-        $default = $this->locales->default();
-        $redirects = [];
+        $redirects = ['own' => [], 'other' => []];
         foreach ($rows as $row) {
             if (($states[$row->id] ?? null) !== 'needed') {
                 continue;
             }
-            $old = self::oldAddress($row);
-            $opened = $this->opensIn($old);
-            $redirects[] = new ImportedRedirect($opened === $row->locale ? $opened : $default, $old, $this->opened($row->locale, (string) ($here[$row->id]['path'] ?? null)), '301');
+            $redirect = $this->leading(self::oldAddress($row), $this->opened($row->locale, (string) ($here[$row->id]['path'] ?? null)), '301');
+            // one old address with a page in two languages leads to the one of the language it is opened in
+            $redirects[$redirect->locale === $row->locale ? 'own' : 'other'][] = $redirect;
         }
 
-        return ['redirects' => $redirects, 'next' => $found->count() > self::MOVED ? $looked->last()?->id : null];
+        return ['redirects' => [...$redirects['own'], ...$redirects['other']], 'next' => $found->count() > self::MOVED ? $looked->last()?->id : null];
     }
 
-    /** The language $from, an address without a host, is looked for in when a visitor opens it on this website. */
-    public function opensIn(string $from): string
+    /**
+     * The redirect that takes a visitor who opens $from here to what opens at $to here, both without a host.
+     *
+     * It is kept in the language $from is opened in, for under another one no visitor would ever meet it. One of
+     * another language than the default leads to that language only: when $to is not of it, the redirect is given
+     * under the default one, for ImportRedirects to refuse with the reason.
+     */
+    public function leading(string $from, string $to, string $code): ImportedRedirect
+    {
+        $default = $this->locales->default();
+        $opened = $this->opensIn($from);
+
+        return $opened === $default || $opened !== $this->opensIn($to)
+            ? new ImportedRedirect($default, $from, $to, $code)
+            // the storefront takes the default language's code off before it looks at the next one
+            : new ImportedRedirect($opened, RedirectRules::withoutCode($from, $default, every: true), $to, $code);
+    }
+
+    private function opensIn(string $address): string
     {
         $default = $this->locales->default();
 
-        return $this->addresses->place($default, (string) $this->book->oldPath($from, $default, []))[0];
+        return $this->addresses->place($default, (string) $this->book->oldPath($address, $default, []))[0];
     }
 
     /**

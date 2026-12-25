@@ -24,6 +24,7 @@ use App\Modules\Mcp\Support\OpenWebsite;
 use App\Modules\Mcp\Support\PageCursor;
 use App\Modules\Mcp\Support\RedirectRound;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Exceptions\SiteNotActive;
 use Closure;
@@ -69,6 +70,7 @@ final class ImportRedirects extends WebsiteTool
     public function __construct(
         private readonly AddRedirects $redirects,
         private readonly ImportedItems $imported,
+        private readonly SiteResolver $sites,
         private readonly PageCursor $cursors,
         private readonly CallLimits $limits,
         private readonly Entitlement $entitlement,
@@ -141,7 +143,7 @@ final class ImportRedirects extends WebsiteTool
             ['redirects' => $moved, 'next' => $next] = $website->enter($connection, fn (): array => $this->imported->moved($host, $after));
             $round = new RedirectRound($moved, true);
         } else {
-            $round = $website->enter($connection, fn (): RedirectRound => RedirectRound::typed($rows, $host, $this->imported->opensIn(...)));
+            $round = $website->enter($connection, fn (): RedirectRound => RedirectRound::typed($rows, $host, $this->sites->verifiedHostsFor($connection->siteId()), $this->imported->leading(...)));
         }
         if ($round->batch() !== []) {
             $round = $this->add($connection, $round, new ImportBatch(
@@ -155,7 +157,7 @@ final class ImportRedirects extends WebsiteTool
             ), $language);
         }
 
-        return $round->answer($trial, $next === null ? null : $this->cursors->write($this->name(), $connection->siteId(), $next));
+        return $round->answer($trial, $next === null ? null : $this->cursors->write($this->name(), $connection->siteId(), $next), $language);
     }
 
     /**

@@ -10,6 +10,7 @@ use App\Modules\Import\Data\ImportReport;
 use App\Modules\Import\Enums\ImportOutcome;
 use App\Modules\Import\Enums\ImportProblem;
 use App\Modules\Import\Support\SourceAddress;
+use App\Modules\Shared\Support\Cast;
 use Closure;
 
 /**
@@ -66,19 +67,18 @@ final readonly class RedirectRound
     }
 
     /**
-     * Typed rows as the import takes them: of an old address in full, as list_old_items gives it, the path; and with
-     * the language that address is opened in here, for under another one no visitor would ever meet the redirect.
+     * Typed rows as the import takes them (ImportedItems::leading), with the path alone of an address in full: an old
+     * one on the old website, as list_old_items gives it, or on this one, a new one on this one only.
      *
      * @param  non-empty-list<ImportedRedirect>  $rows
-     * @param  Closure(string): string  $opensIn
+     * @param  list<string>  $own  the names of this website
+     * @param  Closure(string, string, string): ImportedRedirect  $leading
      */
-    public static function typed(array $rows, string $host, Closure $opensIn): self
+    public static function typed(array $rows, string $host, array $own, Closure $leading): self
     {
-        return new self(array_map(static function (ImportedRedirect $row) use ($host, $opensIn): ImportedRedirect {
-            $from = SourceAddress::pathOn(trim($row->from), [$host]) ?? $row->from;
-
-            return new ImportedRedirect($opensIn($from), $from, $row->to, $row->code);
-        }, $rows), false);
+        return new self(array_map(static fn (ImportedRedirect $row): ImportedRedirect => $leading(
+            SourceAddress::pathOn(trim($row->from), [$host, ...$own]) ?? $row->from, SourceAddress::pathOn(trim($row->to), $own) ?? $row->to, $row->code,
+        ), $rows), false);
     }
 
     /** @return list<ImportedRedirect> */
@@ -92,11 +92,12 @@ final readonly class RedirectRound
         return new self($this->redirects, $this->found, $report);
     }
 
-    /** How many redirects were added or refused, each for itself: not those of a list of which nothing was kept. */
+    /** How many redirects were looked at, each for itself: those skipped too, for the import may keep a note of each. */
     public function tried(): int
     {
-        return count(array_filter($this->report->items ?? [], static fn (ImportItemResult $result): bool => $result->outcome === ImportOutcome::Created
-            || ($result->outcome === ImportOutcome::Failed && ! in_array($result->code, [ImportProblem::Fault, ImportProblem::ConnectionLost], true))));
+        return count(array_filter($this->report->items ?? [], static fn (ImportItemResult $result): bool => $result->outcome !== ImportOutcome::NotReached
+            // of a list that ended so nothing was kept
+            && ! in_array($result->code, [ImportProblem::Forbidden, ImportProblem::Fault, ImportProblem::ConnectionLost], true)));
     }
 
     /**
@@ -105,7 +106,7 @@ final readonly class RedirectRound
      * @param  string|null  $cursor  where to go on, for a call that looked them up
      * @return non-empty-array<string, mixed>
      */
-    public function answer(bool $trial, ?string $cursor): array
+    public function answer(bool $trial, ?string $cursor, string $language): array
     {
         $results = $this->ranked($trial);
         $answer = [
@@ -119,7 +120,10 @@ final readonly class RedirectRound
             'more_items' => count($results),
             ...($this->found ? ['next_cursor' => $cursor] : []),
         ];
-        $rows = array_map($this->row(...), array_slice($results, 0, intdiv(AnswerLength::MOST, self::SHORTEST)));
+        $rows = array_map(
+            fn (ImportItemResult $result): array => $this->row($result, $language),
+            array_slice($results, 0, intdiv(AnswerLength::MOST, self::SHORTEST)),
+        );
         $answer['items'] = AnswerLength::fitting($rows, $answer);
         $answer['more_items'] -= count($answer['items']);
         usort($answer['items'], static fn (array $one, array $other): int => $one['position'] <=> $other['position']);
@@ -152,7 +156,7 @@ final readonly class RedirectRound
     }
 
     /** @return array{position: int, outcome: string, code: string|null, problem: string|null, next: string|null, old: array{from: string|null, to: string|null}} */
-    private function row(ImportItemResult $result): array
+    private function row(ImportItemResult $result, string $language): array
     {
         $redirect = $this->redirects[$result->position - 1];
 
@@ -160,7 +164,8 @@ final readonly class RedirectRound
             'position' => $result->position,
             'outcome' => $result->outcome->value,
             'code' => $result->code?->value,
-            'problem' => OldText::clean($result->problem, OldText::PROBLEM),
+            // the import's own sentence speaks of a column for the language, which a file has
+            'problem' => $result->problem === Cast::string(__('import.address_prefixed', [], $language)) ? Cast::string(__('import.address_language', [], $language)) : OldText::clean($result->problem, OldText::PROBLEM),
             'next' => $result->code === null ? null : self::next($result->code),
             'old' => ['from' => OldText::clean($redirect->from, self::ADDRESS), 'to' => OldText::clean($redirect->to, self::ADDRESS)],
         ];
