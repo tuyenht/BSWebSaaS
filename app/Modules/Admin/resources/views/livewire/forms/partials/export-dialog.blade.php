@@ -28,7 +28,7 @@
                 $wire.confirmExport(this.secret).then(() => { this.busy = false; if ($wire.exportError) { this.$nextTick(() => this.field()?.focus()) } else { this.secret = ''; this.touched = false } }, () => { this.busy = false })
             },
          }"
-         x-init="$wire.$watch('exportOpen', (open) => { if (open) { secret = ''; touched = false; edited = false; show = false; busy = false } })"
+         x-init="void $wire.$watch('exportOpen', (open) => { if (open) { secret = ''; touched = false; edited = false; show = false; busy = false } })"
          x-on:lx-submit.window="submit()">
         <x-bs-admin::alert color="warning">{{ __('leads.export_warn', ['count' => $exportN]) }}</x-bs-admin::alert>
         <p class="m-0 [text-wrap:pretty]">{{ __('leads.export_text', ['count' => $exportN]) }}</p>

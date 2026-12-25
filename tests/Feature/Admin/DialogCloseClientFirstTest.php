@@ -77,7 +77,8 @@ it('keeps the opener of a dialog the server opens, though its button was turned 
     $question = html_entity_decode(Blade::render('<x-bs-admin::confirm-dialog model="asking" title="Xóa?" ok="Xóa" confirm="confirmAsk" cancel="cancelAsk"><p>Một dòng</p></x-bs-admin::confirm-dialog>'), ENT_QUOTES | ENT_HTML5);
 
     foreach ([$form, $question] as $html) {
-        expect($html)->toContain('this.opener = window.bsOpener?.(this.$root)');
+        expect($html)->toContain('this.opener = window.bsOpener?.(this.$root)')
+            ->toContain('back.focus()'); // and it is given the focus back when the dialog closes
     }
 });
 
