@@ -7,7 +7,7 @@ namespace App\Modules\Import\Support;
 /** Why an old HTML text was not read (see OldHtml): the limit it passes. */
 enum OldHtmlLimit: string
 {
-    /** More bytes than MAX_BYTES. */
+    /** More bytes than MAX_BYTES, as it was sent or once it is written out again. */
     case Bytes = 'bytes';
 
     /** More tags, comments and broken pieces of markup than MAX_PIECES, or more different tags than MAX_NAMES. */

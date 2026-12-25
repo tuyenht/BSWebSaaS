@@ -30,6 +30,9 @@ final readonly class EntryContentRules
     /** The most characters a title is saved with (one an AI translation writes is kept to it too). */
     public const int TITLE_MAX = 200;
 
+    /** Characters of an excerpt. */
+    public const int EXCERPT_MAX = 255;
+
     /**
      * Who a post is by, as readers see it (entry_translations.author_name, varchar(80)): one line of
      * plain text naming a team or department, never a staff account.
@@ -129,7 +132,7 @@ final readonly class EntryContentRules
             'title' => ['required', 'string', 'max:'.self::TITLE_MAX],
             'slug' => ['required', 'string', 'max:200', 'regex:'.self::SLUG_PATTERN],
             'blocks' => [$this->blocks->keeping($keptRefs)],
-            'excerpt' => ['nullable', 'string', 'max:255'],
+            'excerpt' => ['nullable', 'string', 'max:'.self::EXCERPT_MAX],
             'seo_title' => ['nullable', 'string', 'max:255'],
             'seo_description' => ['nullable', 'string', 'max:255'],
         ];

@@ -106,7 +106,7 @@ final class ImportImages extends OldWebsiteTool
     }
 
     #[\Override]
-    protected function admit(Connection $connection, OpenWebsite $website): void
+    protected function admit(Connection $connection, OpenWebsite $website, array $input): void
     {
         $website->enter($connection, function () use ($connection): void {
             if (! BringImages::mayAdd($connection->person)) {

@@ -1060,7 +1060,7 @@ it('hides a success message after 6 seconds, an undo after 10, and keeps an erro
     $seq = dsIn(1, fn () => $screen->call('copied', 'target', 'cho.vn'))->get('toastSeq');
     dsIn(1, fn () => $screen->call('$refresh'))->assertSeeHtml('this.$wire.dismissToast('.$seq.')')->assertSeeHtml('init() { this.place(); this.arm(6000) }');
     dsIn(1, fn () => $screen->call('switchSpelling', 'tencongty.vn'))->assertSeeHtml('init() { this.place(); this.arm(10000) }');
-    dsCheck($screen, 'cho.vn')->assertSet('toastTone', 'error')->assertDontSeeHtml('setTimeout(');
+    dsCheck($screen, 'cho.vn')->assertSet('toastTone', 'error')->assertDontSeeHtml('arm(');
 
     // The same words again are a new message, with a timer of their own.
     $first = dsIn(1, fn () => $screen->call('copied', 'target', 'cho.vn'))->get('toastSeq');
