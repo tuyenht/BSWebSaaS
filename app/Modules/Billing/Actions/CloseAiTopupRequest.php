@@ -6,6 +6,7 @@ namespace App\Modules\Billing\Actions;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Billing\Events\AiTopupClosed;
+use App\Modules\Billing\Models\AiTopupRequest;
 use App\Modules\Billing\Support\AiTopupAccess;
 use App\Modules\Billing\Support\AiTopupKind;
 use App\Modules\Identity\Models\User;
@@ -52,6 +53,11 @@ final readonly class CloseAiTopupRequest
         }
         if (mb_strlen($result) > self::RESULT_MAX) {
             return ['done' => false, 'say' => Cast::string(__('billing.ai_topup.result_too_long', ['max' => self::RESULT_MAX]))];
+        }
+
+        $ulid = AiTopupRequest::key($ulid);
+        if ($ulid === null) {
+            return ['done' => false, 'say' => TakeAiTopupRequest::whyNot($staff, null)];
         }
 
         return DB::transaction(function () use ($staff, $ulid, $result): array {

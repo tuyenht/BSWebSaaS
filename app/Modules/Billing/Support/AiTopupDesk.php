@@ -10,6 +10,7 @@ use App\Modules\Shared\Support\Cast;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -19,7 +20,15 @@ use Illuminate\Support\Facades\DB;
  * `by` is whoever has the request: taken by them, or closed by them once it is closed. An empty name means an
  * account without one; null, nobody yet or an account that is gone.
  *
- * @phpstan-type AiTopupRow array{ulid: string, code: string, customer: string, customer_ulid: string|null, site: string, site_ulid: string|null, asker: string|null, kind: AiTopupKind, message: string|null, left_when_sent: int|null, sent_at: CarbonImmutable, status: AiTopupStatus, by: string|null, taken_at: CarbonImmutable|null, closed_at: CarbonImmutable|null, result: string|null}
+ * `others_open` is how many OTHER requests of the same customer for the same thing (words with words, images with
+ * images) are open now, on this website or the customer's others: what was left when it was sent is the
+ * customer's, shared by all its websites, so staff who add more for one request have it for the others too.
+ *
+ * `site_status` is sites.status (provisioning, active, suspended, paused, archived) and `customer_status` is
+ * tenants.status (active, suspended), as stored; `site_trashed` and `customer_trashed` say that the website or
+ * the customer is in the trash, whatever its status says.
+ *
+ * @phpstan-type AiTopupRow array{ulid: string, code: string, customer: string, customer_ulid: string|null, customer_status: string, customer_trashed: bool, site: string, site_ulid: string|null, site_status: string, site_trashed: bool, asker: string|null, kind: AiTopupKind, message: string|null, left_when_sent: int|null, sent_at: CarbonImmutable, status: AiTopupStatus, by: string|null, taken_at: CarbonImmutable|null, closed_at: CarbonImmutable|null, result: string|null, others_open: int}
  */
 final readonly class AiTopupDesk
 {
@@ -32,7 +41,7 @@ final readonly class AiTopupDesk
 
     /**
      * One page, newest first. $after is the ulid of the last row already shown (`next` of the page before).
-     * An unknown one gives an empty page.
+     * An unknown one, or text that is no ulid, gives an empty page.
      *
      * @return array{rows: list<AiTopupRow>, next: string|null}
      *
@@ -41,16 +50,24 @@ final readonly class AiTopupDesk
     public function page(User $staff, AiTopupFilter $filter = AiTopupFilter::Open, ?string $after = null): array
     {
         $this->access->authorize($staff);
+        if ($after !== null) {
+            $after = AiTopupRequest::key($after);
+            if ($after === null) {
+                return ['rows' => [], 'next' => null];
+            }
+        }
 
         $found = AiTopupRequest::query()
-            ->with(['site:id,ulid,name', 'tenant:id,ulid,name', 'requester:id,name', 'handler:id,name'])
+            ->with(['site:id,ulid,name,status,deleted_at', 'tenant:id,ulid,name,status,deleted_at', 'requester:id,name', 'handler:id,name'])
             ->when($filter === AiTopupFilter::Open, static fn (Builder $q): Builder => $q->whereRaw("status <> 'done'"))
             ->when($filter === AiTopupFilter::Done, static fn (Builder $q): Builder => $q->whereRaw("status = 'done'"))
             ->when($after !== null, static fn (Builder $q): Builder => $q->where('id', '<', AiTopupRequest::query()->select('id')->where('ulid', $after)))
             ->orderByDesc('id')
             ->limit(self::PER_PAGE + 1)
             ->get();
-        $rows = array_values($found->take(self::PER_PAGE)->map(self::row(...))->all());
+        $page = $found->take(self::PER_PAGE);
+        $open = self::openOf($page);
+        $rows = array_values($page->map(static fn (AiTopupRequest $request): array => self::row($request, $open))->all());
 
         return ['rows' => $rows, 'next' => $found->count() > self::PER_PAGE ? $rows[self::PER_PAGE - 1]['ulid'] : null];
     }
@@ -76,18 +93,59 @@ final readonly class AiTopupDesk
         return ['new' => Cast::int($row['fresh'] ?? 0), 'open' => Cast::int($row['open'] ?? 0), 'done' => Cast::int($row['done'] ?? 0)];
     }
 
-    /** @return AiTopupRow */
-    private static function row(AiTopupRequest $request): array
+    /**
+     * How many requests of each kind the customers of $page have open. One statement whatever the page holds; it
+     * reads the open requests on their partial index: they are few, so the customer needs no index of its own.
+     *
+     * @param  Collection<int, AiTopupRequest>  $page
+     * @return array<string, int> by openKey()
+     */
+    private static function openOf(Collection $page): array
     {
+        $open = [];
+        if ($page->isEmpty()) {
+            return $open;
+        }
+        $counted = AiTopupRequest::query()->toBase()
+            ->selectRaw('tenant_id, kind, count(*) as open')
+            ->whereRaw("status <> 'done'")
+            ->whereIn('tenant_id', $page->pluck('tenant_id')->unique()->values()->all())
+            ->groupBy('tenant_id', 'kind')
+            ->get();
+        foreach ($counted as $row) {
+            $row = Cast::arr((array) $row);
+            $open[self::openKey(Cast::int($row['tenant_id'] ?? 0), Cast::string($row['kind'] ?? ''))] = Cast::int($row['open'] ?? 0);
+        }
+
+        return $open;
+    }
+
+    private static function openKey(int $tenantId, string $kind): string
+    {
+        return $tenantId.' '.$kind;
+    }
+
+    /**
+     * @param  array<string, int>  $open  openOf() the page
+     * @return AiTopupRow
+     */
+    private static function row(AiTopupRequest $request, array $open): array
+    {
+        $sameOpen = $open[self::openKey($request->tenant_id, $request->kind->value)] ?? 0;
+
         return [
             'ulid' => $request->ulid, 'code' => $request->code,
             'customer' => Cast::string($request->tenant?->name), 'customer_ulid' => $request->tenant?->ulid,
+            'customer_status' => Cast::string($request->tenant?->status), 'customer_trashed' => $request->tenant?->trashed() ?? false,
             'site' => Cast::string($request->site?->name), 'site_ulid' => $request->site?->ulid,
+            'site_status' => Cast::string($request->site?->status), 'site_trashed' => $request->site?->trashed() ?? false,
             'asker' => $request->requester?->name,
             'kind' => $request->kind, 'message' => $request->message, 'left_when_sent' => $request->left_when_sent,
             'sent_at' => $request->created_at, 'status' => $request->status,
             'by' => $request->handler?->name, 'taken_at' => $request->handled_at, 'closed_at' => $request->closed_at,
             'result' => $request->result,
+            // this one is among them while it is open; never below none if it was closed between the two reads
+            'others_open' => max(0, $sameOpen - ($request->status === AiTopupStatus::Done ? 0 : 1)),
         ];
     }
 }

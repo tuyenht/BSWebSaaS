@@ -6,27 +6,24 @@ namespace App\Modules\Billing\Actions;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Billing\Events\AiTopupRequested;
+use App\Modules\Billing\Models\AiTopupRequest;
 use App\Modules\Billing\Support\AiTopupKind;
 use App\Modules\Billing\Support\AiTopupRequests;
 use App\Modules\Billing\Support\BillingRefusal;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
-use App\Modules\Rbac\Support\MembershipLock;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use LogicException;
-use Spatie\Permission\PermissionRegistrar;
 
 /**
  * «Liên hệ để mua thêm»: a member asks the platform for more AI words or images for the CURRENT website.
- * Allowed to the website's own people who may open «Gói & mức dùng» there (settings.manage). Never in a support
- * session, nor to platform staff without a role on the website, whom the gate may let through (a super admin
- * passes every one): nobody asks in a customer's name.
+ * Allowed to whoever may read the website's requests (AiTopupRequests::authorize(): settings.manage there, never
+ * platform staff without a role on it), and never in a support session: nobody asks in a customer's name.
  *
  * One request per website and kind is open at a time: asking again while it is open gives that one back,
  * writes nothing and tells nobody. Two presses at once are settled by the partial UNIQUE index: the insert
@@ -59,8 +56,6 @@ final readonly class RequestAiTopup
         private CurrentSite $site,
         private AiTopupRequests $requests,
         private SupportSession $support,
-        private PermissionRegistrar $registrar,
-        private MembershipLock $lock,
     ) {}
 
     /**
@@ -74,20 +69,13 @@ final readonly class RequestAiTopup
     public function handle(User $asker, AiTopupKind $kind, ?string $message, ?int $left): array
     {
         $this->support->forbid();
-        // roles are read for the permission team, which must be this website
-        if ($this->registrar->getPermissionsTeamId() !== $this->site->id()) {
-            throw new AuthorizationException;
-        }
-        if ($this->lock->outsideStaff($asker, $this->site->id())) {
-            throw new AuthorizationException;
-        }
-        Gate::forUser($asker)->authorize(self::PERMISSION);
+        $this->requests->authorize($asker);
         $message = self::message($message);
         $left = $left === null ? null : max(0, $left);
 
         return DB::transaction(function () use ($asker, $kind, $message, $left): array {
             for ($attempt = 1; ; $attempt++) {
-                $open = $this->requests->open($kind);
+                $open = $this->open($kind);
                 if ($open !== null) {
                     return ['sent' => false, 'request' => $open];
                 }
@@ -112,8 +100,18 @@ final readonly class RequestAiTopup
             $customer = Cast::string(DB::table('tenants')->where('id', DB::table('sites')->select('tenant_id')->where('id', $this->site->id()))->value('name'));
             DB::afterCommit(static fn () => event(new AiTopupRequested($ulid, $code, $kind, $customer)));
 
-            return ['sent' => true, 'request' => $this->requests->open($kind) ?? throw new LogicException('A request just written is open.')];
+            return ['sent' => true, 'request' => $this->open($kind) ?? throw new LogicException('A request just written is open.')];
         });
+    }
+
+    /** @return OwnAiTopup|null this website's open request of $kind; handle() has asked for the right already */
+    private function open(AiTopupKind $kind): ?array
+    {
+        $request = AiTopupRequest::query()->select(AiTopupRequests::COLUMNS)
+            ->where('site_id', $this->site->id())->where('kind', $kind->value)->whereRaw("status <> 'done'")
+            ->first();
+
+        return $request === null ? null : AiTopupRequests::view($request);
     }
 
     /** @return string the ulid */

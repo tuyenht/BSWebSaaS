@@ -43,7 +43,7 @@ use Illuminate\Support\Facades\DB;
  *   • ai_topup_requests — customers' requests for more AI words or images: the staff read and close every
  *     website's on the console with no website context. Only the Billing module names the table
  *     (BillingMoneyTablesChokepointTest); the customer's side is read by Billing\Support\AiTopupRequests, which
- *     takes the website from the context; endpoints take its ulid, never its bigint id.
+ *     takes the website from the context and asks for settings.manage there; endpoints take its ulid, never its bigint id.
  */
 const RLS_EXEMPT_SITE_ID_TABLES = [
     'domains', 'roles', 'model_has_roles', 'model_has_permissions', 'audit_logs', 'reserved_site_codes',

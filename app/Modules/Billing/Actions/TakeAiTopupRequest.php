@@ -38,6 +38,10 @@ final readonly class TakeAiTopupRequest
     {
         $this->support->forbid();
         $this->access->authorize($staff);
+        $ulid = AiTopupRequest::key($ulid);
+        if ($ulid === null) {
+            return ['done' => false, 'say' => self::whyNot($staff, null)];
+        }
 
         return DB::transaction(function () use ($staff, $ulid): array {
             $row = DB::selectOne(<<<'SQL'
@@ -60,10 +64,13 @@ final readonly class TakeAiTopupRequest
         });
     }
 
-    /** Why request $ulid cannot be taken or closed by $staff: gone, closed, or somebody's already. */
-    public static function whyNot(User $staff, string $ulid): string
+    /**
+     * Why request $ulid (as AiTopupRequest::key() gives it) cannot be taken or closed by $staff: gone, closed, or
+     * somebody's already. The caller has asked for the right.
+     */
+    public static function whyNot(User $staff, ?string $ulid): string
     {
-        $request = AiTopupRequest::query()->with('handler:id,name')->where('ulid', $ulid)->first(['id', 'code', 'status', 'handled_by']);
+        $request = $ulid === null ? null : AiTopupRequest::query()->with('handler:id,name')->where('ulid', $ulid)->first(['id', 'code', 'status', 'handled_by']);
         if ($request === null) {
             return Cast::string(__('billing.ai_topup.not_found'));
         }

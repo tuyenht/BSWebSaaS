@@ -22,6 +22,8 @@ use Throwable;
  * A request for more AI words or images is closed: the mail to whoever sent it, in their language, with the
  * line of result staff wrote as plain text (no link, image or bold type is made of it). Asked again when it
  * leaves: somebody taken off the website in the meantime gets nothing.
+ *
+ * It leaves through the website's own mailer, as the storage and domain notices do, and shows in its «Thư gần đây».
  */
 final class AiTopupDoneNotification extends Notification implements ShouldQueue
 {

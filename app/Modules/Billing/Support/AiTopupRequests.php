@@ -4,17 +4,23 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Support;
 
+use App\Modules\Billing\Actions\RequestAiTopup;
 use App\Modules\Billing\Models\AiTopupRequest;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Support\MembershipLock;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Gate;
+use Spatie\Permission\PermissionRegistrar;
 
 /**
  * The customer's side of the requests for more AI words or images: the CURRENT website's own, and no other
  * way in. The table has no row-level security, so the website is taken from the context here and never from
- * a caller; with no website in context every method throws. The screen that shows this asks for the right to
- * open «Gói & mức dùng» first. What the staff keep for themselves (who handles it, what was left when it was
- * sent) is not given, nor any bigint id.
+ * a caller; with no website in context every method throws. A request holds what the member wrote and what the
+ * staff answered, so every reader here asks authorize() first. What the staff keep for themselves (who handles
+ * it, what was left when it was sent) is not given, nor any bigint id.
  *
  * @phpstan-type OwnAiTopup array{ulid: string, code: string, kind: AiTopupKind, status: AiTopupStatus, message: string|null, result: string|null, sent_at: CarbonImmutable, closed_at: CarbonImmutable|null}
  */
@@ -23,15 +29,42 @@ final readonly class AiTopupRequests
     /** The most recent() gives. */
     public const int MOST = 20;
 
-    public function __construct(private CurrentSite $site) {}
+    /** The columns view() needs. */
+    public const array COLUMNS = ['id', 'ulid', 'code', 'kind', 'status', 'message', 'result', 'created_at', 'closed_at'];
+
+    public function __construct(
+        private CurrentSite $site,
+        private PermissionRegistrar $registrar,
+        private MembershipLock $lock,
+    ) {}
+
+    /**
+     * May $member read and send this website's requests? The website's own people who may open «Gói & mức dùng»
+     * there; not platform staff without a role on the website, whom the gate may let through (a super admin
+     * passes every one).
+     *
+     * @throws AuthorizationException
+     */
+    public function authorize(User $member): void
+    {
+        // roles are read for the permission team, which must be this website
+        if ($this->registrar->getPermissionsTeamId() !== $this->site->id()
+            || $this->lock->outsideStaff($member, $this->site->id())) {
+            throw new AuthorizationException;
+        }
+        Gate::forUser($member)->authorize(RequestAiTopup::PERMISSION);
+    }
 
     /**
      * This website's request of $kind that is not closed yet, or null when it may send one.
      *
      * @return OwnAiTopup|null
+     *
+     * @throws AuthorizationException
      */
-    public function open(AiTopupKind $kind): ?array
+    public function open(User $member, AiTopupKind $kind): ?array
     {
+        $this->authorize($member);
         $request = $this->own()->where('kind', $kind->value)->whereRaw("status <> 'done'")->first();
 
         return $request === null ? null : self::view($request);
@@ -41,9 +74,13 @@ final readonly class AiTopupRequests
      * This website's latest requests, newest first.
      *
      * @return list<OwnAiTopup>
+     *
+     * @throws AuthorizationException
      */
-    public function recent(int $limit = 5): array
+    public function recent(User $member, int $limit = 5): array
     {
+        $this->authorize($member);
+
         return array_values($this->own()->orderByDesc('id')->limit(max(1, min($limit, self::MOST)))->get()->map(self::view(...))->all());
     }
 
@@ -51,12 +88,12 @@ final readonly class AiTopupRequests
     private function own(): Builder
     {
         return AiTopupRequest::query()
-            ->select(['id', 'ulid', 'code', 'kind', 'status', 'message', 'result', 'created_at', 'closed_at'])
+            ->select(self::COLUMNS)
             ->where('site_id', $this->site->id());
     }
 
-    /** @return OwnAiTopup */
-    private static function view(AiTopupRequest $request): array
+    /** @return OwnAiTopup a request already read (COLUMNS), as its website may see it */
+    public static function view(AiTopupRequest $request): array
     {
         return [
             'ulid' => $request->ulid, 'code' => $request->code, 'kind' => $request->kind, 'status' => $request->status,

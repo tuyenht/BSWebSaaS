@@ -25,6 +25,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 
@@ -174,16 +175,53 @@ it('cuts a long message and keeps none for a blank one', function (): void {
 });
 
 it('shows a website its own requests and never another\'s', function (): void {
-    $mine = atAsk(atMember(), message: 'Của A')['request'];
-    $theirs = atAsk(atMember(2), 2, message: 'Của B')['request'];
-    $read = fn (int $site): array => app(Tenancy::class)->enter($site, fn (): array => [
-        app(AiTopupRequests::class)->open(AiTopupKind::Words)['ulid'] ?? null,
-        array_column(app(AiTopupRequests::class)->recent(), 'ulid'),
+    [$ours, $others] = [atMember(), atMember(2)];
+    $mine = atAsk($ours, message: 'Của A')['request'];
+    $theirs = atAsk($others, 2, message: 'Của B')['request'];
+    $read = fn (User $reader, int $site): array => app(Tenancy::class)->enter($site, fn (): array => [
+        app(AiTopupRequests::class)->open($reader, AiTopupKind::Words)['ulid'] ?? null,
+        array_column(app(AiTopupRequests::class)->recent($reader), 'ulid'),
     ]);
 
-    expect($read(1))->toBe([$mine['ulid'], [$mine['ulid']]])
-        ->and($read(2))->toBe([$theirs['ulid'], [$theirs['ulid']]])
-        ->and(fn () => app(AiTopupRequests::class)->recent())->toThrow(RuntimeException::class, 'No current site');
+    expect($read($ours, 1))->toBe([$mine['ulid'], [$mine['ulid']]])
+        ->and($read($others, 2))->toBe([$theirs['ulid'], [$theirs['ulid']]])
+        ->and(fn () => app(AiTopupRequests::class)->recent(atMember()))->toThrow(RuntimeException::class, 'No current site');
+});
+
+it('shows a website\'s requests only to whoever may open its plan page', function (): void {
+    atAsk($asker = atMember(), message: 'Của A');
+    $chief = atStaff('super_admin'); // passes the gate, has no role on the website
+    $read = [
+        fn (User $user): ?array => app(AiTopupRequests::class)->open($user, AiTopupKind::Words),
+        fn (User $user): array => app(AiTopupRequests::class)->recent($user),
+    ];
+
+    foreach ($read as $one) {
+        foreach ([atMember(1, ['entries.view']), atMember(2), $chief] as $refused) {
+            expect(fn () => app(Tenancy::class)->enter(1, fn () => $one($refused)))->toThrow(AuthorizationException::class);
+        }
+        expect(app(Tenancy::class)->enter(1, fn () => $one($asker)))->not->toBeEmpty();
+        // roles read for another website
+        $other = atMember(2);
+        expect(fn () => app(Tenancy::class)->enter(1, function () use ($one, $other): mixed {
+            setPermissionsTeamId(2);
+
+            return $one($other);
+        }))->toThrow(AuthorizationException::class);
+        app(TeamContext::class)->forget();
+    }
+});
+
+it('asks for the right once when a request is sent', function (): void {
+    $asker = atMember();
+    $asked = 0;
+    Gate::after(function (User $user, string $ability) use (&$asked): void {
+        $asked += $ability === RequestAiTopup::PERMISSION ? 1 : 0;
+    });
+
+    app(Tenancy::class)->enter(1, fn (): array => app(RequestAiTopup::class)->handle($asker, AiTopupKind::Words, null, 0));
+
+    expect($asked)->toBe(1);
 });
 
 it('opens the staff\'s side to the three roles and to nobody else', function (): void {
@@ -260,16 +298,97 @@ it('answers plainly for a request that is not there', function (): void {
         ->and(app(CloseAiTopupRequest::class)->handle($staff, 'x', 'Xong')['done'])->toBeFalse();
 });
 
-it('tells an asker only while they are a member, and nobody once the account is gone', function (string $what): void {
+it('does not ask the database for a request whose ulid is none', function (string $typed): void {
+    $staff = atStaff();
+    atAsk(atMember());
+    $gone = ['done' => false, 'say' => 'Không tìm thấy yêu cầu này. Hãy tải lại trang.'];
+    DB::enableQueryLog();
+    DB::flushQueryLog();
+
+    $answers = [
+        app(TakeAiTopupRequest::class)->handle($staff, $typed),
+        app(CloseAiTopupRequest::class)->handle($staff, $typed, 'Xong'),
+        app(AiTopupDesk::class)->page($staff, AiTopupFilter::All, $typed),
+    ];
+    $asked = array_filter(array_column(DB::getQueryLog(), 'query'), fn (string $sql): bool => str_contains($sql, 'ai_topup_requests'));
+    DB::disableQueryLog();
+
+    expect($answers)->toBe([$gone, $gone, ['rows' => [], 'next' => null]])->and($asked)->toBe([]);
+})->with(['short' => ['x'], 'a zero byte' => ["01JFZ0000000000000000000A\0"], 'broken text' => ["\xC3\x28"], 'empty' => ['']]);
+
+it('finds a request by its ulid in small letters too', function (): void {
+    $staff = atStaff();
+    $first = atAsk(atMember())['request']['ulid'];
+    $second = atAsk(atMember(2), 2)['request']['ulid'];
+
+    expect(array_column(app(AiTopupDesk::class)->page($staff, AiTopupFilter::All, strtolower($second))['rows'], 'ulid'))->toBe([$first])
+        ->and(app(TakeAiTopupRequest::class)->handle($staff, strtolower($first))['done'])->toBeTrue()
+        ->and(app(CloseAiTopupRequest::class)->handle($staff, strtolower($first), 'Xong')['done'])->toBeTrue()
+        ->and(DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'like', 'billing.ai_topup.%')->pluck('meta')->map(fn (string $meta): string => json_decode($meta, true)['request'])->all())
+        ->toBe([$first, $first]);
+});
+
+it('tells the website\'s people who may send a request once the asker is no longer one of them', function (string $what, AiTopupKind $kind, string $sentence): void {
     $staff = atStaff();
     $asker = atMember();
-    $ulid = atAsk($asker)['request']['ulid'];
+    $holder = atMember();
+    atMember(1, ['entries.view']);
+    atMember(2);
+    atMember(1, ['settings.manage'], ['preferences' => ['notifications' => ['system.ai_topup_done' => ['in_app' => false, 'mail' => true]]]]);
+    $ulid = atAsk($asker, kind: $kind)['request']['ulid'];
     $admin = DB::connection('pgsql_admin');
     $what === 'left' ? $admin->table('model_has_roles')->where('model_id', $asker->id)->delete() : $admin->table('users')->where('id', $asker->id)->delete();
 
-    expect(app(CloseAiTopupRequest::class)->handle($staff, $ulid, 'Xong')['done'])->toBeTrue()
-        ->and(atBells('site_notifications'))->toBe([])->and(atMails())->toBe(0);
-})->with(['left', 'gone']);
+    expect(app(CloseAiTopupRequest::class)->handle($staff, $ulid, 'Đã cộng')['done'])->toBeTrue();
+
+    $bells = atBells('site_notifications');
+    expect(array_map(fn (object $bell): array => [$bell->site_id, $bell->user_id, $bell->kind], $bells))->toBe([[1, $holder->id, 'system.ai_topup_done']])
+        ->and((new SiteNotification)->forceFill(['kind' => $bells[0]->kind, 'data' => json_decode($bells[0]->data, true)])->summary())->toBe($sentence)
+        ->and(atMails())->toBe(0);
+})->with([
+    'taken off the website' => ['left', AiTopupKind::Words, 'Yêu cầu mua thêm từ AI của website đã xong: Đã cộng'],
+    'account gone' => ['gone', AiTopupKind::Images, 'Yêu cầu mua thêm ảnh AI của website đã xong: Đã cộng'],
+]);
+
+it('tells the asker alone while they are still on the website', function (): void {
+    $asker = atMember();
+    atMember();
+    app(CloseAiTopupRequest::class)->handle(atStaff(), atAsk($asker)['request']['ulid'], 'Xong');
+
+    expect(array_column(atBells('site_notifications'), 'user_id'))->toBe([$asker->id])->and(atMails())->toBe(1);
+});
+
+it('says how many other requests for the same thing the customer has open, and what became of the website and the customer', function (): void {
+    $staff = atStaff();
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('tenants')->insert(['ulid' => (string) Str::ulid(), 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('sites')->insert(['ulid' => (string) Str::ulid(), 'tenant_id' => 2, 'code' => 'cccccc', 'name' => 'C', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+    $add = fn (string $code, int $site, int $tenant, string $kind): bool => $admin->table('ai_topup_requests')->insert(['ulid' => (string) Str::ulid(), 'code' => $code, 'site_id' => $site, 'tenant_id' => $tenant, 'kind' => $kind]);
+    $read = fn (AiTopupFilter $filter = AiTopupFilter::All): array => array_column(app(AiTopupDesk::class)->page($staff, $filter)['rows'], null, 'code');
+
+    $add('MT-AAAAAA', 1, 1, 'words');
+    $closed = $read()['MT-AAAAAA']['ulid'];
+    expect($read()['MT-AAAAAA']['others_open'])->toBe(0);
+    app(CloseAiTopupRequest::class)->handle($staff, $closed, 'Xong');
+    $add('MT-BBBBBB', 1, 1, 'words');
+    $add('MT-CCCCCC', 2, 1, 'words');
+    $add('MT-DDDDDD', 1, 1, 'images');
+    $add('MT-EEEEEE', 3, 2, 'words');
+
+    expect(array_column($read(), 'others_open', 'code'))
+        ->toBe(['MT-EEEEEE' => 0, 'MT-DDDDDD' => 0, 'MT-CCCCCC' => 1, 'MT-BBBBBB' => 1, 'MT-AAAAAA' => 2])
+        ->and($read(AiTopupFilter::Done)['MT-AAAAAA']['others_open'])->toBe(2); // counted beyond the page's own filter
+
+    $state = fn (string $code): array => array_intersect_key($read()[$code], array_flip(['site_status', 'site_trashed', 'customer_status', 'customer_trashed']));
+    expect($state('MT-BBBBBB'))->toBe(['customer_status' => 'active', 'customer_trashed' => false, 'site_status' => 'active', 'site_trashed' => false]);
+    $admin->table('sites')->where('id', 1)->update(['deleted_at' => now()]);
+    $admin->table('sites')->where('id', 2)->update(['status' => 'suspended']);
+    $admin->table('tenants')->where('id', 1)->update(['status' => 'suspended']);
+    $admin->table('tenants')->where('id', 2)->update(['deleted_at' => now()]);
+    expect($state('MT-BBBBBB'))->toBe(['customer_status' => 'suspended', 'customer_trashed' => false, 'site_status' => 'active', 'site_trashed' => true])
+        ->and($state('MT-CCCCCC'))->toBe(['customer_status' => 'suspended', 'customer_trashed' => false, 'site_status' => 'suspended', 'site_trashed' => false])
+        ->and($state('MT-EEEEEE'))->toBe(['customer_status' => 'active', 'customer_trashed' => true, 'site_status' => 'active', 'site_trashed' => false]);
+});
 
 it('sends each channel as the asker chose', function (bool $bell, bool $mail): void {
     $asker = atMember(1, ['settings.manage'], ['preferences' => ['notifications' => ['system.ai_topup_done' => ['in_app' => $bell, 'mail' => $mail]]]]);
@@ -350,6 +469,7 @@ it('lists the requests newest first in pages, in as many statements for twenty r
         $add($n, 'done');
     }
     $add(24, 'new');
+    $add(25, 'new'); // the same customer's other website: the rows count each other
     [$first, $twenty] = $statements(fn (): array => $desk->page($staff, AiTopupFilter::All));
     $second = $desk->page($staff, AiTopupFilter::All, $first['next']);
 
@@ -358,9 +478,10 @@ it('lists the requests newest first in pages, in as many statements for twenty r
         ->and($first['rows'])->toHaveCount(20)->and($second['next'])->toBeNull()
         ->and($first['rows'][0])->not->toHaveKey('id')
         ->and($first['rows'][0]['customer'])->toBe('T1')->and($first['rows'][0]['site'])->toBe('A')
-        ->and(array_column($desk->page($staff)['rows'], 'ulid'))->toBe([$sent[23]])
-        ->and($desk->counts($staff))->toBe(['new' => 1, 'open' => 1, 'done' => 23])
-        ->and($desk->page($staff, AiTopupFilter::All, 'nothing')['rows'])->toBe([]);
+        ->and(array_column($desk->page($staff)['rows'], 'ulid'))->toBe([$sent[24], $sent[23]])
+        ->and(array_column($first['rows'], 'others_open'))->toBe([1, 1, ...array_fill(0, 18, 2)])
+        ->and($desk->counts($staff))->toBe(['new' => 2, 'open' => 2, 'done' => 23])
+        ->and($desk->page($staff, AiTopupFilter::All, (string) Str::ulid())['rows'])->toBe([]);
 });
 
 it('leads the staff\'s bell nowhere while the AI screen has no list of requests', function (string $role): void {

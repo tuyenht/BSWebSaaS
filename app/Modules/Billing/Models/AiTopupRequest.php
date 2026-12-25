@@ -12,12 +12,13 @@ use App\Modules\Tenancy\Models\Tenant;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Str;
 
 /**
  * GLOBAL table (D6): a customer's request for more AI words or images for one website (migration
  * 2200_01_01_000000 explains the columns). It has a site_id and no row-level security, so it is named in the
  * Billing module alone: the customer's side reads it through AiTopupRequests, the staff through AiTopupDesk,
- * and the three actions write it with the query builder. Nothing is mass-assignable.
+ * both asking for the right first, and the three actions write it with the query builder. Nothing is mass-assignable.
  *
  * @property int $id
  * @property string $ulid
@@ -48,6 +49,15 @@ final class AiTopupRequest extends Model
     /** @var list<string> */
     #[\Override]
     protected $guarded = ['*'];
+
+    /**
+     * What a page sent as a request's ulid, as the column holds it (capitals); null when it is no ulid: then it
+     * names no request and must not reach the database, which refuses some text with an error.
+     */
+    public static function key(string $typed): ?string
+    {
+        return Str::isUlid($typed) ? strtoupper($typed) : null;
+    }
 
     /** @return BelongsTo<Site, $this> a website in the trash keeps its name on the staff's list */
     public function site(): BelongsTo
