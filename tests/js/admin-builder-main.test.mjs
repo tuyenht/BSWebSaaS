@@ -89,7 +89,7 @@ test('with items to look at it asks once more for ten seconds; a double press is
     assert.deepEqual(calls, []);
     assert.equal(b.armed, true);
     assert.equal(b.tab, 'outline');
-    assert.deepEqual([b.toast.text, b.toast.tone], ['Còn 2 mục', 'warn']);
+    assert.deepEqual([b.toast.text, b.toast.tone, b.toast.fault], ['Còn 2 mục', 'warn', false]);
 
     t.mock.timers.tick(ARM_REST - 1);
     await b.runMain();
@@ -236,6 +236,7 @@ test('where the website does not stop at errors, the message says so', async (t)
     const { b } = open(t, { ask: 2 });
     b.$refs.live.dataset.pbSoft = '1';
     await b.runMain();
+    assert.deepEqual([b.toast.tone, b.toast.fault], ['warn', true]);
     assert.equal(b.toast.text, 'Còn 2 mục, chưa bật chặn');
 });
 

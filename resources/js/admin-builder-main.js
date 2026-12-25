@@ -52,7 +52,7 @@ export function mainParts() {
             askedSeq = ++this.toastSeq;
             askedV = this.$wire?.layoutVersion;
             const { pbParts = '', pbSoft } = this.$refs.live?.dataset ?? {};
-            this.toast = { text: this.say(pbSoft === '1' ? 'arm_toast_err' : 'arm_toast', { parts: pbParts }), tone: 'warn', seq: askedSeq };
+            this.toast = { text: this.say(pbSoft === '1' ? 'arm_toast_err' : 'arm_toast', { parts: pbParts }), tone: 'warn', fault: pbSoft === '1', seq: askedSeq };
             on.focus = !!this.$refs.main?.matches(':focus-visible');
             left = ARM;
             this.runTime();

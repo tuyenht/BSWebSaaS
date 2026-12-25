@@ -268,6 +268,17 @@ it('keeps the two messages about typing on the page until they are closed', func
     expect($html)->toContain("s.tone !== 'error' && ! s.sticky");
 });
 
+it('gives a warning its own icon, and a warning about errors the error’s, one icon each', function (): void {
+    $kept = Blade::render('<x-bs-admin::toast state="toast" dismiss="toastOff" />');
+    $plain = Blade::render('<x-bs-admin::toast message="Còn 2 mục" tone="warn" dismiss="toastOff" />');
+    $path = fn (string $icon): string => (string) preg_replace('/.*? d="([^"]+)".*/s', '$1', Blade::render('<x-bs-admin::icon name="'.$icon.'" />'));
+
+    expect($kept)->toMatch('/x-show="s\\.tone === \'warn\' && ! s\\.fault">\\s*<svg[^>]*>.*?'.preg_quote($path('ri-alert'), '/').'/s')
+        ->toMatch('/x-show="s\\.tone === \'error\' \\|\\| s\\.fault">\\s*<svg[^>]*>.*?'.preg_quote($path('ri-error-warning'), '/').'/s')
+        ->toContain("! ['error', 'info', 'warn'].includes(s.tone)")
+        ->and($plain)->toContain($path('ri-alert'))->not->toContain($path('ri-check'));
+});
+
 it('says on a hidden block’s row that visitors do not get it', function (): void {
     $rows = fn (bool $disabled): string => view('admin::livewire.entries.partials.block-rows', [
         'blocks' => [['type' => 'cta', 'props' => []] + ($disabled ? ['disabled' => true] : [])],
