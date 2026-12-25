@@ -175,6 +175,16 @@ it('reads the move to a new phone as a calm notice leading to the reader\'s own 
         ->toBe(['url' => route('platform.account', ['tab' => 'security'], false).'#ac-h-tfa', 'act' => 'Mở Bảo mật tài khoản']);
 });
 
+it('reads a passkey that signs in alone now as a new way to sign in', function (): void {
+    $me = nbMember();
+    nbNotice($me, 1, 'security.two_factor_disabled', ['sentence' => 'passkey_alone', 'at' => '13/11/2026 11:00', 'host' => 'a.test']);
+
+    expect(app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($me)->test(NotificationBell::class)->call('load')->html()))
+        ->toContain('Một khóa truy cập cho a.test của tài khoản đã qua bước 2 bằng vân tay, khuôn mặt hoặc mã PIN lúc 13/11/2026 11:00. Từ nay khóa này đăng nhập thẳng, không cần mật khẩu.')
+        ->toContain('data-t="warn"')->not->toContain('data-t="danger"')
+        ->toContain('href="/admin/account?tab=security#ac-h-pk"');
+});
+
 it('marks one notice read when opened and follows its address', function (): void {
     $me = nbMember();
     $entry = (string) Str::ulid();

@@ -89,12 +89,21 @@
         @php $spec = is_array($fgSchema[$prop] ?? null) ? $fgSchema[$prop] : []; @endphp
         {{-- an @if, not @continue: Livewire then keeps each field's place, so a field that comes or goes with
              the source never hands its input to the next one --}}
-        @if (! \App\Modules\Admin\Support\Builder\ProductPicker::idle($block['type'], $prop, is_array($block['props'] ?? null) ? $block['props'] : []))
+        @if (! \App\Modules\Admin\Support\Builder\ProductPicker::idle($block['type'], $prop, is_array($block['props'] ?? null) ? $block['props'] : [])
+            && ! \App\Modules\Admin\Support\Builder\EntryPicker::idle($block['type'], $prop, is_array($block['props'] ?? null) ? $block['props'] : []))
         @if (\App\Modules\Admin\Support\Builder\ProductPicker::picks($block['type'], $prop))
             {{-- only a hand-picked grid shows its list (board 27); the saved keys stay under any other source --}}
             @if (\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES) === 'picked')
                 @include('admin::livewire.entries.partials.builder.product-picker')
             @endif
+        @elseif (\App\Modules\Admin\Support\Builder\EntryPicker::picks($block['type'], $prop))
+            @if (\App\Modules\Cms\Components\EntryGridComponent::picked(is_array($block['props'] ?? null) ? $block['props'] : []))
+                @include('admin::livewire.entries.partials.builder.entry-picker')
+            @endif
+        @elseif ($block['type'] === 'entry_grid' && $prop === 'source')
+            @include('admin::livewire.entries.partials.builder.entry-source')
+        @elseif ($block['type'] === 'entry_grid' && $prop === 'offset')
+            @include('admin::livewire.entries.partials.builder.entry-offset')
         @elseif (($spec['type'] ?? 'text') === 'list')
             @php
                 $listItems = is_array($block['props'][$prop] ?? null) ? $block['props'][$prop] : [];
@@ -109,7 +118,8 @@
                 $isStat = is_array($spec['of'] ?? null) && ! isset($spec['of']['type']) && isset($spec['of']['kind'], $spec['of']['value']);
             @endphp
             <fieldset class="prop-list m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0" wire:key="list-{{ $i }}-{{ $prop }}">
-                <legend class="mb-1 p-0 text-body font-semibold text-text-strong">{{ \App\Modules\Admin\Support\Builder\PropLabel::for($prop) }}</legend>
+                {{-- a group of one list is named after it: the legend is then only read --}}
+                <legend @class(['mb-1 p-0 text-body font-semibold text-text-strong', 'sr-only' => $fgChrome && $fg['key'] === 'list' && count($fg['props']) === 1])>{{ \App\Modules\Admin\Support\Builder\PropLabel::for($prop, $block['type']) }}</legend>
                 @if ($rows)
                     <div x-show="itemAt({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }}) >= 0" style="display: none">
                         <button type="button" class="pb-ib" x-on:click="itemsAll({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($prop) }})">
@@ -253,6 +263,9 @@
         </div>
     @endif
   @endforeach
+  @if (($grouped ?? false) && $block['type'] === 'branches')
+      <p class="m-0 text-caption text-text-muted">{{ __('entries.pb.branches_from') }}</p>
+  @endif
 </div>
 @if ($grouped ?? false)
 </div>
