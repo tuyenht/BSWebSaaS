@@ -952,9 +952,10 @@
     }
     :root[data-layout='twocolumn'] .admin-sidebar nav ul ul a { border-radius: 6px; }
 
-    /* 1024-1279px, the icons-only size, and a page whose entry has no list: the second column opens over the page */
+    /* 1024-1279px and the icons-only size: the second column opens over the page */
     :root[data-layout='twocolumn'] .admin-sidebar[data-column-over] { width: 312px; box-shadow: 6px 0 34px rgb(15 18 30 / 0.32); }
     :root[data-layout='twocolumn'] .admin-sidebar[data-column-over] .nav-column { display: block; }
+    .admin-sidebar[data-column-over] .nav-column-logo > a { pointer-events: none; } /* the menu button is under it: a press closes the column */
     :root[data-layout='twocolumn'] .admin-sidebar[data-column-over] nav > ul > li[data-chosen] > div > ul { display: block !important; }
 }
 /* Full size: the second column stands beside the page. Compact, or a settings page's fold: icons only, as below

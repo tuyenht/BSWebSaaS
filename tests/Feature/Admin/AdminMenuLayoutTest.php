@@ -103,8 +103,8 @@ it('leaves the second column out on a page whose entry has no list', function ()
 
     expect(amlLists($dom))->toBeGreaterThan(1)
         ->and($dom->querySelector('#admin-sidebar')?->hasAttribute('data-column'))->toBeFalse()
-        // the column stands beside the page only where the page's own entry has a list
-        ->and($dom->querySelector('#admin-sidebar')?->getAttribute(':data-column'))->toBe("home !== '' ? '' : null")
+        // no list is chosen, so no room is kept for one until the member asks for it
+        ->and($dom->querySelector('#admin-sidebar')?->getAttribute(':data-column'))->toBe("group !== '' ? '' : null")
         ->and($dom->querySelectorAll('#admin-sidebar li[data-chosen]')->length)->toBe(0)
         ->and($dom->querySelector('#admin-sidebar nav > ul > li > a[aria-current]'))->not->toBeNull();
 });

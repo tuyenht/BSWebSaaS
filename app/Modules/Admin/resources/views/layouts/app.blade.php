@@ -92,7 +92,7 @@
         x-on:bs-nav-fold.window="toggleColumn($event.detail)"
         x-on:livewire:navigating.document="unfit()"
         @keydown.escape.window="escaped()"
-        @if ($chosenGroup !== '') data-column @endif :data-column="home !== '' ? '' : null"
+        @if ($chosenGroup !== '') data-column @endif :data-column="group !== '' ? '' : null"
         :data-column-over="column ? '' : null"
         x-trap.noscroll.noautofocus="(open && mobile) || column"
         :role="(open && mobile) || column ? 'dialog' : null"
@@ -114,9 +114,12 @@
         </div>
 
         {{-- Two columns: what stands above the chosen entry's list: the full logo in the top bar's height and the entry's
-             name, which its list carries too. The rail's icons name themselves in one bubble (hover and focus). --}}
+             name, which its list carries too. Over the page the column lies on the menu button: a second press on that spot
+             closes it. The rail's icons name themselves in one bubble (hover and focus). --}}
         <div class="nav-column" aria-hidden="true">
-            <a href="{{ route('admin.dashboard') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.dashboard') }}" tabindex="-1" class="nav-column-logo"><x-bs-admin::brand-logo /></a>
+            <div class="nav-column-logo" @click="column && close()">
+                <a href="{{ route('admin.dashboard') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.dashboard') }}" tabindex="-1"><x-bs-admin::brand-logo /></a>
+            </div>
             <p class="nav-column-title" x-text="names[group] ?? ''">{{ $groupNames[$chosenGroup] ?? '' }}</p>
         </div>
         <span class="nav-tip rounded bg-gray-900 px-2 py-1 text-caption text-white shadow-card" x-show="tip !== ''" x-cloak x-text="tip" :style="{ top: tipTop + 'px', left: tipLeft + 'px' }" aria-hidden="true"></span>

@@ -281,12 +281,30 @@ test('crossing 1024px closes the drawer and tells the shell which side it is on'
     assert.deepEqual([menu.mobile, menu.shape], [false, 'horizontal']);
 });
 
-test('two columns on a page whose entry has no list: every list opens over the page, and the menu button keeps no size', () => {
+test('two columns at full size on a page whose entry has no list: a list stands beside the page, and the menu button keeps no size', () => {
+    layout = 'twocolumn';
+    menu.group = menu.home = '';
+    assert.equal(menu.columnShown, false, 'no list chosen, no room taken');
+    menu.toggleColumn(null);
+    assert.deepEqual([menu.group, menu.columnShown, menu.column], ['pages', true, false], 'the first list, beside the page');
+    menu.toggleColumn(null);
+    assert.deepEqual([menu.group, menu.columnShown], ['', false]);
+    menu.choose('posts', top('posts'));
+    assert.deepEqual([menu.columnShown, menu.column], [true, false], 'an entry pressed opens its list the same way');
+    menu.toggleColumn(null);
+    menu.toggleColumn(null);
+    assert.deepEqual([menu.group, menu.columnShown], ['posts', true], 'the list chosen last comes back');
+    menu.toggleColumn(null);
+    assert.deepEqual([menu.columnShown, theme.folded, theme.toggled], [false, false, 0], 'the size choice is as it was');
+});
+
+test('two columns, only the icons, on a page whose entry has no list: every list opens over the page, and the menu button keeps no size', () => {
     layout = 'twocolumn';
     const fold = document.getElementById('fold');
-    for (const folded of [false, true]) {
+    for (const [folded, wide] of [[true, true], [false, false]]) {
         theme.folded = folded;
-        menu.group = menu.home = '';
+        menu.wide = wide;
+        menu.group = menu.home = menu.last = '';
         assert.deepEqual([menu.beside, menu.columnShown], [false, false]);
         menu.toggleColumn(fold);
         assert.deepEqual([menu.group, menu.column, menu.columnShown, menu.from], ['pages', true, true, fold], 'the first list, over the page');

@@ -32,6 +32,7 @@ export function bsAdminMenu(group = '', names = {}) {
     return {
         group,
         home: group,
+        last: '',
         names,
         tip: '',
         tipTop: 0,
@@ -107,10 +108,10 @@ export function bsAdminMenu(group = '', names = {}) {
         },
 
         // ---- Two columns: the menu's size choice is the second column. Full size from 1280px: it stands beside the
-        // page. Compact (or a settings page's fold), below 1280px, and on a page whose entry has no list: only the
-        // icons, a list opens over the page ----
+        // page, on a page whose entry has no list from the first list asked for. Compact (or a settings page's fold),
+        // and below 1280px: only the icons, a list opens over the page ----
         get beside() {
-            return this.wide && this.home !== '' && !this.$store.adminTheme.folded;
+            return this.wide && !this.$store.adminTheme.folded;
         },
 
         get columnShown() {
@@ -132,17 +133,20 @@ export function bsAdminMenu(group = '', names = {}) {
             }
         },
 
-        // ☰. From 1280px it is the size choice, kept as in the vertical layout. Where no column stands beside the page
-        // (below 1280px, or the page's entry has no list) it opens and closes one over the page and keeps nothing: the
-        // list chosen last, else the first. A menu without any list has nothing to show.
+        // ☰. From 1280px it is the size choice, kept as in the vertical layout. Below 1280px, and on a page whose entry
+        // has no list, it opens and closes a list and keeps nothing: the one chosen last, else the first. A menu
+        // without any list has nothing to show.
         toggleColumn(button) {
-            const key = this.group || Object.keys(this.names)[0];
+            const key = this.group || this.last || Object.keys(this.names)[0];
             if (!key) {
                 return;
             }
             if (this.wide && this.home !== '') {
                 this.column = false;
                 this.$store.adminTheme.toggleSidebar();
+            } else if (this.beside) {
+                this.last = key;
+                this.group = this.group === '' ? key : '';
             } else if (this.columnShown) {
                 this.close();
             } else {
