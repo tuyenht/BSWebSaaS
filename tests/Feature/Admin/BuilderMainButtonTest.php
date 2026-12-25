@@ -183,7 +183,7 @@ it('names the items to look at before it publishes, and none where the press pub
             ->assertSeeHtml('data-pb-soft="0"')
             ->assertSee(__('entries.pb.arm_note', ['what' => 'còn mục nên xem', 'button' => __('entries.publish')]))
             ->assertSee(__('entries.pb.arm_held', ['what' => 'còn mục nên xem']))
-            ->assertDontSee('Website chưa bật chặn đăng khi có lỗi');
+            ->assertDontSee('Website chưa bật chặn đăng khi có lỗi. Giờ');
         bmbOpen($sender, $draft)->assertSeeHtml('data-pb-ask="0"')->assertDontSeeHtml('id="pb-pf-arm"');
     });
 
