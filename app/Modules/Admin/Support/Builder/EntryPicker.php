@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\Search\SearchContext;
 use App\Modules\Admin\Support\Search\SearchQuery;
 use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentSection;
@@ -142,7 +143,11 @@ final class EntryPicker
         [$unhidden, $unhiddenBindings] = app(HiddenSections::class)->postsSql();
         $query->selectRaw($open.' as open', $openBindings)
             ->selectRaw('exists (select 1 from entries e where e.site_id = entries.site_id and e.id = entries.id'.$unhidden.') as unhidden', $unhiddenBindings);
-        $query->selectRaw("exists (select 1 from entry_translations here where here.site_id = entries.site_id and here.entry_id = entries.id and here.locale = ? and here.status = 'published') as translated", [$locale]);
+        $query->selectSub(EntryGridComponent::publishedVersion(EntryTranslation::query())
+            ->whereColumn('entry_translations.entry_id', 'entries.id')
+            ->where('entry_translations.locale', $locale)
+            ->selectRaw('1')
+            ->limit(1), 'translated');
         if ($allowed) {
             [$mine, $mineBindings] = $this->mineSql();
             $query->selectRaw($mine.' as mine', $mineBindings);
@@ -257,7 +262,7 @@ final class EntryPicker
      * Narrows to the posts whose titles, in any language, hold a word starting with each needle. The word
      * index is never read whole, as in the other title searches (SearchContext): each needle is counted up
      * to GATHER; with the rarest under it only the posts that word names are tested, else the newest WALK
-     * published posts are.
+     * published posts this member may see are.
      *
      * @param  Builder<Entry>  $query
      * @param  list<string>  $needles
@@ -283,7 +288,10 @@ final class EntryPicker
 
         $list = '{'.implode(',', $locales).'}';
         if (SearchContext::walks($counts)) {
-            $query->whereRaw("entries.id = any (array(select e.id from entries e where e.site_id = ? and e.type = 'post' and e.status = 'published' and e.deleted_at is null order by e.published_at desc nulls last, e.id desc limit ?))", [$site, self::WALK]);
+            // the member's own condition goes inside, before the limit: their older posts are not pushed out
+            // by everyone else's newer ones (`entries` in it names the sub-read's own table)
+            [$mine, $mineBindings] = $this->mineSql();
+            $query->whereRaw("entries.id = any (array(select entries.id from entries where entries.site_id = ? and entries.type = 'post' and entries.status = 'published' and entries.deleted_at is null and {$mine} order by entries.published_at desc nulls last, entries.id desc limit ?))", [$site, ...$mineBindings, self::WALK]);
         } else {
             [$range, $values] = WordRange::of('w.word', $needles[SearchContext::rarest($counts)]);
             $query->whereRaw("entries.id = any (array(select w.entry_id from entry_search_words w where w.site_id = ? and w.locale = any (?::text[]) and {$range} and w.weight = ?))", [$site, $list, ...$values, SiteSearchWords::TITLE]);

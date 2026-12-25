@@ -1,5 +1,7 @@
 <?php
 
+use App\Modules\Admin\Support\Builder\ListCount;
+use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
@@ -308,5 +310,47 @@ it('asks a picked block for no category before publishing', function (): void {
 
         expect($gone([]))->toBeTrue()
             ->and($gone(['source' => 'picked']))->toBeFalse();
+    });
+});
+
+it('counts a picked list for the panel by the language it is asked in', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $one = egpPost(1);
+        $both = egpPost(2);
+        $both->translations()->create(['locale' => 'en', 'title' => 'Live words', 'slug' => 'live-words', 'status' => 'published', 'body' => ['blocks' => []]]);
+        $props = ['source' => 'picked', 'entry_keys' => [$one->ulid, $both->ulid]];
+
+        expect(app(ListCount::class)->of('entry_grid', $props, 'vi'))->toBe(2)
+            ->and(app(ListCount::class)->of('entry_grid', $props, 'en'))->toBe(1);
+    });
+});
+
+it('checks picked lists in each language, with as many reads for many grids as for one', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $posts = [egpPost(1)->ulid, egpPost(2)->ulid, egpPost(3)->ulid];
+        $products = array_map(static fn (): string => (string) Product::query()->create(['status' => 'published', 'published_at' => now()->subMinute()])->ulid, range(1, 3));
+        $post = static fn (string $key): array => ['type' => 'entry_grid', 'props' => ['source' => 'picked', 'entry_keys' => [$key]]];
+        $product = static fn (string $key): array => ['type' => 'product_grid', 'props' => ['source' => 'picked', 'product_keys' => [$key]]];
+        $checklist = app(PublishChecklist::class);
+        $reads = static function (array $bodies) use ($checklist): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $checklist->check($bodies);
+            $count = count(DB::getQueryLog());
+            DB::disableQueryLog();
+
+            return $count;
+        };
+        $one = ['vi' => [$post($posts[0]), $product($products[0])]];
+        $many = [...array_map($post, $posts), ...array_map($product, $products)];
+        $checklist->check($one);   // what is read once and kept
+
+        expect($reads(['vi' => $many, 'en' => $many]))->toBe($reads($one));
+
+        // no post has an English version; the products are drawn in both
+        $empty = Str::after(__('entries.pf.picked_posts_empty', ['block' => '|']), '|');
+        $warned = array_filter($checklist->check(['vi' => $many, 'en' => $many]), static fn (array $item): bool => str_contains($item['text'], $empty));
+
+        expect(array_map(static fn (array $item): string => $item['locale'].$item['index'], array_values($warned)))->toBe(['en0', 'en1', 'en2']);
     });
 });

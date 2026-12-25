@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\BoundSources;
 use App\Modules\Admin\Support\Builder\EntryPicker;
+use App\Modules\Admin\Support\Search\SearchContext;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Models\Entry;
@@ -10,6 +11,7 @@ use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -362,5 +364,50 @@ it('pastes without a word about what the present source does not use', function 
             ->call('pasteBlock')
             ->assertDispatched('bs-toast', text: 'Đã dán khối: '.__('entries.block.entry_grid'));
         expect($c->get('blocks.1.props.entry_keys'))->toBe([]);
+    });
+});
+
+/** Makes every word that starts with «truc» too common to start a search from. */
+function epkCommonWord(Entry $entry): void
+{
+    DB::statement("insert into entry_search_words (site_id, locale, word, entry_id, weight)
+        select 1, 'vi', 'truc' || lpad(g::text, 5, '0'), ?, 3 from generate_series(1, ?) as g", [$entry->id, SearchContext::GATHER + 1]);
+}
+
+it('finds a post by a title in another language, and only with every word typed', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteLocale::query()->create(['locale' => 'en', 'enabled' => true, 'is_public' => false, 'is_default' => false]);
+        $post = epkPost('Trục vít');
+        $post->translations()->create(['locale' => 'en', 'title' => 'Worm gear', 'slug' => 'worm-gear', 'status' => 'published', 'body' => ['blocks' => []]]);
+        Auth::login(epkMember());
+        $found = static fn (string $typed): array => array_column(app(EntryPicker::class)->results($typed, [], 'vi'), 'name');
+
+        expect($found('worm'))->toBe(['Trục vít'])
+            ->and($found('truc vit'))->toBe(['Trục vít'])
+            ->and($found('truc khongco'))->toBe([]);
+    });
+});
+
+it('finds posts by a word too common to start from', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        epkCommonWord(epkPost('Trục vít'));
+        epkPost('Bánh răng');
+        Auth::login(epkMember());
+
+        expect(array_column(app(EntryPicker::class)->results('truc', [], 'vi'), 'name'))->toBe(['Trục vít']);
+    });
+});
+
+it('finds a member\'s own older post by a common word, however many newer posts others have', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = epkMember(['entries.create', 'entries.edit.own']);
+        $mine = epkPost('Trục cũ của tôi', author: $user->id);
+        $mine->forceFill(['published_at' => now()->subMonth()])->save();
+        DB::statement("insert into entries (ulid, site_id, type, status, created_at, updated_at, published_at)
+            select 'H' || lpad(g::text, 25, '0'), 1, 'post', 'published', now(), now(), now() - g * interval '1 second' from generate_series(1, ?) as g", [EntryPicker::WALK]);
+        epkCommonWord(epkPost('Của người khác'));
+        Auth::login($user);
+
+        expect(array_column(app(EntryPicker::class)->results('truc', [], 'vi'), 'name'))->toBe(['Trục cũ của tôi']);
     });
 });

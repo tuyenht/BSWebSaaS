@@ -21,6 +21,7 @@ use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -266,6 +267,53 @@ final readonly class EntryGridComponent implements Component
     }
 
     /**
+     * The valid keys of one saved list, as a hand-picked block reads them.
+     *
+     * @return list<string>
+     */
+    public static function pickedKeys(mixed $keys): array
+    {
+        return self::keys($keys);
+    }
+
+    /**
+     * Of these picked keys (of any number of lists), the posts visitors may read, each with the languages it
+     * has a published version in: a block in one of those languages draws it. One query.
+     *
+     * @param  list<string>  $keys
+     * @return array<string, list<string>>
+     */
+    public function publishedLanguages(array $keys): array
+    {
+        if ($keys === []) {
+            return [];
+        }
+        $versions = self::publishedVersion(EntryTranslation::query())
+            ->whereColumn('entry_translations.entry_id', 'entries.id')
+            ->selectRaw("string_agg(entry_translations.locale, ',')");
+
+        $languages = [];
+        foreach ($this->published()->whereIn('entries.ulid', $keys)->select('entries.ulid')->selectSub($versions, 'languages')->toBase()->get() as $row) {
+            $languages[strtoupper(Cast::string($row->ulid ?? null))] = explode(',', Cast::string($row->languages ?? null));
+        }
+
+        return $languages;
+    }
+
+    /**
+     * Narrows language versions to those visitors may read: the one rule of "published in this language".
+     *
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $versions
+     * @return Builder<TModel>
+     */
+    public static function publishedVersion(Builder $versions): Builder
+    {
+        return $versions->where('status', 'published');
+    }
+
+    /**
      * The picked keys that name a post of this website, published or not and not in the trash, upper case,
      * in the list's order: what a block copied from elsewhere keeps when it is pasted. One query.
      *
@@ -335,7 +383,7 @@ final readonly class EntryGridComponent implements Component
      */
     private function readableIn(string $locale): Builder
     {
-        return $this->published()->whereHas('translations', static fn (Builder $query) => $query->where('locale', $locale)->where('status', 'published'));
+        return $this->published()->whereHas('translations', static fn (Builder $query) => self::publishedVersion($query)->where('locale', $locale));
     }
 
     /**
@@ -440,8 +488,9 @@ final readonly class EntryGridComponent implements Component
      * The job look: the newest posts of the category and of the sub-categories below it (one level) as
      * cards with their short facts and badge. With `tabs: filter` and at least two sub-categories that
      * hold a shown post, `filter` lists those as buttons (the script hides the cards of the others; without
-     * it every card shows). `count` is the whole branch, never the chosen button: read with a limit of
-     * COUNT_CAP + 1, so a long list never costs a full COUNT and prints as "100+".
+     * it every card shows). `count` is the whole branch less the posts skipped, never the chosen button: read
+     * with a limit of COUNT_CAP + 1 past those skipped, so a long list never costs a full COUNT and prints as
+     * "100+".
      *
      * @param  array<string, mixed>  $props
      * @return array<string, mixed>
@@ -523,7 +572,8 @@ final readonly class EntryGridComponent implements Component
             'display' => null,
             'jobs' => [
                 'count' => $counted !== '' && $counted !== '0' && $template !== '' ? str_replace('{n}', $counted, $template) : '',
-                // "All" labels the cards drawn, so its number is theirs (the count line holds the branch).
+                // "All" labels the cards drawn, so its number is theirs (the count line holds $counted: for a
+                // category, the branch less the posts skipped).
                 'total' => (string) $entries->count(),
                 'chips' => $chips,
             ],

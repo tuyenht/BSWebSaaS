@@ -21,7 +21,7 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
-use App\Modules\Theme\Components\CountsList;
+use App\Modules\Theme\Components\DrawsPickedList;
 use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Components\SlideButtons;
@@ -48,11 +48,10 @@ use Illuminate\Support\Facades\DB;
  * What the save already refuses (a type the website does not know, an unsafe link, a malformed button,
  * a block only a slot may hold) cannot be in a stored body, so it is not checked again.
  *
- * At most five queries, each only when a block needs it, all inside the site's RLS: picture descriptions,
- * forms, categories, addresses, shared blocks (the errors alone: at most three). A link to a place none of the
+ * At most seven queries, each only when a block needs it, all inside the site's RLS: picture descriptions,
+ * forms, categories, addresses, shared blocks, hand-picked posts, hand-picked products (the errors alone: at most three). A link to a place none of the
  * page's own blocks is asks PageAnchors, which may read the shared blocks' bodies and the layout's slots. The
  * platform's name, which the sample texts carry, may add one read when its shared copy (PlatformBrand) has run out.
- * Each hand-picked list adds one read, to learn whether it draws anything (not asked for the errors alone).
  *
  * @phpstan-type Item array{level: 'err'|'warn', locale: string, index: int|null, text: string, at?: string}
  */
@@ -197,7 +196,7 @@ final readonly class PublishChecklist
                 $this->links($out, $locale, $index, $name, $type, $props, $refs, $warn);
                 if ($warn) {
                     $this->quality($out, $locale, $index, $name, $type, $props, $refs, $heroes);
-                    $this->pickedList($out, $locale, $index, $name, $type, $props);
+                    $this->pickedList($out, $locale, $index, $name, $type, $props, $refs);
                     foreach ($lost[$index] ?? [] as [$anchor, $label]) {
                         $out[] = self::item('warn', $locale, $index, $label === ''
                             ? __('entries.pf.anchor_gone_bare', ['block' => $name, 'anchor' => $anchor])
@@ -298,18 +297,34 @@ final readonly class PublishChecklist
      *
      * @param  list<Item>  $out
      * @param  array<array-key, mixed>  $props
+     * @param  array{posts: array<string, list<string>>, products: array<string, true>}  $refs
      */
-    private function pickedList(array &$out, string $locale, int $index, string $name, string $type, array $props): void
+    private function pickedList(array &$out, string $locale, int $index, string $name, string $type, array $props, array $refs): void
     {
         if ($type === 'entry_grid' && EntryGridComponent::picked($props)
-            && app(EntryGridComponent::class)->countPicked($props['entry_keys'] ?? null, $locale) === 0) {
+            && array_filter(EntryGridComponent::pickedKeys($props['entry_keys'] ?? null), static fn (string $key): bool => in_array($locale, $refs['posts'][$key] ?? [], true)) === []) {
             $out[] = self::item('warn', $locale, $index, __('entries.pf.picked_posts_empty', ['block' => $name]));
         }
-        $block = $type === 'product_grid' && SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) === 'picked'
-            ? $this->components->get($type) : null;
-        if ($block instanceof CountsList && $block->listCount(array_filter($props, is_string(...), ARRAY_FILTER_USE_KEY)) === 0) {
+        $block = $this->pickedProducts($type, $props);
+        if ($block !== null
+            && array_filter($block->pickedKeys($props['product_keys'] ?? null), static fn (string $key): bool => isset($refs['products'][$key])) === []) {
             $out[] = self::item('warn', $locale, $index, __('entries.pf.picked_products_empty', ['block' => $name]));
         }
+    }
+
+    /**
+     * The product grid's component when this block is one with its products picked by hand.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    private function pickedProducts(string $type, array $props): ?DrawsPickedList
+    {
+        if ($type !== 'product_grid' || ! $this->components->has($type) || SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) !== 'picked') {
+            return null;
+        }
+        $block = $this->components->get($type);
+
+        return $block instanceof DrawsPickedList ? $block : null;
     }
 
     /**
@@ -478,11 +493,11 @@ final readonly class PublishChecklist
     }
 
     /**
-     * What the rules need from the database, read once for every language and block: at most five
+     * What the rules need from the database, read once for every language and block: at most seven
      * queries (three for the errors alone), each only when a block asks.
      *
      * @param  array<string, array<int, array<array-key, mixed>>>  $bodies
-     * @return array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>}
+     * @return array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>, posts: array<string, list<string>>, products: array<string, true>}
      */
     private function references(array $bodies, bool $warn): array
     {
@@ -493,6 +508,9 @@ final readonly class PublishChecklist
         $ulids = [];
         $media = [];
         $paths = [];
+        $posts = [];
+        $products = [];
+        $grid = null;
         foreach ($bodies as $locale => $blocks) {
             foreach ($blocks as $block) {
                 $type = Cast::string($block['type'] ?? '');
@@ -512,6 +530,14 @@ final readonly class PublishChecklist
                     }
                 } elseif ($type === 'reusable_ref' && is_string($props['block'] ?? null)) {
                     $ulids[strtoupper($props['block'])] = true;
+                }
+                if ($warn && $type === 'entry_grid' && EntryGridComponent::picked($props)) {
+                    $posts += array_flip(EntryGridComponent::pickedKeys($props['entry_keys'] ?? null));
+                }
+                $picker = $warn ? $this->pickedProducts($type, $props) : null;
+                if ($picker !== null) {
+                    $grid = $picker;
+                    $products += array_flip($picker->pickedKeys($props['product_keys'] ?? null));
                 }
                 if ($warn && $this->components->has($type)) {
                     foreach ($this->pictures($this->components->schemaFor($type), $props) as [$id]) {
@@ -533,6 +559,8 @@ final readonly class PublishChecklist
             'alts' => $media === [] ? [] : Media::query()->whereIn('id', array_keys($media))->get(['id', 'alt'])
                 ->mapWithKeys(static fn (Media $m): array => [$m->id => array_map(Cast::string(...), $m->alt)])->all(),
             'paths' => $paths === [] ? [] : $this->openPaths(array_map(strval(...), array_keys($paths))),
+            'posts' => $posts === [] ? [] : app(EntryGridComponent::class)->publishedLanguages(array_map(strval(...), array_keys($posts))),
+            'products' => $grid === null ? [] : array_fill_keys($grid->drawnKeys(array_map(strval(...), array_keys($products))), true),
         ];
     }
 
