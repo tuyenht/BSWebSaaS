@@ -119,7 +119,9 @@
                                     @if ($group !== 'heavy')<span class="min-w-0 text-text-muted">{{ $t('group_'.$group.'_note') }}</span>@endif
                                 </div>
                                 @foreach ($keys as $key)
-                                    @php($why = $offer['jobs'][$key]['why'])
+                                    @php
+                                        $why = $offer['jobs'][$key]['why'];
+                                    @endphp
                                     <label wire:key="up-job-{{ $key }}" class="flex min-h-control cursor-pointer items-start gap-2.5 rounded border px-3 py-2.5 has-disabled:cursor-not-allowed has-disabled:opacity-60 has-focus-visible:outline-2 has-focus-visible:outline-primary"
                                            x-bind:class="has('{{ $key }}') ? @js($group === 'heavy' ? 'border-warning-text bg-warning-soft' : 'border-primary-text bg-primary-soft') : 'border-border bg-surface'">
                                         <input type="checkbox" data-up-job="{{ $key }}" class="mt-0.5 size-[1.125rem] shrink-0 accent-primary" x-bind:checked="has('{{ $key }}')" x-bind:disabled="off('{{ $key }}') !== ''" x-on:change="toggle('{{ $key }}')" @disabled($why !== '')>
@@ -158,7 +160,9 @@
                         <span class="min-w-0">{{ $view['status'] === 'queued' ? $t('queued') : $t('running', ['n' => count($jobs)]) }}</span>
                     </p>
                     @foreach ($jobs as $i => $job)
-                        @php($state = match (true) { $i === $writing => 'writing', $job['state'] === 'nothing' => 'done', default => $job['state'] })
+                        @php
+                            $state = match (true) { $i === $writing => 'writing', $job['state'] === 'nothing' => 'done', default => $job['state'] };
+                        @endphp
                         <div wire:key="up-run-{{ $job['key'] }}" class="flex items-center gap-2.5 rounded border border-border bg-surface px-3 py-2.5">
                             <x-bs-admin::icon :name="['writing' => 'ri-loader-4', 'done' => 'ri-checkbox-circle-fill', 'failed' => 'ri-error-warning-fill'][$state] ?? 'ri-time'" :class="$icon.(['writing' => ' animate-spin text-primary-text motion-reduce:animate-none', 'done' => ' text-success-text', 'failed' => ' text-danger-text'][$state] ?? ' text-text-muted')" />
                             <span class="min-w-0 flex-1 text-small text-text-strong">{{ $name($job['key']) }}</span>
