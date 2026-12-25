@@ -5071,6 +5071,7 @@
     "entries.opt_sort_newest": "Mới nhất trước",
     "entries.opt_sort_oldest": "Cũ nhất trước",
     "entries.product_pick_gone": "Sản phẩm này không còn hoặc đã thôi đăng. Hãy bỏ khỏi danh sách hoặc chọn sản phẩm khác.",
+    "entries.product_pick_untranslated": "Sản phẩm này chưa có bản :lang trên website nên không hiện ở ngôn ngữ này.",
     "entries.opt_image_focus_center": "Giữa",
     "entries.opt_image_focus_top": "Phía trên",
     "entries.opt_image_focus_bottom": "Phía dưới",

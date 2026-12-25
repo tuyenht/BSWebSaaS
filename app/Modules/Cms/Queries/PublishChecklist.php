@@ -303,7 +303,7 @@ final readonly class PublishChecklist
      *
      * @param  list<Item>  $out
      * @param  array<array-key, mixed>  $props
-     * @param  array{posts: array<string, list<string>>, products: array<string, true>}  $refs
+     * @param  array{posts: array<string, list<string>>, products: array<string, list<string>>}  $refs
      */
     private function pickedList(array &$out, string $locale, int $index, string $name, string $type, array $props, array $refs): void
     {
@@ -313,7 +313,7 @@ final readonly class PublishChecklist
         }
         $block = $this->pickedProducts($type, $props);
         if ($block !== null
-            && array_filter($block->pickedKeys($props['product_keys'] ?? null), static fn (string $key): bool => isset($refs['products'][$key])) === []) {
+            && array_filter($block->pickedKeys($props['product_keys'] ?? null), static fn (string $key): bool => in_array($locale, $refs['products'][$key] ?? [], true)) === []) {
             $out[] = self::item('warn', $locale, $index, __('entries.pf.picked_products_empty', ['block' => $name]));
         }
     }
@@ -503,7 +503,7 @@ final readonly class PublishChecklist
      * block asks (the class says how many queries at most).
      *
      * @param  array<string, array<int, array<array-key, mixed>>>  $bodies
-     * @return array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>, posts: array<string, list<string>>, products: array<string, true>}
+     * @return array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>, posts: array<string, list<string>>, products: array<string, list<string>>}
      */
     private function references(array $bodies, bool $warn): array
     {
@@ -566,7 +566,7 @@ final readonly class PublishChecklist
                 ->mapWithKeys(static fn (Media $m): array => [$m->id => array_map(Cast::string(...), $m->alt)])->all(),
             'paths' => $paths === [] ? [] : $this->openPaths(array_map(strval(...), array_keys($paths))),
             'posts' => $posts === [] ? [] : app(EntryGridComponent::class)->publishedLanguages(array_map(strval(...), array_keys($posts))),
-            'products' => $grid === null ? [] : array_fill_keys($grid->drawnKeys(array_map(strval(...), array_keys($products))), true),
+            'products' => $grid === null ? [] : $grid->drawnLanguages(array_map(strval(...), array_keys($products))),
         ];
     }
 

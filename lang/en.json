@@ -5071,6 +5071,7 @@
     "entries.opt_sort_newest": "Newest first",
     "entries.opt_sort_oldest": "Oldest first",
     "entries.product_pick_gone": "This product no longer exists or is not published. Remove it from the list or pick another.",
+    "entries.product_pick_untranslated": "This product has no :lang version on the website, so it is not shown in this language.",
     "entries.opt_image_focus_center": "Center",
     "entries.opt_image_focus_top": "Top",
     "entries.opt_image_focus_bottom": "Bottom",

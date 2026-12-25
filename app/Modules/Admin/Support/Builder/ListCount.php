@@ -40,7 +40,7 @@ final class ListCount
     {
         return match ($type) {
             'entry_grid' => $this->posts($props, $locale),
-            'product_grid' => $this->counts[$this->key('products', $props['source'] ?? null, $props['taxonomy_key'] ?? null, $props['product_keys'] ?? null, $props['limit'] ?? null)] ??= $this->products->listCount($props),
+            'product_grid' => $this->counts[$this->key('products', $locale, $props['source'] ?? null, $props['taxonomy_key'] ?? null, $props['product_keys'] ?? null, $props['limit'] ?? null)] ??= $this->products->listCount($props, $locale),
             'branches' => $this->branches->count($locale),
             default => ListDisplay::most($type, $props),
         };
