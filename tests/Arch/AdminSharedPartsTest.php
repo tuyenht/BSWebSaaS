@@ -37,6 +37,9 @@ const ADMIN_HAND_BUILT_PARTS = [
     'categories/index.blade.php' => [0, 5, 0],
     // a dashboard card's error line above its "Thử lại"
     'dashboard/card-error.blade.php' => [0, 1, 0],
+    // «Lượt xem website»: its «Chọn ngày» box (a popover under its button, neither the modal nor the
+    // drawer), the box's hint line and the card's own error line above its "Thử lại"
+    'dashboard/views-chart.blade.php' => [1, 2, 0],
     // the error line under the signature's link address field (inside its small link box)
     'email-settings-sign.blade.php' => [0, 1, 0],
     // the template editor's question before another language or the list (the shared unsaved dialog's
