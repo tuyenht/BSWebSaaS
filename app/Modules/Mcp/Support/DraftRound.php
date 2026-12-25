@@ -335,28 +335,31 @@ final readonly class DraftRound
     }
 
     /**
-     * Each text and cover with this library's addresses. A picture that has none holds its item back, or is left out
-     * when the caller said so.
+     * Each text and cover with this library's addresses. A picture that has none holds its item back, unless it is one
+     * to leave out.
      *
      * @param  array<string, string>  $here  by the keys of wanted(): the library's address, or its own for one that is ours already
+     * @param  array<string, true>  $leaveOut  by the same keys: those that cannot come in, when the caller said to go without them
      */
-    public function pictured(array $here, bool $leaveOut, string $language): self
+    public function pictured(array $here, array $leaveOut, string $language): self
     {
         [$entries, $refused, $leftOut] = [$this->entries, $this->refused, []];
         foreach ($this->pictures as $place => $pictures) {
+            $entry = $entries[$place];
             $addresses = $missing = [];
-            foreach ($pictures['written'] as $at => $written) {
-                $addresses[$at] = $here[$place.'.'.$at] ?? null;
-                if ($addresses[$at] === null) {
+            $out = 0;
+            foreach (($entry->coverUrl === '' ? [] : ['cover' => $entry->coverUrl]) + $pictures['written'] as $at => $written) {
+                $key = $place.'.'.$at;
+                $addresses[$at] = $here[$key] ?? null;
+                if ($addresses[$at] === null && isset($leaveOut[$key])) {
+                    $out++;
+                } elseif ($addresses[$at] === null) {
                     $missing[] = $written;
                 }
             }
-            $entry = $entries[$place];
-            $cover = $here[$place.'.cover'] ?? '';
-            if ($entry->coverUrl !== '' && $cover === '') {
-                array_unshift($missing, $entry->coverUrl);
-            }
-            if ($missing !== [] && ! $leaveOut) {
+            $cover = $addresses['cover'] ?? '';
+            unset($addresses['cover']);
+            if ($missing !== []) {
                 $refused[$place] = [...self::import(ImportProblem::PicturesMissing, 'pictures_missing', $language), 'pictures' => self::shown($missing)];
 
                 continue;
@@ -368,7 +371,7 @@ final readonly class DraftRound
 
                 continue;
             }
-            $leftOut[$place] = count($missing);
+            $leftOut[$place] = $out;
             $entries[$place] = $entry->withPictures($text instanceof TextPictures ? $text->with($addresses) : $entry->html, $cover);
         }
 
@@ -455,6 +458,7 @@ final readonly class DraftRound
     {
         $read = array_column($this->items->items, null, 'id');
         $results = $this->report === null ? [] : array_combine($this->sent, $this->report->items);
+        $made = ($this->report?->count(ImportOutcome::Created) ?? 0) > 0;
         $rows = [];
         foreach ($this->requests as $place => $request) {
             $refusal = $this->refused[$place] ?? null;
@@ -470,7 +474,7 @@ final readonly class DraftRound
                 ...($request->isTyped() ? ['url' => (string) OldText::clean($request->oldUrl, self::ADDRESS)] : []),
                 ...(isset($refusal['pictures']) ? ['pictures' => $refusal['pictures']] : []),
             ];
-            $made = $outcome === ImportOutcome::Created;
+            $isNew = $outcome === ImportOutcome::Created;
             $rows[] = [
                 'position' => $place + 1,
                 ...($request->isTyped() ? [] : ['old_id' => $request->oldId]),
@@ -478,11 +482,11 @@ final readonly class DraftRound
                 'outcome' => $outcome->value,
                 'code' => $code?->value,
                 'problem' => $problem === null ? null : OldText::clean($problem, OldText::PROBLEM),
-                'next' => $code === null ? $this->pair($request) : ($result === null ? $refusal['next'] ?? null : null) ?? self::next($code, $trial),
+                'next' => $code === null ? $this->pair($request) : ($result === null ? $refusal['next'] ?? null : null) ?? self::next($code, $trial, $made),
                 'entry' => $result?->entryUlid,
-                ...($made && ($this->leftOut[$place] ?? 0) > 0 ? ['pictures_left_out' => $this->leftOut[$place]] : []),
-                ...($made && $request->translationOf === null && in_array($request->oldId, $this->items->withoutCover, true) ? ['cover_not_read' => true] : []),
-                ...($made && $request->excerpt === null && isset($read[$request->oldId]) && OldExcerpt::of($read[$request->oldId]->excerpt)->isShortened ? ['excerpt_shortened' => true] : []),
+                ...($isNew && ($this->leftOut[$place] ?? 0) > 0 ? ['pictures_left_out' => $this->leftOut[$place]] : []),
+                ...($isNew && $request->translationOf === null && in_array($request->oldId, $this->items->withoutCover, true) ? ['cover_not_read' => true] : []),
+                ...($isNew && $request->excerpt === null && isset($read[$request->oldId]) && OldExcerpt::of($read[$request->oldId]->excerpt)->isShortened ? ['excerpt_shortened' => true] : []),
                 ...($old === [] ? [] : ['old' => $old]),
             ];
         }
@@ -508,9 +512,10 @@ final readonly class DraftRound
 
     /**
      * What the application is to do about an item, in English; null for a problem no page or post can have. A trial
-     * keeps nothing, so the same trial sent again would stop at the same place.
+     * keeps nothing, so the same trial sent again would stop at the same place; so would an import that ran out of
+     * time before it made one item ($made).
      */
-    public static function next(ImportProblem|ToolProblem $code, bool $trial = false): ?string
+    public static function next(ImportProblem|ToolProblem $code, bool $trial = false, bool $made = false): ?string
     {
         return match ($code) {
             ImportProblem::AlreadyHere => 'nothing: it is here.',
@@ -523,12 +528,14 @@ final readonly class DraftRound
             ImportProblem::EntryLive => 'no language can be added to it by an import: tell the person.',
             ImportProblem::LeftoverCodes => 'ask the person, then send html with the text visitors see on the old page, without these codes.',
             ImportProblem::CategoryInvalid => 'send the category of a post as its ulid from get_website; a page has none.',
-            ImportProblem::PicturesMissing => 'call import_images for this item, then send it again; for pictures it cannot bring in, ask the person before you send leave_out_pictures.',
+            ImportProblem::PicturesMissing => 'call import_images for this item until goes_on is false, then send it again; for pictures it tried and could not bring in, or cannot fetch (data:, or a path that does not begin with /), ask the person before you send leave_out_pictures. One in html you sent that the old page does not have is never tried: take it out of that html.',
             ImportProblem::FieldsInvalid => 'correct what the problem names: send that field yourself (an empty excerpt or description is allowed), after the person agrees to a changed text.',
             ImportProblem::PlanFull, ImportProblem::Forbidden, ImportProblem::WebsiteClosed => 'stop and tell the person.',
-            ImportProblem::NotReached => $trial
-                ? 'a trial keeps nothing, so do not send the same one again: send only the items not reached, fewer in a call, each together with its parent page or first language.'
-                : 'send the same call again.',
+            ImportProblem::NotReached => match (true) {
+                $trial => 'a trial keeps nothing, so do not send the same one again: send only the items not reached, fewer in a call, each together with its parent page or first language.',
+                $made => 'send the same call again.',
+                default => 'the time was up before one item was made, so do not send the same call again: send fewer items in a call, each together with its parent page or first language.',
+            },
             ImportProblem::ConnectionLost, ImportProblem::Fault => 'send the same call again later; after three times, stop and tell the person.',
             ToolProblem::OldItemGone => 'check old_id and type with list_old_items; if they are right, tell the person.',
             ToolProblem::NoOldText => $code->next(),

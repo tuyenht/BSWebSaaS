@@ -26,9 +26,11 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
 
+use function App\Modules\Import\Support\mcpAtParsing;
 use function App\Modules\Mcp\Server\Tools\mcpWorkerTimes;
 
 require_once __DIR__.'/helpers.php';
+require_once __DIR__.'/at-parsing.php';
 require_once __DIR__.'/../../Unit/Mcp/worker-time.php';
 
 /*
@@ -59,11 +61,13 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
+    mcpAtParsing(null);
     mcpOff();
 });
 
 /**
- * The old website: its items by id, each with what differs from a plain page, and its files, each another picture.
+ * The old website: its items by id, each with what differs from a plain page, and its files, each another picture,
+ * but for those whose name begins with «mat», which are gone.
  *
  * @param  array<int, array<string, mixed>>  $items
  * @return ArrayObject<int, array{url: string, inside: bool}>
@@ -75,7 +79,7 @@ function mcpDrfFake(array $items, ?Closure $reading = null): ArrayObject
         $url = $request->url();
         $seen->append(['url' => $url, 'inside' => DB::transactionLevel() > 0 || app(CurrentSite::class)->hasId()]);
         if (! str_contains($url, '/wp-json/')) {
-            return Http::response(base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', true).basename($url));
+            return str_starts_with(basename($url), 'mat') ? Http::response('', 404) : Http::response(base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', true).basename($url));
         }
         $reading === null ? null : $reading();
         parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
@@ -180,11 +184,22 @@ it('waits for the pictures of an item and its cover, then names them in the draf
         ->and($body)->toContain('data-media-id')->toContain('Bếp')->not->toContain('cu.example');
 });
 
-it('leaves out the pictures the library does not have when told to, and says how many', function (): void {
-    mcpDrfFake([7 => ['html' => '<p>Lời</p><img src="/f/a.svg"><img src="data:image/png;base64,AA">', 'cover' => 'https://cu.example/f/bia.avif']]);
-    $answer = mcpAnswer(mcpTool($this->token, 'import_drafts', mcpDrfAsk([['old_id' => 7]], ['leave_out_pictures' => true])));
+it('leaves out, when told to, only the pictures that cannot come in, and says how many', function (): void {
+    mcpDrfFake([7 => ['html' => '<p>Lời</p><img src="/f/mat.png"><img src="data:image/png;base64,AA"><img src="/f/a.png">', 'cover' => 'https://cu.example/f/mat-bia.png'], 8 => ['html' => '<p>Lời</p><img src="/f/b.png">']]);
+    $made = fn (int $id, bool $trial = true): array => mcpAnswer(mcpTool($this->token, 'import_drafts', mcpDrfAsk([['old_id' => $id]], ['leave_out_pictures' => true, 'trial' => $trial])))['items'][0];
+    expect($made(7))->toMatchArray(['code' => 'pictures_missing', 'old' => ['pictures' => ['https://cu.example/f/mat-bia.png', '/f/mat.png', '/f/a.png']]]);
 
-    expect($answer['items'][0])->toMatchArray(['outcome' => 'created', 'pictures_left_out' => 3]);
+    mcpAnswer(mcpTool($this->token, 'import_images', ['source_host' => 'cu.example', 'type' => 'page', 'old_ids' => [7, 8]]));
+    $seven = $made(7, false);
+    expect($seven)->toMatchArray(['outcome' => 'created', 'pictures_left_out' => 3])
+        ->and(substr_count((string) DB::connection('pgsql_admin')->table('entry_translations')->where('entry_id', DB::connection('pgsql_admin')->table('entries')->where('ulid', $seven['entry'])->value('id'))->value('body'), 'data-media-id'))->toBe(1)
+        ->and($made(8))->toMatchArray(['outcome' => 'created'])->not->toHaveKey('pictures_left_out');
+
+    // in the Trash it does not come in; deleted for good it would be fetched again
+    $file = DB::connection('pgsql_admin')->table('media')->where('site_id', 1)->where('id', DB::connection('pgsql_admin')->table('import_items')->where('source_url', 'https://cu.example/f/b.png')->value('media_id'));
+    expect($file->clone()->update(['deleted_at' => now()]))->toBe(1)->and($made(8))->toMatchArray(['outcome' => 'created', 'pictures_left_out' => 1]);
+    $file->clone()->delete();
+    expect($made(8))->toMatchArray(['code' => 'pictures_missing', 'old' => ['pictures' => ['/f/b.png']]]);
 });
 
 it('takes no picture and no category of another website', function (): void {
@@ -207,14 +222,15 @@ it('answers for a picture of another website\'s library as for one that is nowhe
     $tokenB = mcpToken($this->user, mcpRegistered(), MCP_SITE_B);
     mcpAnswer(mcpTool($tokenB, 'import_images', ['source_host' => 'cu.example', 'type' => 'page', 'old_ids' => [7]], MCP_SITE_B));
     $theirs = app(MediaUrlResolver::class)->fileUrl((string) DB::connection('pgsql_admin')->table('media')->where('site_id', 2)->value('storage_key'));
-    $nowhere = (string) preg_replace('/[0-9a-f]{12}/', '000000000000', $theirs);
+    $nowhere = substr_replace($theirs, 'khong-', (int) strrpos($theirs, '/') + 1, 0);
     $ask = static fn (string $address, bool $leaveOut): array => mcpDrfAsk([['old_id' => 8, 'html' => '<p>Lời</p><img src="'.$address.'">']], ['trial' => true, 'leave_out_pictures' => $leaveOut]);
     [$one, $other] = array_map(fn (string $address): array => mcpAnswer(mcpTool($this->token, 'import_drafts', $ask($address, false)))['items'][0], [$theirs, $nowhere]);
 
-    expect($nowhere)->not->toBe($theirs)->and([$one['code'], $one['old']])->toBe(['pictures_missing', ['pictures' => [$theirs]]])
+    expect($nowhere)->not->toBe($theirs)->and(app(MediaUrlResolver::class)->keyFromUrl($nowhere))->not->toBeNull()->and([$one['code'], $one['old']])->toBe(['pictures_missing', ['pictures' => [$theirs]]])
         ->and(array_diff_key($one, ['old' => 0]))->toBe(array_diff_key($other, ['old' => 0]));
     foreach ([$theirs, $nowhere] as $address) {
-        expect(mcpAnswer(mcpTool($this->token, 'import_drafts', $ask($address, true)))['items'][0])->toMatchArray(['outcome' => 'created', 'pictures_left_out' => 1]);
+        // import_images never tried it, so it is not left out either
+        expect(mcpAnswer(mcpTool($this->token, 'import_drafts', $ask($address, true)))['items'][0])->toMatchArray(['code' => 'pictures_missing', 'old' => ['pictures' => [$address]]]);
     }
     $own = mcpAnswer(mcpTool($tokenB, 'import_drafts', $ask($theirs, true), MCP_SITE_B))['items'][0];
     expect($own['outcome'])->toBe('created')->and($own)->not->toHaveKey('pictures_left_out');
@@ -264,6 +280,31 @@ it('begins no item once its time is over, and says how to go on', function (bool
             ->and(mcpDrfSaid(mcpAnswer(mcpTool($this->token, 'import_drafts', $ask([7, 8, 9])))))->toBe(['skipped already_here', 'skipped already_here', 'created']);
     }
 })->with(['a trial' => true, 'the import' => false]);
+
+it('tells a call that ran out of time before its first item to come with fewer', function (bool $trial): void {
+    Carbon::setTestNow(Carbon::now()->startOfSecond());
+    mcpDrfFake([7 => [], 8 => []]);
+    // the texts take all of the time
+    mcpAtParsing(static fn () => Carbon::setTestNow(Carbon::now()->addSeconds(15)));
+    $before = array_slice(mcpDrfRows(), 0, 3);
+    $answer = mcpAnswer(mcpTool($this->token, 'import_drafts', mcpDrfAsk([['old_id' => 7], ['old_id' => 8]], ['trial' => $trial])));
+
+    expect(mcpDrfSaid($answer))->toBe(['not_reached not_reached', 'not_reached not_reached'])->and([$answer['created'], $answer['ended']])->toBe([0, 'not_reached'])
+        ->and($answer['items'][0]['next'])->toContain('fewer')->toContain('do not send the same')
+        ->and(array_slice(mcpDrfRows(), 0, 3))->toBe($before)->and((int) RateLimiter::attempts('mcp-drafts-website:1'))->toBe(0);
+})->with(['a trial' => true, 'the import' => false]);
+
+it('parses the texts with nothing of ours open', function (): void {
+    mcpDrfFake([7 => ['html' => '<p>Lời</p><img src="/f/a.png">'], 8 => []]);
+    mcpAnswer(mcpTool($this->token, 'import_images', ['source_host' => 'cu.example', 'type' => 'page', 'old_ids' => [7]]));
+    $open = [];
+    mcpAtParsing(static function () use (&$open): void {
+        $open[] = DB::transactionLevel() > 0 || app(CurrentSite::class)->hasId();
+    });
+    expect(mcpAnswer(mcpTool($this->token, 'import_drafts', mcpDrfAsk([['old_id' => 7], ['old_id' => 8]], ['leave_out_pictures' => true])))['created'])->toBe(2)
+        // each as it was read, each for its pictures, and the one with a picture once more to change it
+        ->and($open)->toBe(array_fill(0, 5, false));
+});
 
 it('makes typed items without asking the old website, though another call reads one', function (): void {
     $seen = mcpDrfFake([]);
@@ -359,11 +400,11 @@ it('logs counts only, and names the connection in the audit', function (): void 
 });
 
 it('costs a fixed number of statements a call and an item', function (): void {
-    mcpDrfFake(array_fill_keys(range(1, 30), []));
-    $cost = function (array $ids): int {
+    mcpDrfFake(array_fill_keys(range(1, 30), []) + array_map(static fn (int $id): array => ['html' => "<img src=\"/f/{$id}.png\"><img src=\"/f/{$id}-b.png\">"], array_combine($ids = range(31, 42), $ids)));
+    $cost = function (array $ids, string $become = 'created'): int {
         DB::flushQueryLog();
         DB::enableQueryLog();
-        expect(mcpAnswer(mcpTool($this->token, 'import_drafts', mcpDrfAsk(array_map(static fn (int $id): array => ['old_id' => $id], $ids))))['created'])->toBe(count($ids));
+        expect(mcpAnswer(mcpTool($this->token, 'import_drafts', mcpDrfAsk(array_map(static fn (int $id): array => ['old_id' => $id], $ids), ['leave_out_pictures' => true])))[$become])->toBe(count($ids));
         DB::disableQueryLog();
 
         return count(DB::getQueryLog());
@@ -371,5 +412,7 @@ it('costs a fixed number of statements a call and an item', function (): void {
     $cost([30]);
     [$one, $two, $ten] = [$cost([1]), $cost([2, 3]), $cost(range(4, 13))];
 
-    expect($ten - $one)->toBe(9 * ($two - $one));
+    expect($ten - $one)->toBe(9 * ($two - $one))
+        // what became of the pictures is looked up at once, whatever their number
+        ->and($cost(range(32, 41), 'failed'))->toBe($cost([31], 'failed'));
 });

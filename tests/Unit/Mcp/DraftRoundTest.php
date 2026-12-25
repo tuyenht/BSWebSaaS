@@ -17,14 +17,17 @@ use App\Modules\Import\WordPress\SourceHost;
 use App\Modules\Import\WordPress\WpHtml;
 use App\Modules\Import\WordPress\WpItem;
 use App\Modules\Import\WordPress\WpItems;
+use App\Modules\Import\WordPress\WpPicture;
 use App\Modules\Mcp\Enums\ToolProblem;
 use App\Modules\Mcp\Server\Tools\CompareTexts;
 use App\Modules\Mcp\Server\Tools\ImportDrafts;
 use App\Modules\Mcp\Support\AnswerLength;
 use App\Modules\Mcp\Support\DraftRequest;
 use App\Modules\Mcp\Support\DraftRound;
+use App\Modules\Mcp\Support\PictureRound;
 use App\Modules\Mcp\Support\TextPictures;
 use App\Modules\Shared\Support\PlainText;
+use App\Modules\Shared\Support\RichTextSanitizer;
 use Illuminate\Config\Repository;
 use Illuminate\Container\Container;
 use Illuminate\Filesystem\Filesystem;
@@ -75,14 +78,21 @@ function mcpDraftOld(int $id, array $more = []): WpItem
  * @param  list<WpItem>  $olds
  * @param  array<int, string>  $links
  * @param  array<string, string>  $here
+ * @param  array<string, 'here'|'trash'|'failed'>|null  $leaveOut  null: not told to leave pictures out; else what import_images knows, by address
  * @param  array<string, array<string, array<string, string>>>  $outcomes
  */
-function mcpDraftRound(array $asked, array $olds, array $links = [], array $here = [], bool $leaveOut = false, array $outcomes = [], ?WpItems $items = null): DraftRound
+function mcpDraftRound(array $asked, array $olds, array $links = [], array $here = [], ?array $leaveOut = null, array $outcomes = [], ?WpItems $items = null): DraftRound
 {
     $asked = array_map(static fn (array $one): array => isset($one['old_url']) ? $one : $one + ['locale' => 'vi'], $asked);
+    $round = DraftRound::of(mcpDraftAsk($asked) ?? throw new LogicException('Not a list of items.'), 'page', $items ?? new WpItems($olds), $links)
+        ->mapped(mcpDraftHost(), 'vi')->known($outcomes, 'vi');
+    $states = [];
+    foreach ($leaveOut ?? [] as $address => $state) {
+        $states[(string) WpPicture::address($address)?->key] = $state;
+    }
+    $missing = $leaveOut === null ? [] : array_map(WpPicture::of(...), array_diff_key($round->wanted(mcpDraftHost()), $here));
 
-    return DraftRound::of(mcpDraftAsk($asked) ?? throw new LogicException('Not a list of items.'), 'page', $items ?? new WpItems($olds), $links)
-        ->mapped(mcpDraftHost(), 'vi')->known($outcomes, 'vi')->pictured($here, $leaveOut, 'vi');
+    return $round->pictured($here, PictureRound::lost($missing, $states), 'vi');
 }
 
 /** @return list<string|null> the code of each row, by position */
@@ -212,11 +222,11 @@ it('puts the library\'s addresses in the elements, never in the words, and keeps
     $round = DraftRound::of(mcpDraftAsk([['old_id' => 7, 'locale' => 'vi']]) ?? [], 'page', new WpItems([mcpDraftOld(7, ['html' => $html, 'coverUrl' => '/f/bia.png'])]))->mapped(mcpDraftHost(), 'vi')->known([], 'vi');
 
     expect($round->wanted(mcpDraftHost()))->toBe(['0.0' => 'https://cu.example/f/a.png', '0.1' => 'https://ta.example/x', '0.cover' => 'https://cu.example/f/bia.png']);
-    [$entry] = $round->pictured(['0.0' => 'https://anh.example/a?b&c', '0.1' => 'https://ta.example/x', '0.cover' => 'https://anh.example/bia'], false, 'vi')->batch();
+    [$entry] = $round->pictured(['0.0' => 'https://anh.example/a?b&c', '0.1' => 'https://ta.example/x', '0.cover' => 'https://anh.example/bia'], [], 'vi')->batch();
     expect($entry->html)->toBe('<p>/f/a.png</p><img src="https://anh.example/a?b&amp;c" alt="Bếp"><img src="https://ta.example/x">')->and($entry->coverUrl)->toBe('https://anh.example/bia');
 });
 
-it('holds an item back for its missing pictures, names ten at most without their query, or leaves them out when told', function (): void {
+it('holds an item back for its missing pictures, names ten at most without their query, or leaves out those that cannot come in when told', function (): void {
     $many = implode('', array_map(static fn (int $n): string => "<img src=\"/f/{$n}.png?khoa=bimat\">", range(1, 12)));
     $olds = [mcpDraftOld(7, ['html' => '<p>Lời</p><img src="data:image/png;base64,AAAA">'.$many, 'coverUrl' => 'https://cu.example/f/thu@mail.example.png']), mcpDraftOld(8)];
     $held = mcpDraftRound([['old_id' => 7], ['old_id' => 8]], $olds);
@@ -227,11 +237,39 @@ it('holds an item back for its missing pictures, names ten at most without their
         ->and((string) json_encode($row))->not->toContain('bimat')->not->toContain('mail.example')
         ->and($other['code'])->toBe('not_reached')->and($held->batch())->toHaveCount(1);
 
-    $left = mcpDraftRound([['old_id' => 7], ['old_id' => 8]], $olds, here: ['0.3' => 'https://anh.example/3'], leaveOut: true);
+    $left = mcpDraftRound([['old_id' => 7], ['old_id' => 8]], $olds, here: ['0.3' => 'https://anh.example/3'], leaveOut: $tried = array_fill_keys(['https://cu.example/f/thu@mail.example.png', ...array_map(static fn (int $n): string => "https://cu.example/f/{$n}.png?khoa=bimat", [1, 2, ...range(4, 12)])], 'failed'));
     $report = new ImportReport(false, 'run', array_map(static fn (int $n): ImportItemResult => new ImportItemResult($n, 'x', ImportOutcome::Created, entryUlid: 'E'.$n), [1, 2]));
     $rows = $left->reported($report)->answer(false, 'vi')['items'];
     expect($left->batch()[0]->html)->toBe('<p>Lời</p><img src="https://anh.example/3">')->and($left->batch()[0]->coverUrl)->toBe('')
         ->and($rows[0]['pictures_left_out'])->toBe(13)->and($rows[1])->not->toHaveKey('pictures_left_out');
+
+    // one it never tried stays missing, and is the only one named
+    $untried = mcpDraftRound([['old_id' => 7], ['old_id' => 8]], $olds, here: ['0.3' => 'https://anh.example/3'], leaveOut: array_slice($tried, 0, -1));
+    expect($untried->batch())->toHaveCount(1)->and($untried->answer(true, 'vi')['items'][0])->toMatchArray(['code' => 'pictures_missing', 'old' => ['pictures' => ['/f/12.png']]])->not->toHaveKey('pictures_left_out');
+});
+
+it('leaves out, when told, only a picture import_images does not bring in', function (string $src, array $states, bool $left): void {
+    foreach (['a text' => ['html' => '<p>Lời</p><img src="'.$src.'">'], 'a cover' => ['coverUrl' => $src]] as $where => $old) {
+        $round = mcpDraftRound([['old_id' => 7]], [mcpDraftOld(7, $old)], leaveOut: $states);
+
+        expect(mcpDraftCodes($round))->toBe([$left ? 'not_reached' : 'pictures_missing'], $where)->and($round->batch())->toHaveCount($left ? 1 : 0)
+            ->and(mcpDraftCodes(mcpDraftRound([['old_id' => 7]], [mcpDraftOld(7, $old)])))->toBe(['pictures_missing'], $where);
+    }
+})->with([
+    'never tried' => ['/f/a.png', [], false],
+    'another one failed' => ['/f/a.png', ['https://cu.example/f/b.png' => 'failed'], false],
+    'on another host' => ['https://khac.example/a.png', [], false],
+    'failed' => ['/f/a.png', ['https://cu.example/f/a.png' => 'failed'], true],
+    'failed as the original of this size' => ['/f/a-300x200.png', ['https://cu.example/f/a.png' => 'failed'], true],
+    'in the Trash' => ['/f/a.png', ['https://cu.example/f/a.png' => 'trash'], true],
+    'here for one who may not see that it is not' => ['/f/a.png', ['https://cu.example/f/a.png' => 'here'], true],
+    'written into the text' => ['data:image/png;base64,AA', [], true],
+    'from the folder of its page' => ['f/a.png', [], true],
+]);
+
+it('says how a picture is left out, in the tool and in the next step', function (): void {
+    expect((new ReflectionProperty(ImportDrafts::class, 'description'))->getDefaultValue())->toContain('while one it can still fetch and has not tried stays pictures_missing')
+        ->and(DraftRound::next(ImportProblem::PicturesMissing))->toContain('for pictures it tried and could not bring in, or cannot fetch (data:, or a path that does not begin with /), ask the person before you send leave_out_pictures')->toContain('take it out of that html');
 });
 
 it('leaves an item that was imported before to the import, whatever it lacks now', function (): void {
@@ -250,7 +288,7 @@ it('refuses a text with more pictures than can be brought in, and one that canno
 it('knows a typed item by the text as it was sent', function (): void {
     $typed = ['old_url' => 'https://cu.example/a', 'kind' => 'post', 'locale' => 'vi', 'title' => 'A', 'html' => '<img src="f/a.png">'];
     [$with] = mcpDraftRound([$typed], [], here: ['0.0' => 'https://anh.example/a'])->batch();
-    [$without] = mcpDraftRound([$typed], [], leaveOut: true)->batch();
+    [$without] = mcpDraftRound([$typed], [], leaveOut: [])->batch();
 
     expect($with->html)->not->toBe($without->html)->and($with->sourceHash)->toBe($without->sourceHash)->not->toBeNull()
         ->and(mcpDraftRound([$typed], [])->answer(true, 'vi')['items'][0]['old'])->toBe(['url' => 'https://cu.example/a', 'pictures' => ['f/a.png']]);
@@ -291,10 +329,22 @@ it('tells a trial that ran out of time not to come again with the same items', f
     $next = static fn (bool $trial): string => mcpDraftRound([['old_id' => 7]], [mcpDraftOld(7)])->reported(new ImportReport($trial, null, [new ImportItemResult(1, 'x', ImportOutcome::NotReached, 'Chưa tới', code: ImportProblem::NotReached)]))->answer($trial, 'vi')['items'][0]['next'];
     $said = (new ReflectionProperty(ImportDrafts::class, 'description'))->getDefaultValue();
 
-    expect($next(false))->toBe('send the same call again.')
-        ->and($next(true))->toContain('send only the items not reached')->toContain('parent page or first language')->not->toContain('send the same call')
+    expect($next(true))->toContain('send only the items not reached')->toContain('parent page or first language')->not->toContain('send the same call')
         ->and($said)->toContain('A trial keeps nothing: after one, send only the items not reached, each together with its parent page or first language.')
         ->toContain('in a trial again with their parent page or first language');
+});
+
+it('sends the same call again only after it made an item, and else fewer items', function (): void {
+    $next = static fn (?ImportOutcome $first, bool $trial = false): string => mcpDraftRound([['old_id' => 7], ['old_id' => 8]], [mcpDraftOld(7), mcpDraftOld(8)])->reported(new ImportReport($trial, null, [
+        $first === null ? new ImportItemResult(1, 'x', ImportOutcome::NotReached, 'Chưa tới', code: ImportProblem::NotReached) : new ImportItemResult(1, 'x', $first, code: $first === ImportOutcome::Skipped ? ImportProblem::AlreadyHere : null),
+        new ImportItemResult(2, 'x', ImportOutcome::NotReached, 'Chưa tới', code: ImportProblem::NotReached),
+    ]))->answer($trial, 'vi')['items'][1]['next'];
+
+    expect($next(ImportOutcome::Created))->toBe('send the same call again.');
+    foreach ([$next(null), $next(ImportOutcome::Skipped), $next(null, true)] as $said) {
+        expect($said)->toContain('fewer')->toContain('do not send the same')->toContain('parent page or first language');
+    }
+    expect((new ReflectionProperty(ImportDrafts::class, 'description'))->getDefaultValue())->toContain('if created is above 0, send the same call again')->toContain('if created is 0, send fewer items in one call.');
 });
 
 it('refuses an old item without a word or a picture until its text is sent, an empty one on purpose too', function (string $html): void {
@@ -308,7 +358,7 @@ it('refuses an old item without a word or a picture until its text is sent, an e
 })->with(['nothing' => '', 'spaces' => "<p>&nbsp;\u{200B} </p>\n<br>", 'a comment' => '<!-- <img src="/a.png">Lời -->', 'a script' => '<script>x</script><style>y</style>', 'a picture without an address' => '<p><img alt="Bếp"></p>', 'a frame' => '<iframe src="https://khac.example/">Trình duyệt cũ</iframe>']);
 
 it('takes an old item with a word or a picture for one with a text', function (string $html): void {
-    expect(mcpDraftRound([['old_id' => 7]], [mcpDraftOld(7, ['html' => $html])], leaveOut: true)->batch())->toHaveCount(1);
+    expect(mcpDraftRound([['old_id' => 7]], [mcpDraftOld(7, ['html' => $html])], leaveOut: ['https://cu.example/a.png' => 'failed'])->batch())->toHaveCount(1);
 })->with(['a word' => '<p>ạ</p>', 'a sign' => '😀', 'a picture' => '<img src="/a.png">', 'a picture that loads late' => '<img src="data:image/gif;base64,x" data-src="/a.png">']);
 
 it('has a next step of its own for pages that are each other\'s parent', function (): void {
@@ -331,10 +381,20 @@ it('keeps no parsed text from one step to the next', function (): void {
     expect((new ReflectionProperty(DraftRound::class, 'pictures'))->getValue($round))->toBe([['written' => ['/a.png'], 'untouched' => false], ['written' => [], 'untouched' => true]]);
 });
 
-/** @return list<string> every picture the editor would find in a text: its own pattern, after its own cleaning */
+/**
+ * Every picture the editor would find in a text: its own pattern, after its own cleaning, and none that only comes
+ * to light when the purifier has read what the pattern left, given a number as the stored form has it.
+ *
+ * @return list<string>
+ */
 function mcpDraftSeen(string $html): array
 {
-    preg_match_all((new ReflectionClassConstant(EntryProseBody::class, 'IMG'))->getValue(), PlainText::lines($html, trim: false), $found);
+    static $purifier = new RichTextSanitizer;
+    $html = PlainText::lines($html, trim: false);
+    $pattern = (new ReflectionClassConstant(EntryProseBody::class, 'IMG'))->getValue();
+    preg_match_all($pattern, $html, $found);
+    $stored = $purifier->cms((string) preg_replace($pattern, '<img data-media-id="7">', $html));
+    expect(substr_count($stored, '<img'))->toBe(count($found[0]))->and(substr_count($stored, '<img data-media-id="7" />'))->toBe(count($found[0]));
 
     return $found[1];
 }
@@ -359,6 +419,11 @@ it('leaves the editor no picture that was not listed', function (string $html): 
     'a value' => '<a href="/x" title="<img data-media-id=&quot;5&quot; src=/a.png>">x</a>',
     'a value with coded signs' => '<p data-caption="&lt;IMG src=/a.png data-media-id=5&gt;">x</p><img src="/b.png">',
     'a value with a control character' => "<p title='<\x01img src=/a.png data-media-id=\"5\">'>x</p>", 'one written as a number' => '<p title="<&#x81;img src=/a.png data-media-id=5>">x</p>', 'one with zeros before' => '<p title="<&#0001img src=/a.png data-media-id=5>">x</p>', 'a sign written as a number' => '<p title="&#0060img src=/a.png data-media-id=5>">x</p>',
+    ...array_combine(array_map(static fn (string $sign): string => 'the sign '.bin2hex($sign).' in a name', $signs = ["\u{FFFE}", "\u{FFFF}", "\x00", "\x7F", "\u{81}"]), array_map(static fn (string $sign): string => "<i{$sign}mg src=\"/a.png\" data-media-id=\"5\">", $signs)),
+    'a sign before the name' => "<\u{FFFF}img src=\"/a.png\" data-media-id=\"5\">", 'a sign in the name of a number' => "<img src=\"/b.png\" data-\u{FFFE}media-id=\"5\">",
+    ...array_combine(array_map(static fn (string $value): string => 'a value '.$value, $values = ['<&#105;mg', '<&#x49;MG', '<im&#103;', '<i&#109g', '&#60;&#105;&#109;&#103;', '&lt;i&#xFFFE;mg', '<i&#65535;mg', '&LT;img']), array_map(static fn (string $value): string => "<p title=\"{$value} src=/a.png data-media-id=5>\">x</p>", $values)),
+    'a coded value beside a picture whose name hides it' => '<img x"y="1" src="/b.png"><p title="<&#105;mg data-media-id=5>">x</p>', 'a value that swallows the next picture' => "<p title=\"<&#105;mg x='\">x</p><img src=\"/b.png\"><p title=\"'>\">y</p>",
+    'a coded value beside a comment' => '<!--x--><p title="<&#105;mg src=/a.png data-media-id=5>">x</p>', 'a picture by its old name in a template beside a comment' => '<!--x--><template><image src="/a.png" data-media-id="5"></template><p>y</p>',
     'the words of a picture' => '<img src="/b.png" alt="<img data-media-id=\'5\'>">',
     'a name' => '<p <img src="/a.png" data-media-id="5">x</p>',
     'a name with a quote' => '<img x"y="1" src="/b.png">',
@@ -372,6 +437,19 @@ it('leaves the editor no picture that was not listed', function (string $html): 
 it('gives a text without pictures back as it was, coded signs too', function (string $html): void {
     expect(TextPictures::of($html)?->isUntouched())->toBeTrue()->and(TextPictures::of($html)->with([]))->toBe($html);
 })->with(['<p>A &#038; B &#8217;s &#x2019; &#39; &amp; &#160;<br/></p>', '<a href="/x?a=1&#038;b=2">x</a>']);
+
+it('is done with a text written to cost much in about the time it takes to parse it', function (string $piece, int $times, string $end): void {
+    $html = str_repeat($piece, $times).$end;
+    $began = hrtime(true);
+    $found = TextPictures::of($html);
+
+    // some 0.2 seconds on one core; comments side by side took half a minute when they were looked for by a query
+    expect($found)->toBeInstanceOf(TextPictures::class)->and((hrtime(true) - $began) / 1e9)->toBeLessThan(3.0)
+        ->and(mcpDraftSeen($found->with([])))->toBe([]);
+})->with([
+    'comments' => ['<!---->', 50_000, ''], 'comments beside a lookalike' => ['<!---->', 49_990, '<p title="<img>">x</p>'],
+    'attributes' => ['<p a="&lt;img">', 50_000, ''], 'attributes side by side' => ['<br a="&lt;" b="&lt;img" c>', 35_000, ''], 'names' => ['<img-x>a</img-x>', 24_000, ''], 'names in each other' => ['<img-x>', 490, str_repeat('<br>', 49_000)],
+]);
 
 it('keeps the frame of a video, and the words around what it empties', function (): void {
     $text = '<p>Trước</p><iframe src="https://www.youtube.com/embed/x">cũ</iframe><img-slider>Giữa<img src="/a.png"></img-slider><p title="<img src=x>">Sau</p>';

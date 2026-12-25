@@ -8,20 +8,25 @@ use App\Modules\Import\Support\OldHtml;
 use App\Modules\Import\Support\OldHtmlLimit;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
-use Dom\Attr;
+use Dom\Comment;
 use Dom\Element;
 use Dom\HTMLElement;
-use Dom\XPath;
+use Dom\Node;
+use Dom\ProcessingInstruction;
 
 /**
  * The pictures of one text, for their addresses to be changed in its elements, never in its letters. A text without
- * pictures and comments comes back as it was given. A picture without an address shows nothing and is dropped, and
- * so are comments: the editor's cleaning would take a picture written in one for a picture of the text. What names a
- * picture beside its address is dropped too: its other sizes, and a number of our library, which no old text can know.
+ * pictures and comments comes back as it was given, but for the letters below. A picture without an address shows
+ * nothing and is dropped, and so are comments: the editor's cleaning would take a picture written in one for a picture
+ * of the text. What names a picture beside its address is dropped too: its other sizes, and a number of our library,
+ * which no old text can know.
  *
- * The editor (EntryProseBody) finds pictures by a pattern over the letters, so it would also see what is written like
- * a picture where the parser reads only letters: such content is emptied, and an attribute that holds one is dropped.
- * Every picture the editor finds in with() is then one that written() names.
+ * The editor (EntryProseBody) finds pictures by a pattern over the letters of the text, after control characters and
+ * the two signs that are no characters (U+FFFE, U+FFFF) are gone from it. So both are taken out first, and a text is
+ * handed on only when the letters a picture begins with stand in it once for each picture found here and nowhere else.
+ * Where they stand in it more often, what only looks like a picture goes: content the parser reads as letters is
+ * emptied, an attribute that holds one is dropped, and an element named alike gives way to what stands in it. Every
+ * picture the editor finds in with() is then one that written() names.
  */
 final readonly class TextPictures
 {
@@ -29,7 +34,7 @@ final readonly class TextPictures
     public const int MAX = 500;
 
     /** Elements whose content is letters to the parser, or stands apart from the text (a template). An `iframe` itself stays: the editor judges it. */
-    private const string LETTERS = 'noembed, noframes, xmp, plaintext, textarea, title, script, style, template';
+    private const array LETTERS = ['noembed' => 1, 'noframes' => 1, 'xmp' => 1, 'plaintext' => 1, 'textarea' => 1, 'title' => 1, 'script' => 1, 'style' => 1, 'template' => 1];
 
     /** What a picture begins with in the editor's pattern, in small letters. */
     private const string TAG = '<img';
@@ -40,29 +45,16 @@ final readonly class TextPictures
     /** Null when it holds more than MAX pictures. */
     public static function of(string $html): self|OldHtmlLimit|null
     {
-        // without control characters, as the editor will read it: one may stand inside the letters of a picture
-        $html = PlainText::lines(mb_scrub($html, 'UTF-8'), trim: false);
+        $html = self::kept(mb_scrub($html, 'UTF-8'));
         $body = OldHtml::body($html);
         if ($body instanceof OldHtmlLimit) {
             return $body;
         }
-        $all = $body->querySelectorAll('img');
-        if ($all->length > self::MAX) {
+        $images = iterator_to_array($body->querySelectorAll('img'), false);
+        if (count($images) > self::MAX) {
             return null;
         }
-        // whatever the parser made of it, a text that holds the letters of a picture is written anew
-        $changed = $all->length > 0 || stripos($html, self::TAG) !== false;
-        if (self::hasLookalikes($html, $all->length)) {
-            self::dropLookalikes($body);
-            $changed = true;
-        } elseif (str_contains($html, '<!')) {
-            $changed = self::dropRemarks($body) || $changed;
-        }
-        $images = [];
-        foreach (iterator_to_array($all, false) as $image) {
-            if (! $body->contains($image)) {
-                continue;
-            }
+        foreach ($images as $image) {
             foreach (['srcset', 'sizes', 'data-media-id'] as $beside) {
                 $image->removeAttribute($beside);
             }
@@ -72,71 +64,108 @@ final readonly class TextPictures
                     $image->removeAttribute($name);
                 }
             }
+        }
+        // whatever the parser made of it, a text that holds the letters of a picture is written anew
+        $changed = $images !== [] || stripos($html, self::TAG) !== false;
+        $hasComments = str_contains($html, '<!');
+        // a text without its comments is written anew too, and what was coded in it may then stand there in letters
+        $hasLookalikes = ($changed || $hasComments) && self::begun($body) !== count($images);
+        if ($hasLookalikes || $hasComments) {
+            $changed = self::clear($body, $hasLookalikes) || $changed;
+            $images = array_values(array_filter($images, $body->contains(...)));
+        }
+        if ($hasLookalikes && self::begun($body) !== count($images)) {
+            return OldHtmlLimit::Unclear;
+        }
+        $shown = [];
+        foreach ($images as $image) {
             if (trim(Cast::string($image->getAttribute('src'))) === '') {
                 $image->remove();
             } else {
-                $images[] = $image;
+                $shown[] = $image;
             }
         }
 
-        return new self($html, $body, $images, $changed);
+        return new self($html, $body, $shown, $changed);
+    }
+
+    /** The letters the editor's cleaning keeps: one it drops may stand inside those of a picture. */
+    private static function kept(string $letters): string
+    {
+        return str_replace(["\u{FFFE}", "\u{FFFF}"], '', PlainText::lines($letters, trim: false));
+    }
+
+    /** How often a picture begins in the letters of the text as with() writes them. */
+    private static function begun(HTMLElement $body): int
+    {
+        return substr_count(strtolower(self::kept($body->innerHTML)), self::TAG);
     }
 
     /**
-     * Whether the letters of the text can hold more pictures than the parser found, so that it has to be looked
-     * through for them: that takes about as long as parsing it, and hardly any text needs it.
+     * Drops the comments and, when told to, what only looks like a picture; says whether it dropped anything. One walk
+     * over the whole text, step by step: a query takes time that grows with the square of comments side by side.
      */
-    private static function hasLookalikes(string $html, int $images): bool
+    private static function clear(HTMLElement $body, bool $lookalikes): bool
     {
-        // <image> is another way to write the element; the value of an attribute may hold a coded «<», or a coded
-        // control character within the letters, which is gone when the editor reads them
-        return substr_count(strtolower($html), self::TAG) !== $images
-            || preg_match('/<image|&(?:lt|#0*+(?:60|[1-9]|[12]\d|3[01]|12[7-9]|1[3-5]\d)(?!\d)|#x0*+(?:3c|1?[\da-f]|7f|[89][\da-f])(?![\da-f]))/i', $html) !== 0;
+        $dropped = false;
+        $node = $body->firstChild;
+        while ($node !== null) {
+            $name = $lookalikes && $node instanceof Element ? strtolower($node->localName) : '';
+            if ($node instanceof Comment || $node instanceof ProcessingInstruction || isset(self::LETTERS[$name])) {
+                $next = self::after($node, $body);
+                $node->parentNode?->removeChild($node);
+                $dropped = true;
+            } elseif ($name !== 'img' && (str_starts_with($name, 'img') || str_contains($name, self::TAG))) {
+                // <img-slider>, <p<img>: elements of their own to the parser; what stands in them stays
+                $next = $node->firstChild ?? self::after($node, $body);
+                while ($node->firstChild !== null) {
+                    $node->parentNode?->insertBefore($node->firstChild, $node);
+                }
+                $node->parentNode?->removeChild($node);
+                $dropped = true;
+            } else {
+                if ($name === 'iframe') {
+                    $node->textContent = '';
+                }
+                if ($name !== '') {
+                    $dropped = self::clearAttributes($node) || $dropped;
+                }
+                $next = $node->firstChild ?? self::after($node, $body);
+            }
+            $node = $next;
+        }
+
+        return $dropped;
     }
 
-    /** Drops the comments, and says whether there was one. */
-    private static function dropRemarks(HTMLElement $body): bool
+    /** What stands after $node and all that is in it; null at the end of the text. */
+    private static function after(Node $node, HTMLElement $body): ?Node
     {
-        if ($body->ownerDocument === null) {
-            return false;
-        }
-        $remarks = iterator_to_array(new XPath($body->ownerDocument)->query('.//comment() | .//processing-instruction()', $body), false);
-        foreach ($remarks as $remark) {
-            $remark->parentNode?->removeChild($remark);
+        while ($node !== null && $node !== $body) {
+            if ($node->nextSibling !== null) {
+                return $node->nextSibling;
+            }
+            $node = $node->parentNode;
         }
 
-        return $remarks !== [];
+        return null;
     }
 
-    /** Takes out what only looks like a picture, and the comments. */
-    private static function dropLookalikes(HTMLElement $body): void
+    private static function clearAttributes(Element $element): bool
     {
-        foreach (iterator_to_array($body->querySelectorAll(self::LETTERS), false) as $element) {
-            $element->remove();
-        }
-        foreach (iterator_to_array($body->querySelectorAll('iframe'), false) as $frame) {
-            $frame->textContent = '';
-        }
-        self::dropRemarks($body);
-        if ($body->ownerDocument === null) {
-            return;
-        }
-        $path = new XPath($body->ownerDocument);
-        foreach (iterator_to_array($path->query(".//@*[contains(., '<') or contains(name(), '<')]", $body), false) as $attribute) {
-            // read as the editor will: a control character written as a number may stand inside the letters
-            if ($attribute instanceof Attr && stripos(PlainText::lines($attribute->name.' '.$attribute->value), self::TAG) !== false) {
-                $attribute->ownerElement?->removeAttributeNode($attribute);
+        $dropped = false;
+        foreach (iterator_to_array($element->attributes, false) as $attribute) {
+            $letters = $attribute->name.' '.$attribute->value;
+            if (str_contains($letters, '<') && stripos(self::kept($letters), self::TAG) !== false) {
+                $element->removeAttributeNode($attribute);
+                $dropped = true;
             }
         }
-        // <img-slider>, <p<img>: elements of their own to the parser; what stands in them stays
-        foreach (iterator_to_array($path->query(".//*[contains(name(), '<img') or (starts-with(local-name(), 'img') and local-name() != 'img')]", $body), false) as $element) {
-            if ($element instanceof Element) {
-                $element->replaceWith(...iterator_to_array($element->childNodes, false));
-            }
-        }
+
+        return $dropped;
     }
 
-    /** Whether with() gives the text back as it was given, so that nobody has to read it again for that. */
+    /** Whether with() gives the text back as it was given but for the letters the editor drops, so that nobody has to read it again for that. */
     public function isUntouched(): bool
     {
         return ! $this->changed;
@@ -160,6 +189,6 @@ final readonly class TextPictures
             $address === null ? $image->remove() : $image->setAttribute('src', $address);
         }
 
-        return $this->changed ? trim($this->body->innerHTML) : $this->given;
+        return $this->changed ? trim(self::kept($this->body->innerHTML)) : $this->given;
     }
 }

@@ -265,12 +265,20 @@ it('counts three types at most, those it can read first', function (): void {
     expect(array_column(mcpOldRead(static fn (WpRest $old): array => (new ReflectionMethod($tool, 'read'))->invoke($tool, $old, []))['types'], 'count'))->toBe([3, 3, null, 3]);
 });
 
-it('says an hour when the day\'s counter of drafts outlives its timer, and else what the timer says', function (): void {
-    Carbon::setTestNow('2030-01-01 00:00:00');
+/** A connection of website 1, for what is counted by website. */
+function mcpOldConnection(): McpConnection
+{
     $grant = (new ReflectionClass(McpGrant::class))->newInstanceWithoutConstructor();
     $grant->forceFill(['site_id' => 1]);
     $connection = (new ReflectionClass(McpConnection::class))->newInstanceWithoutConstructor();
     (new ReflectionProperty(McpConnection::class, 'grant'))->setValue($connection, $grant);
+
+    return $connection;
+}
+
+it('says an hour when the day\'s counter of drafts outlives its timer, and else what the timer says', function (): void {
+    Carbon::setTestNow('2030-01-01 00:00:00');
+    $connection = mcpOldConnection();
     $limits = new CallLimits;
     $wait = static function () use ($limits, $connection): ?int {
         try {
@@ -291,6 +299,22 @@ it('says an hour when the day\'s counter of drafts outlives its timer, and else 
     expect($wait())->toBe(10);
     Carbon::setTestNow('2030-01-02 00:00:01');
     expect($wait())->toBe(3_600);
+});
+
+it('never leaves the day\'s counter of drafts below nothing when it ended before the drafts came back', function (): void {
+    $connection = mcpOldConnection();
+    $limits = new CallLimits;
+    $limits->takeDrafts($connection, 25);
+    RateLimiter::clear('mcp-drafts-website:1');
+    $limits->giveBackDrafts($connection, 25);
+    expect((int) RateLimiter::attempts('mcp-drafts-website:1'))->toBe(0);
+
+    $limits->takeDrafts($connection, 3);
+    $limits->giveBackDrafts($connection, 5);
+    expect((int) RateLimiter::attempts('mcp-drafts-website:1'))->toBe(0);
+    $limits->takeDrafts($connection, 5);
+    $limits->giveBackDrafts($connection, 2);
+    expect((int) RateLimiter::attempts('mcp-drafts-website:1'))->toBe(3);
 });
 
 it('begins no reading that could pass the limit', function (): void {

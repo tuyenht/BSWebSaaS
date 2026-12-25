@@ -12,9 +12,10 @@ use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * How many pictures the tools may bring into one website in a day, counted from the first one: every one that may
- * have been downloaded, whatever became of it. How many drafts they may try to write there in a day. And how many tools one person and one website may run in a minute,
- * over all their connections. They come on top of the limit of the connection itself (AuthenticateConnection). A
- * call refused for the person is not counted for the website.
+ * have been downloaded, whatever became of it. How many drafts they may try to write there in a day: counted before
+ * they are written, so a call that is killed on the way keeps all of its places until the day is over. And how many
+ * tools one person and one website may run in a minute, over all their connections. They come on top of the limit of
+ * the connection itself (AuthenticateConnection). A call refused for the person is not counted for the website.
  */
 final readonly class CallLimits
 {
@@ -86,10 +87,15 @@ final readonly class CallLimits
         }
     }
 
+    /** A counter that ended since the drafts were counted holds none of them: what would take it below 0 is put back. */
     public function giveBackDrafts(Connection $connection, int $many): void
     {
-        if ($many > 0) {
-            RateLimiter::decrement(self::draftKey($connection), self::DAY, $many);
+        if ($many <= 0) {
+            return;
+        }
+        $left = RateLimiter::decrement(self::draftKey($connection), self::DAY, $many);
+        if ($left < 0) {
+            RateLimiter::increment(self::draftKey($connection), self::DAY, min($many, -$left));
         }
     }
 

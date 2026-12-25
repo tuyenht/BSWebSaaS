@@ -67,7 +67,7 @@ it('says whether the old text changed since the import', function (?string $hash
 
 it('compares nothing when the old website gives no text, and says so', function (string $old): void {
     expect(mcpOldCompared($old, '<p>Lời đã gõ</p>', ImportEntryDrafts::hashOf('Trang', '<p>Lời đã gõ</p>', '', '')))->toBe(['entry' => '01JZZZZZZZZZZZZZZZZZZZZZZE', 'code' => 'no_old_text'])
-        ->and((new ReflectionProperty(CompareTexts::class, 'description'))->getDefaultValue())->toContain('no_old_text (');
+        ->and((new ReflectionProperty(CompareTexts::class, 'description'))->getDefaultValue())->toContain('no_old_text (')->toContain('the page was typed out here')->toContain('it has been emptied there since');
 })->with(['nothing' => '', 'an empty paragraph' => '<p>&nbsp;</p>']);
 
 it('keeps what it says of one item within what an answer has room for', function (): void {
