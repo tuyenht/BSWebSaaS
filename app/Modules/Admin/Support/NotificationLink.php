@@ -49,11 +49,12 @@ final class NotificationLink
             // on there, so they lead to the reader's own account security, on the plane they read it on.
             // A linked sign-in account ('social_linked') leads to the linked accounts, where it is unlinked.
             'security.two_factor_disabled' => match ($data['sentence'] ?? null) {
-                'enabled', 'moved', 'passkey_added', 'passkey_removed', 'passkey_alone' => self::to(route(AdminPlane::prefix().'.account', ['tab' => 'security'], false), 'security'),
+                'enabled', 'moved' => self::to(route(AdminPlane::prefix().'.account', ['tab' => 'security'], false).'#ac-h-tfa', 'security'),
+                'passkey_added', 'passkey_removed', 'passkey_alone' => self::to(route(AdminPlane::prefix().'.account', ['tab' => 'security'], false).'#ac-h-pk', 'security'),
                 'social_linked' => self::to(route(AdminPlane::prefix().'.account', ['tab' => 'linked'], false), 'linked'),
-                default => self::to(route('admin.settings.security', absolute: false), 'two_factor'),
+                default => self::to(route(AdminPlane::prefix().'.account', ['tab' => 'security'], false).'#ac-h-tfa', 'two_factor'),
             },
-            'security.new_device_login' => self::to(route('admin.settings.security', absolute: false), 'devices'),
+            'security.new_device_login' => self::to(route(AdminPlane::prefix().'.account', ['tab' => 'sessions'], false), 'devices'),
             'system.storage_near_limit' => self::to(route('admin.media.index', absolute: false), 'media'),
             // the member who asked, their roles panel open (Thành viên checks the reader may change them)
             'member.access_requested' => ($member = self::ulid($data['requester'] ?? null)) !== null
@@ -61,10 +62,10 @@ final class NotificationLink
                 ? self::to(route('admin.users.index', ['mo' => $member], false), 'member') : null,
             // the page asks for settings.manage, which the right to handle the billing does not bring
             'member.upgrade_requested' => Gate::allows('settings.manage')
-                ? self::to(route('admin.settings.plan-usage', absolute: false), 'plan') : null,
+                ? self::to(route('admin.settings.plan-usage', absolute: false).'#pu-plans', 'plan') : null,
             // who sent the request opened that page to do so; the right may have been taken from them since
             'system.ai_topup_done' => Gate::allows('settings.manage')
-                ? self::to(route('admin.settings.plan-usage', absolute: false), 'plan') : null,
+                ? self::to(route('admin.settings.plan-usage', absolute: false).'#pu-words', 'plan') : null,
             // the request on the AI screen's list, once the screen has it and the reader may open it
             'ai.topup_requested' => ($request = self::ulid($data['request'] ?? null)) !== null && self::opensAiRequests()
                 ? self::to(route('platform.ai.index', ['tab' => AiConsoleAccess::REQUESTS, 'yeu-cau' => $request], false), 'ai_topup') : null,

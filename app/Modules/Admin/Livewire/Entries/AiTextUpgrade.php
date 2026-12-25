@@ -204,7 +204,7 @@ class AiTextUpgrade extends Component
             'left' => $quota['left'] ?? 0,
             'quota' => $quota === null ? null : AiWordQuota::labels($quota),
             'mayBuy' => $mayBuy,
-            'plansUrl' => $mayBuy && Gate::allows('settings.manage') ? route('admin.settings.plan-usage') : null,
+            'plansUrl' => $mayBuy && Gate::allows('settings.manage') ? route('admin.settings.plan-usage').'#pu-plans' : null,
             'said' => match (true) {
                 $step === 'locked' => '',
                 $this->notice !== '' => $this->notice,

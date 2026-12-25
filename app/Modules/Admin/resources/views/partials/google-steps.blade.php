@@ -17,6 +17,7 @@
 --}}
 @php
     use App\Modules\Admin\Livewire\Concerns\ManagesGoogleSteps;
+    use App\Modules\Admin\Support\GoogleSteps;
     use Illuminate\Support\Js;
 
     $ggCard = 'min-w-0 rounded-md border border-border bg-surface shadow-card @container';
@@ -50,19 +51,19 @@
         $sitemap = $gg['sitemap'] ? ManagesGoogleSteps::sitemapUrl($ggDom) : null;
         $ggRows = [
             ['k' => 'v', 'icon' => 'ri-shield-check', 'title' => __('admin.gsteps.v_title'), 'sub' => __('admin.gsteps.v_text'), 'url' => null,
-                'b1' => ['href' => $integ, 'label' => __($ggDone['v'] ? 'admin.gsteps.view_code' : 'admin.gsteps.v_enter'), 'aria' => __($ggDone['v'] ? 'admin.gsteps.v_view_aria' : 'admin.gsteps.v_enter_aria'), 'icon' => 'ri-arrow-right'],
+                'b1' => ['href' => $integ.'#google-search-console', 'label' => __($ggDone['v'] ? 'admin.gsteps.view_code' : 'admin.gsteps.v_enter'), 'aria' => __($ggDone['v'] ? 'admin.gsteps.v_view_aria' : 'admin.gsteps.v_enter_aria'), 'icon' => 'ri-arrow-right'],
                 'lk' => null, 'mk' => false],
             $sitemap !== null
                 ? ['k' => 's', 'icon' => 'ri-node-tree', 'title' => __('admin.gsteps.s_title'), 'sub' => __('admin.gsteps.s_text'), 'url' => $sitemap,
                     'b1' => ['copy' => $sitemap, 'label' => __('admin.copy'), 'aria' => __('admin.gsteps.copy_aria'), 'icon' => 'ri-file-copy'],
-                    'lk' => ['href' => 'https://search.google.com/search-console/sitemaps', 'label' => __('admin.gsteps.s_open'), 'aria' => __('admin.gsteps.s_open_aria')], 'mk' => true]
+                    'lk' => ['href' => GoogleSteps::searchConsoleUrl($ggDom, $ggDone['v']), 'label' => __('admin.gsteps.s_open'), 'aria' => __('admin.gsteps.s_open_aria')], 'mk' => true]
                 : ['k' => 's', 'icon' => 'ri-node-tree', 'title' => __('admin.gsteps.s_title'), 'sub' => __('admin.gsteps.s_off_text'), 'url' => null, 'wait' => true,
                     'b1' => ['href' => $ggSitemapUrl, 'label' => __('admin.gsteps.s_off_btn'), 'aria' => __('admin.gsteps.s_off_btn_aria'), 'icon' => 'ri-arrow-right'],
                     'lk' => null, 'mk' => false],
             ['k' => 'g', 'icon' => 'ri-search-eye', 'title' => __('admin.gsteps.g_title'), 'sub' => __('admin.gsteps.g_text'), 'url' => null, 'b1' => null,
                 'lk' => ['href' => 'https://www.google.com/search?q=site:'.rawurlencode($ggDom), 'label' => __('admin.gsteps.g_open'), 'aria' => __('admin.gsteps.g_open_aria', ['domain' => $ggDom])], 'mk' => true],
             ['k' => 'b', 'icon' => 'ri-search', 'title' => __('admin.gsteps.b_title'), 'sub' => __('admin.gsteps.b_text'), 'url' => null,
-                'b1' => ['href' => $integ, 'label' => __($ggDone['b'] ? 'admin.gsteps.view_code' : 'admin.gsteps.b_enter'), 'aria' => __($ggDone['b'] ? 'admin.gsteps.b_view_aria' : 'admin.gsteps.b_enter_aria'), 'icon' => 'ri-arrow-right'],
+                'b1' => ['href' => $integ.'#bing-webmaster', 'label' => __($ggDone['b'] ? 'admin.gsteps.view_code' : 'admin.gsteps.b_enter'), 'aria' => __($ggDone['b'] ? 'admin.gsteps.b_view_aria' : 'admin.gsteps.b_enter_aria'), 'icon' => 'ri-arrow-right'],
                 'lk' => null, 'mk' => false],
         ];
     }

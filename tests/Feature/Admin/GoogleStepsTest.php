@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Dashboard;
 use App\Modules\Admin\Livewire\SeoSettings;
+use App\Modules\Admin\Support\GoogleSteps;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -86,7 +87,7 @@ it('lists the four tasks on the primary domain, verify and Bing done from the sa
         ->assertSee('Nhập mã xác minh')
         ->assertSee('Nhập mã Bing')
         ->assertSeeHtml('href="https://www.google.com/search?q=site:anvinh.test"')
-        ->assertSeeHtml('href="https://search.google.com/search-console/sitemaps"')
+        ->assertSeeHtml('href="https://search.google.com/search-console/sitemaps?resource_id=sc-domain%3Aanvinh.test"')
         ->assertDontSee('Ẩn danh sách này');
     expect(substr_count($page->getContent(), 'Đánh dấu đã xong:'))->toBe(2)
         ->and(preg_match_all('~<a href="https://(www\.google\.com|search\.google\.com)/[^"]*"[^>]*target="_blank" rel="noopener"~', $page->getContent()))->toBe(2);
@@ -101,10 +102,17 @@ it('lists the four tasks on the primary domain, verify and Bing done from the sa
         ->assertSee('Xem mã')
         ->assertDontSee('Nhập mã xác minh')
         ->assertDontSee('Nhập mã Bing')
+        // verified by the code: Google knows the website by its address, not as a whole domain
+        ->assertSeeHtml('href="https://search.google.com/search-console/sitemaps?resource_id=https%3A%2F%2Fanvinh.test%2F"')
         ->getContent();
     expect($html)->toContain('data-google-step="v" data-done="true"')
         ->and($html)->toContain('data-google-step="b" data-done="true"')
         ->and($html)->toContain('data-google-step="s" data-done="false"');
+});
+
+it('opens the property of the domain without www, and of the address with it', function (): void {
+    expect(GoogleSteps::searchConsoleUrl('www.anvinh.test', false))->toBe('https://search.google.com/search-console/sitemaps?resource_id=sc-domain%3Aanvinh.test')
+        ->and(GoogleSteps::searchConsoleUrl('www.anvinh.test', true))->toBe('https://search.google.com/search-console/sitemaps?resource_id=https%3A%2F%2Fwww.anvinh.test%2F');
 });
 
 it('marks and unmarks the sitemap and see-on-Google tasks, for this website only', function (): void {
@@ -300,25 +308,37 @@ it('asks for the sitemap switch instead of an address while «Tạo sitemap.xml 
             ->not->toContain('search.google.com')
             ->not->toContain('markGoogleStep');
     }
-    expect(ggSitemapRow($dashboard))->toContain('href="http://a.test/admin/settings/seo?open=sitemap"')
+    expect(ggSitemapRow($dashboard))->toContain('href="http://a.test/admin/settings/seo#sitemap"')
         ->and(ggSitemapRow($settings))->toContain("\$dispatch('seo-show-sitemap')")
         ->and($settings)->toContain('x-on:seo-show-sitemap="showSitemap()"')
         ->toContain('id="seo-sitemap"');
 });
 
-it('opens the settings page at the sitemap switch from «Bật sitemap», without flipping it', function (): void {
+it('leads each task of the list to the field or switch it is about', function (): void {
+    $admin = ggMember();
+    ggOwnDomain();
+
+    $dashboard = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->getContent();
+
+    expect($dashboard)->toContain('href="http://a.test/admin/settings/integrations#google-search-console"')
+        ->toContain('href="http://a.test/admin/settings/integrations#bing-webmaster"');
+
+    $this->actingAs($admin)->get('http://a.test/admin/settings/integrations')->assertOk()
+        ->assertSeeHtml('data-jump="google-search-console"')->assertSeeHtml('data-jump="bing-webmaster"')
+        ->assertSeeHtml('data-jump="site-verification"')->assertSeeHtml('data-jump="ga4"');
+});
+
+it('opens the settings page at its first group, with the sitemap switch marked as a place', function (): void {
     $admin = ggMember();
     ggOwnDomain();
     ggSetting('seo', 'config', ['sitemap' => false]);
 
     $this->actingAs($admin)->get('http://a.test/admin/settings/seo?open=sitemap')->assertOk()
-        ->assertSeeHtml("open: 'advanced'")
-        ->assertSeeHtml('x-init="showSitemap()"')
-        ->assertSeeHtml('id="seo-sitemap" class="switch hit-area" role="switch" aria-checked="false"');
-
-    $this->actingAs($admin)->get('http://a.test/admin/settings/seo')->assertOk()
         ->assertSeeHtml("open: 'google'")
-        ->assertDontSeeHtml('x-init="showSitemap()"');
+        ->assertDontSeeHtml('x-init="showSitemap()"')
+        ->assertSeeHtml('data-jump="sitemap"')
+        ->assertSeeHtml('data-jump="google-indexing"')
+        ->assertSeeHtml('data-jump="share-image"');
 });
 
 it('counts a marked sitemap task as not done while the sitemap is off, and keeps the mark', function (): void {

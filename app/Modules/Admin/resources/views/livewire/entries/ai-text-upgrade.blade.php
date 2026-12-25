@@ -94,7 +94,7 @@
         @endif
 
         @if ($quota !== null)
-            <div wire:key="up-{{ $step }}-{{ $step === 'pick' ? $offer['mark'].$answer['no'] : ($reads ? 'read' : '') }}" data-up-view="{{ $step }}" tabindex="-1" class="-mx-5 -my-4 flex min-h-0 min-w-0 flex-1 flex-col outline-none"
+            <div wire:key="up-{{ $step }}-{{ $step === 'pick' ? $offer['mark'].$answer['no'] : ($reads ? 'read' : '') }}" data-up-view="{{ $step }}" tabindex="-1" class="-mx-5 -my-4 flex min-h-0 min-w-0 flex-1 flex-col"
                  @if ($step === 'pick') x-data="{
                      jobs: {{ Js::from($offer['jobs']) }}, left: {{ $left }}, sure: false,
                      init() { this.pick = {{ $answer['code'] === '' ? 'bsUpgrade.safe(this.jobs)' : 'bsUpgrade.still(this.jobs, this.pick)' }}; },

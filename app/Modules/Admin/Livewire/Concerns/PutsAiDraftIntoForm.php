@@ -217,7 +217,7 @@ trait PutsAiDraftIntoForm
             'why' => $this->writerWhy($writer),
             'edits' => $edits,
             'plan' => $this->type === 'post' && $writer['lure'] && $marks['body'] === ''
-                ? ['url' => AiWordsShort::mayBuy() && Gate::allows('settings.manage') ? route('admin.settings.plan-usage') : null] : null,
+                ? ['url' => AiWordsShort::mayBuy() && Gate::allows('settings.manage') ? route('admin.settings.plan-usage').'#pu-plans' : null] : null,
             'on' => $writer['on'],
             'filled' => array_keys(array_filter($marks, static fn (string $mark): bool => $mark !== '')),
             'marks' => $marks,

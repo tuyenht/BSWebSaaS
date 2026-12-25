@@ -291,7 +291,7 @@
                         </div>
                     </x-bs-admin::card>
 
-                    <x-bs-admin::card flush class="@max-[53.75rem]:order-3">
+                    <x-bs-admin::card flush class="@max-[53.75rem]:order-3" data-jump="menu-areas" x-on:bs-jump-open="fold2.areas = false">
                         <x-slot:header>
                             <button type="button" class="{{ $head }}" x-on:click="fold2.areas = !fold2.areas" :aria-expanded="!fold2.areas">
                                 <x-bs-admin::icon name="ri-arrow-down-s" class="size-4 shrink-0 text-text-muted transition-transform" x-bind:class="fold2.areas && '-rotate-90'" />
@@ -321,7 +321,7 @@
                                         </template>
                                         <label>
                                             <span class="sr-only" x-text="a.label"></span>
-                                            <select class="field w-full rounded border border-border-input bg-surface px-3 text-text-strong disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted" :title="a.help" x-on:change="setArea(a, @js($main), $event.target.value, $event.target)">
+                                            <select data-jump-focus class="field w-full rounded border border-border-input bg-surface px-3 text-text-strong disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted" :title="a.help" x-on:change="setArea(a, @js($main), $event.target.value, $event.target)">
                                                 <template x-for="o in areaOptions(a, @js($main))" :key="o.v"><option :value="o.v" x-text="o.l" :selected="o.v === areaValue(a, @js($main))"></option></template>
                                             </select>
                                         </label>
@@ -347,7 +347,7 @@
                                             <p class="mn-ptabnote mt-0.5 flex flex-wrap gap-x-1.5 text-caption leading-relaxed text-text-muted [overflow-wrap:anywhere]">
                                                 <span>{{ $u('ptab_note') }}</span>
                                                 <template x-if="d.productsTab.link">
-                                                    <span><span aria-hidden="true">·</span> <a href="{{ route('admin.settings.catalog') }}" class="font-semibold text-primary-text underline underline-offset-4">{{ $u('ptab_go') }}</a></span>
+                                                    <span><span aria-hidden="true">·</span> <a href="{{ route('admin.settings.catalog') }}#products-tab" class="font-semibold text-primary-text underline underline-offset-4">{{ $u('ptab_go') }}</a></span>
                                                 </template>
                                             </p>
                                         </template>

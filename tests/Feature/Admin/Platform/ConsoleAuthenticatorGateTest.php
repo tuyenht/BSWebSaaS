@@ -104,7 +104,7 @@ function cagNextSnapshot(TestResponse $response): string
 
 it('sends an operator without the app from every console page to the account page\'s «Bảo mật» tab', function (): void {
     $operator = cagOperator(app: false);
-    $account = cagUrl('/account?tab=security');
+    $account = cagUrl('/account?tab=security#ac-h-tfa');
 
     foreach (cagWorkPages() as $path) {
         $this->actingAs($operator)->get(cagUrl($path))->assertRedirect($account);
@@ -121,7 +121,7 @@ it('sends an operator without the app from every console page to the account pag
 it('opens the account page, its own updates, signing out, the session ping and the language switch', function (): void {
     $operator = cagOperator(app: false);
 
-    $html = (string) $this->actingAs($operator)->get(cagUrl('/account?tab=security'))->assertOk()
+    $html = (string) $this->actingAs($operator)->get(cagUrl('/account?tab=security#ac-h-tfa'))->assertOk()
         ->assertSee(__('admin.account.tfa_plat_need_title'))->getContent();
     $this->actingAs($operator)->get(cagUrl('/account'))->assertOk();
     cagUpdate($this, $operator, [cagSnapshot($html)], ['tab' => 'profile'])->assertOk();
@@ -180,7 +180,7 @@ it('leaves staff with the app free on every console page', function (): void {
 
 it('opens the console at the next request once the app is turned on on the account page', function (): void {
     $operator = cagOperator(app: false);
-    $this->actingAs($operator)->get(cagUrl('/tenants'))->assertRedirect(cagUrl('/account?tab=security'));
+    $this->actingAs($operator)->get(cagUrl('/tenants'))->assertRedirect(cagUrl('/account?tab=security#ac-h-tfa'));
 
     // the page's own steps, each a real update through the gate
     $snapshot = cagSnapshot((string) $this->actingAs($operator)->get(cagUrl('/account'))->assertOk()->getContent());

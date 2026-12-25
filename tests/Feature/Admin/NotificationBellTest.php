@@ -149,7 +149,7 @@ it('reads the two-step notice as turned off or turned on, each with its own link
     expect($html)
         ->toContain('Xác thực 2 lớp của tài khoản đã được tắt lúc 13/11/2026 09:00.')->toContain('Bật lại xác thực 2 lớp')
         ->toContain('Xác thực 2 lớp của tài khoản đã được bật lúc 13/11/2026 10:00.')->toContain('Mở Bảo mật tài khoản')
-        ->toContain('href="/admin/account?tab=security"')
+        ->toContain('href="/admin/account?tab=security#ac-h-tfa"')
         // turned on reads as a check, not as the danger of turned off
         ->toContain('data-t="warn"')->toContain('data-t="danger"');
 });
@@ -165,14 +165,14 @@ it('reads the move to a new phone as a calm notice leading to the reader\'s own 
     expect($html)
         ->toContain('Ứng dụng xác thực 2 lớp của tài khoản đã được chuyển sang điện thoại mới lúc 13/11/2026 11:00.')
         ->toContain('data-t="info"')->not->toContain('data-t="danger"')
-        ->toContain('href="/admin/account?tab=security"')->toContain('Mở Bảo mật tài khoản')
+        ->toContain('href="/admin/account?tab=security#ac-h-tfa"')->toContain('Mở Bảo mật tài khoản')
         ->not->toContain('Bật lại xác thực 2 lớp')->not->toContain('/admin/settings/security');
 
     // on the console it leads to the operator's own account there
     app()->instance('request', Request::create('http://'.config('tenancy.platform_host').'/account'));
     $notice = (new SiteNotification)->forceFill(['kind' => 'security.two_factor_disabled', 'data' => ['sentence' => 'moved', 'at' => '13/11/2026 11:00']]);
     expect(NotificationLink::for($notice))
-        ->toBe(['url' => route('platform.account', ['tab' => 'security'], false), 'act' => 'Mở Bảo mật tài khoản']);
+        ->toBe(['url' => route('platform.account', ['tab' => 'security'], false).'#ac-h-tfa', 'act' => 'Mở Bảo mật tài khoản']);
 });
 
 it('reads a passkey that signs in alone now as a new way to sign in', function (): void {
@@ -182,7 +182,7 @@ it('reads a passkey that signs in alone now as a new way to sign in', function (
     expect(app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($me)->test(NotificationBell::class)->call('load')->html()))
         ->toContain('Một khóa truy cập cho a.test của tài khoản đã qua bước 2 bằng vân tay, khuôn mặt hoặc mã PIN lúc 13/11/2026 11:00. Từ nay khóa này đăng nhập thẳng, không cần mật khẩu.')
         ->toContain('data-t="warn"')->not->toContain('data-t="danger"')
-        ->toContain('href="/admin/account?tab=security"');
+        ->toContain('href="/admin/account?tab=security#ac-h-pk"');
 });
 
 it('marks one notice read when opened and follows its address', function (): void {

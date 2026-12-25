@@ -75,6 +75,10 @@ import './admin-nav.js';
 import './admin-settings-nav.js';
 // A button that brings a switch further down the page into view and focuses it (window.bsShowSwitch).
 import './admin-show-switch.js';
+
+// A link to another screen opens the exact place its fragment names (data-jump).
+import './admin-jump.js';
+
 // Whether the post editor's text is empty (window.bsBlankText).
 import './admin-writer-start.js';
 // The sums of the box «Nâng cấp bài viết / trang» (window.bsUpgrade).
