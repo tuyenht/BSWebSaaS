@@ -11909,6 +11909,7 @@
     "admin.psites.mc_used": "最終使用: :at",
     "admin.psites.mc_never_used": "まだ使用されていません",
     "admin.psites.mc_stopped": "取り消し済み",
+    "admin.psites.mc_expired": "アクセス期限切れ",
     "admin.psites.mc_stopped_at": "取り消し日時 :at",
     "admin.psites.mc_stopped_by": "取り消し日時 :at · :name（プラットフォームのスタッフ）",
     "admin.psites.mc_just_stopped": "取り消したばかり · 権限はありません",

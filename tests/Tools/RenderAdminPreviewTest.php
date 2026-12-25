@@ -1251,14 +1251,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $dialogs = ['site-connections-none' => $withState($connections()->assertSet('rows', []))];
     $applications = [];
     try {
-        foreach ([[], ['last_used_at' => now()->subHour()], ['revoked_at' => now()->subDay(), 'revoked_by_id' => $top->id]] as $grant) {
+        foreach ([[], ['last_used_at' => now()->subHour()], ['last_used_at' => now()->subDays(2)], ['revoked_at' => now()->subDay(), 'revoked_by_id' => $top->id]] as $n => $grant) {
             $applications[] = $application = (string) str()->uuid7();
             $admin->table('oauth_clients')->insert(['id' => $application, 'name' => 'Claude Code', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => isset($grant['revoked_at'])]);
-            $admin->table('oauth_access_tokens')->insert(['id' => str()->random(80), 'user_id' => $top->id, 'client_id' => $application, 'revoked' => isset($grant['revoked_at']), 'expires_at' => now()->addHour()]);
+            $admin->table('oauth_access_tokens')->insert(['id' => str()->random(80), 'user_id' => $top->id, 'client_id' => $application, 'revoked' => isset($grant['revoked_at']), 'expires_at' => $n === 2 ? now()->subDay() : now()->addHour()]);
             $admin->table('mcp_grants')->insert(['ulid' => (string) str()->ulid(), 'site_id' => 1, 'user_id' => $top->id, 'oauth_client_id' => $application, 'scopes' => '{mcp:read,mcp:import,mcp:redirects}', 'created_at' => now()->subDays(3), ...$grant]);
         }
         $connected = str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, (string) $this->actingAs($top)->get($platform.'/sites/'.$siteUlid)->assertOk()->assertSee(trans_choice('admin.psites.mc_count', 2))->getContent());
-        $dialogs['site-connections'] = $withState($listed = $connections());
+        $dialogs['site-connections'] = $withState($listed = $connections()->assertSee(__('admin.psites.mc_expired')));
         $dialogs['site-connections-ask'] = $withState($listed->call('ask', $listed->get('rows')[0]['ulid'])->assertSee(__('admin.psites.mc_ask_title')));
         foreach ($dialogs as $name => $open) {
             file_put_contents($dir.'/'.$name.'.html', str_replace('</body>', $open.'</body>', $connected));
