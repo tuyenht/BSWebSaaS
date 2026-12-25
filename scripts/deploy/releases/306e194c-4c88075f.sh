@@ -24,8 +24,10 @@
 #   schedule: a comment of routes/console.php; the list of jobs is the same, and step 8 compares it.
 #
 # The part to watch: the text of the blocks «Giới thiệu (ảnh + chữ)» and «Văn bản (đơn giản)» of the page builder. The new code
-#   stores it as one formatted text (`html`) once a person changes it; the old code reads the older list of paragraphs only.
-#   A text nobody changes stays stored as it was, and looks the same. See the rollback below.
+#   stores it as one formatted text (`html`); the old code reads the older list of paragraphs only. The release itself rewrites
+#   none. But the first save that changes anything in the blocks of a page (or shared block, or category's blocks) stores EVERY
+#   such block of it in the new form, the ones nobody touched too. A save of the title or summary alone does not. What visitors
+#   see on the new code is the same. See the rollback below.
 #   Between the change of the files in step 5 and the reload in step 7, about half a minute, a worker of the old code may read
 #   a class of the new one for the first time: an action of the admin screens, a form or a background job may then answer with
 #   an error; in the last second or two before the reload any page may. Done again after the reload, it works.
@@ -34,7 +36,8 @@
 #   - A phone takes a picture 768 pixels wide where it took the one of 960. The picture server gives that width already.
 #   - A list of products holds only products written in the language of the page, with names and links in it. On a website with
 #     one language the lists stay as they were, unless a product has no name or no address in it. Post lists are as before.
-#   - A picture beside a text may have another shape and other corners, once somebody chooses them.
+#   - A picture beside a text may have another shape and other corners, once somebody chooses them. What a screen reader says
+#     of it is the picture's own description in the library, and the block's heading only when there is none.
 #
 # What the people of a website see:
 #   - The page builder: one editor for the text of a block, with bold, italic, links and lists. A form left open across the
@@ -42,7 +45,7 @@
 #   - The list a button chooses its page from holds only pages visitors can open. A button that leads elsewhere keeps its link.
 #   - A page left open while its website is paused says so in a box and keeps what was typed.
 #   - After a save, three editors (plan, shared block, category blocks) no longer ask about unsaved changes on the way out.
-#   - «Gói & mức dùng»: who runs short of AI words can send a request, «Liên hệ để mua thêm». It is real at once: the platform's
+#   - «Gói & mức dùng»: the website's own people who may open the page can send a request for more AI words, «Liên hệ để mua thêm». It is real at once: the platform's
 #     staff get a notice. They answer it on the new tab «Yêu cầu mua thêm» of the console's page about AI.
 #   - «Thanh toán & hóa đơn» of a website: on the menu only for a website that has an order (none on prod, 25/12) or once
 #     customers may open one themselves.
@@ -57,15 +60,17 @@
 #   Steps 0 and 5 stop when one of them is on, or when the settings file would switch one on at the reload. Step 8 reads them
 #   all again.
 #
-# Background work: two new kinds of job, a step of a run over a text and the save of a customer's invoice details. Both belong
-#   to parts that are off. No other queued class changes its stored form, so what the old code left in the queue is read by
+# Background work: two new kinds of job, a step of a run over a text and the save of a customer's invoice details. The
+#   first belongs to a part that is off; the second is queued only by staff who may answer for a website's billing, until
+#   customers may open orders themselves. No other queued class changes its stored form, so what the old code left in the queue is read by
 #   the new code.
 #
 # Rollback to 306e194c (code only; the table and the index stay), possible at any time, with one thing to look at FIRST:
-#   - A block «Giới thiệu (ảnh + chữ)» or «Văn bản (đơn giản)» whose text was changed on the new code shows NO text to visitors on
-#     the old one. The text stays stored, and going up again shows it, unless the page was saved on the old code meanwhile.
+#   - On the old code a block «Giới thiệu (ảnh + chữ)» or «Văn bản (đơn giản)» shows NO text to visitors when its page was saved
+#     on the new code with any change to its blocks, whether that block was touched or not. The text stays stored, and going up again shows it, unless the page was saved on the old code meanwhile.
 #     Before the rollback an AI session counts these places and names the pages (REL_TEXT_SQL, read-only); who answers for the
-#     website then decides. This file counts them in step 0, in step 8 and after the rollback.
+#     website then decides. This file counts them in step 0 and after the rollback.
+#   - A block of these two copied on the new code (a copy is kept for a day) and pasted on the old one has no text either.
 #   - A saved version with such a block, restored on the old code, shows no text either. The rollback counts such versions.
 #   - The shape and corners of a picture stay stored; the old code draws the usual ones.
 #   - A request for more AI already sent stays stored and open. The old code has no page that shows it.
@@ -120,7 +125,7 @@ REL_LOST_MSG='The database connection was lost inside this transaction'
 REL_FAULT_MSG='The request ended in a fault'
 # counted in the whole app log in step 0 and again in step 8
 REL_LINES=("$REL_GUARD_MSG" "$REL_LOST_MSG" "$REL_FAULT_MSG" 'Scheduled background command failed' 'The work for website')
-REL_BACK='Lùi được bất cứ lúc nào: thêm "rollback" vào dòng tmux của bản này sẽ về 306e194c; cơ sở dữ liệu giữ nguyên. TRƯỚC KHI LÙI, nhắn AI đếm các khối «Giới thiệu» và «Văn bản» đã lưu bằng ô soạn mới: bản cũ KHÔNG hiện chữ của các khối đó cho khách. KHÔNG lùi xa hơn da4a5c36: băng chuyển ảnh sẽ mất nút.'
+REL_BACK='Lùi được bất cứ lúc nào: thêm "rollback" vào dòng tmux của bản này sẽ về 306e194c; cơ sở dữ liệu giữ nguyên. TRƯỚC KHI LÙI, nhắn AI đếm các trang có khối «Giới thiệu» hay «Văn bản» đã được sửa phần khối và lưu ở bản mới: bản cũ KHÔNG hiện chữ của các khối đó cho khách, kể cả khối không ai động tới. KHÔNG lùi xa hơn da4a5c36: băng chuyển ảnh sẽ mất nút.'
 
 # ------------------------------------------------------------------------------------------- SQL (all read-only)
 # only a stored `true` lets customers open an order themselves
@@ -275,11 +280,15 @@ rel_nothing_there() { # IF NOT EXISTS would keep a table or an index of the same
     rel_is "chưa có bảng hay chỉ mục nào mà bản này tạo" "$REL_THERE_SQL" "none"
 }
 rel_picture() { # step 8: the front page offers phones the new width, and the picture server gives it
-    local s u
+    local s u i
     s=$(rel_inside "$HOST" / body) || die "không gọi được $HOST/ trong máy chủ"
     u=$(grep -oE 'https?://[^" ,]*[?&;]w=768' <<<"$s" | head -n 1 || true)
     [ -n "$u" ] || die "trang chủ $HOST không có ảnh cỡ 768 cho điện thoại"
-    s=$(curl -s -m 15 -o /dev/null -w '%{http_code} %{content_type}' "$u" || true)
+    for i in 1 2 3; do   # one lost answer on the way is no fault of the release
+        s=$(curl -s -m 15 -o /dev/null -w '%{http_code} %{content_type}' "$u" || true)
+        case "$s" in '200 image/'*) break ;; esac
+        [ "$i" = 3 ] || sleep 5
+    done
     case "$s" in
         '200 image/'*) echo "OK   trang chủ có ảnh cỡ 768 cho điện thoại, máy chủ ảnh trả $s" ;;
         *) die "ảnh cỡ 768 của trang chủ trả '$s', cần 200 và là ảnh ($u): điện thoại có thể không thấy ảnh. Nhắn AI ngay. $REL_BACK" ;;
@@ -430,8 +439,8 @@ release_rollback() { # after the engine has put 306e194c back
     local forward='"dump", rồi với "5"' n
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
     n=$(q "$REL_TEXT_SQL") || n=
-    if [ "$n" = 0 ]; then note "Không có khối «Giới thiệu» hay «Văn bản» nào lưu bằng ô soạn mới: khách không mất chữ nào."
-    else printf 'LƯU Ý %s chỗ có khối «Giới thiệu» hoặc «Văn bản» đã lưu bằng ô soạn mới: bản cũ KHÔNG hiện chữ của các khối đó nếu trang đang mở cho khách. Chữ vẫn còn trong cơ sở dữ liệu; đừng lưu các trang đó ở bản cũ. Nhắn AI ngay: tìm các trang đó, hoặc lên lại.\n' "${n:-Không đếm được}"; fi
+    if [ "$n" = 0 ]; then note "Không có khối «Giới thiệu» hay «Văn bản» nào lưu theo cách của bản mới: khách không mất chữ nào."
+    else printf 'LƯU Ý %s chỗ có khối «Giới thiệu» hoặc «Văn bản» đã lưu theo cách của bản mới (cả khối không ai động tới): bản cũ KHÔNG hiện chữ của các khối đó nếu trang đang mở cho khách. Chữ vẫn còn trong cơ sở dữ liệu; đừng lưu các trang đó ở bản cũ. Nhắn AI ngay: tìm các trang đó, hoặc lên lại.\n' "${n:-Không đếm được}"; fi
     n=$(q "$REL_TEXT_KEPT_SQL") || n=
     [ "$n" = 0 ] || printf 'LƯU Ý %s bản lưu trong lịch sử có khối như vậy: khôi phục một bản đó ở bản cũ thì khối không có chữ.\n' "${n:-Không đếm được}"
     note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; bảng và chỉ mục mới để yên: bản cũ không đọc tới."
