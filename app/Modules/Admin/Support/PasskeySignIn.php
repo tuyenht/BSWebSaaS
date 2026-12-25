@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyCheck;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Support\PlatformAccess;
 
 /**
@@ -23,7 +24,9 @@ use App\Modules\Rbac\Support\PlatformAccess;
  *   lock is on record;
  * - on success (SignInFinish): the count is cleared, the session id renewed, and `auth.login.succeeded` is
  *   recorded with factor `passkey` (and the Google/Facebook provider when that was step one);
- * - the passkey may replace the password from then on (PasskeyService::verify());
+ * - a passkey whose device checked the person may replace the password from then on (PasskeyService::verify()), and
+ *   the member is told the first time (AccountPasskeys::tellSignsInAlone()); in a support session it passes and
+ *   gains nothing, as the ways to sign in are never changed there;
  * - every refusal reads the same, except a passkey no member holds on this host (Unknown), which
  *   the browser may be told to forget; that try is counted like any other.
  *
@@ -80,9 +83,12 @@ final readonly class PasskeySignIn
             return PasskeySignInResult::Locked;
         }
 
-        $check = $this->passkeys->verify($user, request()->getHost(), $response);
-        if ($check !== PasskeyCheck::Passed) {
-            return $check === PasskeyCheck::Unknown ? PasskeySignInResult::Unknown : PasskeySignInResult::Refused;
+        $proof = $this->passkeys->verify($user, request()->getHost(), $response, mayGain: ! app(SupportSession::class)->active());
+        if ($proof->check !== PasskeyCheck::Passed) {
+            return $proof->check === PasskeyCheck::Unknown ? PasskeySignInResult::Unknown : PasskeySignInResult::Refused;
+        }
+        if ($proof->raised !== null) {
+            app(AccountPasskeys::class)->tellSignsInAlone($user, $proof->raised);
         }
 
         SignInFinish::complete($user, 'passkey');

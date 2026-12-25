@@ -1,7 +1,7 @@
 {{-- The full-screen builder's top (board 27:401-467). First the context bar: what is being edited and
      what a save does to the website (the editor's own save route: $builder['note']), with «Thu nhỏ»
      (back to the editor, the changes kept) and «Lưu & thu nhỏ», and which language's version this is. Then the
-     bar: the page's one h1 (the visible title is the same words, hidden from readers), «Soạn thảo | Trình dựng», the
+     page's one h1 (the visible title is the same words, hidden from readers) and the bar: «Soạn thảo | Trình dựng», the
      frame size, the save state (the editor's own pill, mirrored) and «⋯»: «Mã trang (chữ để dịch)»
      (builder/code) always, and the frame sizes at 1023px and below, where the size buttons and both
      panels fold away (the panels open as drawers from «Khối» / «Thuộc tính»). Takes $builder, $frame, $langBar, $title and $unit from the editor. --}}
@@ -14,14 +14,15 @@
 <div class="pb-ctx">
     <p class="pb-ctx__t m-0">
         <x-bs-admin::icon name="ri-layout-grid" class="size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0" />
-        <span>{{ __('entries.pb.ctx', ['unit' => mb_strtolower($unit), 'name' => $pageName]) }}@if (count($langBar) > 1 && $tbLang !== '')
+        {{-- on a phone the sentence is for screen readers only and the page's name alone is seen --}}
+        <span><span class="pb-ctx__l">{{ __('entries.pb.ctx', ['unit' => mb_strtolower($unit), 'name' => $pageName]) }}</span><span class="pb-ctx__s" aria-hidden="true">{{ $pageName }}</span>@if (count($langBar) > 1 && $tbLang !== '')
             {{-- the language of this version, beside the name of what is being edited and read-only (no link, no
                  button, not focusable): the language is chosen on the page editor's language bar. The sentence is
                  the tip and the screen readers' text --}}
             <span class="pb-lang" title="{{ __('entries.pb.lang_note', ['lang' => $tbLang]) }}">
                 <x-bs-admin::icon name="ri-translate-2" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)] shrink-0" />{{ __('entries.pb.lang_tag', ['lang' => $tbLang]) }}<span class="sr-only"> · {{ __('entries.pb.lang_note', ['lang' => $tbLang]) }}</span>
             </span>
-        @endif{{ $builder['note'] }}</span>
+        @endif<span class="pb-ctx__n">{{ $builder['note'] }}</span></span>
     </p>
     <span class="pb-ctx__a">
         <button type="button" class="pb-ib" x-ref="shrink" x-on:click="shrink()" x-bind:disabled="busy">
@@ -31,14 +32,19 @@
         @if ($builder['save'] !== null)
             {{-- outlined: the bar below always has the editor's main button when there is a save, and a screen has one main button --}}
             <button type="button" class="pb-ib" x-on:click="saveShrink()" x-bind:disabled="busy" x-bind:aria-busy="busy ? 'true' : 'false'" data-pb-save-shrink>
-                <x-bs-admin::icon name="ri-save-3" :class="$tbGlyph" />{{ __('entries.pb.save_shrink') }}
+                <span class="contents" x-show="! saving"><x-bs-admin::icon name="ri-save-3" :class="$tbGlyph" />{{ __('entries.pb.save_shrink') }}</span>
+                <span class="contents" x-show="saving" style="display: none"><x-bs-admin::icon name="ri-loader-4" :class="$tbGlyph.' animate-spin motion-reduce:animate-none'" />{{ __('admin.savebar.saving') }}</span>
             </button>
         @endif
     </span>
 </div>
 
+{{-- before the bar, not in it: the bar's keyboard order on a phone is the drawn one (reading-flow), which puts what
+     is not laid out after every button, and the focus starts here --}}
+<h1 class="pb-vh" id="pb-h1" tabindex="-1" x-ref="h1fo">{{ __('entries.pb.h1', ['site' => $builder['host']]) }}</h1>
+{{-- the line under the title, for screen readers where the title is not drawn --}}
+<p class="pb-vh">{{ __('entries.pb.sub') }}</p>
 <div class="pb-tb">
-    <h1 class="pb-vh" id="pb-h1" tabindex="-1" x-ref="h1fo">{{ __('entries.pb.h1', ['site' => $builder['host']]) }}</h1>
     <div class="pb-title" aria-hidden="true">
         <span class="pb-title__h">{{ __('entries.pb.h1', ['site' => $builder['host']]) }}</span>
         <span class="pb-title__pn">{{ __('entries.pb.editing', ['name' => $pageName]) }}</span>
@@ -96,8 +102,14 @@
         </span>
 
         {{-- the editor's save state, as its own pill says it (admin-builder.js watchSave) --}}
-        <button type="button" class="pb-status" x-ref="status" x-bind:data-s="st" data-s="{{ $note['key'] }}" x-on:click="statusPress()">
-            <span class="pb-dot" aria-hidden="true"></span><span x-text="stText">{{ $note['text'] }}</span>
+        <button type="button" class="pb-status" x-ref="status" x-bind:data-s="st" data-s="{{ $note['key'] }}" x-on:click="statusPress()" x-bind:title="stText" title="{{ $note['text'] }}">
+            <span class="pb-dot" aria-hidden="true"></span>
+            {{-- on a phone these two take the dot's place, and «Chưa lưu» has a hollow dot, so the colour is not the only sign --}}
+            <x-bs-admin::icon name="ri-error-warning" class="pb-status__i pb-status__i--error" />
+            <x-bs-admin::icon name="ri-wifi-off" class="pb-status__i pb-status__i--offline" />
+            <span class="pb-status__t" x-text="stText">{{ $note['text'] }}</span>
+            {{-- the phone's words, without the time: the whole line stays in the title and is what is read out --}}
+            <span class="pb-status__s" aria-hidden="true" data-saved="{{ __('entries.pb.sv_saved') }}" x-text="st === 'saved' ? $el.dataset.saved : stShort">{{ $note['key'] === 'saved' ? __('entries.pb.sv_saved') : $note['short'] }}</span>
         </button>
         <span class="pb-vh" role="status" aria-live="polite" x-text="st === 'dirty' ? '' : stText"></span>
 
@@ -121,6 +133,15 @@
             </button>
             <div class="pb-menu" id="pb-menu" role="menu" aria-label="{{ __('entries.pb.more') }}" x-ref="menu" x-show="menu" style="display: none"
                  x-on:keydown="menuKey($event)" x-on:click.outside="menu = false">
+                {{-- on a phone the bar above keeps «Thu nhỏ» alone: «Lưu & thu nhỏ» is here (shown by CSS) --}}
+                @if ($builder['save'] !== null)
+                    <button type="button" class="pb-mi pb-mi--svr" role="menuitem" tabindex="-1" x-on:click="menu = false; $refs.more.focus(); saveShrink()"
+                            x-bind:aria-disabled="busy ? 'true' : 'false'" x-bind:aria-busy="busy ? 'true' : 'false'" data-pb-menu-save>
+                        <span class="contents" x-show="! saving"><x-bs-admin::icon name="ri-save-3" class="size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0 text-primary-text" /><span class="min-w-0 flex-1">{{ __('entries.pb.save_shrink') }}</span></span>
+                        <span class="contents" x-show="saving" style="display: none"><x-bs-admin::icon name="ri-loader-4" class="size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0 animate-spin text-primary-text motion-reduce:animate-none" /><span class="min-w-0 flex-1">{{ __('admin.savebar.saving') }}</span></span>
+                    </button>
+                    <div class="pb-menu__sep pb-menu__sep--svr" role="separator"></div>
+                @endif
                 <div class="pb-menu__view" role="group" aria-labelledby="pb-menu-view">
                     <p class="pb-menu__h m-0" id="pb-menu-view">{{ __('entries.pb.view') }}</p>
                     @foreach ($devices as $device => $icon)

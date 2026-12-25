@@ -6,7 +6,6 @@ use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Notifications\SocialLinkedNotification;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailOtp;
-use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\OAuthError;
 use App\Modules\Admin\Support\OAuthFlow;
 use App\Modules\Admin\Support\OAuthNonces;
@@ -16,6 +15,7 @@ use App\Modules\Admin\Support\PassedFirstStep;
 use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\ProviderMailbox;
+use App\Modules\Admin\Support\ReaderLocale;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SocialAuth;
@@ -600,7 +600,7 @@ final readonly class OAuthController
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             // platform staff sign in on the console only, which has no social sign-in
             signsIn: ! $this->platformAccess->isOperator($user),
-        ))->forCurrentSite()->locale($this->localeOf($user));
+        ))->forCurrentSite()->locale(ReaderLocale::of($user));
         $notice->tellAfterCommit($user); // nobody is told of a link that was rolled back
 
         if ($this->isConsole($origin)) {
@@ -619,21 +619,6 @@ final readonly class OAuthController
         $member = User::query()->whereKey($userId)->lockForUpdate()->first();
 
         return $member instanceof User && $member->signsInAs($fingerprint) ? $member : null;
-    }
-
-    /**
-     * The language the member reads the admin in, as SetLocale picks it: the callback's host, where a
-     * console link ends, does not run it.
-     */
-    private function localeOf(User $user): string
-    {
-        foreach ([session('locale'), $user->preferences['locale'] ?? null] as $locale) {
-            if (is_string($locale) && in_array($locale, Locales::codes(), true)) {
-                return $locale;
-            }
-        }
-
-        return app()->getLocale();
     }
 
     /**

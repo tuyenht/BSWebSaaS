@@ -78,6 +78,7 @@ use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog as PlatformAuditClea
 use App\Modules\Admin\Livewire\Platform\Audit\Index as PlatformAuditIndex;
 use App\Modules\Admin\Livewire\Platform\NotificationBell as PlatformNotificationBell;
 use App\Modules\Admin\Livewire\Platform\Overview as PlatformOverview;
+use App\Modules\Admin\Livewire\Platform\Payments\Index as PlatformPaymentsIndex;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlatformPlansEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlatformPlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PlatformPricingIndex;
@@ -107,6 +108,7 @@ use App\Modules\Admin\Support\AdminSignedInSession;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\CatalogPriceFloor;
 use App\Modules\Admin\Support\Builder\CategoryPicker;
+use App\Modules\Admin\Support\Builder\EntryPicker;
 use App\Modules\Admin\Support\Builder\FormPicker;
 use App\Modules\Admin\Support\Builder\ListCount;
 use App\Modules\Admin\Support\Builder\ProductPicker;
@@ -220,6 +222,7 @@ final class AdminServiceProvider extends ServiceProvider
         $this->app->scoped(CategoryPicker::class);
         // A block form's chosen products and forms, read once for the page it draws.
         $this->app->scoped(ProductPicker::class);
+        $this->app->scoped(EntryPicker::class);
         $this->app->scoped(FormPicker::class);
         // How many items the page draws in each list block, read once for the panel that says it.
         $this->app->scoped(ListCount::class);
@@ -386,6 +389,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.platform.plans.index', PlatformPlansIndex::class);
         Livewire::component('admin.platform.plans.edit', PlatformPlansEdit::class);
         Livewire::component('admin.platform.pricing.index', PlatformPricingIndex::class);
+        Livewire::component('admin.platform.payments.index', PlatformPaymentsIndex::class);
         Livewire::component('admin.platform.search-results', PlatformSearchResults::class);
 
         // Password-reset mail is NOT the framework default notification: ForgotPassword dispatches

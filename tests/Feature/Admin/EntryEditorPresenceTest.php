@@ -171,7 +171,7 @@ it('carries the strip on a stored page and post, with the board\'s words', funct
         ->and($presence['leaveUrl'])->toEndWith('/admin/edit-presence/leave')
         ->and($presence['words'])->toBe([
             'here' => $here,
-            'hereSub' => 'Hai người cùng lưu thì bản lưu sau thay bản trước — trao đổi với :name trước khi lưu.',
+            'hereSub' => 'Hai người cùng lưu thì người lưu sau được hỏi giữ bản nào — nên trao đổi với :name trước khi lưu.',
             'saved' => $saved,
             'savedSub' => 'Bạn bấm lưu thì hệ thống hỏi trước để không ghi đè bản của :name.',
             'savedAnon' => ($type === 'page' ? 'Trang' : 'Bài').' này vừa được lưu ở nơi khác lúc :time',

@@ -965,6 +965,12 @@ test('the block toolbar: at the block, held inside the frame, kept while it has 
     assert.deepEqual(b.barAt(), { top: '664px', right: '6px' }, 'held at the frame\'s bottom, never under it');
     b.box = [0, 100, 120, 200];
     assert.deepEqual(b.barAt(), { top: '126px', right: '214px' }, 'a narrow block at the left: held at the frame\'s left');
+    b.box = [0, 100, 390, 230];
+    b.foot = 36;
+    assert.deepEqual(b.barAt(), { top: '258px', right: '6px' }, 'a block lying over the one above: at its bottom right, above the strip of its name');
+    b.foot = 0;
+    b.box = [0, 100, 120, 200];
+
     b.scale = 0.5;
     assert.deepEqual(b.barAt(), {}, 'drawn smaller: over the frame\'s top right (its own place)');
 
@@ -3277,4 +3283,82 @@ test('how far the toolbar reaches is not measured while no block is chosen, nor 
     assert.equal(reads, 0);
     b.hello(true);
     assert.equal(over(), 40);
+});
+
+test('the floating figures: the name at the block\'s bottom edge with what it lies over, no strip above, and the toolbar told', async (t) => {
+    const html = '<section data-pb-i="0"><a href="/x">x</a></section><section data-pb-i="1" class="sf-band sf-stats--floating"><a href="/y">y</a></section>';
+    const b = await bridge(t, [0, 1], { html });
+    b.tell({ type: 'init', names: ['Banner', 'Số liệu nổi bật'], say: { ...SAY, floatOver: 'nổi lên khối trên' } });
+    const [first, floating] = b.doc.querySelectorAll('[data-pb-i]');
+    assert.notEqual(first.style.marginTop, '', 'another block keeps the strip of its name');
+    assert.equal(floating.style.marginTop, '', 'the floating one stays where the website draws it');
+    const pick = b.layer().querySelector('.pbx-pick[data-i="1"]');
+    assert.ok(pick.classList.contains('pbx-pick--foot'));
+    assert.equal(pick.querySelector('.pbx-tag').textContent, 'Số liệu nổi bật· nổi lên khối trên');
+    assert.equal(b.layer().querySelector('.pbx-pick[data-i="0"] .pbx-float'), null);
+    b.sent.length = 0;
+    b.tell({ type: 'select', i: 1 });
+    assert.equal(b.sent.filter((s) => s.m.type === 'rects').at(-1).m.foot, 36, 'how tall the strip of its name is there');
+    b.tell({ type: 'select', i: 0 });
+    assert.equal(b.sent.filter((s) => s.m.type === 'rects').at(-1).m.foot, 0);
+});
+
+test('«Lưu & thu nhỏ» says it is saving while its save is on the way, and a second press sends nothing', async (t) => {
+    globalThis.window = { location: { origin: ORIGIN } };
+    globalThis.document = { querySelector: () => null };
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.document;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    let sent = 0;
+    let answer;
+    b.$refs = { live: { dataset: { pbSave: 'save' } }, status: null };
+    b.$wire = { save: () => {
+        sent++;
+
+        return new Promise((r) => {
+            answer = r;
+        });
+    } };
+    b.changes = () => 1;
+    b.disarm = () => {};
+    b.justStopped = () => false;
+    b.unkeptStops = () => false;
+    b.toBad = async () => {};
+    const first = b.saveShrink();
+    assert.equal(b.saving, true);
+    await b.saveShrink();
+    assert.equal(sent, 1);
+    answer();
+    await first;
+    assert.equal(b.saving, false);
+    assert.equal(b.busy, false);
+});
+
+test('the save state is read from the editor’s own pill: its state, the whole line and the phone’s short words', (t) => {
+    const dom = new JSDOM(`<div data-entry-editor><div class="ped-bar">
+        <span class="bs-save-state" data-s="saved"><span class="bs-save-state-l">Đã lưu lúc 09:40</span><span class="bs-save-state-s">Đã lưu 09:40</span></span>
+        <span class="bs-save-state" data-s="dirty" style="display: none"><span class="bs-save-state-l"> 3 thay đổi chưa lưu </span><span class="bs-save-state-s">Chưa lưu</span></span>
+    </div></div>`);
+    let redrawn;
+    globalThis.document = dom.window.document;
+    globalThis.MutationObserver = class {
+        constructor(f) {
+            redrawn = f;
+        }
+
+        observe() {}
+    };
+    t.after(() => {
+        delete globalThis.document;
+        delete globalThis.MutationObserver;
+        dom.window.close();
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.watchSave();
+    assert.deepEqual([b.st, b.stText, b.stShort], ['saved', 'Đã lưu lúc 09:40', 'Đã lưu 09:40']);
+    dom.window.document.querySelector('[data-s="dirty"]').style.display = '';
+    redrawn();
+    assert.deepEqual([b.st, b.stText, b.stShort], ['dirty', '3 thay đổi chưa lưu', 'Chưa lưu']);
 });

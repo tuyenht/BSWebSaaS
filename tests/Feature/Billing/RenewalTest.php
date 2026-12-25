@@ -428,14 +428,14 @@ it('expires checkouts past their time to pay, once, keeping what they hold', fun
         ->and(DB::table('audit_logs')->where('action', 'billing.checkout.expired')->count())->toBe(1);
 });
 
-it('expires a first plan never paid within a week, its checkout a week past its time, with its checkouts, which releases the scheduled price it held', function (): void {
+it('expires a first plan never paid, its checkout\'s late days and the days staff have to confirm over, with its checkouts, which releases the scheduled price it held', function (): void {
     $staff = rnwStaff();
     $scheduled = rnwPrice('plan.biz', 319_000, '20 days');
     $sub = (int) DB::table('subscriptions')->insertGetId([
         'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => rnwItem('plan.biz'), 'kind' => 'plan', 'quantity' => 1,
         'cycle' => 'monthly', 'price_id' => $scheduled, 'status' => 'pending', 'created_at' => now()->subDays(8),
     ]);
-    $ulid = rnwHandCheckout($sub, $scheduled, "now() + interval '7 days'", '15 days');
+    $ulid = rnwHandCheckout($sub, $scheduled, "now() + interval '7 days'", '19 days');
     $cancelPrice = function () use ($staff): ?string {
         try {
             app(CancelScheduledPrice::class)->handle($staff, 'plan.biz');
@@ -484,13 +484,13 @@ it('keeps a first plan pending for a week after its last order\'s time to pay en
         ->and(DB::table('subscriptions')->where('id', $sub)->value('status'))->toBe('active');
 });
 
-it('expires a first plan once its last order\'s time to pay ended a week ago, cancelling the order: a transfer after that waits for staff', function (): void {
+it('expires a first plan once its last order\'s late days and the days staff have to confirm are over, cancelling the order: a transfer after that waits for staff', function (): void {
     $staff = rnwStaff();
     $sub = (int) DB::table('subscriptions')->insertGetId([
         'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => rnwItem('plan.biz'), 'kind' => 'plan', 'quantity' => 1,
         'cycle' => 'monthly', 'price_id' => rnwPriceNow('plan.biz'), 'status' => 'pending', 'created_at' => now()->subDays(20),
     ]);
-    $ulid = rnwHandCheckout($sub, rnwPriceNow('plan.biz'), "now() + interval '7 days'", '15 days');
+    $ulid = rnwHandCheckout($sub, rnwPriceNow('plan.biz'), "now() + interval '7 days'", '19 days');
 
     expect(Artisan::call('billing:expire'))->toBe(0);
 
