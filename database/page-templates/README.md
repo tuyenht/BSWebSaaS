@@ -10,7 +10,7 @@ Xuất ngày 30/11/2026 từ bản mẫu canvas (bảng 27 «Trình dựng trang
 |---|---|
 | `templates.json` | `{"items":[…]}` — 55 mẫu trang. Mỗi mẫu: `key` (`template:<slug>`), `group`, `label`, `desc`, `icon` (Remix Icon), `note?` (lưu ý pháp lý, hiện khi áp mẫu), `body.vi` = mảng khối Page-JSON đúng định dạng repo |
 | `block-presets.json` | `{"items":[…]}` — 28 khối dựng sẵn (cụm khối chèn nhanh), cùng định dạng, có `hint` |
-| `sample-registry.json` | Sổ nội dung mẫu: `err` (199 chuỗi), `warn` (503 chuỗi), `sig` (cặp số liệu/giá), `placeholders` (11 ô giữ chỗ) |
+| `sample-registry.json` | Sổ nội dung mẫu: `err` (202 chuỗi), `warn` (503 chuỗi), `sig` (cặp số liệu/giá), `placeholders` (11 ô giữ chỗ) |
 | `media.json` | `{"slots":[…]}` — 76 ảnh: `slot`, `file`, `alt.vi`, `decorative`, `license` |
 | `media/` | Tệp ảnh (≈4,7 MB): 57 ảnh minh hoạ tự vẽ (51 .jpg + 6 logo mẫu .png, `decorative: true`, alt để trống), 19 ảnh Pexels (.webp, có alt, giấy phép Pexels — dùng thương mại không cần ghi nguồn) |
 
