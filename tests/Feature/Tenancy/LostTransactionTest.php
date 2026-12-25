@@ -131,6 +131,47 @@ it('drops the work left for after the commit, and runs once each what was left f
     expect(array_slice($ran, 4))->toBe(['next']);
 });
 
+it('leaves nothing of a transaction behind when work left for its rollback throws or opens a transaction', function (bool $lost): void {
+    $ran = [];
+    $work = function () use ($lost, &$ran): void {
+        DB::afterCommit(function () use (&$ran): void {
+            $ran[] = 'commit';
+        });
+        DB::connection()->afterRollBack(function () use (&$ran): void {
+            DB::transaction(fn () => lostTxRow('test.lost.undo'));
+            $ran[] = 'undo';
+        });
+        DB::connection()->afterRollBack(fn () => throw new DomainException('the cleanup failed'));
+        $lost && lostTxSwallowed();
+
+        throw new RuntimeException('the work failed');
+    };
+
+    expect(fn () => DB::transaction($work))->toThrow(DomainException::class);
+    DB::transaction(fn () => lostTxRow('test.lost.next'));
+
+    expect($ran)->toBe(['undo'])
+        ->and(lostTxSaved())->toBe(['test.lost.undo', 'test.lost.next']);
+})->with(['rolled back' => [false], 'lost' => [true]]);
+
+it('runs once the work left for a rollback when the commit is what finds the connection gone', function (): void {
+    $ran = [];
+
+    expect(function () use (&$ran): void {
+        DB::transaction(function () use (&$ran): void {
+            foreach (['one', 'two'] as $what) {
+                DB::connection()->afterRollBack(function () use ($what, &$ran): void {
+                    lostTxRow('test.lost.'.$what);
+                    $ran[] = $what;
+                });
+            }
+            DB::connection('pgsql_admin')->select('select pg_terminate_backend(?)', [DB::scalar('select pg_backend_pid()')]);
+        });
+    })->toThrow(PDOException::class);
+
+    expect($ran)->toBe(['one', 'two'])->and(lostTxSaved())->toBe(['test.lost.one', 'test.lost.two']);
+});
+
 it('does not take a loss for a renewal that staff must price by hand', function (): void {
     $met = false;
     DB::listen(function (QueryExecuted $query) use (&$met): void {

@@ -243,7 +243,7 @@ final readonly class FormSubmissionController
             $thanks->setTargetUrl($form)->setStatusCode(302);
             $this->sendFailed($thanks, $carried);
         };
-        // nothing is left to roll back once the connection dropped, so a callback would never run
+        // the connection dropped already: the answer is made now, and the transaction ends with it
         if (DB::transactionLevel() < $level) {
             $lost();
             self::answersLoss();

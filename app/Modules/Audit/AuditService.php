@@ -154,17 +154,8 @@ final class AuditService
     {
         $values = $entry->getAttributes();
         $connection = $entry->getConnection();
-        $kept = false;
 
-        $connection->afterRollBack(function () use ($values, $connection, &$kept): void {
-            // Once: when the insert below is the first to find the connection gone, Laravel connects again
-            // and ends the transaction a second time while doing so, which runs these callbacks again.
-            if ($kept) {
-                return;
-            }
-            $kept = true;
-            rescue(fn () => $this->writeAgain((new AuditLog)->setRawAttributes($values), $connection));
-        });
+        $connection->afterRollBack(fn () => rescue(fn () => $this->writeAgain((new AuditLog)->setRawAttributes($values), $connection)));
     }
 
     private function writeAgain(AuditLog $again, Connection $connection): void
@@ -187,10 +178,8 @@ final class AuditService
             return;
         }
 
-        // One plain insert, never a transaction: while these callbacks run Laravel still holds the
-        // after-commit work of the transaction that rolled back, and a commit here would run it.
         // A connection lost half-way ends the transaction while the website is still set, and a
-        // website's query outside one is refused.
+        // website's query outside one is refused: the row carries its website already.
         $current = app(CurrentSite::class);
         $siteId = $current->hasId() ? $current->id() : null;
         $current->clear();

@@ -47,9 +47,6 @@ final class TrackedPostgresConnection extends PostgresConnection implements Coun
 
     private bool $lossAnswered = false;
 
-    /** The rollback callbacks of a lost transaction are running. */
-    private bool $endingLost = false;
-
     public function failedStatements(): int
     {
         return $this->failedStatements;
@@ -138,7 +135,7 @@ final class TrackedPostgresConnection extends PostgresConnection implements Coun
                 $this->lost = null;
                 $this->lossAnswered = false;
                 if ($lost) {
-                    $this->endLost(fn () => $this->transactionsManager?->rollback((string) $this->getName(), 0));
+                    $this->transactionsManager?->rollback((string) $this->getName(), 0);
                 }
             }
         }, $attempts);
@@ -162,8 +159,7 @@ final class TrackedPostgresConnection extends PostgresConnection implements Coun
     protected function handleRollBackException(Throwable $e): void
     {
         try {
-            // always throws; counts no transaction once the connection is gone
-            $this->endLost(fn () => parent::handleRollBackException($e));
+            parent::handleRollBackException($e);   // always throws; counts no transaction once the connection is gone
         } finally {
             if ($this->running && $this->lost === null && $this->transactionLevel() === 0) {
                 $this->lost = $e;
@@ -172,33 +168,6 @@ final class TrackedPostgresConnection extends PostgresConnection implements Coun
                 $this->transactionsManager?->begin((string) $this->getName(), 1);
             }
         }
-    }
-
-    private function endLost(Closure $end): void
-    {
-        $before = $this->endingLost;
-        $this->endingLost = true;
-        try {
-            $end();
-        } finally {
-            $this->endingLost = $before;
-        }
-    }
-
-    /**
-     * A rollback callback of a lost transaction that asks the database something connects again, and
-     * disconnecting first would run all those callbacks a second time.
-     */
-    #[\Override]
-    public function disconnect(): void
-    {
-        if (! $this->endingLost) {
-            parent::disconnect();
-
-            return;
-        }
-
-        $this->setPdo(null)->setReadPdo(null)->setDirectPdo(null);
     }
 
     /**
