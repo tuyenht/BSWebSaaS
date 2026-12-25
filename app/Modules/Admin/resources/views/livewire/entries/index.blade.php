@@ -88,7 +88,7 @@
     $xLabels = [];
     if ($tab !== 'trash') {
         foreach (['duplicate' => 'entries.action_duplicate', 'delete' => 'entries.row_trash'] as $can => $key) {
-            if (collect($rowCan)->contains(fn (array $c): bool => $c[$can] && $c['out'] === null)) {
+            if (collect($rowCan)->contains(fn (array $c, string $ulid): bool => $c[$can] && $c['out'] === null && ($can !== 'delete' || ! isset($rowLock[$ulid])))) {
                 $xLabels[] = __('entries.quoted', ['text' => __($key)]);
             }
         }
@@ -330,6 +330,11 @@
                      if (ae?.closest?.('.list-x') && ! ae.getClientRects().length) { const row = ae.closest('.list-acts'), more = row?.querySelector('.list-more button'); (more && more.getClientRects().length ? more : row?.querySelector('[data-guide=row-edit]'))?.focus(); }
                  },
                  show(k) { return this.mode === 'line' || (this.mode === 'cols' ? this.$wire.cols : this.$wire.card).includes(k); },
+                 {{-- a row that turned held, or free again, is drawn anew: a focus it had goes to its name, else its ⋮ --}}
+                 refocus(row) {
+                     if (this.$refs.rows?.rowAt !== row.dataset.rk || (document.activeElement && document.activeElement !== document.body)) return;
+                     ['a.list-name', '.list-more [aria-haspopup]'].map((q) => row.querySelector(q)).find((el) => el && el.getClientRects().length > 0)?.focus();
+                 },
                  get vPath() { return this.show('path'); },
                  get vLangs() { return this.show('langs'); },
                  get vTpl() { return this.show('tpl'); },
@@ -429,7 +434,7 @@
                 <x-bs-admin::trash-note class="@max-[56.25rem]/lt:order-3" :text="__($closed === null ? 'entries.trash_note' : 'entries.ro_trash_note', ['days' => $num(\App\Modules\Cms\Support\EntryTrash::days()), 'section' => (string) $closed])" />
             @endif
             <template x-ref="tick"><x-bs-admin::icon name="ri-check" class="list-box-i" /></template>
-            <div x-ref="rows" data-fold-wait class="min-w-0 @max-[56.25rem]/lt:order-3 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
+            <div x-ref="rows" data-fold-wait x-on:focusin="$el.rowAt = $event.target.closest('[data-rk]')?.dataset.rk" x-on:pointerdown.window="$event.target.closest('[data-rk]') || ($el.rowAt = null)" class="min-w-0 @max-[56.25rem]/lt:order-3 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
             <x-bs-admin::list :label="__('entries.list_label', ['label' => $sectionLabel])" :kind="$isPost ? 'posts' : null" :data-page-tree="$treeMode ? '1' : null"
                 busy="tab,setTab,search,sortKey,sortDir,sortBy,setSort,resetSort,page,gotoPage,turnPage,perPage,setPerPage,cursor,catF,langF,creatorF,templateF,transF,yearF,issuerF,validityF,when,from,to,clearWhen,toggleFilterValue,resetFilterGroup,clearAllFilters,$refresh"
                 x-bind:data-hide="[mode === 'cols' && ! show('creator') ? 'au' : '', mode === 'cols' && ! show('cat') ? 'cat' : '', {{ $governed ? 'true' : 'false' }} && vStep ? '' : 'step'].join(' ').trim()" x-bind:data-fold="fold" x-bind:data-acts="acts">
@@ -505,10 +510,15 @@
                         $slugPrefix = ($path !== null && $slugLeaf) ? \Illuminate\Support\Str::beforeLast($path, $slugLeaf) : '/';
                         // the plan gives neither the list's section nor, in a list of every post, the one this post is filed in
                         $rowShut = $closed !== null || $rowCan[$entry->ulid]['off'];
-                        $quickEdit = ! $rowShut && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
+                        // somebody else has it open in the editor: the row only shows it (the server refuses the rest); a typed
+                        // text refused for that keeps its field, so the row stays the same element until it is saved or dropped
+                        $lock = $rowLock[$entry->ulid] ?? null;
+                        $editor = ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
+                        $typed = ! $rowShut && $lock !== null && $editor && $typedUlid === $entry->ulid;
+                        $quickEdit = ! $rowShut && $editor && $lock === null;
                         // in a section the plan does not give, the name still opens the editor (read only): it is where a
                         // post is read in full, moved to another section or taken off its schedule
-                        $readOnlyEdit = $rowShut && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
+                        $readOnlyEdit = $rowShut && $editor;
                         $may = $rowCan[$entry->ulid];
                         // outside the member's limits: «🔒 Xem» and the reason instead of «Sửa», its items locked
                         $out = $trashed ? null : $may['out'];
@@ -518,17 +528,18 @@
                         $viewHref = $isLive ? $path : $may['preview'];
                         // Thùng rác shown locked with its reason: the Home page (for who may remove the row otherwise), or a
                         // colleague's record for a member who may remove only their own
-                        $trashLock = $trashed ? null : (($may['home'] && $may['delete']) ? __('entries.home_trash_why') : $may['trashWhy']);
+                        $trashLock = $trashed ? null : (($may['home'] && $may['delete']) ? __('entries.home_trash_why') : ($may['trashWhy'] ?? ($lock !== null && $may['delete'] ? $lock['why'] : null)));
                         // the page tree in website order: a page row carries its place (data-pk/pp/lv) for the drag; its grip
                         // for who may move it, greyed with the reason outside the member's limits (none on the Home page)
                         $inTree = ! $isPost && $treeMode && ! $trashed;
                         $grip = $inTree && ! $isHome && ($may['move'] || $out !== null)
-                            ? ['title' => $may['move'] ? __('entries.grip_title') : $outWhy, 'off' => ! $may['move']] : null;
+                            ? ['title' => $may['move'] ? ($lock['why'] ?? __('entries.grip_title')) : $outWhy, 'off' => ! $may['move'] || $lock !== null] : null;
                     @endphp
                     {{-- data-rk: the row the focus comes back to after a pick from its ⋮ or its status (window.bsListFocus).
                          Quick title edit: it opens on the title the row shows now (data-t, kept current by each render);
                          Esc or an empty title puts that title back in the field. --}}
-                    <x-bs-admin::list.row :selected="$isSelected" wire:key="entry-{{ $entry->ulid }}" data-rk="{{ $entry->ulid }}"
+                    <x-bs-admin::list.row :selected="$isSelected" wire:key="entry-{{ $entry->ulid }}{{ $lock !== null && ! $typed ? '-held' : '' }}" data-rk="{{ $entry->ulid }}"
+                        :x-init="$trashed ? null : '$nextTick(() => refocus($el))'"
                         :data-pk="$inTree ? $entry->ulid : null" :data-pp="$inTree ? ($rowParent[$entry->ulid] ?? '') : null" :data-lv="$inTree ? $depth + 1 : null"
                         :data-home="$inTree && $isHome ? '1' : null" :data-name="$inTree ? $title : null"
                         x-data="{ editing: false, value: '', orig: '', cancel: false, slugEd: false }"
@@ -575,13 +586,16 @@
                                     }
                                 @endphp
                                 <div x-show="! editing">
-                                    <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit || $readOnlyEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed || $may['off'] ? null : $path)" :external="! $quickEdit && ! $readOnlyEdit" :tip="$readOnlyEdit ? __('entries.ro_open_title') : null"
+                                    <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit || $readOnlyEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed || $may['off'] ? null : ($lock !== null ? $viewHref : $path))" :external="! $quickEdit && ! $readOnlyEdit" :tip="$readOnlyEdit ? __('entries.ro_open_title') : null"
                                         :quick-edit="$quickEdit ? __('entries.quick_edit_named', ['title' => $title]) : null" :grip="$grip">{!! $nameHtml !!}<x-slot:tag>@if ($homeChip)<span class="list-home"><x-bs-admin::icon name="ri-home-4" class="list-home-i" />{{ __('entries.kind_home') }}</span>@endif</x-slot:tag></x-bs-admin::list.name>
                                 </div>
-                                @if ($quickEdit)
+                                @if ($typed && $typedIn === 'title')
+                                    <span hidden wire:key="typed-{{ $entry->ulid }}-{{ $typedTry }}" x-init="editing = 'kept'; document.activeElement === document.body && $nextTick(() => $refs.ti.focus())"></span>
+                                @endif
+                                @if ($quickEdit || $typed)
                                     <input type="text" x-show="editing" x-cloak x-model="value" class="list-in" x-ref="ti" data-t="{{ $t?->title ?? '' }}"
                                         aria-label="{{ __('entries.quick_edit_named', ['title' => $title]) }}"
-                                        x-init="$watch('editing', on => on && $nextTick(() => { $el.focus(); $el.select() }))"
+                                        x-init="$watch('editing', on => on === true && $nextTick(() => { $el.focus(); $el.select() }))"
                                         @keydown.enter.prevent="cancel = false; $el.blur()"
                                         @keydown.escape="cancel = true; value = orig; $el.blur()"
                                         @blur="if (! editing) { return } editing = false; if (! cancel) { const v = value; if (v.trim() === '') { value = orig } $wire.saveTitle(@js($entry->ulid), v) }">
@@ -606,11 +620,14 @@
                                     <span class="list-m" x-show="vPath || slugEd">
                                         @if ($isHome)
                                             <span class="inline-flex items-center gap-1 font-mono text-caption" data-guide="row-path-home" title="{{ __('entries.home_locked') }}">{{ $path ?? '/' }} <x-bs-admin::icon name="ri-lock" class="size-3" /></span>
-                                        @elseif ($quickEdit)
+                                        @elseif ($quickEdit || $typed)
                                             {{-- «Sửa đường dẫn» in the ⋮ (while the path column is off) opens this same field (slugEd on the row) --}}
                                             <span wire:key="slug-{{ $entry->ulid }}-{{ $slugLeaf }}" x-data="{ editing: false, value: @js($slugLeaf ?? ''), orig: @js($slugLeaf ?? ''), cancel: false, open() { this.value = this.orig; this.editing = true; this.cancel = false; this.$nextTick(() => { this.$refs.slugInput.focus(); this.$refs.slugInput.select() }) } }"
-                                                x-init="$watch('slugEd', (on) => on && open())">
-                                                <button type="button" x-show="! editing" data-guide="row-path-edit"
+                                                x-init="$watch('slugEd', (on) => on === true && open())">
+                                                @if ($typed && $typedIn === 'slug')
+                                                    <span hidden wire:key="typed-{{ $entry->ulid }}-{{ $typedTry }}" x-init="editing = true; slugEd = 'kept'; document.activeElement === document.body && $nextTick(() => $refs.slugInput.focus())"></span>
+                                                @endif
+                                                <button type="button" x-show="! editing" data-guide="row-path-edit"{{ $typed ? ' disabled' : '' }}
                                                     @click="open()"
                                                     title="{{ $path }} · {{ __('entries.edit_hint') }}"
                                                     class="list-path font-mono text-caption text-text-muted [overflow-wrap:anywhere] transition-colors hover:bg-primary-soft hover:text-primary-text">{{ $path ?? '—' }}</button>
@@ -636,7 +653,7 @@
                                     <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$title" show="vLangs"
                                         :has="$entry->translations->pluck('locale')->all()"
                                         :href="$quickEdit ? fn (string $lc): string => route('admin.entries.edit', ['ulid' => $entry->ulid, 'locale' => $lc]) : null"
-                                        :why="$closed !== null ? __('entries.ro_title', ['section' => $closed]) : ($trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => $words('entries.noun_'.$entry->type)]))" />
+                                        :why="$closed !== null ? __('entries.ro_title', ['section' => $closed]) : ($trashed ? __('entries.lc_why_trashed') : $lock['why'] ?? __('entries.lc_why_view_only', ['noun' => $words('entries.noun_'.$entry->type)]))" />
                                     {{-- a page's «Mẫu trang»: the layout its kind gives (a plain page: «Mặc định»), as board 05 names every row's --}}
                                     @if (! $isPost)
                                         <span class="list-m" data-for="tpl" x-show="vTpl">{{ __('entries.meta_tpl', ['name' => \App\Modules\Admin\Support\Entries\PageKindNames::template(\App\Modules\Admin\Support\Entries\PageKindNames::shown($entry))]) }}</span>
@@ -679,7 +696,11 @@
 
                         <x-bs-admin::list.cell col="st">
                             <div class="list-stw" data-guide="row-status">
-                                @if ($governed && ! $trashed && array_key_exists($entry->ulid, $rowMoves))
+                                @if ($lock !== null && ($governed && array_key_exists($entry->ulid, $rowMoves) ? $rowMoves[$entry->ulid] !== [] : $may['publish'] || $may['send']))
+                                    {{-- somebody else has it open: the pill says why it offers no move --}}
+                                    @php $stWhy = __('entries.held_status', ['why' => $lock['why']]); @endphp
+                                    <x-bs-admin::status-pill button :status="$status" aria-disabled="true" :title="$stWhy" x-on:click="$bsToast({{ $lockToast($stWhy) }})">{{ __('entries.status_'.$status) }}<span class="sr-only"> · {{ $stWhy }}</span></x-bs-admin::status-pill>
+                                @elseif ($lock === null && $governed && ! $trashed && array_key_exists($entry->ulid, $rowMoves))
                                     {{-- a section with an approval workflow: the engine's moves this member may make from the row's stage
                                          (a move that asks for a reason opens the reason dialog; the first approval asks first, and so does a move that takes a live post off the website) --}}
                                     @if ($rowMoves[$entry->ulid] !== [])
@@ -719,7 +740,7 @@
                                     @else
                                         <x-bs-admin::status-pill :status="$status">{{ __('entries.status_'.$status) }}</x-bs-admin::status-pill>
                                     @endif
-                                @elseif ($may['send'] && ! $trashed)
+                                @elseif ($lock === null && $may['send'] && ! $trashed)
                                     {{-- a sender's one move here: «Gửi duyệt» on their draft --}}
                                     <div x-data="{ open: false }" @click.outside="open = false" @keydown.escape="if (open) { open = false; $refs.pill.focus() }" x-on:bs-nav-start.window="if (open) { $el.contains(document.activeElement) && $refs.pill.focus(); open = false }" class="relative inline-block">
                                         <x-bs-admin::status-pill button x-ref="pill" :status="$status" x-on:click="open = ! open" x-bind:aria-expanded="open.toString()" aria-haspopup="true" title="{{ __('entries.status_menu_label') }}">{{ __('entries.status_'.$status) }}<span class="sr-only"> · {{ __('entries.status_menu_label') }}</span></x-bs-admin::status-pill>
@@ -732,7 +753,7 @@
                                     </div>
                                 {{-- none on a post of a closed section in a list of every post: its own section's list and its form ask the
                                      plan's question first --}}
-                                @elseif ($may['publish'] && ! $trashed && ($closed !== null ? $status === 'published' : ! $rowShut))
+                                @elseif ($lock === null && $may['publish'] && ! $trashed && ($closed !== null ? $status === 'published' : ! $rowShut))
                                     {{-- the status menu as board 05 draws it: «Đổi trạng thái» over the statuses in one order, Đã đăng ·
                                          Hẹn giờ đăng · Bản nháp · Gỡ khỏi website (a live row only, what it does on a small second line),
                                          each with its colour dot; the row's own status is not listed. The live Home page stays published:
@@ -787,6 +808,9 @@
                                 </div>
                             @elseif ($out !== null)
                                 <div class="list-lk" data-guide="row-lock"><x-bs-admin::icon name="ri-lock" class="size-3 shrink-0" /><span>{{ $out }}</span></div>
+                            @elseif ($lock !== null)
+                                @php $lockTip = $lock['why'].($whenText === null ? '' : ' · '.$whenText); @endphp
+                                <div class="list-lk" data-guide="row-lock" title="{{ $lockTip }}"><x-bs-admin::icon name="ri-lock" class="size-3 shrink-0" /><span aria-hidden="true">{{ $lock['label'] }}</span><span class="sr-only">{{ $lockTip }}</span></div>
                             @elseif ($expiredText)
                                 <div class="list-st-meta" data-expired>
                                     <span>{{ $expiredText }}</span>
@@ -860,9 +884,10 @@
                                     $rowKinds[] = 'dup';
                                 }
                                 if ($may['move']) {
-                                    array_push($rowKinds, ...($treeMode ? ['up', 'down'] : ['upOff', 'downOff']));
+                                    $rowWords += ['o' => $lock['said'] ?? null, 'ow' => $lock['why'] ?? null];
+                                    array_push($rowKinds, ...($treeMode ? ($lock !== null ? ['oUp', 'oDown'] : ['up', 'down']) : ['upOff', 'downOff']));
                                     if (! $isHome) {
-                                        $rowKinds[] = 'moveTo';
+                                        $rowKinds[] = $lock !== null ? 'oTo' : 'moveTo';
                                     }
                                 }
                                 if ($trashLock !== null) {
@@ -896,7 +921,17 @@
                                         </x-bs-admin::button>
                                     @endif
                                 @else
-                                    @if ($viewHref)
+                                    @if ($lock !== null && $editor)
+                                        {{-- somebody else has it open: one «🔒 Xem» in the place of «Xem» and «Sửa» --}}
+                                        <span class="list-x list-xe" data-x="xv" aria-hidden="true"></span>
+                                        @if ($viewHref)
+                                            <x-bs-admin::button size="sm" variant="soft" color="primary" :href="$viewHref" :navigate="false" target="_blank" rel="noopener" data-row-held data-guide="row-view"
+                                                :title="__($isLive ? 'entries.locked_view_live' : 'entries.locked_view_preview', ['why' => $lock['label']])"
+                                                :aria-label="__('entries.locked_view_named', ['title' => $title, 'why' => $lock['label']]).' ('.__('entries.opens_new_tab').')'">
+                                                <x-bs-admin::icon name="ri-lock" class="size-4" /> {{ __('admin.view') }}
+                                            </x-bs-admin::button>
+                                        @endif
+                                    @elseif ($viewHref)
                                         {{-- both open in a new tab and say so: a published record on the website, any other as a preview. The button sits in its own span (list-x) so the table can hide it when the name column needs the room; the ⋮ then offers «Xem» --}}
                                         <span class="list-x" data-x="xv">
                                             <x-bs-admin::button size="sm" variant="soft" color="secondary" :href="$viewHref" :navigate="false" target="_blank" rel="noopener"

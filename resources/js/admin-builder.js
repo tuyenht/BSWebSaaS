@@ -605,6 +605,8 @@ export function builder(cfg) {
         // «Mã trang» (bsPageCode below): its drawer is open
         code: false,
         busy: false,
+        // «Lưu & thu nhỏ» alone is on its way: its button says «Đang lưu…»
+        saving: false,
         count: 0,
         view: 'empty',
         state: 'idle',
@@ -621,6 +623,9 @@ export function builder(cfg) {
         lastAt: {},
         // [right, bottom] of «Chèn khối» on the chosen block's top line, in the page's view
         pill: null,
+        // the chosen block lies over the one above (the floating figures): its toolbar goes to its bottom,
+        // above the strip of its name; how tall that strip is, else 0
+        foot: 0,
         // a row was chosen by the last press on the rows (`at`: that press)
         fresh: false,
         at: null,
@@ -641,6 +646,7 @@ export function builder(cfg) {
         line: '',
         st: 'saved',
         stText: '',
+        stShort: '',
         address: '',
         preview: cfg.preview || null,
         opener: null,
@@ -858,6 +864,7 @@ export function builder(cfg) {
                     slPrev: this.say('sl_prev'), slNext: this.say('sl_next'), slGo: this.say('sl_go'), slOf: this.say('sl_of'), slGroup: this.say('sl_group'), slTip: this.say('sl_tip'),
                     off: this.offSay,
                     offShort: this.offShort,
+                    floatOver: this.say('float_over'),
                 },
                 boost: Number.isFinite(px) ? Math.max(0, Math.min(16, Math.round(px))) : 0,
             });
@@ -1062,6 +1069,7 @@ export function builder(cfg) {
                 return;
             }
             this.busy = true;
+            this.saving = true;
             this.disarm();
             let sent = true;
             if (this.typing) {
@@ -1070,6 +1078,7 @@ export function builder(cfg) {
             if (this.unkeptStops()) {
                 // the message goes with the builder: it is said before the builder closes
                 this.busy = false;
+                this.saving = false;
 
                 return;
             }
@@ -1079,6 +1088,7 @@ export function builder(cfg) {
                 sent = false;
             }
             this.busy = false;
+            this.saving = false;
             if (sent && this.changes() === 0 && !document.querySelector('[data-entry-editor] [aria-invalid="true"]')) {
                 this.close();
 
@@ -1345,6 +1355,7 @@ export function builder(cfg) {
             } else if (d.type === 'rects') {
                 this.box = d.rects[0] ?? null;
                 this.pill = d.pill ?? null;
+                this.foot = Number(d.foot) || 0;
                 // drawn, the toolbar has its real size: placed again, and given the focus it waited for
                 this.$nextTick(() => {
                     this.moved++;
@@ -1777,7 +1788,8 @@ export function builder(cfg) {
             // below «Chèn khối» of the block's top line where the two would meet (a phone's width)
             const p = this.pill;
             const under = p && w.right - right - bw < f.left + p[0] ? p[1] : 0;
-            const top = Math.min(f.top - w.top + Math.max(b[1] + 6, under), f.bottom - w.top - bh - 6);
+            const at = this.foot ? b[1] + b[3] - this.foot - bh - 6 : Math.max(b[1] + 6, under);
+            const top = Math.min(f.top - w.top + at, f.bottom - w.top - bh - 6);
 
             this.lastAt = {
                 top: Math.round(Math.max(f.top - w.top, top)) + 'px',
@@ -2413,6 +2425,7 @@ export function builder(cfg) {
                 if (pill) {
                     this.st = pill.getAttribute('data-s');
                     this.stText = (pill.querySelector('.bs-save-state-l')?.textContent || '').trim();
+                    this.stShort = pill.querySelector('.bs-save-state-s')?.textContent;
                 }
             };
             read();

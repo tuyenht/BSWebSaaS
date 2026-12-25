@@ -4,6 +4,7 @@ namespace App\Modules\Admin\Livewire\Catalog;
 
 use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Support\Ai\AiTranslatable;
 use App\Modules\Admin\Support\Catalog\LangDraftChanged;
 use App\Modules\Admin\Support\Catalog\ProductAiItem;
@@ -2323,6 +2324,7 @@ final class Editor extends Component
             // The address becomes this product's edit address, so a reload keeps editing it; the
             // form stays as it is (no new page), the focus and the scroll where they were.
             $this->js('history.replaceState(history.state, "", '.json_encode(route('admin.catalog.edit', ['ulid' => $product->ulid])).')');
+            $this->dispatch(MenuPlace::MOVED, section: 'catalog', child: MenuPlace::LISTING);
         }
 
         if (! $quiet) {

@@ -95,7 +95,7 @@ it('reaches every prop of every kind in exactly one place', function (): void {
             continue; // a shared block draws its own card, with no tabs
         }
         $schema = $registry->schemaFor($type);
-        $content = array_merge(...array_column(FieldGroups::build(['type' => $type, 'props' => ['variant' => 'news-cards']], $schema, 'vi'), 'props'), ...[[]]);
+        $content = array_merge(...array_column(FieldGroups::build(['type' => $type, 'props' => ['variant' => 'news-cards']], $schema, 'vi'), 'places'), ...[[]]);
         // the states that offer every choice of the kind
         $look = [];
         foreach ([['icon-cards', 'slider'], ['card', 'slider'], ['zigzag', 'slider'], [null, 'slider'], [null, null]] as [$variant, $list]) {
@@ -170,11 +170,11 @@ it('offers only the list settings that work with the present choice', function (
         ->and(bptProps(LookRows::choices('cta', $schema('cta'), ['variant' => 'card', 'button2_label' => 'Gọi'])))->toBe(['button2_tone']);
 });
 
-it('shows the choice in force: none on a block saved before the list settings, one card a move without `advance`', function (): void {
+it('shows the choice in force: what the page draws on a block saved before the list settings, one card a move without `advance`', function (): void {
     $schema = app(ComponentRegistry::class)->schemaFor('team');
     $now = fn (array $props): array => array_column(LookRows::display('team', $schema, $props), 'now', 'prop');
 
-    expect(array_filter($now([])))->toBe([])
+    expect($now([]))->toBe(['layout' => 'grid', 'columns' => '3', 'mobile' => 'one'])
         ->and($now(['layout' => 'slider']))->toMatchArray(['layout' => 'slider', 'columns' => 'auto', 'advance' => 'item'])
         ->and($now(['layout' => 'slider', 'advance' => 'view']))->toMatchArray(['advance' => 'view'])
         ->and($now(['layout' => 'bogus'])['layout'])->toBeNull();

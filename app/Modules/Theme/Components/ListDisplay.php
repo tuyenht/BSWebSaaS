@@ -190,8 +190,8 @@ final class ListDisplay
     public static function settings(string $type, array $props, bool $tabs = false): array
     {
         $kind = self::kind($type, $props);
-        // the button is drawn only with its words and an address
-        $button = SectionProps::text($props, 'view_all_label') !== '' && SafeLink::href($props['view_all_url'] ?? null) !== null ? ['view_all'] : [];
+        // the button is drawn only with its words and a link
+        $button = SectionProps::text($props, 'view_all_label') !== '' && self::hasViewAllLink($props) ? ['view_all'] : [];
         if ($kind === null) {
             // the alternating rows are always one column of rows: only the button counts
             return $type === 'entry_grid' && ($props['variant'] ?? null) === 'zigzag' ? $button : [];
@@ -210,6 +210,29 @@ final class ListDisplay
         };
 
         return [...$own, ...self::scrolling($kind, $props, $count), ...$button];
+    }
+
+    /**
+     * Whether the "view all" button has a link: a chosen one (`view_all_url_do`, which then counts alone, as
+     * in ButtonLink::of), else a plain address the page draws. A chosen page or file counts once named: its address is
+     * looked up only when the page is drawn. The panel and the checklist before publishing both ask here.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function hasViewAllLink(array $props): bool
+    {
+        $do = $props['view_all_url'.ButtonLink::SUFFIX] ?? null;
+        if (! is_array($do)) {
+            $url = $props['view_all_url'] ?? null;
+
+            return SafeLink::href($url) !== null || ButtonLink::viewAllDirect($url) !== null;
+        }
+
+        return match ($do['k'] ?? null) {
+            'page' => is_string($do['page'] ?? null) && $do['page'] !== '',
+            'file' => ButtonLink::fileRef($do) !== null,
+            default => ButtonLink::fromValue($do) !== null,
+        };
     }
 
     /**
@@ -295,7 +318,11 @@ final class ListDisplay
      */
     public static function most(string $type, array $props): int
     {
-        $picked = $type === 'product_grid' && SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) === 'picked';
+        $pickedList = match ($type) {
+            'product_grid' => SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) === 'picked' ? 'product_keys' : null,
+            'entry_grid' => SectionProps::choice($props, 'source', SectionProps::ENTRY_SOURCES) === 'picked' ? 'entry_keys' : null,
+            default => null,
+        };
         $says = static fn (string $field): \Closure => static fn (array $item): bool => SectionProps::text($item, $field) !== '';
 
         return match (true) {
@@ -304,7 +331,7 @@ final class ListDisplay
             $type === 'testimonial' => count(array_filter(SectionProps::items($props, 'items'), $says('quote'))),
             // every item is a card
             $type === 'features' => is_array($props['items'] ?? null) ? count($props['items']) : 0,
-            $picked => is_array($props['product_keys'] ?? null) ? count($props['product_keys']) : 0,
+            $pickedList !== null => is_array($props[$pickedList] ?? null) ? count($props[$pickedList]) : 0,
             $type === 'branches' => PHP_INT_MAX,
             default => SectionProps::clampInt($props, 'limit', self::LIMIT_MIN, self::LIMIT_MAX, 6),
         };

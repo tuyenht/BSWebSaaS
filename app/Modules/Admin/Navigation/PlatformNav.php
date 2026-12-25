@@ -27,7 +27,7 @@ final readonly class PlatformNav
      */
     private const NO_SHELL_TRAIL = [
         'platform.dashboard', 'platform.settings.*',
-        'platform.tenants.index', 'platform.sites.index', 'platform.plans.index', 'platform.pricing.index', 'platform.audit.index',
+        'platform.tenants.index', 'platform.sites.index', 'platform.plans.index', 'platform.pricing.index', 'platform.payments.index', 'platform.promotions.*', 'platform.audit.index',
         'platform.staff.index', 'platform.ai.index',
     ];
 
@@ -107,6 +107,8 @@ final readonly class PlatformNav
                 'plans' => ['admin.platform_nav_plans', [
                     ['plans', $may('platform.billing.manage') || $may('platform.site_types.manage'), 'platform.plans.index', 'platform.plans.*', 'admin.platform_plans', 'ri-price-tag-3'],
                     ['pricing', $may('platform.billing.manage'), 'platform.pricing.index', 'platform.pricing.*', 'admin.platform_pricing', 'ri-calendar-schedule'],
+                    ['payments', $may('platform.billing.view'), 'platform.payments.index', 'platform.payments.*', 'admin.payments.title', 'ri-bank-card'],
+                    ['promotions', $may('platform.billing.manage'), 'platform.promotions.index', 'platform.promotions.*', 'admin.platform_promotions', 'ri-coupon-3'],
                     ['ai', app(AiConsoleAccess::class)->tabs($user) !== [], 'platform.ai.index', 'platform.ai.*', 'admin.aic.title', 'ri-robot-2'],
                 ]],
                 'operations' => ['admin.platform_nav_operations', [
@@ -128,6 +130,7 @@ final readonly class PlatformNav
                             url: route($routeName),
                             icon: $icon,
                             active: $currentRoute !== null && Str::is($activePattern, $currentRoute),
+                            isPage: $currentRoute === $routeName,
                         );
                     }
                 }

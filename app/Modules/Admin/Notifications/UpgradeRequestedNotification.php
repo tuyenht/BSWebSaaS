@@ -29,8 +29,9 @@ final class UpgradeRequestedNotification extends Notification implements ShouldQ
 
     public int $tries = 3;
 
+    /** @param  array{by_platform: bool|null, actor?: string}  $asker  as SitePersonName::actorFacts() kept them */
     public function __construct(
-        public readonly string $actor,
+        public readonly array $asker,
         public readonly string $featureKey,
         /** Whether the reader could open the plan page when the member asked. */
         public readonly bool $opensPlanPage,
@@ -63,7 +64,7 @@ final class UpgradeRequestedNotification extends Notification implements ShouldQ
         $this->applyTenantMailer();
 
         $notice = new SiteNotification(['kind' => AskToUpgrade::KIND, 'data' => [
-            'actor' => MailText::plain($this->actor), 'feature_key' => $this->featureKey,
+            'by_platform' => $this->asker['by_platform'], 'actor' => MailText::plain($this->asker['actor'] ?? ''), 'feature_key' => $this->featureKey,
         ]]);
 
         $mail = (new MailMessage)

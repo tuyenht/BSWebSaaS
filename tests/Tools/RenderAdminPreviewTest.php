@@ -37,7 +37,9 @@ use App\Modules\Admin\Livewire\LanguageSettings;
 use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Livewire\NotificationBell;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
+use App\Modules\Admin\Livewire\Platform\Payments\Index as PaymentsIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
+use App\Modules\Admin\Livewire\Platform\Promotions\Edit as PromotionForm;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Features as SiteFeaturesTab;
 use App\Modules\Admin\Livewire\Platform\Sites\ReopenDialog;
@@ -72,7 +74,16 @@ use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\Staff\PlatformStaffInvitationMail;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Actions\AddPromotionAccounts;
+use App\Modules\Billing\Actions\CancelCheckout;
+use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
+use App\Modules\Billing\Actions\SavePromotion;
+use App\Modules\Billing\Actions\SubmitPromotion;
+use App\Modules\Billing\Models\Promotion;
+use App\Modules\Billing\Support\PromotionTerms;
+use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
@@ -931,12 +942,12 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         'pricing-dialog-plan' => ['prices', Livewire::actingAs($top)->withQueryParams(['tab' => 'prices'])->test(PricingIndex::class)->call('openPlanPrice', $planCode)],
         'pricing-dialog-addon' => ['addons', Livewire::actingAs($top)->withQueryParams(['tab' => 'addons'])->test(PricingIndex::class)->call('openAddon', $packCode)],
     ];
-    foreach ($open as $name => [$tab, $component]) {
-        $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/pricing-'.$tab.'.html'), LIBXML_NOERROR);
-        $part = HTMLDocument::createFromString('<!doctype html><body>'.$component->html(), LIBXML_NOERROR);
+    $swapIn = function (string $name, string $base, string $key, string $drawn) use ($dir): void {
+        $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/'.$base.'.html'), LIBXML_NOERROR);
+        $part = HTMLDocument::createFromString('<!doctype html><body>'.$drawn, LIBXML_NOERROR);
         $was = null;
         foreach ($page->getElementsByTagName('div') as $div) {
-            if (str_contains((string) $div->getAttribute('wire:snapshot'), '"name":"admin.platform.pricing.index"')) {
+            if (str_contains((string) $div->getAttribute('wire:snapshot'), '"name":"'.$key.'"')) {
                 $was = $div;
                 break;
             }
@@ -945,7 +956,104 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         expect($was)->not->toBeNull()->and($now)->not->toBeNull();
         $was?->replaceWith($page->importNode($now, true));
         file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
+    };
+    foreach ($open as $name => [$tab, $component]) {
+        $swapIn($name, 'pricing-'.$tab, 'admin.platform.pricing.index', $component->html());
     }
+
+    // «Xác nhận tiền đã về»: nothing waiting, the queue (due in days, today, late), nothing found, a member who
+    // only reads, then what waits for staff, each dialog with its refusals, and what a recorded payment did
+    $payments = function (string $name, User $who, string $query = '') use ($platform, $dir): void {
+        $this->flushSession();
+        $html = $this->actingAs($who)->get($platform.'/payments'.$query)->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    };
+    $payments('payments-empty', $top);
+    $payments('payments-review-empty', $top, '?tab=review');
+    TransferAccount::tidy('970436', '0123456789', 'Công ty TNHH Bảo Sơn', 'BSW')->save();
+    $service = (int) DB::table('billing_items')->insertGetId(['code' => 'preview.setup', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site']);
+    $orders = [];
+    foreach (['P9ZD3KEV' => 11, 'H4TR8WNA' => 7, 'Q2WN6HTA' => 1, 'M3XF7Q2B' => 1, 'K7M2QX9P' => 0] as $code => $days) {
+        $orders[$code] = (string) Str::ulid();
+        $made = now()->subDays($days)->subMinutes(5);
+        DB::transaction(function () use ($service, $orders, $code): void {
+            $checkout = (int) DB::table('billing_checkouts')->insertGetId([
+                'ulid' => $orders[$code], 'code' => $code, 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service', 'net_vnd' => 2_400_000, 'vat_vnd' => 240_000,
+                'amount_vnd' => 2_640_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(7),
+            ]);
+            DB::table('billing_checkout_lines')->insert(['checkout_id' => $checkout, 'item_id' => $service, 'label' => 'Dịch vụ', 'quantity' => 1,
+                'unit_price_vnd' => 2_400_000, 'net_vnd' => 2_400_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000]);
+        });
+        backdateCheckout($orders[$code], $made, $made->copy()->addDays(7));
+    }
+    app(CancelCheckout::class)->handle($top, $orders['Q2WN6HTA']);
+    app(ConfirmPayment::class)->handle($top, $orders['Q2WN6HTA'], 299_000, 'FT26357M1B', now());
+    app(ConfirmPayment::class)->handle($top, $orders['M3XF7Q2B'], 2_700_000, 'FT26357M2C', now());
+    $payments('payments', $top);
+    $payments('payments-none-found', $top, '?q=2.650.000');
+    $payments('payments-closed', $top, '?tab=closed');
+    $payments('payments-review', $top, '?tab=review');
+    $payments('payments-read-only', $operator);
+    $desk = fn (): Testable => Livewire::actingAs($top)->test(PaymentsIndex::class);
+    $typed = fn (string $amount, string $reference): Testable => $desk()->call('openRecord', $orders['K7M2QX9P'])
+        ->set('receivedAt', now('Asia/Ho_Chi_Minh')->format('Y-m-d\TH:i'))->set('amount', $amount)->set('reference', $reference)->call('record');
+    foreach ([
+        'payments-record' => $desk()->call('openRecord', $orders['K7M2QX9P']),
+        'payments-record-errors' => $typed('0', 'ghi chú')->assertHasErrors(['amount', 'reference']),
+        'payments-record-less' => $typed('2.520.000', 'FT1')->assertSee(__('admin.payments.result_under', ['amount' => '2.640.000 ₫'])),
+        'payments-settle' => $desk()->call('openSettle', 'item:'.DB::table('billing_attention_items')->where('kind', 'transfer')->value('ulid'))->set('way', 'dismiss')->call('settle')->assertHasErrors('note'),
+        'payments-recorded' => $typed('2.700.000', 'FT2')->assertSet('recording', false),
+    ] as $name => $component) {
+        $swapIn($name, 'payments', 'admin.platform.payments.index', $component->html());
+    }
+
+    // «Khuyến mại»: the list, one waiting for this super admin above the ceiling, one running (its «Dừng» dialog is in
+    // the page, with a use), and the form for chosen customers with a search open and its fields refused, swapped into its page
+    $seller = User::factory()->withAuthenticatorApp()->create(['name' => 'Phạm Quốc Bảo']);
+    app(PlatformAccess::class)->onPlatform(fn () => $seller->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+    TransferAccount::tidy('970436', '0123456789', 'Công ty TNHH Bảo Sơn')->save();
+    DB::connection('pgsql_admin')->table('billing_accounts')->insertOrIgnore([
+        'tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => trim((string) DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->value('ulid')),
+        'buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@preview.test',
+    ]);
+    if (DB::table('billing_items')->where('code', 'service.preview')->doesntExist()) {
+        $service = (int) DB::table('billing_items')->insertGetId(['code' => 'service.preview', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site', 'is_sold' => true]);
+        DB::table('billing_item_prices')->insert(['item_id' => $service, 'effective_from' => now(), 'price_vnd' => 2_580_000]);
+        DB::table('billing_item_translations')->insert(['item_id' => $service, 'locale' => 'vi', 'name' => 'Chuyển và tối ưu website cũ', 'status' => 'source']);
+    }
+    $promotions = [];
+    foreach (['pending' => ['TET60', 6_000, Promotion::EVERYONE], 'running' => ['CHAOHE', 1_000, Promotion::ACCOUNTS], 'form' => ['NHAPTHU', 1_000, Promotion::ACCOUNTS]] as $state => [$code, $percent, $audience]) {
+        $promotions[$state] = app(SavePromotion::class)->handle($seller, null, PromotionTerms::from('Chương trình '.$code, $audience, now()->subDay(),
+            maxUses: 200, budgetVnd: 30_000_000, code: $code, benefits: [['item' => null, 'percent_bp' => $percent], ...($state === 'running' ? [['item' => 'service.preview', 'percent_bp' => 2_000]] : [])]));
+        if ($audience === Promotion::ACCOUNTS) {
+            app(AddPromotionAccounts::class)->handle($seller, $promotions[$state], [trim((string) DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->value('ulid'))]);
+        }
+        if ($state !== 'form') {
+            app(SubmitPromotion::class)->handle($seller, $promotions[$state], Promotion::query()->where('ulid', $promotions[$state])->firstOrFail()->updated_at);
+        }
+    }
+    app(OpenCheckout::class)->services($seller, trim((string) DB::connection('pgsql_admin')->table('sites')->where('tenant_id', 1)->orderBy('id')->value('ulid')),
+        ['service.preview' => 1], null, 'https://a.test/admin/thanh-toan', promotionCode: 'CHAOHE');
+    foreach (['promotions' => '', 'promotions-nomatch' => '?q=khong-co-ai', 'promotions-pending' => '/'.$promotions['pending'], 'promotions-running' => '/'.$promotions['running'], 'promotions-form' => '/'.$promotions['form'].'/edit'] as $name => $path) {
+        $this->flushSession();
+        $html = $this->actingAs($top)->get($platform.'/promotions'.$path)->assertOk()->getContent();
+        expect($html)->toContain(...match ($name) {
+            'promotions' => ['TET60', 'CHAOHE', 'NHAPTHU'], 'promotions-nomatch' => [e(__('admin.promo_clear_search'))], 'promotions-pending' => ['id="km-basis"', e(__('admin.promo_approve'))],
+            'promotions-running' => ['aria-modal="true"', 'id="km-customers-h"', 'id="km-uses-h"', e(__('admin.promo_order_unpaid'))], default => ['id="km-b0-i"', 'id="km-customer-search"'],
+        });
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    }
+    $form = Livewire::actingAs($top)->test(PromotionForm::class, ['promotion' => $promotions['form']])
+        ->set('name', '')->set('benefits.0.value', '')->call('addBenefit')->set('customerSearch', 'khong-co-ai')->call('submit');
+    $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/promotions-form.html'), LIBXML_NOERROR);
+    $was = $page->getElementById('km-name')?->closest('[wire\\:snapshot]');
+    $now = HTMLDocument::createFromString('<!doctype html><body>'.$form->html(), LIBXML_NOERROR)->body?->firstElementChild;
+    expect($was)->not->toBeNull()->and($now)->not->toBeNull();
+    $was?->replaceWith($page->importNode($now, true));
+    $html = (string) $page->saveHtml();
+    expect($html)->toContain('id="km-name-e"', 'aria-describedby="km-b1-e"', e(__('admin.promo_customer_none')));
+    file_put_contents($dir.'/promotions-form-errors.html', $html);
 
     // «Điều phối AI»: no provider yet, then the starting catalog with a month of cost (the shared connection's,
     // a provider's and what the split cannot place): each tab, and figures that did not load

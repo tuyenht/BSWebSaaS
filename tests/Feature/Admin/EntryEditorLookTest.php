@@ -54,7 +54,7 @@ it('shows the look panel under each block and keeps the look props out of the bl
             ->assertSeeHtml("openBlockImagePicker('0.props.bg_image')")
             // A photo block keeps its own photo and overlay: no second photo on the panel.
             ->assertDontSeeHtml("openBlockImagePicker('1.props.bg_image')")
-            ->assertSeeHtml('wire:model="blocks.1.props.overlay"');
+            ->assertSeeHtml("setBlockChoice(1, 'overlay', '70')");
     });
 });
 

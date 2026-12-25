@@ -1,0 +1,34 @@
+{
+    "language": "vi",
+    "brand": "Lớp Học Ví Dụ G",
+    "material": "Lớp tiếng Anh cho người đi làm, học tối, mỗi lớp 8 người.",
+    "passages": [
+        {
+            "kind": "heading",
+            "text": "Học tiếng Anh sau giờ làm"
+        },
+        {
+            "kind": "text",
+            "text": "Lớp học của chúng tôi có thể giúp bạn cải thiện tiếng Anh một cách nhanh chóng và hiệu quả với phương pháp giảng dạy hiện đại."
+        },
+        {
+            "kind": "label",
+            "text": "Tìm hiểu thêm"
+        },
+        {
+            "kind": "text",
+            "text": "<ul><li>Mỗi lớp 8 người</li><li>Học buổi tối, từ 19h30</li><li>Có bài ôn sau mỗi buổi</li></ul>"
+        }
+    ],
+    "edits": [
+        {
+            "instruction": "call_to_action",
+            "change": [
+                3
+            ]
+        },
+        {
+            "instruction": "rewrite"
+        }
+    ]
+}

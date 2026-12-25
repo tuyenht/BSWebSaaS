@@ -21,6 +21,16 @@
     $title = $b['label'] !== '' ? __('entries.btn_when_named', ['label' => $b['label']]) : __('entries.btn_when');
     $group = $b['label'] !== '' ? __('entries.btn_group_named', ['label' => $b['label']]) : __('entries.btn_group');
     $fieldEdge = $err !== null ? ' border-danger-text btn-act__in--bad' : ' border-border-input';
+    // an older address says so only when it could not be matched to a page or to a kind that works
+    $unmatched = $b['auto'] && ! match ($b['kind']) {
+        'page' => ($b['page'] ?? null) !== null,
+        'url' => \App\Modules\Theme\Components\ButtonLink::external((string) ($v['url'] ?? '')) !== null,
+        'anchor' => \App\Modules\Theme\Components\ButtonLink::anchor((string) ($v['anchor'] ?? '')) !== null,
+        'tel' => \App\Modules\Theme\Components\ButtonLink::tel((string) ($v['phone'] ?? '')) !== null,
+        'zalo' => \App\Modules\Theme\Components\ButtonLink::zalo((string) ($v['phone'] ?? '')) !== null,
+        'mail' => \App\Modules\Theme\Components\ButtonLink::mail((string) ($v['email'] ?? ''), null) !== null,
+        default => false,
+    };
 @endphp
 <div class="btn-act" id="{{ $id }}" wire:key="btn-act-{{ $b['fid'] }}" role="group" aria-labelledby="{{ $id }}-t"
      x-data="{ get open() { return this.$wire.buttonOpen === {{ \Illuminate\Support\Js::from($p) }}; } }">
@@ -51,7 +61,7 @@
         </div>
     @endif
     <div class="contents" x-show="! open" @if ($b['open']) style="display: none" @endif>
-        @if ($b['auto'])
+        @if ($unmatched)
             <p class="btn-act__hint btn-act__mig"><x-bs-admin::icon name="ri-information" class="btn-act__mig-ic" /><span>{{ __('entries.btn_migrated', ['raw' => $b['raw'], 'kind' => $kindLabel]) }}</span></p>
         @endif
 

@@ -924,12 +924,13 @@ it('takes the account back though the accepted invitations cannot be counted, an
         ->and($user->fresh()->email)->toBe('quan@sentinv.example.com')
         ->and($row->site_id)->toBe($here)
         ->and($row->meta)->toMatchArray([
-            'website_invitations_accepted' => 1, 'staff_invitations_accepted' => 0, $unknown => null,
+            'website_invitations_accepted' => 1, 'staff_invitations_accepted' => 0, 'websites_created' => 0, $unknown => null,
         ]);
     Exceptions::assertReported(DeadlockException::class);
 })->with(['on the console' => [null], 'on a website' => [1]])->with([
     'of websites' => ['select count(*) as "aggregate" from "invitations"', 'website_invitations_accepted'],
     'of the staff' => ['select count(*) as "aggregate" from "platform_invitations"', 'staff_invitations_accepted'],
+    'of the websites it made' => ['select count(distinct "site_id") as "aggregate" from "audit_logs"', 'websites_created'],
 ]);
 
 it('takes nothing back when the connection is lost while the accepted invitations are counted', function (string $count): void {
@@ -948,6 +949,7 @@ it('takes nothing back when the connection is lost while the accepted invitation
 })->with([
     'of websites' => ['select count(*) as "aggregate" from "invitations"'],
     'of the staff' => ['select count(*) as "aggregate" from "platform_invitations"'],
+    'of the websites it made' => ['select count(distinct "site_id") as "aggregate" from "audit_logs"'],
 ]);
 
 // ── what it costs ───────────────────────────────────────────────────────────────────────

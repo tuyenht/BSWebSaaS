@@ -14,6 +14,7 @@ use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Database\TrackedPostgresConnection;
+use App\Modules\Tenancy\Database\TransactionsManager;
 use App\Modules\Tenancy\Domains\AuthoritativeDnsLookup;
 use App\Modules\Tenancy\Domains\CaddyOnDemandProvisioner;
 use App\Modules\Tenancy\Domains\DnsDeadline;
@@ -55,6 +56,9 @@ final class TenancyServiceProvider extends ServiceProvider
             /** @var array<string, mixed> $config */
             return new TrackedPostgresConnection($pdo, $database, $prefix, $config);
         });
+
+        // One per process, as Laravel binds its own; each connection is given it when it is made.
+        $this->app->singleton('db.transactions', static fn (): TransactionsManager => new TransactionsManager);
 
         // Scoped → Octane flushes it between operations (defense layer #3, with the
         // explicit FlushTenancyContext listener as backup).
