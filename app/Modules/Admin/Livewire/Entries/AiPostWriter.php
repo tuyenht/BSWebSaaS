@@ -39,6 +39,8 @@ use Livewire\Component;
  *  - A press that spends AI words (start, write, goOn, rewrite, and runStep for them) names the state it was made
  *    at, read in the browser at the press. It counts only for that state: mayStart() asks it, AiPostDrafts asks it
  *    again of the stored draft.
+ *  - The kind «Chỉ tiêu đề & mô tả SEO» writes no draft: it shows the editor's own suggestion for Google ($seo) and
+ *    asks the editor for it. While it is chosen, start() and runStep() do nothing.
  *  - What the browser sends (the form, the rows) is read into shape before it is used or drawn.
  *
  * @phpstan-import-type View from AiPostDrafts as DraftView
@@ -80,6 +82,10 @@ class AiPostWriter extends Component
     /** @var array<string, string> what each field of the post holds, as a mark ('' for an empty one); the host's own form, only handed back */
     #[Reactive]
     public array $marks = [];
+
+    /** @var array{why: string|null, pair: array{title: string, description: string}|null, at: string|null, saw: string}|null the editor's suggestion for Google (SuggestsSeoInWriter::writerSeo) */
+    #[Reactive]
+    public ?array $seo = null;
 
     public bool $shown = false;
 
@@ -148,6 +154,7 @@ class AiPostWriter extends Component
     {
         $user = $this->user();
         $this->shown = true;
+        $this->seoBack = false;
         $this->say('');
         $view = $this->look();
         if ($view !== null) {
@@ -206,6 +213,11 @@ class AiPostWriter extends Component
             return;
         }
         $this->say('');
+        if ($this->seoOnly) {
+            $this->seoBack = $step === 'brief';
+
+            return;
+        }
         if ($step !== 'brief') {
             $this->reload();
             if ($step === 'outline' && $this->canEditOutline()) {
@@ -225,7 +237,7 @@ class AiPostWriter extends Component
     /** The outline is asked for: a draft starts. $at: the state of the draft at the press; null: there was none. */
     public function start(mixed $at = null): void
     {
-        if ($this->step !== 'brief' || $this->asks) {
+        if ($this->step !== 'brief' || $this->asks || $this->seoOnly) {
             return;
         }
         $user = $this->user();
@@ -265,7 +277,7 @@ class AiPostWriter extends Component
     public function runStep(mixed $at = null): void
     {
         match (true) {
-            ! $this->shown || $this->asks || $this->refusal !== '' || $this->ask !== '' => null,
+            ! $this->shown || $this->asks || $this->seoOnly || $this->refusal !== '' || $this->ask !== '' => null,
             $this->step === 'brief' && $this->seen !== null && $this->inserted === [] && $this->draftStep() === 'draft' => null,
             $this->step === 'brief' => $this->start($at),
             $this->step === 'outline' => $this->write($at),
@@ -348,6 +360,7 @@ class AiPostWriter extends Component
             'mayBuy' => $mayBuy,
             'plansUrl' => $mayBuy && Gate::allows('settings.manage') ? route('admin.settings.plan-usage') : null,
             ...($this->step === 'brief' ? $this->briefData() : []),
+            ...($this->seoOnly ? $this->seoData($state['left']) : []),
             ...($this->step === 'outline' ? $this->outlineData() : []),
             ...($this->step === 'draft' && $draft !== null ? $this->draftData($draft, $state['left']) : []),
         ]);
@@ -435,6 +448,7 @@ class AiPostWriter extends Component
         }
         $this->asks = false;
         $this->fresh = false;
+        $this->seoOnly = false;
         $this->refusal = '';
         $moved = $this->seen === null || $this->seen['ulid'] !== $view['ulid'] || $this->seen['run'] !== $view['run'];
         $this->saw($view);
@@ -612,6 +626,9 @@ class AiPostWriter extends Component
     {
         if ($this->asks || $this->refusal !== '') {
             return [];
+        }
+        if ($this->seoOnly) {
+            return ($this->seo['pair'] ?? null) === null ? ['brief'] : ['brief', 'draft'];
         }
         if ($this->seen === null) {
             return ['brief'];
