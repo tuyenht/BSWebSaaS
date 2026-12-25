@@ -269,6 +269,9 @@ it('says who was first, changes the row in its place and keeps the words written
 
     $page->call('askResult', $ulid)->set('result', 'Tôi viết dở');
     app(CloseAiTopupRequest::class)->handle($other, $ulid, 'Đã gọi khách');
+    // the row takes the focus once that dialog closes: a bare $watch() would be stopped at once, as Alpine calls
+    // what the expression gives back
+    expect($page->html())->toContain('x-init="void $wire.$watch(');
     $page->call('close')->assertSet('isClosing', true)->assertSet('result', 'Tôi viết dở')->assertDispatched('ai-rq-focus', id: 'ai-rq-dismiss')
         ->assertSee('Phạm Hà vừa đóng yêu cầu này lúc ')->assertSee('Kết quả bạn viết chưa gửi cho khách; chữ vẫn còn ở đây để chép.')->assertSee('Đóng hộp')
         ->assertSee('Đã gọi khách')
