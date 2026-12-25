@@ -32,7 +32,7 @@ export function brandPreview(tokens) {
             if (! Object.hasOwn(tokens, key)) return;
             write(key).dataset.brandAt = at;
             keepNewestBrand();
-            this.paint(key);
+            if (sheet) document.head.append(sheet); // a colour picked since the save was sent stays painted
         },
         destroy: drop,
     };

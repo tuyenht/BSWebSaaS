@@ -76,6 +76,18 @@ test('a colour that was saved outlives the page, an older page coming back inclu
     assert.equal(colour(), GREEN);
 });
 
+test('a colour picked while a save is on its way stays painted', () => {
+    document.head.innerHTML += block(100, BLUE);
+    const preview = brandPreview({ ...TOKENS, plum: { 'color-primary': '#9d174d' } });
+
+    preview.paint('green');
+    preview.paint('plum'); // before the answer to saving green
+    preview.keep('green', 200);
+    assert.equal(colour(), '#9d174d');
+    preview.destroy();
+    assert.equal(colour(), GREEN);
+});
+
 test('the page finds the preview by its name', () => {
     document.dispatchEvent(new window.Event('alpine:init'));
     assert.equal(registered.brandPreview, brandPreview);
