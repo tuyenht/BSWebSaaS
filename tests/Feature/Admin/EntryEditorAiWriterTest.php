@@ -29,6 +29,7 @@ use App\Modules\Shared\Ai\Writing\WrittenSection;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
@@ -895,6 +896,28 @@ it('asks about the first outline of a new post whose answer was lost before the 
     expect(eawRow($new['ulid'])->entry_id)->toBe($post);
     Queue::assertPushed(WritePostStep::class, 1);
 })->with(['the same button', 'closed and opened'])->with(['no draft before it' => [false], 'one started over' => [true]]);
+
+it('waits for a start under way at the first save before it says no draft waits', function (): void {
+    eawSection('news');
+    Queue::fake();
+    $c = eawEditor($this->user, ['section' => 'news']);
+    eawOn(fn () => $c->set('title', 'Bài đầu'));
+    $panel = eawPanel($c, $this->user);
+    eawFirstSave($c);
+    $new = eawDraft($this->user);
+    $admin = DB::connection('pgsql_admin')->table('ai_post_drafts')->where('ulid', $new['ulid']);
+    $admin->clone()->update(['locale' => 'en']);
+    // seen only from the moment the person's turn is given: that start has committed by then
+    DB::listen(function (QueryExecuted $query) use ($admin): void {
+        if (str_contains($query->sql, 'pg_advisory_xact_lock')) {
+            $admin->clone()->update(['locale' => 'vi']);
+        }
+    });
+    eawRedrawn($c, $panel)->assertSet('unfiled', true);
+
+    eawOn(fn () => $panel->call('start', null)->assertSet('asks', true)->assertSet('seen.ulid', $new['ulid']));
+    Queue::assertNothingPushed();
+});
 
 it('starts at one press where the draft chosen not to go on with is not of the post saved since', function (): void {
     eawSection('news');

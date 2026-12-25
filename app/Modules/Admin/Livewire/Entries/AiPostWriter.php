@@ -524,7 +524,7 @@ class AiPostWriter extends Component
                 return $view;
             }
         }
-        $waits = $this->drafts()->open($user, null, $this->locale);
+        $waits = $this->drafts()->waiting($user, $this->locale);
         $this->unfiled = $waits !== null;   // none waits: one that comes later is another post's
         $this->loose = $waits !== null && ! ($this->fresh && $waits['ulid'] === ($this->seen['ulid'] ?? null));
 

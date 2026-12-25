@@ -215,6 +215,17 @@ final readonly class AiPostDrafts
     }
 
     /**
+     * The person's draft that belongs to no post. None is said only once no start of theirs is under way: its draft
+     * is seen when it commits, and it holds their turn until then.
+     *
+     * @return View|null
+     */
+    public function waiting(User $user, string $locale): ?array
+    {
+        return $this->open($user, null, $locale) ?? $this->alone($user, fn (): ?array => $this->open($user, null, $locale));
+    }
+
+    /**
      * The person's draft for the post and language, to be put into the post's form: only while it rests in the
      * state $saw, the one its texts were handed over at. Null: none, another one, or it went on since.
      *
