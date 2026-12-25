@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\Sites\OwnerInvitation;
 use App\Modules\Admin\Support\Sites\SitePermissions;
 use App\Modules\Admin\Support\Sites\SiteWizard;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Shared\Contracts\SiteProvisioner;
 use App\Modules\Shared\Sites\NewSite;
 use App\Modules\Shared\Sites\SiteRefused;
@@ -20,6 +21,7 @@ use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Support\ContactPhone;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
@@ -48,7 +50,8 @@ use Throwable;
  * An owner whose account the run makes gets the board's invitation (OwnerInvitation): a mail with a
  * link to set the password on the new website's admin, sent once the website is made. An owner who
  * already had an account gets none. A website is made whether or not its invitation could be sent, and
- * the done screen says which.
+ * the done screen says which; a member whose password was replaced during the run is signed out instead,
+ * and the website stands with no invitation sent.
  *
  * The answers are kept as a draft in the member's session at every change, so leaving midway loses
  * nothing; opening the screen again offers it back («Có bản nháp…»). A run that stopped after making
@@ -455,7 +458,11 @@ final class Create extends Component
         // every transaction of the run has committed: the website stands whatever the mail does
         $invite = 'none';
         if ($this->madeOwner($email)) {
-            $invite = app(OwnerInvitation::class)->send($site['ulid'], $email, $this->lang, Cast::int($user->getKey())) ? 'sent' : 'failed';
+            try {
+                $invite = app(OwnerInvitation::class)->send($site['ulid'], $email, $this->lang, $user) ? 'sent' : 'failed';
+            } catch (PasswordReplaced) {
+                throw new AuthenticationException;   // what the next request of this session is told
+            }
         }
 
         session()->forget(self::DRAFT);

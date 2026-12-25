@@ -4,9 +4,11 @@ use App\Modules\Admin\Livewire\Platform\Sites\Create;
 use App\Modules\Admin\Livewire\Platform\Sites\Index;
 use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Notifications\SiteOwnerInvitationNotification;
+use App\Modules\Admin\Support\Sites\OwnerInvitation;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passwords\OwnerInvites;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Provisioning\Exceptions\SiteLimitReachedException;
@@ -27,7 +29,10 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionCommitted;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\Events\NotificationSending;
 use Illuminate\Notifications\SendQueuedNotifications;
@@ -909,6 +914,90 @@ it('keeps the website when its invitation cannot be sent, and says so', function
     expect($site->status)->toBe('active')
         ->and(User::query()->where('email', 'chu@tamduc.vn')->exists())->toBeTrue()
         ->and(AuditLog::query()->where('action', 'provisioning.site.owner_invite_failed')->exists())->toBeTrue();
+});
+
+it('makes the website and sends no invitation, as a session that is over, when the sender\'s password is another by now', function (string $moment): void {
+    Notification::fake();
+    $staff = scwStaff('super_admin');
+    $wizard = scwFilled($staff, $this->customer);
+    $came = false;
+    $replace = function () use ($staff, &$came): void {
+        $came = DB::table('users')->where('id', $staff->id)->update(['password' => Hash::make('mat-khau-khac-13579')]) === 1;
+    };
+    $moment === 'making the website' ? scwMeanwhile($replace) : justBeforeMemberLock($replace);
+
+    expect(fn () => $wizard->call('createSite'))->toThrow(AuthenticationException::class)
+        ->and($came)->toBeTrue();
+
+    $site = Site::query()->where('name', 'Nha khoa Tâm Đức')->sole();
+    $failed = AuditLog::query()->where('action', 'provisioning.site.owner_invite_failed')->get();
+    expect($site->status)->toBe('active')
+        ->and(User::query()->where('email', 'chu@tamduc.vn')->exists())->toBeTrue()
+        ->and(DB::table('password_reset_tokens')->count())->toBe(0)
+        ->and($failed)->toHaveCount(1)
+        ->and($failed[0]->site_id)->toBe($site->id)
+        ->and($failed[0]->actor_id)->toBe($staff->id)
+        ->and($failed[0]->meta)->toBe(['error' => PasswordReplaced::class, 'by_platform' => true]);
+    Notification::assertNothingSent();
+})->with(['making the website', 'making the invitation']);
+
+it('holds the sender\'s account while the invitation\'s link is made, and mails it once that is committed', function (): void {
+    $staff = scwStaff('super_admin');
+    $wizard = scwFilled($staff, $this->customer);
+    $steps = [];
+    $waited = null;
+    DB::connection('pgsql')->beforeExecuting(function (string $sql) use ($staff, &$steps, &$waited): void {
+        if (preg_match('/ from "users" where .* for share$/', $sql) === 1) {
+            $steps[] = 'account';
+        }
+        if (! str_starts_with($sql, 'insert into "password_reset_tokens"')) {
+            return;
+        }
+        $steps[] = 'link';
+        $elsewhere = DB::connection('pgsql_admin');
+        $elsewhere->statement("set lock_timeout = '300ms'");
+        try {
+            $elsewhere->table('users')->where('id', $staff->id)->update(['password' => Hash::make('mat-khau-khac-13579')]);
+        } catch (QueryException $e) {
+            $waited = $e->getCode();
+        } finally {
+            $elsewhere->statement('reset lock_timeout');
+        }
+    });
+    Event::listen(TransactionCommitted::class, function (TransactionCommitted $event) use (&$steps): void {
+        if (end($steps) === 'link' && $event->connection->transactionLevel() === 0) {
+            $steps[] = 'committed';
+        }
+    });
+    Event::listen(NotificationSending::class, function (NotificationSending $event) use (&$steps): void {
+        $steps[] = $event->notification instanceof SiteOwnerInvitationNotification ? 'mail' : $event->notification::class;
+    });
+
+    $wizard->call('createSite')->assertSet('done.invite', 'sent');
+
+    expect($steps)->toBe(['account', 'link', 'committed', 'mail'])
+        ->and($waited)->toBe('55P03');
+});
+
+it('mails the invitation only after a transaction its caller holds open, and never when that is undone', function (): void {
+    scwSite($this->customer, 'first.platform.test');
+    $site = Site::query()->sole();
+    $staff = scwStaff('super_admin');
+    $mails = 0;
+    Event::listen(NotificationSending::class, function () use (&$mails): void {
+        $mails++;
+    });
+    $send = fn (): bool => app(OwnerInvitation::class)->send($site->ulid, 'owner@first.platform.test', 'vi', $staff);
+
+    DB::beginTransaction();
+    $handed = $send();
+    DB::rollBack();
+    expect([$handed, $mails, DB::table('password_reset_tokens')->count()])->toBe([true, 0, 0]);
+
+    DB::transaction(function () use ($send, &$mails): void {
+        expect([$send(), $mails])->toBe([true, 0]);
+    });
+    expect([$mails, DB::table('password_reset_tokens')->count()])->toBe([1, 1]);
 });
 
 it('lets an invitation link work for the invitation window only, and never as a reset link', function (): void {
