@@ -143,6 +143,25 @@ it('gives the preview the tokens of each choice', function (): void {
     foreach ($tokens as $key => $variables) {
         expect($variables)->toBe(AdminBrandColor::cssVariables($key));
     }
+    $page->assertSeeHtml('x-data="brandPreview(')->assertSeeHtml('x-effect="paint($wire.form.color)"')
+        ->assertSeeHtml('x-on:brand-saved.window="keep($event.detail.color, $event.detail.at)"');
+});
+
+it('tells the page the colour that was saved and when, and nothing when it was not', function (): void {
+    $this->freezeTime();
+    pbsForm(['color' => 'plum'])->call('save')->assertDispatched('brand-saved', color: 'plum', at: now()->getTimestampMs());
+    pbsForm(['color' => 'hotdog'])->call('save')->assertNotDispatched('brand-saved');
+});
+
+it('ties the colour\'s error to its group', function (): void {
+    $group = function (Testable $page): array {
+        $node = HTMLDocument::createFromString($page->html(), LIBXML_NOERROR)->querySelector('[role=radiogroup]');
+
+        return [$node?->getAttribute('aria-invalid'), $node?->getAttribute('aria-describedby'), $node?->querySelector('#wl-color-err') !== null];
+    };
+
+    expect($group(pbsForm()))->toBe(['false', 'wl-color-d', false])
+        ->and($group(pbsForm(['color' => 'hotdog'])->call('save')))->toBe(['true', 'wl-color-d wl-color-err', true]);
 });
 
 it('offers the colour in force first when it is not one of the six', function (): void {

@@ -15,14 +15,24 @@ export function keepNewestBrand(doc = document) {
 export function brandPreview(tokens) {
     let sheet = null;
     const drop = () => { sheet?.remove(); sheet = null; };
+    const write = (key) => {
+        const style = document.createElement('style');
+        style.textContent = `:root{${Object.entries(tokens[key]).map(([name, value]) => `--${name}:${value};`).join('')}}`;
+        document.head.append(style);
+        return style;
+    };
 
     return {
         paint(key) {
             drop();
+            if (Object.hasOwn(tokens, key)) sheet = write(key);
+        },
+        // saved: from here on it is a page's own colour, newer than any page made before the save
+        keep(key, at) {
             if (! Object.hasOwn(tokens, key)) return;
-            sheet = document.createElement('style');
-            sheet.textContent = `:root{${Object.entries(tokens[key]).map(([name, value]) => `--${name}:${value};`).join('')}}`;
-            document.head.append(sheet);
+            write(key).dataset.brandAt = at;
+            keepNewestBrand();
+            this.paint(key);
         },
         destroy: drop,
     };

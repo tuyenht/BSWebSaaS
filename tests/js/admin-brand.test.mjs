@@ -8,6 +8,8 @@ import { JSDOM } from 'jsdom';
 const { window } = new JSDOM('<!doctype html><html><head></head><body></body></html>');
 const { document } = window;
 Object.assign(globalThis, { window, document });
+const registered = {};
+window.Alpine = { data: (name, make) => { registered[name] = make; } };
 const { brandPreview, keepNewestBrand } = await import('../../resources/js/admin-brand.js');
 
 const BLUE = '#2050a0', GREEN = '#056b30';
@@ -56,6 +58,27 @@ test('an unknown colour paints nothing, and leaving the page takes the preview a
     preview.destroy();
     assert.equal(colour(), BLUE);
     assert.equal(document.head.querySelectorAll('style').length, 2);
+});
+
+test('a colour that was saved outlives the page, an older page coming back included', () => {
+    document.head.innerHTML += block(100, BLUE);
+    const preview = brandPreview(TOKENS);
+
+    preview.paint('green');
+    preview.keep('green', 200);
+    preview.destroy();
+    document.head.insertAdjacentHTML('beforeend', block(150, BLUE)); // fetched before the save
+    document.dispatchEvent(new window.Event('livewire:navigated'));
+
+    assert.equal(colour(), GREEN);
+    assert.equal(document.head.querySelectorAll('style').length, 2);
+    preview.keep('toString', 300);
+    assert.equal(colour(), GREEN);
+});
+
+test('the page finds the preview by its name', () => {
+    document.dispatchEvent(new window.Event('alpine:init'));
+    assert.equal(registered.brandPreview, brandPreview);
 });
 
 test('nothing of the preview is data a reactive component would watch', () => {

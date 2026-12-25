@@ -102,6 +102,7 @@ final class Branding extends Component
         app(PlatformBrandSettings::class)->save($changes, 'platform.brand.look_changed');
 
         $this->load();
+        $this->dispatch('brand-saved', color: $this->inForce, at: now()->getTimestampMs());
         $this->notify(__('admin.whitelabel.saved'));
 
         return true;

@@ -20,7 +20,8 @@
 
         {{-- The preview (resources/js/admin-brand.js): the chosen colour's tokens in a style of their own, gone when
              the page is left. wire:ignore keeps what was drawn at load through the redraws. --}}
-        <div hidden wire:ignore x-data="brandPreview({{ \Illuminate\Support\Js::from($tokens) }})" x-effect="paint($wire.form.color)"></div>
+        <div hidden wire:ignore x-data="brandPreview({{ \Illuminate\Support\Js::from($tokens) }})" x-effect="paint($wire.form.color)"
+             x-on:brand-saved.window="keep($event.detail.color, $event.detail.at)"></div>
 
         <x-bs-admin::settings-group key="console" id="wl-g-console" :title="__('admin.whitelabel.g.console')" :count="$showsBuiltBy ? 3 : 2" :bad="$errorCount"
                                     :first="true" class="flex flex-col gap-4">
