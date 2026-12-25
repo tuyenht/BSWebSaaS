@@ -14,6 +14,6 @@ final readonly class StopConnectionsOnPasswordChange
 
     public function handle(PasswordChanged $event): void
     {
-        $this->connections->handle($event->user->id);
+        $this->connections->endAllOf($event->user->id);
     }
 }

@@ -13,6 +13,7 @@
     'hint' => null,        // the line under the field (how a blank one is made)
     'placeholder' => null,
     'readonly' => false,
+    'opens' => true,       // false: visitors cannot open the live address (its language, or the website's plan), so it is text
     'held' => false,       // a save goes into the pending change (EditsPendingChange): the live address moves only when that is applied
 ])
 @php
@@ -40,7 +41,7 @@
     $todo = $split('entries.ed.slug_301_todo');
     $done = $split('entries.ed.slug_301_done');
     $now = $home !== null ? $origin.$home : (trim((string) $value) === '' ? '' : $base.trim((string) $value));
-    $isOpen = $liveFull !== null && $now === $liveFull;
+    $isOpen = $opens && $liveFull !== null && $now === $liveFull;
     $code = 'font-mono [overflow-wrap:anywhere]';
     $note = 'mt-2 flex items-start gap-1.5 rounded-md px-2.5 py-[7px] text-caption leading-snug';
     $glyph = 'mt-px size-[1.15em] shrink-0';
@@ -53,25 +54,27 @@
         'fail' => __('entries.ed.slug_copy_fail'),
     ];
 @endphp
-<div {{ $attributes->merge(['class' => 'min-w-0']) }} data-slug-field data-live="{{ $liveFull }}" data-saved="{{ $saved }}" data-held="{{ $held ? '1' : '0' }}"
+<div {{ $attributes->merge(['class' => 'min-w-0']) }} data-slug-field data-live="{{ $liveFull }}" data-saved="{{ $saved }}" data-held="{{ $held ? '1' : '0' }}" data-opens="{{ $opens ? '1' : '0' }}"
      x-data="{
         ...{{ $Js::from($config) }},
         held: {{ $held ? 'true' : 'false' }},
+        opens: {{ $opens ? 'true' : 'false' }},
         moved: null,
         get slug() { return this.home !== null ? '' : String($wire.{{ $model }} ?? '').trim() },
         get url() { return this.home !== null ? this.home : (this.slug === '' ? '' : this.base + this.slug) },
-        get open() { return this.live !== null && this.url === this.live },
+        get open() { return this.opens && this.live !== null && this.url === this.live },
         get todo() { return ! this.held && this.home === null && this.live !== null && this.saved !== '' && this.slug !== '' && this.url !== this.live },
         init() {
             new MutationObserver(() => {
                 const now = this.$el.dataset.live || null;
                 this.saved = this.$el.dataset.saved || '';
                 this.held = this.$el.dataset.held === '1';
+                this.opens = this.$el.dataset.opens === '1';
                 if (now !== this.live) {
                     this.moved = this.live !== null && now !== null ? { from: this.live, to: now } : null;
                     this.live = now;
                 }
-            }).observe(this.$el, { attributes: true, attributeFilter: ['data-live', 'data-saved', 'data-held'] });
+            }).observe(this.$el, { attributes: true, attributeFilter: ['data-live', 'data-saved', 'data-held', 'data-opens'] });
         },
         copy() {
             const say = (text) => document.dispatchEvent(new CustomEvent('bs-toast', { detail: { text } }));

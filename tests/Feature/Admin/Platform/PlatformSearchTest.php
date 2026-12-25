@@ -20,15 +20,18 @@ use Spatie\Permission\PermissionRegistrar;
 
 /*
  * The console's top-bar search (PlatformSearch and its sources, the quick JSON route `platform.search.quick`):
- * what each group finds (customers by name, owner name and email; websites by name, address and code);
- * that each group asks the right of the screen its rows open, the same check
- * as that screen; that no website content ever appears; the bounded counts; the keyset of «Xem thêm»;
+ * what each group finds (customers by name, owner name and email; websites by name, address and code;
+ * staff by name and email, people only); that each group asks the right of the screen its rows open, the
+ * same check as that screen; that no website content ever appears; the bounded counts; the keyset of «Xem thêm»;
  * the route's planes, guards and query budget. `tenants`, `sites`, `domains`, `users` and the role
  * tables are platform-wide (D6).
  */
 
 beforeEach(function (): void {
     truncateRbac();
+    DB::connection('pgsql_admin')->statement('truncate platform_invitations restart identity cascade');
+    // accounts outlive a test: the ones with an address of their own here go first
+    DB::connection('pgsql_admin')->table('users')->whereRaw("email::text ~ '@(hotro|boss)[.]test$'")->delete();
     seedTenancy(); // customer T1 (id 1) with websites A (a.test) and B (b.test)
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -168,7 +171,7 @@ it('shows each group only to an operator its screen lets in, by the same check a
     $q = SearchQuery::from('phuong');
     expect(app(PlatformSearch::class)->more($q, $billing, 'sites', null))->toBeNull()
         ->and(app(PlatformSearch::class)->more($q, $support, 'sites', null)?->hits)->toHaveCount(1)
-        ->and(app(PlatformSearch::class)->more($q, $super, 'staff', null))->toBeNull();
+        ->and(app(PlatformSearch::class)->more($q, $super, 'nope', null))->toBeNull();
 
     // an operator group set up without platform.tenants.view: no Khách hàng group, and its page is closed
     psRevoke('support', 'platform.tenants.view');
@@ -252,13 +255,14 @@ it('reads at most two rows a group and six in all in the drop-down, screens firs
     foreach (range(1, 4) as $i) {
         psCustomer("Website khách {$i}");
         psSite("Website số {$i}");
+        psOperator('support', "Người giữ website {$i}");
     }
     $super = psOperator('super_admin');
 
     $groups = app(PlatformSearch::class)->quick(SearchQuery::from('website'), $super);
-    expect(array_map(static fn (SearchGroup $g): string => $g->key, $groups))->toBe(['screens', 'customers', 'sites'])
-        ->and(array_map(static fn (SearchGroup $g): int => count($g->hits), $groups))->toBe([1, 2, 2])
-        ->and(array_map(static fn (SearchGroup $g): ?int => $g->count, $groups))->toBe([null, null, null]);
+    expect(array_map(static fn (SearchGroup $g): string => $g->key, $groups))->toBe(['screens', 'customers', 'sites', 'staff'])
+        ->and(array_map(static fn (SearchGroup $g): int => count($g->hits), $groups))->toBe([1, 2, 2, 2])
+        ->and(array_map(static fn (SearchGroup $g): ?int => $g->count, $groups))->toBe([null, null, null, null]);
 });
 
 it('counts up to the cap and says when it stopped there', function (): void {
@@ -389,14 +393,14 @@ it('answers the quick results on a flat query budget, whatever the number of mat
     $many = $measure();
     $manyPage = $page();
 
-    // measured 4 for 3 and for 30 matches of each kind: the operator check (EnsurePlatformAccess), the
+    // 5 for 3 and for 30 matches of each kind: the staff's rows (one statement, none found), the operator check (EnsurePlatformAccess), the
     // super_admin check every gate shares (memoized for the request), one statement each for the customers
     // and the websites; the screens come from the menu, which reads nothing more
-    expect($many)->toBe($few)->and($few)->toBeLessThanOrEqual(4)
-        // the results page's search: measured 6, the operator check of the menu's «Tổng quan» (in a real
+    expect($many)->toBe($few)->and($few)->toBeLessThanOrEqual(5)
+        // the results page's search: 7, the staff's rows (none found, so no count), the operator check of the menu's «Tổng quan» (in a real
         // request EnsurePlatformAccess has already made it), the super_admin check and, for each of the
         // two groups, its rows and its count bounded at the cap
-        ->and($manyPage)->toBe($fewPage)->and($fewPage)->toBeLessThanOrEqual(6);
+        ->and($manyPage)->toBe($fewPage)->and($fewPage)->toBeLessThanOrEqual(7);
 });
 
 it('never returns a customer or a website in the trash', function (): void {
@@ -484,4 +488,163 @@ it('refuses an operator without the authenticator app on the JSON route, with no
     $page = $this->actingAs($operator)->get(psHost().'/search/quick?q=phuong+hoang');
     $page->assertRedirect(route('platform.account', ['tab' => 'security']));
     expect((string) $page->getContent())->not->toContain($customer);
+});
+
+/** An open invitation to the platform, sent to nobody. */
+function psInvite(string $name, string $email): void
+{
+    DB::connection('pgsql_admin')->table('platform_invitations')->insert([
+        'ulid' => (string) Str::ulid(), 'name' => $name, 'email' => $email, 'role' => 'support',
+        'token_hash' => hash('sha256', $email), 'sent_at' => now(), 'expires_at' => now()->addDays(7),
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+}
+
+/** The super_admin who searches, under a name and address the staff tests never look for. */
+function psSearcher(): User
+{
+    return psOperator('super_admin', 'Zed', 'zed@boss.test');
+}
+
+it('finds the platform’s staff by name, with or without accents, and by email, with their role', function (): void {
+    psOperator('support', 'Đặng Văn Nam', 'nam.dang@hotro.test');
+    psOperator('billing', 'Hồ Minh Châu', 'chau.ho@hotro.test');
+    User::factory()->create(['name' => 'Đặng Văn Ngoài', 'email' => 'ngoai@hotro.test']); // no platform role
+    $super = psSearcher();
+
+    expect(psOverview($super, 'dang van')['staff'])->toBe(['Đặng Văn Nam'])
+        ->and(psOverview($super, 'Đặng Văn')['staff'])->toBe(['Đặng Văn Nam'])
+        ->and(psOverview($super, 'chau.ho@')['staff'])->toBe(['Hồ Minh Châu'])
+        ->and(psOverview($super, 'hotro.test')['staff'])->toBe(['Đặng Văn Nam', 'Hồ Minh Châu']);
+
+    $group = psGroups($super, 'dang van')['staff'];
+    expect($group->label)->toBe('Nhân sự vận hành')
+        ->and($group->count)->toBe(1)
+        ->and($group->hits[0]->meta)->toBe('Nhân viên hỗ trợ · nam.dang@hotro.test')
+        ->and($group->hits[0]->status)->toBeNull()
+        ->and($group->hits[0]->url)->toBe(route('platform.staff.index', ['q' => 'Đặng Văn Nam']));
+});
+
+it('shows a person once, under the highest role they hold', function (): void {
+    $both = psOperator('billing', 'Đặng Văn Nam');
+    app(PlatformAccess::class)->onPlatform(fn () => $both->assignRole('super_admin'));
+
+    $hits = psGroups(psSearcher(), 'dang van')['staff']->hits;
+    expect($hits)->toHaveCount(1)->and($hits[0]->meta)->toStartWith('Quản trị nền tảng · ');
+});
+
+it('never puts an email into the address a staff row opens, in the drop-down either', function (): void {
+    psOperator('support', 'Đặng Văn Nam', 'nam.dang@hotro.test');
+    $super = psSearcher();
+
+    $json = $this->actingAs($super)->getJson(psHost().'/search/quick?q=nam.dang%40hotro')->assertOk()->json();
+    expect(array_column($json['groups'], 'key'))->toBe(['staff'])
+        ->and($json['groups'][0]['hits'][0]['url'])->toBe(route('platform.staff.index', ['q' => 'Đặng Văn Nam']))
+        ->not->toContain('@')->not->toContain('%40')->not->toContain('nam.dang');
+});
+
+it('opens the whole staff list for a person whose name is an address', function (): void {
+    psOperator('support', 'ten.la.thu@hotro.test', 'khac@hotro.test');
+
+    expect(psGroups(psSearcher(), 'ten.la.thu')['staff']->hits[0]->url)->toBe(route('platform.staff.index'));
+});
+
+it('shows the staff to an operator who holds only the right over them', function (): void {
+    psOperator('billing', 'Đặng Văn Nam', 'nam.dang@hotro.test');
+    $operator = psOperator('support', 'Zed', 'zed@boss.test');
+    app(PlatformAccess::class)->onPlatform(fn () => Role::findByName('support')->givePermissionTo('platform.users.manage'));
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    app(PlatformAccess::class)->forgetMemo();
+    $q = SearchQuery::from('dang van');
+    $search = app(PlatformSearch::class);
+
+    expect(array_column($search->overview($q, $operator), 'key'))->toContain('staff')
+        ->and(array_column($search->quick($q, $operator), 'key'))->toContain('staff')
+        ->and($search->more($q, $operator, 'staff', null)?->hits)->toHaveCount(1);
+});
+
+it('lists no open invitation', function (): void {
+    psInvite('Lý Thị Mời', 'moi@hotro.test');
+    psOperator('support', 'Lý Thị Thật', 'that@hotro.test');
+    $super = psSearcher();
+
+    expect(psOverview($super, 'ly thi')['staff'])->toBe(['Lý Thị Thật'])
+        ->and(psOverview($super, 'moi@hotro'))->not->toHaveKey('staff');
+});
+
+it('gives an operator without the right over the staff no group, and reads no staff row for them', function (string $role): void {
+    psOperator('support', 'Đặng Văn Nam', 'nam.dang@hotro.test');
+    $operator = psOperator($role, 'Zed', 'zed@boss.test');
+    $sql = [];
+    DB::listen(function ($query) use (&$sql): void {
+        $sql[] = $query->sql;
+    });
+    $q = SearchQuery::from('dang van');
+    $search = app(PlatformSearch::class);
+
+    expect(array_column($search->overview($q, $operator), 'key'))->not->toContain('staff')
+        ->and(array_column($search->quick($q, $operator), 'key'))->not->toContain('staff')
+        ->and($search->more($q, $operator, 'staff', null))->toBeNull()
+        // the permission check reads the role tables; the staff reader alone joins them to the accounts
+        ->and(implode("\n", $sql))->not->toMatch('/"users" as "s"/')->not->toContain('platform_invitations');
+    // the same statements do show for who holds the right
+    $search->overview($q, psOperator('super_admin', 'Yen', 'yen@boss.test'));
+    expect(implode("\n", $sql))->toMatch('/"users" as "s"/');
+})->with(['support', 'billing']);
+
+it('walks every matching person with «Xem thêm», none twice, past one who left the staff meanwhile', function (): void {
+    foreach (range(1, 28) as $i) {
+        psOperator('support', "Kim Ngân {$i}", "kn{$i}@hotro.test");
+    }
+    $super = psSearcher();
+    $q = SearchQuery::from('kim ngan');
+    $search = app(PlatformSearch::class);
+    $first = psGroups($super, 'kim ngan')['staff'];
+    expect($first->hits)->toHaveCount(AdminSearch::PAGE_ROWS)->and($first->count)->toBe(28);
+
+    // the last person shown loses their role before «Xem thêm»: their account still marks the place
+    $last = User::query()->where('ulid', $first->next)->firstOrFail();
+    app(PlatformAccess::class)->onPlatform(fn () => $last->syncRoles([]));
+
+    $titles = array_map(static fn (SearchHit $h): string => $h->title, $first->hits);
+    for ($next = $first->next; $next !== null; $next = $page->next) {
+        $page = $search->more($q, $super, 'staff', $next);
+        $titles = [...$titles, ...array_map(static fn (SearchHit $h): string => $h->title, $page->hits)];
+    }
+    expect($titles)->toBe(array_map(static fn (int $i): string => "Kim Ngân {$i}", range(1, 28)));
+
+    // an unknown or malformed cursor reads the first page
+    foreach ([(string) Str::ulid(), 'x', "\xff"] as $cursor) {
+        expect($search->more($q, $super, 'staff', $cursor)->hits[0]->title)->toBe('Kim Ngân 1');
+    }
+});
+
+it('reads %, _ and \\ typed for a staff member as themselves', function (): void {
+    psOperator('support', 'Giảm 50% hè', 'a_b@hotro.test');
+    psOperator('support', 'Giảm 500 hè', 'axb@hotro.test');
+    $super = psSearcher();
+
+    expect(psOverview($super, 'giam 50%')['staff'])->toBe(['Giảm 50% hè'])
+        ->and(psOverview($super, 'a_b@hotro')['staff'])->toBe(['Giảm 50% hè']);
+});
+
+it('reads the same number of statements for 3 staff as for 30', function (): void {
+    $super = psSearcher();
+    $add = function (int $from, int $to): void {
+        foreach (range($from, $to) as $i) {
+            psOperator('support', "Lò Hơi {$i}");
+        }
+    };
+    $measure = function () use ($super): int {
+        psOverview($super, 'lo hoi'); // warm the shared caches
+        app(PlatformAccess::class)->forgetMemo();
+
+        return countQueries(fn () => expect(array_keys(psOverview($super, 'lo hoi')))->toBe(['staff']));
+    };
+
+    $add(1, 3);
+    $few = $measure();
+    $add(4, 30);
+
+    expect($measure())->toBe($few);
 });

@@ -26,8 +26,8 @@ use Illuminate\Validation\ValidationException;
  * at most PER_MINUTE a minute per member, over every website (LIMITER, AdminServiceProvider). `q` is trimmed and
  * at most SearchQuery::MAX_LENGTH characters; fewer than two characters find nothing.
  *
- * platform() answers the console's own drop-down the same way (PlatformSearch: screens, customers and
- * websites), on the console host behind its operator stack, with the same limit per operator.
+ * platform() answers the console's own drop-down the same way (PlatformSearch: screens, customers,
+ * websites and the platform's staff), on the console host behind its operator stack, with the same limit per operator.
  */
 final class QuickSearchController
 {

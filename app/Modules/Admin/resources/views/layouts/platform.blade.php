@@ -180,7 +180,7 @@
             </a>
 
             {{-- Search (board 01), as on a website's admin, with the console's addresses and words: the screens, the
-                 customers and the websites the operator may open. $consoleSearch: who the results page lets in. --}}
+                 customers, the websites and the platform's staff, as far as the operator may open them. $consoleSearch: who the results page lets in. --}}
             @if ($consoleSearch)
                 @include('admin::partials.topbar-search', [
                     'quickUrl' => route('platform.search.quick'),
@@ -188,7 +188,7 @@
                     'placeholders' => [__('admin.search_page.platform_placeholder'), __('admin.search_placeholder_4'), __('admin.search_placeholder_5')],
                     'hint' => __('admin.search_page.platform_start_text'),
                     'words' => ['sites' => array_map(__(...), \App\Modules\Admin\Support\Search\Platform\WebsiteSource::STATUS_WORDS)],
-                    'glyphs' => ['screen' => 'ri-arrow-right-up', 'customer' => 'ri-building-2', 'site' => 'ri-window'],
+                    'glyphs' => ['screen' => 'ri-arrow-right-up', 'customer' => 'ri-building-2', 'site' => 'ri-window', 'staff' => 'ri-user-star'],
                 ])
             @endif
 
