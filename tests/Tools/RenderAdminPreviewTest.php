@@ -1018,6 +1018,24 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     ] as $name => $component) {
         $swapIn($name, 'payments', 'admin.platform.payments.index', $component->html());
     }
+    // the other three: money moved to an order of the same customer due exactly that, an excess, invoice details refused
+    $orders['R5KT8MWD'] = (string) Str::ulid();
+    DB::transaction(function () use ($service, $orders): void {
+        $checkout = (int) DB::table('billing_checkouts')->insertGetId([
+            'ulid' => $orders['R5KT8MWD'], 'code' => 'R5KT8MWD', 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service', 'net_vnd' => 271_818, 'vat_vnd' => 27_182,
+            'amount_vnd' => 299_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(5),
+        ]);
+        DB::table('billing_checkout_lines')->insert(['checkout_id' => $checkout, 'item_id' => $service, 'label' => 'Dịch vụ', 'quantity' => 1,
+            'unit_price_vnd' => 271_818, 'net_vnd' => 271_818, 'tax_code' => 'vat', 'vat_rate_bp' => 1000]);
+    });
+    $waits = fn (string $kind): string => 'item:'.DB::table('billing_attention_items')->where('kind', $kind)->whereNull('resolved_at')->value('ulid');
+    foreach ([
+        'payments-move' => $desk()->call('openSettle', $waits('transfer'))->set('way', 'move')->call('settle')->assertHasErrors('receivedAt'),
+        'payments-overpaid' => $desk()->call('openSettle', 'order:'.$orders['M3XF7Q2B'])->assertSee(__('admin.payments.over_only')),
+        'payments-buyer' => $desk()->call('openBuyer', $waits('buyer_details'))->set('buyer.buyer_kind', 'company')->set('buyer.tax_code', '010123456')->call('saveBuyer')->assertHasErrors('buyer.tax_code'),
+    ] as $name => $component) {
+        $swapIn($name, 'payments', 'admin.platform.payments.index', $component->html());
+    }
 
     // «Khuyến mại»: the list, one waiting for this super admin above the ceiling, one running (its «Dừng» dialog is in
     // the page, with a use), and the form for chosen customers with a search open and its fields refused, swapped into its page
