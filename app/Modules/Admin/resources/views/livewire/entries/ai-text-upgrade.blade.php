@@ -11,7 +11,7 @@
     $offer = $answer['offer'];
     $t = static fn (string $key, array $with = []): string => (string) __('entries.upgrade_ai.'.$key, ['noun' => $noun, ...$with]);
     $name = static fn (string $job): string => $job === 'headings' ? $t('job_headings_any') : $t('job_'.$job);
-    $foot = 'flex shrink-0 flex-wrap items-center gap-2.5 border-t border-border bg-surface-muted px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-[599.98px]:*:data-act:flex-1';
+    $foot = 'flex shrink-0 flex-wrap items-center gap-2.5 border-t border-border bg-surface-muted px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-[599.98px]:*:data-act:flex-1';
     $groups = ['add' => ['ri-add-circle', ['headings', 'sections', 'outro']], 'edit' => ['ri-edit-2', ['intro', 'polish']], 'heavy' => ['ri-alert', ['rewrite']]];
     $changes = collect($view['changes'] ?? [])->groupBy('job');
     $clash = $answer['clash'];
@@ -50,7 +50,7 @@
              this.$root.querySelector('[data-up-view]')?.focus({ preventScroll: true });
          },
      }" x-init="$wire.$hook('morphed', () => $nextTick(() => focusIn()));@if ($atOnce) $nextTick(() => $wire.open());@endif">
-    <x-bs-admin::modal work model="shown" dismiss="shut" :title="$t('title')" :close-label="__('admin.close')"
+    <x-bs-admin::modal size="wide" model="shown" dismiss="shut" :title="$t('title')" :close-label="__('admin.close')"
                        :subtitle="$t('context', ['words' => $n($offer['words']), 'sections' => $n($offer['sections']), 'images' => $n($offer['images'])])">
         <x-slot:lead>
             <span class="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary-text"><x-bs-admin::icon name="ri-magic" class="size-(--icon-md)" /></span>
@@ -224,7 +224,7 @@
                 @endif
 
                 {{-- the actions stay in sight while the view scrolls --}}
-                <div class="sticky bottom-0 -mx-4 -mb-4 {{ $foot }}">
+                <div class="sticky bottom-0 -mx-5 -mb-4 {{ $foot }}">
                     @if ($step === 'pick')
                         <span class="min-w-0 flex-[1_1_7.5rem] text-caption text-text-muted" x-text="sure ? say({{ Js::from($t('price', ['most' => '{most}'])) }}) : {{ Js::from($t('safe')) }}">{{ $t('safe') }}</span>
                         <x-bs-admin::button data-act variant="outline" color="neutral" x-show="! sure" x-on:click="hide()">{{ $t('later') }}</x-bs-admin::button>

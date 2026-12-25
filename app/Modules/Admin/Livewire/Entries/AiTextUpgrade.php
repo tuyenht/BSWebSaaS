@@ -171,7 +171,7 @@ class AiTextUpgrade extends Component
             'plansUrl' => $mayBuy && Gate::allows('settings.manage') ? route('admin.settings.plan-usage') : null,
             'said' => ! $this->shown || $code === '' || ($code === 'one' && $step === 'run') ? '' : AiTextOffer::sentence($code, $this->type, $this->answer['offer']['jobs'][$job]['most'] ?? 0),
             'why' => $this->refusal === '' ? '' : AiTextOffer::sentence($this->refusal, $this->type),
-            'rested' => $view === null || $view['error'] === '' ? '' : AiTextOffer::sentence($view['error'], $this->type),
+            'rested' => $view === null || $view['error'] === '' ? '' : AiTextOffer::sentence($view['error'] === 'quota' ? 'quota_run' : $view['error'], $this->type),
             'startedAt' => $view === null || ! $this->back ? null : app(SiteTime::class)->forDisplay(Ulid::fromString($view['ulid'])->getDateTime())?->format('H:i'),
         ]);
     }
