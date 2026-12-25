@@ -13,7 +13,8 @@ use InvalidArgumentException;
  * there and decides whether it was imported before. `html`, `title`, `excerpt` and `seoDescription` (the
  * Google description) are the old website's text; `slug` is the link to give it here (empty: made from
  * the title). A post is filed under `categoryUlid`; a page may stand under the page imported from
- * `parentSourceUrl`. `sourcePublishedAt` is kept with the import, nothing is published by it.
+ * `parentSourceUrl`. `sourcePublishedAt` is kept with the import and publishes
+ * nothing: the entry takes it as its date when a person first puts it live here.
  *
  * `translationOf` is the old address of another language of the same item: this text then becomes one
  * more language of the page or post that item is here. The category and the parent page are that one's,

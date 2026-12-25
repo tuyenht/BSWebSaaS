@@ -207,11 +207,24 @@ it('leaves a scheduled publish on the slot a person chose', function (): void {
     expect(ipdDate($entry))->toBe('2026-06-16 09:00:00');
 });
 
-it('takes the original day again after being taken back to a draft', function (): void {
+it('keeps the original day when it is taken back to a draft and published again', function (): void {
     $editor = ipdEditor();
     $entry = ipdImport([ipdPage('a', '2019-05-01T00:00:00Z')], $editor);
     ipdPublish($entry, $editor);
     app(Tenancy::class)->enter(1, fn () => app(TransitionEntryStatus::class)->handle(Entry::query()->findOrFail($entry), EntryStatus::Draft, $editor));
+    expect(ipdDate($entry))->toBe('2019-05-01 00:00:00');
+
+    expect(ipdReads(fn () => ipdPublish($entry, $editor)))->toBe(0)
+        ->and(ipdDate($entry))->toBe('2019-05-01 00:00:00');
+});
+
+it('takes the original day when a schedule is called off and it is published by hand', function (): void {
+    $editor = ipdEditor();
+    $entry = ipdImport([ipdPage('a', '2019-05-01T00:00:00Z')], $editor);
+    app(Tenancy::class)->enter(1, function () use ($entry, $editor): void {
+        app(TransitionEntryStatus::class)->handle(Entry::query()->findOrFail($entry), EntryStatus::Scheduled, $editor, now()->addDay());
+        app(TransitionEntryStatus::class)->unschedule(Entry::query()->findOrFail($entry), $editor);
+    });
     expect(ipdDate($entry))->toBeNull();
 
     ipdPublish($entry, $editor);
