@@ -49,7 +49,7 @@ class AiTextUpgrade extends Component
 
     /** @var Upgrade */
     #[Reactive]
-    public array $answer = [];
+    public array $answer;
 
     #[Locked]
     public string $locale = 'vi';

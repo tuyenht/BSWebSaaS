@@ -147,7 +147,9 @@ trait PutsAiDraftIntoForm
         }
         unset($this->writer['undo'][$part]);
         if (($undo['prior'] ?? null) !== null) {
-            $this->writer['undo'][$part] = $undo['prior'];   // the writer's text that stood there has its own way back
+            /** @var array{was: mixed, put: string, of: string, under: bool} $prior the writer's text that stood there has its own way back */
+            $prior = $undo['prior'];
+            $this->writer['undo'][$part] = $prior;
         }
         if ($part === 'body' && $this->upgrade !== null) {
             $this->upgrade['passed'] = '';   // its texts are out of the form: the box shows them again

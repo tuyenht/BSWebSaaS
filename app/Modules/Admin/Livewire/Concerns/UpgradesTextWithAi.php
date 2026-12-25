@@ -94,7 +94,7 @@ trait UpgradesTextWithAi
             default => '',
         };
         [$job, $need] = ['', 0];
-        if ($code === '' && $asked !== null) {
+        if ($asked !== null && $code === '') {
             $source = $this->bodySource();
             $result = app(AiTextRuns::class)->start($this->user(), $this->upgradeSubject(), $source, $asked, $saw);
             [$code, $job] = [$result['code'], $result['job'] ?? ''];
@@ -279,6 +279,7 @@ trait UpgradesTextWithAi
             $undo = $any ? ['was' => $was, 'put' => $this->aiBodyPrint(), 'of' => $of, 'under' => false, 'prior' => $prior] : $prior;
             unset($this->writer['undo']['body']);
             if ($undo !== null) {
+                /** @var array{was: mixed, put: string, of: string, under: bool, prior?: array<string, mixed>|null} $undo a way back this form kept */
                 $this->writer['undo']['body'] = $undo;
             }
         }
