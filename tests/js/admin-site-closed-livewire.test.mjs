@@ -46,7 +46,12 @@ const html = `<!doctype html><html><head></head><body><h1>Title</h1>
 ${partial}
 </body></html>`;
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// in short steps: on a busy machine one long wait can end before the page had its turns, each step gives it one
+async function sleep(ms) {
+    for (let left = ms; left > 0; left -= 5) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+}
 
 // waits for something that comes a moment later, however busy the machine is; the test then says what is missing
 async function until(there) {
