@@ -79,6 +79,9 @@ final readonly class AiTextRuns
     /** How often a day a job may go over the whole of one text and find nothing: free to the customer, not to the platform. */
     private const int EMPTY_A_DAY = 3;
 
+    /** What one such go counts; a part of it counts its share, so that a long text and a short one use up the same. */
+    private const int GO = 1000;
+
     /** What is stored of a run, less the text it was started from: that one is read by its steps alone. */
     private const array SHOWN = ['id', 'ulid', 'site_id', 'user_id', 'entry_id', 'draft_id', 'draft_ulid', 'locale', 'kind', 'status', 'run', 'step', 'step_started_at', 'error_code', 'words_charged', 'jobs', 'results', 'expires_at'];
 
@@ -301,12 +304,12 @@ final readonly class AiTextRuns
 
     /**
      * Whether a day's free calls about the text are used up, as a code; `busy` when the count cannot be read. Of a
-     * job: as many of its parts came back with nothing as the text cut in $parts has in EMPTY_A_DAY goes.
+     * job: its parts that came back with nothing make up EMPTY_A_DAY whole goes, whatever the size of each.
      */
-    public function tooOften(AiTextSubject $subject, string $kind, string $job = '', int $parts = 1): ?string
+    public function tooOften(AiTextSubject $subject, string $kind, string $job = ''): ?string
     {
         try {
-            return RateLimiter::tooManyAttempts(self::counter($subject, $kind, $job), $kind === AiTextRun::CHECK ? self::CHECKS_A_DAY : self::EMPTY_A_DAY * max(1, $parts)) ? 'repeats' : null;
+            return RateLimiter::tooManyAttempts(self::counter($subject, $kind, $job), $kind === AiTextRun::CHECK ? self::CHECKS_A_DAY : self::EMPTY_A_DAY * self::GO) ? 'repeats' : null;
         } catch (Throwable $e) {
             report($e);
 
@@ -314,11 +317,11 @@ final readonly class AiTextRuns
         }
     }
 
-    /** One more free call about the text today: a question, or a part of the job $job that came back with nothing. */
-    public function countFree(AiTextSubject $subject, string $kind, string $job = ''): void
+    /** One more free call about the text today: a question, or one of the $parts parts of the job $job that came back with nothing. */
+    public function countFree(AiTextSubject $subject, string $kind, string $job = '', int $parts = 1): void
     {
         try {
-            RateLimiter::hit(self::counter($subject, $kind, $job), 86400);
+            RateLimiter::increment(self::counter($subject, $kind, $job), 86400, $kind === AiTextRun::CHECK ? 1 : (int) ceil(self::GO / max(1, $parts)));
         } catch (Throwable $e) {
             report($e);
         }
@@ -370,7 +373,7 @@ final readonly class AiTextRuns
                 return $this->ok($row);
             }
             foreach ($jobs as $job) {
-                $why = $this->tooOften($subject, $kind, $kind === AiTextRun::EDIT ? $job['key'] : '', count($job['parts']));
+                $why = $this->tooOften($subject, $kind, $kind === AiTextRun::EDIT ? $job['key'] : '');
                 if ($why !== null) {
                     return self::refuse($why, $view, $job['key']);
                 }

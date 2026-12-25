@@ -377,7 +377,8 @@ final class EditTextStep implements ShouldQueue
         $stopped = $run->status === AiTextStatus::Stopped;
         $run->forceFill(['results' => [...$run->results, ...$results], 'words_charged' => $run->words_charged + $words]);
         if ($run->kind === AiTextRun::EDIT && $results === [] && $at !== null) {
-            $runs->countFree($run->subject(), $run->kind, $run->jobs[$at[0]]['key']);
+            $job = $run->jobs[$at[0]];
+            $runs->countFree($run->subject(), $run->kind, $job['key'], count($job['parts']));
         }
 
         return $this->moveOn($run, $run->jobsWith($this->step, AiTextRun::DONE, charged: $words), $stopped);

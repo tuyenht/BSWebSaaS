@@ -605,6 +605,23 @@ it('counts every part that finds nothing when it happens, for its own job, and l
     expect(atxrStart($this->user, $this->entry, [EditInstruction::Rewrite], atxrView($this->user, $this->entry))['ok'])->toBeTrue();
 })->with(['stop', 'fail']);
 
+it('takes one passage after a long text was gone over and found clean', function (): void {
+    config(['bs-ai.rewrite.limits.words' => 4]);   // four parts, one passage each
+    $this->editor->answer = fn (EditRequest $r): EditedText => new EditedText([], array_keys($r->asked()));
+    atxrStart($this->user, $this->entry, [EditInstruction::Polish]);
+    atxrWork();
+    $view = fn (): ?array => atxrView($this->user, $this->entry);
+    expect($view()['jobs'][0]['state'])->toBe('nothing')->and($this->editor->asked)->toHaveCount(4);
+
+    // the long text was one go, not four: two are left, for a text of any size
+    for ($i = 0; $i < 2; $i++) {
+        expect(atxrStart($this->user, $this->entry, [EditInstruction::Polish], $view(), html: '<p>Một đoạn ngắn thôi</p>')['ok'])->toBeTrue();
+        atxrWork();
+    }
+    expect(atxrStart($this->user, $this->entry, [EditInstruction::Polish], $view(), html: '<p>Một đoạn ngắn thôi</p>')['code'])->toBe('repeats')
+        ->and(atxrUsed())->toBe(0);
+});
+
 it('leaves the slot to somebody who waits, on another website or on this one, and goes on at once when nobody does', function (int $site): void {
     config(['bs-ai.rewrite.limits.words' => 4]);
     atxrSwitch(true, $site);
