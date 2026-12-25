@@ -95,6 +95,16 @@ final class AiPostDraft extends Model
         }
     }
 
+    /**
+     * Keep the draft $id KEEP_DAYS more days, its row locked until the caller's transaction ends, while it is still
+     * $ulid: false when it was started over or is gone. What is made from a draft goes with it (ON DELETE CASCADE),
+     * so whoever changes such a row calls this first, in the order in which a delete locks the two.
+     */
+    public static function keepOn(int $id, string $ulid): bool
+    {
+        return self::query()->whereKey($id)->where('ulid', $ulid)->toBase()->update(['expires_at' => CarbonImmutable::now()->addDays(self::KEEP_DAYS)]) === 1;
+    }
+
     /** @throws PostStorageException */
     public function postBrief(): PostBrief
     {

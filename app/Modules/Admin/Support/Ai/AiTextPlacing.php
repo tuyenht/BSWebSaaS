@@ -1,0 +1,225 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Support\Ai;
+
+use App\Modules\Admin\Models\AiTextRun;
+use App\Modules\Cms\Support\EntryPassages;
+use App\Modules\Shared\Ai\Checks\Passage;
+use App\Modules\Shared\Ai\Checks\PassageChange;
+use App\Modules\Shared\Ai\Checks\PassageKind;
+use App\Modules\Shared\Ai\Editing\EditInstruction;
+use App\Modules\Shared\Ai\Editing\EditText;
+
+/**
+ * Where the texts of a run go in a form that went on since the run read it, as often as they are asked for.
+ *
+ *  - A passage is found at its place with its mark, or at the only place its mark stands now. The run's own new
+ *    text at that place is that passage too, so what goes behind it still does after it was put in.
+ *  - A new text is in the form already only where it belongs: at the place of its passage or NEAR it, as far more
+ *    as the text grew or shrank, and never in a passage that stood in the text before. Texts are compared by what
+ *    a reader sees, since a form may write the markup anew.
+ *
+ * Holds values only.
+ *
+ * @phpstan-import-type Change from AiTextRun
+ */
+final readonly class AiTextPlacing
+{
+    /** How many passages a text may have moved by itself. */
+    private const int NEAR = 3;
+
+    /**
+     * @param  list<Passage>  $now
+     * @param  array<array-key, int>  $standing  their numbers by place
+     * @param  array<string, int>  $marked  and by mark, the last of several alike
+     * @param  array<array-key, int>  $places  the numbers of the passages the run read, by place
+     * @param  array<string, int>  $before  how often each mark stood in the text the run read
+     * @param  array<string, int>  $marks  how often each stands now
+     */
+    private function __construct(private EntryPassages $reader, private AiTextSource $form, private array $now, private array $standing, private array $marked, private array $places, private array $before, private array $marks) {}
+
+    /** @param  AiTextSource  $source  the text the run read */
+    public static function of(EntryPassages $reader, AiTextSource $source, AiTextSource $form): self
+    {
+        $read = $source->passages($reader);
+        $now = $form->passages($reader);
+        $marks = array_column($now, 'mark');
+
+        return new self($reader, $form, $now, array_flip(array_column($now, 'place')), array_flip($marks), array_flip(array_column($read, 'place')), array_count_values(array_column($read, 'mark')), array_count_values($marks));
+    }
+
+    /**
+     * The form's text with the kept ones of $results put in: `put`, what went in; `there`, what it holds already,
+     * a text given back since included; `left`, what was not touched and why. By the key of the change.
+     *
+     * @param  list<Change>  $results
+     * @return array{source: AiTextSource, put: list<string>, there: list<string>, left: list<array{key: string, why: string}>}
+     */
+    public function put(array $results): array
+    {
+        $changes = $keys = $there = $left = [];
+        foreach (self::inOrder($results) as $key => $change) {
+            $adds = $change['action'] !== 'replace';
+            if ($adds) {
+                [$at, $is] = $this->behind($key, $change, $results);
+            } else {
+                [$at, $new] = $this->stands($change['place'], $change['mark'], $change);
+                $is = $new !== null;
+            }
+            if ($is) {
+                $there[] = (string) $key;
+            } elseif ($change['kept'] && $at === null) {
+                $left[] = ['key' => (string) $key, 'why' => 'changed'];
+            } elseif ($change['kept']) {
+                $passage = $this->now[$at];
+                $changes[] = $adds
+                    ? PassageChange::insertAfter($passage->place, $passage->mark, $change['text'], $change['markup'])
+                    : PassageChange::replace($passage->place, $passage->mark, $change['text'], $change['markup']);
+                $keys[] = (string) $key;
+            }
+        }
+        [$source, $result] = $this->form->change($this->reader, $changes);
+        foreach ($result->refused as $refused) {
+            $left[] = ['key' => $keys[$refused['change']], 'why' => $refused['why']->value];
+            unset($keys[$refused['change']]);
+        }
+
+        return ['source' => $source, 'put' => array_values($keys), 'there' => $there, 'left' => $left];
+    }
+
+    /**
+     * The lines a reader sees of a text, each with single spaces.
+     *
+     * @return list<string>
+     */
+    public static function linesOf(string $text): array
+    {
+        $lines = array_map(static fn (string $line): string => EditText::tidy(preg_replace('/\p{Z}+/u', ' ', $line) ?? $line, false), explode("\n", $text));
+
+        return array_values(array_filter($lines, static fn (string $line): bool => $line !== ''));
+    }
+
+    /**
+     * Where the passage read as $place and $mark stands now: as it was, or as $rewritten, the run's new text of it.
+     *
+     * @param  Change|null  $rewritten
+     * @return array{int|null, int|null}
+     */
+    private function stands(string $place, string $mark, ?array $rewritten): array
+    {
+        $at = $this->standing[$place] ?? null;
+        if ($at !== null && $this->now[$at]->mark === $mark) {
+            return [$at, null];
+        }
+        if ($at !== null && $rewritten !== null && self::says($this->now[$at], $rewritten)) {
+            return [null, $at];
+        }
+        // one of several alike cannot be told from the others
+        if (($this->marks[$mark] ?? 0) === 1 && ($this->before[$mark] ?? 0) === 1) {
+            return [$this->marked[$mark], null];
+        }
+        $near = null;
+        $from = $this->places[$place] ?? null;
+        if ($rewritten === null || $from === null) {
+            return [null, null];
+        }
+        foreach ($this->around($from) as $i => $passage) {
+            if ($this->isNew($passage) && self::says($passage, $rewritten) && ($near === null || abs($i - $from) < abs($near - $from))) {
+                $near = $i;
+            }
+        }
+
+        return [null, $near];
+    }
+
+    /**
+     * Behind which passage the added text $change goes, null when its passage is not found, and whether it is there.
+     *
+     * @param  Change  $change
+     * @param  list<Change>  $results
+     * @return array{int|null, bool}
+     */
+    private function behind(int $key, array $change, array $results): array
+    {
+        $beside = array_filter($results, static fn (array $other): bool => $other['place'] === $change['place'] && $other['mark'] === $change['mark']);
+        $rewritten = array_find($beside, static fn (array $other): bool => $other['action'] === 'replace');
+        [$old, $new] = $this->stands($change['place'], $change['mark'], $rewritten);
+        $at = $old ?? $new;
+        // the texts of the run that go behind the same passage, and of them those that go before this one
+        $adds = array_filter($beside, static fn (array $other): bool => $other['action'] !== 'replace');
+        $most = count(array_merge(...array_map(static fn (array $other): array => self::linesOf($other['now']), array_values($adds))));
+        $news = self::linesOf($change['now']);
+        if ($at === null) {
+            $from = $this->places[$change['place']] ?? null;
+
+            return [null, $from !== null && $this->holds($this->around($from, $most), $news)];
+        }
+        $first = [];
+        foreach (self::inOrder($adds) as $other => $add) {
+            if ($other === $key) {
+                break;
+            }
+            array_push($first, ...self::linesOf($add['now']));
+        }
+        while (isset($this->now[$at + 1]) && $this->isNew($this->now[$at + 1]) && array_diff(self::linesOf($this->now[$at + 1]->text), $first) === []) {
+            $at++;
+        }
+
+        return [$at, $this->holds(array_slice($this->now, $at + 1, $most + self::NEAR), $news)];
+    }
+
+    /**
+     * The passages near the one read as number $from, by their number now; $more behind them too.
+     *
+     * @return array<int, Passage>
+     */
+    private function around(int $from, int $more = 0): array
+    {
+        $reach = self::NEAR + abs(count($this->now) - count($this->places));
+        $first = max(0, $from - $reach);
+
+        return array_slice($this->now, $first, $from + $reach + $more - $first + 1, preserve_keys: true);
+    }
+
+    /**
+     * Whether new passages among $passages hold all of the lines.
+     *
+     * @param  array<int, Passage>  $passages
+     * @param  list<string>  $lines
+     */
+    private function holds(array $passages, array $lines): bool
+    {
+        $held = array_map(static fn (Passage $passage): array => self::linesOf($passage->text), array_values(array_filter($passages, $this->isNew(...))));
+
+        return $lines !== [] && array_diff($lines, array_merge(...$held)) === [];
+    }
+
+    /** Whether a passage came in since the run read the text: its mark stands more often than it did. */
+    private function isNew(Passage $passage): bool
+    {
+        return ($this->marks[$passage->mark] ?? 0) > ($this->before[$passage->mark] ?? 0);
+    }
+
+    /** @param  Change  $change */
+    private static function says(Passage $passage, array $change): bool
+    {
+        return ($passage->kind === PassageKind::Heading) === $change['heading'] && self::linesOf($passage->text) === self::linesOf($change['now']);
+    }
+
+    /**
+     * The changes, those behind one passage in the order they are read: an answer, a part, the ending, and last
+     * the heading of what follows.
+     *
+     * @param  array<int, Change>  $results
+     * @return array<int, Change>
+     */
+    private static function inOrder(array $results): array
+    {
+        $order = [EditInstruction::Sections->value => 1, EditInstruction::Outro->value => 2, EditInstruction::Headings->value => 3];
+        uksort($results, static fn (int $a, int $b): int => [$order[$results[$a]['job']] ?? 0, $a] <=> [$order[$results[$b]['job']] ?? 0, $b]);
+
+        return $results;
+    }
+}
