@@ -772,6 +772,11 @@ button:not(:disabled) {
     /* The pressed state is already announced; the tick is for the eye only. */
     content: '✓ ' / '';
 }
+/* The words keep their weight on the chosen card: it is the set that is shown, not the choice. */
+.block-look__sample,
+.block-look__hint {
+    font-weight: 400;
+}
 .block-look__sample {
     display: grid;
     gap: 0.125rem;

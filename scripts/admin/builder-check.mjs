@@ -1718,6 +1718,21 @@ async function panelsPart() {
     const after = await evaluate(stands);
     check('a set tried on a block without a wrapper leaves it exactly where it stood', worn && tried.rect.join() === before.rect.join() && JSON.stringify(after) === JSON.stringify(before), { before, tried, after });
 
+    // the same with the block's top scrolled past, in a browser that does not hold the page still by itself
+    // (Safari has no scroll anchoring): the page does not creep, however often a set is tried
+    const scrolled = `${FRAME}.contentWindow.scrollY`;
+    await evaluate(`(()=>{const f=${FRAME},d=f.contentDocument;d.documentElement.style.overflowAnchor='none';d.body.style.overflowAnchor='none';const r=d.querySelector('[data-pb-i="${plain}"]').getBoundingClientRect();f.contentWindow.scrollTo({top:f.contentWindow.scrollY+r.top+r.height/2,behavior:'instant'});return true})()`);
+    await sleep(300);
+    const still = [await evaluate(scrolled)];
+    for (let k = 0; k < 2; k++) {
+        await point();
+        still.push(await evaluate(scrolled));
+        await away();
+        await sleep(300);
+        still.push(await evaluate(scrolled));
+    }
+    check('a set tried on a block scrolled partly past does not move the page', still[0] > 0 && still.every((y) => y === still[0]), still);
+
     // pressed: every frame drawn from the press until the next page is on screen shows the pressed set, also
     // once the pointer has left. The static copy changes no colour, so the block's own field is changed with
     // the press, as the editor does, and the page that then comes in ends the watch

@@ -629,7 +629,7 @@ export function builder(cfg) {
         retryIn: 0,
         scale: 1,
         // the colour set the page shows on trial, { i: its block, set, held: pressed, so it stays until the page
-        // answers }, or null; and the card under the pointer or the keyboard's focus
+        // answers }, or null; and the card under the pointer or the keyboard's focus, until it is pressed
         looking: null,
         lookAt: null,
         // the part of the chosen block in view, in the frame's pixels ([x, y, w, h], from its page), and a
@@ -876,12 +876,18 @@ export function builder(cfg) {
         lookHear(e) {
             const card = lookCard(e.target);
             if (e.type === 'click') {
-                if (card && this.looking) {
-                    this.looking.held = true;
+                if (card) {
+                    // a pressed card has nothing more to try until it is entered again, or «Hoàn tác» would seem to do
+                    // nothing under a still pointer
+                    this.lookAt = null;
+                    if (this.looking) {
+                        this.looking.held = true;
+                    }
                 }
             } else if (!card) {
-                // also when the card itself is gone, or can no longer be tried
-                if (e.type === 'pointerover') {
+                // also when the card itself is gone, or can no longer be tried; a mouse at rest (the panel scrolls
+                // under it) ends nothing of the card the keyboard is on
+                if (e.type === 'pointerover' && !(lookCard(this.lookAt) && byKeyboard(this.lookAt))) {
                     this.lookOff();
                 }
             } else if (!card.contains(e.relatedTarget)) {
@@ -918,7 +924,7 @@ export function builder(cfg) {
         },
 
         // the page on screen shows the blocks as they are, with no update on its way: a set pressed for nothing
-        // (refused, lost, the one it had) is on trial again, and the card pointed at meanwhile shows
+        // (refused, lost, undone, the one it had) ends, and the card pointed at meanwhile shows
         lookBack() {
             if (this.pending > 0 || !current(this.frames[this.shown], this.rev)) {
                 return;
@@ -1269,8 +1275,12 @@ export function builder(cfg) {
         // an update that left the blocks as they were: the page on screen (or the one on its way) still
         // shows them where they are
         keepRev() {
-            stamp(this.frames, [this.shown, this.loading], this.printNow(), this.rev);
-            this.lookBack();
+            const print = this.printNow();
+            stamp(this.frames, [this.shown, this.loading], print, this.rev);
+            // a page drawn while this update was on its way has its `rev` but not its blocks
+            if (this.frames[this.shown]?.print === print) {
+                this.lookBack();
+            }
         },
 
         // the right panel's forms could not be drawn (formsKeeper): why, in the words the frame's refusals use
@@ -1426,12 +1436,10 @@ export function builder(cfg) {
                 const inPage = !!was && document.activeElement === was;
                 this.shown = this.loading;
                 this.loading = null;
-                // a page drawn anew shows the blocks as they are, the pressed set among them: its card has nothing
-                // more to show, or «Hoàn tác» would seem to do nothing under a still pointer
-                if (this.looking?.held && this.looking.set === this.lookAt?.dataset.pbSet) {
-                    this.lookAt = null;
+                // a page drawn anew shows the blocks as they are; a press still on its way is not among them
+                if (!this.looking?.held || this.pending === 0) {
+                    this.looking = null;
                 }
-                this.looking = null;
                 this.slow = false;
                 this.state = 'ready';
                 // the chosen block shown once, by the first page that holds it
@@ -1440,6 +1448,9 @@ export function builder(cfg) {
                     this.showNext = false;
                 }
                 this.hello(show);
+                if (this.looking) {
+                    this.tell('look', { i: this.looking.i, set: this.looking.set });
+                }
                 this.lookBack();
                 // a focus set when a block went in or was removed goes on only if nothing took it since
                 const kept = this.refocus !== null && this.focusFree() ? this.refocus : null;

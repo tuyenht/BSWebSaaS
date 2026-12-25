@@ -95,6 +95,7 @@ if (nonce && window.parent !== window && error) {
     // exactly. A photo behind the block keeps its own colours, as the page does
     const SETS = ['light', 'soft', 'brand', 'dark'];
     let looked = [];
+    let left = null; // puts back a block whose wrapper waits for the focus to leave it
     const paint = (el, set) => {
         const add = ['sf-s', `sf-s--sch-${set}`].filter((c) => !el.classList.contains(c));
         const drop = SETS.map((s) => `sf-s--sch-${s}`).filter((c) => c !== `sf-s--sch-${set}` && el.classList.contains(c));
@@ -135,22 +136,39 @@ if (nonce && window.parent !== window && error) {
             to.setAttribute(a, from.getAttribute(a));
             from.removeAttribute(a);
         });
+        // the room of the block's name goes with its place, or the page would creep by it (keep)
+        const hand = (from, to) => {
+            const own = roomed.get(from);
+            if (own) {
+                roomed.set(to, [to.style.marginTop, to.style.minHeight]);
+                to.style.marginTop = from.style.marginTop;
+                to.style.minHeight = from.style.minHeight;
+                [from.style.marginTop, from.style.minHeight] = own;
+                roomed.delete(from);
+            }
+        };
         el.before(box);
+        hand(el, box);
         move(el, box);
         shift(box, el, null);
         const unwrap = () => {
             if (!box.moveBefore && box.contains(document.activeElement)) {
                 // words are being typed in it: only the colours go, the box once the focus has left
                 box.className = '';
+                left = unwrap;
                 box.addEventListener('focusout', () => setTimeout(() => {
-                    unwrap();
-                    keep(strips);
-                    later();
+                    if (left === unwrap) {
+                        unwrap();
+                        keep(strips);
+                        later();
+                    }
                 }), { once: true });
 
                 return;
             }
+            left = null;
             move(box, el);
+            hand(box, el);
             shift(box.parentNode, el, box);
             box.remove();
         };
@@ -160,6 +178,7 @@ if (nonce && window.parent !== window && error) {
         while (looked.length > 0) {
             looked.pop()();
         }
+        left?.();
         for (const el of set === null ? [] : document.querySelectorAll(`[data-pb-i="${i}"]`)) {
             if (el.hasAttribute('data-pb-empty') || el.classList.contains('sf-s--image')) {
                 continue;

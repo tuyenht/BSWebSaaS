@@ -358,6 +358,17 @@ test('a block holding the focus is not moved into a wrapper, nor out of one befo
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(hero.parentElement, main);
     assert.equal(hero.dataset.pbI, '0');
+    // the next set comes between the focus leaving and the block going back
+    p.tell({ type: 'look', i: 0, set: 'dark' });
+    words.focus();
+    p.tell({ type: 'look', i: 0, set: null });
+    other.focus();
+    p.tell({ type: 'look', i: 0, set: 'soft' });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(hero.parentElement.className, 'sf-s sf-s--sch-soft');
+    p.tell({ type: 'look', i: 0, set: null });
+    assert.equal(hero.parentElement, main);
+    assert.equal(hero.dataset.pbI, '0');
 });
 
 test('where the browser can move a block without taking it off the page, it is moved so both ways, the focus in it or not', async (t) => {
@@ -3575,7 +3586,7 @@ test('a pressed set stays on the page until the page drawn with it is in, wherev
     assert.equal(b.looking, null);
 });
 
-test('a set pressed for nothing ends once the page is right again: at once when the pointer has left, else when it leaves', (t) => {
+test('a set pressed for nothing ends once the page is right again, the pointer gone or not', (t) => {
     for (const end of ['lost', 'done']) {
         const { b, update, looks } = trying(t);
         const dark = card('dark');
@@ -3592,10 +3603,64 @@ test('a set pressed for nothing ends once the page is right again: at once when 
         hear(b, 'pointerover', dark);
         hear(b, 'click', dark);
         update()[end]();
-        assert.deepEqual(looks().slice(2), ['dark'], 'still pointed at: not sent again');
+        assert.deepEqual(looks().slice(2), ['dark', null], 'still pointed at');
         hear(b, 'pointerout', dark);
         assert.deepEqual(looks().slice(2), ['dark', null]);
     }
+});
+
+test('a press undone under a still pointer shows the old colours: before its page is in, and after two fast presses', (t) => {
+    const early = trying(t);
+    const dark = card('dark');
+    hear(early.b, 'pointerover', dark);
+    hear(early.b, 'click', dark);
+    early.update().done(['hero', 'cta dark', 'faq']);
+    early.update().done(['hero', 'cta', 'faq']);
+    early.b.keepRev();
+    assert.deepEqual(early.looks(), ['dark', null]);
+
+    const { b, update, drawn, looks } = trying(t);
+    const soft = card('soft');
+    hear(b, 'pointerover', soft);
+    hear(b, 'click', soft);
+    const one = update();
+    hear(b, 'pointerout', soft, { relatedTarget: dark });
+    hear(b, 'pointerover', dark, { relatedTarget: soft });
+    hear(b, 'click', dark);
+    const two = update();
+    one.done(['hero', 'cta soft', 'faq']);
+    two.done(['hero', 'cta dark', 'faq']);
+    drawn();
+    update().done(['hero', 'cta soft', 'faq']);
+    drawn();
+    assert.deepEqual(looks(), ['soft']);
+});
+
+test('a page drawn for an earlier edit is told the set whose press is still on its way', (t) => {
+    const { b, update, drawn, looks } = trying(t);
+    const dark = card('dark');
+    hear(b, 'pointerover', dark);
+    const words = update();
+    hear(b, 'click', dark);
+    const press = update();
+    words.done(['hero', 'cta typed', 'faq']);
+    drawn();
+    assert.deepEqual(looks(), ['dark', 'dark']);
+    hear(b, 'pointerout', dark);
+    press.done(['hero', 'cta typed dark', 'faq']);
+    drawn();
+    assert.deepEqual(looks(), ['dark', 'dark']);
+    assert.equal(b.looking, null);
+});
+
+test('a mouse at rest over what scrolls under it does not end the set the keyboard is on', (t) => {
+    const { b, looks } = trying(t);
+    const soft = card('soft', { keyboard: true });
+    hear(b, 'focusin', soft);
+    hear(b, 'pointerover', { closest: () => null });
+    assert.deepEqual(looks(), ['soft']);
+    hear(b, 'focusout', soft);
+    assert.deepEqual(looks(), ['soft', null]);
 });
 
 test('closing the builder ends a pressed set too', (t) => {
