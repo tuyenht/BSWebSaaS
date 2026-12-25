@@ -142,21 +142,31 @@ it('shows a problem only once the field is left, and an unsafe link at once', fu
     });
 });
 
-it('sorts an older address into its kind with the note, and keeps it until changed', function (): void {
+it('sorts an older address into its kind without a word, and keeps it until changed', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $page = actionPage('Liên hệ', '/lien-he');
 
         $c = actionBuilder()
             ->set('blocks', [['type' => 'hero', 'props' => ['cta_label' => 'Liên hệ', 'cta_url' => '/lien-he', 'cta2_label' => 'Zalo', 'cta2_url' => 'https://zalo.me/0915668383']]])
-            ->assertSee('Nút này có liên kết cũ “/lien-he” nên đã được tự xếp vào kiểu “Mở trang trong website”. Chưa đúng thì bấm “Đổi”.')
-            ->assertSee('Nút này có liên kết cũ “https://zalo.me/0915668383” nên đã được tự xếp vào kiểu “Nhắn Zalo”.')
-            ->assertSee('Liên hệ');
+            ->assertSee('Mở trang trong website')
+            ->assertSee('Nhắn Zalo')
+            ->assertDontSee('Nút này có liên kết cũ');
 
         // confirming the sorted kind keeps the address, now as the page it opens
         $c->call('setButtonKind', '0.props.cta_url', 'page')
             ->assertSet('blocks.0.props.cta_url_do', ['k' => 'page', 'page' => $page->ulid])
             ->assertSet('blocks.0.props.cta_url', null)
-            ->assertDontSee('Nút này có liên kết cũ “/lien-he”');
+            ->assertDontSee('Nút này có liên kết cũ');
+    });
+});
+
+it('says how an older address was sorted when it opens no page of the website', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        actionPage('Liên hệ', '/lien-he');
+
+        actionBuilder()
+            ->set('blocks', [['type' => 'hero', 'props' => ['cta_label' => 'Bảng giá', 'cta_url' => '/bang-gia-cu']]])
+            ->assertSee('Nút này có liên kết cũ “/bang-gia-cu” nên đã được tự xếp vào kiểu “Mở trang trong website”. Chưa đúng thì bấm “Đổi”.');
     });
 });
 
@@ -341,7 +351,8 @@ it('works on the buttons of list items too', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         actionBuilder()
             ->set('blocks', [['type' => 'quick_links', 'props' => ['items' => [['icon' => 'phone', 'label' => 'Gọi', 'url' => 'tel:0915668383']]]]])
-            ->assertSee('Nút này có liên kết cũ “tel:0915668383” nên đã được tự xếp vào kiểu “Gọi điện”.')
+            ->assertSee('Gọi điện')
+            ->assertDontSee('Nút này có liên kết cũ')
             ->call('setButtonField', '0.props.items.0.url', 'phone', '0915 668 383')
             ->assertSet('blocks.0.props.items.0.url_do', ['k' => 'tel', 'phone' => '0915 668 383'])
             ->assertSet('blocks.0.props.items.0.url', null)

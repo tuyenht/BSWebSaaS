@@ -119,8 +119,9 @@ Schedule::command('billing:reconcile-promotions')->dailyAt('20:40')->timezone('U
 Schedule::command('billing:issue-invoices')->everyFifteenMinutes()->withoutOverlapping(30);
 
 // Expire checkouts whose time to pay is over (a late transfer can still pay them), cancel plan change
-// checkouts 7 days past it, then expire websites' first plans never paid within 7 days and with no checkout
-// ended less than 7 days ago, their checkouts cancelled: what they held is released.
+// checkouts 7 days past it, and orders of services holding a promotion's use once their 7 late days and 3 days
+// more for staff to confirm are over, then expire websites' first plans never paid within 7 days, once those same
+// days of their checkouts are over, their checkouts cancelled: what they held is released.
 Schedule::command('billing:expire')->hourly()->withoutOverlapping(30);
 
 // Pause the free-trial websites no member has opened in their admin for trial.idle_pause_days days (each

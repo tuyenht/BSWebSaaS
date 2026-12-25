@@ -604,10 +604,13 @@ it('reads a post\'s category once for the places of every language and panel', f
     });
 });
 
-it('reads what it needs in at most five queries whatever the page holds, three for the errors alone', function (): void {
+it('reads what it needs in at most eight queries whatever the page holds, four for the errors alone', function (): void {
     $siteId = StorefrontCards::site();
-    $blocks = [];
+    $shared = app(Tenancy::class)->enter($siteId, fn (): string => (string) ContentBlock::query()->create(['key' => 'dung-chung', 'name' => 'Dùng chung', 'region' => 'inline', 'status' => 'published'])->ulid);
+    $blocks = [['type' => 'reusable_ref', 'props' => ['block' => $shared]]];
     foreach (range(1, 12) as $n) {
+        $blocks[] = ['type' => 'entry_grid', 'props' => ['source' => 'picked', 'entry_keys' => [sprintf('01JZZZZZZZZZZZZZZZZZZZZZ%02d', $n)]]];
+        $blocks[] = ['type' => 'product_grid', 'props' => ['source' => 'picked', 'product_keys' => [sprintf('01JZZZZZZZZZZZZZZZZZZZZZ%02d', $n)]]];
         $blocks[] = ['type' => 'form', 'props' => ['form_key' => 'f'.$n]];
         $blocks[] = ['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'c'.$n]];
         $blocks[] = ['type' => 'entry_grid', 'props' => ['taxonomy_key' => sprintf('01JZZZZZZZZZZZZZZZZZZZZZ%02d', $n)]];
@@ -621,6 +624,7 @@ it('reads what it needs in at most five queries whatever the page holds, three f
         $checklist = app(PublishChecklist::class);
         $checklist->errors([]);   // the template pack read once per worker, as in production
         warmPlatformBrand();      // and the platform's name, shared by every request
+        $checklist->check($bodies);   // the website's settings, read once per request
 
         DB::flushQueryLog();
         DB::enableQueryLog();
@@ -631,7 +635,7 @@ it('reads what it needs in at most five queries whatever the page holds, three f
         $errors = count(DB::getQueryLog());
         DB::disableQueryLog();
 
-        expect($all)->toBeLessThanOrEqual(5)->and($errors)->toBeLessThanOrEqual(3);
+        expect($all)->toBe(8)->and($errors)->toBe(4);
     });
 });
 

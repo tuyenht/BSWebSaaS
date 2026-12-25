@@ -12,6 +12,7 @@ use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\ConfirmedPayment;
 use App\Modules\Billing\Support\OpenedCheckout;
+use App\Modules\Billing\Support\OrderSubject;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -282,6 +283,9 @@ it('adds to a custom plan as an add-on, and refuses one that takes a feature awa
     $checkout = chgCheckout($opened);
     expect($dropped?->reason)->toBe(CheckoutRefused::NOT_AN_UPGRADE)
         ->and($checkout['purpose'])->toBe('addon')
+        // what every screen says the order buys: the feature added, not the two held already
+        ->and(array_values(OrderSubject::of([(int) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('id')], 'vi')))
+        ->toBe([['title' => 'Mua thêm 1 '.DB::table('billing_item_translations')->where('item_id', chgItem('feature.news'))->where('locale', 'vi')->value('name'), 'term' => null]])
         // bought a moment ago: the whole period less the 3 days to pay and the part of a day gone by
         ->and($checkout['snapshot']['days']['left'])->toBe($checkout['snapshot']['days']['total'] - 4)
         ->and($checkout['snapshot']['to']['net_vnd'] - $checkout['snapshot']['from']['net_vnd'])->toBe(80_000)

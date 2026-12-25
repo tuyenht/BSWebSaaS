@@ -17,8 +17,10 @@ use Illuminate\Support\Carbon;
  * provider, its icon and whether the passkey syncs are read from it on the loaded row, so a list
  * needs no query per passkey.
  *
- * `is_first_factor` says whether it may replace the password (PasskeyService::requirePasswordFirst()). It
- * is not mass assignable: only PasskeyService sets it.
+ * `is_first_factor` says whether it is known under the password the account has now: made by a member who had just
+ * proved who they are, or passed step two with a fingerprint, face or PIN since. A new password sets it back
+ * (PasskeyService::requirePasswordFirst()). It may replace the password only with askedThePerson() too. It is not
+ * mass assignable: only PasskeyService sets it.
  *
  * `is_discoverable` says whether it keeps the account's name itself, so the sign-in page can offer it alone; null
  * when that is not known. PasskeyService alone writes it: what the browser said when the passkey was made
@@ -88,7 +90,10 @@ class Passkey extends Model
         return ($this->credential['backupEligible'] ?? null) === true;
     }
 
-    /** Whether the device asked the person (fingerprint, face or PIN) when the passkey was made; a USB key without a PIN does not. */
+    /**
+     * Whether the device has asked the person (fingerprint, face or PIN) while the member was proved another way too:
+     * when the passkey was made, or at step two since; a USB key without a PIN does not. A new password leaves it.
+     */
     public function askedThePerson(): bool
     {
         return ($this->credential['uvInitialized'] ?? null) === true;
@@ -97,8 +102,10 @@ class Passkey extends Model
     /**
      * Whether it is of a kind that may replace the password where the switch for that is on: it asked for a
      * fingerprint, face or PIN, and $onConsole it is not one that may be copied to another device. Not whether it
-     * may at this moment, which is is_first_factor. The mail about a new passkey goes by this alone and says too
-     * much rather than too little: is_discoverable === false does not soften it. For words only: no sign-in asks this.
+     * may at this moment, which takes is_first_factor too. The mails about a passkey go by this alone. Of
+     * is_discoverable they say too much rather than too little: false does not soften them. A passkey made without
+     * that check is told of as one for step two, and a second mail follows once it passes there with one
+     * (PasskeyStepTwoProof::$raised). For words only: no sign-in asks this.
      */
     public function mayReplacePassword(bool $onConsole): bool
     {
