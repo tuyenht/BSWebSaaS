@@ -98,6 +98,13 @@ class AiPostWriter extends Component
     #[Locked]
     public bool $fresh = false;
 
+    /**
+     * $seen was met here while the post had never been saved, and the post has shown no draft of its own since: only
+     * then may a draft that belongs to no post be this one's.
+     */
+    #[Locked]
+    public bool $unfiled = false;
+
     /** The first run from which every change of the draft up to $seen is an outline edit made in this panel. */
     #[Locked]
     public int $ownSince = 0;
@@ -227,7 +234,15 @@ class AiPostWriter extends Component
             return;
         }
         if ($this->ulid !== null && $this->seen !== null && ! $this->fresh) {
-            $this->look();   // the draft the new one takes the place of is this post's
+            // the draft the new one takes the place of is this post's; one started here whose answer was lost is asked about
+            $seen = $this->seen;
+            $view = $this->look();
+            if ($view !== null && $this->loose && $view['ulid'] !== $seen['ulid']) {
+                $this->askAbout($view);
+                $this->say(AiPostDrafts::sentence(AiPostDrafts::parted($seen, $view)));
+
+                return;
+            }
         }
         $result = $this->drafts()->start($user, $this->brief(), $this->entryId(), $this->seen);
         if (! $result['ok'] && $result['draft'] !== null && AiPostDrafts::state($result['draft']) === $this->seen) {
@@ -302,7 +317,6 @@ class AiPostWriter extends Component
             return view('admin::livewire.entries.ai-post-writer', ['open' => false]);
         }
         $draft = $this->asks || $this->refusal !== '' || $this->step === 'brief' ? null : $this->draft();
-        $draft = $this->asks ? null : $draft;   // reading it may have brought the question up
         if ($draft === null && ! $this->asks && $this->step !== 'brief') {
             $this->forget();
             $this->say(AiPostDrafts::sentence('gone'));
@@ -432,6 +446,7 @@ class AiPostWriter extends Component
 
     /**
      * «Bạn có bản nháp từ lần trước»: known, but not stood on; nothing of the one before it stays, its rows included.
+     * The person is at the brief, with what was typed in it.
      *
      * @param  DraftView  $view
      */
@@ -442,6 +457,7 @@ class AiPostWriter extends Component
         $this->closeQuestion();
         $this->fresh = false;
         $this->asks = true;
+        $this->step = 'brief';
     }
 
     /** @param  DraftView  $view */
@@ -462,6 +478,7 @@ class AiPostWriter extends Component
             $this->closeQuestion();
         }
         $this->seen = $state;
+        $this->unfiled = $this->unfiled || $this->ulid === null;
     }
 
     /**
@@ -470,7 +487,7 @@ class AiPostWriter extends Component
      * Only the one this panel stands on: none that waits to be asked about, and none another is to be started over.
      * One that could not go to the post for a fault is still shown, and goes at the next look. Where another waits
      * instead (the answer to a start was lost, or another new post started over in it), it is that one, to be asked
-     * about (show).
+     * about (show). A post that had a draft of its own is offered no other.
      *
      * @return DraftView|null
      */
@@ -478,20 +495,28 @@ class AiPostWriter extends Component
     {
         $user = $this->user();
         $view = $this->drafts()->open($user, $this->entryId(), $this->locale);
-        if ($view !== null || $this->ulid === null || $this->seen === null || $this->asks || $this->fresh) {
+        if ($view !== null || $this->ulid === null) {
+            $this->unfiled = $this->unfiled && $this->ulid === null;
+
             return $view;
+        }
+        if ($this->seen === null || ! $this->unfiled || $this->fresh) {
+            return null;
         }
         $entry = Entry::query()->where('ulid', $this->ulid)->first();
         if ($entry === null || Gate::forUser($user)->denies('update', $entry)) {
             return null;
         }
-        $this->drafts()->tie($user, $this->seen['ulid'], $entry, $this->locale);
-        $view = $this->drafts()->open($user, $entry->id, $this->locale);
-        if ($view !== null) {
-            return $view;
+        if (! $this->asks) {
+            $this->drafts()->tie($user, $this->seen['ulid'], $entry, $this->locale);
+            $view = $this->drafts()->open($user, $entry->id, $this->locale);
+            if ($view !== null) {
+                $this->unfiled = false;
+
+                return $view;
+            }
         }
         $waits = $this->drafts()->open($user, null, $this->locale);
-
         $this->loose = $waits !== null;
 
         return $waits;
@@ -517,6 +542,7 @@ class AiPostWriter extends Component
     {
         $this->draft = null;
         $this->seen = null;
+        $this->unfiled = false;
         $this->asks = false;
         $this->fresh = false;
         $this->queued = 0;
@@ -529,10 +555,14 @@ class AiPostWriter extends Component
         $this->loadRows([]);
     }
 
-    /** @return DraftView|null */
+    /**
+     * The draft this panel stands on; null when it is gone, and when another came up to be asked about first.
+     *
+     * @return DraftView|null
+     */
     private function draft(): ?array
     {
-        if ($this->draft === null && $this->seen !== null) {
+        if ($this->draft === null && $this->seen !== null && ! $this->asks) {
             $view = $this->look();
             if ($view !== null && AiPostDrafts::state($view) !== $this->seen) {
                 $parted = AiPostDrafts::parted($this->seen, $view);
@@ -542,7 +572,7 @@ class AiPostWriter extends Component
             $this->draft = $view;
         }
 
-        return $this->draft;
+        return $this->asks ? null : $this->draft;
     }
 
     /** Whether a person may write this post at all, as the card drawn instead of the brief. */

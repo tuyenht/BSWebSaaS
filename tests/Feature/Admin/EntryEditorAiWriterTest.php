@@ -838,14 +838,14 @@ it('stands on no draft of another new post unasked, so the first save takes none
             ->assertSet('notice', __('entries.write_ai.err_one')));
     }
     // asked about: what the page names at its first save is none (claim)
-    $panel->assertSet('asks', true)->assertSet('seen.ulid', $theirs)->assertSet('rows', []);
+    $panel->assertSet('asks', true)->assertSet('seen.ulid', $theirs)->assertSet('rows', [])->assertSet('step', 'brief');
     eawOn(fn () => $c->set('title', 'Bài này'));
     eawFirstSave($c);
     eawRedrawn($c, $panel);
     expect(eawRow($theirs)->entry_id)->toBeNull();
 })->with(['a refused start', 'a redraw']);
 
-it('asks about the outline whose answer was lost before the post was saved, and charges no second one', function (): void {
+it('asks about the outline whose answer was lost before the post was saved, and charges no second one', function (string $press): void {
     eawSection('news');
     Queue::fake();
     $draft = eawDraft($this->user);
@@ -859,11 +859,69 @@ it('asks about the outline whose answer was lost before the post was saved, and 
     expect(eawRow($new['ulid'])->entry_id)->toBeNull();
 
     eawRedrawn($c, $panel);
-    eawOn(fn () => $panel->call('goTo', 'draft')->assertSet('asks', true)->assertSet('seen.ulid', $new['ulid']));
+    if ($press === 'the same button') {
+        eawOn(fn () => $panel->call('start', $draft)->assertSet('notice', __('entries.write_ai.err_changed')));
+    } else {
+        eawOn(fn () => $panel->call('goTo', 'draft'));
+    }
+    $panel->assertSet('asks', true)->assertSet('seen.ulid', $new['ulid'])->assertSet('form.topic', 'Chọn thép');
+    // the question stays while the panel is closed
+    eawOn(fn () => $panel->call('shut')->call('open')->assertSet('asks', true)->assertSet('seen.ulid', $new['ulid']));
     eawOn(fn () => $panel->call('resumeDraft')->assertSet('asks', false)->assertSet('step', 'outline'));
     expect(eawRow($new['ulid'])->entry_id)->toBe(eawEntryId($c->get('ulid')));
     Queue::assertPushed(WritePostStep::class, 1);
-});
+})->with(['the same button', 'the way back']);
+
+it('offers a saved post whose own draft is gone no draft of a new post', function (string $first): void {
+    eawSection('news');
+    Queue::fake();
+    $c = eawEditor($this->user, ['section' => 'news']);
+    eawOn(fn () => $c->set('title', 'Bài có sẵn'));
+    if ($first === 'saved before') {
+        eawFirstSave($c);
+        $own = eawDraft($this->user, $c->get('ulid'));
+        $panel = eawPanel($c, $this->user);
+        eawOn(fn () => $panel->call('resumeDraft')->assertSet('step', 'draft'));
+    } else {
+        $own = eawDraft($this->user);
+        $panel = eawPanel($c, $this->user);
+        eawOn(fn () => $panel->call('resumeDraft')->assertSet('step', 'draft'));
+        eawOn(fn () => $c->set('writerDraft', $own['ulid'])->call('autosave')->assertHasNoErrors()->assertNotSet('ulid', null));
+        eawRedrawn($c, $panel)->assertSet('step', 'draft')->assertSet('unfiled', false);
+    }
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->where('ulid', $own['ulid'])->delete();
+    $theirs = eawDraft($this->user);
+
+    eawOn(fn () => $panel->call('$refresh')->assertSet('asks', false)->assertSet('step', 'brief')->assertSet('seen', null)
+        ->assertSet('notice', __('entries.write_ai.err_gone')));
+    expect(eawRow($theirs['ulid'])->entry_id)->toBeNull();
+})->with(['saved before', 'first saved here']);
+
+it('keeps what was typed in the brief, and takes none of the other post\'s, when another new post starts over', function (string $does): void {
+    eawSection('news');
+    Queue::fake();
+    $draft = eawDraft($this->user, status: AiPostDraftStatus::Stopped);
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->where('ulid', $draft['ulid'])->update(['sections' => '[]']);
+    $c = eawEditor($this->user, ['section' => 'news']);
+    $panel = eawPanel($c, $this->user);
+    eawOn(fn () => $panel->call('resumeDraft'));
+    if ($does === 'redraws') {
+        eawOn(fn () => $panel->set('form.topic', 'Gõ ở đây'));
+    }
+    $started = eawOn(fn (): array => app(AiPostDrafts::class)->start($this->user, new PostBrief(kind: PostKind::Guide, audience: PostAudience::Retail, tone: PostTone::Professional, length: PostLength::Medium, topic: 'Của bài kia', language: 'vi'), null, $draft));
+    expect($started['ok'])->toBeTrue();
+
+    eawOn(fn () => match ($does) {
+        'goes back to the brief' => $panel->call('goTo', 'brief'),
+        'adds a row' => $panel->call('addRow'),
+        default => $panel->call('$refresh'),
+    });
+    $panel->assertSet('asks', true)->assertSet('step', 'brief')->assertSet('rows', [])->assertSet('order', []);
+    expect($panel->get('form.topic'))->not->toBe('Của bài kia');
+    if ($does === 'redraws') {
+        eawOn(fn () => $panel->call('startOver')->assertSet('form.topic', 'Gõ ở đây'));
+    }
+})->with(['goes back to the brief', 'adds a row', 'redraws']);
 
 it('gives the post its draft at the first save although a press on it is not answered yet', function (): void {
     eawSection('news');
