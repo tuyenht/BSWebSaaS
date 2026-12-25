@@ -86,7 +86,8 @@ final readonly class SourceAddress
     {
         $host = rtrim(mb_strtolower(trim($raw)), '.');
         if (preg_match('/[^\x00-\x7F]/', $host) === 1) {
-            $host = function_exists('idn_to_ascii') ? (string) idn_to_ascii($host, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46) : '';
+            // a longer one is no host name, and the time this takes grows with the square of its length
+            $host = mb_strlen($host) <= 253 && function_exists('idn_to_ascii') ? (string) idn_to_ascii($host, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46) : '';
         }
         if (str_starts_with($host, 'www.') && substr_count($host, '.') > 1) {
             $host = substr($host, 4);

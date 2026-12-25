@@ -49,8 +49,12 @@ final readonly class OldWebsites
     /** Seconds of rest a website here may still have before it when it reads again. */
     public const int SLACK = 10;
 
-    /** Requests of one call, and the seconds after which it sends no further one. */
-    public const int REQUESTS = 4;
+    /**
+     * Requests of one call, and the seconds after which it sends no further one. Five: an old website without https
+     * and without permalinks is found with the third, which reads the items; then their covers, then the addresses
+     * of their parents. How many there are changes nothing about the time, for SECONDS holds for all of them.
+     */
+    public const int REQUESTS = 5;
 
     public const int SECONDS = 20;
 

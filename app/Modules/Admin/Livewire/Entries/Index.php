@@ -18,6 +18,7 @@ use App\Modules\Admin\Support\Entries\ListGroup;
 use App\Modules\Admin\Support\Entries\PageKindNames;
 use App\Modules\Admin\Support\Entries\PageMoveWords;
 use App\Modules\Admin\Support\Entries\PostRoleNote;
+use App\Modules\Admin\Support\Entries\PublicVersions;
 use App\Modules\Admin\Support\Entries\ScheduleInput;
 use App\Modules\Admin\Support\Entries\SectionListViews;
 use App\Modules\Admin\Support\FirstHints;
@@ -1182,7 +1183,7 @@ final class Index extends Component
                 $translation->save();
                 if ($entry->status === 'published') {
                     $routes = app(RouteSync::class);
-                    $routes->sync($entry, $locale, $slug);
+                    $routes->follow($entry, $translation);
                     $routes->syncDescendants($entry, $locale);
                 }
                 $this->recordLiveEdit($entry, $translation);
@@ -2917,6 +2918,31 @@ final class Index extends Component
      * every case, and the list re-renders as it is now — never a 404 over the page.
      */
 
+    /** The address visitors open $entry at in $code, one of its published languages (translations and routes loaded). */
+    private function publicPathIn(Entry $entry, string $code): string
+    {
+        $route = $entry->routes->firstWhere('locale', $code);
+        $path = $route instanceof SiteRoute ? $route->path
+            : '/'.ltrim(Cast::string($entry->translations->firstWhere('locale', $code)?->slug), '/');
+
+        return app(PathBuilder::class)->publicUrl($path, $code);
+    }
+
+    /**
+     * The preview's language when $entry has no text in the default one: the first it has, in the website's order.
+     *
+     * @return array<string, string>
+     */
+    private function previewIn(Entry $entry, string $default): array
+    {
+        if ($entry->translations->contains('locale', $default)) {
+            return [];
+        }
+        $first = app(SiteLocale::class)->inSiteOrder($entry->translations->map(static fn (EntryTranslation $text): string => $text->locale))[0] ?? null;
+
+        return $first === null ? [] : ['locale' => $first];
+    }
+
     /**
      * Make workflow move $key on $entry through the engine, in the language the entry has: the site
      * default when it has that text, otherwise its first translation (a post written only in another
@@ -3717,10 +3743,13 @@ final class Index extends Component
         if (! $editAny && $user->can('review', Entry::class)) {
             app(EntryReviewReach::class)->prime($user, array_map(static fn (array $item): Entry => $item['entry'], $rows->items()));
         }
+        $versions = app(PublicVersions::class);
         foreach ($rows->items() as $item) {
             $entry = $item['entry'];
             $ulid = $entry->ulid;
             $pageUlids[] = $ulid;
+            // a live row whose default-language version is not published: what visitors can open instead
+            $instead = $entry->trashed() ? null : $versions->insteadOfDefault($entry);
             $covered = ! $limited || $scopes->coversEntry($user, $entry);
             $edit = $user->can('update', $entry);
             $publish = $edit && $user->can('publish', $entry);
@@ -3753,10 +3782,15 @@ final class Index extends Component
                 'childWhy' => null,
                 // the website's plan keeps this post from visitors: no link to its page
                 'off' => $off,
-                // «Xem trước» of a row visitors cannot see (not published yet, or in a section the plan takes off
-                // the website: admin.entries.preview), for who may open it
-                'preview' => ! $entry->trashed() && ($off || $entry->status !== EntryStatus::Published->value) && $user->can('preview', $entry)
-                    ? route('admin.entries.preview', ['ulid' => $ulid]) : null,
+                // the languages visitors can open in the default's place (null: the row is as usual), and the first one's address
+                'instead' => $instead,
+                'insteadPath' => $instead === null || $instead === [] ? null : $this->publicPathIn($entry, $instead[0]),
+                // the default language has a text, so «Đã đăng» in the status menu has a version to publish
+                'defaultText' => $entry->translations->contains('locale', $locale),
+                // «Xem trước» of a row visitors cannot see (not published yet, no version open to them, or in a section
+                // the plan takes off the website: admin.entries.preview), for who may open it
+                'preview' => ! $entry->trashed() && ($off || $instead === [] || $entry->status !== EntryStatus::Published->value) && $user->can('preview', $entry)
+                    ? route('admin.entries.preview', ['ulid' => $ulid] + $this->previewIn($entry, $locale)) : null,
             ];
             if ($type === 'page' && $canCreate && $pagesFull === null && ! $entry->trashed() && ! $rowCan[$ulid]['home'] && ($levels[$ulid] ?? 1) < PageRules::MAX_DEPTH) {
                 if ($childLock !== null) {

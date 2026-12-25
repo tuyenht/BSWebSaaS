@@ -123,7 +123,7 @@ trait EditsPendingChange
      * button may be gone or hidden (it sat in the question before «Duyệt đăng» / «Bỏ thay đổi», or in the
      * dialog before this one): then the band's first move, else the bar's main button, else its «⋯» button.
      */
-    public const string REFUSAL_REFOCUS = 'opener: null, left: false, init() { this.opener = document.activeElement; }, '
+    public const string REFUSAL_REFOCUS = 'opener: null, left: false, init() { this.opener = window.bsOpener?.(this.$root) ?? document.activeElement; }, '
         // back() runs once: on the close (the dialog is only hidden then) or when the dialog leaves the page
         .'destroy() { this.back(); }, '
         .'back() { if (this.left) { return; } this.left = true; const opener = this.opener; setTimeout(() => { '

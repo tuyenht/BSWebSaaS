@@ -777,8 +777,9 @@
     :root[data-layout='horizontal'] .admin-topbar .topbar-logo { display: inline-flex; margin-inline-start: 0.5rem; }
     :root[data-layout='horizontal'] .admin-sidebar nav {
         display: flex;
+        --row-pad: 8px;
         gap: 3px;
-        padding: 8px 24px;
+        padding: var(--row-pad) 24px;
         overflow: clip; /* until it is measured, what does not fit is cut, not wrapped */
         white-space: nowrap;
     }
@@ -794,14 +795,25 @@
         font-size: calc(0.8125rem + var(--user-text-boost));
     }
     :root[data-layout='horizontal'] .admin-sidebar nav :is(a, button:enabled):hover,
-    :root[data-layout='horizontal'] .admin-sidebar nav [data-drop] > :is(button, div > button) {
+    :root[data-layout='horizontal'] .admin-sidebar nav :is(ul > li[data-drop] > div > button, .nav-more[data-drop] > button) {
         background-color: var(--color-sidebar-active);
         color: var(--color-sidebar-fg-hover);
     }
-    :root[data-layout='horizontal'] .admin-sidebar .is-trail {
-        background-color: var(--color-sidebar-active);
-        box-shadow: inset 3px 0 0 var(--color-sidebar-fg-active);
+    /* The chosen entry stands on a line along the bottom of the row; the fill is left to the entry under the pointer
+       and the open one. A border draws the line, so it stays in a high-contrast theme. */
+    :root[data-layout='horizontal'] .admin-sidebar :where(nav > ul > li > a, nav > ul > li > div > button, .nav-more > button):is(.is-trail, a[aria-current]) {
+        position: relative;
+        background-color: transparent;
+        box-shadow: none;
         color: var(--color-sidebar-fg-active);
+    }
+    :root[data-layout='horizontal'] .admin-sidebar :where(nav > ul > li > a, nav > ul > li > div > button, .nav-more > button):is(.is-trail, a[aria-current])::before {
+        content: '';
+        position: absolute;
+        inset-block-end: calc(-1 * var(--row-pad));
+        inset-inline: 13px;
+        border-block-end: 3px solid;
+        border-radius: 3px 3px 0 0;
     }
     :root[data-layout='horizontal'] .admin-sidebar .nav-caret { rotate: 90deg; }
     :root[data-layout='horizontal'] .admin-sidebar [aria-expanded='true'] .nav-caret { rotate: 270deg; }
@@ -811,7 +823,7 @@
     :root[data-layout='horizontal'] .admin-sidebar nav :is(li[data-drop] > div, .nav-more[data-drop]) > ul {
         display: block !important;
         position: absolute;
-        inset-block-start: calc(100% + 6px);
+        inset-block-start: calc(100% + 10px); /* clear of the chosen entry's line */
         inset-inline-start: 0;
         z-index: 1;
         min-width: 214px;
@@ -823,15 +835,22 @@
         box-shadow: 0 12px 30px rgb(30 32 37 / 0.2);
     }
     :root[data-layout='horizontal'] .admin-sidebar nav :is(li[data-drop][data-end] > div, .nav-more[data-drop]) > ul { inset-inline: auto 0; }
-    /* the pointer crosses the 6px gap without leaving the entry */
+    /* the pointer crosses the 10px gap without leaving the entry */
     :root[data-layout='horizontal'] .admin-sidebar nav [data-drop]::after {
         content: '';
         position: absolute;
         inset: 100% 0 auto;
-        height: 8px;
+        height: 12px;
     }
     :root[data-layout='horizontal'] .admin-sidebar nav ul ul a { gap: 9px; padding: 8px 12px; }
     :root[data-layout='horizontal'] .admin-sidebar nav ul a > .rounded-full:first-child { width: 5px; height: 5px; }
+    /* the chosen entry of a list: bold, on the fill, its dot larger and full */
+    :root[data-layout='horizontal'] .admin-sidebar nav :is(ul ul, .nav-more) a[aria-current] {
+        box-shadow: none;
+        color: var(--color-sidebar-fg-active);
+        font-weight: 600;
+    }
+    :root[data-layout='horizontal'] .admin-sidebar nav ul a[aria-current] > .rounded-full:first-child { width: 7px; height: 7px; margin-inline: -1px; opacity: 1; }
     /* «Khác»: every group open under its name */
     :root[data-layout='horizontal'] .admin-sidebar nav .nav-more > ul {
         min-width: 236px;
