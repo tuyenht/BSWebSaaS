@@ -17,6 +17,7 @@ use Throwable;
  * person was told) · outside_category_limits (a member limited to some categories
  * reached outside them) · changes_member_limits (a move would change another member's limits) ·
  * section_read_only (the website's plan does not give the section: SectionWrites) ·
+ * products_read_only (the plan takes no products, so their categories stay as they are) ·
  * description_invalid · seo_invalid · card_label_invalid · cover_invalid (not a picture of this site's library) ·
  * move_stale (an undo of a move after the tree changed since) · version_stale (a category's band
  * changed elsewhere since the screen read it) · documents_incomplete (published posts, in the Trash
