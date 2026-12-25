@@ -2707,7 +2707,8 @@ export function tplPick(cfg) {
             try {
                 r = await this.$wire.applyPageTemplate(k, mode, v);
             } catch (err) {
-                lost = lostKey(err);
+                // the website stopped being open: the frame's box says so, not the dialog
+                lost = websiteClosed(err) ? null : lostKey(err);
             } finally {
                 this.busy = null;
             }
@@ -2732,7 +2733,7 @@ export function tplPick(cfg) {
 
                 return;
             }
-            this.error = r && typeof r.error === 'string' ? r.error : cfg.say[lost];
+            this.error = r && typeof r.error === 'string' ? r.error : (cfg.say[lost] ?? '');
         },
 
         // «Thêm vào cuối trang» ('append') / «Thay toàn bộ N khối» ('replace') in the question

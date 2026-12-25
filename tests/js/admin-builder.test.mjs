@@ -605,6 +605,21 @@ test('closes the dialog when the editor inserted the template, keeps it open wit
     assert.equal(part.error, 'ERROR');
 });
 
+test('a template refused because the website stopped being open says nothing in the dialog: the frame’s box does', async (t) => {
+    globalThis.window = { bsClosedRefusal: '<h1>closed</h1>' };
+    t.after(() => delete globalThis.window);
+    const part = tplPick({ rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', call_lost: 'LOST', call_error: 'ERROR', err_403: 'E403' } });
+    part.$watch = () => {};
+    part.open();
+    for (const [body, said] of [['<h1>closed</h1>', ''], ['<h1>no right</h1>', 'E403']]) {
+        part.$wire = { applyPageTemplate: async () => { throw { status: 403, body }; } };
+        await part.apply(keyOf('Nha khoa'));
+        assert.equal(part.error, said);
+        assert.equal(part.busy, null);
+        assert.equal(part.tp, true);
+    }
+});
+
 test('names the words for a call that did not come back by its status', () => {
     assert.deepEqual([null, undefined, 'x', {}, { status: 0 }, { status: '500' }, { status: 403 }, { status: 404 }, { status: 419 }, { status: 422 }, { status: 500 }].map(lostKey),
         ['call_lost', 'call_lost', 'call_lost', 'call_lost', 'call_lost', 'call_lost', 'err_403', 'err_404', 'err_419', 'call_error', 'call_error']);
