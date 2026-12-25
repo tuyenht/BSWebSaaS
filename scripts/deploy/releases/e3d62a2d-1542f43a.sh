@@ -13,22 +13,26 @@
 #
 # What visitors see: the same pages. No view, style or script of the public pages is in this range.
 #   The patterns that name a script (Latin, Han, Kana, Thai…) no longer depend on the version of the regular-expression
-#   library (#2399). They decide the reading time, the slug of a new title, the name in the thank-you mail of a form and how
-#   many AI words a text has. With the library production runs today (PCRE 10.44) the counts of AI words stay the same.
+#   library (#2399). They decide the reading time, the slug of a new title, the automatic icons of the phone menu, the name in
+#   the thank-you mail of a form and how many AI words a text has. With the library production runs today (PCRE 10.44) all of
+#   them stay the same.
 #
 # What the people of a website see:
 #   - The horizontal menu marks the chosen entry with a line under it; a list opens a little lower. On a phone the closed menu
-#     no longer stands over the page while the page loads. Jobs and documents have a glyph of their own.
+#     no longer stands over the page while the page loads. Jobs and documents have a glyph of their own. In two columns the
+#     title of the second one is smaller, with a line under it; the account menu no longer adds «(theo website)».
 #   - The lists «Chuyển hướng» and «Lời mời» stay inside a narrow window of a computer.
 #   - «Tên miền» says which name is kept beside the main one and does not count.
 #   - The editors say on the page itself that the AI words of the month are used up, and whom to ask or where to buy more.
+#   - The note above the mail templates and the form editor names a language by the label on the screen («Việt»), not a code.
 #   - The billing page and the band: what happens to money sent late, «Đã hiểu» on an order that has run out, and that only the
 #     owner of the account changes the invoice details.
 #
 # What the platform's staff see:
 #   - «Xác nhận tiền đã về»: a transfer that waits is moved to another order of the same customer only when that order is due
-#     exactly the amount; the customer's invoice details are put right on the spot. There is no order on production yet
-#     (0 rows, read 26/12/2026 01:3x VN), so the list is empty.
+#     exactly the amount; the customer's invoice details are put right on the spot; «Ghi nhận tiền» stands on a paid order too, and a
+#     second transfer waits for staff. There is no order on production yet
+#     (0 rows, read 26/12/2026 01:20 VN), so the list is empty.
 #   - A support session cannot change a customer's invoice details.
 #   - «Giá tính năng»: a feature every plan includes says «Đã chạy» or «Sắp có». No price is read or written.
 #
@@ -325,7 +329,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "     Chưa kiểm, nhờ người thử (chỗ nào báo lỗi thì nhắn AI):"
     echo "       1. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó. Trên website dùng để thử thì đăng bài đó lên rồi gỡ xuống"
     echo "       2. trang liên hệ của website dùng để thử: gửi một tin, thấy lời cảm ơn, tin có trong trang quản trị"
-    echo "       3. trang quản trị trên máy tính, bấm tên mình ở góc trên bên phải, chọn «Giao diện», «Bố cục» «Ngang»: mục đang mở đậm và có gạch chân, mở một danh sách con không che gạch đó; rồi về «Dọc». Lựa chọn chỉ áp cho riêng người đổi. KHÔNG thử ở «Cài đặt», «Giao diện trang quản trị»: chỗ đó đổi cho cả website"
+    echo "       3. trang quản trị trên máy tính, bấm tên mình ở góc trên bên phải, chọn «Giao diện», «Bố cục» «Ngang»: mục đang mở có gạch chân, mở một danh sách con không che gạch đó; rồi về «Dọc». Lựa chọn chỉ áp cho riêng người đổi. KHÔNG thử ở «Cài đặt», «Giao diện trang quản trị»: chỗ đó đổi cho cả website"
     echo "       4. trang quản trị trên điện thoại: mở hoặc tải lại một màn, menu không hiện chớp qua trang; nút ☰ mở menu như trước"
     echo "       5. «Cài đặt», «Chuyển hướng» và «Thành viên», «Lời mời», thu cửa sổ máy tính hẹp lại: trang không bị đẩy ngang, các nút còn đủ"
     echo "       6. «Cài đặt», «Tên miền»: mở được, các tên miền giữ nguyên trạng thái. KHÔNG đổi tên miền chính của website thật để thử"
