@@ -13313,6 +13313,7 @@
     "admin.payments.result_review": "この入金はプランに適用されません。「要確認」に移しました。お客様に返金するか、同じお客様の別の注文に振り替えてください。",
     "admin.payments.result_already_lead": "ほかの担当者が記録したばかりです。",
     "admin.payments.result_already": "この注文は同じ取引で記録されたばかりのため、変更はありません。再読み込みして確認してください。",
+    "admin.payments.result_paid_by_it": "この注文は同じ取引ですでに支払い済みのため、何も追加されていません。",
     "admin.payments.result_already_waiting": "この振込は以前に記録済みで、「要確認」で処理待ちです。どの注文の支払いにもなっていません。そちらで処理してください。前回の日時や注文が誤っていた場合は、その入金を取り消してからもう一度記録してください。",
     "admin.payments.result_refunded": "お客様への :amount の返金を記録しました。",
     "admin.payments.buyer_requested": "注文 :code の請求書の発行を依頼しました。この行は「要確認」から外れます。",

@@ -62,7 +62,8 @@ final class BillingRefusal
 
     /**
      * What a failed write may be reported as: its kind, and of a broken rule PostgreSQL's first line, which names the
-     * rule. The lines after it quote the refused row, a customer's details with it, so the error itself is not reported.
+     * rule (and may name a transfer's bank reference). The lines after it quote the refused row, a customer's details with
+     * it, so the error itself is not reported.
      */
     public static function kind(Throwable $e): string
     {

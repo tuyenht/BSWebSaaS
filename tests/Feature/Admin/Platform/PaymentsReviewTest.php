@@ -7,6 +7,9 @@ use App\Modules\Billing\Actions\CancelCheckout;
 use App\Modules\Billing\Actions\ConfirmPayment;
 use App\Modules\Billing\Actions\RequestOriginalAfterAccountFix;
 use App\Modules\Billing\Actions\ResolveAttentionItem;
+use App\Modules\Billing\Actions\SaveBillingAccount;
+use App\Modules\Billing\Exceptions\CheckoutRefused;
+use App\Modules\Billing\Exceptions\InvoiceRefused;
 use App\Modules\Billing\Notifications\PaymentReceived;
 use App\Modules\Billing\Support\PaymentDesk;
 use App\Modules\Billing\Support\TransferAccount;
@@ -16,6 +19,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\BillingGateway;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -126,6 +130,25 @@ function pyrAccount(): void
         'tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => 'TENANT0000000000000000001', 'buyer_kind' => 'person',
         'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test',
     ]);
+}
+
+/** $fault is thrown at every statement that starts with $sql. */
+function pyrFaultAt(string $sql, Throwable $fault): void
+{
+    DB::listen(function ($query) use ($sql, $fault): void {
+        if (str_starts_with($query->sql, $sql)) {
+            throw $fault;
+        }
+    });
+}
+
+/** A database rule's refusal, the refused row quoted on its second line as PostgreSQL does. */
+function pyrRule(): QueryException
+{
+    $rule = new PDOException('ERROR:  new row violates check constraint "einvoices_rule"'."\n".'DETAIL:  Failing row contains (Nguyễn Văn Bình)');
+    $rule->errorInfo = ['23514', 7, ''];
+
+    return new QueryException('pgsql', 'insert', [], $rule);
 }
 
 /** «Chuyển sang đơn khác» chosen for the thing $key, received $minutes minutes ago. */
@@ -342,6 +365,33 @@ it('takes a second transfer on a paid order for staff to settle, and compares it
     Livewire::actingAs(pyrStaff('support'))->test(Index::class)->call('setTab', PaymentDesk::PAID)->assertSee('C8VJ4MRT')->assertDontSeeHtml('openRecord(');
 });
 
+it('says that the transaction typed paid the order before, not that someone has just recorded it', function (): void {
+    $staff = pyrStaff();
+    $ulid = pyrOrder('C8VJ4MRT');
+    app(ConfirmPayment::class)->handle($staff, $ulid, 110_000, 'FTFIRST', now());
+    Livewire::actingAs($staff)->test(Index::class)->call('setTab', PaymentDesk::PAID)->call('openRecord', $ulid)
+        ->set('receivedAt', CarbonImmutable::now(Index::ZONE)->format('Y-m-d\TH:i'))->set('amount', '110000')->set('reference', 'FTFIRST')->call('record')
+        ->assertSet('recording', false)->assertSee(__('admin.payments.result_paid_by_it'))->assertDontSee(__('admin.payments.result_already_lead'));
+    expect(DB::table('billing_attention_items')->where('kind', 'transfer')->exists())->toBeFalse();
+});
+
+it('reports a payment the database refuses by the rule alone, and carries no database error on', function (): void {
+    $staff = pyrStaff();
+    $ulid = pyrOrder('C8VJ4MRT');
+    pyrAccount();
+    Exceptions::fake();
+    pyrFaultAt('insert into "einvoices"', pyrRule());
+    try {
+        app(ConfirmPayment::class)->handle($staff, $ulid, 110_000, 'FTFIRST', now());
+        $refused = null;
+    } catch (CheckoutRefused $e) {
+        $refused = $e;
+    }
+    expect($refused?->reason)->toBe(CheckoutRefused::NOT_APPLIED)->and($refused?->getPrevious())->toBeNull()->and(pyrStatus($ulid))->toBe('open');
+    Exceptions::assertReportedCount(1);
+    Exceptions::assertReported(fn (RuntimeException $e): bool => ! str_contains((string) $e, 'Nguyễn') && $e->getPrevious() === null && str_contains($e->getMessage(), 'einvoices_rule'));
+});
+
 it('puts a customer\'s invoice details right and requests the invoice waiting for them, keeping none of them', function (): void {
     $staff = pyrStaff();
     $key = pyrNoInvoice($staff);
@@ -406,11 +456,14 @@ it('gives the form to nobody who only reads payments, nor in a support session',
         Livewire::actingAs($reader)->test(Index::class)->call(...$call)->assertForbidden();
     }
 
-    $open = Livewire::actingAs($staff)->test(Index::class)->call('openBuyer', $key);
+    $open = Livewire::actingAs($staff)->test(Index::class)->call('openBuyer', $key)->set('buyer.buyer_name', 'Tên khác');
     pyrUnderSupport($staff);
     $open->call('saveBuyer')->assertForbidden();
     Livewire::actingAs($staff)->test(Index::class)->call('openBuyer', $key)->assertForbidden();
-    expect(DB::table('einvoices')->count())->toBe(0);
+    expect(fn () => app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000001', ['buyer_kind' => 'person', 'buyer_name' => 'Tên khác', 'invoice_email' => 'an@anvinh.test']))
+        ->toThrow(AuthorizationException::class, __('admin.support.locked'));
+    expect(DB::table('einvoices')->count())->toBe(0)->and(DB::table('billing_accounts')->value('buyer_name'))->toBe('Nguyễn Văn An')
+        ->and(DB::table('audit_logs')->where('action', 'like', 'billing.account.%')->exists())->toBeFalse();
 });
 
 it('moves nothing in a support session', function (): void {
@@ -477,11 +530,7 @@ it('says the details are saved when the request fails for a reason of its own, a
     pyrAccount();
     Exceptions::fake();
     $page = Livewire::actingAs($staff)->test(Index::class)->call('openBuyer', $key)->set('buyer.buyer_name', 'Nguyễn Văn Bình');
-    DB::listen(function ($query) use ($fault): void {
-        if (str_starts_with($query->sql, 'insert into "einvoices"')) {
-            throw $fault();
-        }
-    });
+    pyrFaultAt('insert into "einvoices"', $fault());
     $page->call('saveBuyer')->assertSet('buyerOpen', false)
         ->assertSee([__('admin.bl.saved'), __('admin.payments.buyer_not_requested', ['code' => 'M3XF7Q2B'])]);
     Exceptions::assertReportedCount(1);
@@ -490,13 +539,23 @@ it('says the details are saved when the request fails for a reason of its own, a
         ->and(DB::table('einvoices')->count())->toBe(0);
 })->with([
     'the connection' => [fn (): Throwable => new PDOException('Failing row contains (Nguyễn Văn Bình)'), 'SQLSTATE none'],
-    'a rule of the database' => [function (): Throwable {
-        $rule = new PDOException('ERROR:  new row violates check constraint "einvoices_rule"'."\n".'DETAIL:  Failing row contains (Nguyễn Văn Bình)');
-        $rule->errorInfo = ['23514', 7, ''];
-
-        return new QueryException('pgsql', 'insert', [], $rule);
-    }, 'einvoices_rule'],
+    'a rule of the database' => [fn (): Throwable => pyrRule(), 'einvoices_rule'],
 ]);
+
+it('carries no database error on when the invoice cannot be written', function (): void {
+    $staff = pyrStaff();
+    pyrNoInvoice($staff);
+    pyrAccount();
+    Exceptions::fake();
+    pyrFaultAt('insert into "einvoices"', pyrRule());
+    try {
+        app(RequestOriginalAfterAccountFix::class)->handle($staff, (string) DB::table('billing_checkouts')->where('code', 'M3XF7Q2B')->value('ulid'));
+        $refused = null;
+    } catch (InvoiceRefused $e) {
+        $refused = $e;
+    }
+    expect($refused?->reason)->toBe(InvoiceRefused::NOT_WRITTEN)->and($refused?->getPrevious())->toBeNull();
+});
 
 it('keeps the form as typed when the details cannot be saved, and reports no word of them', function (): void {
     $staff = pyrStaff();

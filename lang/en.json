@@ -13313,6 +13313,7 @@
     "admin.payments.result_review": "This money is not applied to the plan. It is now under “Needs review”: refund the customer, or move it to another order of the same customer.",
     "admin.payments.result_already_lead": "Someone has just recorded this.",
     "admin.payments.result_already": "This order was just recorded with this same transaction, so nothing changed. Reload to see it.",
+    "admin.payments.result_paid_by_it": "This order was already paid by this same transaction, so nothing was added.",
     "admin.payments.result_already_waiting": "This transfer was recorded before and is waiting under “Needs review”; it has not paid any order. Handle it there. If the earlier entry had the wrong date or order, dismiss it and record the transfer again.",
     "admin.payments.result_refunded": "Recorded the refund of :amount to the customer.",
     "admin.payments.buyer_requested": "The invoice for order :code has been requested; this row leaves “Needs review”.",

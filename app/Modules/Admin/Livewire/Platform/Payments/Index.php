@@ -93,6 +93,10 @@ final class Index extends Component
     #[Locked]
     public string $order = '';
 
+    /** That order was paid already when «Ghi nhận tiền» opened. */
+    #[Locked]
+    public bool $openedPaid = false;
+
     /** When the bank credited the money, as the date field gives it (Vietnam time, «2026-12-24T09:42»). */
     public string $receivedAt = '';
 
@@ -190,6 +194,7 @@ final class Index extends Component
             return;
         }
         $this->order = $order['ulid'];
+        $this->openedPaid = $order['status'] === 'paid';
         $this->recording = true;
     }
 
@@ -235,8 +240,12 @@ final class Index extends Component
             return;
         }
 
+        // the transaction paid the order before the dialog opened: nobody has just recorded it
+        $lines = $done->result === ConfirmedPayment::ALREADY_APPLIED && $this->openedPaid
+            ? [['color' => 'info', 'icon' => 'ri-information', 'lead' => '', 'text' => __('admin.payments.result_paid_by_it')]]
+            : self::outcome($done, $order, $amount, $received);
         $this->resetDialog();
-        $this->say(self::outcome($done, $order, $amount, $received));
+        $this->say($lines);
     }
 
     public function openSettle(string $key): void
@@ -705,7 +714,7 @@ final class Index extends Component
     private function resetDialog(bool $keepResults = false): void
     {
         $this->clearFailure();
-        $this->recording = $this->settleOpen = $this->buyerOpen = $this->needsNote = $this->unreadable = false;
+        $this->recording = $this->settleOpen = $this->buyerOpen = $this->needsNote = $this->unreadable = $this->openedPaid = false;
         $this->order = $this->settling = $this->receivedAt = $this->amount = $this->reference = $this->note = $this->target = '';
         $this->buyer = [];
         $this->way = self::REFUND;

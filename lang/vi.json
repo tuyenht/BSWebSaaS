@@ -13313,6 +13313,7 @@
     "admin.payments.result_review": "Tiền này không áp vào gói. Đã đưa vào «Cần xem lại»: hoàn tiền cho khách, hoặc chuyển sang một đơn khác của cùng khách.",
     "admin.payments.result_already_lead": "Đã có người vừa ghi nhận.",
     "admin.payments.result_already": "Đơn này vừa được ghi nhận với đúng giao dịch này nên không thay đổi gì. Tải lại để xem.",
+    "admin.payments.result_paid_by_it": "Đơn này đã được trả bằng đúng giao dịch này nên không ghi thêm gì.",
     "admin.payments.result_already_waiting": "Giao dịch này đã được ghi nhận trước đó và đang chờ ở «Cần xem lại», chưa trả cho đơn nào. Hãy xử lý ở đó; nếu lần ghi trước sai ngày hoặc sai đơn, bỏ khoản này rồi ghi nhận lại.",
     "admin.payments.result_refunded": "Đã ghi nhận hoàn :amount cho khách.",
     "admin.payments.buyer_requested": "Đã yêu cầu xuất hóa đơn cho đơn :code; dòng này rời «Cần xem lại».",
