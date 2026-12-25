@@ -19,8 +19,9 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * How much of a feature one website uses, the one way the console counts it: the «Tính năng» tab
- * (SiteFeatureRows) and the plan editor's warning (Plans\PlanImpact) read the same statement and the same
- * rules, so the two never name different figures.
+ * (SiteFeatureRows), the plan editor's warning (Plans\PlanImpact) and the websites near a limit
+ * (SiteNearLimits) read the same statement and the same rules, so they never name different figures. The
+ * same goes for the limit it is held against: granted(), ownValue() and limit().
  *
  * query() and the media total (MediaStorage::usage()) read tenant tables (RLS): only inside the website's
  * own tenant context.
@@ -78,6 +79,39 @@ final class SiteUsage
         $read = static fn (string $key): int => (int) (array_key_exists($key, $own) ? FeatureRegistry::read($own[$key], $key) : FeatureRegistry::default($key));
 
         return [$read(Entitlement::LOCALES_EXTRA), $read(Entitlement::LOCALES_GIFT)];
+    }
+
+    /**
+     * What the plan gives a website of $key, from the plan's values (PlanChangePreview::values()): its
+     * grant, else the default; a feature no plan carries is always at its default.
+     *
+     * @param  array<string, bool|int>  $planValues
+     */
+    public static function granted(string $key, array $planValues): bool|int
+    {
+        return FeatureRegistry::siteOnly($key) ? FeatureRegistry::default($key) : $planValues[$key] ?? FeatureRegistry::default($key);
+    }
+
+    /**
+     * The website's own value of $key, which replaces the plan's; null when it has none. Only for a feature
+     * one website can hold.
+     *
+     * @param  array<array-key, mixed>  $own
+     */
+    public static function ownValue(string $key, array $own): bool|int|null
+    {
+        return array_key_exists($key, $own) ? FeatureRegistry::read($own[$key], $key) : null;
+    }
+
+    /**
+     * The limit the website's use of $key is held against, from the value that holds: for its languages,
+     * the bought ones and the given ones are added to it.
+     *
+     * @param  array<array-key, mixed>  $own
+     */
+    public static function limit(string $key, bool|int $value, array $own): int
+    {
+        return $key === Entitlement::LOCALES_MAX ? Entitlement::localeLimitOf((int) $value, ...self::addedLocales($own)) : (int) $value;
     }
 
     /**
