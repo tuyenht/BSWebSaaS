@@ -175,6 +175,26 @@ it('saves the work even when its notice cannot be written, and reports the notic
     'an unknown kind' => ['promotion.unknown', [], InvalidArgumentException::class],
 ]);
 
+it('reports a notice whose own transaction is lost, and throws nothing', function (string $lost): void {
+    pntStaff('super_admin');
+    Exceptions::fake();
+    $fail = static fn () => throw new RuntimeException('server gone');
+    $mock = Mockery::mock(DB::getFacadeRoot())->makePartial();
+    if ($lost === 'at the start') {
+        $mock->shouldReceive('beginTransaction')->andReturnUsing($fail);
+    } else {
+        $mock->shouldReceive('beginTransaction')->andReturnNull();
+        $mock->shouldReceive('transactionLevel')->andReturn(1);
+        $mock->shouldReceive('table')->andReturnUsing($fail);
+        $mock->shouldReceive('commit')->andReturnUsing($fail);
+        $mock->shouldReceive('rollBack')->andReturnUsing($fail);
+    }
+    DB::swap($mock);
+
+    expect(app(PlatformNotify::class)->holdersOf(PlatformAccess::SUPER_ADMIN, 'promotion.submitted', ['name' => 'Chào hè']))->toBe(0);
+    Exceptions::assertReported(RuntimeException::class);
+})->with(['at the start', 'half-way']);
+
 it('leaves the caller\'s transaction alone when something fails after the notice\'s savepoint has closed', function (): void {
     Exceptions::fake();
     pntStaff('super_admin');

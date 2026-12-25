@@ -95,10 +95,17 @@ final readonly class PlatformNotify
 
             return count($rows);
         } catch (Throwable $e) {
-            if ($level !== null && DB::transactionLevel() >= $level) { // a closed savepoint leaves only the caller's transaction, which stays
-                DB::rollBack();
-            }
             report($e);
+            if ($level !== null && DB::transactionLevel() >= $level) { // a closed savepoint leaves only the caller's transaction, which stays
+                try {
+                    DB::rollBack();
+                } catch (Throwable $undo) {
+                    if ($level > 1) {
+                        throw $undo; // the caller's transaction is lost with it, and the caller must know
+                    }
+                    report($undo);
+                }
+            }
 
             return 0;
         }

@@ -14,6 +14,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 
 /*
@@ -138,6 +139,13 @@ it('does not say the creator was told when the notice could not be written', fun
     pbeSubmit($creator, $ulid);
     $page = Livewire::actingAs(pbeStaff('super_admin'))->test(Show::class, ['promotion' => $ulid])->set('reason', 'Ngân sách chưa rõ');
     Event::forget(PromotionDecided::class);
+    // notices of the same person that are not this decision's: an earlier round, another promotion, another kind
+    $told = fn (string $kind, string $promotion, DateTimeInterface $at) => DB::connection('pgsql_admin')->table('platform_notifications')->insert([
+        'ulid' => (string) Str::ulid(), 'user_id' => $creator->id, 'kind' => $kind, 'data' => json_encode(['promotion' => $promotion]), 'created_at' => $at,
+    ]);
+    $told('promotion.rejected', $ulid, now()->subHour());
+    $told('promotion.rejected', (string) Str::ulid(), now()->addMinute());
+    $told('promotion.approved', $ulid, now()->addMinute());
 
     expect($page->call('reject')->get('toast'))->toBe(PromotionText::say('toast_rejected'))
         ->and(pbeRow($ulid)->status)->toBe(Promotion::REJECTED);
