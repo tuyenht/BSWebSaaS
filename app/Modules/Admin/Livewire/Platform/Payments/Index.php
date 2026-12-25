@@ -17,6 +17,7 @@ use App\Modules\Billing\Notifications\PaymentReceived;
 use App\Modules\Billing\Support\BillingAccounts;
 use App\Modules\Billing\Support\BillingRefusal;
 use App\Modules\Billing\Support\ConfirmedPayment;
+use App\Modules\Billing\Support\InvoiceQueue;
 use App\Modules\Billing\Support\PaymentDesk;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -33,6 +34,7 @@ use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
 use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -41,7 +43,8 @@ use Throwable;
 
 /**
  * «Xác nhận tiền đã về» in the platform console: the orders waiting for a bank transfer, «Ghi nhận tiền» for the
- * money seen on the statement, and what waits for staff to settle («Cần xem lại»). Reading needs
+ * money seen on the statement, and what waits for staff to settle («Cần xem lại»); the e-invoices to issue
+ * («Hóa đơn») are the component Invoices, drawn in the panel. Reading needs
  * platform.billing.view, recording and settling platform.billing.manage as well; an operator without the
  * first sees the no-right line and nothing is read. Every action checks its right again, and the writing is the
  * Actions' alone (ConfirmPayment, ResolveAttention, ResolveAttentionItem, SaveBillingAccount with
@@ -64,8 +67,10 @@ final class Index extends Component
 
     public const string REVIEW = 'review';
 
+    public const string INVOICES = 'invoices';
+
     /** The tabs, in the screen's order. */
-    public const array TABS = [PaymentDesk::WAITING, self::REVIEW, PaymentDesk::PAID, PaymentDesk::CLOSED];
+    public const array TABS = [PaymentDesk::WAITING, self::REVIEW, PaymentDesk::PAID, PaymentDesk::CLOSED, self::INVOICES];
 
     public const string ZONE = SiteTime::DEFAULT_ZONE;
 
@@ -180,6 +185,13 @@ final class Index extends Component
 
     /** «Thử lại»: the list is read again by the render that follows. */
     public function retry(): void
+    {
+        $this->reader();
+    }
+
+    /** An invoice may have left «Hóa đơn»: the render that follows counts the tabs again. */
+    #[On(Invoices::CHANGED)]
+    public function invoicesChanged(): void
     {
         $this->reader();
     }
@@ -409,7 +421,7 @@ final class Index extends Component
         $this->search = mb_substr($this->search, 0, self::SEARCH_MAX);
         $user = $this->member();
         $allowed = $this->may($user, 'platform.billing.view');
-        $data = ['counts' => ['waiting' => 0, 'review' => 0], 'rows' => [], 'more' => false, 'cut' => false, 'open' => null, 'thing' => null, 'paid' => null, 'targets' => [], 'fix' => null];
+        $data = ['counts' => ['waiting' => 0, 'review' => 0, 'invoices' => 0], 'rows' => [], 'more' => false, 'cut' => false, 'open' => null, 'thing' => null, 'paid' => null, 'targets' => [], 'fix' => null];
         $failed = false;
 
         if ($allowed) {
@@ -418,10 +430,15 @@ final class Index extends Component
                 $data = app(BoundedRead::class)->run(function () use ($desk, $user): array {
                     $thing = ($this->settleOpen || $this->buyerOpen) && $this->settling !== '' ? $desk->waitingFor($user, $this->settling) : null;
                     $settle = $this->settleOpen ? $thing : null;
-                    $list = $this->tab === self::REVIEW ? $desk->review($user, $this->pages) : $desk->orders($user, $this->tab, $this->search, $this->pages);
+                    $list = match ($this->tab) {
+                        self::REVIEW => $desk->review($user, $this->pages),
+                        // Invoices reads its own
+                        self::INVOICES => ['rows' => [], 'more' => false],
+                        default => $desk->orders($user, $this->tab, $this->search, $this->pages),
+                    };
 
                     return [
-                        'counts' => $desk->counts($user),
+                        'counts' => [...$desk->counts($user), 'invoices' => app(InvoiceQueue::class)->count($user)],
                         'rows' => $list['rows'],
                         'more' => $list['more'] && $this->pages < PaymentDesk::PAGES_MAX,
                         // the list stops at PAGES_MAX with more behind it: the screen says so
@@ -498,8 +515,8 @@ final class Index extends Component
             return [self::line('info', 'ri-user-follow', 'already')];
         }
         if ($done->result === ConfirmedPayment::ALREADY_RECORDED) {
-            // the order is not paid by it: the transfer waits for staff
-            return [['text' => __('admin.payments.result_already_waiting')] + self::line('info', 'ri-user-follow', 'already')];
+            // the order is not paid by it: the transfer waits for staff, perhaps since long ago, so no lead says «just»
+            return [['lead' => '', 'text' => __('admin.payments.result_already_waiting')] + self::line('info', 'ri-user-follow', 'already')];
         }
         if ($done->result === ConfirmedPayment::RECORDED) {
             $kept = self::line('warning', 'ri-close-circle', 'review');
@@ -727,7 +744,7 @@ final class Index extends Component
     }
 
     /** The time typed in the date field, read as Vietnam time; null when it is not one. */
-    private static function typedTime(string $typed): ?CarbonImmutable
+    public static function typedTime(string $typed): ?CarbonImmutable
     {
         try {
             $at = CarbonImmutable::createFromFormat('!Y-m-d\TH:i', substr($typed, 0, 16), self::ZONE);

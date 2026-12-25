@@ -1,0 +1,472 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Admin\Livewire\Platform\Payments\Index;
+use App\Modules\Admin\Livewire\Platform\Payments\Invoices;
+use App\Modules\Billing\Actions\RecordInvoiceIssued;
+use App\Modules\Billing\Actions\WithdrawInvoiceRequest;
+use App\Modules\Billing\Jobs\IssueEInvoiceJob;
+use App\Modules\Billing\Notifications\InvoiceIssued;
+use App\Modules\Billing\Support\PaymentDesk;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Role;
+use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Rbac\Support\PlatformAccess;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Illuminate\Support\Testing\Fakes\NotificationFake;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+
+/*
+ * The tab «Hóa đơn» of «Xác nhận tiền đã về»: which invoices wait and in what order, what each row says and offers,
+ * and that recording, asking again and withdrawing do it once, each refusal standing where the screen shows it.
+ * By the real clock, the database's: an issue time is held against it.
+ */
+
+beforeEach(function (): void {
+    config(['tenancy.assert' => 'strict']);
+    app()->setLocale('vi');
+    Notification::fake();
+    Queue::fake([IssueEInvoiceJob::class]);
+    pivReset();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
+});
+
+afterEach(function (): void {
+    pivReset();
+});
+
+function pivReset(): void
+{
+    truncateRbac();
+    seedTenancy();
+    DB::connection('pgsql_admin')->statement('truncate tenant_history, billing_items, audit_logs restart identity cascade');
+}
+
+function pivStaff(string $role = 'billing'): User
+{
+    $user = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user->fresh() ?? $user;
+}
+
+/** An order of services of customer 1 (100.000 ₫ and 10.000 ₫ of tax), opened and paid $minutes ago; its id. */
+function pivOrder(string $code, int $minutes = 60): int
+{
+    $id = DB::transaction(function () use ($code): int {
+        $item = (int) DB::table('billing_items')->insertGetId(['code' => 'piv.'.Str::lower(Str::random(10)), 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site']);
+        $id = (int) DB::table('billing_checkouts')->insertGetId([
+            'ulid' => (string) Str::ulid(), 'code' => $code, 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service',
+            'net_vnd' => 100_000, 'vat_vnd' => 10_000, 'amount_vnd' => 110_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self',
+            'expires_at' => now()->addDays(3),
+        ]);
+        DB::table('billing_checkout_lines')->insert([
+            'checkout_id' => $id, 'item_id' => $item, 'label' => 'Dịch vụ', 'quantity' => 1, 'unit_price_vnd' => 100_000, 'net_vnd' => 100_000,
+            'tax_code' => 'vat', 'vat_rate_bp' => 1000,
+        ]);
+
+        return $id;
+    });
+    DB::update("update billing_checkouts set status = 'paid', gateway_ref = ?, received_vnd = amount_vnd, paid_at = now(), applied_at = now() where id = ?", ['FT'.$code, $id]);
+    // the opening and the money received are frozen: planted back with the checks switched off, privileged role only
+    pivPlant(fn ($admin) => $admin->update('update billing_checkouts set created_at = created_at - make_interval(mins => ?), paid_at = paid_at - make_interval(mins => ?) where id = ?', [$minutes, $minutes, $id]));
+
+    return $id;
+}
+
+function pivPlant(Closure $write): void
+{
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($write): void {
+        $admin->statement('set local session_replication_role = replica');
+        $write($admin);
+    });
+}
+
+/**
+ * An invoice of order $order requested $minutes ago, then moved to $status (requested or failed); its ulid.
+ *
+ * @param  array<string, mixed>  $more  kind, replaces_id, adjust_net_vnd, adjust_vat_vnd
+ */
+function pivInvoice(int $order, int $minutes = 0, string $status = 'requested', array $more = [], string $buyer = 'Công ty TNHH An Vinh', string $email = 'ketoan@anvinh.test'): string
+{
+    $ulid = (string) Str::ulid();
+    DB::table('einvoices')->insert($more + [
+        'ulid' => $ulid, 'checkout_id' => $order, 'kind' => 'original', 'provider' => 'bkav', 'status' => 'requested', 'created_at' => now()->subMinutes($minutes),
+        'buyer_snapshot' => json_encode(['buyer_kind' => 'person', 'buyer_name' => $buyer, 'invoice_email' => $email], JSON_UNESCAPED_UNICODE),
+    ]);
+    if ($status !== 'requested') {
+        DB::table('einvoices')->where('ulid', $ulid)->update(['status' => $status]);
+    }
+
+    return $ulid;
+}
+
+/** The original of order $order, recorded as issued half an hour ago as number $number; its id. */
+function pivIssued(User $staff, int $order, int $number = 1234): int
+{
+    $ulid = pivInvoice($order, 40);
+    app(RecordInvoiceIssued::class)->handle($staff, $ulid, '1C26TBS', $number, CarbonImmutable::now()->subMinutes(30));
+
+    return (int) DB::table('einvoices')->where('ulid', $ulid)->value('id');
+}
+
+/** An adjustment of $net and $vat asked $minutes ago for the invoice $of; its ulid. */
+function pivAdjustment(int $order, int $of, int $net, int $vat, int $minutes): string
+{
+    return pivInvoice($order, $minutes, more: ['kind' => 'adjustment', 'replaces_id' => $of, 'adjust_net_vnd' => $net, 'adjust_vat_vnd' => $vat]);
+}
+
+function pivNow(int $minutes = 0): string
+{
+    return CarbonImmutable::now(Index::ZONE)->addMinutes($minutes)->format('Y-m-d\TH:i');
+}
+
+/** «Nhập số hóa đơn» open for $ulid with every field filled. */
+function pivTyped(User $staff, string $ulid, string $series = '1C26TBS', string $number = '00001301', ?string $at = null, string $code = '', string $url = ''): Testable
+{
+    return Livewire::actingAs($staff)->test(Invoices::class)->call('openIssue', $ulid)->assertSet('issuing', true)
+        ->set('series', $series)->set('number', $number)->set('issuedAt', $at ?? pivNow())->set('lookupCode', $code)->set('lookupUrl', $url);
+}
+
+/** @return list<string> the ulids of the rows drawn, in order */
+function pivRows(Testable $page): array
+{
+    preg_match_all('/wire:key="inv-row-([0-9A-Z]{26})"/', (string) $page->html(), $m);
+
+    return $m[1];
+}
+
+function pivStatus(string $ulid): string
+{
+    return (string) DB::table('einvoices')->where('ulid', $ulid)->value('status');
+}
+
+it('is the fifth tab, with how many invoices wait, and counts again once one left the list', function (): void {
+    $staff = pivStaff();
+    $first = pivInvoice(pivOrder('K7M2QX9P'));
+    pivInvoice(pivOrder('H4TR8WNA'), status: 'failed');
+    $host = (string) config('tenancy.platform_host');
+    $html = (string) $this->actingAs($staff)->get("http://{$host}/payments?tab=invoices")->assertOk()
+        ->assertSee(['Hóa đơn chờ xuất', 'K7M2QX9P', 'H4TR8WNA'])->assertDontSee(__('admin.payments.search_label'))->getContent();
+    preg_match_all('/id="pay-tab-([a-z]+)"/', $html, $tabs);
+    expect($tabs[1])->toBe(['waiting', 'review', 'paid', 'closed', 'invoices'])
+        ->and($html)->toMatch('/id="pay-tab-invoices"[^>]*aria-selected="true"/')
+        ->toContain("openIssue('{$first}')")->not->toContain("openIssue('".DB::table('einvoices')->where('ulid', $first)->value('id')."')");
+
+    $desk = Livewire::actingAs($staff)->test(Index::class)->call('setTab', Index::INVOICES)->assertViewHas('counts', fn (array $c): bool => $c['invoices'] === 2);
+    pivTyped($staff, $first)->call('record')->assertDispatched(Invoices::CHANGED);
+    $desk->dispatch(Invoices::CHANGED)->assertViewHas('counts', fn (array $c): bool => $c['invoices'] === 1)->assertSet('tab', Index::INVOICES);
+});
+
+it('counts up to one more than it shows, and stops there', function (): void {
+    $order = pivOrder('K7M2QX9P');
+    $of = pivInvoice($order);
+    pivPlant(fn ($admin) => $admin->statement(<<<'SQL'
+        insert into einvoices (ulid, checkout_id, kind, provider, status, buyer_snapshot, replaces_id, adjust_net_vnd, adjust_vat_vnd)
+        select '01JFX' || lpad(n::text, 21, '0'), checkout_id, 'adjustment', provider, 'requested', buyer_snapshot, id, 0, 0
+        from einvoices, generate_series(1, ?) n where ulid = ?
+        SQL, [PaymentDesk::COUNT_MAX + 5, $of]));
+    Livewire::actingAs(pivStaff())->test(Index::class)->assertSee(PaymentDesk::COUNT_MAX.'+');
+});
+
+it('lists every requested invoice and the failed originals, the longest waiting first, and no withdrawn one', function (): void {
+    $staff = pivStaff();
+    $issued = pivOrder('C8VJ4MRT');
+    $of = pivIssued($staff, $issued);
+    $adjustment = pivAdjustment($issued, $of, 100_000, 10_000, 20);
+    app(WithdrawInvoiceRequest::class)->handle($staff, pivAdjustment($issued, $of, -50_000, -5_000, 19), 'Nhập nhầm');
+    $failed = pivInvoice(pivOrder('H4TR8WNA'), 25, 'failed');
+    $new = pivInvoice(pivOrder('K7M2QX9P'), 5);
+    $old = pivInvoice(pivOrder('P9ZD3KEV'), 30);
+
+    expect(pivRows(Livewire::actingAs($staff)->test(Invoices::class)))->toBe([$old, $failed, $adjustment, $new]);
+});
+
+it('loads twenty more, invoices requested at the same moment included, on as many queries as a short list', function (): void {
+    $staff = pivStaff();
+    $all = [pivInvoice(pivOrder('PAGE0000'), 60)];
+    Livewire::actingAs($staff)->test(Invoices::class);
+    $short = countQueries(fn () => Livewire::actingAs($staff)->test(Invoices::class));
+    $moment = now()->subMinutes(10)->startOfSecond();
+    foreach (range(1, 21) as $i) {
+        $all[] = $ulid = pivInvoice(pivOrder('PAGE'.str_pad((string) $i, 4, '0', STR_PAD_LEFT)), status: $i % 2 === 0 ? 'failed' : 'requested');
+        pivPlant(fn ($admin) => $admin->table('einvoices')->where('ulid', $ulid)->update(['created_at' => $moment]));
+    }
+    expect(countQueries(fn () => Livewire::actingAs($staff)->test(Invoices::class)))->toBeLessThanOrEqual($short);
+
+    $page = Livewire::actingAs($staff)->test(Invoices::class)->assertSee(__('admin.payments.inv_scroll_more'));
+    expect(pivRows($page))->toBe(array_slice($all, 0, 20));
+    $page->call('loadMore')->assertDontSee(__('admin.payments.inv_scroll_more'));
+    expect(pivRows($page))->toBe($all);
+});
+
+it('says what each invoice is for, its amount with its sign, and how long it has waited', function (): void {
+    $staff = pivStaff();
+    $order = pivOrder('C8VJ4MRT', 60 * 24 * 4);
+    $of = pivIssued($staff, $order);
+    pivAdjustment($order, $of, 100_000, 10_000, 60 * 24 * 2 + 70);
+    pivAdjustment($order, $of, -100_000, -10_000, 60 * 3 + 5);
+    pivAdjustment($order, $of, 0, 0, 12);
+    $replaced = pivOrder('M3XF7Q2B');
+    pivInvoice($replaced, 3, more: ['kind' => 'replacement', 'replaces_id' => pivIssued($staff, $replaced, 1235)]);
+
+    $since = fn (int $minutes): string => CarbonImmutable::now(Index::ZONE)->subMinutes($minutes)->format('d/m H:i');
+    $rows = Livewire::actingAs($staff)->test(Invoices::class)->viewData('rows');
+    $said = array_map(fn (array $r): array => [$r['kind'], $r['change'], $r['amount'], Str::before($r['waited'], ' · '), $r['buyer']], $rows);
+    expect($said)->toBe([
+        ['Hóa đơn điều chỉnh cho 00001234', 'tăng 100.000 ₫ · thuế 10.000 ₫', '110.000 ₫', '2 ngày', 'Công ty TNHH An Vinh'],
+        ['Hóa đơn điều chỉnh cho 00001234', 'giảm 100.000 ₫ · thuế 10.000 ₫', '−110.000 ₫', '3 giờ', 'Công ty TNHH An Vinh'],
+        ['Hóa đơn điều chỉnh cho 00001234', 'chỉ sửa thông tin, không đổi số tiền', '0 ₫', '12 phút', 'Công ty TNHH An Vinh'],
+        ['Hóa đơn thay thế cho 00001235', '', '110.000 ₫', '3 phút', 'Công ty TNHH An Vinh'],
+    ])->and([$rows[0]['waited']])->each->toBeIn(['2 ngày · từ '.$since(60 * 24 * 2 + 70), '2 ngày · từ '.$since(60 * 24 * 2 + 71)]);
+});
+
+it('says why an adjustment waits, offers no number for it, and lets it be withdrawn', function (): void {
+    $staff = pivStaff();
+    $order = pivOrder('C8VJ4MRT');
+    $of = pivIssued($staff, $order);
+    $up = pivAdjustment($order, $of, 100_000, 10_000, 20);
+    $down = pivAdjustment($order, $of, -150_000, -15_000, 10);
+    $row = fn (string $ulid): array => collect(Livewire::actingAs($staff)->test(Invoices::class)->viewData('rows'))->firstWhere('ulid', $ulid);
+
+    expect($row($up)['can'])->toBe(['issue' => true, 'reissue' => false, 'withdraw' => true])
+        ->and($row($down))->toMatchArray(['badge' => 'Đang chờ', 'why' => 'Đơn này còn một hóa đơn điều chỉnh yêu cầu trước chưa xuất.', 'can' => ['issue' => false, 'reissue' => false, 'withdraw' => true]]);
+    Livewire::actingAs($staff)->test(Invoices::class)->assertDontSeeHtml("openIssue('{$down}')")->assertSeeHtml("openWithdraw('{$down}')");
+
+    // the increase it counted on is gone: it would take the order below zero
+    app(WithdrawInvoiceRequest::class)->handle($staff, $up, 'Nhập nhầm');
+    expect($row($down)['why'])->toBe('Các hóa đơn điều chỉnh sẽ làm số tiền đã xuất hóa đơn của đơn này (trước thuế hoặc tiền thuế) nhỏ hơn 0.');
+
+    // opened before its turn came, the refusal stands at the head of the dialog
+    pivTyped($staff, $down)->call('record')->assertSet('issuing', true)->assertSet('failure.reason', 'below_zero')->assertSee(__('billing.invoice.refusal.below_zero'));
+    foreach (['en', 'ja', 'zh'] as $locale) {
+        app()->setLocale($locale);
+        $why = $row($down)['why'];
+        expect(__('billing.invoice.refusal.below_zero'))->toStartWith($why)->and(mb_strlen($why))->toBeLessThan(mb_strlen(__('billing.invoice.refusal.below_zero')));
+    }
+});
+
+it('records what Bkav shows, as Vietnam time, says so with the e-mail, and a repeated press changes nothing', function (): void {
+    $staff = pivStaff();
+    $ulid = pivInvoice(pivOrder('K7M2QX9P'));
+    $at = pivNow(-2);
+    $page = pivTyped($staff, $ulid, ' 1c26 tbs ', '1301', $at, ' BK7Q2M9XZ ', 'https://tracuu.bkav.test/x')->assertSee(['Nhập số hóa đơn · K7M2QX9P', 'Hóa đơn gốc · 110.000 ₫', 'Công ty TNHH An Vinh'])
+        ->call('record')->assertHasNoErrors()->assertSet('issuing', false)->assertSet('invoice', '')
+        ->assertSet('result.text', 'Đã ghi hóa đơn 00001301 (ký hiệu 1C26TBS) của đơn K7M2QX9P là đã xuất. Khách nhận email hóa đơn.')
+        ->assertDispatched('payments-focus', id: 'inv-result')->assertSee(__('admin.payments.inv_none'));
+    $row = DB::table('einvoices')->where('ulid', $ulid)->first();
+    expect([$row->status, $row->series, (int) $row->number, $row->lookup_code, $row->lookup_url, (int) $row->issued_by])
+        ->toBe(['issued', '1C26TBS', 1301, 'BK7Q2M9XZ', 'https://tracuu.bkav.test/x', $staff->id])
+        ->and(CarbonImmutable::parse($row->issued_at)->setTimezone('Asia/Ho_Chi_Minh')->format('Y-m-d\TH:i'))->toBe($at);
+    Notification::assertSentOnDemandTimes(InvoiceIssued::class, 1);
+
+    $page->call('record')->assertHasNoErrors();
+    expect(DB::table('audit_logs')->where('action', 'billing.invoice.issued')->count())->toBe(1);
+    Notification::assertSentOnDemandTimes(InvoiceIssued::class, 1);
+});
+
+it('says that no e-mail was sent when the invoice has no address it can go to, or sending it failed', function (string $email): void {
+    if (str_contains($email, '@')) {
+        Notification::swap(new class extends NotificationFake
+        {
+            #[Override]
+            public function send($notifiables, $notification): void
+            {
+                throw new RuntimeException('the queue is down');
+            }
+        });
+    }
+    $ulid = pivInvoice(pivOrder('K7M2QX9P'), email: $email);
+    pivTyped(pivStaff(), $ulid)->call('record')->assertSet('issuing', false)
+        ->assertSee('Chưa gửi được email hóa đơn cho khách.')->assertDontSee('Khách nhận email hóa đơn.');
+    expect(pivStatus($ulid))->toBe('issued');
+})->with(['no address' => ['ketoan'], 'the sending fails' => ['ketoan@anvinh.test']]);
+
+it('names every field that cannot be read at once, and keeps what was typed', function (): void {
+    $ulid = pivInvoice(pivOrder('K7M2QX9P'));
+    pivTyped(pivStaff(), $ulid, '1C26 TBS-XYZ12345', '0', pivNow(24 * 60), 'BK 7', 'http://tracuu.bkav.test')->call('record')
+        ->assertSet('issuing', true)->assertHasErrors(['series', 'number', 'issuedAt', 'lookupCode', 'lookupUrl'])
+        ->assertSee(array_map(fn (string $r): string => __('billing.invoice.refusal.'.$r), ['series_invalid', 'number_invalid', 'issued_in_future', 'lookup_code_invalid', 'lookup_url_invalid']))
+        ->assertSeeHtml('aria-describedby="inv-series-e"')->assertSeeHtml('aria-describedby="inv-url-e"')
+        ->assertSet('series', '1C26 TBS-XYZ12345')->assertSet('number', '0')->assertSet('lookupUrl', 'http://tracuu.bkav.test')
+        ->assertDispatched('payments-focus', id: 'inv-series')
+        ->set('series', '1C26TBS')->set('number', '7')->set('lookupCode', '')->set('lookupUrl', '')->set('issuedAt', '')->call('record')
+        ->assertHasNoErrors(['series', 'number', 'lookupCode', 'lookupUrl'])->assertHasErrors('issuedAt')->assertSee(__('catalog.ed.sale_when_invalid'))
+        ->assertDispatched('payments-focus', id: 'inv-issued');
+    expect(pivStatus($ulid))->toBe('requested');
+});
+
+it('puts an issue time before the money, or before the invoice it is for, under the date field', function (): void {
+    $staff = pivStaff();
+    $order = pivOrder('C8VJ4MRT', 60);
+    $replacement = pivInvoice($order, 5, more: ['kind' => 'replacement', 'replaces_id' => pivIssued($staff, $order)]);
+    foreach (['issued_before_order' => -90, 'issued_before_invoice' => -45] as $reason => $minutes) {
+        pivTyped($staff, $replacement, at: pivNow($minutes))->call('record')->assertSet('issuing', true)
+            ->assertHasErrors('issuedAt')->assertSee(__('billing.invoice.refusal.'.$reason));
+    }
+    expect(pivStatus($replacement))->toBe('requested');
+});
+
+it('says at the head of the dialog what no field is to blame for, what was typed kept', function (): void {
+    $staff = pivStaff();
+    pivIssued($staff, pivOrder('H4TR8WNA'), 1301);
+    $order = pivOrder('C8VJ4MRT');
+    $of = pivIssued($staff, $order);
+    $ulid = pivAdjustment($order, $of, 100_000, 10_000, 20);
+    $later = pivAdjustment($order, $of, 50_000, 5_000, 10);
+    $refused = fn (Testable $page, string $reason): Testable => $page->call('record')->assertSet('issuing', true)->assertHasNoErrors()->assertSet('failure.reason', $reason)
+        ->assertSee(__('billing.invoice.refusal.'.$reason))->assertSet('number', '00001301')->assertDispatched('payments-focus', id: 'inv-failure')->assertDispatched(Invoices::CHANGED);
+
+    $refused(pivTyped($staff, $ulid), 'number_taken');
+    $refused(pivTyped($staff, $later), 'earlier_adjustment');
+
+    // another person recorded it while the dialog was open
+    $page = pivTyped($staff, $ulid);
+    pivTyped(pivStaff(), $ulid, number: '1302')->call('record')->assertSet('issuing', false);
+    $refused($page, 'already_issued');
+    expect((int) DB::table('einvoices')->where('ulid', $ulid)->value('number'))->toBe(1302);
+
+    $page = pivTyped($staff, $later);
+    pivPlant(fn ($admin) => $admin->table('einvoices')->where('ulid', $later)->delete());
+    $refused($page, 'invoice_not_found');
+});
+
+it('shows no database message when the invoice could not be written, and the next press records it', function (): void {
+    $ulid = pivInvoice(pivOrder('K7M2QX9P'));
+    $page = pivTyped(pivStaff(), $ulid);
+    $broken = true;
+    DB::beforeExecuting(function (string $sql) use (&$broken): void {
+        if ($broken && str_starts_with($sql, 'update "einvoices"')) {
+            DB::select('select 1/0 as piv_refused');
+        }
+    });
+    $page->call('record')->assertSet('issuing', true)->assertSet('failure.reason', 'not_written')->assertSee(__('billing.invoice.refusal.not_written'))
+        ->assertDontSee('piv_refused')->assertDontSee('SQLSTATE');
+    $broken = false;
+    $page->call('record')->assertSet('issuing', false);
+    expect(pivStatus($ulid))->toBe('issued');
+});
+
+it('asks again for a failed original, once', function (): void {
+    $staff = pivStaff();
+    $ulid = pivInvoice(pivOrder('H4TR8WNA'), status: 'failed');
+    $page = Livewire::actingAs($staff)->test(Invoices::class)->assertSee('Xuất không thành công')->assertDontSeeHtml("openIssue('{$ulid}')");
+    $late = Livewire::actingAs(pivStaff())->test(Invoices::class);
+    $page->call('reissue', $ulid)->assertSee('Đã yêu cầu xuất lại hóa đơn của đơn H4TR8WNA.')->assertSee('Chờ xuất')
+        ->assertDispatched('payments-focus', id: 'inv-result')->assertSeeHtml("openIssue('{$ulid}')");
+    expect(pivStatus($ulid))->toBe('requested');
+    Queue::assertPushedTimes(IssueEInvoiceJob::class, 1);
+
+    $late->call('reissue', $ulid)->assertSee(__('billing.invoice.refusal.not_failed'));
+    $late->call('reissue', '01JNOTANINVOICE00000000000')->assertSee(__('billing.invoice.refusal.invoice_not_found'));
+    Queue::assertPushedTimes(IssueEInvoiceJob::class, 1);
+});
+
+it('withdraws a request with a reason, once, and never an original', function (): void {
+    $staff = pivStaff();
+    $order = pivOrder('C8VJ4MRT');
+    $ulid = pivAdjustment($order, pivIssued($staff, $order), 100_000, 10_000, 20);
+    $open = fn (string $of): Testable => Livewire::actingAs($staff)->test(Invoices::class)->call('openWithdraw', $of)->assertSet('withdrawing', true);
+    $late = $open($ulid)->set('reason', 'Nhập nhầm');
+
+    $page = $open($ulid)->assertSee(['Rút yêu cầu · C8VJ4MRT', __('admin.payments.inv_withdraw_check')])
+        ->set('reason', '   ')->call('withdraw')->assertSet('withdrawing', true)->assertHasErrors('reason')->assertSee(__('billing.invoice.refusal.reason_required'))
+        ->assertDispatched('payments-focus', id: 'inv-reason')
+        ->set('reason', str_repeat('a', 501))->call('withdraw')->assertHasErrors('reason')->assertSee(__('billing.invoice.refusal.note_too_long'));
+    expect(pivStatus($ulid))->toBe('requested');
+    $page->set('reason', 'Nhập nhầm số tiền')->call('withdraw')->assertHasNoErrors()->assertSet('withdrawing', false)
+        ->assertSee('Đã rút yêu cầu: Hóa đơn điều chỉnh cho 00001234, đơn C8VJ4MRT.')->assertDontSeeHtml('inv-row-'.$ulid);
+    expect(pivStatus($ulid))->toBe('failed')
+        ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.invoice.withdrawn')->sole()->meta, true)['reason'])->toBe('Nhập nhầm số tiền');
+
+    $late->call('withdraw')->assertSet('withdrawing', true)->assertSet('failure.reason', 'not_withdrawable')->assertSet('reason', 'Nhập nhầm');
+    $original = pivInvoice(pivOrder('K7M2QX9P'));
+    $open($original)->set('reason', 'x')->call('withdraw')->assertSet('failure.reason', 'not_withdrawable');
+    expect(pivStatus($original))->toBe('requested');
+});
+
+it('opens no dialog for an invoice that is gone or issued already, or for a name that is none', function (): void {
+    $staff = pivStaff();
+    $order = pivOrder('K7M2QX9P');
+    pivIssued($staff, $order);
+    $issued = (string) DB::table('einvoices')->value('ulid');
+    foreach (['openIssue' => 'issuing', 'openWithdraw' => 'withdrawing'] as $method => $dialog) {
+        foreach ([$issued => 'already_issued', '01JNOTANINVOICE00000000000' => 'invoice_not_found', "x' or 1=1" => 'invoice_not_found'] as $ulid => $reason) {
+            Livewire::actingAs($staff)->test(Invoices::class)->call($method, $ulid)->assertSet($dialog, false)->assertSet('invoice', '')->assertSee(__('billing.invoice.refusal.'.$reason));
+        }
+    }
+});
+
+it('shows support staff the list and no button, and refuses every write to them, to a support session and to anyone else', function (): void {
+    $ulid = pivInvoice(pivOrder('K7M2QX9P'));
+    $writes = [['openIssue', $ulid], ['record'], ['openWithdraw', $ulid], ['withdraw'], ['reissue', $ulid]];
+    $reader = pivStaff('support');
+    Livewire::actingAs($reader)->test(Index::class)->call('setTab', Index::INVOICES)->assertSee(['K7M2QX9P', __('admin.payments.inv_read_only')])->assertDontSeeHtml('openIssue(');
+    foreach ($writes as $call) {
+        Livewire::actingAs($reader)->test(Invoices::class)->call(...$call)->assertForbidden();
+    }
+
+    // a customer's member is no operator, and an operator without the right to view payments reads nothing
+    Livewire::actingAs(User::factory()->create())->test(Invoices::class)->assertForbidden();
+    app(PlatformAccess::class)->onPlatform(fn () => Role::findByName('support', PermissionRegistry::GUARD)->revokePermissionTo('platform.billing.view'));
+    app(PlatformAccess::class)->forgetMemo();
+    Livewire::actingAs($reader)->test(Invoices::class)->assertForbidden();
+    Livewire::actingAs($reader)->test(Index::class)->call('invoicesChanged')->assertForbidden();
+
+    $staff = pivStaff();
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    auth()->login($staff);
+    app(SupportSession::class)->start(User::factory()->create(), $staff, 1, 'Hỗ trợ kiểm tra hóa đơn', now()->addMinutes(30));
+    // Livewire's test requests skip the middleware, so nothing starts the session on them
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+    Livewire::actingAs($staff)->test(Invoices::class)->assertSee('K7M2QX9P')->assertDontSeeHtml('openIssue(');
+    foreach ($writes as $call) {
+        Livewire::actingAs($staff)->test(Invoices::class)->call(...$call)->assertForbidden();
+    }
+    expect(pivStatus($ulid))->toBe('requested');
+});
+
+it('takes no invoice or page count from the browser, and prints what a buyer is called as text', function (): void {
+    pivInvoice(pivOrder('K7M2QX9P'), buyer: '<script>alert(1)</script>');
+    $page = Livewire::actingAs(pivStaff())->test(Invoices::class)->assertDontSee('<script>alert(1)</script>', false)->assertSee('<script>alert(1)</script>');
+    foreach (['invoice' => '01JFX0000000000000000000AA', 'pages' => 9, 'failure' => ['reason' => 'x', 'text' => 'x'], 'result' => ['color' => 'info', 'icon' => '', 'text' => 'x']] as $property => $value) {
+        expect(fn () => $page->set($property, $value))->toThrow(CannotUpdateLockedPropertyException::class);
+    }
+});
+
+it('says when nothing waits, and offers to try again when the list could not be read', function (): void {
+    $staff = pivStaff();
+    Livewire::actingAs($staff)->test(Invoices::class)->assertSee(['Không có hóa đơn nào chờ xuất', __('admin.payments.inv_none_hint')]);
+
+    $ulid = pivInvoice(pivOrder('K7M2QX9P'));
+    $page = Livewire::actingAs($staff)->test(Invoices::class);
+    $slow = true;
+    DB::beforeExecuting(function (string $sql) use (&$slow): void {
+        if ($slow && str_starts_with($sql, 'with due as')) {
+            DB::statement('SET LOCAL statement_timeout = 1');
+            DB::select('select pg_sleep(1)');
+        }
+    });
+    $page->call('reload')->assertSee('Chưa tải được danh sách hóa đơn.')->assertSeeHtml('wire:click="reload"')->assertDontSee('K7M2QX9P');
+    $slow = false;
+    $page->call('reload')->assertSee('K7M2QX9P')->assertDontSeeHtml('wire:click="reload"');
+    expect(pivStatus($ulid))->toBe('requested');
+});

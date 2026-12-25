@@ -214,8 +214,10 @@ final class InvoiceDesk
      * After the commit: the customer is e-mailed the issued invoice $ulid (its series, number and lookup
      * details as they are now) at the address on the invoice. Never undoes the write; a failure is reported.
      * $corrected: the details changed after an earlier e-mail.
+     *
+     * @return bool whether the e-mail was handed over (false: no usable address on the invoice, or sending it failed)
      */
-    public static function mail(string $ulid, bool $corrected = false): void
+    public static function mail(string $ulid, bool $corrected = false): bool
     {
         try {
             $row = DB::selectOne(<<<'SQL'
@@ -224,18 +226,22 @@ final class InvoiceDesk
                 where e.ulid = ? and e.status = 'issued'
                 SQL, [$ulid]);
             if (! $row instanceof stdClass) {
-                return;
+                return false;
             }
             $email = trim(Cast::string($row->email ?? ''));
             if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
-                return;
+                return false;
             }
             Notification::route('mail', $email)->notify(new InvoiceIssued(
                 Cast::string($row->code), Cast::string($row->series), Cast::int($row->number),
                 is_string($row->lookup_code) ? $row->lookup_code : null, is_string($row->lookup_url) ? $row->lookup_url : null, $corrected,
             ));
+
+            return true;
         } catch (Throwable $e) {
             report($e);
+
+            return false;
         }
     }
 

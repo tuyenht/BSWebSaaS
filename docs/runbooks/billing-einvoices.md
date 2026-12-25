@@ -1,11 +1,11 @@
 # E-invoices (phase 1: issued by hand on Bkav)
 
-Admin runbook for the staff invoice queue (`einvoices`, migration 2123; spec `docs/notes/billing-pricing-spec.md` §13.3). The staff screens wait for the owner's design; until then the steps below name the Actions a screen will call.
+Admin runbook for the staff invoice queue (`einvoices`, migration 2123; spec `docs/notes/billing-pricing-spec.md` §13.3). Staff work through the queue in the tab «Hóa đơn» of «Xác nhận tiền đã về» on the console: recording an invoice issued on Bkav, asking again for a failed original, withdrawing a request. The other steps have no screen yet; they name the Action to call.
 
 ## How an invoice moves
 
 1. **Requested.** When staff confirm a payment (`ConfirmPayment`), the original invoice is requested in the same transaction, with the buyer's invoice details as they are at that moment. If the customer's details cannot be read into an invoice, the payment still stands, no invoice is requested, and a `buyer_details` item waits in the attention queue. Staff correct the details (`SaveBillingAccount`), then request the original (`RequestOriginalAfterAccountFix`), which also resolves the item.
-2. **Asked of the issuer.** After the commit, `IssueEInvoiceJob` asks the bound issuer. Phase 1's `ManualBkavIssuer` always answers «requested», so nothing changes: the invoice waits in the staff queue (`InvoiceQueue`: requested first, then failed, oldest first). The `billing:issue-invoices` sweep (every 15 minutes) asks again for every invoice still requested (originals, replacements and adjustments), so an after-commit step that was lost never leaves an invoice behind. With phase 1's by-hand issuer the sweep asks nothing (it would only hear «requested» again); it starts asking once an API issuer is bound.
+2. **Asked of the issuer.** After the commit, `IssueEInvoiceJob` asks the bound issuer. Phase 1's `ManualBkavIssuer` always answers «requested», so nothing changes: the invoice waits in the staff queue (`InvoiceQueue`: every requested invoice and every failed original, oldest first). The `billing:issue-invoices` sweep (every 15 minutes) asks again for every invoice still requested (originals, replacements and adjustments), so an after-commit step that was lost never leaves an invoice behind. With phase 1's by-hand issuer the sweep asks nothing (it would only hear «requested» again); it starts asking once an API issuer is bound.
 3. **Issued by hand.** Staff issue the invoice on Bkav eHoadon, check what Bkav shows, then record it (`RecordInvoiceIssued`): series (upper case, spaces dropped, no format check until ND 254/2026 is read), number, the issue time Bkav shows (at most 5 minutes ahead of now, and not before the minute the order was opened: a time outside that is usually a time-zone slip or the wrong day, and the issue time can never be changed once saved), and the lookup code and link if Bkav gave them. The customer is e-mailed the invoice after the save.
 4. **Lookup details later.** A lookup code or link left out at step 3 is filled in once (`FillInvoiceLookup`). This is not a correction. The customer is e-mailed again.
 5. **One correction.** A typing mistake in the series, number, lookup code or link of an issued invoice is corrected once (`CorrectIssuedInvoice`). The database records the old values, who corrected them and when. A second correction is refused. The customer is e-mailed the corrected details.
@@ -36,7 +36,7 @@ Staff withdraw a replacement or an adjustment still waiting (`WithdrawInvoiceReq
 
 Before withdrawing, check on Bkav that the invoice was not issued there. If it was, record it instead (step 3). If a withdrawn request turns out to have been issued on Bkav after all, record it anyway (step 3, `RecordInvoiceIssued`): the app accepts a withdrawn replacement or adjustment, so it shows the legal invoice Bkav holds. The same checks apply as to one still waiting: an adjustment is recorded only in its turn and while the order's invoiced amount stays at zero or above, and a replacement or adjustment only while no other replacement or adjustment of the same invoice stands in its way. If the app refuses it for one of these, ask the accountant how to put the legal invoices right before doing anything else.
 
-A withdrawn request shows as failed in the queue, and the Audit line `billing.invoice.withdrawn` names the person and the reason. It counts for nothing and blocks nothing: the order's next waiting adjustment is asked for at once, and a withdrawn replacement no longer stands in the way of another replacement or of an adjustment. An original is never withdrawn (an order keeps its one original), nor an invoice already issued or failed. If two staff withdraw the same request at once, one succeeds and the other is told it can no longer be withdrawn.
+A withdrawn request is marked failed and leaves the queue, and the Audit line `billing.invoice.withdrawn` names the person and the reason. It counts for nothing and blocks nothing: the order's next waiting adjustment is asked for at once, and a withdrawn replacement no longer stands in the way of another replacement or of an adjustment. An original is never withdrawn (an order keeps its one original), nor an invoice already issued or failed. If two staff withdraw the same request at once, one succeeds and the other is told it can no longer be withdrawn.
 
 ## Order of the steps: confirm the payment, then issue on Bkav
 
@@ -51,7 +51,7 @@ The by-hand issuer (`ManualBkavIssuer`) leaves every invoice `requested` until s
 Before the switch:
 
 1. Record (step 3) every invoice already issued by hand on Bkav, replacements and adjustments included.
-2. List every `requested` invoice (`InvoiceQueue::page`, or on the database `select e.ulid, e.kind, c.code, e.created_at from einvoices e join billing_checkouts c on c.id = e.checkout_id where e.status = 'requested' order by e.created_at, e.id`) and look up each order code on Bkav. Every one left must be an invoice not yet issued on Bkav. None may be an invoice issued outside the app.
+2. List every `requested` invoice (the tab «Hóa đơn», which lists the failed originals with them, or on the database `select e.ulid, e.kind, c.code, e.created_at from einvoices e join billing_checkouts c on c.id = e.checkout_id where e.status = 'requested' order by e.created_at, e.id`) and look up each order code on Bkav. Every one left must be an invoice not yet issued on Bkav. None may be an invoice issued outside the app.
 3. Only then bind the API issuer.
 
 ## Two invoices typed with each other's numbers
@@ -68,6 +68,6 @@ What to do:
 
 ## Checks
 
-- Invoices waiting: the staff queue (`InvoiceQueue::page`), or on the database `select status, count(*) from einvoices where status in ('requested', 'failed') group by status`.
+- Invoices waiting: the tab «Hóa đơn», or on the database `select status, count(*) from einvoices where status = 'requested' or (status = 'failed' and kind = 'original') group by status`.
 - Paid orders with no original and no open `buyer_details` item should be 0: `select c.code from billing_checkouts c where c.status = 'paid' and not exists (select 1 from einvoices e where e.checkout_id = c.id and e.kind = 'original') and not exists (select 1 from billing_attention_items i where i.checkout_id = c.id and i.kind = 'buyer_details' and i.resolved_at is null)`.
 - The sweep runs: `php artisan schedule:list` in the scheduler container lists `billing:issue-invoices`.

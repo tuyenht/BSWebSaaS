@@ -42,11 +42,13 @@ final readonly class RecordInvoiceIssued
     public function __construct(private BillingAccess $access, private SupportSession $support) {}
 
     /**
+     * @return bool whether the customer's e-mail with the invoice was handed over (InvoiceDesk::mail)
+     *
      * @throws AuthorizationException without platform.billing.manage, or in a support session
      * @throws InvoiceRefused
      */
     public function handle(User $actor, string $invoiceUlid, string $series, int|string $number, DateTimeInterface $issuedAt,
-        ?string $lookupCode = null, ?string $lookupUrl = null): void
+        ?string $lookupCode = null, ?string $lookupUrl = null): bool
     {
         $this->support->forbid();
         $this->access->authorize($actor);
@@ -78,9 +80,11 @@ final readonly class RecordInvoiceIssued
             return $adjustment ? AdjustmentTurn::next($checkoutId) : null;
         });
 
-        InvoiceDesk::mail($invoiceUlid);
+        $mailed = InvoiceDesk::mail($invoiceUlid);
         if ($next !== null) {
             InvoiceDesk::ask($next);
         }
+
+        return $mailed;
     }
 }

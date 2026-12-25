@@ -614,7 +614,9 @@ it('keeps the same transfer for a cancelled order once, however often it is reco
     app(CancelCheckout::class)->handle($staff, $gone);
     $second = payTyped(payStaff(), $gone);
     payTyped($staff, $gone)->call('record')->assertSee(__('admin.payments.result_review_lead'));
-    $second->call('record')->assertSet('recording', false)->assertSee(__('admin.payments.result_already_waiting'));
+    // it may have been recorded long ago: nothing says «just»
+    $second->call('record')->assertSet('recording', false)->assertSet('results.0.lead', '')
+        ->assertSee(__('admin.payments.result_already_waiting'))->assertDontSee(__('admin.payments.result_already_lead'));
     expect(DB::table('billing_attention_items')->where('kind', 'transfer')->count())->toBe(1);
 });
 
