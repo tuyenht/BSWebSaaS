@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\Ai\AiEntryRights;
+use App\Modules\Admin\Support\Ai\AiPostDrafts;
 use App\Modules\Admin\Support\Ai\AiTextOffer;
 use App\Modules\Admin\Support\Ai\AiTextRuns;
 use App\Modules\Admin\Support\Ai\AiTextSource;
@@ -36,13 +37,13 @@ use Livewire\Attributes\On;
  *
  * @phpstan-import-type Offer from AiTextOffer
  *
- * @phpstan-type Upgrade array{on: bool, no: int, code: string, job: string, offer: Offer, clash: list<string>, there: list<string>, settled: bool, passed: string}
+ * @phpstan-type Upgrade array{on: bool, no: int, code: string, said: string, offer: Offer, clash: list<string>, there: list<string>, settled: bool, passed: string}
  */
 trait UpgradesTextWithAi
 {
     /**
-     * Null until the first press. no: how often it was answered; code, job: why the last start or insert was not
-     * done ('' when it was); clash: the changes whose passage is another one in the form now; there: those the form
+     * Null until the first press. no: how often it was answered; code, said: why the last start or insert was not
+     * done, and its sentence ('' when it was); clash: the changes whose passage is another one in the form now; there: those the form
      * holds; settled: nothing of the run waits for the person; passed: the run whose texts were put in from here.
      *
      * @var Upgrade|null
@@ -74,25 +75,32 @@ trait UpgradesTextWithAi
     /** The chosen jobs on the text as it is now. $at: the offer the person chose from; $saw: the state of the run shown to them. */
     public function startUpgrade(mixed $jobs = null, mixed $at = null, mixed $saw = null): void
     {
-        $this->authorizeEditing();
         if ($this->upgrade === null || ! $this->canUpgrade()) {
+            return;
+        }
+        $why = $this->upgradeRefusal();
+        if ($why !== null) {
+            $this->answerUpgrade('no', $why, look: true);
+            $this->dispatch('ai-upgrade-answered');
+
             return;
         }
         $offer = $this->upgradeOffer();
         $chosen = array_values(array_unique(array_filter(Cast::arr($jobs), is_string(...))));
         $asked = AiTextOffer::jobs($offer, $chosen);
         $code = match (true) {
-            $this->upgradeRefusal() !== null => 'right',
             $at !== $offer['mark'] => 'text',
             $asked === null => 'nothing',
             default => '',
         };
-        $job = '';
+        [$job, $need] = ['', 0];
         if ($code === '' && $asked !== null) {
-            $result = app(AiTextRuns::class)->start($this->user(), $this->upgradeSubject(), $this->bodySource(), $asked, $saw);
+            $source = $this->bodySource();
+            $result = app(AiTextRuns::class)->start($this->user(), $this->upgradeSubject(), $source, $asked, $saw);
             [$code, $job] = [$result['code'], $result['job'] ?? ''];
+            $need = $code === 'quota' ? app(AiTextRuns::class)->price($source, $asked, $this->locale)['most'] : 0;
         }
-        $this->answerUpgrade($code, $job, look: $code !== '');
+        $this->answerUpgrade($code, $code === '' ? '' : AiTextOffer::sentence($code, $this->type, $need, $job), look: $code !== '');
         $this->dispatch('ai-upgrade-answered');
     }
 
@@ -108,11 +116,12 @@ trait UpgradesTextWithAi
 
     /**
      * «Xong»: the kept texts of the run into the form. The box closes on `ai-upgrade-put`; it stays open when a
-     * passage turns out to be another one now, so that the person reads which.
+     * passage turns out to be another one now, so that the person reads which. $saw: the state of the run shown to
+     * them; a text that came in since (the part under way at a stop) is shown first and not put in unread.
      */
-    public function putUpgrade(mixed $ulid = null, mixed $run = null): void
+    public function putUpgrade(mixed $saw = null): void
     {
-        if ($this->upgrade === null || ! $this->canUpgrade() || ! is_string($ulid) || ! is_int($run)) {
+        if ($this->upgrade === null || ! $this->canUpgrade()) {
             return;
         }
         $why = $this->upgradeRefusal();
@@ -121,14 +130,23 @@ trait UpgradesTextWithAi
 
             return;
         }
+        $runs = app(AiTextRuns::class);
+        $view = $runs->open($this->user(), $this->upgradeSubject());
+        if ($view === null || ! AiPostDrafts::isAt($saw, $view)) {
+            $this->answerUpgrade('changed', AiTextOffer::sentence('changed', $this->type), look: true);
+            $this->dispatch('ai-upgrade-answered');
+
+            return;
+        }
+        [$ulid, $run] = [$view['ulid'], $view['run']];
         $of = 'run:'.$ulid;
         $last = $this->aiPartStands('body') ? ($this->writer['undo']['body'] ?? null) : null;
         $again = $last !== null && $last['of'] === $of;
         // put in from here and still standing: the texts kept now go into what stood before, so one given back leaves
         $form = $again ? $this->sourceOf($last['was']) : $this->bodySource();
-        $taken = app(AiTextRuns::class)->take($this->user(), $ulid, $run, $form);
+        $taken = $runs->take($this->user(), $ulid, $run, $form);
         if (! $taken['ok']) {
-            $this->answerUpgrade($taken['code'], look: true);
+            $this->answerUpgrade($taken['code'], AiTextOffer::sentence($taken['code'], $this->type), look: true);
             $this->dispatch('ai-upgrade-answered');
 
             return;
@@ -136,8 +154,7 @@ trait UpgradesTextWithAi
         $known = $this->upgrade['clash'];
         $clash = array_column($taken['left'], 'key');
         $full = $taken['put'] === [] && ! $again ? null : $this->putUpgradedBody($taken['source'], $of, $again ? $last : null, $taken['put'] !== []);
-        $view = app(AiTextRuns::class)->open($this->user(), $this->upgradeSubject());
-        $back = array_column(array_filter($view['changes'] ?? [], static fn (array $change): bool => ! $change['kept']), 'key');
+        $back = array_column(array_filter($view['changes'], static fn (array $change): bool => ! $change['kept']), 'key');
         // given back, yet the body was edited since they went in: only the person can take them out
         $stuck = array_intersect($taken['there'], array_map(strval(...), $back)) !== [];
         $said = $full ?? ($stuck ? Cast::string(__('entries.write_ai.undo_edited')) : null);
@@ -147,7 +164,7 @@ trait UpgradesTextWithAi
             $this->dispatch('bs-toast', text: Cast::string(__('entries.write_ai.toast_in', ['parts' => self::aiPartNames(['body'])])));
         }
         $new = array_diff($clash, $known) !== [];
-        $this->upgrade = [...$this->upgrade, 'no' => $this->upgrade['no'] + 1, 'code' => '', 'job' => '', 'clash' => $clash, 'there' => [...$taken['there'], ...($full === null ? $taken['put'] : [])], 'passed' => $full === null && ! $new ? $ulid.':'.$run : ''];
+        $this->upgrade = [...$this->upgrade, 'no' => $this->upgrade['no'] + 1, 'code' => '', 'said' => '', 'clash' => $clash, 'there' => [...$taken['there'], ...($full === null ? $taken['put'] : [])], 'passed' => $full === null && ! $new ? $ulid.':'.$run : ''];
         $this->dispatch($full === null && ! $new ? 'ai-upgrade-put' : 'ai-upgrade-answered');
     }
 
@@ -215,10 +232,10 @@ trait UpgradesTextWithAi
     }
 
     /** The box's next answer: the offer of the text as it is now, and with $look what the form makes of the run that rests. */
-    private function answerUpgrade(string $code, string $job = '', bool $look = false): void
+    private function answerUpgrade(string $code, string $said = '', bool $look = false): void
     {
         $was = $this->upgrade;
-        $next = ['on' => true, 'no' => ($was['no'] ?? 0) + 1, 'code' => $code, 'job' => $job, 'offer' => $this->upgradeOffer(), 'clash' => [], 'there' => [], 'settled' => false, 'passed' => $was['passed'] ?? ''];
+        $next = ['on' => true, 'no' => ($was['no'] ?? 0) + 1, 'code' => $code, 'said' => $said, 'offer' => $this->upgradeOffer(), 'clash' => [], 'there' => [], 'settled' => false, 'passed' => $was['passed'] ?? ''];
         $runs = app(AiTextRuns::class);
         $view = $look ? $runs->open($this->user(), $this->upgradeSubject()) : null;
         if ($view !== null && $view['changes'] !== []) {

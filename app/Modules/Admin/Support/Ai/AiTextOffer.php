@@ -81,9 +81,12 @@ final class AiTextOffer
         return self::made(array_values(array_filter(array_keys(self::JOBS), $has)), $offer['long']);
     }
 
-    /** What a code of AiEntryRights or of AiTextRuns means for the person, of a post or a page. */
-    public static function sentence(string $code, string $type, int $need = 0): string
+    /** What a code of AiEntryRights or of AiTextRuns means for the person, of a post or a page. $need: the words that were asked for; $job: the job it is about. */
+    public static function sentence(string $code, string $type, int $need = 0, string $job = ''): string
     {
+        if (isset(self::JOBS[$job])) {
+            return self::job($job, $type).': '.self::sentence($code, $type, $need);
+        }
         if ($code === 'quota') {
             $state = app(AiWordQuota::class)->state();
 
@@ -94,6 +97,12 @@ final class AiTextOffer
         }
 
         return Cast::string(__('entries.upgrade_ai.err_'.$code, ['noun' => self::noun($type)]));
+    }
+
+    /** The name of a job, whatever the text holds. */
+    public static function job(string $key, string $type): string
+    {
+        return Cast::string(__('entries.upgrade_ai.job_'.$key.($key === 'headings' ? '_any' : ''), ['noun' => self::noun($type)]));
     }
 
     public static function noun(string $type): string

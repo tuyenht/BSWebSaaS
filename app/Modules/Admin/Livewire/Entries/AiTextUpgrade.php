@@ -33,13 +33,17 @@ use Symfony\Component\Uid\Ulid;
  *    insert are the editor's own methods, called from the view, as only the editor has the text.
  *  - $seen is the state of the run this person was last shown, and every action here goes to that run and number: a
  *    run that went on elsewhere is shown, never changed unseen.
- *  - A run goes on while the box is closed. It is polled only while it is under way and the box is open.
+ *  - A run goes on while the box is closed. It is polled only while the box is open and the run is under way, or was
+ *    stopped a moment ago: the part being written then still comes in and is charged.
  *
  * @phpstan-import-type View from AiTextRuns as RunView
  * @phpstan-import-type Upgrade from \App\Modules\Admin\Livewire\Concerns\UpgradesTextWithAi
  */
 class AiTextUpgrade extends Component
 {
+    /** How often a stopped run is still asked for: a part takes a minute at most. */
+    private const int SETTLE_POLLS = 24;
+
     #[Reactive]
     public ?string $ulid = null;
 
@@ -70,9 +74,20 @@ class AiTextUpgrade extends Component
     #[Locked]
     public string $refusal = '';
 
-    /** Why the last action on the run was not done, as a code. */
+    /** Why the last action on the run was not done, as a sentence. */
     #[Locked]
     public string $notice = '';
+
+    /** How many jobs of the run have nothing left to wait for. */
+    #[Locked]
+    public int $ended = 0;
+
+    #[Locked]
+    public int $settling = 0;
+
+    /** A stopped run that wrote nothing is not shown: the jobs are chosen anew. */
+    #[Locked]
+    public bool $dropped = false;
 
     /** @var RunView|null the run as this request read it */
     private ?array $view = null;
@@ -81,6 +96,8 @@ class AiTextUpgrade extends Component
     public function open(): void
     {
         $this->notice = '';
+        $this->settling = 0;
+        $this->dropped = true;
         $this->refusal = $this->runs()->refusal($this->user(), $this->subject()) ?? '';
         $this->look();
         $this->back = $this->view !== null && $this->view['status'] === AiTextStatus::Done->value && $this->answer['there'] === [];
@@ -92,6 +109,7 @@ class AiTextUpgrade extends Component
     public function answered(): void
     {
         $this->notice = '';
+        $this->settling = 0;
         $this->back = false;
         $this->look();
     }
@@ -101,21 +119,23 @@ class AiTextUpgrade extends Component
     public function shut(): void
     {
         $this->shown = false;
+        $this->settling = 0;
         $this->notice = '';
     }
 
     public function poll(): void
     {
-        $was = $this->seen;
-        if (! $this->shown || ! $this->isBusy()) {
+        $busy = $this->isBusy();
+        if (! $this->shown || (! $busy && $this->settling < 1)) {
             $this->skipRender();
 
             return;
         }
-        $jobs = $this->look()['jobs'] ?? null;
-        if (! $this->isBusy()) {
-            $this->dispatch('ai-upgrade-landed');
-        } elseif ($jobs !== null && $this->seen === $was) {
+        $was = [$this->seen, $this->ended];
+        $this->look();
+        if ([$this->seen, $this->ended] !== $was) {
+            $this->landed();
+        } elseif ($busy || --$this->settling > 0) {   // the last one draws the box without its poll
             $this->skipRender();
         }
     }
@@ -123,17 +143,23 @@ class AiTextUpgrade extends Component
     /** What waits is never asked and costs nothing; the part under way still comes in and is charged (AiTextRuns::stop). */
     public function stop(): void
     {
+        $now = $this->runs()->open($this->user(), $this->subject());
+        $waited = $now !== null && $now['status'] === AiTextStatus::Queued->value && self::isBare($now);
         $this->settle(fn (array $seen): array => $this->runs()->stop($this->user(), $seen['ulid'], $seen['run']));
-        if (! $this->isBusy()) {
-            $this->dispatch('ai-upgrade-landed');
+        if ($this->notice === '' && ($this->seen['status'] ?? '') === AiTextStatus::Stopped->value) {
+            $this->dropped = $waited;
+            $this->settling = $waited ? 0 : self::SETTLE_POLLS;
+            $this->dispatch('bs-toast', text: Cast::string(__($waited ? 'entries.upgrade_ai.toast_unqueued' : 'entries.upgrade_ai.toast_stopped')));
         }
+        $this->landed();
     }
 
     /** «Chạy lại»: what failed or was left of one job. */
     public function again(mixed $job): void
     {
-        if (is_string($job) && in_array($job, array_column($this->look()['jobs'] ?? [], 'key'), true)) {
-            $this->settle(fn (array $seen): array => $this->runs()->again($this->user(), $seen['ulid'], $seen['run'], $job));
+        if (is_string($job)) {
+            $this->settling = 0;
+            $this->settle(fn (array $seen): array => $this->runs()->again($this->user(), $seen['ulid'], $seen['run'], $job), $job);
         }
     }
 
@@ -153,12 +179,10 @@ class AiTextUpgrade extends Component
         $quota = $this->shown ? $state() : null;
         $step = match (true) {
             $this->refusal !== '' => 'locked',
-            $view === null || ($this->answer['settled'] && ! $this->isBusy()) => 'pick',
             $this->isBusy() => 'run',
+            $view === null || $this->answer['settled'] || ($this->dropped && $view['status'] === AiTextStatus::Stopped->value && self::isBare($view)) => 'pick',
             default => 'done',
         };
-        $code = $this->notice !== '' ? $this->notice : $this->answer['code'];
-        $job = $this->answer['job'];
         $mayBuy = $quota !== null && AiWordsShort::mayBuy();
 
         return view('admin::livewire.entries.ai-text-upgrade', [
@@ -169,7 +193,9 @@ class AiTextUpgrade extends Component
             'quota' => $quota === null ? null : AiWordQuota::labels($quota),
             'mayBuy' => $mayBuy,
             'plansUrl' => $mayBuy && Gate::allows('settings.manage') ? route('admin.settings.plan-usage') : null,
-            'said' => ! $this->shown || $code === '' || ($code === 'one' && $step === 'run') ? '' : AiTextOffer::sentence($code, $this->type, $this->answer['offer']['jobs'][$job]['most'] ?? 0),
+            // refused because this very run is under way: it is on the screen
+            'said' => $step === 'locked' || ($this->notice === '' && $this->answer['code'] === 'one' && $step === 'run') ? '' : ($this->notice !== '' ? $this->notice : $this->answer['said']),
+            'polls' => $step === 'run' || ($step === 'done' && $this->settling > 0),
             'why' => $this->refusal === '' ? '' : AiTextOffer::sentence($this->refusal, $this->type),
             'rested' => $view === null || $view['error'] === '' ? '' : AiTextOffer::sentence($view['error'] === 'quota' ? 'quota_run' : $view['error'], $this->type),
             'startedAt' => $view === null || ! $this->back ? null : app(SiteTime::class)->forDisplay(Ulid::fromString($view['ulid'])->getDateTime())?->format('H:i'),
@@ -177,13 +203,14 @@ class AiTextUpgrade extends Component
     }
 
     /** @param  callable(array{ulid: string, run: int, status: string, words_charged: int}): array{ok: bool, code: string, run: RunView|null, ...}  $do */
-    private function settle(callable $do): void
+    private function settle(callable $do, string $job = ''): void
     {
         if ($this->seen === null) {
             return;
         }
         $result = $do($this->seen);
-        $this->notice = $result['ok'] ? '' : $result['code'];
+        $need = $result['code'] === 'quota' ? (array_column($result['run']['jobs'] ?? [], 'rest', 'key')[$job] ?? 0) : 0;
+        $this->notice = $result['ok'] ? '' : AiTextOffer::sentence($result['code'], $this->type, $need, $job);
         if ($result['run'] === null) {
             $this->look();
         } else {
@@ -194,7 +221,11 @@ class AiTextUpgrade extends Component
     /** @return RunView|null */
     private function look(): ?array
     {
+        $had = $this->seen !== null;
         $this->stand($this->runs()->open($this->user(), $this->subject()));
+        if ($had && $this->view === null) {
+            $this->refusal = $this->runs()->refusal($this->user(), $this->subject()) ?? '';   // its text is no longer theirs to edit
+        }
 
         return $this->view;
     }
@@ -204,6 +235,25 @@ class AiTextUpgrade extends Component
     {
         $this->view = $view;
         $this->seen = $view === null ? null : AiTextRuns::state($view);
+        $this->ended = count(array_filter($view['jobs'] ?? [], static fn (array $job): bool => $job['state'] !== 'waits'));
+    }
+
+    /** What the run brought is held against the form, once nothing is under way. */
+    private function landed(): void
+    {
+        if ($this->seen !== null && ! $this->isBusy()) {
+            $this->dispatch('ai-upgrade-landed');
+        }
+    }
+
+    /**
+     * Whether the run has written nothing.
+     *
+     * @param  RunView  $view
+     */
+    private static function isBare(array $view): bool
+    {
+        return $view['words_charged'] === 0 && $view['changes'] === [];
     }
 
     private function isBusy(): bool

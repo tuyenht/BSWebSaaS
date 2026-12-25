@@ -52,7 +52,7 @@ use Throwable;
  * @phpstan-import-type Job from AiTextRun
  * @phpstan-import-type Change from AiTextRun
  *
- * @phpstan-type JobView array{key: string, state: string, error: string, most: int, charged: int, too_long: list<string>}
+ * @phpstan-type JobView array{key: string, state: string, error: string, most: int, rest: int, charged: int, too_long: list<string>}
  * @phpstan-type ChangeView array{key: string, job: string, added: bool, heading: bool, was: string, now: string, words: int, to_read: list<string>, lost: list<string>, kept: bool}
  * @phpstan-type View array{ulid: string, run: int, kind: string, status: string, error: string, most: int, words_charged: int, jobs: list<JobView>, changes: list<ChangeView>, verdict: array<string, mixed>|null, expires_at: string}
  * @phpstan-type Result array{ok: bool, code: string, job: string|null, run: View|null}
@@ -171,7 +171,7 @@ final readonly class AiTextRuns
     }
 
     /**
-     * The person's run over the text, as the screen shows it: one read of the run beside the rights. Null: there
+     * The person's run over the text, as the screen shows it (a job's `rest`: the most it costs to run it again): one read of the run beside the rights. Null: there
      * is none, or the text is no longer theirs to edit. One over a draft started over since says `changed`.
      *
      * @return View|null
@@ -521,6 +521,7 @@ final readonly class AiTextRuns
                 },
                 'error' => $errors[0] ?? '',
                 'most' => array_sum(array_column($job['parts'], 'held')),
+                'rest' => array_sum(array_column(array_filter($job['parts'], static fn (array $part): bool => $part['state'] !== AiTextRun::DONE), 'held')),
                 'charged' => array_sum(array_column($job['parts'], 'charged')),
                 'too_long' => $job['too_long'],
             ];

@@ -17,7 +17,10 @@
     $clash = $answer['clash'];
     $jobs = $view['jobs'] ?? [];
     $good = count(array_filter($jobs, static fn (array $job): bool => in_array($job['state'], ['done', 'nothing'], true)));
-    $writing = $step === 'run' && $view['status'] === 'running' ? array_search('waits', array_column($jobs, 'state'), true) : null;
+    // between two parts a run waits for its turn again: only one that has written nothing is told as waiting
+    $queued = $step === 'run' && $view['status'] === 'queued' && $view['words_charged'] === 0 && $good === 0;
+    $writing = $step === 'run' && ! $queued ? array_search('waits', array_column($jobs, 'state'), true) : null;
+    $landed = $step === 'done' && $good > 0 && $changes->isNotEmpty();
 @endphp
 {{-- focusIn(): a view that took the focused button away leaves the focus in the dialog. go(): the start names the offer
      and the state of the run shown at the press; the server prices the text again. --}}
@@ -33,7 +36,7 @@
              const seen = this.seen();
              if (this.sending || seen === null) return;
              this.sending = true;
-             $wire.$parent.putUpgrade(seen.ulid, seen.run).finally(() => { this.sending = false; });
+             $wire.$parent.putUpgrade(seen).finally(() => { this.sending = false; });
          },
          toSuggestion() {
              $wire.shown = false;
@@ -62,13 +65,14 @@
                 </span>
             </x-slot:tools>
             <x-slot:bar>
-                @if ($step === 'run')
+                @if ($polls)
                     <span wire:poll.2500ms.visible="poll" wire:key="up-poll" class="block h-px shrink-0" aria-hidden="true"></span>
                 @endif
                 <x-bs-admin::sr-live wire:key="up-live">{{ match (true) {
                     $said !== '' => $said,
-                    $step === 'run' => $view['status'] === 'queued' ? $t('queued') : $t('running', ['n' => count($jobs)]).($writing === false || $writing === null ? '' : ' '.$name($jobs[$writing]['key'])),
-                    $step === 'done' => $t('finished', ['done' => $good, 'all' => count($jobs)]),
+                    $step === 'run' => $queued ? $t('queued') : $t('running', ['n' => count($jobs)]).($writing === false || $writing === null ? '' : ' '.$name($jobs[$writing]['key'])),
+                    $step === 'done' => trim($rested.' '.($landed ? $t('finished', ['done' => $good, 'all' => count($jobs)]) : ($rested !== '' ? '' : $t($good > 0 ? 'state_nothing' : ($view['status'] === 'stopped' ? 'state_stopped' : 'state_failed'))))),
+                    $step === 'locked' => $why,
                     default => '',
                 } }}</x-bs-admin::sr-live>
             </x-slot:bar>
@@ -156,8 +160,8 @@
                     </div>
                 @elseif ($step === 'run')
                     <p class="m-0 flex items-start gap-2 rounded bg-primary-soft px-3 py-2.5 text-small text-primary-text">
-                        <x-bs-admin::icon :name="$view['status'] === 'queued' ? 'ri-time' : 'ri-loader-4'" :class="$icon.($view['status'] === 'queued' ? '' : ' animate-spin motion-reduce:animate-none')" />
-                        <span class="min-w-0">{{ $view['status'] === 'queued' ? $t('queued') : $t('running', ['n' => count($jobs)]) }}</span>
+                        <x-bs-admin::icon :name="$queued ? 'ri-time' : 'ri-loader-4'" :class="$icon.($queued ? '' : ' animate-spin motion-reduce:animate-none')" />
+                        <span class="min-w-0">{{ $queued ? $t('queued') : $t('running', ['n' => count($jobs)]) }}</span>
                     </p>
                     @foreach ($jobs as $i => $job)
                         @php
@@ -176,7 +180,7 @@
                     @if ($rested !== '')
                         <x-bs-admin::alert color="warning" icon="ri-error-warning" role="presentation">{{ $rested }}</x-bs-admin::alert>
                     @endif
-                    @if ($good > 0)
+                    @if ($landed)
                         <p class="m-0 flex items-start gap-2 rounded border border-success-text/25 bg-success-soft px-3 py-2.5 text-small text-success-text"><x-bs-admin::icon name="ri-checkbox-circle" :class="$icon" /><span>{{ $t('finished', ['done' => $good, 'all' => count($jobs)]) }}</span></p>
                     @endif
                     @foreach ($jobs as $job)
@@ -196,10 +200,13 @@
                                     default => $t('state_nothing'),
                                 } }}</span>
                             </div>
-                            @if ($broke)
-                                <div class="flex flex-wrap items-center gap-2 text-caption text-danger-text">
-                                    <span class="min-w-0 flex-[1_1_12rem]">{{ $t($job['charged'] > 0 || $rows->isNotEmpty() ? 'failed_part' : 'failed') }}</span>
-                                    <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="again('{{ $job['key'] }}')" wire:loading.attr="disabled" wire:target="again" :title="$t('again_tip', ['most' => $n($job['most'])])">{{ $t('again') }}<span class="sr-only">: {{ $name($job['key']) }}</span></x-bs-admin::button>
+                            @if ($broke || $job['state'] === 'left')
+                                @php
+                                    $some = $job['charged'] > 0 || $rows->isNotEmpty();
+                                @endphp
+                                <div @class(['flex flex-wrap items-center gap-2 text-caption', 'text-danger-text' => $broke, 'text-text-muted' => ! $broke])>
+                                    <span class="min-w-0 flex-[1_1_12rem]">{{ $broke ? $t($some ? 'failed_part' : 'failed') : ($some ? $t('stopped_part') : '') }}</span>
+                                    <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="again('{{ $job['key'] }}')" wire:loading.attr="disabled" wire:target="again" :title="$t('again_tip', ['most' => $n($job['rest'])])">{{ $t('again') }}<span class="sr-only">: {{ $name($job['key']) }}</span></x-bs-admin::button>
                                 </div>
                             @endif
                             @foreach ($rows as $row)
@@ -238,9 +245,9 @@
                         <x-bs-admin::button data-act variant="outline" color="neutral" x-show="sure" x-cloak x-on:click="ask(false)">{{ $t('go_back') }}</x-bs-admin::button>
                         <x-bs-admin::button data-act data-up-sure x-show="sure" x-cloak x-on:click="run()" x-bind:disabled="sending"><x-bs-admin::icon name="ri-sparkling-2" :class="$icon" />{{ $t('go_on') }}</x-bs-admin::button>
                     @elseif ($step === 'run')
-                        <span class="min-w-0 flex-[1_1_10rem] text-caption text-text-muted">{{ $t($view['status'] === 'queued' ? 'note_queued' : 'note_running') }}</span>
+                        <span class="min-w-0 flex-[1_1_10rem] text-caption text-text-muted">{{ $t($queued ? 'note_queued' : 'note_running') }}</span>
                         <x-bs-admin::button data-act variant="outline" color="neutral" x-on:click="hide()">{{ $t('close_box') }}</x-bs-admin::button>
-                        <x-bs-admin::button data-act variant="outline" color="neutral" wire:click="stop" wire:loading.attr="disabled" wire:target="stop"><x-bs-admin::icon name="ri-stop-circle" :class="$icon" />{{ $t($view['status'] === 'queued' ? 'cancel_wait' : 'stop') }}</x-bs-admin::button>
+                        <x-bs-admin::button data-act variant="outline" color="neutral" wire:click="stop" wire:loading.attr="disabled" wire:target="stop"><x-bs-admin::icon name="ri-stop-circle" :class="$icon" />{{ $t($queued ? 'cancel_wait' : 'stop') }}</x-bs-admin::button>
                     @elseif ($step === 'done')
                         <span data-up-charged class="min-w-0 flex-[1_1_10rem] text-caption text-text-muted">{{ $t('charged', ['n' => $n($view['words_charged'])]) }}</span>
                         <x-bs-admin::button data-act x-on:click="put()" x-bind:disabled="sending"><x-bs-admin::icon name="ri-check" :class="$icon" />{{ $t('done') }}</x-bs-admin::button>
