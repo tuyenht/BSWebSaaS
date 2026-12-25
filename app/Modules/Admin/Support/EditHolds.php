@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support;
 use App\Modules\Cms\Support\EditPresence;
 use App\Modules\Cms\Support\EditTargetKind;
 use App\Modules\Identity\Models\User;
+use App\Modules\Shared\Support\OpenTransaction;
 use App\Modules\Tenancy\Context\SiteTime;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -30,10 +31,12 @@ final readonly class EditHolds
      */
     public function on(EditTargetKind $kind, array $ids, User $viewer, string $whyKey, array $replace = []): array
     {
+        $open = OpenTransaction::now();
         try {
             // a savepoint inside the request's tenancy transaction: a failed read leaves it usable
             $others = DB::transaction(fn (): array => $this->presence->othersOn($kind, $ids, $viewer));
         } catch (QueryException $e) {
+            $open->goneThrows($e);
             report($e);
 
             return [];
