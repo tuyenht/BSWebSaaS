@@ -4,8 +4,9 @@
 #     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/9e3b48cb-TARGET8.sh
 # Range (`git log 9e3b48cb..TARGET8`):
 #
-# Migrations, six, all before the new code: the new code names the two new columns, the old code runs with everything there.
-#   Each step that needs a lock gives up after 5 s of waiting for it. No stored row is written, changed or removed.
+# Migrations, eight, all before the new code: the new code names the two new columns, the old code runs with everything there.
+#   Each step that needs a lock gives up after 5 s of waiting for it, except the CONCURRENTLY builds of 2173_000100, which
+#   wait for open transactions as long as those last. No stored row is written, changed or removed.
 #   2157 `user_passkeys.is_discoverable`, a column that may be empty, without a default: whether a passkey can sign in with no
 #     address typed. It only chooses words on the account page.
 #   2169 `entry_revisions.by_platform`, the same shape: whether the platform's staff saved a version. Versions from before
@@ -18,73 +19,115 @@
 #     forced; the console reads it through one function. Locks sites for a moment.
 #   2190 the list of notice kinds gains one: the check of `site_notifications` is dropped and added again under the same name
 #     in one transaction, and validated there. The table is locked while its rows are read (5 at the last count).
+#   2200_000000 `ai_topup_requests`, empty: customers' requests for more AI words or images. A table of the platform, without
+#     row security, like the subscriptions: the staff read every website's requests. app_user reads and adds rows and changes
+#     only what taking and closing a request write; it cannot delete one. Its foreign keys hold SHARE ROW EXCLUSIVE on sites,
+#     tenants and users until it commits: writes to the three wait, reads go on. Nothing slow stands in it.
+#   2200_000100 one kind more for a website's notices and one for the console's: the checks of `site_notifications` (the second
+#     time in this range) and `platform_notifications`, each dropped, added again under the same name and validated in one
+#     transaction. Both tables are locked while their rows are read.
 #   PgBouncer restarts (about 3 s) after each, and once more in step 7. The two columns need it: a kept plan of a `select *`
 #   fails once the table has a column more. For the others it is the engine's rule, and PGB_SKIP stays empty.
 #
-# Rights: two new permissions of the platform, platform.ai.view and platform.ai.manage. The engine runs rbac:sync in step 7 and
-#   reloads once more. Afterwards the platform roles `support` and `billing` may view, `super_admin` may do both. The default
-#   rights of a website's own roles do not change in this range. Until the sync a missing permission counts as not given.
+# Rights: three new permissions of the platform, platform.ai.view, platform.ai.manage and platform.ai.requests (to read, take
+#   and close customers' requests). The engine runs rbac:sync in step 7 and reloads once more. Afterwards the platform roles
+#   `support` and `billing` may view and handle requests, `super_admin` has all three. The default rights of a website's own
+#   roles do not change in this range. Until the sync a missing permission counts as not given.
 #
 # What visitors see from the reload on:
 #   - A website that has switched on Tawk.to or Zalo OA, and whose plan has the tracking tools, gets a «Chat» button. Nothing
-#     of the provider is loaded before the visitor presses it and agrees. Step 0 prints how many websites that is.
+#     of the provider is loaded before the visitor presses it and agrees. Step 0 prints how many websites that is. On a very
+#     low screen, such as a phone held sideways, the panel is drawn closer so that its buttons stay in sight.
 #   - A partner block that has the display group of the page builder follows its own number of columns (6 when it says none,
-#     5 before). Step 0 counts them. A partner block without the group is drawn as before. On a wide screen a team or a card
-#     list set to the small slider follows its number of columns too.
-#   - The group name over a product photo is white, and «Xem dự án» can be read on a dark band. A block saved before is drawn
-#     with the same parts as before.
+#     5 before). On a phone a grid of logos, which stood still two across, becomes a row of two that slides, unless the block
+#     says otherwise; on a tablet it has 3 columns (4 before). Step 0 counts them. A partner block without the group is drawn
+#     as before. On a wide screen a team or a card list set to the small slider follows its number of columns too.
+#   - The group name over a product photo is white, and «Xem dự án» can be read on a dark band. On photo cards the dark veil
+#     now stands behind the words, whatever their length, and a name keeps its colour under the pointer. A block saved before
+#     is drawn with the same parts as before.
+#   - A website whose «Văn bản» section is off: the search no longer finds the section's categories, and its documents, whose
+#     pages answer 404 already, no longer count views.
 #   Kept public pages: the purge of every website at the end of the reload in step 7 covers all of it.
 #
 # What the people of a website see: the page builder (choose what each card shows; add a button, a plan line or a picture on
 #   the page itself), page views per day on «Tổng quan», the wording of the passkey page, the product editor asking before it
-#   writes over somebody's newer save, invitations that can be withdrawn after an account is taken back. A save that is
+#   writes over somebody's newer save, invitations that can be withdrawn after an account is taken back (those the account
+#   sent to the platform's staff since the doubtful moment are withdrawn by themselves, on record). A save that is
 #   refused stores nothing at all. Notices, author filters, histories and the invitation mail name people by one rule: the
 #   platform's staff read «Nhân viên hỗ trợ», never by name.
+#   In the page builder «Vẫn đăng» waits while the pointer or the keyboard is on it, a block's name stands above the block and
+#   not over its words, the product picker marks what is sold out on a website that hides it, and a page that cannot be shown
+#   no longer opens «Mã trang» over the field to correct.
+#   Removing a passkey also ends every outside application that person let into a website, and says so beforehand when there
+#   is one; outside applications are switched off, so nobody is expected to have any.
+#   «Tài khoản» lists two notices more to choose for: a member asking for an upgrade, and «Yêu cầu mua thêm từ AI, ảnh AI đã
+#   xong». Nothing sends either yet: no screen lets a member ask, and none lets the staff take or close a request.
 #   Signing in: a page left open while its session changed takes the new form token, so the next press works. When one device
 #   cannot be signed out the others still are, and the screen says so. A connection lost half-way undoes a change of password
 #   or an account taken back as a whole.
 #   An admin tab opened before the reload keeps the old script: the list for people says to load it again.
 # What the platform's staff see on the console: «Tổng quan» as the first page (a guest still gets the public introduction),
-#   and «Điều phối AI», read only, with the log of AI calls and its download.
+#   and «Điều phối AI», read only, with the log of AI calls and its download. The search finds the platform's staff too, by
+#   name or address, for whoever may open the staff screen. Where «Tổng quan» lists websites close to a limit of their plan, it
+#   says when they were last measured, and a group that lists fewer rows than it has says so.
 #
 # The count of page views says from when it counts: the first run of `page-views:flush` on the new code (every five minutes)
 #   writes that moment once into platform_settings (page_views/counting_since). Days before it read as not counted.
 #
-# Switched off, and it stays off: outside applications (mcp.connections.enabled), whose consent page is drawn here; writing a
-#   post with AI (bs-ai.write_post.enabled), whose panel no screen shows yet; read-only screens by plan
-#   (tenancy.writes_by_plan, a plain false in the code). Steps 0 and 5 stop when one of the first two is on; step 8 reads all
-#   three. No new name is read from the server's settings file.
+# Switched off, and it stays off:
+#   - outside applications (mcp.connections.enabled), whose consent page is drawn here;
+#   - writing a post with AI (bs-ai.write_post.enabled). Its panel is in the post editor from this release on. While the switch
+#     is off the editor draws no button, card or line of it, for anybody, the platform's staff included, and the server
+#     refuses to start a text. With the switch on, a plan that has the writer would open it, and a website whose plan has none
+#     could show an invitation to upgrade in its editor: this release is judged for the switch being off;
+#   - read-only screens by plan (tenancy.writes_by_plan, a plain false in the code). What the admin does with a post or product
+#     that a plan hides («Xem» opens the preview, no link to a page visitors cannot open) waits for the same switch.
+#   Steps 0 and 5 stop when one of the first two is on; step 8 reads all three. No new name is read from the server's settings
+#   file.
 #
-# Schedule, one job more: sites:measure-limits 05:40 VN, an hour at most. It writes site_near_limits only (rows added, renewed
-#   or removed there) and the place it reached, in the cache.
-# One-offs: none. The first figures come at 05:40; until then «Website gần chạm hạn mức» is missing from the console's «Tổng
-#   quan», which does not mean that no website is near a limit. The command has no preview, and nothing else waits for it.
+# Schedule, one job more: sites:measure-limits 05:40 VN, an hour at most. It writes site_near_limits (rows added, renewed or
+#   removed there), one row of platform_settings with the time of measuring (site_limits/measured), and the place it reached,
+#   in the cache.
+# One-offs: none. The first figures come at 05:40; until then the console's «Tổng quan» says that the limits were never
+#   measured. The time of measuring is written once a whole round has ended with no website failing. The command has no
+#   preview, and nothing else waits for it.
 #   Still not run: `notifications:search-text --all`, the new edition of the AI writing guide, `cms:open-legal-documents`.
 #
-# Background work: Horizon has to restart for the bell: a notice sent by a queued job was not kept before, and is from the new
-#   code on (lost ones do not come back). The engine restarts it in step 7.
+# Background work: Horizon has to restart for the bell: of the notices sent by queued jobs only the first of each worker was
+#   kept before; from the new code on all are (lost ones do not come back). The engine restarts it in step 7.
 #   The mail that asks a website's owner to upgrade is stored in the queue in another form by the commit that added it than by
 #   the later one that names people by the rule, and neither form can be read by the other. Prod has run neither, so both go
 #   up together: release_git stops when TARGET holds the first form alone. No screen sends that mail yet.
+#   The mail that tells a customer the result of a request for more AI words or images is a new class of the queue as well, and
+#   nothing sends it yet. What the old code left in the queue is read by the new code: an invitation's name may now be empty,
+#   and no other queued class changes its stored form.
 # Packages: no change in composer.lock or pnpm-lock.yaml. The front-end build changes (step 6).
 #
-# Rollback to 9e3b48cb (code only; the engine takes the two permissions back from the roles; tables, columns, functions and
-#   the notice kind stay, and the old code runs with them): possible at any time.
+# Rollback to 9e3b48cb (code only; the engine takes the three permissions back from the roles; tables, columns, functions and
+#   the notice kinds stay, and the old code runs with them): possible at any time.
 #   - A notice kept by the new code about something the platform's staff did, or somebody who has left, is stored without a
 #     name: a sentence that names the person shows the placeholder «:actor» on the old code.
 #   - An invitation sent by the platform's staff and still queued carries no name, which the old mail cannot hold: it fails in
 #     Horizon and is listed there.
-#   - The «Chat» button goes, the ticks for a card and the time of counting stay stored and unread, notices of queued jobs are
-#     lost again, and the new job rests.
+#   - A notice of one of the new kinds: in a website's bell the old code shows the notice's code name in place of a sentence,
+#     with no link; in the console's bell it leaves the notice out. A queued mail of a class it does not have fails in Horizon
+#     and is listed there. No screen of this release makes any of these. ai_topup_requests stays, and the old code never
+#     reads it.
+#   - The «Chat» button goes, the ticks for a card, the time of counting and the time of measuring stay stored and unread, of
+#     the notices of queued jobs only the first of each worker is kept again, and the new job rests.
 #   Undoing a migration (never part of this rollback): the earlier code FIRST, then down(). The new code names both columns.
 #   down() of 2157 loses what browsers said about passkeys (it reads «not known» again); of 2169, for good, which versions the
 #   platform's staff saved (the versions stay); of 2175 the measured figures (the next night brings them back). The two 2173
-#   lose nothing. 2190 refuses while a notice of the new kind exists, and deletes none.
+#   lose nothing. 2200_000100 and 2190 refuse while a notice of a kind they added exists, and delete none; of 2200_000000 the
+#   table goes with every request in it.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons.
-# Do not run 03:10–05:50, 06:55–07:15 or 09:35–10:55 VN (backups and the daily jobs, the new one at 05:40 among them).
+# Do not run 03:10–05:50, 06:55–07:15 or 09:35–10:55 VN (backups and the daily jobs, the new one at 05:40 among them). The new
+#   job may go on until 06:40. Step 7 cuts off a job that is running; this one takes a transaction per website, and the next
+#   night goes on with the websites left.
 #
-# After the release. Step 8 checks: what the migrations left, who holds the two permissions, the switches, the session cookie,
-#   the new build on both sign-in pages, an address only the new code has, the content security header, Horizon, the app log.
+# After the release. Step 8 checks: what the migrations left, who holds the three permissions, the switches, the session
+#   cookie, the new build on both sign-in pages, an address only the new code has, the content security header, Horizon, the
+#   app log.
 #   People check (nobody is signed in here): the list release_smoke prints last.
 # shellcheck shell=bash disable=SC2034
 OLD=9e3b48cbb2834b8cd92a2c823b20e1b3f09f5378
@@ -104,6 +147,8 @@ MIGRATIONS=(
     2173_01_01_000100_index_the_ai_usage_log_by_time
     2175_01_01_000000_create_site_near_limits_table
     2190_01_01_000000_add_upgrade_requested_notification_kind
+    2200_01_01_000000_create_ai_topup_requests
+    2200_01_01_000100_add_ai_topup_notification_kinds
 )
 declare -gA MIG_OK=(
     [2157_01_01_000000_add_is_discoverable_to_user_passkeys]="one transaction, lock_timeout 5 s: one column that may be empty, without a default, so no rewrite of the table; no row written"
@@ -112,12 +157,14 @@ declare -gA MIG_OK=(
     [2173_01_01_000100_index_the_ai_usage_log_by_time]="one index of the log's parent table and one per month, each built CONCURRENTLY and attached; the short steps wait 5 s at most for a lock; it drops only an invalid index of its own name; no column and no row changes"
     [2175_01_01_000000_create_site_near_limits_table]="one transaction, lock_timeout 5 s: one empty table with its keys and checks, row security on and forced with its policy, the rights of app_user, and one function that app_user alone may run; no row written"
     [2190_01_01_000000_add_upgrade_requested_notification_kind]="one transaction, lock_timeout 5 s: the check of the notice kinds dropped, added with one kind more and validated; the table is locked while its few rows are read; no row written"
+    [2200_01_01_000000_create_ai_topup_requests]="one transaction, lock_timeout 5 s: one empty table with its keys, checks and indexes, and the rights of app_user, without DELETE; its foreign keys hold SHARE ROW EXCLUSIVE on sites, tenants and users until it commits, so writes to them wait for that short time; no row written"
+    [2200_01_01_000100_add_ai_topup_notification_kinds]="one transaction, lock_timeout 5 s: the checks of the kinds of site_notifications and platform_notifications dropped, added with one kind more each and validated; both tables are locked while their few rows are read; no row written"
 )
 declare -gA MIG_NOTX_OK=(
     [2173_01_01_000100_index_the_ai_usage_log_by_time]="indexes only: no column of any table changes, so no kept plan goes stale while a month's index is built"
 )
 declare -gA PGB_SKIP=()
-SCHEMA_REMOVED_NONE="2190 drops site_notifications_kind_check and adds it again under the same name, validated in the same transaction: the snapshot line con|site_notifications|site_notifications_kind_check|c|validated is the same before and after step 4 (steps 0 and 3 check that the old one is validated). 2173_000000 and 2175 drop only a policy of their own before creating it, and 2173_000100 only an invalid index of its own name: the snapshot loses no line"
+SCHEMA_REMOVED_NONE="2190 and 2200_000100 drop site_notifications_kind_check, and 2200_000100 platform_notifications_kind_check too; each is added again under the same name and validated in the same transaction: the snapshot lines con|site_notifications|site_notifications_kind_check|c|validated and con|platform_notifications|platform_notifications_kind_check|c|validated are the same before and after step 4 (steps 0 and 3 check that the old ones are validated). 2173_000000 and 2175 drop only a policy of their own before creating it, and 2173_000100 only an invalid index of its own name: the snapshot loses no line"
 SCHEDULE_ADDED=(sites:measure-limits)
 SCHEDULE_REMOVED=()
 ENV_DEFAULT_OK=()
@@ -137,13 +184,19 @@ REL_BACK='Lùi được bất cứ lúc nào: thêm "rollback" vào dòng tmux c
 # ------------------------------------------------------------------------------------------- SQL (all read-only)
 # what the migrations create, when it is there already
 REL_THERE_SQL="select coalesce(string_agg(x.name, ' ' order by x.name), 'none') from (
-    select n as name from unnest(array['site_near_limits', 'ai_usage_events_created_at_id_idx']) n where to_regclass('public.' || n) is not null
+    select n as name from unnest(array['site_near_limits', 'ai_topup_requests', 'ai_usage_events_created_at_id_idx']) n where to_regclass('public.' || n) is not null
     union all select a.attrelid::regclass::text || '.' || a.attname from pg_attribute a where not a.attisdropped
         and ((a.attrelid = 'public.user_passkeys'::regclass and a.attname = 'is_discoverable') or (a.attrelid = 'public.entry_revisions'::regclass and a.attname = 'by_platform'))
     union all select p.proname || '()' from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname like 'ai\_usage\_log\_%' or p.proname = 'sites_near_limit')
     union all select p.polname::text from pg_policy p where p.polname = 'ai_usage_events_log_read') x"
-# the check of the notice kinds: validated | lists the new kind
-REL_KIND_SQL="select coalesce((select k.convalidated::int || '|' || (pg_get_constraintdef(k.oid) like '%member.upgrade_requested%')::int from pg_constraint k where k.conrelid = 'public.site_notifications'::regclass and k.conname = 'site_notifications_kind_check' and k.contype = 'c'), 'none')"
+# the checks of the notice kinds, the console's table and the websites': table, validated, every kind it lists in order
+REL_KINDS_SQL="select coalesce(string_agg(c.relname::text || ' ' || k.convalidated::int || ' ' || (select coalesce(string_agg(m.kind[1], ',' order by m.kind[1] collate \"C\"), 'none') from regexp_matches(pg_get_constraintdef(k.oid), '''([^'']+)''', 'g') as m(kind)), ' ; ' order by c.relname::text collate \"C\"), 'none')
+    from pg_constraint k join pg_class c on c.oid = k.conrelid where k.contype = 'c' and k.conrelid in ('public.site_notifications'::regclass, 'public.platform_notifications'::regclass) and k.conname::text = c.relname::text || '_kind_check'"
+REL_KINDS_OLD='platform_notifications 1 promotion.approved,promotion.rejected,promotion.submitted ; site_notifications 1 lead.new,member.access_requested,member.role_changed,security.domain_taken_over,security.new_device_login,security.support_sign_in,security.two_factor_disabled,system.domain_problem,system.storage_near_limit,workflow.assigned,workflow.pending_review,workflow.published,workflow.returned,workflow.scheduled'
+# after the last migration that writes a list: site_notifications gains two kinds in this range, platform_notifications one
+REL_KINDS_WANT='platform_notifications 1 ai.topup_requested,promotion.approved,promotion.rejected,promotion.submitted ; site_notifications 1 lead.new,member.access_requested,member.role_changed,member.upgrade_requested,security.domain_taken_over,security.new_device_login,security.support_sign_in,security.two_factor_disabled,system.ai_topup_done,system.domain_problem,system.storage_near_limit,workflow.assigned,workflow.pending_review,workflow.published,workflow.returned,workflow.scheduled'
+# the counter behind the ids of ai_topup_requests: app_user may take the next one
+REL_TOPUP_SEQ_SQL="select coalesce(has_sequence_privilege('app_user', to_regclass('public.ai_topup_requests_id_seq'), 'USAGE')::int::text, 'none')"
 # entry_revisions.by_platform: type, never empty, default, app_user may read and add it
 REL_REVISION_SQL="select coalesce((select format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::int || ' ' || coalesce(pg_get_expr(d.adbin, d.adrelid), 'none') || ' ' || has_column_privilege('app_user', a.attrelid, a.attnum, 'SELECT')::int || has_column_privilege('app_user', a.attrelid, a.attnum, 'INSERT')::int from pg_attribute a left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum where a.attrelid = 'public.entry_revisions'::regclass and a.attname = 'by_platform' and not a.attisdropped), 'none')"
 # each new function: owner (admin: a role that row security does not hold), then runs as its owner, app_user may run it,
@@ -158,10 +211,10 @@ REL_LOG_INDEX_SQL="select coalesce((select x.indisvalid::int || '|' || ((select 
 # the policy of site_near_limits: name, commands (* all), permissive | the same rule for reading and for writing | the rule
 REL_POLICY_SQL="select coalesce((select string_agg(p.polname || ' ' || p.polcmd::text || p.polpermissive::int || '|' || coalesce((pg_get_expr(p.polqual, p.polrelid) = pg_get_expr(p.polwithcheck, p.polrelid))::int::text, '-') || '|' || coalesce(pg_get_expr(p.polqual, p.polrelid), 'none'), ' ; ' order by p.polname) from pg_policy p where p.polrelid = to_regclass('public.site_near_limits')), 'none')"
 REL_POLICY_WANT="site_near_limits_site_isolation *1|1|(site_id = (NULLIF(current_setting('app.current_site_id'::text, true), ''::text))::bigint)"
-# which roles hold the two new permissions
+# which roles hold the three new permissions
 REL_RIGHTS_SQL="select coalesce(string_agg(x.line, ' ' order by x.line collate \"C\"), 'none') from (select r.name || ':' || string_agg(replace(p.name, 'platform.ai.', ''), '+' order by p.name) as line
-    from role_has_permissions h join roles r on r.id = h.role_id join permissions p on p.id = h.permission_id where p.name in ('platform.ai.manage', 'platform.ai.view') group by r.id, r.name) x"
-REL_RIGHTS_WANT='billing:view super_admin:manage+view support:view'
+    from role_has_permissions h join roles r on r.id = h.role_id join permissions p on p.id = h.permission_id where p.name in ('platform.ai.manage', 'platform.ai.requests', 'platform.ai.view') group by r.id, r.name) x"
+REL_RIGHTS_WANT='billing:requests+view super_admin:manage+requests+view support:requests+view'
 # websites that switched a chat on (whether the plan has the tracking tools is not asked here)
 REL_CHAT_SQL="select count(distinct site_id) from site_integrations where enabled and provider in ('tawk', 'zalo_oa') and public_id is not null"
 # rows with a partner block that has the display group: texts of pages and posts, changes not yet published, shared blocks, a
@@ -175,6 +228,8 @@ REL_PARTNERS_SQL="select (select count(*) from entry_translations where jsonb_pa
 REL_COUNTING_SQL="select count(*) from platform_settings where group_name = 'page_views' and key = 'counting_since'"
 # notices the older code would show without a name
 REL_NAMELESS_SQL="select count(*) from site_notifications where jsonb_exists(data, 'by_platform') and not jsonb_exists(data, 'actor')"
+# notices in the websites' bells whose kind the older code has no sentence for
+REL_NEW_KINDS_SQL="select count(*) from site_notifications where kind in ('member.upgrade_requested', 'system.ai_topup_done')"
 # the names of the two switches that a settings file turns on, never a value: written with or without `export`, spaces,
 # quotes and a remark behind; false, null, empty, 0 and nothing are off, as the code reads them
 REL_ENV_ON='s/^[[:space:]]*(export[[:space:]]+)?(MCP_CONNECTIONS_ENABLED|AI_WRITE_POST_ENABLED)[[:space:]]*=[[:space:]]*/\2=/; t on; d; :on
@@ -281,7 +336,7 @@ release_git() { # plan and step 1: the mail that asks for an upgrade is there in
 release_guard() { # lines in the plan; then before step 5 while the old code is still there
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
-        note "Bản này không sửa và không xoá dữ liệu nào đang có: một bảng mới, hai cột mới, đều trống; thêm hàm đọc, một chỉ mục và một loại thông báo"
+        note "Bản này không sửa và không xoá dữ liệu nào đang có: hai bảng mới, hai cột mới, đều trống; thêm hàm đọc, một chỉ mục và ba loại thông báo"
         note "Từ bước 5 tới lúc nạp lại ở bước 7: worker cũ vẽ tiếp giao diện cũ; chỉ còn một hai giây ngay trước lúc nạp lại trang có thể lỗi"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
@@ -293,8 +348,9 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
 
 rel_nothing_there() { # IF NOT EXISTS would keep a table, a column or an index of the same name, whatever its shape
     rel_is "chưa có bảng, cột, chỉ mục, hàm hay quy tắc nào mà bản này tạo" "$REL_THERE_SQL" "none"
-    # SCHEMA_REMOVED_NONE holds only when the check that 2190 replaces is a validated one
-    rel_is "ràng buộc loại thông báo đang có: đã kiểm | đã có loại mới" "$REL_KIND_SQL" "1|0"
+    # SCHEMA_REMOVED_NONE holds only when the checks that 2190 and 2200_000100 replace are validated ones, and each of the
+    # two writes a whole list: a kind that only the database has would be lost
+    rel_is "hai danh sách loại thông báo đang có (1: đã kiểm), chưa có loại nào của bản này" "$REL_KINDS_SQL" "$REL_KINDS_OLD"
 }
 
 release_before() { # read-only, step 0, old code serving: a stop here leaves prod as it was
@@ -308,7 +364,7 @@ release_before() { # read-only, step 0, old code serving: a stop here leaves pro
     [ "$n" = 0 ] || note "!! nút «Chat» sẽ hiện cho khách trên các website đó ngay khi nạp lại ở bước 7, nếu gói có phần theo dõi; chưa muốn hiện thì tắt công cụ đó trong «Tích hợp & Theo dõi» trước"
     n=$(rel_count "chỗ có khối đối tác theo cách hiện mới" "$REL_PARTNERS_SQL") || die "không đếm được chỗ có khối đối tác"
     note "chỗ có khối đối tác đã chọn cách hiện trong trình dựng trang: $n"
-    [ "$n" = 0 ] || note "!! các khối đó theo «Số cột» từ lúc nạp lại (không chọn thì 6 cột, trước là 5); xem lại các trang đó sau khi lên xong"
+    [ "$n" = 0 ] || note "!! các khối đó theo «Số cột» từ lúc nạp lại (không chọn thì 6 cột, trước là 5). Trên điện thoại, lưới logo đứng yên thành băng trượt, mỗi lần hiện hai logo, trừ khi khối đã chọn cách khác; trên máy tính bảng còn 3 cột (trước là 4). Xem lại các trang đó trên cả ba loại máy sau khi lên xong"
     rel_cookies
     n=$(rel_horizon_running)
     expect "Horizon đang chạy (horizon:status) trước khi lên" "$n" "1"
@@ -319,7 +375,7 @@ release_check() { # step 3, after the dump, right before the first migration
     rel_nothing_there
 }
 
-release_schema() { # what the migrations leave: step 4, right after them (old code serving), and again in the smoke. The two
+release_schema() { # what the migrations leave: step 4, right after them (old code serving), and again in the smoke. The three
     # permissions are not asked here: rbac:sync comes in step 7
     rel_column user_passkeys is_discoverable 'boolean 0 none 111'
     rel_is "cột entry_revisions.by_platform: kiểu, không để trống, mặc định, quyền đọc và thêm của app_user (1 có, 0 không)" "$REL_REVISION_SQL" "boolean 0 none 11"
@@ -328,7 +384,9 @@ release_schema() { # what the migrations leave: step 4, right after them (old co
     rel_is "chỉ mục nhật ký AI theo thời gian: hợp lệ | đủ mọi tháng" "$REL_LOG_INDEX_SQL" "1|1"
     rel_table site_near_limits '11|1|DELETE,INSERT,SELECT,UPDATE|none|0|5/5|2/2|6'
     rel_is "bảng site_near_limits chỉ cho thấy và ghi dòng của website đang mở" "$REL_POLICY_SQL" "$REL_POLICY_WANT"
-    rel_is "ràng buộc loại thông báo: đã kiểm | đã có loại mới" "$REL_KIND_SQL" "1|1"
+    rel_table ai_topup_requests '00|1|INSERT,SELECT|status,handled_by,handled_at,closed_at,result,updated_at|0|15/15|7/7|16'
+    rel_is "app_user thêm được dòng vào ai_topup_requests (quyền trên bộ đếm số)" "$REL_TOPUP_SEQ_SQL" "1"
+    rel_is "hai danh sách loại thông báo (1: đã kiểm), đủ loại cũ và loại mới" "$REL_KINDS_SQL" "$REL_KINDS_WANT"
 }
 
 release_smoke() { # after the engine asked every address of PAGES again
@@ -338,7 +396,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     # ---- the new build: a worker reads the build's list of files once in its life, so one that had read the old list
     # would still name the old file. Step 7 cures it, and an answer of the old code below too
     RESUME=7
-    rel_is "vai trò giữ hai quyền mới của «Điều phối AI»" "$REL_RIGHTS_SQL" "$REL_RIGHTS_WANT"
+    rel_is "vai trò giữ ba quyền mới của «Điều phối AI»" "$REL_RIGHTS_SQL" "$REL_RIGHTS_WANT"
     rel_cookies
     js=$(jq -er '."resources/js/app.js".file' "$PROD/public/build/manifest.json") || die "bản build không có resources/js/app.js"
     for u in "${HOST}/admin/login" "${REL_CONSOLE}/login"; do
@@ -393,22 +451,23 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "     !! Ai đang mở sẵn trang quản trị từ trước lúc nạp lại thì tải lại trang đó, nhất là trang soạn bài và trình dựng trang (lưu trước nếu đang viết dở). Chưa tải lại thì vài nút có thể không chạy."
     echo "     Chưa kiểm, nhờ người thử (chỗ nào báo lỗi thì nhắn AI):"
     echo "       1. trình dựng trang, trên một trang nháp: ở khối đầu trang hoặc băng ảnh chưa có nút, bấm «Thêm nút» ngay trên trang rồi gõ chữ; ở bảng giá bấm «Thêm hạng mục»"
-    echo "       2. cũng trang nháp đó: khối sản phẩm và khối tin có phần «Hiện trên mỗi thẻ»; bỏ chọn một mục thì thẻ trên trang mất đúng phần đó, chọn lại thì hiện lại"
-    echo "       3. trang nền tảng, đăng nhập bằng tài khoản của nền tảng: trang đầu là «Tổng quan», có số khách hàng và số website; phần «Cần chú ý», nếu có, mở đúng website cần xem"
+    echo "       2. cũng trang nháp đó: khối sản phẩm và khối tin có phần «Hiện trên mỗi thẻ»; bỏ chọn một mục thì thẻ trên trang mất đúng phần đó, chọn lại thì hiện lại; tên của khối đang chọn nằm phía trên khối, không che chữ"
+    echo "       3. trang nền tảng, đăng nhập bằng tài khoản của nền tảng: trang đầu là «Tổng quan», có số khách hàng và số website; phần «Cần chú ý», nếu có, mở đúng website cần xem; gõ tên một người của nền tảng vào ô tìm trên cùng thì thấy người đó (tài khoản được mở trang nhân sự)"
     echo "       4. trang nền tảng, «Điều phối AI» › «Nhật ký»: có các lượt gọi AI (chưa ai dùng AI trong những ngày đang chọn thì danh sách trống), lọc được, tải được tệp"
     echo "       5. «Tổng quan» của một website: thẻ «Lượt xem website» có biểu đồ; những ngày trước khi bắt đầu đếm ghi là chưa đếm, không phải 0"
     echo "       6. gửi một bài cho người khác duyệt: chuông của người duyệt có thông báo, ghi đúng tên người gửi; người của nền tảng làm thì ghi «Nhân viên hỗ trợ»"
     echo "       7. trang tài khoản, phần passkey: lời hướng dẫn đọc hiểu được; đăng xuất rồi đăng nhập lại bằng passkey vẫn vào được"
     echo "       8. mở một sản phẩm, sửa một chữ rồi lưu, sửa lại như cũ rồi lưu lần nữa: cả hai lần lưu được ngay, không bị hỏi gì khi không ai khác vừa sửa"
-    echo "       9. website bật Tawk.to hoặc Zalo OA, nếu có, mở bằng cửa sổ ẩn danh: có nút «Chat», bấm thì được hỏi trước rồi mới mở khung chat"
-    echo "      10. trang chủ và một trang sản phẩm, trên điện thoại và máy tính: logo đối tác, thẻ sản phẩm và thẻ dự án vẫn đẹp"
+    echo "       9. website bật Tawk.to hoặc Zalo OA, nếu có, mở bằng cửa sổ ẩn danh: có nút «Chat», bấm thì được hỏi trước rồi mới mở khung chat; xoay ngang điện thoại vẫn thấy đủ các nút"
+    echo "      10. trang chủ và một trang sản phẩm, trên điện thoại và máy tính: logo đối tác, thẻ sản phẩm và thẻ dự án vẫn đẹp, chữ trên ảnh đọc rõ (logo đối tác xem thêm trên máy tính bảng)"
+    echo "      11. bấm «Thêm bài viết»: trang soạn bài như trước, KHÔNG có nút «Viết mới» hay khung mời trợ lý AI viết (phần này đang tắt)"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
     for s in "$REL_GUARD_MSG" 'The request ended in a fault' 'Scheduled background command failed' 'The work for website'; do
         echo "       grep -acF '$s' $PROD/storage/logs/laravel.log   (lúc này: $(rel_logged "$s"))"
     done
-    echo "     Sau 05:40 giờ Việt Nam lần tới, AI xem lịch mới đã chạy (có dòng DONE, không có FAIL). Tới lúc đó «Tổng quan» của trang nền tảng chưa biết website nào gần chạm hạn mức:"
+    echo "     Sau 05:40 giờ Việt Nam lần tới, AI xem lịch mới đã chạy (có dòng DONE, không có FAIL). Tới lúc đó «Tổng quan» của trang nền tảng ghi hạn mức website chưa đo lần nào; đo xong trọn một lượt không lỗi thì hết dòng đó, và có website gần chạm hạn mức thì ghi kèm «Đo lúc …»:"
     echo "       docker logs --since 26h ${PREFIX}scheduler 2>&1 | grep -aE 'sites:measure-limits' | tail -n 4"
-    echo "     Đang tắt, chờ anh quyết mới bật: kết nối ứng dụng ngoài, AI viết bài, chỉ xem khi gói không có tính năng."
+    echo "     Đang tắt, chờ anh quyết mới bật: kết nối ứng dụng ngoài, AI viết bài, chỉ xem khi gói không có tính năng. Khách chưa gửi được yêu cầu mua thêm từ AI, ảnh AI: màn hình chưa có."
     echo "     $REL_BACK"
 }
 
@@ -417,6 +476,8 @@ release_rollback() { # after the engine has put 9e3b48cb back
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
     n=$(q "$REL_NAMELESS_SQL") || n=
     [ "$n" = 0 ] || printf 'LƯU Ý %s thông báo trong chuông không lưu tên người làm: bản cũ có thể hiện chữ «:actor» ở chỗ đó cho tới khi lên lại.\n' "${n:-Không đếm được}"
+    n=$(q "$REL_NEW_KINDS_SQL") || n=
+    [ "$n" = 0 ] || printf 'LƯU Ý %s thông báo thuộc loại mới trong chuông của website: bản cũ hiện một mã chữ thay cho câu, cho tới khi lên lại. Không xoá.\n' "${n:-Không đếm được}"
     note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; bảng, cột, hàm và loại thông báo mới để yên: bản cũ không đọc tới."
     note "Nút «Chat» không còn trên website; phần đã chọn cho thẻ trong trình dựng trang vẫn được giữ nhưng bản cũ không dùng."
     note "Thư mời do người của nền tảng gửi mà còn trong hàng đợi thì không gửi được (Horizon ghi là lỗi): gửi lại lời mời đó."
