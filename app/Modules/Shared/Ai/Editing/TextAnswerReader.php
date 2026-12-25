@@ -19,6 +19,8 @@ use App\Modules\Shared\Support\PlainText;
  * Figures the request does not hold, and those of the source that are gone, are listed beside the text; so is
  * every day, month or quarter in words that came or went, which is refused only in a date changed beyond doubt. A
  * verdict: closed codes and known numbers only. Deterministic, no AI. Pure and stateless.
+ *
+ * @phpstan-import-type KnownFigures from EditFigures
  */
 final class TextAnswerReader
 {
@@ -63,6 +65,7 @@ final class TextAnswerReader
         }
         $asked = $request->asked();
         $known = $request->known();
+        $figures = null; // read once, and only when a text has to be compared
         $edits = [];
         $unchanged = [];
         $problems = [];
@@ -89,7 +92,8 @@ final class TextAnswerReader
 
                 continue;
             }
-            $read = $adds ? self::added($request, $texts, $known) : self::changed($request, $passage, $texts, $known);
+            $figures ??= EditFigures::read($known);
+            $read = $adds ? self::added($request, $texts, $known, $figures) : self::changed($request, $passage, $texts, $known, $figures);
             if (is_string($read)) {
                 $problems[$number] = $read;
             } elseif ($read === []) {
@@ -113,9 +117,10 @@ final class TextAnswerReader
      * The new text of a passage, nothing when it is the old one, or what is wrong with it.
      *
      * @param  non-empty-list<array<string, mixed>>  $texts
+     * @param  KnownFigures  $figures  of $known
      * @return list<EditedPassage>|string
      */
-    private static function changed(EditRequest $request, Passage $passage, array $texts, string $known): array|string
+    private static function changed(EditRequest $request, Passage $passage, array $texts, string $known, array $figures): array|string
     {
         if (count($texts) > 1) {
             return 'is given twice: write it once.';
@@ -138,27 +143,30 @@ final class TextAnswerReader
         }
         // an entity is a character only where the passage is formatted text; elsewhere it would be shown as it is
         $plain = EditText::isFormatted($passage->text) ? EditText::plain($kept) : $kept;
-        $flaw = PostText::flaw($plain, $known, $source);
         $words = AiWords::count([$passage->text]);
         $new = AiWords::count([$kept]);
+        $most = (int) (max($words, $request->wanted()) * self::MOST) + self::SLACK;
+        // before anything is compared: how long an answer is, no limit of the request says
+        if ($new > $most) {
+            return "has {$new} words: write at most {$most}.";
+        }
+        $flaw = PostText::flaw($plain, $known, $source);
         // a cut text is told by what a reader sees: tags would make it up again
         $seen = self::read([$source]);
         $sees = self::read([$plain]);
         $least = (int) ceil($seen * self::LEAST * self::share($request));
         $lost = EditFigures::lost($source, $plain);
-        $most = (int) (max($words, $request->wanted()) * self::MOST) + self::SLACK;
 
         $problem = match (true) {
             ! PlainText::hasVisible($plain) => 'is empty.',
             $flaw !== null => "holds {$flaw} its source does not have.",
             $passage->kind->isShort() && mb_strlen($plain) > max(PostBriefLimits::HEADING, mb_strlen($source)) => 'is a short text: write at most '.max(PostBriefLimits::HEADING, mb_strlen($source)).' characters.',
-            $new > $most => "has {$new} words: write at most {$most}.",
             $seen >= self::SHORT && $sees < $least => "has {$sees} words: write at least {$least} and leave out nothing it says.",
             $request->instruction->keepsFigures() && ! EditFigures::mayLose($lost, $source, $plain) => 'leaves out a figure, certificate, standard or blank to fill in of its source: keep every one as it is written there.',
             default => self::said($request, $plain, $known, $source),
         };
 
-        return $problem ?? [new EditedPassage($passage->number, EditPlace::Instead, $passage->kind, $kept, EditFigures::added($known, $plain, $source), $lost)];
+        return $problem ?? [new EditedPassage($passage->number, EditPlace::Instead, $passage->kind, $kept, EditFigures::added($known, $plain, $source, $figures), $lost)];
     }
 
     /** The part of its words a passage may keep: an opening is written down to the words wanted when it has more. */
@@ -188,9 +196,10 @@ final class TextAnswerReader
      * The texts added beside a passage, or what is wrong with one of them.
      *
      * @param  non-empty-list<array<string, mixed>>  $texts
+     * @param  KnownFigures  $figures  of $known
      * @return list<EditedPassage>|string
      */
-    private static function added(EditRequest $request, array $texts, string $known): array|string
+    private static function added(EditRequest $request, array $texts, string $known, array $figures): array|string
     {
         $instruction = $request->instruction;
         if (count($texts) > $instruction->mostTexts()) {
@@ -203,14 +212,16 @@ final class TextAnswerReader
             if ($kind === null || ! in_array($kind, $instruction->kinds(), true) || ! is_string($fields['text']) || ! is_int($fields['number'])) {
                 return 'has a text of a kind this task does not add: use only '.implode(', ', array_column($instruction->kinds(), 'value')).'.';
             }
-            $flaw = PostText::flaw($fields['text'], $known);
             $text = PostText::clean($fields['text']);
             $most = $kind === PassageKind::Heading ? PostBriefLimits::HEADING : PostAnswerReader::TEXT;
+            if (mb_strlen($text) > $most) {
+                return 'has a text of '.mb_strlen($text)." characters: write at most {$most}.";
+            }
+            $flaw = PostText::flaw($fields['text'], $known);
             $total += AiWords::count([$text]);
             $problem = match (true) {
                 ! PlainText::hasVisible($text) => 'has an empty text.',
                 $flaw !== null => "holds {$flaw}: plain text only.",
-                mb_strlen($text) > $most => 'has a text of '.mb_strlen($text)." characters: write at most {$most}.",
                 $instruction === EditInstruction::ShortAnswer && $total > self::ANSWER => "has {$total} words: write 20 to 60.",
                 $total > $request->words * self::MOST + self::SLACK => "has {$total} words: write about {$request->words} in all.",
                 default => self::said($request, $text, $known),
@@ -218,7 +229,7 @@ final class TextAnswerReader
             if ($problem !== null) {
                 return $problem;
             }
-            $added[] = new EditedPassage($fields['number'], $instruction->place(), $kind, $text, EditFigures::added($known, $text));
+            $added[] = new EditedPassage($fields['number'], $instruction->place(), $kind, $text, EditFigures::added($known, $text, read: $figures));
         }
         if (end($added)->kind === PassageKind::Heading && $instruction !== EditInstruction::Headings) {
             return 'ends with a heading that has no text below it.';

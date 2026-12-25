@@ -165,6 +165,7 @@ it('refuses another language, an AI speaking, and a text far longer or shorter t
     'English' => ['The shaft carries the load for as long as the machine runs, so please do choose the right steel from the very start of your project today.', 'language'],
     'an AI service' => [TAR_TEXT.' '.TAR_TEXT.' Theo ChatGPT thì đó là cách tốt.', 'AI service'],
     'too long' => [trim(str_repeat(TAR_TEXT.' ', 9)), 'at most 160'],
+    'too long, before anything else is looked at' => [trim(str_repeat(TAR_TEXT.' {{ [ab {% ', 9)), 'at most 160'],
     'too short' => ['Chọn đúng thép.', 'leave out nothing'],
 ]);
 
@@ -304,6 +305,7 @@ it('compares the small counts of a passage too', function (string $source, strin
     $told = tarRead(tarRequest([$source], EditInstruction::AnswerReader, questions: ['Mấy bước?']), [1 => $answer])->edits[1][0];
     expect($told->lost)->toHaveCount(1)->and($told->toRead)->toHaveCount(1);
 })->with([
+    'the first word of a text that ends in a line to write on' => ['Ba bước lắp đặt, rồi điền họ tên: ____', 'Bốn bước lắp đặt, rồi điền họ tên: ____'],
     'in digits' => ['Quy trình gồm 3 bước cho trục máy.', 'Quy trình cho trục máy gồm 5 bước.'],
     'in words' => ['Quy trình gồm ba bước cho trục máy.', 'Quy trình cho trục máy gồm năm bước.'],
     'before a word that counts nothing else' => ['Công ty có hai xưởng ở Bình Dương.', 'Công ty có bốn xưởng ở Bình Dương.'],

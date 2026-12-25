@@ -64,8 +64,11 @@ final class PostText
     /** Marks a Markdown reader would act on: emphasis, code, headings, quotes, bullets, rules, tables, links. */
     private const string MARKDOWN = '~\*\*|__|\~\~|`|(?<![\p{L}\d*])\*[^\s*][^*\n]*\*(?![\p{L}\d*])|(?<![\p{L}\d_])_[^\s_][^_\n]*_(?![\p{L}\d_])|^\s{0,3}(?:#{1,6}\s|>\s|[-*+•]\s|(?:-{3,}|={3,}|\*{3,})\s*$|\|)|\|\s*:?-{3,}|\]\s?\(~mu';
 
-    /** A blank left for someone to fill in: «{{ten}}», «[số điện thoại]»; whole where it is closed. */
-    private const string BLANK = '~\{\{[^{}]*+\}\}|\{%[^%{}]*+%\}|\{\{|\}\}|\{%|\[[^\]\d]*\p{L}{2,}[^\]]*\]~u';
+    /**
+     * A blank left for someone to fill in: «{{ten}}», «[số điện thoại]»; whole where it is closed. In brackets two
+     * letters stand together before any digit; nothing before them is read twice, for a text may hold thousands of «[».
+     */
+    private const string BLANK = '~\{\{[^{}]*+\}\}|\{%[^%{}]*+%\}|\{\{|\}\}|\{%|\[(?:[^\]\d\p{L}]++|\p{L}(?!\p{L}))*+\p{L}[^\]]*+\]~u';
 
     private const string SERVICE = '/(?<![\p{L}\d])(?:Anthropic|Claude|OpenAI|ChatGPT)(?![\p{L}\d])/iu';
 

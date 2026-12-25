@@ -15,6 +15,10 @@ use App\Modules\Shared\Ai\Content\SpokenNumbers;
  * «ba cách») among them: here is a text to compare them with. A certificate or standard, which
  * PostFigures always lists, is told here by its name: one that stands in both texts is neither. Pure and
  * stateless.
+ *
+ * @phpstan-import-type Known from PostFigures
+ *
+ * @phpstan-type KnownFigures array{figures: Known, certificates: list<string>}
  */
 final class EditFigures
 {
@@ -27,16 +31,18 @@ final class EditFigures
     /**
      * The figures of $text that $known does not hold, for a person to read again, and every day, month and
      * quarter in words that $source, the text it was made from, has less often. A figure that $known holds only by a
-     * date («bảo hành 12 tháng» by «12 tháng 9») is among them.
+     * date («bảo hành 12 tháng» by «12 tháng 9») is among them. $read is what read() gave for $known, for many texts
+     * compared with the same one.
      *
+     * @param  KnownFigures|null  $read
      * @return list<PostFigure>
      */
-    public static function added(string $known, string $text, ?string $source = null): array
+    public static function added(string $known, string $text, ?string $source = null, ?array $read = null): array
     {
-        $names = array_map(self::name(...), self::certificates($known));
+        $read ??= self::read($known);
         $figures = array_values(array_filter(
-            PostFigures::unsupported($known, [$text], counts: true, sure: true),
-            static fn (PostFigure $figure): bool => ! self::isCertificate($figure) || ! in_array(self::name($figure), $names, true),
+            PostFigures::unsupported($read['figures'], [$text], counts: true, sure: true),
+            static fn (PostFigure $figure): bool => ! self::isCertificate($figure) || ! in_array(self::name($figure), $read['certificates'], true),
         ));
         $told = array_map(mb_strtolower(...), array_column(SpokenNumbers::names(implode("\n", array_column($figures, 'words'))), 'words'));
         foreach (PostFigures::names($text, $source ?? $known) as $words) {
@@ -46,6 +52,16 @@ final class EditFigures
         }
 
         return $figures;
+    }
+
+    /**
+     * What a text holds that others are compared with: its figures and the names of its certificates.
+     *
+     * @return KnownFigures
+     */
+    public static function read(string $known): array
+    {
+        return ['figures' => PostFigures::known($known, true), 'certificates' => array_map(self::name(...), self::certificates($known))];
     }
 
     /**
