@@ -11877,7 +11877,7 @@
     "admin.psites.mc_count": "{1} :count connection in use|[2,*] :count connections in use",
     "admin.psites.mc_none": "No connection in use",
     "admin.psites.mc_count_failed": "The connections could not be counted. Press “View and withdraw” to try again.",
-    "admin.psites.mc_note": "Platform staff let Claude Code read its content, add drafts and add redirects. A connection withdrawn here loses its access at once.",
+    "admin.psites.mc_note": "Platform staff let Claude Code read this website’s content, add drafts and add redirects. A connection withdrawn here loses its access at once.",
     "admin.psites.mc_open": "View and withdraw",
     "admin.psites.mc_site": "Website :name",
     "admin.psites.mc_close": "Close the Claude Code connections box",

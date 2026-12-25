@@ -268,7 +268,7 @@ it('says in words that the account behind a connection is gone', function (): vo
     connDialog($this->user)->call('open')->assertSee('Người tạo: người không còn tài khoản');
 });
 
-it('lists fifty at most, those in use first, and says how many there are', function (): void {
+it('lists fifty at most, those not stopped first, and says how many there are', function (): void {
     foreach (range(1, 30) as $minutes) {
         connRow($this->user, ['created_at' => now()->subMinutes($minutes)]);
         connRow($this->user, ['created_at' => now()->subHour(), 'revoked_at' => now()->subMinutes($minutes)], ['revoked' => true]);
