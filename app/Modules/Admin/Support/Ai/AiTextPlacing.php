@@ -20,6 +20,8 @@ use App\Modules\Shared\Ai\Editing\EditText;
  *  - A new text is in the form already only where it belongs: at the place of its passage or NEAR it, as far more
  *    as the text grew or shrank, and never in a passage that stood in the text before. Texts are compared by what
  *    a reader sees, since a form may write the markup anew.
+ *  - An added text that a person went on with is theirs from then on: left alone like any passage typed over, never
+ *    put in a second time. One that is gone goes in again: taken back and deleted look the same here.
  *
  * Holds values only.
  *
@@ -135,7 +137,8 @@ final readonly class AiTextPlacing
     }
 
     /**
-     * Behind which passage the added text $change goes, null when its passage is not found, and whether it is there.
+     * Behind which passage the added text $change goes, and whether it is there; null when its passage is not found,
+     * or a person went on with the text.
      *
      * @param  Change  $change
      * @param  list<Change>  $results
@@ -167,7 +170,57 @@ final readonly class AiTextPlacing
             $at++;
         }
 
-        return [$at, $this->holds(array_slice($this->now, $at + 1, $most + self::NEAR), $news)];
+        $next = array_slice($this->now, $at + 1, $most + self::NEAR);
+        if ($this->holds($next, $news)) {
+            return [$at, true];
+        }
+        unset($results[$key]);
+
+        return [$this->wentOn($next, $news, $results) ? null : $at, false];
+    }
+
+    /**
+     * Whether a new passage among $passages is an added text of $lines that a person changed: one line of it stands
+     * there still, one with half of its words, or one that goes on from all of it, two words at least. The other
+     * texts of the run are not taken for it.
+     *
+     * @param  list<Passage>  $passages
+     * @param  list<string>  $lines
+     * @param  array<int, Change>  $others
+     */
+    private function wentOn(array $passages, array $lines, array $others): bool
+    {
+        $known = array_merge(...array_map(static fn (array $other): array => self::linesOf($other['now']), array_values($others)));
+        foreach (array_filter($passages, $this->isNew(...)) as $passage) {
+            foreach (array_diff(self::linesOf($passage->text), $known) as $line) {
+                if (array_any($lines, static fn (string $own): bool => self::isOf($line, $own))) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** Whether $line is $own as a person changed it. */
+    private static function isOf(string $line, string $own): bool
+    {
+        [$has, $words] = [self::wordsOf($line), self::wordsOf($own)];
+
+        return $words !== [] && (2 * count(array_intersect($words, $has)) >= max(count($words), count($has))
+            || (count($words) > 1 && str_contains(mb_strtolower($line), mb_strtolower($own))));
+    }
+
+    /**
+     * The words of a line, each once; a sign of a language written without spaces is a word.
+     *
+     * @return list<string>
+     */
+    private static function wordsOf(string $line): array
+    {
+        preg_match_all('/[\p{Han}\p{Hiragana}\p{Katakana}]|[\p{L}\p{M}\p{N}]+/u', mb_strtolower($line), $found);
+
+        return array_values(array_unique($found[0]));
     }
 
     /**

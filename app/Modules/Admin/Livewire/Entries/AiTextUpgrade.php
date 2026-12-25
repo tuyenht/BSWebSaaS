@@ -105,9 +105,7 @@ class AiTextUpgrade extends Component
         $this->dropped = ! $this->coming;
         $this->back = $view !== null && $view['status'] === AiTextStatus::Done->value && $this->answer['there'] === [] && ! in_array(self::mark($view), self::shownEnds(), true);
         $this->shown = true;
-        if ($view !== null && ! AiPostDrafts::isAt($this->answer['state'], $view)) {
-            $this->landed();   // it went on since the editor looked
-        }
+        $this->lookAnew($view);
     }
 
     /** The editor answered: a run began, or why not; the box draws what there is now. */
@@ -116,7 +114,7 @@ class AiTextUpgrade extends Component
     {
         $this->notice = '';
         $this->back = false;
-        $this->look();
+        $this->lookAnew($this->look());
     }
 
     /** The kept texts are in the form. */
@@ -247,6 +245,14 @@ class AiTextUpgrade extends Component
         $this->seen = $view === null ? null : AiTextRuns::state($view);
         $this->ended = count(array_filter($view['jobs'] ?? [], static fn (array $job): bool => $job['state'] !== 'waits'));
         $this->coming = array_any($view['jobs'] ?? [], static fn (array $job): bool => $job['coming']);
+    }
+
+    /** @param  RunView|null  $view */
+    private function lookAnew(?array $view): void
+    {
+        if ($view !== null && ! AiPostDrafts::isAt($this->answer['state'], $view)) {
+            $this->landed();   // it went on since the editor looked
+        }
     }
 
     /** What the run brought is held against the form, once nothing is under way. */

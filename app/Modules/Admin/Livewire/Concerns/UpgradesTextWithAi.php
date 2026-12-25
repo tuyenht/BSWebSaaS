@@ -36,7 +36,8 @@ use Livewire\Attributes\On;
  *    An AI text of the writer that stood there keeps its own way back under it.
  *  - After «Xong» the box offers the jobs again, for exactly the state of the run that was closed (`passed`): a part
  *    that lands and is charged later is shown first, and so is the run when its texts leave the form as a whole
- *    (showUpgradeAgain) or when one was taken back in the writing area, so that the text before it stands there again.
+ *    (showUpgradeAgain) or when one is gone from it, taken back or deleted: the two look the same, and a text paid
+ *    for is rather shown once more than lost. One the person went on with is theirs, and shown no more.
  *
  * @phpstan-import-type Offer from AiTextOffer
  *
@@ -49,7 +50,7 @@ trait UpgradesTextWithAi
      * Null until the first press. no: how often it was answered; code, said: why the last start or insert was not
      * done, and its sentence ('' when it was); clash: the changes whose passage is another one in the form now; there: those the form
      * holds; settled: nothing of the run waits for the person, while it is still at state (AiTextRuns::state);
-     * passed: the state the person closed with «Xong» here, null once its texts may be out of the form; in: those
+     * passed: the state the person closed with «Xong» here, null once one of its texts may be out of the form; in: those
      * the form held at that moment.
      *
      * @var Upgrade|null
@@ -263,7 +264,7 @@ trait UpgradesTextWithAi
                 $next['clash'] = array_column($taken['left'], 'key');
                 $next['there'] = $taken['there'];
                 if (array_intersect($taken['put'], $next['in']) !== []) {
-                    $next['passed'] = null;   // it was in the form, and what it replaced stands there again
+                    $next['passed'] = null;   // it was in the form and is gone
                 }
                 $next['settled'] = array_all($view['changes'], static fn (array $change): bool => ! $change['kept'] || in_array($change['key'], $taken['there'], true));
             }

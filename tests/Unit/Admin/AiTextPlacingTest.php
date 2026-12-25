@@ -80,6 +80,27 @@ it('says there only of a text that stands where it belongs, never of the same wo
         ->and(atlPut($read, ['một', 'thêm', 'mới', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy'], [atlChange($read, 0, 'mới')])['there'])->toBe(['0']);
 });
 
+it('puts an added text in no second time once a person went on with it, and again when it is gone', function (): void {
+    $read = ['mở', 'cuối'];
+    $end = "Liên hệ ngay\nGọi chúng tôi hôm nay để được tư vấn";
+    $changes = [atlChange($read, 1, $end, 'outro'), atlChange($read, 1, 'Phần thêm về bảo hành máy', 'sections')];
+    $left = ['put' => [], 'there' => ['1'], 'left' => [['key' => '0', 'why' => 'changed']]];
+    foreach (["Liên hệ ngay\nGọi chúng tôi hôm nay (0900 000 000) để được tư vấn", 'Gọi chúng tôi hôm nay để được tư vấn', "Liên hệ ngay\nLời của riêng tôi", 'Liên hệ ngay với xưởng, trong giờ làm việc và cả cuối tuần', 'gọi hôm nay để tư vấn nhé'] as $own) {
+        expect(atlPut($read, $form = ['mở', 'cuối', 'Phần thêm về bảo hành máy', $own], $changes))->toBe(['texts' => $form, ...$left]);
+    }
+
+    // gone, with a text of the person's own in its place, or with another text of the run alone
+    expect(atlPut($read, ['mở', 'cuối', 'Phần thêm về bảo hành máy', 'Một câu khác hẳn'], $changes)['put'])->toBe(['0'])
+        ->and(atlPut($read, ['mở', 'cuối', 'Phần thêm về bảo hành máy'], $changes)['put'])->toBe(['0']);
+});
+
+it('knows an added text a person went on with in a language without spaces', function (): void {
+    $read = ['開始', '終わり'];
+    $changes = [atlChange($read, 1, '今日お問い合わせください', 'outro')];
+
+    expect(atlPut($read, ['開始', '終わり', '今日ぜひお問い合わせください'], $changes)['left'])->toBe([['key' => '0', 'why' => 'changed']]);
+});
+
 it('names a text given back after it was taken, and not one that never went in', function (): void {
     $read = ['mở', 'cuối'];
     $changes = [atlChange($read, 0, 'mở mới', kept: false), atlChange($read, 1, 'cuối mới', kept: false)];

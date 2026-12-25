@@ -793,11 +793,29 @@ it('shows the texts of a page again once a pasted page code or a template stands
     }],
 ]);
 
-it('offers the jobs, not the closed texts, to a person who went on typing in one of them', function (): void {
-    [$editor, $box] = aubDone($this->user, aubEntry(), ['polish']);
+it('offers the jobs, not the closed texts, to a person who went on typing in one of them', function (string $job): void {
+    [$editor, $box] = aubDone($this->user, $post = aubEntry(), [$job]);
+    $was = $editor->get('bodyHtml');
     aubPut($editor, $box)->assertDispatched('ai-upgrade-put');
-    aubOn(fn () => $editor->set('bodyHtml', str_replace('mới1', 'mới1 và chữ của tôi', $editor->get('bodyHtml'))));
-    expect($editor->get('bodyHtml'))->toContain('chữ của tôi')->and(aubReopened($editor, $this->user)->viewData('step'))->toBe('pick');
+    $new = trim((string) json_decode((string) aubRow()->results, true)[0]['now']);
+    $word = strtok($new, " \n");
+    expect($word)->toBeString()->not->toBe('')->and($editor->get('bodyHtml'))->not->toBe($was)->toContain($word);
+    aubOn(fn () => $editor->set('bodyHtml', $typed = str_replace($word, $word.' nhé', $editor->get('bodyHtml'))));
+    expect($editor->get('bodyHtml'))->toContain($word.' nhé')->and(aubReopened($editor, $this->user)->viewData('step'))->toBe('pick');
+
+    // the page loaded anew, that text saved: «Xong» puts it in no second time
+    $next = aubEditor($this->user, ['ulid' => $post]);
+    aubOn(fn () => $next->set('bodyHtml', $typed)->call('openBodyAi'));
+    $box = aubBox($next, $this->user);
+    aubPut($next, $box);
+    expect($next->get('bodyHtml'))->toBe($typed)->and($next->get('upgrade')['clash'])->not->toBe([]);
+})->with(['polish', 'outro']);
+
+it('asks the editor again when the run went on before its answer was read', function (): void {
+    [$editor, $box] = aubDone($this->user, aubEntry(), ['polish']);
+    aubOn(fn () => $box->dispatch('ai-upgrade-answered')->assertNotDispatched('ai-upgrade-landed'));
+    DB::connection('pgsql_admin')->table('ai_text_runs')->increment('words_charged');
+    aubOn(fn () => $box->dispatch('ai-upgrade-answered')->assertDispatched('ai-upgrade-landed'));
 });
 
 it('runs nothing again while the part under way at the stop may still come in', function (): void {
