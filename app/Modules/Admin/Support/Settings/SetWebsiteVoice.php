@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\Ai\AiSiteVoice;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Ai\Content\PostText;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
@@ -28,7 +29,7 @@ use Illuminate\Support\Facades\Gate;
  */
 final readonly class SetWebsiteVoice
 {
-    public function __construct(private AiPostDrafts $drafts) {}
+    public function __construct(private AiPostDrafts $drafts, private EdgeCachePause $edge) {}
 
     /**
      * @param  array<array-key, mixed>  $notes  as a form sends them
@@ -44,7 +45,8 @@ final readonly class SetWebsiteVoice
         }
         $notes = self::read($notes);
 
-        $changed = SettingsWrite::run(AiSiteVoice::KEY, function () use ($on, $notes): bool {
+        // no page a visitor sees reads it, so nothing is purged at the edge
+        $changed = $this->edge->during(fn (): bool => SettingsWrite::run(AiSiteVoice::KEY, function () use ($on, $notes): bool {
             $row = SiteSetting::query()->where('group_name', AiSiteVoice::GROUP)->where('key', AiSiteVoice::KEY)->lockForUpdate()->first();
             $was = Cast::arr($row?->value);
             $same = $row !== null && ($was['notes'] ?? null) === $notes;
@@ -60,7 +62,7 @@ final readonly class SetWebsiteVoice
             ]]);
 
             return true;
-        });
+        }));
 
         if ($changed) {
             Audit::record('settings.ai_voice.changed', ['meta' => ['on' => $on, 'notes' => count($notes)]]);

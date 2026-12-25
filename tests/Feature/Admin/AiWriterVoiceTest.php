@@ -28,6 +28,8 @@ use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenOutline;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
 use App\Modules\Shared\Contracts\PostWriter;
+use App\Modules\Shared\Support\SiteSearchWords;
+use App\Modules\Storefront\EdgeCache\PurgeEdgeLine;
 use App\Modules\Tenancy\Context\SiteSettings;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
@@ -298,6 +300,27 @@ it('looks for the newest no further than two thousand posts, along the posts lis
     expect($under)->toBe([['Limit', 'Backward', false]]);
 });
 
+it('looks for a word of the topic no further than the two thousand newest posts that hold it', function (): void {
+    $legal = awvCategory(LegalDocumentSection::KEY);
+    awvPost('Bài thường');
+    // newer posts, closed to the member, that hold both words outside their title
+    $holding = static function (int $from, int $to) use ($legal): void {
+        awvOn(function () use ($from, $to, $legal): void {
+            DB::insert("with made as (
+                insert into entries (site_id, ulid, type, status, published_at, meta, created_at, updated_at)
+                select 1, 'AWH'||lpad(i::text, 23, '0'), 'post', 'published', now() - i * interval '1 minute', '{}', now(), now() from generate_series(?::int, ?::int) i returning id
+            ), filed as (insert into entry_taxonomies (site_id, entry_id, taxonomy_id, position) select 1, id, ?, 0 from made)
+            insert into entry_search_words (site_id, locale, word, entry_id, weight)
+                select 1, 'vi', needle.word, made.id, ? from made cross join jsonb_array_elements_text(?::jsonb) as needle (word)",
+                [$from, $to, $legal, SiteSearchWords::SUMMARY, json_encode(SiteSearchWords::sequence('Bài thường'))]);
+        });
+    };
+    $holding(1, 1999);
+    expect(awvNear($this->user, 'Bài thường'))->toBe(['Bài thường']);
+    $holding(2000, 2000);
+    expect(awvNear($this->user, 'Bài thường'))->toBe([]);
+});
+
 it('offers no legal document and no post of a section the member may not view', function (): void {
     awvPost('Bài thường');
     awvPost('Nghị định', category: awvCategory(LegalDocumentSection::KEY));
@@ -557,6 +580,29 @@ it('saves and deletes the website\'s notes for who may manage the settings alone
     expect(awvOn(fn (): bool => SiteSetting::query()->where('group_name', 'ai')->exists()))->toBeFalse()
         ->and(array_column($lines(), 0))->toBe(['settings.ai_voice.changed', 'settings.ai_voice.changed', 'settings.ai_voice.deleted'])
         ->and(implode('', array_column($lines(), 1)))->not->toContain('Câu ngắn');
+});
+
+it('purges nothing at the edge when the notes are saved, switched off or deleted', function (): void {
+    $manager = awvMember(['settings.manage'], 'manager-awv');
+    $edge = edgeCacheRecorder();
+    awvOn(function () use ($manager): void {
+        $this->actingAs($manager);
+        app(SetWebsiteVoice::class)->handle(true, ['Câu ngắn.']);
+        app(SetWebsiteVoice::class)->handle(false, ['Câu ngắn.']);
+    });
+    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBe(['on' => false, 'notes' => ['Câu ngắn.']]);
+    awvOn(function () use ($manager): void {
+        $this->actingAs($manager);
+        app(DeleteWebsiteVoice::class)->handle();
+    });
+
+    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBeNull()
+        ->and($edge->calls)->toBe([])
+        ->and(Queue::pushed(PurgeEdgeLine::class))->toBeEmpty();
+
+    // a settings write a visitor's page reads does ask for one
+    awvOn(fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'seo', 'key' => 'config'], ['value' => ['template' => '%tieu-de%']]));
+    expect(count($edge->calls) + Queue::pushed(PurgeEdgeLine::class)->count())->toBe(1);
 });
 
 it('saves no notes for a website that may not have AI write posts, and deletes them all the same', function (): void {

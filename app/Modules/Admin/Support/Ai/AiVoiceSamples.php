@@ -27,7 +27,8 @@ use Illuminate\Support\Str;
  *
  * near() is one statement and reads no body. What it weighs is bounded however many posts the website has: among its
  * newest NEWEST posts by date, whatever their state, the first WINDOW on the website in a section open to the member,
- * and for each of the topic's words the newest WINDOW with that word in their title (entry_search_words). The language
+ * and for each of the topic's words, among the newest NEWEST posts that hold it anywhere, the first WINDOW with it in
+ * their title (entry_search_words: its key gives them in order, the weight is in no index). The language
  * and the member's own categories are asked of these alone. A post past both is not offered unless it is ticked: a
  * website whose newest NEWEST posts are all closed to the member is offered those near the topic alone. Every table
  * names the website besides RLS. Runs in the website's context. Holds no state.
@@ -41,7 +42,7 @@ final readonly class AiVoiceSamples
 
     private const int WINDOW = 200;
 
-    /** The most posts walked for the newest: the index of the posts list gives them in order, and only they are asked for LIVE. */
+    /** The most posts walked for the newest, and the most walked for one word of the topic: an index gives both in order. */
     private const int NEWEST = 2000;
 
     /** The words of the topic a title must share to be called near it; all of them when the topic has fewer. */
@@ -84,9 +85,12 @@ final readonly class AiVoiceSamples
                 select h.entry_id as id, count(*) as n
                 from jsonb_array_elements_text(?::jsonb) as needle (word)
                 cross join lateral (
-                    select w.entry_id from entry_search_words w
-                    where w.site_id = ? and w.locale = ? and w.word = needle.word collate "C" and w.weight = ?
-                    order by w.entry_id desc limit ?
+                    select having_it.entry_id from (
+                        select w.entry_id, w.weight from entry_search_words w
+                        where w.site_id = ? and w.locale = ? and w.word = needle.word collate "C"
+                        order by w.entry_id desc limit ?
+                    ) having_it where having_it.weight = ?
+                    order by having_it.entry_id desc limit ?
                 ) h
                 group by h.entry_id order by count(*) desc, h.entry_id desc limit ?
             ), newest as materialized (
@@ -106,7 +110,7 @@ final readonly class AiVoiceSamples
             )) and e.ulid <> ? and '.$open['where'].'
             order by case when '.$named.' then 0 else 1 end, coalesce(hits.n, 0) desc, e.published_at desc nulls last, e.id desc limit ?',
             [
-                ...$open['closed'], json_encode($words, JSON_THROW_ON_ERROR), $site, $locale, SiteSearchWords::TITLE, self::WINDOW, self::WINDOW,
+                ...$open['closed'], json_encode($words, JSON_THROW_ON_ERROR), $site, $locale, self::NEWEST, SiteSearchWords::TITLE, self::WINDOW, self::WINDOW,
                 $site, self::NEWEST, self::WINDOW, $locale, $site, $site, ...$keptNames, $not ?? '', ...$open['own'], ...$names, PostVoice::SAMPLES,
             ],
         );
