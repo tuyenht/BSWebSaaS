@@ -11892,6 +11892,7 @@
     "admin.psites.mc_used": "Dùng lần cuối: :at",
     "admin.psites.mc_never_used": "Chưa dùng lần nào",
     "admin.psites.mc_stopped": "Đã thu hồi",
+    "admin.psites.mc_expired": "Hết hạn truy cập",
     "admin.psites.mc_stopped_at": "Thu hồi lúc :at",
     "admin.psites.mc_stopped_by": "Thu hồi lúc :at · bởi :name (nhân viên nền tảng)",
     "admin.psites.mc_just_stopped": "Vừa thu hồi · không còn quyền",

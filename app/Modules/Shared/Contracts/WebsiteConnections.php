@@ -24,6 +24,7 @@ use Throwable;
  *     created_at: CarbonImmutable|null,
  *     used_at: CarbonImmutable|null,
  *     open: bool,
+ *     works: bool,
  *     stopped_at: CarbonImmutable|null,
  *     stopped_by: string|null,
  * }
@@ -46,6 +47,7 @@ interface WebsiteConnections
      * Times are in the website's time zone. `app` is a name the application gave itself: plain text, cut, null
      * when it gave none. `by` is who allowed it, null when that account is gone. `scopes` are the words of the
      * language keys `mcp.scope.<word>.name`. `stopped_by` is null when no person stopped it.
+     * `works` says whether openCount() counts it: one that is open and does not work holds no token that is still good.
      *
      * @return array{rows: list<ListedConnection>, total: int} total: how many there are, listed or not
      *

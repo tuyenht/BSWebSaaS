@@ -49,7 +49,7 @@ final class ConnectionsDialog extends Component
     #[Locked]
     public string $list = 'loading';
 
-    /** @var list<array{ulid: string, app: string, who: string, made: string, scopes: string, last: string, open: bool}> */
+    /** @var list<array{ulid: string, app: string, who: string, made: string, scopes: string, last: string, open: bool, works: bool}> */
     #[Locked]
     public array $rows = [];
 
@@ -216,7 +216,7 @@ final class ConnectionsDialog extends Component
      * One connection in the words of the list.
      *
      * @param  ListedConnection  $row
-     * @return array{ulid: string, app: string, who: string, made: string, scopes: string, last: string, open: bool}
+     * @return array{ulid: string, app: string, who: string, made: string, scopes: string, last: string, open: bool, works: bool}
      */
     private function shown(array $row): array
     {
@@ -234,6 +234,7 @@ final class ConnectionsDialog extends Component
                 default => __('admin.psites.mc_never_used'),
             }),
             'open' => $row['open'],
+            'works' => $row['works'],
         ];
     }
 
@@ -246,7 +247,7 @@ final class ConnectionsDialog extends Component
     /**
      * The listed connection $ulid, while it is not stopped.
      *
-     * @return array{ulid: string, app: string, who: string, made: string, scopes: string, last: string, open: bool}|null
+     * @return array{ulid: string, app: string, who: string, made: string, scopes: string, last: string, open: bool, works: bool}|null
      */
     private function row(string $ulid): ?array
     {

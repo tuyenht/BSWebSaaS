@@ -151,7 +151,7 @@ it('says on the website\'s page how many connections are in use, and counts no o
     expect(app(CurrentSite::class)->hasId())->toBeFalse();
 });
 
-it('counts only what can still work, and lists the rest with a way to stop it', function (?array $token, bool $renewal): void {
+it('counts only what can still work, and lists the rest with a word for it and a way to stop it', function (?array $token, bool $renewal): void {
     $ulid = connRow($this->user, token: $token);
     if ($renewal) {
         $admin = DB::connection('pgsql_admin');
@@ -159,8 +159,11 @@ it('counts only what can still work, and lists the rest with a way to stop it', 
     }
 
     connPage($this->user)->assertSee($renewal ? '1 kết nối đang dùng' : 'Chưa có kết nối nào đang dùng');
-    connDialog($this->user)->call('open')->assertSeeHtml('id="ws-mc-stop-'.$ulid.'"')
-        ->call('ask', $ulid)->call('stop')->assertSee('Vừa thu hồi · không còn quyền');
+    $dialog = connDialog($this->user)->call('open')->assertSeeHtml('id="ws-mc-stop-'.$ulid.'"');
+    $renewal ? $dialog->assertDontSee('Hết hạn truy cập') : $dialog->assertSee('Hết hạn truy cập');
+    // a stopped one is only that, whatever its token was
+    $dialog->call('ask', $ulid)->call('stop')->assertSee('Vừa thu hồi · không còn quyền')->assertSee('Đã thu hồi')->assertDontSee('Hết hạn truy cập')
+        ->call('open')->assertSee('Đã thu hồi')->assertDontSee('Hết hạn truy cập');
     expect(connStored($ulid)->revoked_at)->not->toBeNull();
 })->with([
     'allowed, but its code was never traded' => [null, false],
@@ -230,7 +233,7 @@ it('reads nothing before it is opened, then lists what is in use before what was
             'Quyền: Xem nội dung website · Thêm bài và trang ở dạng bản nháp · Thêm chuyển hướng từ đường dẫn cũ', 'Dùng lần cuối: 18/12/2026 10:52'])
         ->assertSeeHtmlInOrder(['Đã thu hồi', 'Thu hồi lúc 14/12/2026 17:40', 'Thu hồi lúc 13/12/2026 17:40', 'Thu hồi lúc 12/12/2026 17:40 · bởi Phạm Lan (nhân viên nền tảng)'])
         ->assertSeeHtml('id="ws-mc-stop-'.$old.'"')->assertDontSeeHtml('id="ws-mc-stop-'.$stoppedLast.'"')->assertDontSeeHtml('id="ws-mc-stop-'.$ended.'"')
-        ->assertDontSee($this->user->email);
+        ->assertDontSee('Hết hạn truy cập')->assertDontSee($this->user->email);
     expect(app(CurrentSite::class)->hasId())->toBeFalse();
 });
 
@@ -584,6 +587,7 @@ it('says it in each language, with every value filled in', function (string $loc
     app()->setLocale($locale);
     $ulid = connRow($this->user, ['last_used_at' => now()]);
     connRow($this->user, ['revoked_at' => now(), 'revoked_by_id' => $this->user->id], ['revoked' => true]);
+    connRow($this->user, token: null);
     $faces = [connPage($this->user)->html(), ($dialog = connDialog($this->user)->call('open'))->html(), $dialog->call('ask', $ulid)->html(), $dialog->call('stop')->html()];
 
     foreach ($faces as $html) {
