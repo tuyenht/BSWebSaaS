@@ -15540,7 +15540,7 @@
     "mcp.tool.source_moved": "Website cũ đang chuyển người xem sang địa chỉ khác: :host.",
     "mcp.tool.source_moved_away": "Website cũ đang chuyển người xem sang một nơi khác không đọc được.",
     "mcp.tool.old_site_unreachable": "Không kết nối được với website cũ. Có thể website đó đang gặp sự cố.",
-    "mcp.tool.old_site_refused": "Website cũ không cho đọc nội dung. Người quản lý website đó cần mở quyền này.",
+    "mcp.tool.old_site_refused": "Không đọc được nội dung website cũ: website đó không chạy WordPress, hoặc đang chặn việc đọc nội dung. Nếu là WordPress, hãy nhờ người quản lý mở quyền này.",
     "mcp.tool.old_site_busy": "Website cũ đang quá tải và yêu cầu chờ một lúc.",
     "mcp.tool.answer_unreadable": "Không đọc được nội dung website cũ gửi về.",
     "mcp.tool.answer_too_big": "Nội dung website cũ gửi về quá lớn, không đọc được.",

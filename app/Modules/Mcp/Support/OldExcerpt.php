@@ -9,12 +9,15 @@ use App\Modules\Cms\Validation\EntryContentRules;
 /**
  * The excerpt of an old item as its draft gets it. WordPress makes one for a post that has none, from the first 55
  * words of its text, and marks the cut with «[…]»: that mark goes, and what is longer than the editor takes is
- * shortened at a word and ends in «…». One without the mark was written by a person and stays as it is, too long
- * or not. `isShortened`: words were lost here, beside those WordPress left out.
+ * shortened at a word and ends in «…». Many themes mark the cut with a bare «…» instead, as a person may end a
+ * sentence: such a one is shortened only when it is too long to keep. One that ends in no mark was written by a
+ * person and stays as it is, too long or not. `isShortened`: words were lost here, beside those WordPress left out.
  */
 final readonly class OldExcerpt
 {
     private const string MARK = '/\[(?:…|\.\.\.|&hellip;)\]\s*+\z/u';
+
+    private const string BARE_MARK = '/(?:…|\.{3})\s*+\z/u';
 
     /** Letters of a language that puts no space between its words: a text may be cut between any two of them. */
     private const string NO_SPACES = '\p{sc:Han}\p{sc:Hiragana}\p{sc:Katakana}\p{sc:Thai}\p{sc:Lao}\p{sc:Khmer}\p{sc:Myanmar}';
@@ -24,7 +27,7 @@ final readonly class OldExcerpt
     public static function of(string $excerpt): self
     {
         $text = preg_replace(self::MARK, '', $excerpt) ?? $excerpt;
-        if ($text === $excerpt) {
+        if ($text === $excerpt && (mb_strlen($excerpt) <= EntryContentRules::EXCERPT_MAX || preg_match(self::BARE_MARK, $excerpt) !== 1)) {
             return new self($excerpt, false);
         }
         // far more than is kept of it: a text of any length is not looked through to its end

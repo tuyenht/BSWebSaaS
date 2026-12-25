@@ -15540,7 +15540,7 @@
     "mcp.tool.source_moved": "旧网站会把访客转到另一个地址：:host",
     "mcp.tool.source_moved_away": "旧网站会把访客转到另一个无法读取的位置。",
     "mcp.tool.old_site_unreachable": "无法连接旧网站，它可能暂时无法访问。",
-    "mcp.tool.old_site_refused": "旧网站不允许读取内容，需要由其管理人员开放权限。",
+    "mcp.tool.old_site_refused": "无法读取旧网站的内容：该网站不是用 WordPress 搭建的，或限制了读取。如果是 WordPress，请联系其管理人员开放权限。",
     "mcp.tool.old_site_busy": "旧网站当前繁忙，请过一会儿再试。",
     "mcp.tool.answer_unreadable": "无法读取旧网站返回的内容。",
     "mcp.tool.answer_too_big": "旧网站返回的内容过大，无法读取。",

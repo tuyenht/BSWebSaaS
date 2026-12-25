@@ -15540,7 +15540,7 @@
     "mcp.tool.source_moved": "The old website sends visitors to another address: :host.",
     "mcp.tool.source_moved_away": "The old website sends visitors to another place that cannot be read.",
     "mcp.tool.old_site_unreachable": "The old website could not be reached. It may be down at the moment.",
-    "mcp.tool.old_site_refused": "The old website does not let its content be read. Whoever looks after it needs to allow this.",
+    "mcp.tool.old_site_refused": "The content of the old website could not be read: it does not run on WordPress, or it blocks reading. If it is WordPress, ask whoever looks after it to allow this.",
     "mcp.tool.old_site_busy": "The old website is busy and asks to be left alone for a while.",
     "mcp.tool.answer_unreadable": "What the old website sent back could not be read.",
     "mcp.tool.answer_too_big": "What the old website sent back is too large to read.",
