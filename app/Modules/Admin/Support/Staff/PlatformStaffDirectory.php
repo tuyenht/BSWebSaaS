@@ -134,13 +134,75 @@ final readonly class PlatformStaffDirectory
         return new PlatformStaffPage($entries, $tabs, $roles, $groups, $anyRole, $matching, array_sum($groups), $page, $pages, $signIns !== null);
     }
 
+    /**
+     * The people (holders of a platform role, never an invitation) whose name or address holds $search,
+     * as page() matches them, each with their highest role, in the order their accounts were made, after
+     * the person $after (their ulid; an unknown one reads from the start). One statement. It checks no
+     * right: the caller has.
+     *
+     * @param  positive-int  $per
+     * @return array{rows: list<array{name: string, email: string, role: string}>, next: string|null}
+     */
+    public function matchingPeople(string $search, int $per, string $after = ''): array
+    {
+        $people = $this->matching($search);
+        if ($people === null) {
+            return ['rows' => [], 'next' => null];
+        }
+        if (preg_match('/^[0-9A-Za-z]{26}$/', $after) === 1) {
+            // the person's account still marks the place when they left the staff meanwhile
+            $people->whereRaw('s.id > coalesce((select a.id from users a where a.ulid = ?), 0)', [$after]);
+        }
+        $rows = $people->select(['s.ulid', 's.name', 's.email', 'h.role'])->orderBy('s.id')->limit($per + 1)->get();
+        $shown = $rows->take($per);
+        $last = $shown->last();
+
+        return [
+            'rows' => array_values($shown->map(fn (object $row): array => [
+                'name' => Cast::string($row->name),
+                'email' => Cast::string($row->email),
+                'role' => Cast::string($row->role),
+            ])->all()),
+            'next' => $rows->count() > $per && $last !== null ? Cast::string($last->ulid) : null,
+        ];
+    }
+
+    /**
+     * How many people matchingPeople() finds for $search, counted up to $cap + 1 at most.
+     *
+     * @param  positive-int  $cap
+     */
+    public function matchingPeopleCountUpTo(string $search, int $cap): int
+    {
+        $people = $this->matching($search);
+
+        return $people === null ? 0 : DB::query()->fromSub($people->select('s.id')->limit($cap + 1), 'm')->count();
+    }
+
+    /** The people `s` (with their highest role in `h`) matching $search; null when nothing is typed, never everyone. */
+    private function matching(string $search): ?Builder
+    {
+        [$matches, $bindings] = $this->matches($search);
+        if ($bindings === []) {
+            return null;
+        }
+
+        return DB::query()->fromSub($this->held(), 'h')->join('users as s', 's.id', '=', 'h.model_id')
+            ->whereRaw('('.$matches.')', $bindings);
+    }
+
+    /** Each holder of a platform role once, with the highest role they hold. */
+    private function held(): Builder
+    {
+        return $this->roster->holders()
+            ->selectRaw('distinct on (m.model_id) m.model_id, r.name as role, r.level')
+            ->orderBy('m.model_id')->orderByDesc('r.level');
+    }
+
     /** Every person and open invitation, one row each, with the same columns. */
     private function everyone(): Builder
     {
-        $held = $this->roster->holders()
-            ->selectRaw('distinct on (m.model_id) m.model_id, r.name as role, r.level')
-            ->orderBy('m.model_id')->orderByDesc('r.level');
-        $people = DB::query()->fromSub($held, 'h')->join('users as u', 'u.id', '=', 'h.model_id')
+        $people = DB::query()->fromSub($this->held(), 'h')->join('users as u', 'u.id', '=', 'h.model_id')
             ->selectRaw('true as is_person, u.id, u.ulid::text as ulid, u.name::text as name, u.email::text as email, h.role::text as role, h.level,'
                 .' (u.two_factor_confirmed_at is not null) as has_app, null::timestamptz as sent_at, null::timestamptz as expires_at, null::boolean as sender_may');
         $invitations = DB::table('platform_invitations as i')

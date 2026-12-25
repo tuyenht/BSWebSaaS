@@ -21,6 +21,8 @@
     answer back; it never opens a prompt by itself.
     The signed-in devices list leaves a support session out: its "Nhân viên hỗ trợ" row and end
     button wait for their design (the server already ends it with "Đăng xuất mọi thiết bị khác").
+    A new password and a new sign-in email give this browser a new session while the page stays: data-csrf
+    carries its form token, which admin-session.js puts where this frame's scripts and Livewire read it.
 --}}
 @php
     $t = fn (string $key, array $replace = []): string => __('admin.account.'.$key, $replace);
@@ -42,7 +44,7 @@
     $providerIcons = ['google' => 'ri-google', 'microsoft' => 'ri-microsoft', 'facebook' => 'ri-facebook-circle', 'yahoo' => 'mail'];
     $groupIcons = ['workflow' => 'ri-git-pull-request', 'lead' => 'ri-mail', 'security' => 'ri-shield-keyhole', 'system' => 'ri-settings-3'];
 @endphp
-<div class="ac-c" data-screen="account" x-data
+<div class="ac-c" data-screen="account" data-csrf="{{ csrf_token() }}" x-data
      x-on:account-focus.window="$nextTick(() => requestAnimationFrame(() => document.getElementById($event.detail.id)?.focus()))">
     @assets
         @vite('resources/css/admin-account.css')
@@ -985,6 +987,9 @@
                     @enderror
                 </div>
             @elseif ($pkStep === 'confirm' && $passkeyTarget !== null)
+                @if ($passkeyConnections > 0)
+                    <x-bs-admin::alert color="warning" icon="ri-plug" role="note">{{ trans_choice('admin.account.dlg_pk_del_connections', $passkeyConnections) }}</x-bs-admin::alert>
+                @endif
                 <p class="ac-rule">{{ $t('dlg_pk_del_text', ['name' => $passkeyTarget['name'], 'host' => $passkeyHost, 'provider' => $passkeyTarget['provider'] ?? $t('pk_provider_unknown')]) }}</p>
             @endif
         @elseif ($dialog === 'email')
