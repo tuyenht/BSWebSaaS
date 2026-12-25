@@ -178,6 +178,11 @@ export function typeParts({ mark }) {
             if (this.sel !== d.i || this.writing || typeof this.names[d.i] !== 'string') {
                 return;
             }
+            if (d.area === true && !own) {
+                this.textFocus(d.i);
+
+                return;
+            }
             const b = this.typeProps(d.i);
             const from = d.card ? this.bound()[d.i] : null;
             if (from) {
@@ -402,6 +407,16 @@ export function typeParts({ mark }) {
         popEdit() {
             this.toast = { text: this.pop?.note ?? '', tone: 'info', seq: ++this.toastSeq };
             this.popOff(false);
+        },
+
+        // a click on the page's formatted text: nothing is typed on the page there, the caret goes into the
+        // text's area in the right panel (admin-text-area.js shows it), in its drawer on a phone
+        textFocus(i) {
+            const area = this.typePanel()?.querySelector(`[data-pb-insp="${i}"] [data-pb-text]`);
+            if (area && this.drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
+                this.openDrawer('right', this.$refs['frame_' + this.shown]);
+            }
+            area?.dispatchEvent(new CustomEvent('bs-text-focus'));
         },
 
         // «Đổi nguồn lấy bài»: the block's own field for it in the right panel (BoundSources names it)

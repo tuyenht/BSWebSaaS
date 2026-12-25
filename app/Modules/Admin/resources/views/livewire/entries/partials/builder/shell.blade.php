@@ -74,9 +74,10 @@
           data-pb-live="{{ $builder['live'] ? '1' : '0' }}" data-pb-save="{{ $builder['save'] ?? '' }}" data-pb-main="{{ $builder['main']['action'] ?? '' }}" data-pb-ask="{{ ($builder['main']['live'] ?? false) ? ($preflight['ask'] ?? '') : 0 }}" data-pb-print="{{ $preflight['print'] ?? '' }}" data-pb-parts="{{ $preflight['named'] ?? '' }}" data-pb-soft="{{ ($preflight['soft'] ?? false) ? '1' : '0' }}" data-pb-fault="{{ ($preflight['state'] ?? '') === 'err' ? '1' : '0' }}" data-pb-names="{{ json_encode($pbNames, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) }}" data-pb-icons="{{ json_encode($pbIcons, JSON_THROW_ON_ERROR) }}" data-pb-ids="{{ json_encode($pbIds, JSON_THROW_ON_ERROR) }}" data-pb-bound="{{ json_encode((object) $pbBound, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) }}"></span>
     {{-- the keys are heard on the whole document while the builder is open (key() keeps those of its own
          layer, or with the focus dropped on the page's body); tabindex -1: the focus can be put on the
-         layer itself when what held it went away --}}
+         layer itself when what held it went away. data-bs-builder: there only while the builder covers the
+         frame, so the frame's search leaves Ctrl/⌘+K alone (admin-top-search.js) --}}
     <div class="pb-ov" x-ref="ov" x-show="open" style="display: none" role="dialog" aria-modal="true" aria-labelledby="pb-h1" tabindex="-1"
-         x-bind:data-drawer="drawer" x-on:keydown.document="key($event)" x-on:input="typed($event)" x-on:change="flush()" x-on:pointerdown.capture="flush()" x-on:focusin="focusIn($event)">
+         x-bind:data-bs-builder="open ? '' : null" x-bind:data-drawer="drawer" x-on:keydown.document="key($event)" x-on:input="typed($event)" x-on:change="flush()" x-on:pointerdown.capture="flush()" x-on:focusin="focusIn($event)">
         <div class="pb-scrim" x-on:click="closeDrawer()" aria-hidden="true"></div>
         @include('admin::livewire.entries.partials.builder.toolbar')
         <div class="pb-main">

@@ -360,7 +360,7 @@ final readonly class PromoteAnVinhProductPostsToCatalog
     /**
      * Flattens a post's Page-JSON body to plain HTML for the product's `description`, then passed
      * through RichTextSanitizer like every other write to that column. Only `richtext` blocks
-     * (heading + paragraphs) are understood — the shape SeedAnVinhContent writes for a product
+     * (heading + formatted text or paragraphs) are understood — the shape SeedAnVinhContent writes for a product
      * post; any other block type is skipped, mirroring BlockRenderer's fail-safe "unknown block
      * types render as nothing" convention rather than guessing at a shape.
      *
@@ -382,6 +382,13 @@ final readonly class PromoteAnVinhProductPostsToCatalog
             $heading = $props['heading'] ?? null;
             if (is_string($heading) && $heading !== '') {
                 $html .= '<h3>'.e($heading).'</h3>';
+            }
+
+            // the block's formatted text stands in place of its plain paragraphs
+            if (is_string($props['html'] ?? null)) {
+                $html .= $props['html'];
+
+                continue;
             }
 
             $paragraphs = is_array($props['paragraphs'] ?? null) ? $props['paragraphs'] : [];

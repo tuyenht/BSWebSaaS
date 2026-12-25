@@ -309,16 +309,16 @@ export function markItem(panel, i, list, n, still = () => true) {
 
 /**
  * Part `prop` of block i in the right panel (a line under the block in «Bố cục»): its field, its list or its
- * «Mở trình soạn đầy đủ» marked and scrolled into view, its group opened, like markHint.
+ * writing area marked and scrolled into view, its group opened, like markHint.
  */
 export function markPart(panel, i, prop, still = () => true) {
     const own = `blocks.${i}.props.${prop}`;
 
     return markWith(panel, i, () => {
-        const box = panel.querySelector(`[wire\\:key="list-${i}-${prop}"], [wire\\:key="pv-open-${i}-${prop}"]`);
+        const box = panel.querySelector(`[wire\\:key="list-${i}-${prop}"]`);
         const field = box ? null : Array.from(panel.querySelectorAll('input, textarea, select')).find((el) => Array.from(el.attributes).some((a) => a.name.startsWith('wire:model') && a.value === own));
 
-        return box ?? field?.closest('label, .pb-pic') ?? field ?? null;
+        return box ?? field?.closest('[data-pb-text], label, .pb-pic') ?? field ?? null;
     }, still);
 }
 
@@ -683,7 +683,7 @@ export function builder(cfg) {
         writing: false,
         pv: null,
         pvFrom: null,
-        // opened from one block's «Mở trình soạn đầy đủ» (board 27 blockCtx): «Quay lại bố cục» shows and
+        // opened from one block's «Mở khung lớn» (board 27 blockCtx): «Quay lại bố cục» shows and
         // the bar's «Soạn thảo | Trình dựng» hides
         pvCtx: false,
         pvWait: null,
@@ -1398,7 +1398,10 @@ export function builder(cfg) {
                     this.choose(d.i, d.kb === true);
                     // a pointer's click: the field holding what was under it (and its group), once the form shows
                     const panel = globalThis.document?.getElementById('pb-right');
-                    if (d.kb !== true && panel) {
+                    if (d.kb !== true && d.area === true) {
+                        unmark();
+                        this.textFocus(d.i);
+                    } else if (d.kb !== true && panel) {
                         markHint(panel, d.i, d.hint ?? null, () => this.sel === d.i);
                     } else {
                         unmark();
@@ -2035,7 +2038,7 @@ export function builder(cfg) {
             this.$nextTick(() => (this.drawer === 'right' ? this.$refs.rightClose : this.$root.querySelector(`[data-pb-pick="${was}"]`))?.focus());
         },
 
-        // «Mở trình soạn đầy đủ» on a formatted-text block's panel: «Soạn thảo» in place of the page, the
+        // «Mở khung lớn» on the writing area of a block's panel: «Soạn thảo» in place of the page, the
         // caret in that block's area (board 27 editProseFor). From the bar's «Soạn thảo» (no block, $i
         // null) the focus stays on that button
         async openProse(i, from = null) {
@@ -2107,8 +2110,9 @@ export function builder(cfg) {
         },
 
         // «Quay lại bố cục», or a layout block's card (board 27 pv.onEdit): back to the page, what was
-        // written sent first; from a card with that block chosen and shown
-        async closeProse(sel = null) {
+        // written sent first; from a card with that block chosen and shown; $text («Về Trình dựng» on the card
+        // of a block's text): the caret in that text's area in the panel
+        async closeProse(sel = null, text = false) {
             if (!this.writing) {
                 return;
             }
@@ -2125,6 +2129,11 @@ export function builder(cfg) {
             this.$nextTick(() => {
                 this.fitFrame();
                 this.load();
+                if (text) {
+                    this.textFocus(sel);
+
+                    return;
+                }
                 const pick = this.sel !== null ? this.$root.querySelector(`[data-pb-pick="${this.sel}"]`) : null;
                 (shownEl(from) ? from : shownEl(pick) ? pick : this.$refs.h1fo)?.focus();
             });
@@ -2483,6 +2492,11 @@ export function builder(cfg) {
         // focus dropped on the page's body (a button off while its call was out, a row taken away, a click
         // on an empty part) still acts; a key in any other part of the page is not the builder's.
         key(e) {
+            // while a letter is being composed every key is the keyboard's: Escape takes the letter back, Tab
+            // walks its choices (Safari says so by the key's code only)
+            if (e.isComposing || e.keyCode === 229) {
+                return;
+            }
             const ov = this.$refs.ov;
             const t = e.target;
             const loose = !(t instanceof Element) || t === document.body || t === document.documentElement;

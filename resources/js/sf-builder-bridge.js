@@ -672,8 +672,10 @@ if (nonce && window.parent !== window && error) {
 
             return;
         }
+        // the block's formatted text (themes' about, richtext and richtext_html views): written in the panel's area
+        const area = !!el?.closest?.('.about__text, .about__signature, .richtext > :not(h2), .sf-prose:not(.sf-prose--article)');
         const say = i === chosen && el ? type?.about(i, el, x, y) ?? null : null;
-        send({ type: say && (say.text !== '' || say.card) ? 'text' : 'select', i, ...(say && (say.text !== '' || say.card) ? say : { kb: false }), ...(hint ? { hint } : {}) });
+        send({ type: say && (say.text !== '' || say.card) ? 'text' : 'select', i, ...(say && (say.text !== '' || say.card) ? say : { kb: false }), ...(hint ? { hint } : {}), ...(area ? { area } : {}) });
     };
     // the part that types on the page, loaded once: `type` when it is here; where it cannot be loaded a click
     // on words chooses the block, or keeps it chosen, and marks its field; the editor is told once
