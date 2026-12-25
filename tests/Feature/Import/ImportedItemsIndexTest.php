@@ -11,18 +11,19 @@ use Illuminate\Support\Facades\DB;
 /*
  * The list of a website's imported items is read along (site_id, id), from the last item read on: its cost
  * follows the page, not the rows of other websites. The index is pinned here, and the statement ImportedItems
- * really sends is planned against it as app_user inside the website's context. The test table is small, so the
- * planner is told to avoid a full table read and must then pick an index.
+ * really sends is planned against it as app_user inside the website's context. The test table is small, where
+ * reading a whole website and sorting it is cheap, so the planner is told to do without both: the plan then
+ * shows whether an index gives the rows in order, and which.
  */
 
 beforeEach(function (): void {
     seedTenancy();
-    // 3,000 items of website B, then 300 of website A, 1 in 10 failed
+    // 300 items of website A, 1 in 10 failed, each after fifty of website B: along the ids alone all of them are read
     DB::connection('pgsql_admin')->statement(<<<'SQL'
         insert into import_items (site_id, ulid, item_kind, locale, source_key, source_url, status)
-        select case when g <= 3000 then 2 else 1 end, lpad('i' || g::text, 26, '0'), 'page', 'vi',
+        select case when g % 51 = 0 then 1 else 2 end, lpad('i' || g::text, 26, '0'), 'page', 'vi',
                sha256(convert_to(g::text, 'UTF8')), 'https://old.example/p-' || g, case when g % 10 = 0 then 'failed' else 'created' end
-        from generate_series(1, 3300) g
+        from generate_series(1, 15300) g
         order by g
     SQL);
     DB::connection('pgsql_admin')->statement('analyze import_items');
@@ -46,6 +47,7 @@ function importedItemsPlan(?string $outcome, int $after): array
 
     $plan = DB::transaction(function () use ($sent): array {
         DB::statement('SET LOCAL enable_seqscan = off');
+        DB::statement('SET LOCAL enable_sort = off');
 
         return json_decode((string) array_values((array) DB::selectOne('EXPLAIN (FORMAT JSON) '.$sent[0][0], $sent[0][1]))[0], true)[0]['Plan'];
     });

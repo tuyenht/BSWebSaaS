@@ -23,7 +23,6 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Entitlement\Entitlement;
-use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\JoinClause;
@@ -70,7 +69,7 @@ final readonly class ImportTargets
     {
         return [
             'name' => $this->sites->nameOfCurrent($this->site),
-            'hosts' => $this->hosts(),
+            'hosts' => $this->sites->verifiedHostsOfCurrent($this->site),
             'languages' => array_map(fn (string $code): array => [
                 'code' => $code,
                 'default' => $code === $this->locales->default(),
@@ -80,13 +79,6 @@ final readonly class ImportTargets
             'may' => $this->may($person),
             'room' => $this->room(),
         ];
-    }
-
-    /** @return list<string> the names the website may be served at, its main one first */
-    private function hosts(): array
-    {
-        return Cast::strings(Domain::query()->where('site_id', $this->site->id())->whereNotNull('verified_at')
-            ->orderByDesc('is_primary')->orderBy('id')->pluck('hostname')->all());
     }
 
     /**

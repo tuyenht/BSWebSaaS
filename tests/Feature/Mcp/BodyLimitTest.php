@@ -60,7 +60,7 @@ it('serves a registration, an exchange and a call of exactly the longest length'
     $token = mcpBody('/mcp/oauth/token', 'application/x-www-form-urlencoded', str_pad($form, McpServiceProvider::OAUTH_BODY, '&'))->assertOk()->json('access_token');
 
     mcpBody('/mcp/sites/'.MCP_SITE_A, 'application/json', str_pad('{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}', McpServiceProvider::CALL_BODY), ['HTTP_AUTHORIZATION' => 'Bearer '.$token])
-        ->assertOk()->assertJsonPath('result.tools', []);
+        ->assertOk()->assertJsonPath('result.tools.0.name', 'get_website');
 });
 
 it('counts a refused body against the address, and looks at its length before the connection', function (string $name): void {
