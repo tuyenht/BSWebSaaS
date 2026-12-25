@@ -22,7 +22,7 @@ final class EditFigures
     private const string CLAIM = '/chứng nhận|chứng chỉ|certif|認証|认证|認證/iu';
 
     /** A day, month or quarter in words alone, by itself or in a date. */
-    private const string NAME = '/\A(?:(?:ngày|mùng|mồng|thứ|tháng|quý|chủ|chúa)\s\P{N}*|CN|'.SpokenNumbers::EN_NAME.')\z/iu';
+    private const string NAME = '/\A(?:(?:ngày|mùng|mồng|thứ|tháng|quý|chủ|chúa)\s\P{N}*|CN|rằm|'.SpokenNumbers::EN_NAME.'|'.SpokenNumbers::EN_SHORT.')\z/iu';
 
     /**
      * The figures of $text that $known does not hold, for a person to read again, and every day, month and

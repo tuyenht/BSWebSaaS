@@ -51,8 +51,11 @@ final class SpokenNumbers
     /** The numbers of a name in words, where they count nothing: «đủ thứ hai năm nay», «mỗi tháng hai bên họp» and «thứ bảy, ba người thợ» may. */
     public const string SPOKEN = '/(?<![\p{L}\p{M}\d])(?:(?<!đủ\s)thứ\s+\K'.self::DAY.'(?:'.self::DAYS_BETWEEN.self::DAY.self::DAYS_END.')*|(?<!mỗi\s|hàng\s|hằng\s)(?:tháng|quý)\s+\K'.self::MONTH.'(?:'.self::DAYS_BETWEEN.self::MONTH.self::DAYS_END.')*|(?:mùng|mồng)\s+\K'.self::DAY.'(?:'.self::DATES_BETWEEN.self::DAY.self::DAYS_END.')*|(?<!mỗi\s|một\s|hàng\s|hằng\s)ngày\s+\K(?!một'.self::DAYS_END.')'.self::DAY.self::DAYS_END.'(?:'.self::DATES_BETWEEN.self::DAY.self::DAYS_END.')*)/iu';
 
-    /** The days of the week and the months in English, in the case they are written in: "may" is no month. */
-    public const string EN_NAME = '(?-i:(Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)days?|(January|February|March|April|May|June|July|August|September|October|November|December))(?![\p{L}\p{M}])';
+    /** The days of the week and the months in English, with a capital: "may" is no month. */
+    public const string EN_NAME = '(?-i:(?=[A-Z]))(?i:(Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)days?|(January|February|March|April|May|June|July|August|September|October|November|December))(?![\p{L}\p{M}])';
+
+    /** One end of «Mon-Fri»; alone, three letters are no day. */
+    public const string EN_SHORT = '(?-i:Sun|Mon|Tue|Wed|Thu|Fri|Sat)';
 
     private const array EN_DAYS = ['Sun' => 0, 'Mon' => 2, 'Tues' => 3, 'Wednes' => 4, 'Thurs' => 5, 'Fri' => 6, 'Satur' => 7];
 
@@ -104,7 +107,7 @@ final class SpokenNumbers
         $list = static fn (string $number, string $between): string => $number.'(?:'.$between.$number.')*';
         $names = [];
         // «ngày một đông» and «những ngày năm mới» name no day
-        $date = '(?:mùng|mồng|ngày(?!\s+(?:một\s+(?!tháng|hằng|hàng|đến|tới|và)|năm\s+(?:mới|học|nay|hết|cũ|\d))\p{L}?))';
+        $date = '(?:mùng|mồng|ngày(?!\s+(?:một\s+(?!tháng|hằng|hàng|đến|tới|và|âm|dương)|năm\s+(?:mới|học|nay|hết|cũ|\d))\p{L}?))';
         foreach (['day' => ['thứ', self::DAY], 'date' => [$date, self::DAY], 'month' => ['tháng', self::MONTH], 'quarter' => ['quý', self::MONTH]] as $kind => [$head, $words]) {
             $or = $kind === 'day' ? '|'.$sunday : '';
             // unsupported() lists the whole of a text that a pattern gives up on
@@ -118,9 +121,21 @@ final class SpokenNumbers
         }
         preg_match_all('/(?<![\p{L}\p{M}])'.self::EN_NAME.'/u', $text, $runs, PREG_SET_ORDER);
         foreach ($runs as $run) {
-            $month = strpos('JanFebMarAprMayJunJulAugSepOctNovDec', substr($run[2] ?? '-', 0, 3));
-            $name = $month === false ? 'day '.(self::EN_DAYS[$run[1] ?? ''] ?? 0) : 'month '.(intdiv($month, 3) + 1);
+            $month = strpos('JanFebMarAprMayJunJulAugSepOctNovDec', ucfirst(strtolower(substr($run[2] ?? '-', 0, 3))));
+            $name = $month === false ? 'day '.(self::EN_DAYS[ucfirst(strtolower($run[1] ?? ''))] ?? 0) : 'month '.(intdiv($month, 3) + 1);
             $names[] = ['name' => $name, 'words' => $run[0], 'digits' => false, 'number' => false];
+        }
+        preg_match_all('/(?<![\p{L}\p{M}])'.self::EN_SHORT.'(?=\s*(?:[\-–—]|to\s)\s*'.self::EN_SHORT.'(?![\p{L}\p{M}]))|(?<=[\-–—]|[\-–—]\s|\sto\s)'.self::EN_SHORT.'(?![\p{L}\p{M}])/u', $text, $runs);
+        foreach ($runs[0] as $run) {
+            $day = 0;
+            foreach (self::EN_DAYS as $head => $number) {
+                $day = str_starts_with($head, $run) ? $number : $day;
+            }
+            $names[] = ['name' => 'day '.$day, 'words' => $run, 'digits' => false, 'number' => false];
+        }
+        preg_match_all('/(?<![\p{L}\p{M}])rằm(?![\p{L}\p{M}])/iu', $text, $runs);
+        foreach ($runs[0] as $run) {
+            $names[] = ['name' => 'date 15', 'words' => $run, 'digits' => false, 'number' => false];
         }
 
         return $names;

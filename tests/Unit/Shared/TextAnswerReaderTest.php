@@ -369,6 +369,10 @@ it('takes any other day, month, quarter or rank changed in words, and tells of b
     'days with a wave between them' => ['Xưởng mở thứ hai ~ năm.', 'Xưởng mở thứ hai ~ tư.', ['thứ hai ~ năm'], ['thứ hai ~ tư']],
     'a day named twice' => ['Nhận đơn thứ hai và thứ hai tuần sau, giao thứ sáu.', 'Nhận đơn thứ hai và thứ sáu tuần sau, giao thứ sáu.', ['thứ hai'], ['thứ sáu']],
     'the start of a longer name' => ['Tháng tám giao hàng, hạn chót ngày 20 tháng chín.', 'Tháng mười giao hàng, hạn chót ngày 20 tháng chín và tháng mười một.', ['Tháng tám'], ['Tháng mười', 'tháng mười một']],
+    'a month beside a date said twice' => ['Khai trương ngày 5/9. Giảm giá hết tháng chín.', 'Khai trương ngày 5/9, đón khách từ 5/9. Giảm giá hết tháng mười.', ['tháng chín'], ['tháng mười']],
+    'days in English, in capitals' => ['Xưởng mở cửa MONDAY - FRIDAY hằng tuần.', 'Xưởng luôn mở cửa MONDAY - SATURDAY hằng tuần.', ['FRIDAY'], ['SATURDAY']],
+    'days in English, short' => ['Xưởng mở cửa Mon-Fri hằng tuần.', 'Xưởng luôn mở cửa Mon - Sat hằng tuần.', ['Fri'], ['Sat']],
+    'the first of a month by the moon' => ['Quán có món chay ngày một âm lịch.', 'Quán có món chay ngày rằm âm lịch.', ['ngày một'], ['rằm']],
     'a day in English' => ['We are open Monday to Friday.', 'We are open from Monday to Saturday.', ['Friday'], ['Saturday']],
     'a month in English' => ['The sale runs through September.', 'The sale runs through October.', ['September'], ['October']],
     'Sunday' => ['Xưởng nghỉ chủ nhật hằng tuần.', 'Xưởng nghỉ thứ hai hằng tuần.', ['chủ nhật'], ['thứ hai']],
@@ -449,6 +453,27 @@ it('takes any other day, month, quarter or rank changed in words, and tells of b
     ['Mở cửa mỗi thứ năm.', 'Xưởng mở cửa mỗi thứ tư.', ['thứ năm'], ['thứ tư']],
     ['Hạn cuối: thứ Năm này.', 'Hạn chót: thứ Sáu này.', ['thứ Năm'], ['thứ Sáu']],
     ['Tháng Tư, tháng Năm giảm 5%.', 'Tháng Ba, tháng Năm giảm 5%.', ['Tháng Tư'], ['Tháng Ba']],
+]);
+
+it('takes «6 tháng năm tới» for six months of the next year', function (): void {
+    expect(tarOne('Trong 6 tháng năm tới, xưởng mở thêm chi nhánh.', 'Năm tới, xưởng mở thêm chi nhánh trong 6 tháng.'))->toBe('Năm tới, xưởng mở thêm chi nhánh trong 6 tháng.');
+});
+
+it('takes no date for a length of time or a count', function (string $source, string $answer, bool $refused): void {
+    $reading = tarRead(tarRequest([$source]), [1 => $answer]);
+
+    expect(isset($reading->problems[1]))->toBe($refused);
+    if (! $refused) {
+        expect($reading->edits[1][0]->toRead)->not->toBe([]);
+    }
+})->with([
+    'a warranty nobody gave' => ['Khai trương ngày 12 tháng 9, tặng quà cho khách.', 'Khai trương ngày 12 tháng 9, tặng quà cho khách, bảo hành 12 tháng.', false],
+    'a warranty beside a month in words' => ['Khai trương ngày 12 tháng chín, tặng quà cho khách.', 'Khai trương ngày 12 tháng chín, tặng quà cho khách, trả góp 12 tháng.', false],
+    'a warranty beside a day in words' => ['Khai trương ngày hai mươi tám tháng chín, tặng quà cho khách.', 'Khai trương ngày hai mươi tám tháng chín, tặng quà cho khách, bảo hành 8 tháng.', false],
+    'a warranty left out' => ['Khai trương ngày 12 tháng 9. Máy giặt bảo hành 12 tháng.', 'Khai trương ngày 12 tháng 9. Máy giặt được bảo hành.', true],
+    'a number of guests left out' => ['Khai trương ngày 20 tháng 11. Tặng quà cho 20 khách đầu tiên.', 'Khai trương ngày 20 tháng 11. Tặng quà cho khách đầu tiên.', true],
+    'a number of gifts nobody gave' => ['Khai trương ngày 20 tháng 11. Có quà.', 'Khai trương ngày 20 tháng 11. Có 20 phần quà.', false],
+    'a number of gifts beside a feast' => ['Nghỉ lễ 30 tháng 4. Có quà.', 'Nghỉ lễ 30 tháng 4. Có quà cho 30 khách.', false],
 ]);
 
 it('tells a name once, whatever its case', function (): void {
@@ -535,6 +560,13 @@ it('takes a day, month or quarter written another way or said elsewhere, and tel
     'a holiday with «ngày»' => ['Khai trương 15 tháng tám.', 'Xưởng khai trương ngày 15 tháng tám.'],
     'a holiday inside a sentence' => ['Lễ 30 tháng tư xưởng đóng cửa.', 'Xưởng đóng cửa dịp lễ 30 tháng tư.'],
     'the last month' => ['Xưởng nghỉ từ ngày 20 tháng chạp.', 'Xưởng nghỉ từ 20 tháng chạp.'],
+    'a feast inside a sentence' => ['Lễ 30 tháng tư xưởng đóng cửa.', 'Lễ 30/4 xưởng đóng cửa.'],
+    'a feast, its month in digits' => ['Dịp 30 tháng 4 giảm 20%.', 'Giảm 20% dịp 30/4.'],
+    'a feast whose day takes «ngày»' => ['Dịp 2 tháng 9 giảm 20%.', 'Giảm 20% nhân ngày 2 tháng 9.'],
+    'the first days of September' => ['Quốc khánh 2 tháng chín giảm 20%.', 'Quốc khánh 2/9 giảm 20%.'],
+    'a length of time before a list of months' => ['Trong 2 tháng 11, 12 giảm 10%.', 'Giảm 10% trong 2 tháng cuối năm: 11, 12.'],
+    'a date said twice in words and in digits' => ['Khai trương ngày 5 tháng chín. Hẹn gặp ngày 5 tháng chín.', 'Khai trương ngày 5/9. Hẹn gặp ngày 5/9.'],
+    'short days in English' => ['Xưởng mở cửa Mon-Fri hằng tuần.', 'Hằng tuần xưởng mở cửa Monday to Friday.'],
     'months of advice' => ['Miễn phí 30 tháng tư vấn thiết kế.', 'Tư vấn miễn phí 30 tháng, tháng tư vấn nào cũng có thợ.'],
     'a date whose month is a word' => ['Khai giảng ngày 5 tháng chín.', 'Lễ khai giảng: 05/09.'],
     'a date in words' => ['Khai giảng ngày mười hai tháng chín.', 'Lễ khai giảng: 12/9.'],

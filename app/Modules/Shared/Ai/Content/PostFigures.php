@@ -246,10 +246,19 @@ final class PostFigures
     private const array CALENDAR = [
         ['w', '~(?<![\p{L}\p{M}\d])thứ\s+(hai|ba|tư|năm|sáu|bảy|bẩy)(?=,?\s+ngày\s+(?:(?:mùng|mồng)\s+)?'.self::DAY_SAID.')~iu'],
         ['dmy', '~(?<![\p{L}\p{M}\d])(?:ngày|mùng|mồng)\s+('.self::DAY_SAID.')(?:\s+tháng\s+|/(?='.self::MONTH_SAID.'(?![\d/])))('.self::MONTH_SAID.')(?|\s+năm\s+'.self::SHORT_YEAR.'|\s*[/,]\s*'.self::YEAR.'|(?![\d/]))~iu'],
-        ['dmy', '~(?<![\p{L}\p{M}\d.,/])(0?[1-9]|[12]\d|3[01])\s+tháng\s+('.self::MONTH_SAID.')(?|\s+năm\s+'.self::SHORT_YEAR.'|\s*[/,]\s*'.self::YEAR.'|(?:'.SpokenNumbers::DAYS_END.'|(?=\s+(?:âm|dương|tại|này|tới|là|năm\s+(?:nay|sau|tới|ngoái|trước))(?![\p{L}\p{M}]))))~iu'],
+        ['dmy', '~(?<![\p{L}\p{M}\d.,/])('.self::DAY_BARE.')\s+tháng\s+(?!một|năm\s+(?:tới|này|nay|sau|trước)(?![\p{L}\p{M}])|\d{1,2},\s*\d)('.self::MONTH_SAID.')(?|'.self::YEAR_BEHIND.'|(?:'.SpokenNumbers::DAYS_END.'|(?=\s+(?:âm|dương|tại|này|tới|là|năm\s+(?:nay|sau|tới|ngoái|trước))(?![\p{L}\p{M}]))))~iu'],
+        // a feast or an opening is on a day, whatever follows; and no length of time ends in «giêng» or «chạp»
+        ['dmy', '~(?<=lễ\s|dịp\s|khánh\s|trương\s)('.self::DAY_BARE.')\s+tháng\s+(?!\d{1,2},\s*\d)('.self::MONTH_SAID.')(?|'.self::YEAR_BEHIND.'|(?![\d/]))~iu'],
+        ['dm', '~(?<=lễ\s|dịp\s|khánh\s|trương\s)(0?[1-9]|[12]\d|3[01])/(0?[1-9]|1[0-2])(?![\d/]|[.,]\d)~iu'],
+        ['dm', '~(?<![\p{L}\p{M}\d.,/])('.self::DAY_SAID.')\s+tháng\s+(giêng|chạp)(?![\p{L}\p{M}])~iu'],
         ['my', '~(?<![\p{L}\p{M}])tháng\s+(?|('.self::MONTH_SAID.')(?:\s+năm\s+|\s*/\s*)'.self::SHORT_YEAR.'|(giêng|chạp)(?![\p{L}\p{M}]))~iu'],
         ['qy', '~(?<![\p{L}\p{M}])quý\s+(?|('.self::MONTH_SAID.')(?:\s+năm\s+|\s*/\s*)'.self::SHORT_YEAR.'|(i{1,3}|iv)(?![\p{L}\p{M}]))~iu'],
     ];
+
+    /** A day of the month with no «ngày» before it: in words only from ten on, as «ba tháng» is a length of time. */
+    private const string DAY_BARE = '(?:(?:0?[1-9]|[12]\d|3[01])|'.SpokenNumbers::BELOW_HUNDRED.')';
+
+    private const string YEAR_BEHIND = '\s+năm\s+'.self::SHORT_YEAR.'|\s*[/,]\s*'.self::YEAR;
 
     private const string DAY_SAID = '(?:'.SpokenNumbers::DAY.'|'.SpokenNumbers::DIGITS.')';
 
@@ -336,7 +345,7 @@ final class PostFigures
         [$had, $has] = [self::namings($from), self::namings($in)];
         $words = [];
         foreach (SpokenNumbers::names(self::composed($from)) as $name) {
-            if (! $name['digits'] && $had[$name['name']] > ($has[$name['name']] ?? 0)) {
+            if (! $name['digits'] && ($had[$name['name']] ?? 0) > ($has[$name['name']] ?? 0)) {
                 $words[mb_strtolower($name['words'])] ??= $name['words'];
             }
         }
@@ -344,27 +353,36 @@ final class PostFigures
         return array_values($words);
     }
 
-    /** @return array<string, int> how often a text names each day, month and quarter («month 9») */
+    /** @return array<string, int> how often a text names each day, month and quarter («month 9»); a date of day and month counts once, however often it is said */
     private static function namings(string $text): array
     {
         $text = self::composed($text);
-        $names = array_column(SpokenNumbers::names($text), 'name');
+        $names = array_count_values(array_column(SpokenNumbers::names($text), 'name'));
+        $dates = [];
         foreach (self::figures($text, true) ?? [] as $figure) {
             $held = [];
+            $date = null;
             foreach ([...$figure['parts'], ...$figure['also']] as [$value, $unit]) {
                 if ($unit === self::DATE && preg_match('~\A(?:(\d+)/(\d+)|month (\d+)\z)~', $value, $m) === 1) {
                     $held[] = 'month '.($m[3] ?? $m[2]);
-                    $held[] = isset($m[3]) ? '' : 'date '.$m[1];
+                    if (! isset($m[3])) {
+                        $held[] = 'date '.$m[1];
+                        $date = "{$m[1]}/{$m[2]}";
+                    }
                 }
             }
             if ($held !== []) {
                 // «ngày» may stand before a date and be no part of it
                 $said = SpokenNumbers::names(mb_substr($text, max(0, $figure['start'] - 5), $figure['length'] + min(5, $figure['start'])));
-                array_push($names, ...array_diff(array_unique($held), [''], array_column($said, 'name')));
+                $again = $date !== null && isset($dates[$date]);
+                foreach (array_unique($held) as $name) {
+                    $names[$name] = ($names[$name] ?? 0) + ($again ? 0 : 1) - (in_array($name, array_column($said, 'name'), true) ? 1 : 0);
+                }
+                $dates[$date ?? ''] = true;
             }
         }
 
-        return array_count_values($names);
+        return $names;
     }
 
     /**
@@ -423,13 +441,13 @@ final class PostFigures
                     $values[$number][self::BOUND] = true; // «thứ hai đến thứ sáu» holds the 6 of «thứ 2 – 6»
                 }
             }
-            $left = $plain; // «30 tháng tư» may be a date or a length of time: it holds both
-            foreach (self::take($left, '/(?<![\p{L}\p{M}\d.,\/])('.self::DAY_SAID.')\s+tháng\s+('.self::MONTH_SAID.')/iu') as [, $m]) {
-                foreach (self::date('dm', $m) as [$value, $unit]) {
+            $left = $plain; // «30 tháng tư» may be a date or a length of time: it holds both, «ngày 30 tháng tư» the date alone
+            foreach (self::take($left, '/(?<![\p{L}\p{M}\d.,\/])((?:ngày|mùng|mồng)\s+|)('.self::DAY_SAID.')\s+tháng\s+('.self::MONTH_SAID.')/iu') as [, $m]) {
+                foreach (self::date('dm', [$m[0], $m[2], $m[3]]) as [$value, $unit]) {
                     $values[$value][$unit] = true;
                 }
-                foreach ([self::BOUND, (string) self::unitName('tháng')] as $unit) {
-                    $values[SpokenNumbers::number($m[1])][$unit] = true;
+                if ($m[1] === '') {
+                    $values[SpokenNumbers::number($m[2])][(string) self::unitName('tháng')] = true;
                 }
             }
             $left = $plain; // «5 tháng chín» holds the 9 of «5 tháng 9», «trong tháng ba người» may be three men
