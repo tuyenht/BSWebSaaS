@@ -284,8 +284,10 @@ it('looks for the newest no further than two thousand posts, along the posts lis
             if (($node['Index Name'] ?? '') === 'entries_post_published_idx') {
                 $found[] = [$parent, $node['Scan Direction'] ?? '', str_contains($node['Filter'] ?? '', 'expires_at')];
             }
+            // a Result that asks once which website it is reads no row by itself
+            $gate = $node['Node Type'] === 'Result' && isset($node['One-Time Filter']) && ! isset($node['Filter']);
             foreach ($node['Plans'] ?? [] as $child) {
-                $walk($child, $node['Node Type']);
+                $walk($child, $gate ? $parent : $node['Node Type']);
             }
         };
         $walk($plan[0]['Plan'], '');
