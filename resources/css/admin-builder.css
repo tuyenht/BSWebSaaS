@@ -2122,32 +2122,6 @@ body.sorting .pb-rows__end {
     }
 }
 
-/* ---- the three-button «Còn thay đổi chưa lưu» (SweetAlert2, board 27:971): «Ở lại» and «Thoát không
-   lưu» as outlines, the second in the danger colour; stacked on a phone ------------------------- */
-.bs-swal-out {
-    border: 1px solid var(--color-border-input); /* a control's edge: 3:1 (WCAG 1.4.11) */
-    color: var(--color-text);
-}
-
-.bs-swal-out--danger {
-    border-color: var(--color-danger-text);
-    color: var(--color-danger-text);
-}
-
-@media (max-width: 480px) {
-    .bs-swal-stack {
-        flex-direction: column;
-        align-items: stretch;
-        width: 100%;
-        padding: 0 1.25em;
-        box-sizing: border-box;
-
-        & > button {
-            margin: 0.3125em 0;
-        }
-    }
-}
-
 /* ---- 1023px and below: panels become drawers (27:1300) ----------------------------------- */
 @media (max-width: 1023px) {
     .pb-title {
