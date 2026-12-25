@@ -108,7 +108,7 @@ document.addEventListener('livewire:navigate', (event) => {
 
 // Livewire fires this on the first load too.
 document.addEventListener('livewire:navigated', () => {
-    // A visit by a link is a new arrival, though Livewire carries the state of the entry it left into the new one.
+    // A visit by a link is a new arrival, also one to the address already open, where the entry and its state stay.
     const again = firstLoad && jumped();
     firstLoad = false;
     if (!returning && !again) {

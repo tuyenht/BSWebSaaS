@@ -146,7 +146,7 @@ final class FloatingContactSettings extends Component
     #[Locked]
     public array $heldTools = [];
 
-    /** The tool «Tích hợp» opens at for more about them, read with $sendsTo; null when none, or when the plan holds them. */
+    /** The place «Tích hợp» opens at for more about them, read with $sendsTo: the tool, or with none where one is connected; null (the top, where the reason stands) when the plan holds them. */
     #[Locked]
     public ?string $lookAt = null;
 
@@ -170,7 +170,8 @@ final class FloatingContactSettings extends Component
         $this->rememberSaved();
         $taps = app(ContactClickStats::class)->lastDays(30);
         $this->stats = ['total' => $taps['total'], 'channels' => $taps['channels']];
-        ['runs' => $this->sendsTo, 'held' => $this->heldTools, 'look' => $this->lookAt] = app(ContactEvents::class)->tools();
+        ['runs' => $this->sendsTo, 'held' => $this->heldTools, 'look' => $look, 'allowed' => $allowed] = app(ContactEvents::class)->tools();
+        $this->lookAt = $allowed ? str_replace('_', '-', $look ?? 'tools-analytics') : null;
     }
 
     public function toggleEnabled(): void

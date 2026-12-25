@@ -298,6 +298,7 @@ it('counts a long queue only up to 99, then reads "99+"', function (): void {
 });
 
 it('leads each first step to the place where it is done', function (): void {
+    DB::connection('pgsql_admin')->table('site_modules')->insert(['site_id' => 1, 'module_key' => 'menus', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
     $admin = dashMember(['settings.manage', 'entries.view', 'menus.manage']);
 
     $this->actingAs($admin)->get('http://a.test/admin')->assertOk()

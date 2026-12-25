@@ -28,7 +28,7 @@ test('a reload neither presses nor moves the focus; a link visit after it does',
     await visited();
     assert.equal(presses, 0);
     assert.equal(window.document.activeElement, window.document.body);
-    // Livewire writes the state of the entry it left into the new one
+    // a link to the address already open: the entry stays, and its state with it
     window.document.dispatchEvent(new window.CustomEvent('livewire:navigate', { detail: { history: false } }));
     await visited();
     assert.equal(presses, 1);

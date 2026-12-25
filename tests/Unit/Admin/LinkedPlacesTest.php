@@ -23,6 +23,9 @@ const LINKED_SCREENS = [
     'settings.seo' => ['seo-settings'],
 ];
 
+/** The tab of the account page that draws each card a fragment leads to. */
+const LINKED_ACCOUNT_TABS = ['ac-h-tfa' => 'security', 'ac-h-pk' => 'security', 'ac-h-ntf' => 'prefs'];
+
 function linkedRoot(): string
 {
     return dirname(__DIR__, 3).'/app/Modules';
@@ -31,7 +34,7 @@ function linkedRoot(): string
 /**
  * Every «route + #fragment» written on one line, the route named there or held by a variable of the file.
  *
- * @return list<array{route: string, fragment: string, file: string}>
+ * @return list<array{route: string, tab: string|null, fragment: string, file: string}>
  */
 function linkedFragments(): array
 {
@@ -56,8 +59,9 @@ function linkedFragments(): array
             if ($named === null || preg_match_all('~#([a-z][a-z0-9-]*)(?=[\'"])~', $line, $f) === 0) {
                 continue;
             }
+            $tab = preg_match('~\btab(?:=|\' => \')([a-z]+)~', $line, $t) === 1 ? $t[1] : null;
             foreach ($f[1] as $fragment) {
-                $found[] = ['route' => $named, 'fragment' => $fragment, 'file' => substr((string) $file, strlen(linkedRoot()) + 1)];
+                $found[] = ['route' => $named, 'tab' => $tab, 'fragment' => $fragment, 'file' => substr((string) $file, strlen(linkedRoot()) + 1)];
             }
         }
     }
@@ -110,13 +114,15 @@ it('finds the links that name a place', function (): void {
 
 it('leads every fragment to a place its screen marks', function (): void {
     $lost = [];
-    foreach (linkedFragments() as ['route' => $route, 'fragment' => $fragment, 'file' => $file]) {
+    foreach (linkedFragments() as ['route' => $route, 'tab' => $tab, 'fragment' => $fragment, 'file' => $file]) {
         // the list of settings sections on a phone, not a place of one screen (SettingsMenu::LIST_HASH)
         if ($fragment === 'settings-menu') {
             continue;
         }
         if (! isset(LINKED_SCREENS[$route]) || ! in_array($fragment, linkedPlaces($route), true)) {
             $lost[] = "{$route}#{$fragment} ({$file})";
+        } elseif ($route === 'account' && $tab !== null && $tab !== (LINKED_ACCOUNT_TABS[$fragment] ?? null)) {
+            $lost[] = "{$route}#{$fragment} on the tab «{$tab}» ({$file})";
         }
     }
 
@@ -127,7 +133,7 @@ it('writes the tabindex of a heading that takes the focus', function (): void {
     // one set by the script would go with the screen's next answer, and the focus with it
     $bare = [];
     foreach (array_unique(array_merge(...array_values(LINKED_SCREENS))) as $view) {
-        preg_match_all('~<(?:h[1-6]|div|section|p|span)\b[^>]*\sdata-jump-focus\b[^>]*>~', (string) file_get_contents(linkedRoot()."/Admin/resources/views/livewire/{$view}.blade.php"), $tags);
+        preg_match_all('~<(?:h[1-6]|div|section|p|span)\b(?:[^>]|(?<=[-=])>)*?\sdata-jump-focus\b(?:[^>]|(?<=[-=])>)*>~', (string) file_get_contents(linkedRoot()."/Admin/resources/views/livewire/{$view}.blade.php"), $tags);
         foreach ($tags[0] as $tag) {
             if (! str_contains($tag, 'tabindex="-1"')) {
                 $bare[] = "{$view}: {$tag}";

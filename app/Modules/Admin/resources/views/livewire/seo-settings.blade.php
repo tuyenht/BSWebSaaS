@@ -253,7 +253,7 @@
                                             <div id="{{ $infoId }}" role="note" x-show="info === '{{ $infoId }}'" x-cloak class="{{ $infoBox }}">{{ $hint }}</div>
                                         @endif
                                     </div>
-                                    <x-bs-admin::switch id="{{ $fid }}" data-jump-focus :checked="$on" aria-labelledby="{{ $fid }}-l" :disabled="$locked"
+                                    <x-bs-admin::switch id="{{ $fid }}" :checked="$on" aria-labelledby="{{ $fid }}-l" data-jump-focus :disabled="$locked"
                                         :aria-disabled="! $locked && $forcedOff ? 'true' : null" :aria-describedby="! $locked && $forcedOff ? $lockId : null"
                                         :wire:click="match ($key) { 'indexable' => 'toggleIndexable', 'ai_bots' => 'toggleAiBots', default => 'toggleSitemap' }" />
                                 </div>
