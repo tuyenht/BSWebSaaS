@@ -2255,8 +2255,12 @@
     /* A table this narrow (the menu beside it on a small laptop) has no room for whole times and the waiting button on
        one line: both take a second line, so the row stays inside the list. */
     @container list (48rem <= width < 56.25rem) {
+        .list-rows[data-kind='facts'][data-cols='invites'] .list-r {
+            column-gap: 0.5rem;
+        }
+
         .list-rows[data-kind='facts'][data-cols='invites'] .list-c-main {
-            min-width: 9rem;
+            min-width: 7.5rem;
         }
 
         .list-rows[data-kind='facts'][data-cols='invites'] .list-c-f2 {
