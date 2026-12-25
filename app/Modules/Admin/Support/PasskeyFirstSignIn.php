@@ -30,8 +30,9 @@ use Webauthn\PublicKeyCredentialRequestOptions;
  * - on the console, whoever is not platform staff is refused like a wrong passkey, on record as there;
  * - on a website, platform staff are refused like a wrong passkey;
  * - platform staff with a passkey that may be copied to another device are told so;
- * - a passkey that has not passed step two since the account got its password is told to sign in the
- *   ordinary way first (PasskeyService::requirePasswordFirst());
+ * - a passkey that has not passed step two since the account got its password, or whose device had never checked
+ *   the person when it was made or at step two, is told to sign in the ordinary way first; this answer's own
+ *   check does not count (PasskeyService::verifyPrimary());
  * - the ceilings are cleared only after those four;
  * - an email not verified yet signs nobody in (PasskeyFirstResult::EmailUnverified).
  * Wrong codes at step two (SecondFactorGuesses) neither pause this way, as a passkey cannot be guessed,
