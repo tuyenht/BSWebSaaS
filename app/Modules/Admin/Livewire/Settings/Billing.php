@@ -166,7 +166,7 @@ final class Billing extends Component
     {
         $user = auth()->user();
         $open = $user instanceof User && Gate::allows('view', CustomerBilling::class);
-        $data = ['locked' => ! $open, 'orders' => null, 'invoices' => null, 'buyer' => null, 'mayEdit' => false, 'failure' => null];
+        $data = ['locked' => ! $open, 'orders' => null, 'invoices' => null, 'buyer' => null, 'mayEdit' => false, 'ownersAlone' => false, 'failure' => null];
         if ($open) {
             $data = [...$data, ...match ($this->tab) {
                 'buyer' => $this->buyerTab($billing, $saves, $user),
@@ -180,12 +180,16 @@ final class Billing extends Component
         return $view;
     }
 
-    /** @return array{buyer: array{none: bool}|false, mayEdit: bool, failure: string|null} */
+    /** @return array{buyer: array{none: bool}|false, mayEdit: bool, ownersAlone: bool, failure: string|null} */
     private function buyerTab(CustomerBilling $billing, BuyerSave $saves, User $user): array
     {
-        $stored = self::block(static fn (): array => ['buyer' => $billing->buyer($user), 'may' => $saves->may($user)]);
+        $stored = self::block(static function () use ($billing, $saves, $user): array {
+            $may = $saves->may($user);
+
+            return ['buyer' => $billing->buyer($user), 'may' => $may, 'ownersAlone' => ! $may && $saves->ownersAlone($user)];
+        });
         if ($stored === false) {
-            return ['buyer' => false, 'mayEdit' => false, 'failure' => null];
+            return ['buyer' => false, 'mayEdit' => false, 'ownersAlone' => false, 'failure' => null];
         }
         // the stored details fill the form once; a member who cannot change them always reads those stored
         if (! $this->filled || ! $stored['may']) {
@@ -195,7 +199,7 @@ final class Billing extends Component
             $this->filled = true;
         }
 
-        return ['buyer' => ['none' => $stored['buyer'] === null], 'mayEdit' => $stored['may'], 'failure' => match ($this->saved) {
+        return ['buyer' => ['none' => $stored['buyer'] === null], 'mayEdit' => $stored['may'], 'ownersAlone' => $stored['ownersAlone'], 'failure' => match ($this->saved) {
             null, BuyerSave::SAVED => null,
             BillingAccountRefused::GATEWAY_UNAVAILABLE, BillingAccountRefused::INVALID => new BillingAccountRefused($this->saved)->textForCustomer(),
             default => new BillingAccountRefused(BillingAccountRefused::GATEWAY_CONFLICT)->textForCustomer(),

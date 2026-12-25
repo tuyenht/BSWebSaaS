@@ -165,6 +165,8 @@
                                 <x-bs-admin::alert color="danger" icon="ri-cloud-off" id="bl-result" tabindex="-1" data-bl-not-saved>{{ $failure }}</x-bs-admin::alert>
                             @elseif ($buyer['none'] && $mayEdit && $saving === null)
                                 <x-bs-admin::alert color="info" icon="ri-information" role="status">{{ __('admin.bl.buyer_first') }}</x-bs-admin::alert>
+                            @elseif ($ownersAlone)
+                                <x-bs-admin::alert color="info" icon="ri-lock" role="note" data-bl-owners-alone>{{ __('admin.bl.buyer_owner_only') }}</x-bs-admin::alert>
                             @endif
                             <form wire:submit="save" class="flex flex-col gap-4" novalidate>
                                 <div class="grid grid-cols-1 gap-4 @min-[40rem]:grid-cols-2">

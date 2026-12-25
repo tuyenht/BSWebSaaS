@@ -13,6 +13,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Bus\UniqueLock;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -63,6 +64,23 @@ final readonly class BuyerSave
     public function may(User $actor): bool
     {
         return $this->customer($actor) !== null;
+    }
+
+    /**
+     * Whether $actor, who may not change them (may()), is told that the customer's account owner does: they are
+     * another member, or a support session runs. Not while the platform switch is off, when the owner may not
+     * either, nor of a customer without an owner.
+     */
+    public function ownersAlone(User $actor): bool
+    {
+        $current = app(CurrentSite::class);
+
+        if (! $current->hasId() || ! CheckoutSwitch::enabled()) {
+            return false;
+        }
+        $owner = self::website($current->id())->value('t.owner_user_id');
+
+        return $owner !== null && ($this->support->active() || Cast::int($owner) !== Cast::int($actor->getKey()));
     }
 
     /**
@@ -130,15 +148,19 @@ final readonly class BuyerSave
         if (! $current->hasId() || $this->support->active() || ! Gate::forUser($actor)->allows('pay', CustomerBilling::class)) {
             return null;
         }
-        $row = DB::table('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
-            ->where('s.id', $current->id())->where('t.owner_user_id', $actor->getKey())
-            ->whereNull('s.deleted_at')->whereNull('t.deleted_at')
-            ->first(['t.ulid', 's.ulid as site']);
+        $row = self::website($current->id())->where('t.owner_user_id', $actor->getKey())->first(['t.ulid', 's.ulid as site']);
         if (! $row instanceof stdClass || (! CheckoutSwitch::enabled() && ! $this->staff->allows($actor))) {
             return null;
         }
 
         return ['ulid' => Cast::string($row->ulid), 'site' => Cast::string($row->site)];
+    }
+
+    /** The website $siteId with its customer. */
+    private static function website(int $siteId): Builder
+    {
+        return DB::table('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
+            ->where('s.id', $siteId)->whereNull('s.deleted_at')->whereNull('t.deleted_at');
     }
 
     private function release(string $customer, string $save): void
