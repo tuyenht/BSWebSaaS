@@ -13,8 +13,10 @@
 #   drops saves nothing: each later statement in it, and its commit, is refused with «The database connection was lost inside
 #   this transaction», the work that waits for the commit is dropped, and the contact form answers that nothing was sent. No
 #   query is added to a page. Between the change of the files in step 5 and the reload in step 7, about half a minute, a worker
-#   of the old code may read a class of the new one for the first time: publishing a post, an AI translation, a form or a
-#   background job may then answer with an error. Nothing is half saved; done again after the reload, it works.
+#   of the old code may read a class of the new one for the first time: publishing a post, an AI translation, a form, a
+#   background job or another action of the admin screens may then answer with an error; in the last second or two before the
+#   reload any page may. Done again after the reload, it works. One action is not to be done in that time: a new website made on
+#   the console would stand without the invitation to its owner.
 #   Step 8 counts the line of a lost connection, the line of a query outside a transaction and the line of a request that ended
 #   in a fault, all since the reload, beside the counts of step 0.
 #
@@ -204,6 +206,13 @@ rel_before() { # steps 0 and 5, while the old code serves: a stop here leaves th
     [ -z "$s" ] || die ".env trên máy chủ có dòng $s không phải false, 0 hay để trống, trong khi bản này được duyệt cho lúc phần đó tắt. Website vẫn chạy bản cũ. Anh bỏ dòng đó khỏi .env rồi chạy lại từ bước này; hoặc nhắn AI làm tệp khai báo cho lúc nó bật"
     echo "OK   AI viết bài, AI viết lại đoạn văn và AI soát chữ sẽ vẫn tắt (.env không bật)"
 }
+rel_lists() { # the pages of the website that show lists of posts, each with how many cards it holds, asked inside the server
+    local p s
+    for p in / /tin-tuc /du-an /tuyen-dung; do
+        s=$(rel_inside "$HOST" "$p" body) || die "không gọi được $HOST$p trong máy chủ"
+        printf '%s %s\n' "$p" "$(grep -o '<article' <<<"$s" | grep -c . || true)"
+    done
+}
 rel_old_address() { # step 8: the two lists of the earlier address, compared with the main address as it answers now
     local was now s p i all own
     was=$(cat "$STATE/old-address") || die "không đọc được địa chỉ cũ $REL_OLD_HOST trả gì ở bước 0"
@@ -259,7 +268,8 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
         note "Bản này không chạy lệnh nào trên dữ liệu"
-        note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng nửa phút): trang công khai và giao diện như cũ; ai đăng bài, dịch bằng AI hay gửi biểu mẫu đúng lúc đó có thể gặp báo lỗi, và một việc nền có thể lỗi. Không có gì lưu dở: làm lại sau khi nạp xong là được; bước 8 đếm việc nền bị lỗi"
+        note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng nửa phút): ai đăng bài, dịch bằng AI, gửi biểu mẫu hay làm việc khác trong trang quản trị có thể gặp báo lỗi, một việc nền có thể lỗi; riêng một hai giây ngay trước lúc nạp lại, trang nào cũng có thể lỗi. Làm lại sau khi nạp xong là được; bước 8 đếm việc nền bị lỗi"
+        note "!! Đừng tạo website mới trên trang nền tảng trong nửa phút đó: website vẫn được tạo nhưng chủ website không nhận được thư mời"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
     fi
@@ -277,6 +287,9 @@ release_before() { # read-only, step 0, old code serving: a stop here leaves pro
     s=$(rel_inside "$REL_OLD_HOST" / status) || die "không gọi được $REL_OLD_HOST trong máy chủ"
     printf '%s\n' "$s" > "$STATE/old-address"
     note "địa chỉ cũ $REL_OLD_HOST lúc này trả: $s"
+    s=$(rel_lists) || die "không đếm được bài trong các danh sách"
+    printf '%s\n' "$s" > "$STATE/lists-before"
+    note "số bài trên các trang có danh sách lúc này: $(paste -sd';' <<<"$s")"
     for s in "${REL_LINES[@]}"; do printf '%s\t%s\n' "$(rel_logged "$s")" "$s"; done > "$STATE/log-before"
     note "các loại dòng đã có trong nhật ký app trước khi lên (bước 8 so với số này):"
     sed 's/^/       /' "$STATE/log-before"
@@ -302,7 +315,6 @@ release_smoke() { # after the engine asked every address of PAGES again
     s=$(rel_guest /promotions) || die "không gọi được /promotions trên trang nền tảng"
     expect "«Khuyến mại» trên trang nền tảng chuyển khách sang đăng nhập (code cũ trả 404)" "$s" "302 /login"
     rel_switches "Bản mới đang phục vụ. Nhắn AI ngay. $REL_BACK" 'bs-ai.rewrite.enabled|AI viết lại đoạn văn' 'bs-ai.check.enabled|AI soát chữ'
-    rel_old_address
     RESUME=
 
     # ---- background work
@@ -344,6 +356,15 @@ release_smoke() { # after the engine asked every address of PAGES again
     n=$(grep -acF -- "$REL_FAULT_MSG" <<<"$out" || true)
     [ "$n" = 0 ] || rel_times "$REL_FAULT_MSG" "$out"
     note "dòng «$REL_FAULT_MSG» từ lúc nạp lại (khác 0: một trang vừa báo lỗi cho người dùng, nhắn AI xem): $n"
+
+    # ---- the lists of posts, and the earlier address: after the log, since a stop here is about these pages alone
+    s=$(rel_lists) || die "không đếm được bài trong các danh sách"
+    n=$(cat "$STATE/lists-before" || true)
+    if [ "$s" = "$n" ]; then echo "OK   các trang có danh sách bài hiện đủ số bài như trước khi lên: $(paste -sd';' <<<"$s")"
+    else echo "LƯU Ý số bài trên các trang có danh sách khác trước khi lên. Trước: $(paste -sd';' <<<"${n:-không ghi}"). Lúc này: $(paste -sd';' <<<"$s"). Đúng khi vừa có người đăng hoặc gỡ bài; không phải vậy thì nhắn AI."; fi
+    RESUME=7
+    rel_old_address
+    RESUME=
 
     # ---- what only a person can check
     echo "     !! Ai đang mở sẵn trang quản trị từ trước lúc nạp lại thì tải lại trang đó (lưu trước nếu đang viết dở). Chưa tải lại thì vài nút có thể không chạy."
