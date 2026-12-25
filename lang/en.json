@@ -13600,7 +13600,7 @@
     "entries.write_ai.seo_use": "The two SEO fields on the page change only when you press “Use this suggestion”. Press Save at the top of the page to keep them.",
     "entries.write_ai.seo_use_over": "“Use this suggestion” replaces the text now in the two SEO fields on the page; you can undo it right after.",
     "entries.write_ai.seo_kept": "The two SEO fields on the page have just changed, so their text was kept. To replace it, press “Use this suggestion” again.",
-    "entries.write_ai.seo_lost": "The connection was lost or the server has not answered. Press again: a suggestion already made takes no more AI words.",
+    "entries.write_ai.seo_lost": "The connection was lost or the server has not answered. Press again: if the post title has not changed, a suggestion already made is shown and takes no more AI words.",
     "entries.write_ai.seo_first": "Insert the content into the post first — AI reads the post to make its suggestion.",
     "entries.write_ai.foot_draft": "After inserting, you can still undo it right in the page.",
     "entries.write_ai.foot_part": "Only :done of :all sections are written; the rest will not be inserted.",

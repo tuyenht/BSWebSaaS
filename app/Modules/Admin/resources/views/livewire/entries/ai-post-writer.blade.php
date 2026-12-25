@@ -4,7 +4,7 @@
     // that opened it is kept. The quality dialog stands beside it, not in it: Escape closes the top one only.
     $icon = 'size-(--icon-sm) shrink-0';
     // the kind «Chỉ tiêu đề & mô tả SEO» has no outline: its second step is the suggestion itself
-    $seoKind = $open && $seoOnly;
+    $seoKind = $open && $seoOnly && ! $asks; // the question about a draft stands under a post's own steps
     $steps = $seoKind ? ['brief', 'draft'] : ['brief', 'outline', 'draft'];
     $now = $seoKind && $onPair ? 'draft' : $step;
     $stepAt = array_search($now, $steps, true);

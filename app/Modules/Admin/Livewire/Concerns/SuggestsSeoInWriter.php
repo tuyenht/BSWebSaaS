@@ -95,7 +95,8 @@ trait SuggestsSeoInWriter
 
     /**
      * Where the suggestion of one press is kept: for this person, website, language and title only; a text renamed since
-     * may be about something else, and asks anew. Null: a press with no name.
+     * may be about something else, and asks anew. One whose body alone changed is shown what was paid for: the person
+     * reads it before using it, and may ask for another. Null: a press with no name.
      */
     private function seoPressKey(mixed $press): ?string
     {

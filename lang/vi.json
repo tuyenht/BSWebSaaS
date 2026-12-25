@@ -13600,7 +13600,7 @@
     "entries.write_ai.seo_use": "Bấm «Dùng gợi ý này» thì hai ô SEO trong trang mới đổi. Bấm Lưu ở đầu trang để giữ lại.",
     "entries.write_ai.seo_use_over": "Bấm «Dùng gợi ý này» sẽ thay chữ đang có ở hai ô SEO trong trang; có nút Hoàn tác ngay sau đó.",
     "entries.write_ai.seo_kept": "Hai ô SEO trong trang vừa có thay đổi nên chữ trong trang được giữ nguyên. Muốn thay thì bấm «Dùng gợi ý này» lần nữa.",
-    "entries.write_ai.seo_lost": "Mất kết nối hoặc máy chủ chưa trả lời. Bấm lại lần nữa: gợi ý đã tạo rồi thì không trừ thêm từ AI.",
+    "entries.write_ai.seo_lost": "Mất kết nối hoặc máy chủ chưa trả lời. Bấm lại lần nữa: nếu tiêu đề bài chưa đổi, gợi ý đã tạo sẽ hiện ra và không trừ thêm từ AI.",
     "entries.write_ai.seo_first": "Chèn nội dung chi tiết vào bài trước — AI đọc nội dung trong bài để gợi ý.",
     "entries.write_ai.foot_draft": "Chèn xong bạn vẫn hoàn tác được ngay trong trang.",
     "entries.write_ai.foot_part": "Mới có :done/:all mục; phần chưa viết sẽ không được chèn.",

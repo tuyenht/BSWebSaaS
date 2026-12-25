@@ -305,6 +305,48 @@ it('keeps no suggestion for a press whose charge was taken back, and none for an
     expect($this->asked)->toBe(3);
 });
 
+it('keeps a suggestion for its own website and language only', function (): void {
+    awsFake();
+    $editor = awsEditor($this->user);
+    awsOn(fn () => $editor->call('suggestSeoInWriter', null, 'press-1'));
+    $key = fn (int $site, string $locale): ?string => awsOn(function () use ($editor, $locale): ?string {
+        $page = $editor->instance();
+        $page->locale = $locale;
+
+        return (new ReflectionMethod($page, 'seoPressKey'))->invoke($page, 'press-1');
+    }, $site);
+
+    expect(cache()->has((string) $key(1, 'vi')))->toBeTrue()
+        ->and(cache()->has((string) $key(1, 'en')))->toBeFalse()
+        ->and(cache()->has((string) $key(2, 'vi')))->toBeFalse();
+});
+
+it('asks about a draft of another time under a post\'s own steps, and keeps this kind when that draft is left', function (): void {
+    Queue::fake();
+    $panel = awsPanel($this->user, ['pair' => ['title' => AWS_TITLE, 'description' => AWS_DESCRIPTION], 'at' => 'abc']);
+    awsOn(fn () => $panel->set('form.topic', 'Của bài này')->call('shut'));
+    $other = awsPanel($this->user);
+    awsOn(fn () => $other->call('choose', 'kind', 'guide')->set('form.topic', 'Của bài khác')->call('start', null)->assertSet('step', 'outline'));
+
+    awsOn(fn () => $panel->call('open')->assertSet('asks', true));
+    $panel->assertDontSeeHtml('data-aw-seo-pair="')->assertDontSee(__('entries.write_ai.seo_part'))->assertSee(__('entries.write_ai.step_outline_tip'));
+
+    awsOn(fn () => $panel->call('startOver'));
+    $panel->assertSet('seoOnly', true)->assertSet('form.topic', 'Của bài này')->assertSeeHtml('data-aw-seo-pair="abc"')->assertDontSee(__('entries.write_ai.step_outline_tip'));
+});
+
+it('leaves this kind when the draft of another time is gone on with', function (): void {
+    Queue::fake();
+    $panel = awsPanel($this->user);
+    awsOn(fn () => $panel->call('shut'));
+    $other = awsPanel($this->user);
+    awsOn(fn () => $other->call('choose', 'kind', 'guide')->set('form.topic', 'Của bài khác')->call('start', null)->assertSet('step', 'outline'));
+
+    awsOn(fn () => $panel->call('open')->assertSet('asks', true)->call('resumeDraft'));
+    $panel->assertSet('seoOnly', false)->assertSet('step', 'outline')->assertDontSeeHtml('data-aw-seo-only');
+    expect(awsMain($panel))->toBe('');
+});
+
 it('says nothing of a new outline over a draft in this kind', function (): void {
     Queue::fake();
     $first = awsPanel($this->user);
