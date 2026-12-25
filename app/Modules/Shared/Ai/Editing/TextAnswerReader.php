@@ -65,7 +65,7 @@ final class TextAnswerReader
         }
         $asked = $request->asked();
         $known = $request->known();
-        $figures = null; // read once, and only when a text has to be compared
+        $figures = null; // read once, at the first passage that has an answer
         $edits = [];
         $unchanged = [];
         $problems = [];

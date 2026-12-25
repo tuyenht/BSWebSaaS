@@ -66,7 +66,8 @@ final class PostText
 
     /**
      * A blank left for someone to fill in: «{{ten}}», «[số điện thoại]»; whole where it is closed. In brackets two
-     * letters stand together before any digit; nothing before them is read twice, for a text may hold thousands of «[».
+     * letters stand together before any digit. Each «[» that never closes is read to the end of the text, so a text
+     * of thousands of them takes long: flaw() is asked of a text whose length is already held to a limit.
      */
     private const string BLANK = '~\{\{[^{}]*+\}\}|\{%[^%{}]*+%\}|\{\{|\}\}|\{%|\[(?:[^\]\d\p{L}]++|\p{L}(?!\p{L}))*+\p{L}[^\]]*+\]~u';
 
