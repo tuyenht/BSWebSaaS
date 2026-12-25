@@ -131,28 +131,56 @@ it('drops the work left for after the commit, and runs once each what was left f
     expect(array_slice($ran, 4))->toBe(['next']);
 });
 
-it('leaves nothing of a transaction behind when work left for its rollback throws or opens a transaction', function (bool $lost): void {
+it('reports work left for a rollback that throws, runs the rest, and leaves nothing of the transaction behind', function (bool $lost): void {
+    Exceptions::fake();
     $ran = [];
-    $work = function () use ($lost, &$ran): void {
-        DB::afterCommit(function () use (&$ran): void {
-            $ran[] = 'commit';
-        });
-        DB::connection()->afterRollBack(function () use (&$ran): void {
-            DB::transaction(fn () => lostTxRow('test.lost.undo'));
-            $ran[] = 'undo';
-        });
+    $say = function (string $what) use (&$ran): Closure {
+        return function () use ($what, &$ran): void {
+            $ran[] = $what;
+        };
+    };
+    $work = function () use ($lost, $say): void {
+        DB::afterCommit($say('commit'));
         DB::connection()->afterRollBack(fn () => throw new DomainException('the cleanup failed'));
+        DB::connection()->afterRollBack(function () use ($say): void {
+            DB::transaction(fn () => lostTxRow('test.lost.undo'));
+            $say('undo')();
+        });
         $lost && lostTxSwallowed();
 
         throw new RuntimeException('the work failed');
     };
 
-    expect(fn () => DB::transaction($work))->toThrow(DomainException::class);
+    expect(fn () => DB::transaction($work))->toThrow(RuntimeException::class, 'the work failed');
     DB::transaction(fn () => lostTxRow('test.lost.next'));
 
     expect($ran)->toBe(['undo'])
         ->and(lostTxSaved())->toBe(['test.lost.undo', 'test.lost.next']);
+    Exceptions::assertReported(DomainException::class);
 })->with(['rolled back' => [false], 'lost' => [true]]);
+
+it('keeps a savepoint\'s failed cleanup from the transaction around it and from the next one', function (): void {
+    Exceptions::fake();
+    $ran = [];
+    DB::transaction(function () use (&$ran): void {
+        DB::connection()->afterRollBack(function () use (&$ran): void {
+            $ran[] = 'outer';
+        });
+        try {
+            DB::transaction(function (): void {
+                DB::connection()->afterRollBack(fn () => throw new DomainException('the cleanup failed'));
+
+                throw new RuntimeException('the part failed');
+            });
+        } catch (RuntimeException) {
+            // best effort: on with the rest
+        }
+    });
+
+    expect(fn () => DB::transaction(fn () => throw new RuntimeException('another one fails')))->toThrow(RuntimeException::class);
+    expect($ran)->toBe([]);
+    Exceptions::assertReported(DomainException::class);
+});
 
 it('runs once the work left for a rollback when the commit is what finds the connection gone', function (): void {
     $ran = [];
