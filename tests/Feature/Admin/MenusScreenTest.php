@@ -210,6 +210,25 @@ it('tells what the website hides by itself, naming sources by slug and ulid, nev
         ->and(msKeys($answer))->not->toContain('id')->not->toContain('routable_id');
 });
 
+it('says «Chưa đăng» of a live page none of whose versions visitors can open, in the menu, its self-check and the add panel', function (): void {
+    [$menu, $shut, $open] = msIn(1, function (): array {
+        $menu = app(SaveMenu::class)->handle(null, 'Menu chính');
+        $shut = msPage('Trang chưa mở được');
+        $shut->translations()->update(['status' => 'draft']);
+        $open = msPage('Trang mở được');
+        msLink($menu, 'entry', $shut->id, null, 'Mục chưa mở');
+        msLink($menu, 'entry', $open->id, null, 'Mục mở');
+
+        return [$menu, $shut, $open];
+    });
+
+    $issues = collect(msCall($this->editor, 'selfCheck', $menu->ulid)['issues'])->where('code', 'source_unpublished');
+    $found = collect(msCall($this->editor, 'search', 'trang', 'page', $menu->ulid)['results'])->pluck('published', 'title');
+    expect($issues->pluck('source.ref')->all())->toBe([$shut->ulid])
+        ->and($found->all())->toEqualCanonicalizing(['Trang chưa mở được' => false, 'Trang mở được' => true])
+        ->and($open->status)->toBe('published');
+});
+
 it('finds pages, categories and products ignoring accents, without paging, and says what is already in the menu', function (): void {
     [$menu, $page] = msIn(1, function (): array {
         $menu = app(SaveMenu::class)->handle(null, 'Menu chính');

@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
 use App\Modules\Admin\Livewire\Forms\Concerns\AsksToDeleteForm;
 use App\Modules\Admin\Livewire\Forms\Concerns\GatesFormScreens;
 use App\Modules\Admin\Support\Ai\AiTranslatable;
+use App\Modules\Admin\Support\Entries\PublicVersions;
 use App\Modules\Admin\Support\Forms\FormAiItem;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\LangName;
@@ -806,10 +807,11 @@ final class FormEditor extends Component
             return $this->pageStates[$ulid];
         }
         $entry = Entry::query()->withTrashed()->where('ulid', $ulid)->where('type', 'page')
-            ->with(['translations' => fn ($q) => $q->select(['id', 'entry_id', 'locale', 'title'])])->first();
+            ->with(['translations' => fn ($q) => $q->select(['id', 'entry_id', 'locale', 'title', 'status'])])->first();
         $state = match (true) {
             $entry === null || $entry->trashed() => 'gone',
-            $entry->status !== 'published' => 'off',
+            // live with no version visitors can open is off too: they are shown the fallback sentence
+            $entry->status !== 'published', app(PublicVersions::class)->insteadOfDefault($entry) === [] => 'off',
             default => 'live',
         };
 
@@ -845,7 +847,7 @@ final class FormEditor extends Component
         }
         $chosen = trim($this->thanksPage);
         $current = $chosen !== '' ? $this->thanksPageState($chosen) : ['state' => '', 'entry' => null];
-        $pages = Entry::query()->where('type', 'page')->where('status', 'published')
+        $pages = app(PublicVersions::class)->open(Entry::query()->where('type', 'page'))
             ->orderByDesc('updated_at')->orderByDesc('id')->limit(self::THANKS_PICKER_MAX + 1)->get(['id', 'ulid', 'status']);
         $many = $pages->count() > self::THANKS_PICKER_MAX;
         $query = SearchQuery::from($this->thanksSearch);

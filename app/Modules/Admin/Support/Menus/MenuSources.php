@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Menus;
 
+use App\Modules\Admin\Support\Entries\PublicVersions;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
 use App\Modules\Cms\Models\Entry;
@@ -21,7 +22,7 @@ use Illuminate\Support\Collection;
 /**
  * What the Trình đơn screen shows about the page, category or product behind each menu item: its
  * kind, its name and public slug in the site's main language, and its state — live, not yet
- * published ("Trang chưa đăng"), in the trash, or gone ("không còn") — plus, for a category, the
+ * published ("Trang chưa đăng", a page none of whose versions visitors can open included), in the trash, or gone ("không còn") — plus, for a category, the
  * languages it has no version in ("Chuyên mục chưa có bản …"). The website hides such an item by
  * itself (MenuResolver); the screen says why. Also, per language, the source's own short text the
  * editor may copy into the item's description (summary), and whether a page moved to a new address
@@ -36,6 +37,8 @@ use Illuminate\Support\Collection;
  */
 final class MenuSources
 {
+    public function __construct(private readonly PublicVersions $versions) {}
+
     /**
      * Item id → its source, for the items that link to a page, category or product. kind:
      * page|post|category|product; state: live|unpublished|trashed|gone.
@@ -89,7 +92,8 @@ final class MenuSources
      */
     private function entries(array $ids, array $locales, string $mainLocale): array
     {
-        $rows = Entry::query()->withTrashed()->whereIn('id', $ids)->get(['id', 'ulid', 'type', 'status', 'deleted_at']);
+        $rows = Entry::query()->withTrashed()->whereIn('id', $ids)->select(['id', 'ulid', 'type', 'status', 'deleted_at'])
+            ->withExists(['translations as open' => $this->versions->version(...)])->get();
         $translations = EntryTranslation::query()->whereIn('entry_id', $ids)->whereIn('locale', $locales)
             ->get(['entry_id', 'locale', 'title', 'slug', 'excerpt', 'seo_description']);
         $names = $this->names($translations, 'entry_id', 'title', $mainLocale);
@@ -101,7 +105,7 @@ final class MenuSources
                 'kind' => $row->type,
                 'ref' => $row->ulid,
                 ...$names[$row->id] ?? ['title' => null, 'slug' => null],
-                'state' => $row->deleted_at !== null ? 'trashed' : ($row->status === 'published' ? 'live' : 'unpublished'),
+                'state' => $row->deleted_at !== null ? 'trashed' : ($row->status === 'published' && $row->getAttribute('open') === true ? 'live' : 'unpublished'),
                 'untranslated' => [],
                 'summary' => $summaries[$row->id] ?? [],
                 'moved' => false,

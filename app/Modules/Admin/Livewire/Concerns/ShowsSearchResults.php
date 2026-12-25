@@ -74,7 +74,7 @@ trait ShowsSearchResults
     /**
      * The groups found for $q and $lang, with the rows read so far.
      *
-     * @var list<array{key: string, label: string, icon: string, row: string, count: int, plus: bool, next: string|null, hits: list<array{title: string, url: string, meta: string, status: string|null}>}>
+     * @var list<array{key: string, label: string, icon: string, row: string, count: int, plus: bool, next: string|null, hits: list<array{title: string, url: string, meta: string, status: string|null, statusText?: string|null}>}>
      */
     #[Locked]
     public array $groups = [];
@@ -201,7 +201,7 @@ trait ShowsSearchResults
     /**
      * A group as the page draws it: its count line, its rows with the typed words marked, «Xem thêm».
      *
-     * @param  array{key: string, label: string, icon: string, row: string, count: int, plus: bool, next: string|null, hits: list<array{title: string, url: string, meta: string, status: string|null}>}  $g
+     * @param  array{key: string, label: string, icon: string, row: string, count: int, plus: bool, next: string|null, hits: list<array{title: string, url: string, meta: string, status: string|null, statusText?: string|null}>}  $g
      * @return array<string, mixed>
      */
     private function drawn(array $g, string $words): array
@@ -227,7 +227,7 @@ trait ShowsSearchResults
                 'meta' => $hit['meta'],
                 'icon' => $g['row'],
                 'status' => $hit['status'],
-                'statusText' => $hit['status'] === null ? null : $this->statusText($g['key'], $hit['status']),
+                'statusText' => $hit['statusText'] ?? ($hit['status'] === null ? null : $this->statusText($g['key'], $hit['status'])),
             ], $g['hits']),
         ];
     }
@@ -318,7 +318,7 @@ trait ShowsSearchResults
 
     /**
      * @param  array<string, array{0: string, 1: string}>  $icons
-     * @return array{key: string, label: string, icon: string, row: string, count: int, plus: bool, next: string|null, hits: list<array{title: string, url: string, meta: string, status: string|null}>}
+     * @return array{key: string, label: string, icon: string, row: string, count: int, plus: bool, next: string|null, hits: list<array{title: string, url: string, meta: string, status: string|null, statusText?: string|null}>}
      */
     private static function kept(SearchGroup $group, array $icons): array
     {
@@ -338,11 +338,11 @@ trait ShowsSearchResults
     }
 
     /**
-     * @return array{title: string, url: string, meta: string, status: string|null}
+     * @return array{title: string, url: string, meta: string, status: string|null, statusText?: string|null}
      */
     private static function hit(SearchHit $hit): array
     {
-        return ['title' => $hit->title, 'url' => $hit->url, 'meta' => (string) $hit->meta, 'status' => $hit->status];
+        return ['title' => $hit->title, 'url' => $hit->url, 'meta' => (string) $hit->meta, 'status' => $hit->status, 'statusText' => $hit->statusText];
     }
 
     /** A count as the page reads it: «100+» when the search stopped counting there, or counted only the newest items. */

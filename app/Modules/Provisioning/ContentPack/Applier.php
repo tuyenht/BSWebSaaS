@@ -545,6 +545,7 @@ final class Applier
             $parent = ['parent_id' => $parentId];
         }
 
+        $live = [];   // the languages on the website before this load
         if ($planned->recordId === null) {
             // the plan's number of pages holds for a pack too: over it the whole load is refused and rolled back
             // (never waiting: the load holds the page tree already)
@@ -568,7 +569,8 @@ final class Applier
                 }
                 $entry->restore();   // a forced re-create of an item staff put in the trash
             }
-            $this->recordRevisions($entry);
+            $live = $this->liveIn($entry);
+            $this->recordRevisions($entry, null);
             // Past its end time («Gỡ khỏi website lúc») a reload never puts it back up: it keeps the status
             // it has (the sweep takes a still-live one down) and its dates, so no pack date crosses the end.
             $expired = $entry->expires_at !== null && $entry->expires_at <= now();
@@ -629,7 +631,7 @@ final class Applier
             throw new PackRejected("Refused: {$planned->item->key} would be on the website as an official document without: ".implode(', ', $refused->missing).' (load it as a draft and fill them in the admin).');
         }
         $this->reconciler->reconcile($entry);
-        $this->recordRevisions($entry);
+        $this->recordRevisions($entry, $live);
     }
 
     /** The parent page's id: written earlier in this load, matched, or a live page outside the pack. */
@@ -679,11 +681,24 @@ final class Applier
         }
     }
 
-    private function recordRevisions(Entry $entry): void
+    /**
+     * Keep a version of each language: as published where this load put it on the website, else as an edit.
+     *
+     * @param  list<string>|null  $live  the languages that were on the website before the load; null before it writes
+     */
+    private function recordRevisions(Entry $entry, ?array $live): void
     {
+        $up = $live === null ? [] : array_diff($this->liveIn($entry), $live);
         foreach (EntryTranslation::query()->where('entry_id', $entry->id)->get() as $translation) {
-            $this->revisions->forLocale($entry, $translation, RevisionKind::Edit, null);
+            $this->revisions->forLocale($entry, $translation, in_array($translation->locale, $up, true) ? RevisionKind::Publish : RevisionKind::Edit, null);
         }
+    }
+
+    /** @return list<string> the languages whose version of a live entry is published */
+    private function liveIn(Entry $entry): array
+    {
+        return $entry->status !== 'published' ? [] : array_values(EntryTranslation::query()->where('entry_id', $entry->id)
+            ->where('status', 'published')->pluck('locale')->map(static fn (mixed $locale): string => Cast::string($locale))->all());
     }
 
     private function publishedAt(PackItem $item, string $status): ?Carbon

@@ -55,8 +55,9 @@ use Illuminate\Support\Facades\Gate;
  * live official document's facts), TransitionEntryStatus, ApplyEntryWorkflowTransition — inside one
  * transaction: any refusal takes everything back.
  *
- * At a governed target the review covers one language: the send move puts the language sent at the
- * review stage, and the approval makes the post live with every language whose own status says
+ * At a governed target the review covers one language, and with it the default language's text when that
+ * was never on the website (DefaultLanguageText; ApplyEntryWorkflowTransition takes it along): the send
+ * move puts the language sent at the review stage, and the approval makes the post live with every language whose own status says
  * published. So a language whose own status says published or waiting, other than the one sent, is
  * refused there (languages_live): it would go live at its new address without anyone reviewing it. A
  * post's own status leaves its languages' statuses as they were (TransitionEntryStatus), so an archived

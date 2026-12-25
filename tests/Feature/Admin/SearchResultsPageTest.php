@@ -79,7 +79,7 @@ function ksPageSections(): Taxonomy
 function ksPageEntry(string $title, string $status = 'draft', ?User $author = null, ?Taxonomy $category = null, array $more = []): Entry
 {
     $entry = Entry::query()->create(['type' => $category === null ? 'page' : 'post', 'status' => $status, 'author_id' => $author?->id]);
-    $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => Str::slug($title).'-'.$entry->id, 'status' => 'draft', 'body' => ['blocks' => []]]);
+    $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => Str::slug($title).'-'.$entry->id, 'status' => $status === 'published' ? 'published' : 'draft', 'body' => ['blocks' => []]]);
     foreach ($more as $locale) {
         $entry->translations()->create(['locale' => $locale, 'title' => $title.' '.$locale, 'slug' => Str::slug($title).'-'.$locale.'-'.$entry->id, 'status' => 'draft', 'body' => ['blocks' => []]]);
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Search;
 
+use App\Modules\Admin\Support\Entries\PublicVersions;
 use App\Modules\Admin\Support\Entries\SectionBranch;
 use App\Modules\Admin\Support\LangName;
 use App\Modules\Cms\Support\CategoryScopes;
@@ -51,7 +52,7 @@ final readonly class EntrySource implements SearchSource
     /** A weight that never matches (larger than any stored weight). */
     private const int NO_WEIGHT = 9;
 
-    public function __construct(private CategoryScopes $scopes) {}
+    public function __construct(private CategoryScopes $scopes, private PublicVersions $versions) {}
 
     public function groups(SearchContext $ctx, int $rows, bool $count): array
     {
@@ -377,10 +378,11 @@ final readonly class EntrySource implements SearchSource
         // the rows shown (one more per group: whether «Xem thêm» follows), with what the row says
         $standing = SitePersonName::standing('u.id', $site);
         $shown = 'select k.id, k.ulid, k.type, k.status, k.sec, k.weight, k.us, k.rn, k.n, k.editable, tr.title, tr.slug, u.name as author, ('.$standing->toSql().') as author_standing,'
-            .' array(select l.locale from entry_translations l where l.site_id = ? and l.entry_id = k.id order by l.locale) as langs'
+            .' array(select l.locale from entry_translations l where l.site_id = ? and l.entry_id = k.id order by l.locale) as langs,'
+            ." array(select l.locale from entry_translations l where l.site_id = ? and l.entry_id = k.id and l.status = 'published') as published_in"
             .' from ranked k left join lateral (select t.title, t.slug from entry_translations t where t.site_id = ? and t.entry_id = k.id'
             .' order by t.locale = ? desc, t.locale) as tr on true left join users u on u.id = k.author_id where k.rn <= ?';
-        $shownBindings = [...$standing->getBindings(), $site, $site, $ctx->shownLocale, $rows + 1];
+        $shownBindings = [...$standing->getBindings(), $site, $site, $site, $ctx->shownLocale, $rows + 1];
         if ($walk) {
             // the walk's window: whether older items may follow (it examined EXAMINE items, or read SCAN to
             // find them), and the oldest item examined (where the next page goes on; none when it examined none)
@@ -419,7 +421,7 @@ final readonly class EntrySource implements SearchSource
      */
     private function assemble(array $rows, array $sections, ?int $only, bool $walk, int $per, bool $count): array
     {
-        /** @var array<int, array{n: int, hits: list<array{ulid: string, title: string, editable: bool, status: string, langs: list<string>, meta: list<string>, cursor: string}>}> $found */
+        /** @var array<int, array{n: int, hits: list<array{ulid: string, title: string, editable: bool, status: string, status_text: string|null, langs: list<string>, meta: list<string>, cursor: string}>}> $found */
         $found = [];
         $edge = null;
         foreach ($rows as $row) {
@@ -436,11 +438,19 @@ final readonly class EntrySource implements SearchSource
             $title = Cast::string($row['title'] ?? '');
             $slug = Cast::string($row['slug'] ?? '');
             $langs = SearchContext::codes($row['langs'] ?? null);
+            $status = Cast::string($row['status'] ?? '');
+            // as the list's pill: a live row says what visitors can open where that is not its main version
+            $instead = $this->versions->instead($status, SearchContext::codes($row['published_in'] ?? null));
             $found[$sec]['hits'][] = [
                 'ulid' => $ulid,
                 'title' => $title !== '' ? $title : $slug,
                 'editable' => ($row['editable'] ?? false) === true,
-                'status' => Cast::string($row['status'] ?? ''),
+                'status' => $instead === [] ? 'draft' : $status,
+                'status_text' => match (true) {
+                    $instead === null => null,
+                    $instead === [] => Cast::string(__('entries.status_not_public')),
+                    default => Cast::string(__('entries.status_published_langs', ['names' => implode(', ', array_map(LangName::short(...), $instead))])),
+                },
                 'langs' => $langs,
                 'meta' => [$slug, implode(', ', array_map(LangName::short(...), $langs)), self::authorName($row)],
                 'cursor' => (new SearchCursor($walk ? 0 : Cast::int($row['weight'] ?? 0), Cast::int($row['us'] ?? 0), $ulid))->encode(),
@@ -471,6 +481,7 @@ final readonly class EntrySource implements SearchSource
                 implode(' · ', array_values(array_filter([$section['label'], ...$item['meta']], static fn (string $part): bool => trim($part) !== ''))),
                 $item['status'],
                 $item['langs'],
+                $item['status_text'],
             ), $items);
             $out[] = new SearchGroup(
                 'type:'.$section['key'],

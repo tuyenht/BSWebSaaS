@@ -3,6 +3,7 @@
 use App\Modules\Admin\Http\Controllers\QuickSearchController;
 use App\Modules\Admin\Livewire\Entries\Index as EntriesIndex;
 use App\Modules\Admin\Navigation\SettingsMenu;
+use App\Modules\Admin\Support\LangName;
 use App\Modules\Admin\Support\Search\AdminSearch;
 use App\Modules\Admin\Support\Search\SearchContext;
 use App\Modules\Admin\Support\Search\SearchCursor;
@@ -19,6 +20,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -245,6 +247,24 @@ it('finds every status but the Trash, for pages, posts and products', function (
     expect($groups['type:pages']->count)->toBe(6)
         ->and(array_map(fn (SearchHit $h): ?string => $h->status, $pages->hits))->toEqualCanonicalizing(['draft', 'scheduled', 'pending', 'private', 'published', 'archived'])
         ->and(array_map(fn (SearchHit $h): string => $h->title, $groups['products']->hits))->toBe(['Bơm nước']);
+});
+
+it('says of a live row what visitors can open: «Chưa đăng», or the other languages it is published in', function (): void {
+    $admin = adminFindMember(1, ADMIN_FIND_RIGHTS);
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        adminFindSections();
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        adminFindEntry('Bơm một', 'published', $admin);
+        adminFindEntry('Bơm hai', 'published', $admin)->translations()->update(['status' => 'draft']);
+        $english = adminFindEntry('Bơm ba', 'published', $admin);
+        $english->translations()->update(['status' => 'draft']);
+        $english->translations()->create(['locale' => 'en', 'title' => 'Pump', 'slug' => 'pump', 'status' => 'published', 'body' => ['blocks' => []]]);
+    });
+
+    $hits = collect(adminFindGroups(1, $admin, 'bom')['type:pages']->hits)->keyBy('title');
+    expect([$hits['Bơm một']->status, $hits['Bơm một']->statusText])->toBe(['published', null])
+        ->and([$hits['Bơm hai']->status, $hits['Bơm hai']->statusText])->toBe(['draft', __('entries.status_not_public')])
+        ->and([$hits['Bơm ba']->status, $hits['Bơm ba']->statusText])->toBe(['published', __('entries.status_published_langs', ['names' => LangName::short('en')])]);
 });
 
 it('shows what the list shows: the editor on a row it would open, the list searching for its title on any other', function (): void {

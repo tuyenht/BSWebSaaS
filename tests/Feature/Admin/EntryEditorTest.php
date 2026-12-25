@@ -519,13 +519,15 @@ it('reads «Chưa đăng» with «Đăng» on an unpublished version of a live e
 
         Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
             ->assertViewHas('pill', ['status' => 'draft', 'label' => __('entries.status_not_public')])
+            ->assertSee(__('entries.ed.vis_version_off'))->assertDontSee(__('entries.ed.vis_published'))
             ->assertViewHas('actions', fn (array $actions): bool => $actions['primary'] === __('entries.publish') && $actions['primaryAction'] === 'publish')
             ->call('publish')
             ->assertDispatched('bs-toast', text: __('entries.ed.toast_published_unseen', [
                 'lang' => __('entries.lang_inline', ['name' => __('entries.lang_short_en')]),
                 'main' => __('entries.lang_inline', ['name' => __('entries.lang_short_vi')]),
             ]))
-            ->assertViewHas('pill', ['status' => 'draft', 'label' => __('entries.ed.pill_lang_closed')]);
+            ->assertViewHas('pill', ['status' => 'draft', 'label' => __('entries.ed.pill_lang_closed')])
+            ->assertSee(__('entries.ed.vis_lang_closed'))->assertDontSee(__('entries.ed.vis_published'));
     });
 });
 

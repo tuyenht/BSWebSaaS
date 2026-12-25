@@ -169,6 +169,18 @@ it('keeps a staff edit byte for byte, updates the rest, and overwrites the edit 
     });
 });
 
+it('keeps the version a load puts on the website as published, and a later change of it as an edit', function (): void {
+    ContentPacks::load();
+    $kinds = fn (): array => ContentPacks::in($this->siteId, fn (): array => EntryRevision::query()->where('entry_id', cpEntryAt('/gioi-thieu')->id)
+        ->where('locale', 'vi')->orderBy('id')->get()->map(fn (EntryRevision $row): string => $row->kind->value)->all());
+    expect($kinds())->toBe(['publish']);
+
+    cpVersion2($this->folder);
+    ContentPacks::item($this->folder, 'pages.json', 'page:/gioi-thieu', fn (array $item): array => ['title' => ['vi' => 'Giới thiệu bản 2']] + $item);
+    ContentPacks::load();
+    expect($kinds())->toBe(['publish', 'edit']);
+});
+
 it('does not bring back what staff deleted unless the item is forced, and then restores it', function (): void {
     ContentPacks::load();
     $id = ContentPacks::in($this->siteId, function (): int {

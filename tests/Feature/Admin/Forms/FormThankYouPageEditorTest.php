@@ -187,6 +187,28 @@ it('lists only published pages of this website in the picker', function (): void
     });
 });
 
+it('offers no live page whose every version is unpublished or in a language closed to visitors, and says a chosen one is off', function (): void {
+    $form = tpForm();
+    $user = tpUser();
+    tpEntry(1, title: 'Trang mở được');
+    $shut = tpEntry(1, title: 'Trang chưa mở được');
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->where('ulid', $shut)->firstOrFail()->translations()->update(['status' => 'draft']));
+
+    app(Tenancy::class)->enter(1, function () use ($user, $form, $shut): void {
+        $editor = Livewire::actingAs($user)->test(FormEditor::class, ['ulid' => $form->ulid])->set('afterPage', true)
+            ->assertSee('Trang mở được')->assertDontSee('Trang chưa mở được');
+        $editor->set('thanksPage', $shut);
+        expect($editor->viewData('thanks')['state'])->toBe('off');
+    });
+
+    // the search, on a website with more pages than the select holds
+    tpFill(FormEditor::THANKS_PICKER_MAX + 1);
+    tpEditor($form, $user, function (Testable $editor): void {
+        expect(tpListed($editor->set('thanksSearch', 'trang mo')))->toBe(['Trang mở được'])
+            ->and(tpListed($editor->set('thanksSearch', 'trang chua')))->toBe([]);
+    });
+});
+
 it('refuses a forged thank-you page value of the wrong shape', function (): void {
     $form = tpForm();
     $user = tpUser();
@@ -245,6 +267,7 @@ it('still shows the saved page in the picker when it is past the first 200', fun
             $rows[] = ['site_id' => 1, 'ulid' => (string) Str::ulid(), 'type' => 'page', 'status' => 'published', 'created_at' => now(), 'updated_at' => now()];
         }
         DB::connection('pgsql_admin')->table('entries')->insert($rows);
+        tpPublishedVersions();
     });
 
     app(Tenancy::class)->enter(1, function () use ($user, $form): void {
@@ -324,6 +347,15 @@ function tpFill(int $n, int $age = 100): void
         fn (): array => ['site_id' => 1, 'ulid' => (string) Str::ulid(), 'type' => 'page', 'status' => 'published', 'created_at' => $at, 'updated_at' => $at],
         range(1, $n),
     ));
+    tpPublishedVersions();
+}
+
+/** Gives every entry of site 1 without a version its published Vietnamese one, as a page visitors can open has. */
+function tpPublishedVersions(): void
+{
+    DB::connection('pgsql_admin')->statement("insert into entry_translations (site_id, entry_id, locale, title, slug, status, body, created_at, updated_at)
+        select e.site_id, e.id, 'vi', '', 'trang-'||e.id, 'published', '{\"blocks\":[]}'::jsonb, e.created_at, e.updated_at from entries e
+        where e.site_id = 1 and not exists (select 1 from entry_translations t where t.entry_id = e.id)");
 }
 
 /** The editor on a new page-mode choice, run inside site 1. */

@@ -6725,6 +6725,25 @@ final class Editor extends Component
     }
 
     /**
+     * Who can see the open version now: the saved status's meaning, unless the entry is live and this
+     * version is not published, or its language is not open to visitors (as statusPill() tells them apart).
+     *
+     * @param  array<string, string>  $icons
+     * @return array{icon: string, text: string}
+     */
+    private function visibility(string $saved, array $icons): array
+    {
+        $key = match (true) {
+            $saved !== EntryStatus::Published->value => isset($icons[$saved]) ? $saved : 'draft',
+            $this->openVersionUnpublished() => 'version_off',
+            ! $this->openLanguagePublic() => 'lang_closed',
+            default => $saved,
+        };
+
+        return ['icon' => $icons[$key] ?? 'ri-draft', 'text' => Cast::string(__('entries.ed.vis_'.$key))];
+    }
+
+    /**
      * The "Đăng" card's «Khi lưu, bài sẽ là», or null where it is not drawn: the label, the options, the one
      * picked, and the line under it (the saved status's meaning, or «Chưa áp dụng…» while a pick waits).
      *
@@ -6746,7 +6765,7 @@ final class Editor extends Component
             'current' => $current,
             'currentShort' => $this->statusShort($current, $options),
             'pending' => $current !== $saved ? Cast::string(__('entries.ed.st_not_yet', ['status' => $this->statusShort($current, $options)])) : null,
-            'vis' => ['icon' => $icons[$saved] ?? 'ri-draft', 'text' => Cast::string(__('entries.ed.vis_'.(isset($icons[$saved]) ? $saved : 'draft')))],
+            'vis' => $this->visibility($saved, $icons),
             'homeWhy' => $this->homePage && $saved === EntryStatus::Published->value ? Cast::string(__('entries.home_trash_why')) : null,
             // a read-only section has no save to carry the pick: leaving the website applies at once
             'now' => $closed,
