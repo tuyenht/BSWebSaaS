@@ -13,8 +13,11 @@ namespace App\Modules\Admin\Support;
 final class DialogLock
 {
     /**
-     * Printed on every dialog, so it is short; backticks, as a quote in an attribute costs five more bytes.
+     * Lets the page scroll if no dialog is open a frame from now. Printed into the page, so it is short;
+     * backticks, as a quote in an attribute costs five more bytes.
      */
-    public const string RELEASE = 'unlock() { requestAnimationFrame(() => { if (! [...document.querySelectorAll(`[data-bs-modal]`)].some((m) => Alpine.$data(m).open)) { document.body.style.overflow = ``; } }); },'
+    public const string FREE = 'requestAnimationFrame(() => { if (! [...document.querySelectorAll(`[data-bs-modal]`)].some((m) => Alpine.$data(m).open)) { document.body.style.overflow = ``; } });';
+
+    public const string RELEASE = 'unlock() { '.self::FREE.' },'
         .' destroy() { if (this.open) { this.unlock(); } }';
 }
