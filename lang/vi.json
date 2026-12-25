@@ -12644,7 +12644,6 @@
     "entries.pb.src_hint_category": "Chỉ hiện sản phẩm trong danh mục chọn bên dưới. Sản phẩm thêm vào danh mục đó sẽ tự hiện.",
     "entries.pb.src_hint_category_oldest": "Chỉ hiện sản phẩm trong danh mục chọn bên dưới, cũ nhất trước. Sản phẩm mới thêm xếp cuối, chỉ hiện khi danh sách còn chỗ.",
     "entries.pb.src_hint_picked": "Chỉ hiện đúng các sản phẩm bạn chọn, theo thứ tự bạn xếp. Sản phẩm mới không tự thêm vào.",
-    "entries.pb.src_hint_posts": "Tự hiện bài mới trong chuyên mục chọn bên dưới.",
     "entries.pb.hidden_short": "Đã ẩn · khách không thấy",
     "entries.ed.block_hidden_shared": "Đã ẩn ở trang này — khách không thấy. Khối dùng chung vẫn hiện ở các trang khác.",
     "entries.layout_about.default": "Ảnh cạnh chữ",
@@ -14666,5 +14665,8 @@
     "entries.pb.offset_hint": "Dùng khi trang có hai khối cùng chuyên mục, để khối sau không lặp lại bài của khối trước.",
     "entries.pb.bd_src_picked_posts": "các bài đã chọn tay trong khối này",
     "entries.pb.gone_post": ":n bài viết",
-    "entries.pb.gone_post_named": "bài viết «:name»"
+    "entries.pb.gone_post_named": "bài viết «:name»",
+    "entries.post_pick_untranslated": "Bài này chưa có bản đã đăng bằng :lang nên không hiện ở ngôn ngữ này.",
+    "entries.pf.picked_posts_empty": "Khối «:block»: danh sách chọn tay chưa có bài nào hiện được.",
+    "entries.pf.picked_products_empty": "Khối «:block»: danh sách chọn tay chưa có sản phẩm nào hiện được."
 }

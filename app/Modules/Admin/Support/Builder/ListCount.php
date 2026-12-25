@@ -67,7 +67,7 @@ final class ListCount
     private function posts(array $props, string $locale): int
     {
         if (EntryGridComponent::picked($props)) {
-            return $this->counts[$this->key('picked', $props['entry_keys'] ?? null)] ??= $this->posts->countPicked($props['entry_keys'] ?? null);
+            return $this->counts[$this->key('picked', $locale, $props['entry_keys'] ?? null)] ??= $this->posts->countPicked($props['entry_keys'] ?? null, $locale);
         }
         $category = $this->category($props, $locale);
         if ($category === null) {

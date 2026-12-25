@@ -12644,7 +12644,6 @@
     "entries.pb.src_hint_category": "下で選んだカテゴリの商品だけを表示します。そのカテゴリに追加した商品は自動で表示されます。",
     "entries.pb.src_hint_category_oldest": "下で選んだカテゴリの商品だけを古い順に表示します。新しく追加した商品は最後に並び、一覧に空きがあるときだけ表示されます。",
     "entries.pb.src_hint_picked": "選んだ商品だけを、並べた順に表示します。新しい商品は自動では追加されません。",
-    "entries.pb.src_hint_posts": "下で選んだカテゴリの新しい記事を自動で表示します。",
     "entries.pb.hidden_short": "非表示・訪問者には見えません",
     "entries.ed.block_hidden_shared": "このページでは非表示です。訪問者には見えません。共有ブロックは他のページでは引き続き表示されます。",
     "entries.layout_about.default": "文章の横に画像",
@@ -14666,5 +14665,8 @@
     "entries.pb.offset_hint": "同じカテゴリーのブロックが2つあるページで、後のブロックが前の記事を繰り返さないようにします。",
     "entries.pb.bd_src_picked_posts": "このブロックで選んだ記事",
     "entries.pb.gone_post": "記事:n件",
-    "entries.pb.gone_post_named": "記事「:name」"
+    "entries.pb.gone_post_named": "記事「:name」",
+    "entries.post_pick_untranslated": "この記事は:langの公開版がないため、この言語では表示されません。",
+    "entries.pf.picked_posts_empty": "ブロック「:block」：手動で選んだリストに、表示できる記事がありません。",
+    "entries.pf.picked_products_empty": "ブロック「:block」：手動で選んだリストに、表示できる商品がありません。"
 }

@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\Builder\BoundSources;
 use App\Modules\Admin\Support\Builder\EntryPicker;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
@@ -284,5 +285,82 @@ it('pastes a picked list without the posts that are not this website\'s', functi
             ->call('pasteBlock');
 
         expect($c->get('blocks.1.props.entry_keys'))->toBe([strtoupper($here->ulid)]);
+    });
+});
+
+it('binds the source radios, so another screen can point at them and a step back shows in them', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $radios = static function (string $html): array {
+            preg_match_all('/<input type="radio"[^>]*value="(category|picked)"[^>]*>/', $html, $found);
+
+            return array_combine($found[1], $found[0]);
+        };
+        $c = epkBuilder()->set('blocks', [['type' => 'entry_grid', 'props' => ['heading' => 'Tin']]]);
+        $unsaved = $radios($c->html());
+        expect($unsaved['category'])->toContain('checked')->not->toContain('wire:model')
+            ->and($unsaved['picked'])->toContain('wire:model.live="blocks.0.props.source"')->not->toContain('checked');
+
+        $before = json_encode($c->get('blocks'));
+        $c->set('blocks.0.props.source', 'picked')->call('setEntrySource', 0, 'picked');
+        $picked = $radios($c->html());
+        expect($picked['category'])->toContain('wire:model.live="blocks.0.props.source"')
+            ->and($picked['picked'])->toContain('checked');
+        expect(app(BoundSources::class)->of($c->get('blocks'), 'vi')[0]['field'])->toBe('source');
+
+        $c->call('restoreLayout', $before, $c->get('layoutVersion'));
+        expect($radios($c->html())['category'])->toContain('checked')->not->toContain('wire:model');
+    });
+});
+
+it('offers no tabs for a picked list', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        epkBuilder()->set('blocks', [['type' => 'entry_grid', 'props' => ['variant' => 'news-cards']]])
+            ->assertSeeHtml('blocks.0.props.tabs')
+            ->call('setEntrySource', 0, 'picked')
+            ->assertDontSeeHtml('blocks.0.props.tabs');
+    });
+});
+
+it('says on the row that a chosen post has no published version in this language', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $post = epkPost('Chỉ tiếng Việt');
+        epkBuilder();
+        $of = static fn (string $locale): array => array_values(app(EntryPicker::class)->chosen(epkGrid([$post->ulid]), $locale))[0];
+
+        expect($of('vi')['untranslated'])->toBeFalse()
+            ->and($of('en'))->toMatchArray(['gone' => false, 'untranslated' => true]);
+    });
+});
+
+it('names a trashed post only to a member who could see it', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = epkMember(['entries.create', 'entries.edit.own']);
+        $mine = epkPost('Của tôi đã bỏ', author: $user->id);
+        $theirs = epkPost('Của người khác đã bỏ');
+        $mine->delete();
+        $theirs->delete();
+        Auth::login($user);
+
+        $named = app(EntryPicker::class)->trashed([(string) $mine->ulid, (string) $theirs->ulid]);
+        expect($named->pluck('ulid')->all())->toBe([$mine->ulid]);
+    });
+});
+
+it('pastes without a word about what the present source does not use', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $kept = epkPost('Bài ở đây');
+        $c = epkBuilder()->set('blocks', [['type' => 'entry_grid', 'props' => ['source' => 'picked', 'entry_keys' => [$kept->ulid], 'taxonomy_key' => (string) Str::ulid()]]])
+            ->call('copyBlock', 0)
+            ->call('pasteBlock')
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: '.__('entries.block.entry_grid'));
+
+        expect($c->get('blocks.1.props'))->not->toHaveKey('taxonomy_key');
+
+        // a category list keeps no foreign picks, and says nothing of them either
+        $c->set('blocks', [['type' => 'entry_grid', 'props' => ['entry_keys' => [(string) Str::ulid()]]]])
+            ->call('copyBlock', 0)
+            ->call('pasteBlock')
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: '.__('entries.block.entry_grid'));
+        expect($c->get('blocks.1.props.entry_keys'))->toBe([]);
     });
 });

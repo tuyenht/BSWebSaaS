@@ -20,6 +20,8 @@
                     $ppGone = $plItem['gone'];
                     $ppName = $plItem['name'] ?? $plText[$ppGone ? 'removed' : 'hidden'];
                     $ppOut = $plItem['out'] ?? false;
+                    // why the row does not show on the page, when it does not
+                    $ppWhy = $ppGone ? $plText['gone'] : (($plItem['untranslated'] ?? false) ? $plText['untranslated'] : null);
                     // what the row's buttons are called after: the state is said, not only drawn
                     $ppSaid = $ppOut ? $ppName.' ('.__('entries.pick_products_out').')' : $ppName;
                 @endphp
@@ -34,10 +36,10 @@
                         </span>
                         <button type="button" class="{{ $ppBtn }}" id="{{ $plId }}-{{ $j }}-up" wire:click="{{ $plMove }}({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($j) }}, -1)" aria-label="{{ __('entries.move_up') }}: {{ $ppSaid }}" title="{{ __('entries.move_up') }}" @disabled($j === 0)><x-bs-admin::icon name="ri-arrow-up" class="size-4" /></button>
                         <button type="button" class="{{ $ppBtn }}" id="{{ $plId }}-{{ $j }}-down" wire:click="{{ $plMove }}({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($j) }}, 1)" aria-label="{{ __('entries.move_down') }}: {{ $ppSaid }}" title="{{ __('entries.move_down') }}" @disabled($j === count($plKeys) - 1)><x-bs-admin::icon name="ri-arrow-down" class="size-4" /></button>
-                        <button type="button" class="{{ $ppBtn }} text-danger-text!" id="{{ $plId }}-{{ $j }}-del" wire:click="{{ $plRemove }}({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($j) }})" aria-label="{{ __('entries.pick_products_remove') }}: {{ $ppSaid }}" title="{{ __('entries.pick_products_remove') }}"@if ($ppGone) aria-describedby="{{ $idp ?? '' }}gone-{{ $i }}-{{ $j }}"@endif><x-bs-admin::icon name="ri-close" class="size-4" /></button>
+                        <button type="button" class="{{ $ppBtn }} text-danger-text!" id="{{ $plId }}-{{ $j }}-del" wire:click="{{ $plRemove }}({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($j) }})" aria-label="{{ __('entries.pick_products_remove') }}: {{ $ppSaid }}" title="{{ __('entries.pick_products_remove') }}"@if ($ppWhy !== null) aria-describedby="{{ $idp ?? '' }}gone-{{ $i }}-{{ $j }}"@endif><x-bs-admin::icon name="ri-close" class="size-4" /></button>
                     </div>
-                    @if ($ppGone)
-                        <span class="error" id="{{ $idp ?? '' }}gone-{{ $i }}-{{ $j }}">{{ $plText['gone'] }}</span>
+                    @if ($ppWhy !== null)
+                        <span class="error" id="{{ $idp ?? '' }}gone-{{ $i }}-{{ $j }}">{{ $ppWhy }}</span>
                     @endif
                 </li>
             @endforeach

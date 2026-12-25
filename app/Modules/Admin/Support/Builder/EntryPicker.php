@@ -6,6 +6,8 @@ namespace App\Modules\Admin\Support\Builder;
 
 use App\Modules\Admin\Support\Entries\EntryListFilter;
 use App\Modules\Admin\Support\Entries\EntryListQuery;
+use App\Modules\Admin\Support\Search\SearchContext;
+use App\Modules\Admin\Support\Search\SearchQuery;
 use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\CategoryScopes;
@@ -13,6 +15,8 @@ use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\SiteSearchWords;
+use App\Modules\Shared\Support\WordRange;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Theme\Components\ListDisplay;
@@ -37,10 +41,10 @@ final class EntryPicker
     /** Search results listed under the search box. */
     public const int RESULTS = 6;
 
-    /** Characters of a typed search that are read. */
-    private const int QUERY_MAX = 100;
+    /** Most published posts tested one by one when what is typed is too common to start from. */
+    public const int WALK = 1500;
 
-    /** @var array<string, array<string, array{name: string|null, gone: bool}>> per site, language and keys */
+    /** @var array<string, array<string, array{name: string|null, gone: bool, untranslated: bool}>> per site, language and keys */
     private array $chosen = [];
 
     /** @var array<string, list<array{ulid: string, name: string, meta: string}>> */
@@ -60,7 +64,7 @@ final class EntryPicker
 
     /**
      * Whether an article grid's setting does nothing under its present source (board 27 leaves it out):
-     * the category, the count and the posts skipped when they are picked by hand (the list is all of them).
+     * the category, its tabs, the count and the posts skipped when they are picked by hand (the list is all of them).
      * The saved value stays; a number that cannot be saved is still shown, to be put right.
      *
      * @param  array<array-key, mixed>  $props
@@ -72,7 +76,7 @@ final class EntryPicker
         }
 
         return match ($prop) {
-            'taxonomy_key' => true,
+            'taxonomy_key', 'tabs' => true,
             'limit' => self::savable($props['limit'] ?? null, ListDisplay::LIMIT_MIN, ListDisplay::LIMIT_MAX),
             'offset' => self::savable($props['offset'] ?? null, 0, SectionProps::ENTRY_OFFSET_MAX),
             default => false,
@@ -102,10 +106,11 @@ final class EntryPicker
     /**
      * What each chosen post of the hand-picked grids in $blocks is to the member, by upper-case ulid: its
      * title when they may see it (else null), and whether the page no longer draws it (deleted, not
-     * published, hidden by the website's plan, or unknown here). One query over all the keys.
+     * published, hidden by the website's plan, or unknown here), or has no published version in $locale
+     * (the page in that language leaves it out). One query over all the keys.
      *
      * @param  array<array-key, mixed>  $blocks
-     * @return array<string, array{name: string|null, gone: bool}>
+     * @return array<string, array{name: string|null, gone: bool, untranslated: bool}>
      */
     public function chosen(array $blocks, string $locale): array
     {
@@ -137,16 +142,18 @@ final class EntryPicker
         [$unhidden, $unhiddenBindings] = app(HiddenSections::class)->postsSql();
         $query->selectRaw($open.' as open', $openBindings)
             ->selectRaw('exists (select 1 from entries e where e.site_id = entries.site_id and e.id = entries.id'.$unhidden.') as unhidden', $unhiddenBindings);
+        $query->selectRaw("exists (select 1 from entry_translations here where here.site_id = entries.site_id and here.entry_id = entries.id and here.locale = ? and here.status = 'published') as translated", [$locale]);
         if ($allowed) {
             [$mine, $mineBindings] = $this->mineSql();
             $query->selectRaw($mine.' as mine', $mineBindings);
         }
 
-        $chosen = array_fill_keys(array_keys($keys), ['name' => null, 'gone' => true]);
+        $chosen = array_fill_keys(array_keys($keys), ['name' => null, 'gone' => true, 'untranslated' => false]);
         foreach ($query->toBase()->get() as $row) {
             $chosen[strtoupper(Cast::string($row->ulid ?? null))] = [
                 'name' => $allowed && (bool) ($row->mine ?? false) ? $this->nameOf($row) : null,
                 'gone' => ($row->status ?? null) !== 'published' || ! (bool) ($row->open ?? false) || ! (bool) ($row->unhidden ?? false),
+                'untranslated' => ! (bool) ($row->translated ?? false),
             ];
         }
 
@@ -154,8 +161,8 @@ final class EntryPicker
     }
 
     /**
-     * Published posts a page may draw whose title or address holds the typed words (accents ignored, as the
-     * posts list searches), newest first; with nothing typed, the newest. Those already chosen are left out.
+     * Published posts a page may draw with every typed word starting a word of a title (accents and case
+     * aside), newest first; with nothing typed, the newest. Those already chosen are left out.
      * `meta`: the main category.
      *
      * @param  list<string>  $chosen
@@ -166,8 +173,8 @@ final class EntryPicker
         if (! $this->allowed()) {
             return [];
         }
-        $search = trim(mb_substr($search, 0, self::QUERY_MAX));
-        $memo = $this->current->id().'|'.$locale.'|'.implode(',', $chosen).'|'.$search;
+        $typed = SearchQuery::from($search);
+        $memo = $this->current->id().'|'.$locale.'|'.implode(',', $chosen).'|'.$typed->text;
         if (isset($this->results[$memo])) {
             return $this->results[$memo];
         }
@@ -181,8 +188,15 @@ final class EntryPicker
             ->select('tt.name')
             ->limit(1);
 
+        $query = $this->pickable();
+        if ($typed->searchable()) {
+            $this->whereTitled($query, $typed->needles);
+        } elseif (mb_strlen($typed->text) >= SearchQuery::MIN_LENGTH) {
+            return $this->results[$memo] = [];   // marks only: no word to search for
+        }
+
         $found = [];
-        $rows = $this->named($this->pickable($search), $locale)->selectSub($category, 'category')
+        $rows = $this->named($query, $locale)->selectSub($category, 'category')
             ->whereNotIn('entries.ulid', $chosen)
             // the order the posts list index serves, read backwards
             ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')
@@ -202,7 +216,7 @@ final class EntryPicker
     /** Whether the member may add this post: one the search could list. */
     public function mayPick(string $key): bool
     {
-        return $this->allowed() && $this->pickable('')->where('entries.ulid', $key)->exists();
+        return $this->allowed() && $this->pickable()->where('entries.ulid', $key)->exists();
     }
 
     /**
@@ -223,21 +237,66 @@ final class EntryPicker
     }
 
     /**
-     * The published posts visitors may read and this member may see, narrowed by the typed words with the
-     * posts list's own search.
+     * The published posts visitors may read and this member may see.
      *
      * @return Builder<Entry>
      */
-    private function pickable(string $search): Builder
+    private function pickable(): Builder
     {
         $default = $this->locales->default();
-        $filter = new EntryListFilter('post', 'published', null, $search, [], [], [], [], [$default], $default, null, null);
+        $filter = new EntryListFilter('post', 'published', null, '', [], [], [], [], [$default], $default, null, null);
         $query = (new EntryListQuery($filter, $this->current->id(), static fn (Builder $rows) => null))->base();
         app(HiddenSections::class)->exceptPosts($query);
         $query->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'));
         [$mine, $mineBindings] = $this->mineSql();
 
         return $query->whereRaw($mine, $mineBindings);
+    }
+
+    /**
+     * Narrows to the posts whose titles, in any language, hold a word starting with each needle. The word
+     * index is never read whole, as in the other title searches (SearchContext): each needle is counted up
+     * to GATHER; with the rarest under it only the posts that word names are tested, else the newest WALK
+     * published posts are.
+     *
+     * @param  Builder<Entry>  $query
+     * @param  list<string>  $needles
+     */
+    private function whereTitled(Builder $query, array $needles): void
+    {
+        $site = $this->current->id();
+        $locales = $this->locales->enabled();
+        $select = [];
+        $bindings = [];
+        foreach ($needles as $i => $needle) {
+            [$count, $values] = SearchContext::entryWordCount($needle, $site, $locales);
+            $select[] = "{$count} as w{$i}";
+            $bindings = [...$bindings, ...$values];
+        }
+        $row = (array) DB::selectOne('select '.implode(', ', $select), $bindings);
+        $counts = array_map(static fn (int $i): int => Cast::int($row["w{$i}"] ?? 0), array_keys($needles));
+        if ($counts === [] || min($counts) === 0) {
+            $query->whereRaw('false');
+
+            return;
+        }
+
+        $list = '{'.implode(',', $locales).'}';
+        if (SearchContext::walks($counts)) {
+            $query->whereRaw("entries.id = any (array(select e.id from entries e where e.site_id = ? and e.type = 'post' and e.status = 'published' and e.deleted_at is null order by e.published_at desc nulls last, e.id desc limit ?))", [$site, self::WALK]);
+        } else {
+            [$range, $values] = WordRange::of('w.word', $needles[SearchContext::rarest($counts)]);
+            $query->whereRaw("entries.id = any (array(select w.entry_id from entry_search_words w where w.site_id = ? and w.locale = any (?::text[]) and {$range} and w.weight = ?))", [$site, $list, ...$values, SiteSearchWords::TITLE]);
+        }
+        // the post's own words are read once, by its id, whatever the number of needles
+        $all = [];
+        $bindings = [];
+        foreach ($needles as $needle) {
+            [$range, $values] = WordRange::of('w.word', $needle);
+            $all[] = "bool_or({$range})";
+            $bindings = [...$bindings, ...$values];
+        }
+        $query->whereRaw('(select '.implode(' and ', $all).' from entry_search_words w where w.site_id = ? and w.entry_id = entries.id and w.locale = any (?::text[]) and w.weight = ?)', [...$bindings, $site, $list, SiteSearchWords::TITLE]);
     }
 
     /**

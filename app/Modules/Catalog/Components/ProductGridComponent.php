@@ -11,6 +11,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Contracts\Component;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
+use App\Modules\Theme\Components\CountsList;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Database\Eloquent\Builder;
@@ -28,7 +29,7 @@ use Illuminate\Support\Collection;
  * What a card shows of price and stock, and whether a product out of stock is listed, is CatalogMode's
  * answer, resolved per render (this object is registered once and outlives the request).
  */
-final readonly class ProductGridComponent implements Component
+final readonly class ProductGridComponent implements Component, CountsList
 {
     /** Cards display ~480px wide; 640 (next Worker-whitelist width) keeps them crisp on retina. */
     private const int CARD_WIDTH = 640;

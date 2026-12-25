@@ -154,7 +154,8 @@ final readonly class EntryGridComponent implements Component
     }
 
     /**
-     * The block of a hand-picked list: the posts of its keys that visitors may read, in the list's order. Its
+     * The block of a hand-picked list: the posts of its keys that visitors may read in this language (with a
+     * published version in it), in the list's order. Its
      * length is the count (no "more" behind it). One read by ulid, none for an empty list.
      *
      * @param  array<string, mixed>  $props
@@ -166,7 +167,7 @@ final readonly class EntryGridComponent implements Component
         $items = new EloquentCollection;
         if ($keys !== []) {
             $order = array_flip($keys);
-            $items = $this->published()
+            $items = $this->readableIn($locale)
                 ->whereIn('entries.ulid', $keys)
                 ->with($variant === 'job' ? ['translations', 'routes'] : ['translations', 'routes', 'sectors.translations'])
                 ->get()
@@ -257,11 +258,11 @@ final readonly class EntryGridComponent implements Component
     }
 
     /** How many posts a hand-picked block draws: the ids only, of the same posts as data(). */
-    public function countPicked(mixed $keys): int
+    public function countPicked(mixed $keys, string $locale): int
     {
         $keys = self::keys($keys);
 
-        return $keys === [] ? 0 : count($this->published()->whereIn('entries.ulid', $keys)->pluck('entries.id')->all());
+        return $keys === [] ? 0 : count($this->readableIn($locale)->whereIn('entries.ulid', $keys)->pluck('entries.id')->all());
     }
 
     /**
@@ -325,6 +326,16 @@ final readonly class EntryGridComponent implements Component
     private function posts(int $taxonomyId): Builder
     {
         return $this->published()->whereHas('taxonomies', fn (Builder $query) => $query->whereKey($taxonomyId));
+    }
+
+    /**
+     * The published posts that visitors may read and that have a published version in this language.
+     *
+     * @return Builder<Entry>
+     */
+    private function readableIn(string $locale): Builder
+    {
+        return $this->published()->whereHas('translations', static fn (Builder $query) => $query->where('locale', $locale)->where('status', 'published'));
     }
 
     /**
@@ -477,7 +488,8 @@ final readonly class EntryGridComponent implements Component
             }
         }
 
-        $total = DB::query()->fromSub($branch()->select('entries.id')->limit(self::COUNT_CAP + 1), 'branch')->count();
+        // the posts skipped are not among those the line counts
+        $total = max(0, DB::query()->fromSub($branch()->select('entries.id')->limit(self::COUNT_CAP + 1 + $offset), 'branch')->count() - $offset);
         $shown = $total > self::COUNT_CAP ? self::COUNT_CAP.'+' : (string) $total;
 
         $chips = [];

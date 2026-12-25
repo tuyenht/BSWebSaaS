@@ -6,6 +6,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Queries\PublishChecklist;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\BlockLayoutTranslation;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
@@ -78,6 +79,8 @@ it('draws a block without the new keys as before, with the same reads', function
         $old = ['taxonomy_key' => $category->ulid, 'limit' => 2, 'variant' => $variant];
         $new = $old + ['source' => 'category', 'offset' => 0, 'entry_keys' => []];
 
+        // the first draw of a request also reads what is then kept for the rest of it
+        egpData($old);
         $bare = egpQueries($old);
         expect(egpQueries($new))->toBe($bare)
             ->and(implode("\n", $bare))->not->toContain(' offset ')
@@ -164,20 +167,76 @@ it('draws no tabs for a picked list and counts the list itself', function (): vo
             ->and($data['display']['view_all'])->toBeFalse()
             ->and(app(EntryGridComponent::class)->drawsTabs($props, 'vi'))->toBeFalse()
             ->and(app(EntryGridComponent::class)->listCategory($props, 'vi'))->toBeNull()
-            ->and(app(EntryGridComponent::class)->countPicked($keys))->toBe(3)
+            ->and(app(EntryGridComponent::class)->countPicked($keys, 'vi'))->toBe(3)
             ->and(ListDisplay::most('entry_grid', $props))->toBe(3);
     });
 });
 
-it('draws a picked post with no version in the page\'s language as the category list does', function (): void {
+it('draws a picked post only in a language it has a published version in', function (string $variant): void {
+    app(Tenancy::class)->enter(1, function () use ($variant): void {
+        $none = egpPost(1);
+        $draft = egpPost(2);
+        $draft->translations()->create(['locale' => 'en', 'title' => 'Draft words', 'slug' => 'draft-words', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        $both = egpPost(3);
+        $both->translations()->create(['locale' => 'en', 'title' => 'Live words', 'slug' => 'live-words', 'status' => 'published', 'body' => ['blocks' => []]]);
+        $keys = [$none->ulid, $draft->ulid, $both->ulid];
+        $props = ['source' => 'picked', 'entry_keys' => $keys, 'variant' => $variant];
+
+        expect(array_column(egpData(['locale' => 'en'] + $props)['items'], 'title'))->toBe(['Live words'])
+            ->and(egpTitles($props))->toBe(['Bài 1', 'Bài 2', 'Bài 3'])
+            ->and(app(EntryGridComponent::class)->countPicked($keys, 'en'))->toBe(1)
+            ->and(app(EntryGridComponent::class)->countPicked($keys, 'vi'))->toBe(3);
+    });
+})->with(['list', 'news-cards', 'job']);
+
+it('drops a picked post of the legal documents section while the website may not use it', function (): void {
+    [$keys] = app(Tenancy::class)->enter(1, function (): array {
+        $documents = egpCategory('van-ban');
+        ContentSection::query()->create(['key' => LegalDocumentSection::KEY, 'label' => 'Văn bản', 'entry_type' => 'post', 'taxonomy_id' => $documents->id, 'permission_prefix' => 'entries', 'sort_order' => 1]);
+
+        return [[egpPost(1)->ulid, egpPost(2, [$documents])->ulid]];
+    });
+    DB::connection('pgsql_admin')->table('site_features')->upsert(
+        [['site_id' => 1, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => 'false', 'created_at' => now(), 'updated_at' => now()]],
+        ['site_id', 'feature_key'],
+        ['value', 'updated_at'],
+    );
+    app()->forgetScopedInstances();
+
+    app(Tenancy::class)->enter(1, function () use ($keys): void {
+        expect(egpTitles(['source' => 'picked', 'entry_keys' => $keys]))->toBe(['Bài 1']);
+    });
+});
+
+it('counts on the job line only the posts after those skipped', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $category = egpCategory('tin');
-        $category->translations()->create(['locale' => 'en', 'name' => 'News', 'slug' => 'news']);
-        $post = egpPost(1, [$category]);
+        foreach (range(1, 6) as $n) {
+            egpPost($n, [$category]);
+        }
+        $props = ['taxonomy_key' => $category->ulid, 'variant' => 'job', 'count_label' => '{n} vị trí', 'limit' => 10];
 
-        $listed = egpData(['taxonomy_key' => $category->ulid, 'locale' => 'en'])['items'];
-        expect(egpData(['source' => 'picked', 'entry_keys' => [$post->ulid], 'locale' => 'en'])['items'])->toBe($listed)
-            ->and($listed[0]['title'])->toBe('');
+        expect(egpData($props)['jobs']['count'])->toBe('6 vị trí')
+            ->and(egpData($props + ['offset' => 2])['jobs']['count'])->toBe('4 vị trí')
+            ->and(egpData($props + ['offset' => 20])['jobs']['count'])->toBe('');
+    });
+});
+
+it('warns, without stopping publishing, about a hand-picked list that draws nothing', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $live = egpPost(1)->ulid;
+        $draft = egpPost(2, [], 'draft')->ulid;
+        $blocks = [
+            ['type' => 'entry_grid', 'props' => ['source' => 'picked', 'entry_keys' => [$draft]]],
+            ['type' => 'entry_grid', 'props' => ['source' => 'picked', 'entry_keys' => [$live]]],
+            ['type' => 'product_grid', 'props' => ['source' => 'picked']],
+        ];
+        $items = app(PublishChecklist::class)->check(['vi' => $blocks]);
+        $of = static fn (string $key): array => array_column(array_filter($items, static fn (array $item): bool => str_contains($item['text'], Str::after(__($key, ['block' => '|']), '|'))), 'index');
+
+        expect($of('entries.pf.picked_posts_empty'))->toBe([0])
+            ->and($of('entries.pf.picked_products_empty'))->toBe([2])
+            ->and(app(PublishChecklist::class)->errors(['vi' => $blocks]))->toBe([]);
     });
 });
 

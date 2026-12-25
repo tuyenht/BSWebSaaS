@@ -12644,7 +12644,6 @@
     "entries.pb.src_hint_category": "Shows only products in the category chosen below. Products added to that category appear by themselves.",
     "entries.pb.src_hint_category_oldest": "Shows only products in the category chosen below, oldest first. Newly added products go to the end and appear only while the list has room.",
     "entries.pb.src_hint_picked": "Shows exactly the products you pick, in your order. New products are not added by themselves.",
-    "entries.pb.src_hint_posts": "Shows new posts in the category chosen below.",
     "entries.pb.hidden_short": "Hidden · visitors cannot see it",
     "entries.ed.block_hidden_shared": "Hidden on this page — visitors cannot see it. The shared block still shows on other pages.",
     "entries.layout_about.default": "Picture beside text",
@@ -14666,5 +14665,8 @@
     "entries.pb.offset_hint": "For a page with two blocks of the same category, so the second does not repeat the posts of the first.",
     "entries.pb.bd_src_picked_posts": "the posts picked by hand in this block",
     "entries.pb.gone_post": ":n post|:n posts",
-    "entries.pb.gone_post_named": "the post “:name”"
+    "entries.pb.gone_post_named": "the post “:name”",
+    "entries.post_pick_untranslated": "This post has no published version in :lang, so it is not shown in this language.",
+    "entries.pf.picked_posts_empty": "Block “:block”: the hand-picked list has no post to show.",
+    "entries.pf.picked_products_empty": "Block “:block”: the hand-picked list has no product to show."
 }

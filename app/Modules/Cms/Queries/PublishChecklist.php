@@ -21,7 +21,9 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\CountsList;
 use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Components\SlideButtons;
 use Illuminate\Support\Facades\DB;
 
@@ -40,7 +42,8 @@ use Illuminate\Support\Facades\DB;
  * left in another language's version (owner 01/12: a reminder, not a stop), a picture with no description,
  * a button with nowhere to go, a link to a place (#anchor) the page does not have (PageAnchors), a link to
  * a page the website does not have, a shared block still a draft or without this language, a background
- * video with no picture before it, more than one Hero, a language with no content or with every block hidden.
+ * video with no picture before it, more than one Hero, a hand-picked list of posts or products that draws
+ * nothing, a language with no content or with every block hidden.
  *
  * What the save already refuses (a type the website does not know, an unsafe link, a malformed button,
  * a block only a slot may hold) cannot be in a stored body, so it is not checked again.
@@ -49,6 +52,7 @@ use Illuminate\Support\Facades\DB;
  * forms, categories, addresses, shared blocks (the errors alone: at most three). A link to a place none of the
  * page's own blocks is asks PageAnchors, which may read the shared blocks' bodies and the layout's slots. The
  * platform's name, which the sample texts carry, may add one read when its shared copy (PlatformBrand) has run out.
+ * Each hand-picked list adds one read, to learn whether it draws anything (not asked for the errors alone).
  *
  * @phpstan-type Item array{level: 'err'|'warn', locale: string, index: int|null, text: string, at?: string}
  */
@@ -193,6 +197,7 @@ final readonly class PublishChecklist
                 $this->links($out, $locale, $index, $name, $type, $props, $refs, $warn);
                 if ($warn) {
                     $this->quality($out, $locale, $index, $name, $type, $props, $refs, $heroes);
+                    $this->pickedList($out, $locale, $index, $name, $type, $props);
                     foreach ($lost[$index] ?? [] as [$anchor, $label]) {
                         $out[] = self::item('warn', $locale, $index, $label === ''
                             ? __('entries.pf.anchor_gone_bare', ['block' => $name, 'anchor' => $anchor])
@@ -285,6 +290,25 @@ final readonly class PublishChecklist
         $map = trim(Cast::string($props['map_embed'] ?? ''));
         if ($map !== '' && ($props['map_source'] ?? 'embed') !== 'branches' && ! self::googleMap($map)) {
             $out[] = self::item('err', $locale, $index, __('entries.pf.map', ['block' => $name]));
+        }
+    }
+
+    /**
+     * A hand-picked list none of whose posts or products a visitor would see (none chosen, or all gone).
+     *
+     * @param  list<Item>  $out
+     * @param  array<array-key, mixed>  $props
+     */
+    private function pickedList(array &$out, string $locale, int $index, string $name, string $type, array $props): void
+    {
+        if ($type === 'entry_grid' && EntryGridComponent::picked($props)
+            && app(EntryGridComponent::class)->countPicked($props['entry_keys'] ?? null, $locale) === 0) {
+            $out[] = self::item('warn', $locale, $index, __('entries.pf.picked_posts_empty', ['block' => $name]));
+        }
+        $block = $type === 'product_grid' && SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) === 'picked'
+            ? $this->components->get($type) : null;
+        if ($block instanceof CountsList && $block->listCount(array_filter($props, is_string(...), ARRAY_FILTER_USE_KEY)) === 0) {
+            $out[] = self::item('warn', $locale, $index, __('entries.pf.picked_products_empty', ['block' => $name]));
         }
     }
 
