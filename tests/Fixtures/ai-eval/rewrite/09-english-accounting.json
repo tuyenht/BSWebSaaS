@@ -1,0 +1,41 @@
+{
+    "language": "en",
+    "brand": "Sample Accounts I",
+    "material": "Bookkeeping for small companies, a fixed monthly fee.",
+    "passages": [
+        {
+            "kind": "text",
+            "text": "Keep every receipt. File every receipt by month. Check every receipt against the bank. Do it every single week."
+        },
+        {
+            "kind": "heading",
+            "text": "What to keep"
+        },
+        {
+            "kind": "text",
+            "text": "Invoices, bank statements and pay slips belong together. Keep them for 6 years. A photo of a receipt is fine as long as the date and the amount can be read."
+        }
+    ],
+    "edits": [
+        {
+            "instruction": "rhythm",
+            "change": [
+                1
+            ]
+        },
+        {
+            "instruction": "short_answer",
+            "change": [
+                2
+            ],
+            "words": 40
+        },
+        {
+            "instruction": "outro",
+            "change": [
+                3
+            ],
+            "words": 60
+        }
+    ]
+}

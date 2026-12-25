@@ -125,6 +125,9 @@ function seedTenancy(): void
     // restart: a line an earlier test left would be read as this test's own.
     // Deleted, not truncated: a truncate rebuilds every month's partition, about 70 ms at each call.
     $admin->statement('delete from audit_logs');
+    // The settings of the plans are the platform's, no website's: one a test turned on (the invitation to a higher
+    // plan) would change the words of every lock in the tests after it.
+    $admin->table('platform_settings')->where('group_name', 'plans')->delete();
     // A removed website's code stays reserved (never issued again); truncate removes none, but a test
     // that deleted site A or B would otherwise keep its code from the next seed.
     $admin->table('reserved_site_codes')->where('reason', 'deleted_site')->delete();

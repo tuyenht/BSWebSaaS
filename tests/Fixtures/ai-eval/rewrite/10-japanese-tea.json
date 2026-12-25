@@ -1,0 +1,37 @@
+{
+    "language": "ja",
+    "brand": "サンプル茶舗J",
+    "material": "通信販売と店頭販売。急須の選び方を店で案内しています。",
+    "passages": [
+        {
+            "kind": "text",
+            "text": "おいしい緑茶をいれるには、お湯の温度が大切です。煎茶は70度くらいのお湯で、1分ほど待ってから注ぎます。"
+        },
+        {
+            "kind": "heading",
+            "text": "お湯の温度"
+        },
+        {
+            "kind": "text",
+            "text": "沸かしたお湯を湯のみに移すと、温度が下がります。もう一度移すと、さらに下がります。最後の一滴まで注ぎ切ると、二煎目もおいしくいれられます。"
+        }
+    ],
+    "edits": [
+        {
+            "instruction": "polish"
+        },
+        {
+            "instruction": "short_answer",
+            "change": [
+                2
+            ],
+            "words": 60
+        },
+        {
+            "instruction": "rewrite",
+            "change": [
+                3
+            ]
+        }
+    ]
+}

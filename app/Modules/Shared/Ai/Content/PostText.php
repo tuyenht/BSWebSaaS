@@ -64,8 +64,12 @@ final class PostText
     /** Marks a Markdown reader would act on: emphasis, code, headings, quotes, bullets, rules, tables, links. */
     private const string MARKDOWN = '~\*\*|__|\~\~|`|(?<![\p{L}\d*])\*[^\s*][^*\n]*\*(?![\p{L}\d*])|(?<![\p{L}\d_])_[^\s_][^_\n]*_(?![\p{L}\d_])|^\s{0,3}(?:#{1,6}\s|>\s|[-*+•]\s|(?:-{3,}|={3,}|\*{3,})\s*$|\|)|\|\s*:?-{3,}|\]\s?\(~mu';
 
-    /** A blank left for someone to fill in: «{{ten}}», «[số điện thoại]». */
-    private const string BLANK = '~\{\{|\}\}|\{%|\[[^\]\d]*\p{L}{2,}[^\]]*\]~u';
+    /**
+     * A blank left for someone to fill in: «{{ten}}», «[số điện thoại]»; whole where it is closed. In brackets two
+     * letters stand together before any digit. Each «[» that never closes is read to the end of the text, so a text
+     * of thousands of them takes long: flaw() is asked of a text whose length is already held to a limit.
+     */
+    private const string BLANK = '~\{\{[^{}]*+\}\}|\{%[^%{}]*+%\}|\{\{|\}\}|\{%|\[(?:[^\]\d\p{L}]++|\p{L}(?!\p{L}))*+\p{L}[^\]]*+\]~u';
 
     private const string SERVICE = '/(?<![\p{L}\d])(?:Anthropic|Claude|OpenAI|ChatGPT)(?![\p{L}\d])/iu';
 
@@ -104,18 +108,18 @@ final class PostText
      * What stands in a text that plain text does not hold, in English for the repair call; null for none.
      * Both the text as it came and the one clean() hands on are read, as a person or a browser would: control
      * characters and invisible ones, the joiners included, hide no mark. A web address is one unless $given,
-     * the customer's own texts and links, holds it.
+     * the customer's own texts and links, holds it. A text made from $source may hold the marks and blanks that
+     * stand there, each as often as there.
      */
-    public static function flaw(string $text, string $given = ''): ?string
+    public static function flaw(string $text, string $given = '', string $source = ''): ?string
     {
-        $text = mb_scrub($text, 'UTF-8');
-        foreach (array_unique([$text, self::clean($text)]) as $view) {
-            $view = preg_replace('/(?:[^\P{Cc}\t\n\r\x{0B}\x{0C}\x{85}]|\p{Cf})+/u', '', $view) ?? $view;
+        $own = self::views($source);
+        foreach (array_unique(self::views($text)) as $i => $view) {
             $flaw = match (true) {
                 preg_match(self::HTML, $view) === 1 => 'HTML',
                 self::holdsLink($view, $given) => 'a link',
-                preg_match(self::MARKDOWN, $view) === 1 => 'Markdown marks',
-                preg_match(self::BLANK, $view) === 1 => 'a blank to fill in',
+                self::holdsMore(self::MARKDOWN, $view, $own[$i]) => 'Markdown marks',
+                self::holdsMore(self::BLANK, $view, $own[$i]) => 'a blank to fill in',
                 default => null,
             };
             if ($flaw !== null) {
@@ -124,6 +128,50 @@ final class PostText
         }
 
         return null;
+    }
+
+    /**
+     * The blanks to fill in of a text, each once, in small letters and with single spaces.
+     *
+     * @return list<string>
+     */
+    public static function blanks(string $text): array
+    {
+        return array_values(array_unique(self::found(self::BLANK, self::views($text)[1])));
+    }
+
+    /**
+     * A text as it came and as clean() hands it on, both without control and invisible characters.
+     *
+     * @return array{string, string}
+     */
+    private static function views(string $text): array
+    {
+        $text = mb_scrub($text, 'UTF-8');
+        $bare = static fn (string $view): string => preg_replace('/(?:[^\P{Cc}\t\n\r\x{0B}\x{0C}\x{85}]|\p{Cf})+/u', '', $view) ?? $view;
+
+        return [$bare($text), $bare(self::clean($text))];
+    }
+
+    /** Whether a text holds something $pattern finds that $own does not, or more often than it. */
+    private static function holdsMore(string $pattern, string $text, string $own): bool
+    {
+        $has = array_count_values(self::found($pattern, $own));
+        foreach (array_count_values(self::found($pattern, $text)) as $words => $times) {
+            if ($times > ($has[$words] ?? 0)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return list<string> what $pattern finds in a text, in small letters and with single spaces */
+    private static function found(string $pattern, string $text): array
+    {
+        preg_match_all($pattern, $text, $found);
+
+        return array_map(static fn (string $words): string => trim(mb_strtolower(preg_replace('/\s+/u', ' ', $words) ?? $words)), $found[0]);
     }
 
     /**
