@@ -8,6 +8,7 @@ use App\Modules\Import\Support\OldHtml;
 use App\Modules\Import\Support\SourceAddress;
 use App\Modules\Import\Support\TextKeys;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\ScriptSigns;
 use Normalizer;
 
 /**
@@ -217,7 +218,7 @@ final readonly class Facts
         return '/(?:(US\$|[$€£¥￥₫]|(?<![\p{L}\p{N}])(?:'.self::CURRENCY_CODES.')) ?)?+((?:±|\+\/?-) ?+|'.self::MINUS.')?+'
             .'(\d{1,3}+(?:(?:\.\d{3}(?!\d))++|(?: \d{3}(?!\d)){1,4}+|(?:,\d{3}(?!\d)){2,}+)(?:[.,]\d++)?+|\d++(?:[.,]\d++)*+(?:[\/:]\d++(?:[.,]\d++)?+)*+)'
             .'(?: ?('.self::SCALE.'))?+(?: ?('.self::units().')|('.self::UNKNOWN_UNIT.'))?+'
-            .'(?:(?(1)|(?(4)|(?(5)|(?(6)|(?!)))))\/(\p{Latin}{1,10}+[23²³]?+|\p{Han}))?+/u';
+            .'(?:(?(1)|(?(4)|(?(5)|(?(6)|(?!)))))\/(\p{Latin}{1,10}+[23²³]?+|['.ScriptSigns::HAN.']))?+/u';
     }
 
     /** @param array<int|string, string> $m */

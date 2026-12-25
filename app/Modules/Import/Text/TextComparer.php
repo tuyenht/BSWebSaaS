@@ -675,7 +675,7 @@ final readonly class TextComparer
         // enough words to fill what is listed and to tell that there are more; no space beside a Chinese or Japanese sign
         $text = implode(' ', array_slice($words, 0, TextDifference::MAX_LENGTH + 1));
 
-        return (string) preg_replace('/(?<=[\p{Han}\p{Hiragana}'.ScriptSigns::KATAKANA.'\x{30FC}]) | (?=[\p{Han}\p{Hiragana}'.ScriptSigns::KATAKANA.'\x{30FC}])/u', '', $text);
+        return (string) preg_replace('/(?<=['.ScriptSigns::HAN.'\p{Hiragana}'.ScriptSigns::KATAKANA.'\x{30FC}]) | (?=['.ScriptSigns::HAN.'\p{Hiragana}'.ScriptSigns::KATAKANA.'\x{30FC}])/u', '', $text);
     }
 
     private static function difference(string $kind, string $old, string $new): TextDifference

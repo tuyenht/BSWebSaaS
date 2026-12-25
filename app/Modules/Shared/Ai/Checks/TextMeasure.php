@@ -30,7 +30,7 @@ final readonly class TextMeasure
     private const array RHYTHM = [5, 30];
 
     /** Scripts written without spaces: a phrase may begin and end inside a run of them. */
-    private const string UNSPACED = '\p{Han}\p{Hiragana}'.ScriptSigns::KATAKANA.'ー';
+    private const string UNSPACED = ScriptSigns::HAN.'\p{Hiragana}'.ScriptSigns::KATAKANA.'ー';
 
     /**
      * The end of a sentence: a Latin mark before a space, a full-width one anywhere, «!» and «?» also between

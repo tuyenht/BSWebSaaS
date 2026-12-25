@@ -128,7 +128,7 @@ final class SendLeadAcknowledgement
         // A Latin letter that has a case (the caseless Latin ones such as «ꞏ» or «º» can imitate a dot),
         // or a Chinese, Japanese or Korean letter (Korean as whole syllables: the single jamo such as «ㆍ»
         // can imitate a dot; the lookahead keeps out the punctuation PCRE files under these scripts, «。»).
-        $letter = '(?:(?=\p{Latin})[\p{Lu}\p{Ll}\p{Lt}]|(?=\p{L})[\p{Han}\p{Hiragana}'.ScriptSigns::KATAKANA.'\x{AC00}-\x{D7A3}])\p{M}*';
+        $letter = '(?:(?=\p{Latin})[\p{Lu}\p{Ll}\p{Lt}]|(?=\p{L})['.ScriptSigns::HAN.'\p{Hiragana}'.ScriptSigns::KATAKANA.'\x{AC00}-\x{D7A3}])\p{M}*';
         $token = "(?:{$letter})+(?:['’-](?:{$letter})+)*|{$letter}\\.";
         $plain = $line !== ''
             && mb_strlen($line) <= self::NAME_MAX

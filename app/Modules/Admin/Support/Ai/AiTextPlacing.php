@@ -231,7 +231,7 @@ final readonly class AiTextPlacing
      */
     private static function wordsOf(string $line): array
     {
-        $signs = '\p{Han}\p{Hiragana}'.ScriptSigns::KATAKANA.'\p{sc:Thai}\p{Lao}\p{Khmer}\p{Myanmar}';
+        $signs = ScriptSigns::HAN.'\p{Hiragana}'.ScriptSigns::KATAKANA.'\p{sc:Thai}\p{Lao}\p{Khmer}\p{Myanmar}';
         preg_match_all("/[{$signs}]|(?:(?![{$signs}])[\\p{L}\\p{M}\\p{N}])+/u", mb_strtolower($line), $found);
 
         return $found[0];

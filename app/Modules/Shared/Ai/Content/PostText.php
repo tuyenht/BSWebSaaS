@@ -223,7 +223,7 @@ final class PostText
      */
     public static function words(string $text): int
     {
-        $spaced = preg_replace('/[\p{Han}\p{Hiragana}'.ScriptSigns::KATAKANA.']/u', ' $0 ', mb_scrub($text, 'UTF-8')) ?? $text;
+        $spaced = preg_replace('/['.ScriptSigns::HAN.'\p{Hiragana}'.ScriptSigns::KATAKANA.']/u', ' $0 ', mb_scrub($text, 'UTF-8')) ?? $text;
 
         return count(preg_grep('/[\p{L}\p{N}]/u', preg_split('/[\s\x{00A0}\x{3000}]+/u', $spaced, -1, PREG_SPLIT_NO_EMPTY) ?: []) ?: []);
     }
@@ -264,7 +264,7 @@ final class PostText
             return false;
         }
         $letters = max(1, (int) preg_match_all('/\p{L}/u', $text));
-        $share = preg_match_all('/[\p{Han}\p{Hiragana}'.ScriptSigns::KATAKANA.'\p{Hangul}]/u', $text) / $letters;
+        $share = preg_match_all('/['.ScriptSigns::HAN.'\p{Hiragana}'.ScriptSigns::KATAKANA.'\p{Hangul}]/u', $text) / $letters;
         $kana = preg_match_all('/[\p{Hiragana}'.ScriptSigns::KATAKANA.']/u', $text) / $letters;
         $hangul = preg_match_all('/\p{Hangul}/u', $text) / $letters;
         if (TranslationRules::isVietnamese($language)) {

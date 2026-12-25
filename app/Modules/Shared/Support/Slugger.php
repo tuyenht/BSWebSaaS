@@ -158,7 +158,7 @@ final class Slugger
             return false;
         }
 
-        if (preg_match('/\p{Han}/u', $text) === 1) {
+        if (preg_match('/['.ScriptSigns::HAN.']/u', $text) === 1) {
             $japanese = ($locale !== null && str_starts_with(strtolower($locale), 'ja'))
                 || preg_match('/[\p{Hiragana}'.ScriptSigns::KATAKANA.']/u', $text) === 1;
             if ($japanese) {

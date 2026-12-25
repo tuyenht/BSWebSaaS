@@ -32,7 +32,7 @@ final readonly class PlainBlocks
     public const string CAPTION = 'caption';
 
     /** A Chinese or Japanese sign is a word of its own: those scripts put no space between words. */
-    private const string SIGNS = '\p{Han}\p{Hiragana}'.ScriptSigns::KATAKANA.'\x{30FC}\x{FF70}';
+    private const string SIGNS = ScriptSigns::HAN.'\p{Hiragana}'.ScriptSigns::KATAKANA.'\x{30FC}\x{FF70}';
 
     private const array LEFT_OUT = ['script', 'style', 'noscript', 'svg', 'form', 'template', 'iframe'];
 
