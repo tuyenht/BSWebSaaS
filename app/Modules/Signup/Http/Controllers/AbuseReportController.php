@@ -70,7 +70,7 @@ final readonly class AbuseReportController
             'action' => route('signup.report.send', self::address($request)),
             'kinds' => AbuseReportKind::cases(),
             'brand' => app(PlatformBrand::class)->name(),
-            'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
+            'brandTokens' => AdminBrandColor::cssVariables(app(PlatformBrand::class)->color()),
             'turnstileKey' => $state !== self::SENT && $this->turnstile->active() ? Cast::string(config('services.turnstile.site_key')) : null,
             'signInUrl' => null,
         ]);

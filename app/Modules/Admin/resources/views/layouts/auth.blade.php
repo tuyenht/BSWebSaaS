@@ -12,6 +12,7 @@
     <link rel="icon" href="/favicon.ico" sizes="any">
     <meta name="description" content="{{ $metaDescription ?? app(\App\Modules\Shared\Support\PlatformBrand::class)->name().' — '.app(\App\Modules\Shared\Support\PlatformBrand::class)->tagline() }}">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
+    @include('admin::partials.brand-tokens', ['navigates' => true])
     <link rel="stylesheet" href="{{ asset('assets/css/auth.css') }}?v=25">
     {{-- auth.css golden-standard values are sized against a 14px root (Velzon convention) --}}
     <style>html{font-size:14px}</style>

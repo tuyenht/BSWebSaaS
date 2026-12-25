@@ -5,20 +5,21 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Admin\Models\PlatformSetting;
+use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlatformBrand;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Writes what the platform calls itself and its support channels (read by Shared\Support\PlatformBrand):
+ * Writes what the platform calls itself, its support channels and its admin's look (read by Shared\Support\PlatformBrand):
  * one row that holds only the fields staff changed, so every other field keeps following the
  * server's configuration. The caller says who may write; this class cleans, checks and stores.
  */
 final class PlatformBrandSettings
 {
     /** Longest value per field, in characters. */
-    public const array MAX = ['name' => 60, 'tagline' => 120, 'support_email' => 255, 'support_phone' => 30, 'support_zalo' => 30];
+    public const array MAX = ['name' => 60, 'tagline' => 120, 'support_email' => 255, 'support_phone' => 30, 'support_zalo' => 30, 'built_by_name' => 60];
 
     public function __construct(private readonly PlatformSettings $settings) {}
 
@@ -30,6 +31,19 @@ final class PlatformBrandSettings
     public function values(): array
     {
         return PlatformBrand::resolve(PlatformBrand::shape($this->settings->get(PlatformBrand::GROUP, PlatformBrand::KEY)));
+    }
+
+    /**
+     * values() for the admin's look; a colour the table does not hold reads as the one that is printed.
+     *
+     * @return array{color: string, built_by_show: string, built_by_name: string}
+     */
+    public function look(): array
+    {
+        $look = PlatformBrand::resolveLook(PlatformBrand::shape($this->settings->get(PlatformBrand::GROUP, PlatformBrand::KEY)));
+        $look['color'] = AdminBrandColor::pick($look['color'])['key'] ?? $look['color'];
+
+        return $look;
     }
 
     /**
@@ -68,7 +82,14 @@ final class PlatformBrandSettings
      */
     public function save(array $changes, string $action = 'platform.brand.info_changed'): bool
     {
-        $changes = array_intersect_key($changes, array_flip(PlatformBrand::FIELDS));
+        $changes = array_intersect_key($changes, array_flip([...PlatformBrand::FIELDS, ...PlatformBrand::LOOK]));
+        // whoever calls: a colour outside the table and a switch that is neither on nor off are never stored
+        if (isset($changes['color']) && ! isset(AdminBrandColor::table()[$changes['color']])) {
+            unset($changes['color']);
+        }
+        if (isset($changes['built_by_show']) && ! in_array($changes['built_by_show'], ['0', '1'], true)) {
+            unset($changes['built_by_show']);
+        }
         if ($changes === []) {
             return false;
         }
@@ -82,7 +103,7 @@ final class PlatformBrandSettings
             $written = $this->settings->change(PlatformBrand::GROUP, PlatformBrand::KEY, function (?array $stored) use ($changes, &$changed): ?array {
                 $before = PlatformBrand::shape($stored);
                 $after = $before;
-                $shown = PlatformBrand::resolve($before);
+                $shown = self::resolved($before);
                 foreach ($changes as $field => $value) {
                     if ($value === $shown[$field]) {
                         continue;
@@ -96,7 +117,7 @@ final class PlatformBrandSettings
                 if ($after === $before) {
                     return null;
                 }
-                foreach (PlatformBrand::resolve($after) as $field => $value) {
+                foreach (self::resolved($after) as $field => $value) {
                     if (($after[$field] ?? null) !== ($before[$field] ?? null)) {
                         $changed[$field] = ['from' => $shown[$field], 'to' => $value];
                     }
@@ -116,6 +137,17 @@ final class PlatformBrandSettings
 
             return true;
         });
+    }
+
+    /**
+     * Every value in force for a stored row.
+     *
+     * @param  array<string, mixed>  $row
+     * @return array<string, string>
+     */
+    private static function resolved(array $row): array
+    {
+        return [...PlatformBrand::resolve($row), ...PlatformBrand::resolveLook($row)];
     }
 
     private static function isEmail(string $value): bool

@@ -11,6 +11,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Http\Middleware\EnsurePlatformAccess;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -84,7 +85,7 @@ final class SessionController
         return response()->view('admin::errors.page', [
             'page' => AdminErrorPages::expiredPage(),
             'chrome' => [],
-            'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
+            'brandTokens' => AdminBrandColor::cssVariables(app(PlatformBrand::class)->color()),
         ], 200, ['Cache-Control' => 'no-store, private']);
     }
 

@@ -1435,6 +1435,11 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($top)->get($platform.'/settings/general')->assertOk()->getContent();
     expect($html)->toContain('id="platform-sidebar"', 'data-guide-support');
     file_put_contents($dir.'/system-info.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    // the platform's «Thương hiệu trắng»
+    $this->flushSession();
+    $html = $this->actingAs($top)->get($platform.'/settings/branding')->assertOk()->getContent();
+    expect($html)->toContain('id="platform-sidebar"', 'name="wl-color"');
+    file_put_contents($dir.'/branding.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     // the console's «Email hệ thống»: the console frame, its own wording
     $this->flushSession();
     $html = $this->actingAs($top)->get($platform.'/settings/email')->assertOk()->getContent();

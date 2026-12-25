@@ -766,7 +766,7 @@ final readonly class SignupController
     {
         $page = response()->view('signup::'.$step, $values + [
             'brand' => app(PlatformBrand::class)->name(),
-            'brandTokens' => AdminBrandColor::cssVariables(config('admin.brand.color')),
+            'brandTokens' => AdminBrandColor::cssVariables(app(PlatformBrand::class)->color()),
             'turnstileKey' => $this->turnstile->active() ? Cast::string(config('services.turnstile.site_key')) : null,
             'signInUrl' => self::url('signup.sign_in_url'),
             'resetUrl' => self::url('signup.password_reset_url'),

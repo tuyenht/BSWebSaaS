@@ -15,7 +15,7 @@
     <link rel="icon" href="/favicon.ico" sizes="any">
     @include('admin::partials.theme-boot')
     @vite(['resources/css/app.css', 'resources/js/app.js'])
-    @include('admin::partials.brand-tokens')
+    @include('admin::partials.brand-tokens', ['navigates' => true])
     @livewireStyles
 </head>
 <body class="admin-shell min-h-full bg-bg font-sans text-body text-text antialiased">
