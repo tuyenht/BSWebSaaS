@@ -12,6 +12,7 @@ use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Rbac\Actions\InviteMember;
 use App\Modules\Rbac\Exceptions\InvitationRejectedException;
 use App\Modules\Rbac\Models\Invitation;
@@ -45,8 +46,8 @@ use Illuminate\Support\Facades\DB;
  *    one: none), held to the sender's own limits like a resend.
  *  - resend(): the invitation mailed again as it is — its limits are kept, untouched.
  *
- * Everything runs in one transaction: a refused limit sends no invitation. Runs inside the tenant
- * context.
+ * Everything runs in one transaction: a refused limit sends no invitation. The category tree is locked
+ * first, then what InviteMember locks. Runs inside the tenant context.
  */
 final readonly class InviteMemberWithCategories
 {
@@ -64,6 +65,7 @@ final readonly class InviteMemberWithCategories
      * @param  list<int|string>|null  $productTaxonomyIds  the product categories they may edit products in; [] = every one; null = left as the open invitation has them
      *
      * @throws AuthorizationException
+     * @throws PasswordReplaced (InviteMember)
      * @throws CategoryScopeRejectedException category_scopes_disabled · target_exempt · taxonomy_invalid · outside_own_scope
      * @throws InvitationRejectedException
      */
@@ -107,6 +109,7 @@ final readonly class InviteMemberWithCategories
      * @param  list<Role>  $roles
      *
      * @throws AuthorizationException
+     * @throws PasswordReplaced (InviteMember)
      * @throws CategoryScopeRejectedException outside_own_scope
      * @throws InvitationRejectedException invalid (no longer open) · and InviteMember's
      */

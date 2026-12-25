@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Models\SiteNearLimit;
+use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\Sites\SiteFeatureRows;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Shared\Support\Cast;
@@ -24,6 +25,7 @@ use Illuminate\Support\Facades\DB;
  */
 
 beforeEach(function (): void {
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'site_limits')->delete();
     seedTenancy(); // customer T1 with the open websites A (1) and B (2), one language each
     deleteAllPlans();
     $admin = DB::connection('pgsql_admin');
@@ -32,6 +34,11 @@ beforeEach(function (): void {
         $admin->table('plan_features')->insert(['plan_id' => $this->plan, 'feature_key' => $key, 'value' => json_encode($value)]);
     }
     $admin->table('tenants')->where('id', 1)->update(['plan_id' => $this->plan]);
+});
+
+afterEach(function (): void {
+    // the time of measuring outlives the tables a later file empties
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'site_limits')->delete();
 });
 
 /** The website now stores $megabytes. */
@@ -55,6 +62,12 @@ function nearLocales(int $site, array $locales): void
     foreach ($locales as $locale) {
         DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => $site, 'locale' => $locale, 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
     }
+}
+
+/** The time of measuring the platform keeps. */
+function nearMeasuredAt(): ?string
+{
+    return app(PlatformSettings::class)->get('site_limits', 'measured')['at'] ?? null;
 }
 
 function nearMeasure(): void
@@ -185,19 +198,52 @@ it('goes on with the other websites when one fails, keeps what that one had, and
     nearMeasure();
     nearStore(1, 950);
     nearStore(2, 850);
-    $broken = true;
+    $broken = [950]; // the uses that cannot be written: a website each
     DB::listen(function (QueryExecuted $query) use (&$broken): void {
-        if ($broken && str_contains($query->sql, 'insert into "site_near_limits"') && in_array(950, $query->bindings, true)) {
+        if (str_contains($query->sql, 'insert into "site_near_limits"') && array_intersect($broken, $query->bindings) !== []) {
             throw new RuntimeException('disk full');
         }
     });
 
+    $at = nearMeasuredAt();
+    $this->travel(1)->days();
     $this->artisan('sites:measure-limits')->expectsOutputToContain('Failed on 1 site(s)')->assertFailed();
+    // the others were measured: the time moves on
+    expect($at)->not->toBeNull()->and(nearMeasuredAt())->not->toBe($at);
     expect(nearRows())->toBe([1 => ['media.storage_mb' => [900, 1000]], 2 => ['media.storage_mb' => [850, 1000]]]);
 
-    $broken = false;
+    // no website measured at all: the time stays
+    $broken = [950, 850];
+    $at = nearMeasuredAt();
+    $this->travel(1)->days();
+    $this->artisan('sites:measure-limits')->assertFailed();
+    expect(nearMeasuredAt())->toBe($at);
+    // a website in the Trash is passed over, not measured: it does not move the time either
+    $trash = fn (?string $when) => DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => $when]);
+    $trash('2026-01-01 00:00:00+00');
+    $broken = [950];
+    $this->artisan('sites:measure-limits')->assertFailed();
+    expect(nearMeasuredAt())->toBe($at);
+    $trash(null);
+
+    // a first measuring with a failure gives no time: the one that failed was never looked at
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'site_limits')->delete();
+    $this->artisan('sites:measure-limits')->assertFailed();
+    expect(nearMeasuredAt())->toBeNull();
+
+    $broken = [];
     nearMeasure();
-    expect(nearRows()[1])->toBe(['media.storage_mb' => [950, 1000]]);
+    expect(nearRows()[1])->toBe(['media.storage_mb' => [950, 1000]])->and(nearMeasuredAt())->not->toBe($at);
+});
+
+it('moves the time when no website is open', function (): void {
+    nearMeasure();
+    $at = nearMeasuredAt();
+    DB::connection('pgsql_admin')->table('sites')->update(['deleted_at' => '2026-01-01 00:00:00+00']);
+
+    $this->travel(1)->days();
+    $this->artisan('sites:measure-limits')->expectsOutputToContain('Measured 0 site(s)')->assertSuccessful();
+    expect($at)->not->toBeNull()->and(nearMeasuredAt())->not->toBe($at);
 });
 
 it('changes nothing but the time of measuring on a second run', function (): void {
@@ -293,15 +339,30 @@ it('stops on time and goes on with the next website the next run', function (): 
 
     $this->artisan('sites:measure-limits', ['--minutes' => '1'])->expectsOutputToContain('Time was up')->assertSuccessful();
     expect(array_keys(nearRows()))->toBe([1])
-        ->and(Cache::get(SiteTurns::cursorKey('sites:measure-limits')))->toEqual(1);
+        ->and(Cache::get(SiteTurns::cursorKey('sites:measure-limits')))->toEqual(1)
+        // the first measuring is not over: no time yet
+        ->and(nearMeasuredAt())->toBeNull();
 
     $this->artisan('sites:measure-limits', ['--minutes' => '1'])->assertSuccessful();
     expect(array_keys(nearRows()))->toBe([1, 2])
         ->and(Cache::get(SiteTurns::cursorKey('sites:measure-limits')))->toEqual(2);
+
+    // once the time is kept, a run cut short moves it on too
+    app(PlatformSettings::class)->put('site_limits', 'measured', ['at' => '2026-01-01T00:00:00+00:00']);
+    $this->artisan('sites:measure-limits', ['--minutes' => '1'])->expectsOutputToContain('Time was up')->assertSuccessful();
+    expect(nearMeasuredAt())->not->toBe('2026-01-01T00:00:00+00:00');
+
+    // cut short after a closed website alone: nothing was measured, the time stays
+    app(PlatformSettings::class)->put('site_limits', 'measured', ['at' => '2026-01-01T00:00:00+00:00']);
+    Cache::forget(SiteTurns::cursorKey('sites:measure-limits'));
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['deleted_at' => '2026-01-01 00:00:00+00']);
+    $this->artisan('sites:measure-limits', ['--minutes' => '1'])->expectsOutputToContain('Time was up')->assertSuccessful();
+    expect(nearMeasuredAt())->toBe('2026-01-01T00:00:00+00:00');
 });
 
 it('costs the same few statements for every website', function (): void {
     $run = function (): int {
+        $this->travel(1)->minutes(); // a time of measuring that is the same second is not written again
         $n = 0;
         $on = true;
         DB::listen(function () use (&$n, &$on): void {
@@ -314,6 +375,7 @@ it('costs the same few statements for every website', function (): void {
     };
     nearStore(1, 900);
     nearStore(2, 900);
+    nearMeasure(); // the first time ever writes the time of measuring anew
     $two = $run();
     for ($i = 1; $i <= 5; $i++) {
         $id = (int) DB::connection('pgsql_admin')->table('sites')->insertGetId(['ulid' => sprintf('NL%024d', $i), 'tenant_id' => 1, 'code' => sprintf('zw%04d', $i), 'name' => 'Site '.$i, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
