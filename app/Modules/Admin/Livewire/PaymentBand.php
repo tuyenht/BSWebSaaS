@@ -24,7 +24,7 @@ use Livewire\Component;
 final class PaymentBand extends Component
 {
     /**
-     * «Đã hiểu»: the paid order $mark stands for is put away for this member on this website. Only the mark
+     * «Đã hiểu»: the order $mark stands for (paid, or run out) is put away for this member on this website. Only the mark
      * of the order told now is taken (a stale page changes nothing), and never in a support session, whose
      * account is the customer's.
      */
@@ -34,7 +34,7 @@ final class PaymentBand extends Component
         $user = auth()->user();
         abort_unless($user instanceof User && Gate::allows('view', CustomerBilling::class), 403);
 
-        $told = $payment->figures($user)['received'];
+        $told = $payment->figures($user)['mark'];
         if ($told === null || ! hash_equals($told, $mark)) {
             return;
         }

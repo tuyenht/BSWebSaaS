@@ -28,7 +28,7 @@ use Illuminate\Support\HtmlString;
  */
 final class PaymentBand
 {
-    /** Where a member's preferences keep the mark of the last paid order they put away, by website. */
+    /** Where a member's preferences keep the mark of the last order they put away, by website. */
     private const string SEEN = 'payment_seen';
 
     /** @return non-empty-list<string> */
@@ -37,7 +37,7 @@ final class PaymentBand
         return [self::SEEN, 's'.$siteId];
     }
 
-    /** The mark of the paid order $user put away on website $siteId. */
+    /** The mark of the order $user put away on website $siteId. */
     public static function seen(User $user, int $siteId): ?string
     {
         $mark = data_get($user->preferences, implode('.', self::seenPath($siteId)));
@@ -46,7 +46,7 @@ final class PaymentBand
     }
 
     /**
-     * @param  array{state: FirstPaymentState, received: string|null, order: Order|null}  $told
+     * @param  array{state: FirstPaymentState, mark: string|null, order: Order|null}  $told
      * @return Band|null `code`: the order it speaks of; `pay`: it leads to how to pay it; `mark`: what puts it away
      */
     public static function of(array $told): ?array
@@ -61,10 +61,10 @@ final class PaymentBand
         return match ($told['state']) {
             FirstPaymentState::Waiting, FirstPaymentState::DueTomorrow, FirstPaymentState::DueToday => self::waiting($told['state'], $order),
             FirstPaymentState::Late => self::late($order),
-            FirstPaymentState::Received => self::received($order, $told['received']),
+            FirstPaymentState::Received => self::received($order, $told['mark']),
             FirstPaymentState::BackOnTrial => self::band('over', 'warning', 'ri-information', [
                 [self::t('over'), true], [' '.self::t('over_text', ['code' => $order['code']]), false],
-            ], $order['code']),
+            ], $order['code'], false, $told['mark']),
             default => null,
         };
     }
@@ -123,14 +123,13 @@ final class PaymentBand
             return null;
         }
         $day = self::day($until);
-        $counts = $until->equalTo($until->endOfDay())
-            ? self::t('late_text', ['days' => (int) $order['expires_at']->setTimezone(SiteTime::DEFAULT_ZONE)->startOfDay()->diffInDays($until->startOfDay()), 'date' => $day])
-            : self::t('late_until', ['time' => self::hour($until), 'date' => $day]);
+        $counts = Cast::string(OrderText::wholeDay($until)
+            ? __('admin.bl.late_text', ['date' => $day])
+            : __('admin.bl.late_text_hour', ['time' => self::hour($until), 'date' => $day]));
 
         return self::band('late', 'warning', 'ri-time', [
             [self::t('late', ['code' => $order['code'], 'date' => self::day($order['expires_at'])]), true],
             [' '.$counts, false],
-            [' '.self::t('late_stop'), false],
         ], $order['code']);
     }
 

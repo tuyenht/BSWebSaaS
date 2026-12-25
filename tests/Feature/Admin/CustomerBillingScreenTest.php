@@ -249,7 +249,7 @@ it('has the state of an order in the place of the transfer once it no longer wai
         ->and(str_contains($html, 'data-bl-ask'))->toBe($pays);
     // the list says the same of it, and leads to it with the same word
     $list = html_entity_decode((string) cbsPage($owner, fn (Testable $page): string => $page->html()));
-    $chip = ['paid' => 'Đã thanh toán', 'overpaid' => 'Đã thanh toán', 'cancelled' => 'Đã hủy', 'late' => 'Hết hạn', 'expired' => 'Hết hạn'][$standing] ?? 'Chờ thanh toán';
+    $chip = ['paid' => 'Đã thanh toán', 'overpaid' => 'Đã thanh toán', 'cancelled' => 'Đã hủy', 'late' => 'Hết hạn', 'checking' => 'Hết hạn', 'expired' => 'Hết hạn'][$standing] ?? 'Chờ thanh toán';
     $chips = fn (string $page): array => array_values(array_unique(array_filter(array_map(trim(...), array_map(static fn (Element $e): string => (string) $e->textContent,
         iterator_to_array(HTMLDocument::createFromString($page, LIBXML_NOERROR)->querySelectorAll('span')))), static fn (string $t): bool => in_array($t, ['Chờ thanh toán', 'Đã thanh toán', 'Hết hạn', 'Đã hủy'], true))));
     expect($chips($html))->toBe([$chip])->and($chips($list))->toBe([$chip])
@@ -259,9 +259,12 @@ it('has the state of an order in the place of the transfer once it no longer wai
     }
 })->with([
     'due today' => [fn (): array => [], '-5 hours', 'today', ['Hạn trả là hôm nay (:due).', 'trước 15:30'], true],
-    'a service past its time' => [fn (): array => [], '+2 days', 'late', ['Đơn đã quá hạn ngày :due.', 'vẫn nhận tiền về muộn đến hết ngày '], false],
+    'a service past its time' => [fn (): array => [], '+2 days', 'late', ['Đơn đã quá hạn ngày :due.', 'vẫn nhận tiền về muộn đến hết ngày ', 'Đơn được xác nhận sau khi chúng tôi thấy tiền về.'], false],
     'a service on the last evening of its late days' => [fn (): array => [], '+7 days 8 hours', 'late', ['vẫn nhận tiền về muộn đến hết ngày '], false],
-    'a service the day after' => [fn (): array => [], '+7 days 9 hours', 'expired', ['Đơn đã hết hạn.'], false],
+    'a service the day after, while staff still confirm' => [fn (): array => [], '+7 days 9 hours', 'checking', ['Đơn đã quá hạn ngày :due.', 'chúng tôi đang kiểm tra và sẽ báo cho bạn.'], false],
+    'a service on the last evening staff confirm' => [fn (): array => [], '+10 days 8 hours', 'checking', ['chúng tôi đang kiểm tra và sẽ báo cho bạn.'], false],
+    'a service once that is over' => [fn (): array => [], '+10 days 9 hours', 'expired', ['Đơn đã hết hạn.'], false],
+    'another gateway, its late days over' => [fn (): array => ['gateway' => 'whmcs'], '+8 days', 'expired', ['Đơn đã hết hạn.'], false],
     'paid' => [cbsPaid(...), '-1 day', 'paid', ['Đã thanh toán.', 'Chúng tôi đã nhận 108.000 ₫'], false],
     'paid too much' => [fn (): array => cbsPaid(120_000), '-1 day', 'overpaid', ['Đã thanh toán, chuyển thừa 12.000 ₫.', 'phần thừa sẽ được hoàn lại cho bạn'], false],
     'cancelled' => [fn (): array => ['status' => 'cancelled'], '-1 day', 'cancelled', ['Đơn đã hủy.', 'Không chuyển khoản cho đơn này nữa.'], false],
@@ -283,6 +286,11 @@ it('tells until when a late transfer for a first plan still counts, without the 
     Carbon::setTestNow($late);
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="late"');
     Carbon::setTestNow($late->addSecond());
+    expect(html_entity_decode(cbsShown($owner, $code)))->toContain('data-bl-standing="checking"')->toContain('Nếu bạn đã chuyển khoản trước ngày '.$late->addDay()->format('d/m/Y').', chúng tôi đang kiểm tra')
+        ->not->toContain('0123 4567 89')->not->toContain('hãy tạo đơn mới');
+    Carbon::setTestNow($late->addDays(3));
+    expect(cbsShown($owner, $code))->toContain('data-bl-standing="checking"');
+    Carbon::setTestNow($late->addDays(3)->addSecond());
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="expired"');
 });
 
@@ -550,15 +558,17 @@ it('lets only the account owner change the details, outside a support session, w
     $owner = cbsOwner();
     $payer = blockLibraryUser(1, 'owner');
     DB::table('billing_accounts')->insert(['tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => 'ref-1', 'buyer_kind' => 'person', 'buyer_name' => 'Nguyễn An', 'invoice_email' => 'an@anvinh.test']);
-    $readsOnly = fn (User $user) => cbsPage($user, function (Testable $page): void {
+    // told whom to ask, unless they are the owner, whom only the switch stops
+    $readsOnly = fn (User $user, bool $told = true) => cbsPage($user, function (Testable $page) use ($told): void {
+        expect(str_contains($page->html(), 'Chỉ chủ tài khoản của khách hàng sửa được'))->toBe($told);
         $page->assertSet('form.buyer_name', 'Nguyễn An')->assertSeeHtml('readonly')->assertDontSee('Lưu thông tin')->assertDontSeeHtml('wire:poll');
         $page->call('save')->assertForbidden();
     }, ['tab' => 'buyer']);
 
-    $readsOnly($owner);   // the switch is off
+    $readsOnly($owner, false);   // the switch is off
     cbsSwitchOn();
     $readsOnly($payer);
-    cbsPage($owner, fn (Testable $page) => $page->assertSee('Lưu thông tin'), ['tab' => 'buyer']);
+    cbsPage($owner, fn (Testable $page) => $page->assertSee('Lưu thông tin')->assertDontSee('Chỉ chủ tài khoản'), ['tab' => 'buyer']);
 
     $session = app('session')->driver();
     request()->setLaravelSession($session);
