@@ -26,12 +26,16 @@
 #   2200_000100 one kind more for a website's notices and one for the console's: the checks of `site_notifications` (the second
 #     time in this range) and `platform_notifications`, each dropped, added again under the same name and validated in one
 #     transaction. Both tables are locked while their rows are read.
+#   Who waits: the 5 s limit is for each lock, and a migration keeps the locks it already has. At a busy moment writes to
+#   `sites` can wait up to about 15 s in one try of 2200_000000; admin screens that draw the bell, and a visitor who sends a
+#   contact form, up to about 10 s in 2200_000100. A public page that is only read does not wait.
 #   PgBouncer restarts (about 3 s) after each, and once more in step 7. The two columns need it: a kept plan of a `select *`
 #   fails once the table has a column more. For the others it is the engine's rule, and PGB_SKIP stays empty.
 #
 # Rights: three new permissions of the platform, platform.ai.view, platform.ai.manage and platform.ai.requests (to read, take
 #   and close customers' requests). The engine runs rbac:sync in step 7 and reloads once more. Afterwards the platform roles
-#   `support` and `billing` may view and handle requests, `super_admin` has all three. The default rights of a website's own
+#   `support` and `billing` may view and handle requests, `super_admin` has all three. To view means for `support` the log of AI
+#   calls without what they cost, for `billing` the overview and the log with the cost. The default rights of a website's own
 #   roles do not change in this range. Until the sync a missing permission counts as not given.
 #
 # What visitors see from the reload on:
@@ -54,7 +58,8 @@
 #   writes over somebody's newer save, invitations that can be withdrawn after an account is taken back (those the account
 #   sent to the platform's staff since the doubtful moment are withdrawn by themselves, on record). A save that is
 #   refused stores nothing at all. Notices, author filters, histories and the invitation mail name people by one rule: the
-#   platform's staff read «Nhân viên hỗ trợ», never by name.
+#   platform's staff read «Nhân viên hỗ trợ», without a name. The notice and the mail about a support sign-in still give the
+#   staff member's name, as before.
 #   In the page builder «Vẫn đăng» waits while the pointer or the keyboard is on it, a block's name stands above the block and
 #   not over its words, the product picker marks what is sold out on a website that hides it, and a page that cannot be shown
 #   no longer opens «Mã trang» over the field to correct.
@@ -89,7 +94,7 @@
 #   removed there), one row of platform_settings with the time of measuring (site_limits/measured), and the place it reached,
 #   in the cache.
 # One-offs: none. The first figures come at 05:40; until then the console's «Tổng quan» says that the limits were never
-#   measured. The time of measuring is written once a whole round has ended with no website failing. The command has no
+#   measured. The first time of measuring is written once a whole round has ended with no website failing. The command has no
 #   preview, and nothing else waits for it.
 #   Still not run: `notifications:search-text --all`, the new edition of the AI writing guide, `cms:open-legal-documents`.
 #
