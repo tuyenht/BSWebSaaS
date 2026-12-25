@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\View;
 
 /*
@@ -362,3 +363,50 @@ it('draws a block saved before the display group as the exact bytes it always dr
 
     expect($html)->toBe(file_get_contents($file));
 })->with(array_keys(oldBlockCases()));
+
+it('draws the "view all" button of a block with a plain address as the exact bytes it always drew', function (string $type, string $variant, bool $tabs): void {
+    app()->setLocale('vi');
+    // the partial as it was before a link could be chosen for the button
+    $old = <<<'BLADE'
+{{-- The "view all" button under a card section: only when both its label and a safe link are set. --}}
+@php($sfViewAllSafe = \App\Modules\Shared\Support\SafeLink::href($url ?? null))
+@php($sfViewAllUrl = $sfViewAllSafe === null ? null : app(\App\Modules\Tenancy\Context\OwnHosts::class)->relative($sfViewAllSafe))
+@if (($show ?? true) && ($label ?? '') !== '' && $sfViewAllUrl !== null)
+<div class="sf-view-all">
+    <a class="sf-view-all__link" href="{{ $sfViewAllUrl }}">{{ $label }}</a>
+</div>
+@endif
+
+BLADE;
+    $cards = $variant === 'job' ? array_map(static fn (array $card): array => $card + ['group' => ''], oldBlockCards()) : oldBlockCards();
+    $render = static function (string $url) use ($type, $variant, $tabs, $cards): string {
+        // the ids the alternating rows have taken are kept on the request
+        request()->attributes->remove('sf_zigzag_ids');
+
+        return View::make('theme::sections.entry_grid', [
+            'props' => ['heading' => 'H', 'view_all_label' => 'Tất cả & hơn', 'view_all_url' => $url, 'limit' => 3],
+            'items' => $type === 'entry_grid' ? $cards : [],
+            'variant' => $variant,
+            'display' => null,
+            'tabs' => $tabs ? [['name' => 'Một', 'items' => $cards, 'view_all' => true, 'display' => null]] : [],
+        ])->render();
+    };
+
+    $urls = ['/tat-ca', 'https://example.com/a?b=1&c=2', '//example.com', 'javascript:alert(1)', 'www.example.com', ''];
+    $now = array_map($render, $urls);
+
+    $dir = sys_get_temp_dir().'/old-view-all-'.getmypid();
+    File::ensureDirectoryExists($dir.'/partials');
+    File::put($dir.'/partials/sf-view-all.blade.php', $old);
+    View::prependNamespace('theme', $dir);
+    View::getFinder()->flush();
+    $before = array_map($render, $urls);
+    File::deleteDirectory($dir);
+
+    expect($now)->toBe($before)
+        ->and($now[0])->toContain('<a class="sf-view-all__link" href="/tat-ca">');
+})->with([
+    ['entry_grid', 'icon-cards', false], ['entry_grid', 'project-cards', false], ['entry_grid', 'news-cards', false],
+    'news cards with tabs' => ['entry_grid', 'news-cards', true], ['entry_grid', 'zigzag', false], ['entry_grid', 'job', false],
+    ['product_grid', 'overlay', false],
+]);
