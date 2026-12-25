@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Console;
 
+use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\Sites\SiteNearLimits;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Support\SiteTurns;
@@ -20,6 +21,10 @@ use Throwable;
  * one. A website that fails keeps the rows it had, is logged and skipped, the others are still measured,
  * and the command then exits non-zero. Safe to run again at any time.
  * With --minutes the run stops on time and the next one goes on with the websites left (SiteTurns).
+ * The end of a run that went through every website with none failing, or that measured any open one, is kept
+ * as the time of measuring; a run in which every open one failed, or that stopped before reaching one, leaves
+ * it. The very first time needs the whole round, none failing: before that nobody can say the others are not
+ * near a limit.
  */
 final class MeasureSiteLimits extends Command
 {
@@ -30,7 +35,7 @@ final class MeasureSiteLimits extends Command
     #[\Override]
     protected $description = 'Find the websites that have used 80 % or more of a limit of their plan, a use of one never counted (safe to re-run)';
 
-    public function handle(Tenancy $tenancy): int
+    public function handle(Tenancy $tenancy, PlatformSettings $platform): int
     {
         $minutes = SiteTurns::minutes($this->option('minutes'));
         if ($minutes === false) {
@@ -39,14 +44,15 @@ final class MeasureSiteLimits extends Command
             return self::INVALID;
         }
         $turns = new SiteTurns($tenancy, 'sites:measure-limits', $minutes);
-        $sites = 0;
+        $measured = 0;
         $near = 0;
         $failed = 0;
 
         foreach ($turns->walk() as $siteId) {
-            $sites++;
             try {
-                $near += $tenancy->enter($siteId, fn (): int => app(SiteNearLimits::class)->refresh($siteId)) > 0 ? 1 : 0;
+                $limits = $tenancy->enter($siteId, fn (): ?int => app(SiteNearLimits::class)->refresh($siteId));
+                $measured += $limits === null ? 0 : 1;
+                $near += $limits > 0 ? 1 : 0;
             } catch (Throwable $e) {
                 $failed++;
                 Log::error('The limits of a site could not be measured', ['site_id' => $siteId, 'exception' => $e]);
@@ -54,7 +60,11 @@ final class MeasureSiteLimits extends Command
             }
         }
 
-        $this->info("Measured {$sites} site(s); {$near} near a limit.".$turns->note());
+        $this->info("Measured {$measured} site(s); {$near} near a limit.".$turns->note());
+        $kept = $platform->get(SiteNearLimits::MEASURED_GROUP, SiteNearLimits::MEASURED_KEY) !== null;
+        if (($failed === 0 && ! $turns->stoppedEarly()) || ($kept && $measured > 0)) {
+            $platform->put(SiteNearLimits::MEASURED_GROUP, SiteNearLimits::MEASURED_KEY, ['at' => now()->toIso8601String()]);
+        }
         if ($failed > 0) {
             $this->error("Failed on {$failed} site(s); see the log.");
 
