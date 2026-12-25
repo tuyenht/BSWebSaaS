@@ -477,8 +477,11 @@ it('says on a plan without products that the chosen ones are kept, with no searc
         config(['tenancy.writes_by_plan' => false]);
         $other = pickerBuilder(['entries.create', 'entries.edit.any']);
         config(['tenancy.writes_by_plan' => true]);
-        $other->set('blocks', pickerGrid([$keys[0]]))
+        // a product nobody has read yet: the picker remembers one member's answers for the length of a
+        // request, and a test is one request for both members
+        $other->set('blocks', pickerGrid([strtoupper(pickerProduct('Vòng bi')->ulid)]))
             ->assertSee('Sản phẩm bạn không có quyền xem')
+            ->assertDontSee('Vòng bi')
             ->assertDontSee('Sản phẩm không còn');
     });
 });
