@@ -1510,7 +1510,7 @@ function trade(e) {
     const { slides: all } = e.props;
     [all[1], all[2]] = [all[2], all[1]];
     [1, 2].forEach((n) => {
-        e.field(e.paths[n]).value = all[n].cta_label;
+        e.field(e.paths[n]).value = all[n].cta_label ?? '';
     });
 }
 
@@ -1525,10 +1525,31 @@ test('slides with equal words that trade places while one is typed in: nothing i
     assert.equal(e.b.toast.text, e.b.say('ie_lost'));
 });
 
+test('words that become the ones of another slide while typed: a trade of places then writes nothing more', async (t) => {
+    const e = slides(t);
+    const own = e.field(e.paths[1]);
+    own.value = 'Xem máy';
+    own.dispatchEvent(new e.w.Event('input'));
+    const edit = await e.click('Xem máy', { path: e.paths[1] });
+    e.from({ type: 'typed', ask: edit.ask, text: 'Xem thêm' });
+    assert.deepEqual(e.labels(), ['Xem thêm', 'Xem thêm', 'Xem thêm']);
+    trade(e);
+    e.from({ type: 'done', ask: edit.ask, text: 'Xem thêm nữa', back: false });
+    await wait(20);
+    assert.deepEqual(e.labels(), ['Xem thêm', 'Xem thêm', 'Xem thêm']);
+    assert.equal(e.b.toast.text, e.b.say('ie_lost'));
+});
+
 test('a button that takes another place while its words are sent opens neither its icon nor its link', async (t) => {
     // what opened: the icon's dialog, and whether the focus went to the link of slide 2
-    const go = async (words, trades, more) => {
+    const go = async (words, trades, more, { typed = words, third = 'Xem thêm' } = {}) => {
         const e = slides(t);
+        if (third === null) {
+            delete e.props.slides[2].cta_label;
+        } else {
+            e.props.slides[2].cta_label = third;
+        }
+        e.field(e.paths[2]).value = third ?? '';
         const opened = [];
         e.w.addEventListener('bs-icon-pick', () => opened.push('icon'));
         const own = e.field(e.paths[1]);
@@ -1543,7 +1564,7 @@ test('a button that takes another place while its words are sent opens neither i
             await commit();
         };
         e.b.dirty = e.b.typing.dirty = true; // something else waits to be sent as well
-        e.from({ type: 'done', ask: edit.ask, text: words, back: false, ...more });
+        e.from({ type: 'done', ask: edit.ask, text: typed, back: false, ...more });
         await wait(60);
 
         return [...opened, ...(e.w.document.activeElement === e.current('slides.1.cta_url') ? ['link'] : [])];
@@ -1554,6 +1575,16 @@ test('a button that takes another place while its words are sent opens neither i
         assert.deepEqual(await go(words, true, { icon: true }), [], words);
         assert.deepEqual(await go(words, true, { link: true }), [], words);
     }
+    // the words become the ones of another slide, or none, as they are typed
+    for (const typed of ['Xem thêm', '']) {
+        assert.deepEqual(await go('Xem máy', false, { icon: true }, { typed }), ['icon'], typed);
+        assert.deepEqual(await go('Xem máy', true, { icon: true }, { typed }), [], typed);
+        assert.deepEqual(await go('Xem máy', true, { link: true }, { typed }), [], typed);
+    }
+    // three slides that all say something else, and a slide whose button never had words
+    assert.deepEqual(await go('Xem máy', true, { icon: true }, { third: 'Gọi ngay' }), []);
+    assert.deepEqual(await go('Xem máy', false, { icon: true }, { typed: '', third: null }), ['icon']);
+    assert.deepEqual(await go('Xem máy', true, { icon: true }, { typed: '', third: null }), []);
 });
 
 test('the editor tells the page the words several fields say, with those fields', async (t) => {
