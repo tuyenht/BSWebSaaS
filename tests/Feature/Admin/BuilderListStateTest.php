@@ -136,11 +136,11 @@ it('says how many logos each screen shows as the page draws them', function (arr
         ->and(str_ends_with($note, 'Hàng cuối thiếu logo thì căn giữa.'))->toBe($last)
         ->and($note)->not->toMatch('/entries\.|:(tablet|phone|last)|\s$/');
 })->with([
-    'a grid' => [['layout' => 'grid'], '3 logo một hàng', '2 logo trong khung, nhiều hơn thì trượt ngang', true],
+    'a grid' => [['layout' => 'grid'], '3 logo một hàng', '2 logo đủ và một phần logo kế (để khách biết còn vuốt được), trượt ngang khi có từ 3 logo', true],
     'a grid, two columns on a phone' => [['layout' => 'grid', 'mobile' => 'two'], '3 logo một hàng', '2 logo một hàng, không trượt', true],
     'a grid, one column on a phone' => [['layout' => 'grid', 'mobile' => 'one'], '3 logo một hàng', '1 logo một hàng, không trượt', true],
-    'a grid, swiped on a phone' => [['layout' => 'grid', 'mobile' => 'swipe'], '3 logo một hàng', 'thấy 1 logo và một phần logo kế tiếp, vuốt ngang để xem tiếp', true],
-    'a slider' => [['layout' => 'auto'], '3 logo trong khung, nhiều hơn thì trượt ngang', '2 logo trong khung, nhiều hơn thì trượt ngang', false],
+    'a grid, swiped on a phone' => [['layout' => 'grid', 'mobile' => 'swipe'], '3 logo một hàng', '2 logo đủ và một phần logo kế, khách vuốt ngang', true],
+    'a slider' => [['layout' => 'auto'], '3 logo trong khung, nhiều hơn thì trượt ngang', '2 logo đủ và một phần logo kế (để khách biết còn vuốt được), trượt ngang khi có từ 3 logo', false],
     'a slider, two on a phone' => [['layout' => 'slider', 'mobile' => 'two'], '3 logo trong khung, nhiều hơn thì trượt ngang', '2 logo trong khung, nhiều hơn thì trượt ngang', false],
     'a slider, one on a phone' => [['layout' => 'slider', 'mobile' => 'one'], '3 logo trong khung, nhiều hơn thì trượt ngang', '1 logo trong khung, nhiều hơn thì trượt ngang', false],
     'a grid on a computer only' => [['layout' => 'slider_small', 'mobile' => 'two'], '3 logo trong khung, nhiều hơn thì trượt ngang', '2 logo một hàng, không trượt', true],
@@ -252,13 +252,13 @@ it('reads the count only when a row needs it', function (): void {
         ->and(LookRows::display('team', $schema, ['members' => []], false, $never))->not->toBe([]);
 });
 
-it('draws partner logos in the block’s columns, three on a tablet, two on a phone, the last row centred', function (): void {
+it('draws partner logos in the block’s columns, three on a tablet, two and a part of the next on a phone, the last row centred', function (): void {
     $css = (string) file_get_contents(resource_path('css/sf-rail.css'));
 
     expect($css)->not->toContain('grid-template-columns: repeat(5')
         ->not->toContain('grid-template-columns: repeat(4')
         ->toContain('.partners .sf-rail__list { --sf-c: 3; }')
-        ->toContain('.partners .sf-rail__list--m-slider { --sf-c: 2; }')
+        ->toMatch('/\.partners \.sf-rail__list--m-slider,\s*\.partners \.sf-rail__list--m-swipe \{ --sf-c: 2\.3; \}/')
         ->and(preg_match('/\.partners \.sf-rail__list--(grid|slider_small) \{[^}]*display: grid/', $css))->toBe(0);
 });
 
