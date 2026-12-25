@@ -478,8 +478,11 @@ it('shows a visitor the words of an old text and none of its codes', function (s
 })->with([
     'a code to copy beside a comment' => ['<p>Mã: </p><!-- x --><textarea>Sao <b>chép</b></textarea><p> hết</p>', 'Mã: Sao <b>chép</b> hết'],
     'an example beside a comment' => ['<p>Mã: </p><!--more--><xmp>dòng 1</xmp><p> hết</p>', 'Mã: dòng 1 hết'],
+    'a code left open to the end' => ['<!-- x --><p>Mã: </p><textarea>hết', 'Mã: hết'],
+    'an example left open to the end' => ['<!-- x --><p>Mã: </p><xmp>dòng 1', 'Mã: dòng 1'],
     'what Word leaves, beside a picture' => ['<p>A<?xml:namespace prefix = o ns = "urn:schemas-microsoft-com:office:office" /></p><p><img src="/a.png"></p>', 'A'],
     'a program beside a picture' => ['<p>A</p><?php echo 1; ?><p><img src="/a.png"></p>', 'A'],
+    'an odd end of a tag' => ['<p>A </3 b > c</p>', 'A  c'],
     'an odd end of a tag beside a picture' => ['<p>A </3 b > c</p><img src="/a.png">', 'A  c'],
 ]);
 

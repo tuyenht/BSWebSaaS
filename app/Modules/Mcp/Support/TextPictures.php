@@ -43,7 +43,7 @@ final readonly class TextPictures
      * What makes the editor's cleaning (HTMLPurifier_Lexer::normalize) take letters out of a text before it looks for
      * tags, in the value of an attribute too: CDATA, the start and end of a page, and with settings that are off today a
      * script and `<?…?>`. The letters around what it took out may then join to a picture nobody saw here. `<?…>` and
-     * `</3 …>` are comments to the parser, which writes them as such, so a text that holds one is cleared too.
+     * `</3 …>` are comments to the parser, which writes them as such, so a text that holds one is cleared too: up to the next `>`, as a browser hides it.
      */
     private const string TAKEN_OUT = '~<(?=[!?]|/(?![a-z])|/?(?:script|body)(?![a-z]))~i';
 
