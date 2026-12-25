@@ -373,7 +373,7 @@ it('takes a range only through its two actions', function (string $property): vo
 it('closes the box of days on a press outside it, and tells it what to say without the server', function (): void {
     dviewsScreen(dviewsMember(['settings.manage']), fn (Testable $page) => $page
         ->assertSee('x-on:click.outside="leave($event)"', false)->assertSee('x-ref="btn"', false)
-        ->assertSee('x-trap.noreturn="open && !away"', false)
+        ->assertSee('x-trap.noreturn="$drawn(open && !away)"', false)
         // only a press that may end in a click lets go of the focus; one that turns into a scroll or a menu,
         // and coming back into the box, take it up again
         ->assertSee('x-on:pointerdown.outside="open && $event.button === 0 && (away = true)"', false)
