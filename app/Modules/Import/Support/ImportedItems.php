@@ -7,6 +7,7 @@ namespace App\Modules\Import\Support;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Redirects\RedirectBook;
 use App\Modules\Identity\Models\User;
+use App\Modules\Import\Data\ImportedRedirect;
 use App\Modules\Import\Models\ImportItem;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
@@ -28,6 +29,9 @@ use Illuminate\Support\Facades\Gate;
 final readonly class ImportedItems
 {
     public const int PER_PAGE = 50;
+
+    /** The most pages and posts moved() looks at in one go. */
+    public const int MOVED = 500;
 
     public function __construct(private SiteLocale $locales, private RedirectBook $book, private SiteAddresses $addresses) {}
 
@@ -71,6 +75,48 @@ final readonly class ImportedItems
         }
 
         return ['items' => $items, 'numbers' => array_values($rows->modelKeys()), 'next' => $found->count() > self::PER_PAGE ? $rows->last()?->id : null];
+    }
+
+    /**
+     * The redirects still `needed` among the next MOVED imported pages and posts after the one numbered $after, in
+     * the order of page(): from the old address of each one that came from $host to where it is live here. The
+     * number to go on from is like that of page(), null after the last one; redirects refused each time never
+     * stand in its way.
+     *
+     * A redirect is kept in the language its old address is opened in here. One of another language than the default
+     * leads to that language only: an old address under another one's code is given as it stands, for ImportRedirects
+     * to refuse with the reason.
+     *
+     * @return array{redirects: list<ImportedRedirect>, next: int|null}
+     */
+    public function moved(string $host, int $after): array
+    {
+        $found = ImportItem::query()->whereIn('item_kind', ['page', 'post'])->whereNotNull('entry_id')
+            ->where('id', '>', $after)->orderBy('id')->limit(self::MOVED + 1)
+            ->get(['id', 'item_kind', 'locale', 'source_url', 'entry_id']);
+        $looked = $found->take(self::MOVED);
+        $ours = [];
+        $rows = $looked->filter(static function (ImportItem $row) use ($host, &$ours): bool {
+            $name = explode('/', (string) preg_replace('~\Ahttps?://~i', '', $row->source_url), 2)[0];
+
+            // each name is read once: that takes time for one in letters outside ASCII
+            return $ours[$name] ??= SourceAddress::pathOn('https://'.$name.'/', [$host]) !== null;
+        });
+        $here = $this->here($rows);
+        $states = $this->redirects($rows, $here);
+
+        $default = $this->locales->default();
+        $redirects = [];
+        foreach ($rows as $row) {
+            if (($states[$row->id] ?? null) !== 'needed') {
+                continue;
+            }
+            $old = self::oldAddress($row);
+            $opened = $this->addresses->place($default, (string) $this->book->oldPath($old, $default, []))[0];
+            $redirects[] = new ImportedRedirect($opened === $row->locale ? $opened : $default, $old, $this->opened($row->locale, (string) ($here[$row->id]['path'] ?? null)), '301');
+        }
+
+        return ['redirects' => $redirects, 'next' => $found->count() > self::MOVED ? $looked->last()?->id : null];
     }
 
     /**
@@ -202,7 +248,7 @@ final readonly class ImportedItems
                 continue;
             }
             $language = $row->item_kind === 'redirect' ? $row->locale : $this->locales->default();
-            $path = $this->book->oldPath('/'.ltrim((string) preg_replace('~\Ahttps?://[^/?#]*~i', '', $row->source_url), '/'), $language, []);
+            $path = $this->book->oldPath(self::oldAddress($row), $language, []);
             if ($path !== null) {
                 $old[$row->id] = $row->item_kind === 'redirect' ? [$language, $path] : $this->addresses->place($language, $path);
             }
@@ -224,6 +270,12 @@ final readonly class ImportedItems
         }
 
         return $redirects;
+    }
+
+    /** The address on the old website without its host. */
+    private static function oldAddress(ImportItem $row): string
+    {
+        return '/'.ltrim((string) preg_replace('~\Ahttps?://[^/?#]*~i', '', $row->source_url), '/');
     }
 
     /** The path a visitor opens: every language but the default one stands in front of its own. */
