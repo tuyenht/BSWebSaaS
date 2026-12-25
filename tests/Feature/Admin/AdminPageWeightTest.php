@@ -80,7 +80,8 @@ it('keeps the post editor within its page weight', function (): void {
         // to the website's size and the «Theo máy» tile (5.3 KB)
         // and the support desk's channels at the end of «Hướng dẫn», on every screen that has one (1.3 KB)
         // 331.1 KB before «… đang sửa bài này» (board 07) on a saved post: its strip and the sentences its script says (1.7 KB)
-        ->and($weight['kb'])->toBeLessThanOrEqual(333.3)
+        // 333.3 KB before the AI writer's place in the text tab, empty where it is off (0.4 KB)
+        ->and($weight['kb'])->toBeLessThanOrEqual(333.8)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
         // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>;
@@ -96,7 +97,7 @@ it('keeps the post editor within its page weight', function (): void {
         ->and($weight['elements'])->toBeLessThanOrEqual(1544);
 });
 
-it('adds only a button to the post editor where the AI writer is on and not opened', function (): void {
+it('adds only a button and the hidden card to the post editor where the AI writer is on and not opened', function (): void {
     $ulid = app(Tenancy::class)->enter(1, fn () => Entry::query()->where('type', 'post')->value('ulid'));
     $page = function () use ($ulid): array {
         app()->forgetScopedInstances();
@@ -110,8 +111,9 @@ it('adds only a button to the post editor where the AI writer is on and not open
     DB::connection('pgsql_admin')->table('site_features')->upsert([['site_id' => 1, 'feature_key' => 'ai.write_post', 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]], ['site_id', 'feature_key'], ['value', 'updated_at']);
     [$on, $button] = $page();
 
-    // the button and its icon, and the icon's shared copy; the panel comes at the first press
+    // the button and its icon, the icon's shared copy, and the empty post's card (icon, two lines, button), hidden
+    // in a post with text (3.4 KB); the panel comes at the first press
     expect([$none, $button])->toBe([false, true])
-        ->and($on['kb'] - $off['kb'])->toBeLessThanOrEqual(2.5)
-        ->and($on['elements'] - $off['elements'])->toBeLessThanOrEqual(10);
+        ->and($on['kb'] - $off['kb'])->toBeLessThanOrEqual(3.6)
+        ->and($on['elements'] - $off['elements'])->toBeLessThanOrEqual(16);
 });

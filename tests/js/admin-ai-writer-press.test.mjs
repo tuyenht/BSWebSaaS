@@ -131,9 +131,9 @@ test('a click with no press of its own reads the state of the moment, though a k
 });
 
 for (const [name, wire, draft] of [
-    ['takes the draft it shows', { seen: { ulid: 'a' } }, 'a'],
-    ['takes none while a draft of another time is asked about', { seen: { ulid: 'a' }, asks: true }, null],
-    ['takes none once a new one is to be started over it', { seen: { ulid: 'a' }, fresh: true }, null],
+    ['takes the draft it shows', { seen: { ulid: 'a', run: 3, status: 'done' } }, 'a'],
+    ['takes none while a draft of another time is asked about', { seen: { ulid: 'a', run: 3 }, asks: true }, null],
+    ['takes none once a new one is to be started over it', { seen: { ulid: 'a', run: 3 }, fresh: true }, null],
     ['takes none where there is none', { seen: null }, null],
 ]) {
     test(`a post not saved yet ${name}`, () => {
@@ -141,7 +141,7 @@ for (const [name, wire, draft] of [
         const parent = { writerDraft: 'before' };
         Object.assign($wire, { ulid: null, asks: false, fresh: false, ...wire, $parent: parent });
         data.claim();
-        assert.equal(parent.writerDraft, draft);
+        assert.deepEqual(parent.writerDraft, draft);
     });
 }
 
@@ -269,4 +269,15 @@ test('a refusal that comes after the panel closed is said on the page', async (t
 
 test('the main key presses the button of this kind, never the step of a post', () => {
     assert.match(root, /\$wire\.seoOnly \? \$root\.querySelector\('\[data-aw-seo-main\]'\)\?\.click\(\) : \$wire\.runStep\(drawn\(\)\)/);
+});
+
+test('closing asks about texts nobody put in, and not when the page holds them', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    for (const [state, asked] of [[{}, true], [{ inserted: ['title'] }, false], [{ inPage: true }, false], [{ step: 'outline' }, false]]) {
+        const { $wire, data } = panel();
+        Object.assign($wire, { step: 'draft', asks: false, inserted: [], inPage: false, ask: '', ...state });
+        assert.equal(data.leaving(), asked);
+        t.mock.timers.tick(1);
+        assert.equal($wire.ask, asked ? 'close' : '');
+    }
 });

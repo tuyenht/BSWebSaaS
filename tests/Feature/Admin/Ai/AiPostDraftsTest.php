@@ -971,6 +971,30 @@ it('writes in no language the website has off', function (): void {
         ->and(apdOn(fn (AiPostDrafts $d): ?string => $d->refusal($this->user, null, 'vi')))->toBeNull();
 });
 
+it('gives a post the draft named, never one started over since, and no second one of the same person and language', function (): void {
+    $post = apdPost();
+    apdPut($this->user, ['entry_id' => $post]);
+    apdPut($this->user, []);
+    $waits = DB::connection('pgsql_admin')->table('ai_post_drafts')->whereNull('entry_id')->value('ulid');
+    $tie = fn (int $to, mixed $saw) => apdOn(fn (AiPostDrafts $d) => $d->tie($this->user, $saw, Entry::query()->whereKey($to)->firstOrFail(), 'vi'));
+    $of = fn (string $ulid): ?int => DB::connection('pgsql_admin')->table('ai_post_drafts')->where('ulid', $ulid)->value('entry_id');
+    $tie($post, $waits);
+    expect($of($waits))->toBeNull();
+    $free = apdPost();
+    foreach ([null, 'x', [$waits], ['ulid' => $waits]] as $other) {
+        $tie($free, $other);
+        expect($of($waits))->toBeNull();
+    }
+    $seen = apdView($this->user);
+    $started = apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Bài khác'), null, $seen));
+    expect($started['ok'])->toBeTrue();
+    $now = $started['draft']['ulid'];
+    $tie($free, $waits);
+    expect($now)->not->toBe($waits)->and($of($now))->toBeNull();
+    $tie($free, $now);
+    expect($of($now))->toBe($free);
+});
+
 it('fails closed on the table, keeps one draft per post and language, and goes away and comes back', function (): void {
     $insert = fn (array $with = []): int => DB::connection('pgsql_admin')->table('ai_post_drafts')->insertGetId([...['ulid' => (string) Str::ulid(), 'site_id' => 1, 'user_id' => $this->user->id, 'locale' => 'vi', 'status' => 'done', 'step' => 'finish', 'brief' => '{}', 'expires_at' => now()], ...$with]);
     $insert();

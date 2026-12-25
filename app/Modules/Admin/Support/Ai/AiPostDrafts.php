@@ -36,6 +36,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * The one door to the posts AI writes for a person («Trợ lý viết bài»): starting a draft from a brief, its
@@ -214,6 +215,17 @@ final readonly class AiPostDrafts
     }
 
     /**
+     * The person's draft that belongs to no post. None is said only once no start of theirs is under way: its draft
+     * is seen when it commits, and it holds their turn until then.
+     *
+     * @return View|null
+     */
+    public function waiting(User $user, string $locale): ?array
+    {
+        return $this->open($user, null, $locale) ?? $this->alone($user, fn (): ?array => $this->open($user, null, $locale));
+    }
+
+    /**
      * The person's draft for the post and language, to be put into the post's form: only while it rests in the
      * state $saw, the one its texts were handed over at. Null: none, another one, or it went on since.
      *
@@ -228,28 +240,46 @@ final readonly class AiPostDrafts
     }
 
     /**
-     * The draft $ulid the person had made for a post not saved yet is now $entry's, saved for the first time. Any
-     * other draft (another person's, one of a saved post or of another language) stays as it is. Called inside
-     * the save's transaction, so a save undone leaves the draft with no post.
+     * The draft the person had made for a post not saved yet is now $entry's, saved for the first time. Any other
+     * draft (another person's, one of a saved post or of another language) stays as it is, and so does this one
+     * where the post has a draft of theirs already, or where the draft was started over since: it has another ulid
+     * then (start()), and is the post's it was started over for. The save calls it inside its transaction, so a save
+     * undone leaves the draft with no post; the panel calls it for a draft that save could not name. In a savepoint
+     * of its own: whatever goes wrong here is reported, the request goes on, and the draft stays with no post.
+     *
+     * @param  mixed  $ulid  the draft its panel stood on, as the browser may send it
      */
     public function tie(User $user, mixed $ulid, Entry $entry, string $locale): void
     {
         if (! is_string($ulid) || ! Str::isUlid($ulid) || $entry->type !== 'post') {
             return;
         }
-        $this->alone($user, static function () use ($user, $ulid, $entry, $locale): null {
-            AiPostDraft::query()->where('ulid', $ulid)->where('user_id', $user->id)->whereNull('entry_id')->where('locale', $locale)
-                ->lockForUpdate()->first()?->put(['entry_id' => $entry->id]);
+        $db = $entry->getConnection();
+        $level = $db->transactionLevel();
+        try {
+            $db->beginTransaction();
+            $this->alone($user, function () use ($user, $ulid, $entry, $locale): null {
+                $draft = AiPostDraft::query()->where('ulid', $ulid)->where('user_id', $user->id)->whereNull('entry_id')->where('locale', $locale)
+                    ->lockForUpdate()->first();
+                if ($this->find($user, $entry->id, $locale) === null) {
+                    $draft?->put(['entry_id' => $entry->id]);
+                }
 
-            return null;
-        });
+                return null;
+            });
+            $db->commit();
+        } catch (Throwable $e) {
+            $db->rollBack($level);
+            report($e);
+        }
     }
 
     /**
      * Start a draft: its outline is written first. It takes the place of the post's draft in that language:
      * $saw, the view the person has before them (null: they saw none). Any other there, none any more, or one
      * that went on meanwhile (written out behind a tab that still says it waits, or a row that came back after
-     * the stop), and nothing starts: words paid for are never cleared unseen.
+     * the stop), and nothing starts: words paid for are never cleared unseen. Every start has a ulid of its own, in
+     * the same row too: what names the draft before it (a panel, a save) never reaches the new one.
      *
      * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $saw
      * @return Result
@@ -277,9 +307,9 @@ final readonly class AiPostDrafts
             if ($short !== null) {
                 return self::refuse($short, $draft === null ? null : $this->view($draft));
             }
-            $draft ??= new AiPostDraft(['ulid' => Str::ulid()->toString(), 'site_id' => app(CurrentSite::class)->id(), 'user_id' => $user->id, 'entry_id' => $entryId, 'locale' => $brief->language]);
+            $draft ??= new AiPostDraft(['site_id' => app(CurrentSite::class)->id(), 'user_id' => $user->id, 'entry_id' => $entryId, 'locale' => $brief->language]);
             $draft->put([
-                'status' => AiPostDraftStatus::OutlineQueued, 'run' => ($saw['run'] ?? 0) + 1, 'step' => 'outline', 'step_started_at' => CarbonImmutable::now(),
+                'ulid' => Str::ulid()->toString(), 'status' => AiPostDraftStatus::OutlineQueued, 'run' => ($saw['run'] ?? 0) + 1, 'step' => 'outline', 'step_started_at' => CarbonImmutable::now(),
                 'error_code' => null, 'words_charged' => 0, 'brief' => $brief->toStorage(), 'outline_written' => null, 'outline' => null, 'sections' => [], 'finish' => null,
             ]);
             WritePostStep::send($draft);

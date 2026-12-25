@@ -400,7 +400,7 @@ it('drops no written draft by the keyboard shortcut of the brief, only by its bu
     expect(awpRow()->status)->toBe('outline_queued');
 });
 
-it('starts over no draft that went on in another tab: it shows that one, and says so', function (): void {
+it('starts over no draft that went on in another tab: it asks about that one, and says so', function (): void {
     awpOutlined($this->user);
     $here = awpPanel($this->user);
     awpOn(fn () => $here->call('startOver')->set('form.topic', 'Chủ đề ở đây'));
@@ -408,8 +408,9 @@ it('starts over no draft that went on in another tab: it shows that one, and say
     awpOn(fn () => $there->call('resumeDraft')->call('write', $there->get('seen')));
     awpWork();
 
-    awpOn(fn () => $here->call('start', $here->get('seen'))->assertSet('step', 'draft')->assertSet('notice', __('entries.write_ai.err_changed'))
-        ->assertSee(__('entries.write_ai.job_done', ['all' => 3]))->assertSet('form.topic', 'Chủ đề ở đây'));
+    awpOn(fn () => $here->call('start', $here->get('seen'))->assertSet('step', 'brief')->assertSet('asks', true)->assertSet('notice', __('entries.write_ai.err_changed'))
+        ->assertSeeHtml('data-aw-card="waiting"')->assertSet('form.topic', 'Chủ đề ở đây'));
+    awpOn(fn () => $here->call('resumeDraft')->assertSet('step', 'draft')->assertSee(__('entries.write_ai.job_done', ['all' => 3])));
     expect(awpRow()->status)->toBe('done');
 });
 
@@ -732,6 +733,27 @@ it('never says a part went in that the page held already', function (): void {
         ->assertDontSee(__('entries.write_ai.inserted', ['parts' => mb_strtolower(__('entries.write_ai.part_excerpt'))]));
 });
 
+it('knows that the page holds all the draft holds, and only as long as that is so', function (): void {
+    $panel = awpWritten($this->user);
+    $all = ['title', 'excerpt', 'body'];
+    awpOn(fn () => $panel->assertSet('inPage', false)->call('insert', '', true));
+    awpAnswer($panel, [], same: $all)->assertSet('inPage', true)->assertSet('inserted', [])->assertSet('shown', true);
+    // one of them taken back out
+    awpOn(fn () => $panel->dispatch('ai-writer-undone', part: 'title')->assertSet('inPage', false));
+    // one of them kept back, or not answered for
+    foreach ([['title'], []] as $kept) {
+        awpOn(fn () => $panel->call('insert'));
+        awpAnswer($panel, [], $kept, same: ['excerpt', 'body'])->assertSet('inPage', false);
+    }
+    // the title alone: the page was not found to hold the other two
+    awpOn(fn () => $panel->call('insert', 'title'));
+    awpAnswer($panel, [], same: ['title'])->assertSet('inPage', false)->assertSet('inserted', []);
+    // another run may hold other texts
+    awpOn(fn () => $panel->call('insert'));
+    awpAnswer($panel, [], same: $all)->assertSet('inPage', true);
+    awpOn(fn () => $panel->call('rewrite', 0, $panel->get('seen'))->assertSet('inPage', false));
+});
+
 it('sends what the fields held when the question was put, not when it was answered', function (): void {
     $panel = awpWritten($this->user, ['filled' => ['title'], 'marks' => ['title' => 'm1', 'excerpt' => '', 'body' => '']]);
     awpOn(fn () => $panel->set('pick', ['title'])->call('insert')->assertSet('ask', 'conflict')->assertSet('askedAt', ['title' => 'm1', 'excerpt' => '', 'body' => ''])
@@ -882,6 +904,13 @@ it('closes after the parts were put in when that was the answer', function (): v
     awpOn(fn () => $panel->call('resolve', 'skip')->assertDispatched('ai-writer-insert')->assertSet('shown', true));
     awpAnswer($panel, ['excerpt', 'body'])->assertSet('shown', false);
     expect(awpRow())->not->toBeNull();
+});
+
+it('stays open after that answer while a part was in the page already, and says so', function (): void {
+    $panel = awpWritten($this->user, ['filled' => ['title']]);
+    awpOn(fn () => $panel->call('insert', '', true)->call('resolve', 'skip'));
+    awpAnswer($panel, ['excerpt'], same: ['body'])->assertSet('shown', true)
+        ->assertSee(__('entries.write_ai.insert_same', ['parts' => mb_strtolower(__('entries.write_ai.part_body'))]));
 });
 
 it('has a hint for every length, and a name for every part a kind offers', function (): void {

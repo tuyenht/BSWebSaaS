@@ -22,7 +22,6 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
-use Throwable;
 
 /**
  * «Trợ lý viết bài» in the post editor: the button that opens its panel (AiPostWriter, mounted at the first
@@ -40,6 +39,8 @@ use Throwable;
  *  - The answer tells what went in from what the page holds already: nothing is called put in when nothing changed.
  *  - The undo of a part puts back what the field held, only while the text put there still stands as it was put.
  *    A second AI text over one that still stands keeps the first one's way back: the undo leads to the person's own.
+ *    What it keeps stays while the field is edited, a whole body too: the text may be the AI's again a moment
+ *    later, and a way back to the person's own text is worth what it adds to each request.
  *  - A post not saved yet: its first save takes the draft its own panel shows along ($writerDraft), once.
  *
  * @phpstan-type Writer array{offer: string, at: string, lure: bool, filed: array{of: string|null, ulid: string|null, why: string}, on: bool, undo: array<string, array{was: mixed, put: string, of: string, under: bool}>}
@@ -58,7 +59,7 @@ trait PutsAiDraftIntoForm
     #[Locked]
     public ?array $writer = null;
 
-    /** The draft the panel shows, as the browser says it: only ever used to name the person's own (AiPostDrafts::tie). */
+    /** The ulid of the draft the panel shows, as the browser says it: only ever used to name the person's own (AiPostDrafts::tie). */
     public mixed $writerDraft = null;
 
     /** «Viết mới»: the panel is mounted at the first press. Whether the post takes a text is asked as it is now, not as it was drawn. */
@@ -130,21 +131,20 @@ trait PutsAiDraftIntoForm
         $this->dispatch('ai-writer-inserted', no: $no, done: $answer['done'], kept: $answer['kept'], same: $answer['same']);
     }
 
-    /** «Hoàn tác bản AI» at one field. */
+    /** «Hoàn tác bản AI» at one field. Refused, with its reason, while the AI's text does not stand there; the way back is kept. */
     public function undoAiInsert(mixed $part): void
     {
         $this->authorizeEditing();
-        if (! is_string($part) || $this->writer === null || ! isset($this->writer['undo'][$part])) {
+        if (! in_array($part, ['title', 'excerpt', 'body'], true) || $this->writer === null) {
             return;
         }
-        $undo = $this->writer['undo'][$part];
-        $stands = $this->aiPartStands($part);
-        unset($this->writer['undo'][$part]);
-        if (! $stands) {
+        $undo = $this->writer['undo'][$part] ?? null;
+        if ($undo === null || ! $this->aiPartStands($part)) {
             $this->dispatch('bs-toast', text: Cast::string(__('entries.write_ai.undo_edited')), icon: 'error', stay: true, close: Cast::string(__('admin.close')));
 
             return;
         }
+        unset($this->writer['undo'][$part]);
         $was = $undo['was'];
         if ($part === 'title') {
             $this->title = Cast::string($was);
@@ -209,25 +209,15 @@ trait PutsAiDraftIntoForm
     }
 
     /**
-     * The first save of a new post: its panel's draft goes with it (AiPostDrafts::tie). In a savepoint of its own:
-     * whatever goes wrong there is reported, the post is saved, and the draft stays with no post.
+     * The first save of a new post: its panel's draft goes with it. Whatever goes wrong there, the post is saved
+     * (AiPostDrafts::tie).
      */
     private function tieAiDraft(Entry $entry): void
     {
-        if ($this->writerDraft === null) {
-            return;
-        }
-        $db = $entry->getConnection();
-        $level = $db->transactionLevel();
-        try {
-            $db->beginTransaction();
+        if ($this->writerDraft !== null) {
             app(AiPostDrafts::class)->tie($this->user(), $this->writerDraft, $entry, $this->locale);
-            $db->commit();
-        } catch (Throwable $e) {
-            $db->rollBack($level);
-            report($e);
+            $this->writerDraft = null;
         }
-        $this->writerDraft = null;
     }
 
     /**
