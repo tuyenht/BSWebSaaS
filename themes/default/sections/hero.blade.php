@@ -40,10 +40,10 @@
             <p class="hero__subheading">{{ $props['subheading'] }}</p>
         @endif
         @if (! empty($props['cta_label']) && $cta1 !== null)
-            <a class="hero__cta" href="{{ $cta1['href'] }}"@if ($cta1['blank']) target="_blank" rel="noopener"@elseif ($cta1['download']) download=""@endif>{{ $props['cta_label'] }}@if ($cta1['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+            <a class="hero__cta" href="{{ $cta1['href'] }}"@if ($cta1['blank']) target="_blank" rel="noopener"@elseif ($cta1['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $props, 'button' => 'cta', 'words' => $props['cta_label']])@if ($cta1['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
         @endif
         @if (! empty($props['cta2_label']) && $cta2 !== null)
-            <a class="hero__cta hero__cta--secondary" href="{{ $cta2['href'] }}"@if ($cta2['blank']) target="_blank" rel="noopener"@elseif ($cta2['download']) download=""@endif>{{ $props['cta2_label'] }}@if ($cta2['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+            <a class="hero__cta hero__cta--secondary" href="{{ $cta2['href'] }}"@if ($cta2['blank']) target="_blank" rel="noopener"@elseif ($cta2['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $props, 'button' => 'cta2', 'words' => $props['cta2_label']])@if ($cta2['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
         @endif
     </div>
 @if ($bgVideo !== null)

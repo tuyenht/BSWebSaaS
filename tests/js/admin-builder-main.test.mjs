@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { builder, markPart } from '../../resources/js/admin-builder.js';
 import { ARM, ARM_REST } from '../../resources/js/admin-builder-main.js';
+import { restOf } from '../../resources/js/admin-builder-type.js';
 
 // read before a test puts its own clock in
 const later = globalThis.setTimeout;
@@ -313,7 +314,8 @@ test('text the server refused is said with its own reason, not as a lost connect
 
 test('words typed on the page that were not kept: said, and the page is not published by that press', async (t) => {
     const typed = (b, last, text) => {
-        b.typing = { ask: 1, i: 1, id: null, path: 'heading', was: 'Cũ', last, said: text, next: null, dirty: false, sent: false, late: false, held: null, go: null, timer: null };
+        b.typing = { ask: 1, i: 1, id: null, path: 'heading', was: 'Cũ', last, said: text, next: null, dirty: false, sent: false, late: false, held: null, go: null, timer: null,
+            get rest() { return restOf(b.typeProps(1)?.props, this.path); } }; // nothing else of the block changes meanwhile
         b.tell = (type) => type === 'stop' && b.typeSay({ type: 'done', ask: 1, text, back: false });
         b.load = () => {};
     };

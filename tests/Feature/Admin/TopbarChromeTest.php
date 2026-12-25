@@ -254,7 +254,7 @@ it('sizes the shell text by the text roles and gives its small links a 44px hit 
     expect($items)->toHaveCount(1)
         ->and((string) $items[0]->getAttribute('@click'))->toContain('$store.adminTheme.open = true')
         ->and(platformShellClasses($items[0]))->toContain('min-h-menu-row', 'any-pointer-coarse:min-h-menu-row-touch')
-        ->and($dom->querySelectorAll('button.fixed[aria-label="'.__('admin.customize_theme').'"]')->length)->toBe(0);
+        ->and($dom->querySelectorAll('button.fixed[aria-label="'.__('admin.appearance').'"]')->length)->toBe(0);
 });
 
 it('gives the platform console logo and footer link a 44px hit area and caption-size footer text', function (): void {
