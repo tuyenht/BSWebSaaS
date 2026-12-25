@@ -73,8 +73,12 @@ it('marks a page inside a group on its own link, and the group row by shape only
 
     expect(substr_count($sidebar, 'aria-current="page"'))->toBe(1)
         ->and($sidebar)->toMatch('/<a href="[^"]*\/admin\/content\?section=posts"\s+wire:navigate\s+aria-current="page"/')
-        // The group row is a disclosure button, not a page: it never claims aria-current.
-        ->and($sidebar)->not->toMatch('/<button[^>]*aria-current/');
+        // The group row is a disclosure button, not a page: it never says "page", and in the vertical menu nothing
+        // at all. In the other two layouts it says "true" while the list with the marked link is out of sight
+        // (hiddenHere(), tests/js/admin-menu-layouts.test.mjs).
+        ->and($sidebar)->not->toMatch('/<button[^>]*\saria-current=/')
+        ->and(preg_match_all('/<button[^>]*\s:aria-current="([^"]*)"/', html_entity_decode($sidebar, ENT_QUOTES), $bound))->toBeGreaterThan(0)
+        ->and(array_filter($bound[1], fn (string $rule): bool => preg_match("/^(hiddenHere\('[\w-]+'\)|moreHere && drop !== '\+more') \? 'true' : null$/", $rule) !== 1))->toBe([]);
 });
 
 it('marks only the child row while its group is open, and the group row once the group closes', function (): void {

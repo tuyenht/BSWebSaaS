@@ -45,8 +45,17 @@
         return [
             'page' => $page, 'main' => $split ? 'transparent' : $page, 'line' => $line, 'side' => $side, 'sideLine' => $sideLine, 'top' => $top,
             'image' => $axis === 'sidebar_image' && $v !== 'none' ? "url(/images/admin/sidebar/{$v}.jpg)" : null,
-            'narrow' => $axis === 'sidebar_size' && $v === 'sm',
+            'narrow' => ($axis === 'sidebar_size' && $v === 'sm') || ($axis === 'layout' && $v === 'twocolumn'),
             'boxed' => $axis === 'layout_width' && $v === 'boxed',
+            // the menu as a strip under the top bar, or as a rail with a second column
+            'strip' => $axis === 'layout' && $v === 'horizontal',
+            'second' => $axis === 'layout' && $v === 'twocolumn',
+            'left' => match (true) {
+                $axis === 'layout' && $v === 'horizontal' => '0',
+                $axis === 'layout' && $v === 'twocolumn' => '29%',
+                $axis === 'sidebar_size' && $v === 'sm' => '11%',
+                default => '26%',
+            },
             'scrolled' => $axis === 'position' && $v === 'scrollable',
         ];
     };
@@ -70,16 +79,32 @@
                         <span class="block h-1 w-3/5 rounded-full" style="background: {{ $d['line'] }}"></span>
                     </span>
                 @else
+                    @unless ($d['strip'])
                     <span class="absolute inset-y-0 start-0 flex flex-col gap-1 border-e px-1 pt-2" style="width: {{ $d['narrow'] ? '11%' : '26%' }}; background: {{ $d['image'] ? 'linear-gradient(rgb(11 29 69 / .5), rgb(11 29 69 / .5)), '.$d['image'].' center / cover no-repeat' : $d['side'] }}; border-color: {{ $d['line'] }}">
                         <span class="block h-1.5 rounded-full" style="background: {{ $d['sideLine'] }}"></span>
                         <span class="block h-1 rounded-full" style="background: {{ $d['sideLine'] }}"></span>
                         <span class="block h-1 rounded-full" style="background: {{ $d['sideLine'] }}"></span>
                         <span class="block h-1 rounded-full" style="background: {{ $d['sideLine'] }}"></span>
                     </span>
-                    <span class="absolute inset-y-0 end-0 flex flex-col" style="inset-inline-start: {{ $d['narrow'] ? '11%' : '26%' }};{{ $d['boxed'] ? ' padding: 0 14%; background: #e8ecf3' : '' }}">
+                    @endunless
+                    @if ($d['second'])
+                        <span class="absolute inset-y-0 start-[11%] flex w-[18%] flex-col gap-1 border-e px-1 pt-2" style="background: #f1f4f9; border-color: {{ $d['line'] }}">
+                            <span class="block h-1 rounded-full" style="background: {{ $d['line'] }}"></span>
+                            <span class="block h-1 rounded-full" style="background: {{ $d['line'] }}"></span>
+                            <span class="block h-1 rounded-full" style="background: {{ $d['line'] }}"></span>
+                        </span>
+                    @endif
+                    <span class="absolute inset-y-0 end-0 flex flex-col" style="inset-inline-start: {{ $d['left'] }};{{ $d['boxed'] ? ' padding: 0 14%; background: #e8ecf3' : '' }}">
                         @unless ($d['scrolled'])
                             <span class="block h-[18%] shrink-0 border-b" style="background: {{ $d['top'] }}; border-color: {{ $d['line'] }}"></span>
                         @endunless
+                        @if ($d['strip'])
+                            <span class="flex h-[14%] shrink-0 items-center gap-1 border-b px-1.5" style="background: {{ $d['side'] }}; border-color: {{ $d['line'] }}">
+                                <span class="block h-1 w-1/6 rounded-full" style="background: {{ $d['sideLine'] }}"></span>
+                                <span class="block h-1 w-1/6 rounded-full" style="background: {{ $d['sideLine'] }}"></span>
+                                <span class="block h-1 w-1/6 rounded-full" style="background: {{ $d['sideLine'] }}"></span>
+                            </span>
+                        @endif
                         <span class="flex flex-1 flex-col gap-1 p-1.5" style="background: {{ $d['main'] }}">
                             <span class="block h-1.5 w-3/4 rounded-full" style="background: {{ $d['line'] }}"></span>
                             <span class="block h-1 rounded-full" style="background: {{ $d['line'] }}"></span>

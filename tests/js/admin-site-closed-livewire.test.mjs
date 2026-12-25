@@ -431,3 +431,54 @@ test('in the page builder the strip lies along the bottom edge, over the builder
     fixed.forEach((rule) => assert.match(rule, /(?:inset: 0 0|bottom:) var\(--stale-strip-h, 0px\)/));
     assert.match(rules.find((rule) => rule.includes('.pb-ov [data-toast-spot]')) ?? '', /margin-bottom: var\(--stale-strip-h, 0px\)/);
 });
+
+test('a page opened after another leaves one clock and one listener of each kind, and the page around them ends itself', options, async (t) => {
+    const p = await open(t);
+    const kinds = ['bs-session-activity', 'storage', 'offline', 'online', 'bs-site-closed', 'bs-site-open', 'bs-toast'];
+    const left = Object.fromEntries(kinds.map((type) => [type, 0]));
+    const clocks = new Set();
+    const { addEventListener: add, removeEventListener: remove } = p.window.EventTarget.prototype;
+    p.window.EventTarget.prototype.addEventListener = function (type, ...rest) {
+        left[type] += 1; // the other types are never read
+        return add.call(this, type, ...rest);
+    };
+    p.window.EventTarget.prototype.removeEventListener = function (type, ...rest) {
+        left[type] -= 1;
+        return remove.call(this, type, ...rest);
+    };
+    const { setInterval: start, clearInterval: stop } = p.window;
+    p.window.setInterval = (run, ms, ...rest) => {
+        const id = start.call(p.window, run, ms, ...rest);
+        if (ms === 1000) {
+            clocks.add(id);
+        }
+        return id;
+    };
+    p.window.clearInterval = (id) => {
+        clocks.delete(id);
+        stop.call(p.window, id);
+    };
+    p.window.ended = 0;
+
+    // the two dialogs inside the page's shell, as layouts/app draws them; the next page replaces the shell whole
+    let page = p.document.createElement('div');
+    p.document.body.append(page);
+    const visit = async (inside) => {
+        const next = p.document.createElement('div');
+        next.innerHTML = inside;
+        page.replaceWith(next);
+        page = next;
+        await sleep(60);
+    };
+    const shell = `<div x-data="{ open: false, destroy() { window.ended++ } }"><main>${partial}</main></div>`;
+    const one = Object.fromEntries(kinds.map((type) => [type, 1]));
+    const now = () => Object.fromEntries(kinds.map((type) => [type, left[type]]));
+
+    for (let visits = 1; visits <= 5; visits++) {
+        await visit(shell);
+        assert.deepEqual([now(), clocks.size, p.window.ended], [one, 1, visits - 1], `after page ${visits}`);
+    }
+    await visit('');
+    assert.deepEqual([Object.values(now()).some(Boolean), clocks.size, p.window.ended], [false, 0, 5], 'nothing stays');
+    assert.deepEqual(p.problems, []);
+});

@@ -270,6 +270,37 @@
         #fff;
 }
 
+.cz-th[data-look='layout:vertical'] {
+    background:
+        linear-gradient(color-mix(in srgb, var(--color-primary) 72%, #0b1d45) 0 0) 0 0 / 30% 100% no-repeat,
+        linear-gradient(#eef1f5 0 0) 100% 0 / 70% 18px no-repeat,
+        #f4f5fa;
+}
+
+.cz-th[data-look='layout:horizontal'] {
+    background:
+        linear-gradient(var(--color-primary) 0 0) 0 0 / 100% 18px no-repeat,
+        linear-gradient(#eef1f5 0 0) 0 18px / 100% 14px no-repeat,
+        #f4f5fa;
+}
+
+.cz-th[data-look='layout:twocolumn'] {
+    background:
+        linear-gradient(color-mix(in srgb, var(--color-primary) 72%, #0b1d45) 0 0) 0 0 / 16% 100% no-repeat,
+        linear-gradient(#e4e8ef 0 0) 19% 0 / 26% 100% no-repeat,
+        #f4f5fa;
+}
+
+/* the side menu's own choices: one stack like the panel's, faded while the menu has no side column */
+.cz-side {
+    display: contents;
+}
+
+.cz-side:disabled > div {
+    opacity: 0.4;
+    pointer-events: none;
+}
+
 .cz-th[data-look='position:fixed'] {
     background:
         linear-gradient(#fff calc(100% - 3px), #d9dde5 0, #e4e6ec) top / 100% 20px no-repeat,
