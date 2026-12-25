@@ -172,6 +172,8 @@ it('is off with the editor\'s own sentence while the post holds no text, and say
     $short = awsPanel($this->user);
     expect(awsOff($short))->toBeTrue();
     $short->assertSee(AiSeoRun::short(30));
+    // on again in the browser for a press whose answer was lost: its suggestion may be paid for already
+    expect(awsMain($short))->toContain('x-bind:disabled="'.e("seoPress === ''").'"');
 });
 
 it('starts no draft and spends nothing on a press meant for a post', function (string $press): void {
@@ -276,6 +278,10 @@ it('shows a suggestion whose answer was lost at the next press, with the words l
     // another press is another suggestion
     awsOn(fn () => $here->call('suggestSeoInWriter', awsHanded($here)['at'], 'press-2'));
     expect($this->asked)->toBe(2)->and(awsUsed())->toBe($charged * 2);
+
+    // the same press after the post took another title: the suggestion about the old one is not shown as an answer
+    awsOn(fn () => $here->set('title', 'Bảo dưỡng mái tôn')->call('suggestSeoInWriter', awsHanded($here)['at'], 'press-2'));
+    expect($this->asked)->toBe(3)->and(awsUsed())->toBe($charged * 3);
 });
 
 it('keeps no suggestion for a press whose charge was taken back, and none for anybody else', function (): void {

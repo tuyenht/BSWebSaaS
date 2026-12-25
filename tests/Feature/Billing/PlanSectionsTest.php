@@ -710,7 +710,7 @@ describe('the editor', function (): void {
             SiteFeature::query()->create(['feature_key' => 'ai.words_monthly', 'value' => 1000]);
 
             return Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $draft->ulid])
-                ->set('excerpt', 'Tóm tắt đủ dài để gợi ý')->call('suggestSeoInWriter', null)->assertReturned(['ok' => true, 'said' => '']);
+                ->set('bodyHtml', '<p>Chọn thép theo tải trọng, khẩu độ và cách liên kết của nhà xưởng.</p>')->call('suggestSeoInWriter', null)->assertReturned(['ok' => true, 'said' => '']);
         });
         $charged = $used();
         $pair = $form->get('seoProposal');

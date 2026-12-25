@@ -13600,6 +13600,7 @@
     "entries.write_ai.seo_use": "「この提案を使う」を押すまで、ページの 2 つの SEO 欄は変わりません。残すにはページ上部の「保存」を押してください。",
     "entries.write_ai.seo_use_over": "「この提案を使う」を押すと、ページの 2 つの SEO 欄にある文を置き換えます。直後に元に戻せます。",
     "entries.write_ai.seo_kept": "ページの 2 つの SEO 欄が変更されたため、今の文をそのまま残しました。置き換えるには「この提案を使う」をもう一度押してください。",
+    "entries.write_ai.seo_lost": "接続が切れたか、サーバーから応答がありません。もう一度押してください。作成済みの提案で AI の語数が再び減ることはありません。",
     "entries.write_ai.seo_first": "先に本文を記事に挿入してください。AIは記事の内容を読んで提案します。",
     "entries.write_ai.foot_draft": "挿入した後も、ページ上ですぐに元に戻せます。",
     "entries.write_ai.foot_part": ":all件中:done件のみ作成済みです。未作成の部分は挿入されません。",

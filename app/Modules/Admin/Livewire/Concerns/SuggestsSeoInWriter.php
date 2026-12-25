@@ -93,11 +93,14 @@ trait SuggestsSeoInWriter
         ];
     }
 
-    /** Where the suggestion of one press is kept: for this person, website and language only. Null: a press with no name. */
+    /**
+     * Where the suggestion of one press is kept: for this person, website, language and title only; a text renamed since
+     * may be about something else, and asks anew. Null: a press with no name.
+     */
     private function seoPressKey(mixed $press): ?string
     {
         return is_string($press) && $press !== ''
-            ? implode(':', ['admin:writer-seo', app(CurrentSite::class)->id(), $this->user()->id, $this->locale, hash('sha256', $press)])
+            ? implode(':', ['admin:writer-seo', app(CurrentSite::class)->id(), $this->user()->id, $this->locale, hash('sha256', $press."\n".trim($this->title))])
             : null;
     }
 

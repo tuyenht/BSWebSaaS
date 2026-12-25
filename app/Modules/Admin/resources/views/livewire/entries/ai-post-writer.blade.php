@@ -134,7 +134,7 @@
              const near = now?.closest('[data-aw-row]')?.querySelector('button:enabled');
              (near ?? this.$root.querySelector('[aria-current=step]'))?.focus({ preventScroll: true });
          },
-     }" data-ai-writer data-close="{{ __('admin.close') }}" data-lost="{{ __('admin.nav_loading.failed_text') }}"
+     }" data-ai-writer data-close="{{ __('admin.close') }}" data-lost="{{ __('entries.write_ai.seo_lost') }}"
      x-init="$wire.$hook('morphed', () => $nextTick(() => { refocus(); land(); landSeo(); })); ['seoOnly', 'seoBack'].forEach((at) => $wire.$watch(at, () => { seoSaid = ''; }));@if ($atOnce) $nextTick(() => { opening = true; $wire.open(); });@endif"
      x-effect="claim()"
      x-on:ai-writer-open.window="opening = true; seoSaid = ''" x-on:focusin="land()"
