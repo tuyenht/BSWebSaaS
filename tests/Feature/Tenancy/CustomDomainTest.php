@@ -3,12 +3,14 @@
 use App\Modules\Tenancy\Actions\AttachDomain;
 use App\Modules\Tenancy\Actions\CheckDomain;
 use App\Modules\Tenancy\Actions\RemoveDomain;
+use App\Modules\Tenancy\Actions\SetPrimaryDomain;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\AuthoritativeDnsLookup;
 use App\Modules\Tenancy\Domains\DnsDeadline;
 use App\Modules\Tenancy\Domains\DnsLookup;
 use App\Modules\Tenancy\Domains\DomainCheck;
+use App\Modules\Tenancy\Domains\DomainGroups;
 use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\PointingMethod;
@@ -16,6 +18,7 @@ use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
 use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
 use App\Modules\Tenancy\Models\SiteFeature;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -70,6 +73,28 @@ function cdReason(Closure $run): ?string
     }
 
     return null;
+}
+
+function cdLimit(int $siteId, int $limit): void
+{
+    cdOnSite($siteId, fn () => SiteFeature::query()->updateOrCreate(['feature_key' => 'custom_domains.max'], ['value' => $limit]));
+}
+
+/** $host and its other spelling go live on the site, and the site runs on $host from now on. */
+function cdRunsOn(int $siteId, string $host): void
+{
+    DB::connection('pgsql_admin')->table('domains')->where('site_id', $siteId)
+        ->whereIn('hostname', [$host, DomainName::sibling($host)])->update(['verified_at' => now(), 'ssl_status' => 'active']);
+    cdOnSite($siteId, fn () => app(SetPrimaryDomain::class)->handle($host));
+}
+
+/** How many names count toward the plan's limit, asked both ways. */
+function cdUsed(int $siteId): int
+{
+    $used = app(DomainGroups::class)->used($siteId);
+    expect(cdOnSite($siteId, fn (): int => app(DomainGroups::class)->forSite($siteId)->used))->toBe($used);
+
+    return $used;
 }
 
 // ── The name ────────────────────────────────────────────────────────────────────────────────
@@ -147,6 +172,93 @@ it('stops at the plan limit, counting a name and its www as one', function (): v
     expect(cdAttach(1, 'second.example'))->toBe(['second.example', 'www.second.example'])
         ->and(cdReason(fn () => cdAttach(1, 'third.example')))->toBe('limit_reached');
 });
+
+it('lets a site on a plan of one name move to a new one, the old one still redirecting to it', function (): void {
+    cdLimit(1, 1);
+    cdAttach(1, 'old.example');
+    cdRunsOn(1, 'old.example');
+    expect(cdUsed(1))->toBe(1);
+
+    expect(cdAttach(1, 'new.example'))->toBe(['new.example', 'www.new.example'])
+        ->and(cdUsed(1))->toBe(1);
+    cdRunsOn(1, 'new.example');
+
+    foreach (['old.example', 'www.old.example'] as $from) {
+        $this->get("http://{$from}/gioi-thieu?utm=x")->assertStatus(301)->assertHeader('Location', 'http://new.example/gioi-thieu?utm=x');
+    }
+    expect(cdUsed(1))->toBe(1)
+        ->and(cdReason(fn () => cdAttach(1, 'third.example')))->toBe('limit_reached');
+});
+
+it('gives the place beside the main name once, to the first of two names added one after the other', function (): void {
+    cdLimit(1, 1);
+    cdAttach(1, 'old.example');
+    cdRunsOn(1, 'old.example');
+
+    cdAttach(1, 'www.new.example', useWww: true);
+
+    expect(cdReason(fn () => cdAttach(1, 'third.example')))->toBe('limit_reached')
+        ->and(cdRow(1, 'third.example'))->toBeNull();
+});
+
+it('counts the names only once it holds the site, in one read of them', function (): void {
+    $sent = [];
+    DB::listen(function (QueryExecuted $query) use (&$sent): void {
+        $sent[] = $query->sql;
+    });
+
+    cdAttach(1, 'shop.example');
+
+    $lock = array_keys(array_filter($sent, fn (string $sql): bool => str_contains($sql, 'from "sites"') && str_contains($sql, 'for update')));
+    $names = array_keys(array_filter($sent, fn (string $sql): bool => str_contains($sql, 'from "domains"')));
+
+    expect($lock)->toHaveCount(1)
+        ->and($names)->toHaveCount(1)
+        ->and($names[0])->toBeGreaterThan($lock[0]);
+});
+
+it('keeps one more name than the plan gives, never two, on a plan of two', function (): void {
+    cdLimit(1, 2);
+    cdAttach(1, 'one.example');
+    cdRunsOn(1, 'one.example');
+    cdAttach(1, 'two.example');
+    expect(cdUsed(1))->toBe(1);
+
+    cdAttach(1, 'three.example');
+
+    expect(cdUsed(1))->toBe(2)
+        ->and(cdReason(fn () => cdAttach(1, 'four.example')))->toBe('limit_reached');
+});
+
+it('adds no name on a plan without any, also on a site that still runs on one from an earlier plan', function (): void {
+    cdAttach(1, 'shop.example');
+    cdRunsOn(1, 'shop.example');
+    cdLimit(1, 0);
+
+    expect(cdReason(fn () => cdAttach(1, 'new.example')))->toBe('limit_reached')
+        ->and(cdReason(fn () => cdAttach(2, 'other.example')))->toBeNull();
+
+    cdLimit(2, 0);
+    expect(cdReason(fn () => cdAttach(2, 'new.example')))->toBe('limit_reached');
+});
+
+it('counts every name again when the site no longer runs on a name of its own, and removes none', function (Closure $leave, int $used): void {
+    cdLimit(1, 1);
+    cdAttach(1, 'old.example');
+    cdRunsOn(1, 'old.example');
+    cdAttach(1, 'new.example');
+    cdRunsOn(1, 'new.example');
+
+    $leave();
+
+    expect(cdRow(1, 'a.test')->is_primary)->toBeTrue()
+        ->and(cdRow(1, 'old.example'))->not->toBeNull()
+        ->and(cdUsed(1))->toBe($used)
+        ->and(cdReason(fn () => cdAttach(1, 'third.example')))->toBe('limit_reached');
+})->with([
+    'its main name removed' => [fn () => cdOnSite(1, fn () => app(RemoveDomain::class)->handle('new.example')), 1],
+    'the platform subdomain chosen as the main name' => [fn () => cdOnSite(1, fn () => app(SetPrimaryDomain::class)->handle('a.test')), 2],
+]);
 
 it('refuses the other spelling of a name the site already has', function (): void {
     cdAttach(1, 'example.vn');

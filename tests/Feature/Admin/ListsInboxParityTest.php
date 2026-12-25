@@ -260,6 +260,12 @@ it('words the order step as locked for a member who only sees the categories', f
         ->and($order($theirs)['v'][0]['text'])->toBe(__('guide.cats.order_off'));
 })->with(['cats', 'catalog_cats']);
 
+it('takes the review inbox\'s keys while the focus is on the page around it, and leaves them to any other control', function (): void {
+    $src = (string) file_get_contents(base_path('app/Modules/Admin/resources/views/livewire/entries/review-inbox.blade.php'));
+
+    expect($src)->toContain('if (t && ! t.contains($root) && ! $root.contains(t)) { return }');
+});
+
 it('places a sticky reader under the admin top bar and a support session\'s bar above it', function (string $view, string $at): void {
     $src = (string) file_get_contents(base_path("app/Modules/Admin/resources/views/livewire/{$view}.blade.php"));
 
