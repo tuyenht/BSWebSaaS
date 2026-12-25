@@ -45,7 +45,7 @@
             <span class="whitespace-nowrap text-center" title="{{ __('admin.lng.col_def_tip') }}">{{ __('admin.lng.col_def') }}</span>
         </div>
 
-        <ul class="m-0 list-none p-0" aria-label="{{ __('admin.lng.title') }}">
+        <ul class="m-0 list-none p-0" aria-label="{{ __('admin.lng.title') }}" data-jump="add-language">
             @foreach ($rows as $r)
                 @php
                     $sub = match (true) {
@@ -94,7 +94,7 @@
                                 <x-bs-admin::icon name="ri-lock-2" class="size-3.5" />{{ __('admin.lng.lock') }}
                             </button>
                         @else
-                            <x-bs-admin::switch :checked="$r['on']"
+                            <x-bs-admin::switch :checked="$r['on']" :data-jump-focus="! $r['on']"
                                 wire:click="toggleEnabled('{{ $r['code'] }}')" title="{{ $onTip }}" aria-label="{{ $onTip }}" />
                         @endif
                     </span>

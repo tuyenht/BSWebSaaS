@@ -25,7 +25,7 @@
     $steps = array_values(array_filter([1, 2, 3, 4], fn (int $n): bool => \Illuminate\Support\Facades\Lang::has('admin.int.t.'.$key.'.step'.$n)));
 @endphp
 <div @class(['rounded-lg border px-3.5 py-3', 'border-primary-text/25 bg-surface-muted' => $isOn, 'border-border bg-surface' => ! $isOn])
-     x-data="{ me: 't-{{ $key }}' }" wire:key="int-tool-{{ $key }}" data-int-tool="{{ $key }}" @if ($t['held']) data-held @endif>
+     x-data="{ me: 't-{{ $key }}' }" wire:key="int-tool-{{ $key }}" data-int-tool="{{ $key }}" data-jump="{{ str_replace('_', '-', $key) }}" @if ($t['held']) data-held @endif>
     <div class="flex items-start gap-3">
         <span class="inline-flex size-[2.375rem] shrink-0 items-center justify-center rounded-lg" style="color: {{ $markColor }}; background: color-mix(in srgb, {{ $markColor }} 8%, transparent)">
             <x-bs-admin::icon :name="$mark" class="size-[min(1.5rem,calc(1.25rem+var(--user-text-boost)))]" />
@@ -68,7 +68,7 @@
                 </div>
             @endif
         </div>
-        <x-bs-admin::switch :checked="$isOn" wire:click="toggle('{{ $key }}')"
+        <x-bs-admin::switch :checked="$isOn" wire:click="toggle('{{ $key }}')" :data-jump-focus="! $isOn"
             aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" />
     </div>
 

@@ -421,7 +421,7 @@ it('draws the role strip: the role, the selling mode with its meaning, «Đổi�
 
         $change = $mode->querySelector('a[data-mode-change]');
         expect($change)->not->toBeNull()
-            ->and($change?->getAttribute('href'))->toBe(route('admin.settings.catalog'))
+            ->and($change?->getAttribute('href'))->toBe(route('admin.settings.catalog').'#selling-mode')
             ->and($change?->getAttribute('aria-label'))->toBe(__('catalog.mode_change_aria'))
             ->and(trim((string) $change?->textContent))->toBe(__('catalog.mode_change'));
     });
