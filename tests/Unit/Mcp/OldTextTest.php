@@ -242,7 +242,21 @@ it('looks through a text of a million characters without losing it', function (s
     'full stops between letters' => fn (): array => [str_repeat('a。', 260_000), str_repeat('a。', 260_000)],
     'full-width @ alone' => fn (): array => [str_repeat('＠', 340_000), str_repeat('＠', 340_000)],
     'letters and @ in turn' => fn (): array => [str_repeat('会a@', 200_000), str_repeat('会a@', 200_000)],
+    'one long host' => fn (): array => ['x@'.str_repeat('a', 300_000), 'x@'.str_repeat('a', 300_000)],
+    'a coded @ and one long row of letters' => fn (): array => [$row = str_repeat('x%40'.str_repeat('a', 5_000).'%', 60), $row],
+    'coded @ with dots and brackets' => fn (): array => [$row = str_repeat('1a'.str_repeat('%40', 26).'1.[.', 11_000), $row],
+    'coded @ with dots in code and brackets' => fn (): array => [str_repeat('1a'.str_repeat('%2540', 26).'1%25252E[%25252E', 6_000), '[…]'.str_repeat('[[…]', 2_999).'[%25252E'],
+    'brackets and dots after a coded @' => fn (): array => [$row = str_repeat('a%40.[.1', 125_000), $row],
 ]);
+
+it('looks through a title of coded @, dots and brackets at once', function (): void {
+    $title = str_repeat('1a'.str_repeat('%40', 26).'1.[.', 47);
+    $began = hrtime(true);
+
+    expect(OldText::clean($title, 200))->toBe(mb_substr($title, 0, 200))
+        ->and(OldText::cleanCut($title.'…', 200))->toBe(mb_substr($title, 0, 200))
+        ->and((hrtime(true) - $began) / 1e9)->toBeLessThan(0.1);
+});
 
 it('takes as many rows as there is room for beside the rest, to the character', function (): void {
     $rows = array_fill(0, 50, ['ạ' => 'x"/']);

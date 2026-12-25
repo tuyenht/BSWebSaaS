@@ -58,11 +58,22 @@ final readonly class OldText
 
     private const string DOT = '(?:[.．]|%(?:25)*2E)';
 
-    /** No further than a host can be long, so that a long text is read once. */
-    private const string HOST = '[^'.self::ENDS.'@＠]{1,255}';
+    /**
+     * Never over the next @, coded or not: each @ then looks only as far as the next one, and a long text is read
+     * once. No more letters in a row than a host can have; the codes of its letters (%C3%B4) come between them.
+     */
+    private const string HOST = '(?:'.self::PLAIN.'{1,255}|'.self::CODE.')(?:'.self::CODE.')*';
 
-    /** What parts a host too, though its signs are among ENDS: a dot with AROUND, and the full stops of Japanese and Chinese. */
-    private const string APART = '(?:'.self::AROUND.'{1,2}+'.self::DOT.self::AROUND.'{0,2}+|'.self::DOT.self::AROUND.'{1,2}+|[。｡])';
+    private const string CODE = '%(?!(?:25)*40)'.self::PLAIN.'{0,255}';
+
+    private const string PLAIN = '[^'.self::ENDS.'@＠%]';
+
+    /**
+     * What parts a host too, though its signs are among ENDS: a dot with AROUND, and the full stops of Japanese and
+     * Chinese. Not right after a dot: a row of dots and brackets has to be parted in one way only, or every way of
+     * parting it is tried.
+     */
+    private const string APART = '(?<![.．]|%2E|252E)(?:'.self::AROUND.'{1,2}+'.self::DOT.self::AROUND.'{0,2}+|'.self::DOT.self::AROUND.'{1,2}+|[。｡])';
 
     /** The start of a word that has an @ or a code in it: every other word is passed over at once, however long. */
     private const string WORD = '(?<![^'.self::ENDS.'])(?=[^'.self::ENDS.'@＠%]*+'.self::AROUND.'{0,2}+[@＠%])';
