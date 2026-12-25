@@ -6,7 +6,7 @@ use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\Media\MediaAiTexts;
 use App\Modules\Admin\Support\MediaDeleteRights;
 use App\Modules\Admin\Support\MediaUsageLocator;
-use App\Modules\Identity\Models\User;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Actions\ReplaceMedia;
 use App\Modules\Media\Actions\TrashMedia;
@@ -386,10 +386,9 @@ trait WithMediaDetailDrawer
             $groups[$u['role'] === 'gallery' ? 'product' : $u['role']][] = $u;
         }
 
-        $people = array_values(array_filter([$media->created_by, $media->deleted_by], fn (?int $id): bool => $id !== null));
-        $names = $people === [] ? [] : User::query()->whereIn('id', $people)->pluck('name', 'id')->all();
-        $uploader = $media->created_by !== null ? Cast::string($names[$media->created_by] ?? '') : '';
-        $trasher = $media->deleted_by !== null ? Cast::string($names[$media->deleted_by] ?? '') : '';
+        $names = SitePersonName::named([$media->created_by, $media->deleted_by], $media->site_id);
+        $uploader = $media->created_by !== null ? ($names[$media->created_by] ?? SitePersonName::left()) : '';
+        $trasher = $names[$media->deleted_by ?? 0] ?? '';
 
         $any = MediaDeleteRights::any();
         $own = ! $any && Gate::allows('media.delete.own');

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Workflow\Services;
 
-use App\Modules\Identity\Models\User;
 use App\Modules\Workflow\Models\WorkflowLog;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -21,6 +20,9 @@ use Carbon\CarbonInterface;
  * page boundary. `total` is a per-subject count (a few rows, index-covered), not a live count
  * over the whole table.
  *
+ * Rows say who moved the subject by the account's id only: how a website names a person is the
+ * screen's to ask (Cms\Support\SitePersonName), and the id is never sent to the browser.
+ *
  * Runs inside the caller's tenant context (BelongsToSite + RLS scope the log to the site).
  */
 final readonly class WorkflowTrail
@@ -31,7 +33,7 @@ final readonly class WorkflowTrail
     /**
      * @param  string|null  $after  the `cursor` of the previous page; null for the first page
      * @return array{
-     *     rows: list<array{id: int, at: CarbonInterface, actor: string|null, target: string, transition: string, from: string, to: string, note: string|null}>,
+     *     rows: list<array{id: int, at: CarbonInterface, actor_id: int|null, target: string, transition: string, from: string, to: string, note: string|null}>,
      *     cursor: string|null,
      *     total: int,
      * }
@@ -54,12 +56,6 @@ final readonly class WorkflowTrail
         $hasMore = $logs->count() > $limit;
         $logs = $logs->take($limit);
 
-        /** @var array<int, string> $actorNames */
-        $actorNames = User::query()
-            ->whereIn('id', $logs->pluck('actor_id')->filter()->unique()->all())
-            ->pluck('name', 'id')
-            ->all();
-
         $rows = [];
         foreach ($logs as $log) {
             $created = $log->getAttribute('created_at');
@@ -69,7 +65,7 @@ final readonly class WorkflowTrail
             $rows[] = [
                 'id' => (int) $log->id,
                 'at' => $at,
-                'actor' => $log->actor_id !== null ? ($actorNames[$log->actor_id] ?? null) : null,
+                'actor_id' => $log->actor_id,
                 // What moved: the entry itself, or a pending change to it (WorkflowEngine::TARGET_*).
                 'target' => $log->target,
                 // Fall back to the raw key only when the snapshot is missing (pre-provenance rows).
