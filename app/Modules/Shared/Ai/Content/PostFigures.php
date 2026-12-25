@@ -260,10 +260,10 @@ final class PostFigures
     private const string THINGS = '\s+(?:buổi|bữa|ca|cữ|lần|lượt|chuyến|suất|đơn|khách|người|viên|phần|cái|chiếc|bộ|hộp|gói|cốc|ly)(?![\p{L}\p{M}])';
 
     /**
-     * «2 tháng 11, 12» and «3 tháng 10, 11 và 12» are months, «30 tháng 6, 8h» a day and an hour, «12 tháng 9, 10 khách»
-     * a day and guests. MEASURE stands for unitPattern() without its name.
+     * «2 tháng 11, 12» and «3 tháng 10, 11 và 12» are months where the list ends or goes on, or one of these words
+     * follows, or «trong» stands before; with any other word («2 tháng 9, 10 khách», «30 tháng 6, 8h») it is a day, and a number of its own.
      */
-    private const string MONTHS_LISTED = '(?<=(?<!\d)[23]\stháng\s|hai\stháng\s|ba\stháng\s)\d{1,2}(?:,|\s+và(?=\s))\s*(?:0?[1-9]|1[0-2])(?!\d|[.,:\/]\d|\s?h(?![\p{L}\p{M}])|\s?(?:MEASURE)|'.self::COUNTED.'|'.self::THINGS.')';
+    private const string MONTHS_LISTED = '(?<=(?<!\d)[23]\stháng\s|hai\stháng\s|ba\stháng\s)\d{1,2}(?:,|\s+và(?=\s))\s*(?:0?[1-9]|1[0-2])(?![\d%]|[.,:\/]\d)(?:'.SpokenNumbers::DAYS_END.'|(?<=trong\s[23]\stháng\s\d\svà\s\d|trong\s[23]\stháng\s\d,\s\d|trong\s[23]\stháng\s\d{2}\svà\s\d{2}|trong\s[23]\stháng\s\d{2},\s\d{2}|trong\s[23]\stháng\s\d\svà\s\d{2}|trong\s[23]\stháng\s\d,\s\d{2})|(?=(?:,|\s+và)\s+\d|\s+(?:cho|để|với|khi|thì|là|được|sẽ|đều|này|tới|sau|của|tại|ở|giảm|giá|cuối|năm\s+(?:nay|sau|tới|trước|ngoái|\d{4}))(?![\p{L}\p{M}])))';
 
     /** Behind a month that is one; UNIT stands for unitPattern(), and the year may follow («30 tháng 4 năm nay»). */
     private const string MEASURES_NOTHING = '(?:(?=\s+(?:năm|giờ\s+vàng|ngày\s+(?:nào|này|mai))(?![\p{L}\p{M}]))|(?!'.self::SCALED.'|'.self::COUNTED.'|\s?%|UNIT))';
@@ -315,6 +315,9 @@ final class PostFigures
     private const string SAID = '?';
 
     private const string SAID_MONTHS = 'month?';
+
+    /** The day of «ngày 20 tháng này»: may be said as «20 tháng này», never a length of time for sure. */
+    private const string SAID_NEAR = 'near?';
 
     /** Hours written «8h» or «8 giờ»: a length of time, or the time of day 8:00. */
     private const string HOURS = 'h';
@@ -466,7 +469,7 @@ final class PostFigures
             // and «ngày 10 đến 20 tháng này» holds «10 đến 20 tháng này»
             preg_match_all('/(?<![\p{L}\p{M}\d])(?:ngày|mùng|mồng)\s+(\d{1,2})(?:(?:\s*[\-–—,]\s*|\s+(?:đến|tới|và)\s+)(?:hết\s+)?(?:(?:ngày|mùng|mồng)\s+)?(\d{1,2}))?\s+tháng\s+(?:này|sau|tới|trước)(?![\p{L}\p{M}])/iu', $plain, $near);
             foreach (array_filter([...$near[1], ...$near[2]]) as $day) {
-                $values[(int) $day][self::SAID_MONTHS] = true;
+                $values[(int) $day][self::SAID_NEAR] = true;
             }
             $left = $plain; // «30 tháng tư» may be a date or a length of time, «ngày 30 tháng tư» is the date alone
             foreach (self::take($left, '/(?<![\p{L}\p{M}\d.,\/])((?:ngày|mùng|mồng)\s+|)('.self::DAY_SAID.')\s+tháng\s+('.self::MONTH_SAID.')/iu') as [, $m]) {
@@ -527,7 +530,7 @@ final class PostFigures
                     || (isset($units[self::DATE]) && ($unit !== self::BOUND || ctype_digit($value)))
                     || ($unit !== self::BOUND && $large && isset($units['vnd'])),
                 self::HOURS => isset($units['hour']),
-                'month' => ! $sure && isset($units[self::SAID_MONTHS]),
+                'month' => ! $sure && (isset($units[self::SAID_MONTHS]) || isset($units[self::SAID_NEAR])),
                 self::SAID_MONTHS => isset($units['month']),
                 self::SAID => array_intersect_key($units, [self::ALONE => 1, self::BOUND => 1, self::EACH => 1, self::DATE => 1]) !== [],
                 'vnd' => $large && isset($units[self::ALONE]),
@@ -620,7 +623,7 @@ final class PostFigures
             }
         }
         foreach ($named ? [...self::CALENDAR, ...self::DATES] : self::DATES as [$order, $pattern]) {
-            foreach (self::take($left, self::measured($pattern, $unit)) as [$offset, $m]) {
+            foreach (self::take($left, str_replace('UNIT', $unit, $pattern)) as [$offset, $m]) {
                 $dates = self::date($order, $m);
                 if ($named && $order === 'qy') {
                     $dates[] = self::date('q', $m)[0];
@@ -913,16 +916,10 @@ final class PostFigures
         }
     }
 
-    /** $pattern with unitPattern() where UNIT stands, and without its name where MEASURE does. */
-    private static function measured(string $pattern, string $unit): string
-    {
-        return str_replace(['MEASURE)', 'UNIT'], [str_replace('?<unit>', '?:', $unit).')', $unit], $pattern);
-    }
-
     /** Whether a month follows the «30 tháng» that ends at $after: then it may be a day of that month. */
     private static function isDated(string $text, int $after, string $unit): bool
     {
-        return preg_match(self::measured('/\G\s+(?!'.self::MONTHS_LISTED.'|một|tư\s+(?:vấn|nhân|duy|liệu|cách|thế|pháp)(?![\p{L}\p{M}]))'.self::MONTH_SAID.self::MEASURES_NOTHING.'/iu', $unit), $text, offset: $after) === 1;
+        return preg_match('/\G\s+(?!'.self::MONTHS_LISTED.'|một|tư\s+(?:vấn|nhân|duy|liệu|cách|thế|pháp)(?![\p{L}\p{M}]))'.self::MONTH_SAID.str_replace('UNIT', $unit, self::MEASURES_NOTHING).'/iu', $text, offset: $after) === 1;
     }
 
     /** ALONE, EACH before one of what a price buys or the end of a range («2 triệu đến 3 triệu đồng»), or BOUND to another word that follows the number that ends at $end. */
