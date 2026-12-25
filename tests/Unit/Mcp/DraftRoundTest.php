@@ -432,13 +432,17 @@ it('leaves the editor no picture that was not listed', function (string $html): 
     'the name of an element' => '<p<img src="/a.png" data-media-id="5">x</p>',
     'an element named alike' => '<img-slider data-media-id="5"><img src="/a.png"></img-slider>',
     'an end tag' => '</p <img src="/a.png" data-media-id="5">>',
+    'CDATA in two values' => '<p title="<![CDATA["><x]]>y</p><p title="><i<![CDATA[m]]>g src=/a.png data-media-id=5>">z</p>',
+    'CDATA in a script' => '<script><textarea><<![CDATA[i]]>mg data-media-id=5><body> <b><i<![CDATA[m]]>g data-media-id=5><x', 'CDATA in a script after a picture' => '<img src="/b.png">]]> x=\'<script> <body><im<![CDATA[g]]> data-media-id=5></p>',
+    'the ends of scripts in values' => '<p title="<script>"><script>x</script><p title="><i<script></script>mg data-media-id=5>">z</p>',
+    'the end of a page in a value' => '<p title="<body>"></p><p title="><i<script></script>mg data-media-id=5></body>">z</p><script>x</script>',
     'CDATA within the letters of a picture' => '<p>a</p><i<![CDATA[m]]>g data-media-id=5><p>b</p>', 'CDATA with a picture in it' => '<![CDATA[<img src=/a.png data-media-id=5>]]>',
     'a comment' => '<!-- <img data-media-id="5"> -->', 'an instruction' => '<?x <img data-media-id="5"> ?>', 'no comment' => '</ <img data-media-id="5">>',
     'a drawing' => '<svg><g title="<img src=/a.png data-media-id=5>"></g></svg>', 'an old name' => '<image src="/a.png" data-media-id="5">', 'in capitals' => '<IMG SRC="/a.png" DATA-MEDIA-ID=5>',
 ]);
 
 it('refuses a text with a picture that is longer than it may be once it is written out', function (): void {
-    expect(TextPictures::of('<img src="/a.png"><p>'.str_repeat('& ', 200_000).'</p>'))->toBe(OldHtmlLimit::Copied);
+    expect(TextPictures::of('<img src="/a.png"><p>'.str_repeat('& ', 400_000).'</p>'))->toBe(OldHtmlLimit::Copied);
 });
 
 it('gives a text without pictures back as it was, coded signs too', function (string $html): void {

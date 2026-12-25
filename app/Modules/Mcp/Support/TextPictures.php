@@ -39,6 +39,13 @@ final readonly class TextPictures
     /** What a picture begins with in the editor's pattern, in small letters. */
     private const string TAG = '<img';
 
+    /**
+     * What makes the editor's cleaning (HTMLPurifier_Lexer::normalize) take letters out of a text before it looks for
+     * tags, in the value of an attribute too: CDATA and comments, a script, the start and end of a page. The letters
+     * around what it took out may then join to a picture nobody saw here.
+     */
+    private const string TAKEN_OUT = '~<(?=!|/?(?:script|body)(?![a-z]))~i';
+
     /** @param list<Element> $images */
     private function __construct(private string $given, private HTMLElement $body, private array $images, private bool $changed) {}
 
@@ -65,23 +72,22 @@ final readonly class TextPictures
                 }
             }
         }
-        // whatever the parser made of it, a text that holds the letters of a picture is written anew, and so is one with
-        // a comment or CDATA: the editor's cleaning takes these out in its own way, and the letters around them may join
-        $hasComments = str_contains($html, '<!');
-        $changed = $images !== [] || $hasComments || stripos($html, self::TAG) !== false;
+        // whatever the parser made of it, a text that holds the letters of a picture is written anew, and so is one the
+        // editor's cleaning would take letters out of
+        $isCut = preg_match(self::TAKEN_OUT, $html) === 1;
+        $changed = $images !== [] || $isCut || stripos($html, self::TAG) !== false;
         if ($changed) {
             $begun = self::begun($body);
             if ($begun instanceof OldHtmlLimit) {
                 return $begun;
             }
             // what was coded in the text may stand there in letters once it is written anew
-            $hasLookalikes = $begun !== count($images);
-            if ($hasLookalikes || $hasComments) {
-                self::clear($body, $hasLookalikes);
+            if ($isCut || $begun !== count($images)) {
+                self::clear($body);
                 $images = array_values(array_filter($images, $body->contains(...)));
-            }
-            if ($hasLookalikes && self::begun($body) !== count($images)) {
-                return OldHtmlLimit::Unclear;
+                if (self::begun($body) !== count($images)) {
+                    return OldHtmlLimit::Unclear;
+                }
             }
         }
         $shown = [];
@@ -107,17 +113,23 @@ final readonly class TextPictures
     {
         $written = OldHtml::written($body);
 
-        return $written instanceof OldHtmlLimit ? $written : substr_count(strtolower(self::kept($written)), self::TAG);
+        return $written instanceof OldHtmlLimit ? $written : substr_count(strtolower(self::coded($written)), self::TAG);
+    }
+
+    /** The written text without the letters the cleaning drops. After clear() what TAKEN_OUT finds stands in values only, where `&lt;` means the same. */
+    private static function coded(string $written): string
+    {
+        return (string) preg_replace(self::TAKEN_OUT, '&lt;', self::kept($written));
     }
 
     /**
-     * Drops the comments and, when told to, what only looks like a picture. One walk over the whole text, step by step: a query takes time that grows with the square of comments side by side.
+     * Drops the comments and what only looks like a picture. One walk over the whole text, step by step: a query takes time that grows with the square of comments side by side.
      */
-    private static function clear(HTMLElement $body, bool $lookalikes): void
+    private static function clear(HTMLElement $body): void
     {
         $node = $body->firstChild;
         while ($node !== null) {
-            $name = $lookalikes && $node instanceof Element ? strtolower($node->localName) : '';
+            $name = $node instanceof Element ? strtolower($node->localName) : '';
             if ($node instanceof Comment || $node instanceof ProcessingInstruction || isset(self::LETTERS[$name])) {
                 $next = self::after($node, $body);
                 $node->parentNode?->removeChild($node);
@@ -188,6 +200,6 @@ final readonly class TextPictures
             $address === null ? $image->remove() : $image->setAttribute('src', $address);
         }
 
-        return $this->changed ? trim(self::kept($this->body->innerHTML)) : $this->given;
+        return $this->changed ? trim(self::coded($this->body->innerHTML)) : $this->given;
     }
 }

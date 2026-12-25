@@ -129,7 +129,14 @@ final readonly class Facts
             : 'code: '.str_replace(' ', '', (string) preg_replace('/(?<=[A-Z])-(?=\d)/', '', $m[0])));
         self::take(self::numbers(), $rest, $keys, $facts, self::number(...));
 
+        $seen = [];
         foreach ($text->links as $href) {
+            // a link left open stands in every later block: each is read once
+            $key = $keys->of($href);
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
             $link = self::link(trim($href), $ownHosts);
             if ($link !== null) {
                 $facts[$keys->of($link)] = $link;

@@ -60,10 +60,26 @@ it('refuses a text that would cost the parser too much, at once and in both read
 ]);
 
 it('refuses a text that is longer than it may be once it is written out', function (): void {
-    $html = '<p>'.str_repeat('& ', 200_000).'</p>';
+    $html = '<p>'.str_repeat('& ', 400_000).'</p>';
 
     expect(WpHtml::of($html, [])->notRead)->toBe(OldHtmlLimit::Copied)->and(WpHtml::of($html, [])->html)->toBe('')
-        ->and(WpHtml::of('<p>'.str_repeat('& ', 100_000).'</p>', [])->notRead)->toBeNull();
+        ->and(WpHtml::of('<p>'.str_repeat('& ', 100_000).'</p>', [])->notRead)->toBeNull()
+        // an ordinary long page grows a little: hard spaces are coded, ends of tags added
+        ->and(WpHtml::of(str_repeat("<li>Máy tiện\u{A0}CNC", 45_000), [])->notRead)->toBeNull();
+});
+
+it('looks an address up once, however many blocks the link stands in', function (): void {
+    $host = implode(array_map(mb_chr(...), range(0x4E00, 0x4E00 + 679)));
+    foreach ([$host, mb_substr($host, 0, 250)] as $name) {
+        $html = '<p><a href="//'.$name.'">'.str_repeat('<p>a', 14_000);
+        $from = hrtime(true);
+        $compared = TextComparer::compare($html, $html, ['cu.example']);
+
+        // looked up first, then refused for its length
+        expect(WpHtml::of($html, ['cu.example'])->notRead)->toBe(OldHtmlLimit::Copied)
+            ->and($compared->tooLong)->toBeTrue()->and($compared->factsMissing)->toBe([])
+            ->and((hrtime(true) - $from) / 1e9)->toBeLessThan(6.0);
+    }
 });
 
 it('is not fooled by tags that only look closed', function (string $unit): void {

@@ -19,7 +19,7 @@ enum OldHtmlLimit: string
     /** A tag with more attributes than MAX_ATTRIBUTES, or more different names of attributes than MAX_NAMES. */
     case Attributes = 'attributes';
 
-    /** Formatting left open, which the parser would open again in every later block, up to MAX_COPIED bytes, or a text that is longer than MAX_BYTES once it is written out again. */
+    /** Formatting left open, which the parser would open again in every later block, up to MAX_COPIED bytes, or a text that is longer than MAX_WRITTEN once it is written out again. */
     case Copied = 'copied';
 
     /** Markup inside a script, a title or the like that a parser may read in two ways. */

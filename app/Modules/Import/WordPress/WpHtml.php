@@ -62,13 +62,19 @@ final readonly class WpHtml
         }
         $keys = new TextKeys;
         $files = [];
+        // a link left open stands in every later block: each address is looked up once
+        $paths = [];
         foreach ($body->querySelectorAll('a[href], area[href]') as $link) {
             $href = trim(Cast::string($link->getAttribute('href')));
-            $path = SourceAddress::pathOn($href, $oldHosts);
+            $key = $keys->of($href);
+            if (! array_key_exists($key, $paths)) {
+                $paths[$key] = SourceAddress::pathOn($href, $oldHosts);
+            }
+            $path = $paths[$key];
             // one written without its host is on the old website too
             $local = $path ?? (preg_match('~\A(?:/(?!/)|(?:\.\.?/)*+wp-content/uploads/)~i', $href) === 1 ? $href : null);
             if ($local !== null && preg_match(self::FILE, substr($local, 0, strcspn($local, '?#'))) === 1) {
-                $files[$keys->of($href)] = $href;
+                $files[$key] = $href;
             } elseif ($path !== null) {
                 $link->setAttribute('href', $path);
             }
