@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Tenancy\Database;
 
 use Closure;
+use Illuminate\Database\LostConnectionException;
 use Illuminate\Database\PostgresConnection;
 use Illuminate\Database\QueryException;
 use PDO;
 use PDOException;
+use Throwable;
 use WeakReference;
 
 /**
@@ -22,12 +24,27 @@ use WeakReference;
  * not. Savepoints, commits and rollbacks go straight to PDO and are never counted. The count lives on
  * the connection for its whole life in a worker and is never reset: it is only ever compared as a
  * difference within one Tenancy::enter call, so no request reads another request's value.
+ *
+ * It also ends a transaction() whose database transaction was lost. A connection that breaks inside a
+ * savepoint makes Laravel count no transaction at all, connect again at the next statement, save that one
+ * on its own, and answer the outermost transaction() as if everything were saved. So from that moment until
+ * the outermost transaction() ends, every statement, savepoint and commit is refused, whoever caught the
+ * failure, and that call throws. A transaction begun by hand (beginTransaction() with no transaction()
+ * around it) is not watched: nothing says where its work ends.
  */
 final class TrackedPostgresConnection extends PostgresConnection implements CountsFailedStatements
 {
     private int $failedStatements = 0;
 
     private ?string $lastFailureState = null;
+
+    /** The work of an outermost transaction() is running: not its commit, nor what runs after that. */
+    private bool $running = false;
+
+    /** What told that the running transaction() lost its database transaction. */
+    private ?Throwable $lost = null;
+
+    private bool $lossAnswered = false;
 
     public function failedStatements(): int
     {
@@ -69,6 +86,98 @@ final class TrackedPostgresConnection extends PostgresConnection implements Coun
             return $handle->rollBack();
         } catch (PDOException) {
             return false;
+        }
+    }
+
+    /** Whether the running transaction() has lost its database transaction: nothing it did is saved. */
+    public function transactionLost(): bool
+    {
+        return $this->lost !== null;
+    }
+
+    /**
+     * For work that tells the person itself that nothing was saved: transaction() then returns its result
+     * instead of throwing. Statements stay refused until it ends.
+     */
+    public function answerLoss(): void
+    {
+        $this->lossAnswered = $this->lost !== null;
+    }
+
+    /**
+     * @template TReturn
+     *
+     * @param  Closure(static): TReturn  $callback
+     * @param  int<1, max>  $attempts
+     * @return TReturn
+     */
+    #[\Override]
+    public function transaction(Closure $callback, $attempts = 1): mixed
+    {
+        if ($this->transactionLevel() > 0 || $this->lost !== null) {
+            return parent::transaction($callback, $attempts);
+        }
+
+        return parent::transaction(function () use ($callback): mixed {
+            $before = $this->running;
+            $this->running = true;
+            try {
+                $result = $callback($this);
+                if (! $this->lossAnswered) {
+                    $this->refuseOnceLost();
+                }
+
+                return $result;
+            } finally {
+                $this->running = $before;
+                $this->lost = null;
+                $this->lossAnswered = false;
+            }
+        }, $attempts);
+    }
+
+    #[\Override]
+    public function beginTransaction(): void
+    {
+        $this->refuseOnceLost();
+        parent::beginTransaction();
+    }
+
+    #[\Override]
+    public function commit(): void
+    {
+        $this->refuseOnceLost();
+        parent::commit();
+    }
+
+    #[\Override]
+    protected function handleRollBackException(Throwable $e): void
+    {
+        try {
+            parent::handleRollBackException($e);   // always throws; counts no transaction once the connection is gone
+        } finally {
+            if ($this->running && $this->transactionLevel() === 0) {
+                $this->lost ??= $e;
+            }
+        }
+    }
+
+    /**
+     * @param  string  $query
+     * @param  array<array-key, mixed>  $bindings
+     */
+    #[\Override]
+    protected function run($query, $bindings, Closure $callback): mixed
+    {
+        $this->refuseOnceLost();
+
+        return parent::run($query, $bindings, $callback);
+    }
+
+    private function refuseOnceLost(): void
+    {
+        if ($this->lost !== null) {
+            throw new LostConnectionException('The database connection was lost inside this transaction: nothing of it is saved, and nothing more can be.', previous: $this->lost);
         }
     }
 

@@ -1,0 +1,160 @@
+<?php
+
+use App\Modules\Audit\Facades\Audit;
+use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Catalog\Models\Product;
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteWorkFailed;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Database\TrackedPostgresConnection;
+use App\Modules\Tenancy\Models\TenantProbe;
+use Illuminate\Database\LostConnectionException;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Str;
+
+/*
+ * Gate #1 — a transaction that went with its connection never passes for a saved one. When the connection
+ * breaks inside a savepoint, Laravel counts no transaction any more and would connect again at the next
+ * statement: that one would be saved on its own, and DB::transaction() would answer as if all of it were.
+ * So the connection refuses every statement until the outermost transaction() ends, and that call throws,
+ * whoever caught the failure in between.
+ */
+
+beforeEach(function (): void {
+    seedTenancy();
+    DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity');
+});
+
+afterEach(fn () => app(CurrentSite::class)->clear());
+
+/** The connection breaks inside a savepoint, and the caller goes on, as best-effort code does. */
+function lostTxSwallowed(): void
+{
+    try {
+        DB::transaction(fn () => DB::select('select pg_terminate_backend(pg_backend_pid())'));
+    } catch (PDOException) {
+        // reported, then on with the rest
+    }
+}
+
+/** @return list<string> the audit rows of these tests that were saved */
+function lostTxSaved(): array
+{
+    return AuditLog::query()->where('action', 'like', 'test.lost.%')->orderBy('id')->pluck('action')->all();
+}
+
+function lostTxRow(string $action): void
+{
+    DB::table('audit_logs')->insert(['ulid' => (string) Str::ulid(), 'action' => $action, 'created_at' => now()]);
+}
+
+it('refuses whatever follows the loss, saves none of it, and lets the next transaction through', function (Closure $next): void {
+    $refused = null;
+
+    $work = function () use ($next, &$refused): void {
+        lostTxRow('test.lost.before');
+        lostTxSwallowed();
+        try {
+            $next();
+        } catch (LostConnectionException $e) {
+            $refused = $e;
+        }
+    };
+    expect(fn () => DB::transaction($work))->toThrow(LostConnectionException::class);
+
+    expect($refused?->getPrevious())->toBeInstanceOf(PDOException::class)
+        ->and(lostTxSaved())->toBe([]);
+
+    DB::transaction(fn () => lostTxRow('test.lost.next'));
+    expect(lostTxSaved())->toBe(['test.lost.next']);
+})->with([
+    'a statement' => [fn () => lostTxRow('test.lost.after')],
+    'a savepoint' => [fn () => DB::transaction(fn () => lostTxRow('test.lost.after'))],
+    'a transaction begun by hand' => [fn () => DB::beginTransaction()],
+    'a commit by hand' => [fn () => DB::commit()],
+]);
+
+it('throws though nothing is asked of the database after the loss', function (): void {
+    expect(function (): void {
+        DB::transaction(function (): string {
+            lostTxSwallowed();
+
+            return 'saved';
+        });
+    })->toThrow(LostConnectionException::class);
+});
+
+it('takes no work that runs after the commit for a part of the transaction', function (): void {
+    DB::transaction(function (): void {
+        lostTxRow('test.lost.kept');
+        DB::afterCommit(function (): void {
+            DB::beginTransaction();
+            lostTxSwallowed();
+            lostTxRow('test.lost.own');
+        });
+    });
+
+    expect(lostTxSaved())->toBe(['test.lost.kept', 'test.lost.own']);
+});
+
+it('keeps the answer of work that says itself that nothing was saved, and still refuses its statements', function (): void {
+    $answer = DB::transaction(function (): string {
+        $connection = DB::connection();
+        assert($connection instanceof TrackedPostgresConnection);
+        $connection->answerLoss();   // nothing lost yet: this says nothing about what comes
+        lostTxSwallowed();
+        expect(fn () => lostTxRow('test.lost.after'))->toThrow(LostConnectionException::class);
+        $connection->answerLoss();
+
+        return 'not saved';
+    });
+
+    expect($answer)->toBe('not saved')->and(lostTxSaved())->toBe([]);
+});
+
+it('never lets a website\'s request that lost its transaction answer as if it were saved', function (int $status): void {
+    $request = fn (): Response => app(Tenancy::class)->enter(1, function () use ($status): Response {
+        TenantProbe::create(['value' => 'lost']);
+        lostTxSwallowed();
+        $answer = new Response('answer', $status);
+
+        return $status === 500 ? $answer->withException(new RuntimeException('the fault the page is about')) : $answer;
+    });
+
+    // the page of a fault says already that nothing was done
+    $status === 500 ? expect($request()->getContent())->toBe('answer') : expect($request)->toThrow(LostConnectionException::class);
+
+    expect(DB::connection('pgsql_admin')->table('tenant_probes')->count())->toBe(0)
+        ->and(app(CurrentSite::class)->hasId())->toBeFalse()
+        ->and(DB::transactionLevel())->toBe(0);
+})->with([200, 302, 422, 500]);
+
+it('keeps the line of a refusal when the connection goes, on a website and on the console', function (bool $website): void {
+    $work = function (): void {
+        Audit::record('auth.login.failed', ['actor_label' => 'mat-ket-noi@example.test']);
+        lostTxSwallowed();
+    };
+
+    expect(fn () => $website ? app(Tenancy::class)->enter(1, $work) : DB::transaction($work))->toThrow(LostConnectionException::class);
+
+    expect(AuditLog::query()->where('actor_label', 'mat-ket-noi@example.test')->pluck('site_id')->all())->toBe([$website ? 1 : null]);
+})->with(['on a website' => [true], 'on the console' => [false]]);
+
+it('ends a sweep\'s batch at the loss instead of counting the rest of it as failed one by one', function (): void {
+    Exceptions::fake();
+    $products = app(Tenancy::class)->enter(1, fn (): array => array_map(
+        fn (int $i): int => Product::query()->create(['status' => 'published', 'published_at' => now()->subDays(2), 'expires_at' => now()->subHour()])->id,
+        range(1, 5),
+    ));
+    $met = connectionLostOnce('update "products"');
+
+    expect(fn () => Artisan::call('products:unpublish-due'))->toThrow(SiteWorkFailed::class);
+
+    // the loss itself; the next product is refused and ends the batch, and the sweep with it
+    Exceptions::assertReportedCount(1);
+    expect($met())->toBeTrue()
+        ->and(DB::connection('pgsql_admin')->table('products')->whereIn('id', $products)->where('status', 'published')->count())->toBe(5);
+});

@@ -9,6 +9,7 @@ use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Shared\Support\OpenTransaction;
 use App\Modules\Shared\Support\RequestId;
 use App\Modules\Tenancy\Context\CurrentSite;
+use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\Auth;
 use LogicException;
 use RuntimeException;
@@ -147,38 +148,59 @@ final class AuditService
 
     /**
      * Writes the row again, as it was, when the open transaction rolls back (nothing to do with none
-     * open). The table is platform-wide, so this needs no website context, which is gone by then.
+     * open). The table is platform-wide, so this needs no website context.
      */
     private function keepAfterRollback(AuditLog $entry): void
     {
         $values = $entry->getAttributes();
         $connection = $entry->getConnection();
+        $kept = false;
 
-        $connection->afterRollBack(fn () => rescue(function () use ($values, $connection): void {
-            $again = (new AuditLog)->setRawAttributes($values);
-
-            if ($connection->transactionLevel() > 0) {
-                // only a savepoint rolled back: the transaction around it may still do the same
-                $this->keepAfterRollback($again);
-                // A savepoint Laravel does not know of: it still stands on the one that rolled back, and
-                // a failed insert under transaction() would run these same callbacks again, without end.
-                $connection->unprepared('savepoint audit_kept');
-                try {
-                    $again->save();
-                    $connection->unprepared('release savepoint audit_kept');
-                } catch (Throwable $e) {
-                    $connection->unprepared('rollback to savepoint audit_kept');
-
-                    throw $e;
-                }
-
+        $connection->afterRollBack(function () use ($values, $connection, &$kept): void {
+            // Once: after a lost connection the insert below connects again, and Laravel ends the lost
+            // transaction a second time while doing so, which runs these callbacks again.
+            if ($kept) {
                 return;
             }
+            $kept = true;
+            rescue(fn () => $this->writeAgain((new AuditLog)->setRawAttributes($values), $connection));
+        });
+    }
 
-            // One plain insert, never a transaction: while these callbacks run Laravel still holds the
-            // after-commit work of the transaction that rolled back, and a commit here would run it.
+    private function writeAgain(AuditLog $again, Connection $connection): void
+    {
+        if ($connection->transactionLevel() > 0) {
+            // only a savepoint rolled back: the transaction around it may still do the same
+            $this->keepAfterRollback($again);
+            // A savepoint Laravel does not know of: it still stands on the one that rolled back, and
+            // a failed insert under transaction() would run these same callbacks again, without end.
+            $connection->unprepared('savepoint audit_kept');
+            try {
+                $again->save();
+                $connection->unprepared('release savepoint audit_kept');
+            } catch (Throwable $e) {
+                $connection->unprepared('rollback to savepoint audit_kept');
+
+                throw $e;
+            }
+
+            return;
+        }
+
+        // One plain insert, never a transaction: while these callbacks run Laravel still holds the
+        // after-commit work of the transaction that rolled back, and a commit here would run it.
+        // A connection lost half-way ends the transaction while the website is still set, and a
+        // website's query outside one is refused.
+        $current = app(CurrentSite::class);
+        $siteId = $current->hasId() ? $current->id() : null;
+        $current->clear();
+        try {
             $again->save();
-        }));
+        } finally {
+            if ($siteId !== null) {
+                $current->setId($siteId);
+            }
+        }
     }
 
     /** @param  array<string, mixed>  $context */
