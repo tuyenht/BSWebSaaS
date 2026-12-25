@@ -384,7 +384,7 @@ it('keeps the live band and the address field of a published language not open t
             ->set('slug', 'about-us')
             ->call('publish')
             ->assertHasNoErrors()
-            ->assertViewHas('publicUrl', null)
+            ->assertViewHas('publicUrl', fn (mixed $value): bool => $value === null)
             ->assertSeeHtml(shellBand(linked: false))
             ->assertDontSee('Xem trên website');
         expect(SiteRoute::query()->where('entry_id', $page->id)->where('locale', 'en')->value('path'))->toBe('/about-us')
@@ -393,7 +393,7 @@ it('keeps the live band and the address field of a published language not open t
         // reopened: the band says «Đã đăng» with no link; the address field knows the live address
         // (a slug change promises its 301), never «có hiệu lực sau khi đăng»
         $reopened = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
-            ->assertViewHas('publicUrl', null)
+            ->assertViewHas('publicUrl', fn (mixed $value): bool => $value === null)
             ->assertSeeHtml(shellBand(linked: false))
             ->assertDontSee('Xem trên website');
         $live = (string) $reopened->get('liveAddress');
