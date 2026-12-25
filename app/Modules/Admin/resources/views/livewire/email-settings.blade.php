@@ -102,8 +102,7 @@
         {{-- The outbox picker: native-feel radios (arrows move between the four, Space picks); the (i) sits beside each, never inside --}}
         <div class="@container rounded-md border border-border-strong bg-surface p-4 shadow-card sm:p-5" x-data="{ info: null }">
             <h2 id="em-outbox-title" class="mb-3 text-caption font-bold tracking-[.04em] text-text-muted uppercase">{{ __('admin.em_outbox_title') }}</h2>
-            <div role="radiogroup" aria-labelledby="em-outbox-title" class="flex flex-col gap-2.5"
-                 x-data="{ step(el, by) { const r = [...$root.querySelectorAll('[role=radio]')]; r[(r.indexOf(el) + by + r.length) % r.length].focus() } }">
+            <div role="radiogroup" aria-labelledby="em-outbox-title" class="flex flex-col gap-2.5">
                 @foreach ($rows as $k => $r)
                     @php
                         $sel = $provider === $k;
@@ -122,8 +121,6 @@
                             ])>
                             <button type="button" role="radio" aria-checked="{{ $sel ? 'true' : 'false' }}" tabindex="{{ $sel ? 0 : -1 }}"
                                     wire:click="$set('provider', @js($k))"
-                                    x-on:keydown.down.prevent="step($el, 1)" x-on:keydown.right.prevent="step($el, 1)"
-                                    x-on:keydown.up.prevent="step($el, -1)" x-on:keydown.left.prevent="step($el, -1)"
                                     class="flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md py-[11px] ps-[13px] text-start @max-[35rem]:basis-full @max-[35rem]:pb-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text">
                                 <span @class(['inline-flex size-[18px] shrink-0 items-center justify-center rounded-full border-2', 'border-primary-text' => $sel, 'border-border-input' => ! $sel])>
                                     @if ($sel)<span class="size-2 rounded-full bg-primary-text"></span>@endif

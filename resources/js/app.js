@@ -61,6 +61,9 @@ import './admin-picker-wait.js';
 // The picker's grid and list as one listbox: arrow keys, one Tab stop (Alpine.data 'bsPickList').
 import './admin-pick-list.js';
 
+// The arrow keys in every group of drawn choices (role="radio" buttons).
+import './admin-choice-keys.js';
+
 // Where a toast stands while a dialog is open, so it never covers the dialog's buttons (window.bsToastSpot).
 import './admin-toast-spot.js';
 
