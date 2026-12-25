@@ -12,7 +12,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 
 /**
  * The console's top-bar search: what the operator typed, found in the console screens they may open,
- * the customers and the websites, each group only when the operator may open its screen, judged by
+ * the customers, the websites and the platform's own staff, each group only when the operator may open its screen, judged by
  * that screen's own check (each PlatformSource says which). The console's search never reads a
  * website's content (posts, pages, products, members): the website admin's search (AdminSearch) does
  * that, on the website's own address.
@@ -33,6 +33,7 @@ final readonly class PlatformSearch
         private PlatformScreenSource $screens,
         private CustomerSource $customers,
         private WebsiteSource $websites,
+        private StaffSource $staff,
     ) {}
 
     /**
@@ -45,7 +46,7 @@ final readonly class PlatformSearch
         }
         $out = $this->screens->groups($q, $user, AdminSearch::QUICK_SCREENS, false);
         $left = AdminSearch::QUICK_ROWS;
-        foreach ([$this->customers, $this->websites] as $source) {
+        foreach ([$this->customers, $this->websites, $this->staff] as $source) {
             if ($left <= 0) {
                 return $out;   // the drop-down is full: the sources after it are not read at all
             }
@@ -101,7 +102,7 @@ final readonly class PlatformSearch
      */
     private function sources(): array
     {
-        return [$this->screens, $this->customers, $this->websites];
+        return [$this->screens, $this->customers, $this->websites, $this->staff];
     }
 
     /** Whether there is something to search for, outside any website's context. */

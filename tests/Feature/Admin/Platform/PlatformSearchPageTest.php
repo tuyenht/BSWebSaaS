@@ -149,12 +149,10 @@ it('opens in the console\'s frame at «Gõ từ khóa để tìm», in the board
     expect($html)->toContain('id="platform-sidebar"')
         ->and($dom->querySelector('title')?->textContent)->toContain('Kết quả tìm kiếm')
         ->and(trim((string) $dom->querySelector('main h1')?->textContent))->toBe('Kết quả tìm kiếm')
-        ->and(trim((string) $dom->querySelector('main h1 + p')?->textContent))->toBe('Mọi thứ khớp từ khóa trong khách hàng, website và các màn của nền tảng — chỉ những gì bạn được xem.')
+        ->and(trim((string) $dom->querySelector('main h1 + p')?->textContent))->toBe('Mọi thứ khớp từ khóa trong khách hàng, website, nhân sự vận hành và các màn của nền tảng — chỉ những gì bạn được xem.')
         // the field's example is the console's own, not the website page's
         ->and($dom->querySelector('#ks-q')?->getAttribute('placeholder'))->toBe('Ví dụ: tên khách hàng, tên miền')
-        ->and(trim((string) $dom->querySelector('[data-ks-state="start"] p')?->textContent))->toBe('Tìm trong khách hàng, website và các màn của nền tảng. Ví dụ: tên khách hàng, tên miền.')
-        // no staff group yet, so none is promised
-        ->and(mb_strtolower((string) $dom->querySelector('[data-ks]')?->textContent))->not->toContain('nhân sự');
+        ->and(trim((string) $dom->querySelector('[data-ks-state="start"] p')?->textContent))->toBe('Tìm trong khách hàng, website, nhân sự vận hành và các màn của nền tảng. Ví dụ: tên khách hàng, tên miền.');
 });
 
 it('speaks the reader\'s language', function (string $locale, string $example): void {
@@ -247,8 +245,8 @@ it('takes the console\'s own group keys only, and nothing the browser sets', fun
     $page->assertSet('type', '')->assertSet('lang', '');
     expect(array_keys(pspShown($page)))->toBe(['customers', 'sites']);
 
-    // the website page's groups, the staff group (no screen yet) and anything else are refused
-    foreach (['products', 'members', 'settings', 'type:pages', 'staff', "sites\x00", ''] as $key) {
+    // the website page's groups and anything else are refused
+    foreach (['products', 'members', 'settings', 'type:pages', "sites\x00", ''] as $key) {
         $page->call('showMore', $key)->assertHasErrors('key');
     }
     $page->call('pickType', 'products')->assertHasErrors('key');
@@ -414,3 +412,20 @@ it('reads only the group\'s next rows on «Xem thêm», on a flat query budget',
         // the websites are not read again, and no row is skipped by an OFFSET
         ->and(implode("\n", $sql))->not->toMatch('/from "?sites"?\b/')->not->toMatch('/\boffset\b/i');
 })->with([3, 30]);
+
+it('draws the staff group after customers and websites, and «Xem thêm» adds its next people', function (): void {
+    pspData('Lò Hơi', 1);
+    foreach (range(1, 7) as $i) {
+        $person = User::factory()->create(['name' => "Lò Hơi người {$i}", 'email' => "lh{$i}@hotro.test"]);
+        app(PlatformAccess::class)->onPlatform(fn () => $person->assignRole('support'));
+    }
+    $page = pspPage(pspOperator('super_admin'), ['q' => 'lo hoi']);
+
+    $shown = $page->viewData('shown');
+    expect(array_column($shown, 'key'))->toBe(['customers', 'sites', 'staff'])
+        ->and($shown[2]['label'])->toBe('Nhân sự vận hành')
+        ->and($shown[2]['icon'])->toBe('ri-user-star')
+        ->and($shown[2]['rows'][0]['statusText'])->toBeNull();
+    $page->assertSeeText('Xem thêm 2 kết quả nhân sự vận hành')->call('showMore', 'staff');
+    expect(pspShown($page)['staff'])->toHaveCount(7);
+});
