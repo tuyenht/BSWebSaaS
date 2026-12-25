@@ -97,6 +97,19 @@ it('keeps the numbered files of a long list readable on the old address too', fu
     $this->get('http://a.test/sitemap-2.xml')->assertOk()->assertSee('<loc>http://a.test', false)->assertDontSee('shop.example');
 });
 
+it('keeps the list of an own domain the site moved away from', function (): void {
+    giveSiteOneItsOwnDomain();
+    DB::connection('pgsql_admin')->table('domains')->insert([
+        'site_id' => 1, 'hostname' => 'old-shop.example', 'kind' => 'custom', 'is_primary' => false,
+        'verified_at' => now(), 'ssl_status' => 'active', 'pointing_method' => 'alias',
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $this->get('http://old-shop.example/sitemap.xml')->assertOk()->assertSee('<loc>http://old-shop.example', false)->assertDontSee('//shop.example');
+    $this->get('http://old-shop.example/robots.txt')->assertOk()->assertSee('Sitemap: http://old-shop.example/sitemap.xml');
+    $this->get('http://old-shop.example/gioi-thieu')->assertStatus(301)->assertHeader('Location', 'http://shop.example/gioi-thieu');
+});
+
 it('redirects the sitemap and robots.txt of the primary\'s www spelling, which is no move', function (string $path): void {
     giveSiteOneItsOwnDomain();
 
