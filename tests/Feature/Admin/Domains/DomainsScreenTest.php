@@ -9,10 +9,12 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Actions\AttachDomain;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DnsLookup;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\PointingMethod;
+use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
 use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
 use App\Modules\Tenancy\Jobs\ProbeDomain;
 use Dom\HTMLDocument;
@@ -395,6 +397,50 @@ it('counts a stopped name against the plan, and says how to free a place', funct
 
     expect(dsHosts(1))->not->toContain('moi.vn');
 });
+
+it('offers another name exactly when one may be added, on the website\'s own page and on the console\'s', function (array $names, ?string $main, int $limit, bool $offered, ?string $says): void {
+    foreach ($names as $name) {
+        dsLive(1, $name, primary: $name === $main);
+    }
+    $this->artisan('site:feature', ['host' => 'a.test', 'feature' => 'custom_domains.max', 'value' => (string) $limit])->assertSuccessful();
+
+    $open = static function (Testable $screen): bool {
+        $button = HTMLDocument::createFromString('<!doctype html>'.$screen->html(), LIBXML_NOERROR)->querySelector('[wire\\:click="openAdd"]');
+
+        return $button !== null && $button->getAttribute('aria-disabled') !== 'true';
+    };
+    $ops = dsStaff('super_admin');
+    $this->actingAs($ops);
+    $console = Livewire::actingAs($ops)->test(Domains::class, ['ulid' => 'SITEA000000000000000000001']);
+    expect($open($console))->toBe($offered);
+
+    $screen = dsScreen(dsMember(1, 'owner'));
+    expect($open($screen))->toBe($offered)
+        ->and(str_contains($screen->html(), 'id="tm-lim-why"'))->toBe(! $offered && $limit > 0);
+    if ($says !== null) {
+        $screen->assertSee($says);
+    }
+
+    dsIn(1, fn () => $screen->set('addName', 'moi.vn')->call('checkName'));
+    $offered ? $screen->assertHasNoErrors('addName') : $screen->assertHasErrors('addName');
+    dsIn(1, fn () => $screen->call('openAdd'))->assertSet('addOpen', $offered);
+
+    $refused = null;
+    try {
+        dsIn(1, fn () => app(AttachDomain::class)->handle('moi.vn'));
+    } catch (DomainChangeRejectedException $e) {
+        $refused = $e->reason;
+    }
+    expect($refused)->toBe($offered ? null : 'limit_reached');
+})->with([
+    'no name yet' => [[], null, 1, true, 'Đã dùng 0 / 1 tên miền riêng'],
+    'one name, the website still on its subdomain' => [['mot.vn'], null, 1, false, 'Đã dùng 1 / 1 tên miền riêng'],
+    'the website runs on its one name' => [['mot.vn'], 'mot.vn', 1, true, 'Đã dùng 1 / 1 tên miền riêng'],
+    'the old name kept beside the new one' => [['mot.vn', 'hai.vn'], 'hai.vn', 1, false, 'Đã dùng 1 / 1 tên miền riêng'],
+    'a plan of two with the old name kept' => [['mot.vn', 'hai.vn'], 'hai.vn', 2, true, 'Đã dùng 1 / 2 tên miền riêng'],
+    'a plan of two, all used' => [['mot.vn', 'hai.vn', 'ba.vn'], 'hai.vn', 2, false, 'Đã dùng 2 / 2 tên miền riêng'],
+    'a plan without names, one left from an earlier plan' => [['mot.vn'], 'mot.vn', 0, false, null],
+]);
 
 it('shows the ownership proof right away for a name another site serves', function (): void {
     dsLive(2, 'tranh-chap.vn', primary: true);
