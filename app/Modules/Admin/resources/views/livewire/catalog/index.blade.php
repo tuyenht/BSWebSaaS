@@ -475,7 +475,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                             </x-bs-admin::list.cell>
                         @endif
                         <x-bs-admin::list.cell col="main">
-                            <div class="flex items-start gap-3">
+                            <div class="list-pw">
                                 @if ($thumbnail !== null)
                                     <img src="{{ $urls->url($thumbnail->storage_key, 96) }}" alt="" title="{{ __('catalog.thumb_n', ['n' => $imageCount]) }}" loading="lazy" class="size-12 shrink-0 rounded border border-border object-cover">
                                 @else

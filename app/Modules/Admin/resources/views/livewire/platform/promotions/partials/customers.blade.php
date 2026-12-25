@@ -35,7 +35,7 @@
         <x-bs-admin::alert color="danger">{{ $refused['customers'] }}</x-bs-admin::alert>
     @endisset
     @if ($rows !== [] || $picked !== [])
-        <table class="w-full border-collapse text-body [&_td]:border-b [&_td]:border-border [&_td]:p-3 [&_td]:align-top [&_th]:border-b [&_th]:border-border [&_th]:px-3 [&_th]:py-2.5 [&_th]:text-start [&_th]:text-caption [&_th]:font-semibold [&_th]:text-text-muted">
+        <table class="w-full border-collapse text-body [&_td]:border-b [&_td]:border-border [&_td]:p-3 [&_td]:align-middle [&_th]:border-b [&_th]:border-border [&_th]:px-3 [&_th]:py-2.5 [&_th]:text-start [&_th]:text-caption [&_th]:font-semibold [&_th]:text-text-muted">
             <thead><tr>
                 <th scope="col">{{ __('admin.promo_col_customer') }}</th><th scope="col">{{ __('admin.promo_col_used') }}</th><th scope="col"><span class="sr-only">{{ __('admin.promo_remove') }}</span></th>
             </tr></thead>
