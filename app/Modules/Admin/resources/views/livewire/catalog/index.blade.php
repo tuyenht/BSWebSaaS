@@ -207,7 +207,7 @@
                 <span class="sr-only">{{ $modeTip }}</span>
                 @if ($stripSettings)
                     <span class="shrink-0 text-text-muted" aria-hidden="true">·</span>
-                    <x-bs-admin::button variant="ghost" color="primary" size="sm" class="-my-2 shrink-0" :href="route('admin.settings.catalog')" data-mode-change
+                    <x-bs-admin::button variant="ghost" color="primary" size="sm" class="-my-2 shrink-0" :href="route('admin.settings.catalog').'#selling-mode'" data-mode-change
                         aria-label="{{ __('catalog.mode_change_aria') }}" title="{{ __('catalog.mode_change_aria') }}">{{ __('catalog.mode_change') }}</x-bs-admin::button>
                 @endif
             </span>

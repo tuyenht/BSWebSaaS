@@ -31,15 +31,19 @@ final readonly class ContactEvents
      * tell, by the rules they are printed with, and `held`, those they do not. A plan without
      * `tracking.integrations` holds all (one query, skipped where the «Tích hợp» screen was never saved); the
      * pixels are also held unless the website asks for consent on its own domain (AdPixels::waitsFor(); its
-     * main address costs no query when the request came to it).
+     * main address costs no query when the request came to it). `look` is the tool to open on «Tích hợp» for
+     * more: the first that runs, else the first held for a reason of its own; null when there is none or the
+     * plan holds them all. `allowed`: the plan has the tools, whatever is saved (read
+     * with the settings, no query of its own).
      *
-     * @return array{runs: list<string>, held: list<string>}
+     * @return array{runs: list<string>, held: list<string>, look: string|null, allowed: bool}
      */
     public function tools(): array
     {
         $tracking = $this->settings->get(GoogleTag::SETTINGS_GROUP, GoogleTag::SETTINGS_KEY);
+        $allowed = SiteIntegrations::allowedFrom($this->settings->plan(SiteIntegrations::FEATURE_INTEGRATIONS));
         if (! is_array($tracking)) {
-            return ['runs' => [], 'held' => []];
+            return ['runs' => [], 'held' => [], 'look' => null, 'allowed' => $allowed];
         }
         $saved = $this->notices->saved();
         $on = $saved['allowed'] ? $saved['on'] : [];
@@ -50,6 +54,8 @@ final readonly class ContactEvents
         return [
             'runs' => array_values(array_intersect_key(self::NAMES, $on)),
             'held' => array_values(array_intersect_key(self::NAMES, array_diff_key($saved['on'], $on))),
+            'look' => $saved['allowed'] ? array_key_first(array_intersect_key(self::NAMES, $on) ?: array_intersect_key(self::NAMES, $saved['on'])) : null,
+            'allowed' => $allowed,
         ];
     }
 }

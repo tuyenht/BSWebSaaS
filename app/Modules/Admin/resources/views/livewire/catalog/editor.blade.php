@@ -380,7 +380,7 @@
                                 <x-bs-admin::icon name="ri-presentation" class="size-[min(24px,calc(1.125rem+var(--user-text-boost)))] shrink-0 text-primary-text" />
                                 <span class="min-w-0 flex-[1_1_16rem]">{{ __('catalog.ed.fold_note') }} {{ $priceCard['keep'] }}</span>
                                 @if ($mayOpenSettings)
-                                    <x-bs-admin::button variant="ghost" size="sm" :href="route('admin.settings.catalog')">
+                                    <x-bs-admin::button variant="ghost" size="sm" :href="route('admin.settings.catalog').'#selling-mode'">
                                         <x-bs-admin::icon name="ri-settings-3" :class="$glyph" />{{ __('catalog.ed.fold_settings') }}
                                     </x-bs-admin::button>
                                 @endif

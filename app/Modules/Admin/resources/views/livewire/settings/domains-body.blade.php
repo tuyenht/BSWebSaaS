@@ -53,11 +53,11 @@
             $full = $limit > 0 && $overview->used >= $limit;
             $addLocked = $full || $locked;
         @endphp
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3" data-jump="add-domain">
             <h2 id="tm-h-list" data-guide="list-head" class="m-0 min-w-0 flex-[1_1_13.75rem] text-[calc(1rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.domains_card_title') }}</h2>
             <span class="text-small text-text-muted">{{ $limit === 0 ? __('admin.domains_none_in_plan') : __('admin.domains_used', ['u' => $overview->used, 'l' => $limit]) }}</span>
             @if ($manage && $limit > 0 && ! $inFrame)
-                <x-bs-admin::button wire:click="openAdd" class="@max-[37.4999rem]:w-full"
+                <x-bs-admin::button wire:click="openAdd" data-jump-focus class="@max-[37.4999rem]:w-full"
                     :aria-disabled="$addLocked ? 'true' : null" :aria-describedby="$full ? 'tm-lim-why' : null">
                     <x-bs-admin::icon name="ri-add" :class="$glyph" />
                     <span>{{ __('admin.domains_add') }}</span>

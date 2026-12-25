@@ -20,7 +20,8 @@
     $k = \Illuminate\Support\Js::from($key);
 @endphp
 <div class="overflow-hidden rounded-[9px] border bg-surface"
-     x-bind:class="open === {{ $k }} ? 'border-primary-text/25 shadow-card' : 'border-border'">
+     x-bind:class="open === {{ $k }} ? 'border-primary-text/25 shadow-card' : 'border-border'"
+     x-on:bs-jump-open="open = {{ $k }}">
     <h2>
         <button type="button" class="flex min-h-control-row w-full items-center gap-2.5 px-4 py-3 text-start hover:bg-surface-hover"
                 x-bind:class="open === {{ $k }} && 'bg-primary-soft/60'"

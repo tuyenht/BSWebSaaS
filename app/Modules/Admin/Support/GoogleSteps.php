@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
+use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\SiteVerification;
@@ -79,7 +80,19 @@ final class GoogleSteps
             return null;
         }
 
-        return route('admin.settings.domains');
+        return route('admin.settings.domains').'#add-domain';
+    }
+
+    /**
+     * The Sitemaps page of the website's own property in Search Console. A website that carries a Google code was
+     * verified by that code, which Google takes only for an address (`https://example.com/`); any other one is
+     * opened as a whole domain, which is verified in its DNS and is named without `www.`.
+     */
+    public static function searchConsoleUrl(string $domain, bool $byCode): string
+    {
+        $property = $byCode ? 'https://'.$domain.'/' : 'sc-domain:'.DomainName::pairKey($domain);
+
+        return 'https://search.google.com/search-console/sitemaps?resource_id='.rawurlencode($property);
     }
 
     /** Mark task $step (s or g) done or not done. */

@@ -253,7 +253,7 @@ it('explains how to turn the authenticator app on and keeps the request in this 
 
     $asks = $this->actingAs($user)->get($url);
     mcpAsksForApp($asks, notYet: false);
-    $asks->assertDontSee("getElementById('mc-again').focus(", false)->assertSee('href="'.e(route('platform.account', ['tab' => 'security'])).'" target="_blank" rel="noopener"', false);
+    $asks->assertDontSee("getElementById('mc-again').focus(", false)->assertSee('href="'.e(route('platform.account', ['tab' => 'security']).'#ac-h-tfa').'" target="_blank" rel="noopener"', false);
 
     // pressed too early: said on the screen, as often as it is pressed
     $early = $this->get(mcpContinueLink($asks));

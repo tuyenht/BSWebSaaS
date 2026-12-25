@@ -58,7 +58,7 @@ final readonly class RequireConsoleAuthenticator
 
         if (($request->isMethod('GET') || $request->isMethod('HEAD'))
             && ! $request->hasHeader('X-Livewire') && ! $request->expectsJson()) {
-            return $this->notice($request)?->answer($request) ?? redirect()->route('platform.account', ['tab' => 'security']);
+            return $this->notice($request)?->answer($request) ?? redirect()->to(route('platform.account', ['tab' => 'security']).'#ac-h-tfa');
         }
 
         abort(403);
