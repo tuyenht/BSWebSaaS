@@ -99,7 +99,7 @@ final class NotificationRows
             'lead.new' => ['ri-mail', 'ok'],
             'security.new_device_login' => ['ri-device', 'danger'],
             'security.two_factor_disabled' => match ($sentence) {
-                'enabled', 'passkey_added', 'social_linked' => ['ri-shield-check', 'warn'], // a new way to sign in
+                'enabled', 'passkey_added', 'passkey_alone', 'social_linked' => ['ri-shield-check', 'warn'], // a new way to sign in
                 'moved', 'passkey_removed' => ['ri-shield-keyhole', 'info'], // still on, one way changed
                 default => ['ri-shield-cross', 'danger'],
             },
@@ -108,10 +108,13 @@ final class NotificationRows
             'system.storage_near_limit' => ['ri-hard-drive-3', 'warn'],
             'system.domain_problem' => ['ri-global', in_array($sentence, ['recovered', 'secured', 'secured_primary'], true) ? 'ok' : 'danger'],
             'member.access_requested' => ['ri-user-add', 'info'],
+            'member.upgrade_requested' => ['ri-vip-crown-2', 'info'],
             'member.role_changed' => ['ri-shield-user', 'info'],
-            'promotion.submitted' => ['ri-git-pull-request', 'brand'],
-            'promotion.approved' => ['ri-checkbox-circle', 'ok'],
-            'promotion.rejected' => ['ri-arrow-go-back', 'warn'],
+            'system.ai_topup_done' => ['ri-customer-service-2', 'ok'],
+            'ai.topup_requested' => ['ri-customer-service-2', 'warn'],
+            'promotion.submitted' => ['ri-coupon-3', 'warn'],
+            'promotion.approved' => ['ri-checkbox-circle-line', 'ok'],
+            'promotion.rejected' => ['ri-close-circle', 'danger'],
             default => ['ri-information', 'info'],
         };
     }

@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Http\Middleware\AuthenticateUpdateSession;
 use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
@@ -15,8 +16,10 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\Events\KeyWritten;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Http\Request;
 use Illuminate\Redis\RedisManager;
+use Illuminate\Session\Middleware\AuthenticateSession;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -310,7 +313,8 @@ it('keeps a member signed in whose entry expired while the session lived on, and
 });
 
 it('checks the password on /livewire/update too, as the admin pages do', function (): void {
-    expect(Route::getRoutes()->getByName('livewire.update')->gatherMiddleware())->toContain('auth.session');
+    expect(Route::getRoutes()->getByName('livewire.update')->gatherMiddleware())->toContain(AuthenticateUpdateSession::class)
+        ->and(is_subclass_of(AuthenticateUpdateSession::class, AuthenticateSession::class))->toBeTrue();
 });
 
 it('drops the entry of a session that signs out', function (): void {
@@ -591,6 +595,156 @@ it('signs the other devices out on a password change and says how many', functio
         ->assertSee('Đã đổi mật khẩu. 2 thiết bị khác đã tự đăng xuất.'));
 
     expect(dvAlive($phone))->toBeFalse()->and(dvAlive($tablet))->toBeFalse()->and(dvAlive($support))->toBeFalse();
+});
+
+it('changes the password even when signing the other devices out meets a lock conflict', function (): void {
+    Exceptions::fake();
+    $user = dvMember();
+    dvThisSession();
+    $code = dvSupportCode($user, 1);
+    dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $code]);
+    $met = lockConflictOnce('insert into "audit_logs"', [SupportSessions::ENDED, $code]);
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->withQueryParams(['tab' => 'security'])->test(Account::class)
+        ->set('current_password', 'old-password-123')
+        ->set('password', 'mua-ca-phe-luc-7-gio')
+        ->set('password_confirmation', 'mua-ca-phe-luc-7-gio')
+        ->call('changePassword')
+        ->assertHasNoErrors()
+        ->assertSet('passwordChanged', true)
+        ->assertSet('passwordOthers', 0));
+
+    // the conflict undid its own savepoint alone; the new password signs those devices out by itself
+    expect($met())->toBeTrue()
+        ->and(Hash::check('mua-ca-phe-luc-7-gio', $user->fresh()->password))->toBeTrue()
+        ->and(dvEndRows($code))->toBe([])
+        ->and(AuditLog::query()->where('action', 'auth.password.changed')->where('actor_id', $user->id)->count())->toBe(1);
+    Exceptions::assertReported(DeadlockException::class);
+});
+
+it('neither changes the password, signs anyone out nor says so when the change is undone on the way', function (string $button, Closure $fault, string $at): void {
+    $user = dvMember();
+    dvThisSession();
+    $code = dvSupportCode($user, 1);
+    $device = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $code]);
+    $before = $user->fresh()->password;
+    $here = session()->getId();
+    $met = $fault('insert into "audit_logs"', [$at]);
+
+    // a fault the person sees, not a success for something that was undone
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->withQueryParams(['tab' => 'security'])->test(Account::class)
+        ->set('current_password', 'old-password-123')
+        ->set('password', 'mua-ca-phe-luc-7-gio')
+        ->set('password_confirmation', 'mua-ca-phe-luc-7-gio')
+        ->call($button)))->toThrow(PDOException::class);
+
+    expect($met())->toBeTrue()
+        ->and($user->fresh()->password)->toBe($before)
+        // this browser goes on with the session it had, under the password it signed in with
+        ->and(session()->getId())->toBe($here)
+        ->and(auth()->user()?->getAuthPassword())->toBe($before)
+        ->and(dvAlive($device))->toBeTrue()->and(dvEndRows($code))->toBe([])
+        ->and(AuditLog::query()->whereIn('action', ['auth.password.changed', 'auth.session.signed_out'])->where('actor_id', $user->id)->exists())->toBeFalse();
+})->with([
+    'a new password, the connection lost while a support session ends' => ['changePassword', connectionLostOnce(...), SupportSessions::ENDED],
+    'a new password, the connection lost at its line in the log' => ['changePassword', connectionLostOnce(...), 'auth.password.changed'],
+    'a new password, a lock conflict at its line in the log' => ['changePassword', lockConflictOnce(...), 'auth.password.changed'],
+    'the button for every other device, the connection lost' => ['signOutOtherDevices', connectionLostOnce(...), SupportSessions::ENDED],
+]);
+
+it('keeps this browser signed in when a new password is undone after it was saved', function (): void {
+    $user = dvMember();
+    dvThisSession();
+    $before = $user->fresh()->password;
+    $met = connectionLostOnce('update "user_passkeys" set "is_first_factor"');
+
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->withQueryParams(['tab' => 'security'])->test(Account::class)
+        ->set('current_password', 'old-password-123')
+        ->set('password', 'mua-ca-phe-luc-7-gio')
+        ->set('password_confirmation', 'mua-ca-phe-luc-7-gio')
+        ->call('changePassword')))->toThrow(PDOException::class);
+
+    // the session takes the member's password at the end of the request: the one that stands
+    expect($met())->toBeTrue()
+        ->and($user->fresh()->password)->toBe($before)
+        ->and(auth()->user()?->getAuthPassword())->toBe($before);
+});
+
+it('leaves no support session on record as ended when the connection is lost while one is', function (bool $newPassword): void {
+    $user = dvMember();
+    $codes = [dvSupportCode($user, 1), dvSupportCode($user, 1)];
+    foreach ($codes as $i => $code) {
+        dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $code], ago: $i + 1);
+    }
+    if ($newPassword) {
+        $user->forceFill(['password' => Hash::make('mua-ca-phe-luc-7-gio')])->save();
+    }
+    $met = connectionLostOnce('insert into "audit_logs"', [SupportSessions::ENDED]);
+
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => dvDevices()->signOutOthers($user, '')))->toThrow(PDOException::class);
+
+    // the second end row would have been saved on its own, for a change that is undone
+    expect($met())->toBeTrue()
+        ->and([...dvEndRows($codes[0]), ...dvEndRows($codes[1])])->toBe([]);
+})->with(['signed in under the password of now' => [false], 'signed in under an older password' => [true]]);
+
+it('ends the other devices when one support session meets a lock conflict, and only then says that it failed', function (bool $newPassword): void {
+    $user = dvMember();
+    $before = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $over = dvSupportCode($user, 1)], ago: 1);
+    $stuck = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $code = dvSupportCode($user, 1)], ago: 2);
+    $phone = dvOtherDevice($user, DV_IPHONE, ago: 3);
+    if ($newPassword) {
+        $user->forceFill(['password' => Hash::make('mua-ca-phe-luc-7-gio')])->save();
+    }
+    $met = lockConflictOnce('insert into "audit_logs"', [SupportSessions::ENDED, $code]);
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        expect(fn () => dvDevices()->signOutOthers($user, ''))->toThrow(DeadlockException::class);
+    });
+
+    // the ended ones stay ended, on record; the one that failed is as it was
+    expect($met())->toBeTrue()
+        ->and(dvAlive($before))->toBeFalse()->and(dvEndRows($over))->toHaveCount(1)
+        ->and(dvAlive($stuck))->toBeTrue()->and(dvEndRows($code))->toBe([])
+        ->and(dvAlive($phone))->toBeFalse();
+})->with(['signed in under the password of now' => [false], 'signed in under an older password' => [true]]);
+
+it('says that it failed, and keeps the end rows of the sessions that did end, when the button meets a lock conflict on one', function (): void {
+    Exceptions::fake();
+    $user = dvMember();
+    dvThisSession();
+    $first = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $kept = dvSupportCode($user, 1)], ago: 1);
+    // the newest is ended first: the other one comes after the conflict
+    $second = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $stuck = dvSupportCode($user, 1)]);
+    $met = lockConflictOnce('insert into "audit_logs"', [SupportSessions::ENDED, $stuck]);
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->withQueryParams(['tab' => 'sessions'])->test(Account::class)
+        ->call('signOutOtherDevices')
+        ->assertSet('toast', __('admin.account.ses_failed'))->assertSet('toastTone', 'error'));
+
+    expect($met())->toBeTrue()
+        ->and(dvAlive($first))->toBeFalse()->and(dvEndRows($kept))->toHaveCount(1)
+        ->and(dvAlive($second))->toBeTrue()->and(dvEndRows($stuck))->toHaveCount(0);
+    Exceptions::assertReported(DeadlockException::class);
+});
+
+it('keeps the end row of a support session whose session the store could not drop', function (): void {
+    $user = dvMember();
+    $support = dvOtherDevice($user, DV_WINDOWS, 1, ['site_id' => 1, 'session_ulid' => $code = dvSupportCode($user, 1)]);
+    $handler = Mockery::mock(app('session.store')->getHandler())->makePartial();
+    $handler->shouldReceive('destroy')->andThrow(new RuntimeException('Valkey went away'));
+    $real = app('session.store')->getHandler();
+    app('session.store')->setHandler($handler);
+    try {
+        app(Tenancy::class)->enter(1, function () use ($user): void {
+            expect(fn () => dvDevices()->signOutOthers($user, ''))->toThrow(RuntimeException::class);
+        });
+    } finally {
+        app('session.store')->setHandler($real);
+    }
+
+    // it is signed out by its mark at its next request, and no later try would find it to write the row
+    expect(dvEndRows($code))->toHaveCount(1)->and(dvAlive($support))->toBeTrue();
 });
 
 it('says only that the password changed when no other device was signed in', function (): void {

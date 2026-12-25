@@ -2,6 +2,8 @@
     The "Trình bày" panel of one block (StyleProps; labels from the page-builder design): colour set,
     background photo, layout and the advanced choices. Each choice goes through Editor::setLook (a
     value that is not listed is ignored); the anchor is typed and made valid on blur.
+    In the page builder's panel ($grouped) it is the whole of «Trình bày»: «Kiểu bố cục» first, and the
+    kind's own choices and list settings (LookRows, Editor::setBlockChoice) inside «Bố cục».
     $i = block index, $block, $look = Editor::looks()[$i], $schemeColours = Editor::schemeColours().
 --}}
 @php
@@ -22,12 +24,37 @@
     $summary = __('entries.look_summary_hide_'.(in_array($hideOn, ['none', 'mobile', 'desktop'], true) ? $hideOn : 'none'))
         .' · '.__('entries.look_summary_motion_'.($motion === 'auto' ? $autoMotion : $motion))
         .(! empty($props['anchor_id']) ? ' · #'.$props['anchor_id'] : '');
+    $inPanel = $grouped ?? false;
+    $ownSchema = $inPanel ? ($schemas[$block['type']] ?? []) : [];
+    $layoutRow = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::layout($block['type'], $ownSchema, $props) : null;
+    $kindRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::choices($block['type'], $ownSchema, $props) : [];
+    // the list's settings follow the tabs only where the page draws them (two sub-categories with posts)
+    $tabsDrawn = $inPanel && $block['type'] === 'entry_grid' && app(\App\Modules\Admin\Support\Builder\ListCount::class)->drawsTabs($props, $fgLocale);
+    // what the list is now is asked only in the panel; the count is read only when a row needs it
+    $listRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::display($block['type'], $ownSchema, $props, $tabsDrawn,
+        fn (): int => app(\App\Modules\Admin\Support\Builder\ListCount::class)->of($block['type'], $props, $fgLocale)) : [];
+    // board 27: how big a partner logo is drawn on each screen
+    $logoSizes = $inPanel && $block['type'] === 'partners' ? \App\Modules\Admin\Support\Builder\LookRows::logoSizes($props) : null;
+    $legendIcon = 'size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0 text-primary-text';
 @endphp
 <fieldset class="block-look" wire:key="look-{{ $i }}">
-    <legend>{{ __('entries.look_heading') }}</legend>
+    <legend @class(['sr-only' => $inPanel])>{{ __('entries.look_heading') }}</legend>
+    @if ($layoutRow !== null)
+        <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-kind">
+            <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-kind">{{ $layoutRow['label'] }}</span>
+            <div class="pb-kinds">
+                @foreach ($layoutRow['options'] as $option)
+                    <button type="button" class="pb-kind" wire:click="setBlockChoice({{ \Illuminate\Support\Js::from($i) }}, {{ \Illuminate\Support\Js::from($layoutRow['prop']) }}, {{ \Illuminate\Support\Js::from($option['value']) }})" aria-pressed="{{ $layoutRow['now'] === $option['value'] ? 'true' : 'false' }}">{{ $option['label'] }}</button>
+                @endforeach
+            </div>
+            @if ($layoutRow['note'] !== '')
+                <p class="block-look__hint">{{ $layoutRow['note'] }}</p>
+            @endif
+        </div>
+    @endif
 
     <fieldset class="block-look__group">
-        <legend>{{ __('entries.look_scheme') }}</legend>
+        <legend>@if ($inPanel)<x-bs-admin::icon name="ri-palette" :class="$legendIcon" />@endif{{ __('entries.look_scheme') }}</legend>
         <div class="block-look__schemes">
             @foreach (\App\Modules\Theme\Components\StyleProps::SCHEMES as $set)
                 @php $c = $schemeColours[$set]; @endphp
@@ -38,6 +65,11 @@
                         <span style="background:{{ $c['button'] }};color:{{ $c['button_text'] }}">{{ __('entries.look_sample_button') }}</span>
                     </span>
                     <span>{{ __('entries.look_scheme_'.$set) }}</span>
+                    @if ($c['readable'] === false)
+                        <span class="flex items-center gap-1 text-caption font-semibold text-text">
+                            <x-bs-admin::icon name="ri-error-warning" class="size-3.5 shrink-0 text-warning-text" />{{ __('entries.look_hard_to_read') }}
+                        </span>
+                    @endif
                     <span class="block-look__hint">{{ __('entries.look_scheme_'.$set.'_desc') }}</span>
                 </button>
             @endforeach
@@ -52,7 +84,7 @@
     </fieldset>
     @unless ($photoBlock)
         <fieldset class="block-look__group" data-picker-home>
-            <legend>{{ __('entries.look_image') }}</legend>
+            <legend>@if ($inPanel)<x-bs-admin::icon name="ri-image" :class="$legendIcon" />@endif{{ __('entries.look_image') }}</legend>
             @if ($look['image'])
                 @if (is_int($props['bg_image'] ?? null) && ! empty($blockImageUrls[$props['bg_image']]))
                     <img src="{{ $blockImageUrls[$props['bg_image']] }}" alt="" class="block-look__photo" width="160" height="90" style="width:160px;height:90px;object-fit:cover;display:block">
@@ -79,7 +111,7 @@
     @endunless
 
     <fieldset class="block-look__group">
-        <legend>{{ __('entries.look_layout') }}</legend>
+        <legend>@if ($inPanel)<x-bs-admin::icon name="ri-layout-4" :class="$legendIcon" />@endif{{ __('entries.look_layout') }}</legend>
         @foreach ($look['split'] ? ['spacing_top', 'spacing_bottom'] : ['spacing'] as $row)
             <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-{{ $row }}">
                 <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-{{ $row }}">{{ __('entries.look_'.$row) }}</span>
@@ -103,6 +135,9 @@
                 </div>
             </div>
         @endforeach
+        @foreach ($kindRows as $row)
+            @include('admin::livewire.entries.partials.look-choice')
+        @endforeach
         @if ($look['heading'] ?? false)
             {{-- board 27: a block that draws a section heading — its alignment, then its decoration --}}
             <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-heading_align">
@@ -121,6 +156,12 @@
                     @endforeach
                 </select>
             </div>
+        @endif
+        @foreach ($listRows as $row)
+            @include('admin::livewire.entries.partials.look-choice')
+        @endforeach
+        @if ($logoSizes !== null)
+            @include('admin::livewire.entries.partials.look-choice', ['row' => $logoSizes])
         @endif
         <div>
             <x-bs-admin::switch row wire:click="toggleLookSplit({{ $i }})" :checked="$look['split']">{{ __('entries.look_split') }}</x-bs-admin::switch>
@@ -157,9 +198,9 @@
         </div>
         <label class="block-look__setting">
             <span class="block-look__label">{{ __('entries.look_anchor') }}</span>
-            <span class="block-look__anchor">#<input type="text" wire:model.blur="blocks.{{ $i }}.props.anchor_id" placeholder="lien-he" class="field" maxlength="64" autocapitalize="off" spellcheck="false"></span>
+            <span class="block-look__anchor">#<input type="text" wire:model.blur="blocks.{{ $i }}.props.anchor_id" placeholder="lien-he" class="field" maxlength="64" autocapitalize="off" spellcheck="false"@error("blocks.{$i}.props.anchor_id") aria-invalid="true" aria-describedby="{{ $idp ?? '' }}look-{{ $i }}-anchor-e"@enderror></span>
         </label>
-        @error("blocks.{$i}.props.anchor_id") <p class="error">{{ $message }}</p> @enderror
+        @error("blocks.{$i}.props.anchor_id") <p class="error" id="{{ $idp ?? '' }}look-{{ $i }}-anchor-e">{{ $message }}</p> @enderror
         <p class="block-look__hint">{{ __('entries.look_anchor_hint') }}</p>
     </details>
 </fieldset>

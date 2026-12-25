@@ -34,8 +34,10 @@ return [
         'source_bucket' => env('MEDIA_SOURCE_BUCKET', 's3://baoson-media'),
     ],
 
-    // Responsive width whitelist (the Worker rejects widths outside this set). Drives srcset (PR-6).
-    'widths' => [320, 640, 960, 1280, 1600, 2048],
+    // Responsive width whitelist: the Worker rejects a width outside its own list, so a new one is deployed
+    // there first (docs/runbooks/media-worker-deploy.md). Drives srcset. 768 serves a phone's full-width
+    // picture (about 380 CSS px on a 1.75x to 2x screen), which would else take the 960 file.
+    'widths' => [320, 640, 768, 960, 1280, 1600, 2048],
 
     // Days a soft-deleted (Thùng rác) master survives before media:purge-trash permanently deletes
     // it (row + R2 object). Manual "empty trash" / "delete permanently" purge immediately regardless.

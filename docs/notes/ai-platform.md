@@ -86,6 +86,9 @@ Bảng website (`site_id` + RLS FORCE, fail-closed):
   `input_tokens`, `output_tokens`, `images`, `search_calls`, `cost_micro_usd bigint`, `book CHECK
   (words|images)`, `units_charged int`, `user_id` SET NULL, `created_at timestamptz`. Index `(site_id,
   created_at)` + BRIN `created_at`; ứng viên chia bảng theo thời gian khi chạm ngưỡng ADR-18.
+  Console đọc lần gọi của mọi website chỉ qua bốn hàm `ai_usage_log_page / _costs / _counts / _waits`
+  (migration `2173_01_01_000000`: chủ `ai_owner`, tối đa 31 ngày và 1.000 dòng mỗi lần; giá vốn ở hàm riêng), do
+  `AiCallLog` hỏi quyền trước mỗi lần gọi; index `(created_at, id)` ở `2173_01_01_000100` (tăng dần vì nhật ký chỉ ghi thêm; danh sách đọc ngược).
 - `ai_credit_ledgers` (site × tháng × sổ → `used`) + `ai_credit_lots` (mua thêm: `amount`, `remaining`,
   `expires_at`) thay `ai_word_usage` theo expand-contract.
 
@@ -128,6 +131,89 @@ Mỗi lần gọi đi đúng một đường:
 - Một model chỉ được làm **model chính** của một việc khi đạt ngưỡng chất lượng của việc đó và owner duyệt;
   trong các model đạt, chọn cái rẻ hơn. Model mới có thể chạy thử qua `share_pct` (ví dụ 10%) trước khi lên chính.
 - Gói cao có thể dùng tuyến tốt hơn (ví dụ ảnh chất lượng cao, nhiều phương án) — ghi đè theo `plan_id`.
+
+### 2.5 Viết bài (`WritePost`) — phần lõi và bản nháp chạy nền đã có, đang tắt, chưa có màn hình
+- **Có trong code**: contract `Shared\Contracts\PostWriter` (bản Anthropic `Shared\Ai\AnthropicPostWriter`; tắt hoặc
+  thiếu khoá thì là `NoPostWriter`), ba bước: `outline` (dàn ý 3–12 mục, mỗi mục 20–1.200 từ, tổng số từ lệch tối đa 10%), `section` (một
+  mục, trả về khối có kiểu), `finish` (3 tiêu đề + 1 mô tả ngắn). Mỗi bước là một lần gọi, thêm tối đa một lần sửa.
+  Mục tóm tắt và mục điểm chính (`PostExtra::sumsUp`) viết sau cùng, gửi kèm bản rút gọn của bài (`digest`); viết lại một
+  mục thì gửi kèm đoạn đang có (`replaced`). Hai thứ này không làm chứng cho con số nào.
+  Qua điều phối: `AiGateway::writeOutline` / `writeSection` / `finishPost`. **Chưa có** màn hình, đường dẫn.
+- **Bản nháp chạy nền** (`Admin\Support\Ai\AiPostDrafts`, bảng `ai_post_drafts`): mỗi người, mỗi bài, mỗi ngôn ngữ một
+  bản; không ghi gì vào bài. Mỗi bước là một job `Admin\Jobs\WritePostStep` trên kết nối `redis-ai`, hàng đợi `ai`,
+  supervisor `supervisor-ai` (`retry_after` 360 > thời gian chạy tối đa 300 > khoá slot 265 giây). Lúc gọi AI không mở
+  giao dịch cơ sở dữ liệu nào. Chữ và số từ trừ được ghi trong cùng một giao dịch.
+  - `run` tăng mỗi lần bắt đầu, dừng, viết tiếp, sửa dàn ý; job của lần cũ không ghi, không trừ. Riêng «dừng»: mục đang
+    viết dở vẫn được giữ và trừ, trừ khi khách làm việc khác với bản đó trước khi nó về.
+  - Chưa tới lượt thì xếp lại sau khoảng 10 giây, tối đa 30 phút. Bước chết giữa chừng hiện là lỗi, viết tiếp từ mục đầu
+    tiên chưa có. Bảy ngày không đổi thì `ai:purge-drafts` xoá.
+  - Hai người cùng website thay phiên nhau từng bước. Hàng đợi dài (quá khoảng 34 phút chưa tới lượt) làm bản đang chờ
+    hiện là lỗi: trước khi mở bán rộng, theo dõi thời gian chờ của `redis-ai:ai` (Horizon báo từ 900 giây) và tăng số
+    worker cùng lúc với số slot toàn nền tảng (`AI_WRITE_POST_PLATFORM`).
+  - **Giá**: dàn ý 120 từ AI; mỗi mục bằng số từ viết ra × 6, không quá số đã giữ; tiêu đề và mô tả không tính. Muốn bắt
+    đầu viết phải còn đủ từ cho mọi mục chưa viết (`AiPostDrafts::estimate`).
+  - **Ai dùng được**: gói có `ai.write_post` (mặc định tắt), người sửa được bài đó; không dùng cho trang và mục Văn bản.
+- **Bật**: cần cả khoá của nhà cung cấp và `AI_WRITE_POST_ENABLED=true` (`config/bs-ai.php`, `write_post`; giới hạn độ dài
+  từng ô nằm ở `limits`, vượt thì từ chối kèm tên ô và con số, không tự cắt).
+- **Kiểm câu trả lời** (`Shared\Ai\Content\PostAnswerReader`): sai khuôn, có HTML / Markdown, địa chỉ web khách không
+  đưa, sai ngôn ngữ, nhắc tên dịch vụ AI (trừ khi khách viết về nó), nguồn không phải của khách → sửa một lần rồi báo lỗi, không đưa ra.
+- **Con số chỉ được đánh dấu, không bao giờ gọi sửa** (`PostFigures`): con số, giá, năm, số điện thoại không có trong dữ liệu
+  của khách, và **mọi** chứng nhận, tiêu chuẩn (dù khách có nhắc hay không), được trả kèm đúng cụm từ ở `toRead` để người
+  đọc xem lại. Dấu này không gọi AI thêm lần nào, không nói với AI, không dùng để chọn giữa hai câu trả lời. Không có dấu
+  chỉ khi dữ liệu của khách có đúng giá trị **và** đúng đơn vị theo một cách đọc chắc chắn («1,5 triệu» = «1.500.000 đồng»,
+  «8h30» = «8 giờ 30 phút»); còn phân vân thì đánh dấu, nên có lúc dấu nằm ở con số đúng của khách. Phần kiểm này chỉ giúp
+  người đọc, không biết hết mọi cách viết; những gì chưa đọc được ghi ở đầu lớp `PostFigures`.
+- **Khách sửa dàn ý**: gọi `PostOutline::edited(dàn ý AI trả về, dàn ý khách để lại)`; chỉ chữ khách tự viết (`own` của
+  từng mục) làm chứng cho con số, chữ AI viết thì không. Câu khách sửa được giữ nguyên, trừ con số và số đếm AI đã viết:
+  chỗ đó thành «…», nên bài viết nhắc lại con số ấy thì có dấu.
+- **Lưu để chạy tiếp**: `toStorage()` / `fromStorage()` của đề bài, dàn ý, mục đã viết và phần kết; sai khuôn thì ném
+  `PostStorageException`. `payload()` là phần gửi cho AI, không dùng để lưu.
+- **Mỗi bước một slot**: khoá của slot giữ tối đa 265 giây, từ giữ tối đa 385 giây (với `timeout` 90, `budget` 150), nên
+  chạy trong hàng đợi có thời gian chờ dài hơn, không chạy trong một request.
+- **Đo trước khi bật**: `php artisan ai:eval write_post` viết trọn bài cho 10 đề bài của công ty ví dụ
+  (`tests/Fixtures/ai-eval/write_post`), in số từ, token, giá vốn, con số cần đọc lại và bước lỗi, mỗi bài một dòng
+  ngay khi xong; chỉ cần khoá. Lệnh báo số bài và số lần gọi tối đa rồi hỏi trước khi chạy; chạy bằng script thì thêm
+  `--force`.
+
+### 2.6 Sửa đoạn văn và câu hỏi kiểm bài (`Shared\Contracts\TextEditor`)
+
+Mặc định tắt, chưa có màn hình. Hai việc, hai công tắc riêng, cùng cần khoá của nhà cung cấp:
+
+- **Sửa đoạn** (`AiGateway::editText`, việc `rewrite`, `AI_REWRITE_ENABLED=true`): một chỉ dẫn trong danh sách đóng
+  `EditInstruction` cho một số đoạn có đánh số. Đoạn không được hỏi thì bỏ; thẻ HTML phải đúng như đoạn gốc, không thêm
+  liên kết hay ảnh; không được làm mất con số, chứng nhận, ô trống cần điền (`{{ten}}`) của đoạn gốc, trừ hai chỉ dẫn
+  `answer_reader` và `call_to_action`: chỗ mất được trả kèm ở `lost`; con số mới ở `toRead`.
+  Thứ, ngày trong tháng, tháng, quý và số thứ tự viết bằng chữ («thứ ba», «mùng chín», «tháng năm», «quý hai», «Monday», «September») thêm vào hay mất đi đều được nhận và luôn được báo ở `toRead` hoặc `lost` để người dùng đọc lại (so theo số lần có mặt: hai ngày đổi chỗ cho nhau thì không báo); chỉ khi một ngày tháng không thể hiểu khác bị đổi («ngày 5 tháng chín», «tháng năm năm 2026», «thứ hai, ngày 5/10», «quý II», «tháng giêng», «tháng chạp») thì câu trả lời mới bị từ chối. Số từ tính trên cả câu trả
+  lời, gồm cả lần hỏi lại. Đoạn sai được hỏi lại một lần, vẫn sai thì để nguyên (`left`), các đoạn khác không bị ảnh hưởng.
+- **Câu hỏi kiểm bài** (`AiGateway::checkText`, việc `check`, `AI_CHECK_ENABLED=true`): câu hỏi nào chưa được trả lời,
+  đoạn nào lạc, lời kêu gọi có thật không. Câu trả lời chỉ gồm mã đóng và số thứ tự. Miễn phí với khách; giá vốn vẫn ghi
+  sổ, dưới tên `rewrite` vì sổ không có tên `check` (`AiTask::recordedAs`).
+- **Giá**: số từ trả về được dùng (đếm như sổ từ AI: `Shared\Ai\AiWords`) × 6 (`words_per_word`), không quá số đã giữ trước khi gọi. Giữ nguyên, bị từ chối, lỗi:
+  0 từ. Nơi gọi làm gì trong một giao dịch: xem đầu lớp `AiGateway`.
+- **Mỗi việc một slot riêng**: 1 mỗi website, 1 toàn nền tảng.
+- **Đo trước khi bật**: `php artisan ai:eval rewrite` (10 bài của công ty ví dụ, `tests/Fixtures/ai-eval/rewrite`), in
+  token, giá vốn, số từ khách trả và số đoạn bị từ chối theo từng chỉ dẫn; hỏi trước khi chạy như `write_post`.
+
+### 2.7 Lượt sửa và kiểm chạy nền (`Admin\Support\Ai\AiTextRuns`, bảng `ai_text_runs`)
+
+Mặc định tắt cùng hai công tắc của 2.6, chưa có màn hình. Mỗi người, mỗi nội dung (bài, trang hoặc bản nháp của khung
+viết), mỗi ngôn ngữ, mỗi loại (`edit`, `check`) giữ lượt mới nhất; bảy ngày không đổi thì `ai:purge-drafts` xoá.
+
+- Một lượt gồm nhiều việc (`AiTextJob`), mỗi việc cắt thành phần vừa một lần gọi (`AiTextPlan`), mỗi phần là một job
+  `EditTextStep` trên hàng đợi `ai`. Một phần hỏng thì chỉ phần đó hỏng, các phần khác vẫn chạy.
+- **Giá**: báo trước số tối đa; trừ khi chữ mới được lưu, đúng số từ của các đoạn lưu được × 6, trong cùng giao dịch.
+  Chữ mới đã đọc được từ lúc đó, nên trả lại chữ cũ **không hoàn từ**; giữ, trả lại, đưa vào biểu mẫu không trừ thêm.
+- Đoạn biểu mẫu sẽ từ chối, hoặc người đọc thấy y như cũ, thì không lưu, không trừ. Quyền, gói, Thùng rác được hỏi lại
+  ngay trước lúc lưu: không còn được sửa thì không lưu, không trừ. Lúc đưa vào biểu mẫu, đoạn đã bị sửa sau đó được để nguyên và nêu tên.
+- Câu hỏi kiểm bài miễn phí, tối đa 4 lần mỗi nội dung mỗi ngày; một việc sửa đi hết
+  nội dung mà không ra gì tối đa 3 lần mỗi ngày (đếm từng phần, theo từng việc). Mỗi website còn có trần
+  chung mỗi ngày cho lượt gọi AI không trừ từ: 100 câu hỏi và, đếm riêng, 100 phần sửa không ra gì (`site_repeats`).
+- Đoạn dài quá một lần gọi được nêu tên (`too_long`), không bỏ qua lặng lẽ.
+- Bản nháp của khung viết được làm lại từ đầu là nội dung khác: lượt sửa cũ trả lời `changed`. Bản nháp sống ít nhất
+  bằng lượt sửa của nó.
+- **Luân phiên**: phần không có slot để lại dấu ngắn hạn trong cache (`Shared\Ai\AiTurns`); khi có người khác đợi, phần
+  vừa gửi (kể cả phần đầu của một lượt mới) vào hàng đợi chậm 20 giây.
+- `supervisor-ai` có ba tiến trình ở production cho bốn slot: hai viết bài, một sửa, một kiểm (kiểm có thể đợi).
 
 ## 3. Giá vốn — ước tính để chọn hướng (tra 06/12; đo thật sau P1)
 

@@ -20,10 +20,12 @@
 // then lost its display:none and showed for good, with nothing left to hide it (an empty "Chuyển
 // đến…" dialog over the Trình đơn screen, its error card beside the data). So once a part has
 // started, each redraw drops x-ignore from the incoming root too (keepStarted below).
+const builder = () => import('./admin-builder.js');
 const PARTS = {
     bsCategories: () => import('./admin-categories.js'),
     bsMenus: () => import('./admin-menus.js'),
     bsEditorSave: () => import('./admin-editor.js'),
+    bsEditPresence: () => import('./admin-edit-presence-strip.js'),
     bsUnsaved: () => import('./admin-unsaved.js'),
     bsSitePreview: () => import('./admin-site-preview.js'),
     bsLangBar: () => import('./admin-lang-bar.js'),
@@ -38,12 +40,16 @@ const PARTS = {
     bsSocialKeys: () => import('./admin-social.js'),
     bsEmailSig: () => import('./admin-email-signature.js'),
     bsEmailTpl: () => import('./admin-email-template.js'),
-    bsBuilder: () => import('./admin-builder.js'),
-    bsTplPick: () => import('./admin-builder.js'),
-    bsInsPick: () => import('./admin-builder.js'),
+    bsBuilder: builder,
+    bsTplPick: builder,
+    bsInsPick: builder,
+    bsTextArea: () => import('./admin-text-area.js'),
     bsPasskey: () => import('./admin-passkey.js'),
     bsPasskeyStep: () => import('./admin-passkey.js'),
+    bsPasskeyFirst: () => import('./admin-passkey-first.js'),
     bsConsentLeave: () => import('./admin-consent-notice.js'),
+    bsViewsChart: () => import('./admin-views-chart.js'),
+    bsViewsDays: () => import('./admin-views-chart.js'),
 };
 
 export function makeLazy({ parts, alpine, reload }) {
@@ -70,6 +76,7 @@ export function makeLazy({ parts, alpine, reload }) {
                     return;
                 }
                 el.setAttribute('data-bs-lazy-failed', '');
+                el.dispatchEvent(new el.ownerDocument.defaultView.CustomEvent('bs-lazy-failed', { bubbles: true }));
             },
         );
     }

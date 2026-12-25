@@ -15,6 +15,7 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Contracts\EdgeCache;
 use App\Modules\Shared\Support\EdgePurgeAnswer;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Shared\Support\SiteSearchWords;
 use App\Modules\Storefront\EdgeCache\EdgeCachePurges;
 use App\Modules\Storefront\EdgeCache\EdgePurgeLine;
@@ -120,6 +121,13 @@ function seedTenancy(): void
 {
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate tenant_probes, domains, sites, tenants restart identity cascade');
+    // The trail names a record by its number and no foreign key ties it to a website, while the numbers
+    // restart: a line an earlier test left would be read as this test's own.
+    // Deleted, not truncated: a truncate rebuilds every month's partition, about 70 ms at each call.
+    $admin->statement('delete from audit_logs');
+    // The settings of the plans are the platform's, no website's: one a test turned on (the invitation to a higher
+    // plan) would change the words of every lock in the tests after it.
+    $admin->table('platform_settings')->where('group_name', 'plans')->delete();
     // A removed website's code stays reserved (never issued again); truncate removes none, but a test
     // that deleted site A or B would otherwise keep its code from the next seed.
     $admin->table('reserved_site_codes')->where('reason', 'deleted_site')->delete();
@@ -237,9 +245,10 @@ function customPlanSetsUp(): void
 }
 
 /**
- * Takes back the platform's promotions, whose tables hold checkouts and catalog items, on the privileged
- * connection, inside the caller's transaction when it has one. Refused, with nothing taken back, once a
- * promotion was approved or used. billingPromotionsUp() builds them again, empty.
+ * Takes back the platform's promotions, whose tables hold checkouts and catalog items, and what they take off
+ * the lines of a checkout, on the privileged connection, inside the caller's transaction when it has one.
+ * Refused, with nothing taken back, once a promotion was approved or used, or an order discounted.
+ * billingPromotionsUp() builds them again, empty.
  */
 function billingPromotionsDown(): void
 {
@@ -256,8 +265,15 @@ function billingPromotionsRun(string $way): void
     $default = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_admin');
     try {
-        $migration = require database_path('migrations/2140_01_01_000000_create_billing_promotion_tables.php');
-        DB::transactionLevel() > 0 ? $migration->{$way}() : DB::transaction(fn () => $migration->{$way}());
+        // the discount of the checkout lines reads the promotions' uses: built after their tables, taken back before
+        $files = ['2140_01_01_000000_create_billing_promotion_tables', '2141_01_01_000000_add_promotion_discount_to_billing_checkout_lines',
+            '2141_01_01_000100_validate_promotion_discount_of_billing_checkout_lines'];
+        $run = function () use ($files, $way): void {
+            foreach ($way === 'up' ? $files : array_reverse($files) as $file) {
+                (require database_path("migrations/{$file}.php"))->{$way}();
+            }
+        };
+        DB::transactionLevel() > 0 ? $run() : DB::transaction($run);
     } finally {
         DB::setDefaultConnection($default);
     }
@@ -324,6 +340,37 @@ function aiWordsPlan(int $words, int $tenant = 1): void
     $admin->table('tenants')->where('id', $tenant)->update(['plan_id' => $plan]);
     // every website of the customer carries its plan, as ChangeCustomerPlan keeps it
     $admin->table('sites')->where('tenant_id', $tenant)->update(['plan_id' => $plan]);
+}
+
+/** $units AI words customer $tenant bought beside its plan's, usable for $days more days; expired when negative (committed at once). */
+function aiWordsBought(int $units, int $tenant = 1, int $days = 30): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $ulid = (string) Str::ulid();
+    $item = (int) $admin->table('billing_items')->insertGetId([
+        'code' => 'bought.'.Str::lower(Str::random(12)), 'kind' => 'ai_pack', 'recurrence' => 'once',
+        'scope' => 'account', 'book' => 'words', 'units' => $units, 'valid_months' => 12,
+    ]);
+    // one transaction: a purchase is checked against its lines when it commits
+    $checkout = $admin->transaction(function () use ($admin, $ulid, $tenant, $item): int {
+        $id = (int) $admin->table('billing_checkouts')->insertGetId([
+            'ulid' => $ulid, 'code' => Str::upper(Str::random(10)), 'tenant_id' => $tenant, 'site_id' => null, 'purpose' => 'topup',
+            'net_vnd' => 100_000, 'vat_vnd' => 0, 'amount_vnd' => 100_000, 'pricing_version' => 1,
+            'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(3),
+        ]);
+        $admin->table('billing_checkout_lines')->insert([
+            'checkout_id' => $id, 'item_id' => $item, 'label' => 'Gói AI', 'quantity' => 1, 'unit_price_vnd' => 100_000,
+            'net_vnd' => 100_000, 'tax_code' => 'none', 'vat_rate_bp' => 0,
+        ]);
+
+        return $id;
+    });
+    $admin->table('ai_credit_lots')->insert([
+        'ulid' => $ulid, 'tenant_id' => $tenant, 'checkout_id' => $checkout, 'book' => 'words',
+        'units_total' => $units, 'units_left' => $units,
+        'expires_at' => now('UTC')->addDays($days)->format('Y-m-d H:i:s.uP'),
+        'created_at' => now('UTC')->subDays(60)->format('Y-m-d H:i:s.uP'),
+    ]);
 }
 
 /** The permanent code of a site, the first folder of its media keys (read on the privileged connection). */
@@ -450,6 +497,16 @@ function postLivewire(string $url, string $snapshot, string $method, array $para
     return test()->call('POST', $url, server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_LIVEWIRE' => '1'], content: (string) json_encode([
         'components' => [['snapshot' => $snapshot, 'updates' => [], 'calls' => [['method' => $method, 'params' => $params, 'metadata' => []]]]],
     ]));
+}
+
+/**
+ * Fills the shared copy of the platform's name and support channels, as an earlier request would have
+ * (every test starts with an empty cache), and forgets what this process remembers of it.
+ */
+function warmPlatformBrand(): void
+{
+    app(PlatformBrand::class)->name();
+    app()->forgetInstance(PlatformBrand::class);
 }
 
 /**
@@ -848,6 +905,46 @@ function stageSecondStep(User $user, ?string $host = null): void
 }
 
 /**
+ * The next statement of the app connection that starts with $sql and carries $bindings meets a lock
+ * conflict, once. PostgreSQL itself raises it, so what the statement runs in is aborted for real; Laravel
+ * knows a conflict by these very words. The closure returned says whether that moment came.
+ *
+ * @param  list<mixed>  $bindings
+ */
+function lockConflictOnce(string $sql, array $bindings = []): Closure
+{
+    return onceBefore($sql, $bindings, fn () => DB::unprepared("do \$\$ begin raise exception 'deadlock detected' using errcode = '40P01'; end \$\$"));
+}
+
+/**
+ * The connection is gone, for real, when the app connection is about to send its next statement that starts
+ * with $sql and carries $bindings, once. The closure returned says whether that moment came.
+ *
+ * @param  list<mixed>  $bindings
+ */
+function connectionLostOnce(string $sql, array $bindings = []): Closure
+{
+    return onceBefore($sql, $bindings, fn () => DB::select('select pg_terminate_backend(pg_backend_pid())'));
+}
+
+/** @param  list<mixed>  $bindings */
+function onceBefore(string $sql, array $bindings, Closure $do): Closure
+{
+    $done = false;
+    DB::connection('pgsql')->beforeExecuting(function (string $query, array $with) use ($sql, $bindings, $do, &$done): void {
+        if ($done || ! str_starts_with($query, $sql) || array_diff($bindings, array_filter($with, is_scalar(...))) !== []) {
+            return;
+        }
+        $done = true;
+        $do();
+    });
+
+    return static function () use (&$done): bool {
+        return $done;
+    };
+}
+
+/**
  * Has $work happen, committed, at the worst moment: once, on a second connection (the default one
  * meanwhile), right before the app connection next locks a member's row. The closure returned says
  * whether that moment came.
@@ -856,7 +953,7 @@ function justBeforeMemberLock(Closure $work): Closure
 {
     $done = false;
     DB::connection('pgsql')->beforeExecuting(function (string $sql) use ($work, &$done): void {
-        if ($done || preg_match('/ from "users" where .* for update$/', $sql) !== 1) {
+        if ($done || preg_match('/ from "users" where .* for (?:update|share)$/', $sql) !== 1) {
             return;
         }
         $done = true;
@@ -942,6 +1039,17 @@ function jpegOf40x20(?int $orientation = null): string
     $exif = "Exif\0\0II*\0".pack('V', 8).pack('v', 1).pack('vvVvv', 0x0112, 3, 1, $orientation, 0).pack('V', 0);
 
     return substr($jpeg, 0, 2)."\xFF\xE1".pack('n', strlen($exif) + 2).$exif.substr($jpeg, 2);
+}
+
+/**
+ * Sets the platform's own outbox up (platform_settings, group email), for a mail that is queued only when one
+ * is there. The caller takes it away again: delete the group, or truncate the table.
+ */
+function seedPlatformOutbox(): void
+{
+    DB::connection('pgsql_admin')->table('platform_settings')->updateOrInsert(['group_name' => 'email', 'key' => 'config'], [
+        'value' => json_encode(['method' => 'smtp_password', 'smtp' => ['host' => 'smtp.platform.test', 'port' => 587, 'username' => 'relay', 'password' => 'sealed']]),
+    ]);
 }
 
 /** Empty the purge line and its pace: Valkey is shared by every test and outlives a test's tables. */

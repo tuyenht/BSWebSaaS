@@ -12,6 +12,7 @@ use App\Modules\Cms\Routing\ResolvedContent;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\EntryTags;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Cms\Taxonomy\CategoryTemplates;
@@ -160,10 +161,13 @@ final readonly class EntryPage
 
             $categoryTranslation = $category?->translationFor($locale);
             if ($category !== null && $categoryTranslation !== null) {
-                $extra['category'] = [
-                    'name' => $categoryTranslation->name,
-                    'url' => $this->paths->publicUrl($this->paths->forTaxonomy($categoryTranslation->slug), $locale),
-                ];
+                // a category the website's plan hides has no page to link to
+                if (! app(HiddenSections::class)->hidesCategory($category->id)) {
+                    $extra['category'] = [
+                        'name' => $categoryTranslation->name,
+                        'url' => $this->paths->publicUrl($this->paths->forTaxonomy($categoryTranslation->slug), $locale),
+                    ];
+                }
                 $extra['breadcrumb'] = [
                     $this->crumbs->home($locale),
                     ...$this->crumbs->category($category, $locale, $categoryTranslation->name, $categoryTranslation->slug),
@@ -213,7 +217,9 @@ final readonly class EntryPage
         if ($preview) {
             unset($extra['viewBeacon'], $extra['canonical'], $extra['ogImage']);
             $extra['preview'] = true;
-            $extra['previewLive'] = $entry->status === 'published';
+            // the band's «on the website now»: not for a post the website's plan hides
+            $main = $entry->type === 'post' ? $entry->primaryCategory() : null;
+            $extra['previewLive'] = $entry->status === 'published' && ! ($main !== null && app(HiddenSections::class)->hidesPostsOf($main->id));
             $extra['robots'] = 'noindex, nofollow';
         }
 

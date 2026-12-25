@@ -908,6 +908,10 @@
     overflow-wrap: anywhere;
 }
 
+.ac-chkt .ac-why {
+    margin-top: 4px;
+}
+
 .ac-chkok {
     display: inline-flex;
     align-items: center;

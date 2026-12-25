@@ -44,6 +44,9 @@ import './admin-list-menu.js';
 // and the element is aria-busy meanwhile ([data-repeat] buttons may be pressed again). Before the picker's.
 import './admin-click-guard.js';
 
+// `x-trap="$drawn(open)"`: a focus trap starts once its box is drawn.
+import './admin-drawn-trap.js';
+
 // «Đang mở trang…» while a wire:navigate page is on its way: the bar at once, the layer after 0.4 s, the
 // slow-connection line after 8 s (<x-bs-admin::nav-loading>).
 import './admin-nav-loading.js';
@@ -72,6 +75,8 @@ import './admin-nav.js';
 import './admin-settings-nav.js';
 // A button that brings a switch further down the page into view and focuses it (window.bsShowSwitch).
 import './admin-show-switch.js';
+// Whether the post editor's text is empty (window.bsBlankText).
+import './admin-writer-start.js';
 
 // A screen's «Hướng dẫn» (x-bs-admin::guide): its drawer and cards download on the first press.
 document.addEventListener('click', (e) => {
@@ -163,10 +168,7 @@ document.addEventListener('livewire:navigated', mountRichEditors);
 document.addEventListener('bs-rich-editors-remount', mountRichEditors);
 // The page builder's «Soạn thảo» asks for its writing areas on the same engine (proseAreas): loaded
 // here, so the builder's own chunk stays free of it; the answer goes to detail.done.
-document.addEventListener('bs-prose-areas', async (e) => {
-    const { proseAreas } = await import('./admin-rich-editor.js');
-    e.detail?.done?.(proseAreas(e.detail.root));
-});
+document.addEventListener('bs-prose-areas', ({ detail }) => import('./admin-rich-editor.js').then((m) => detail.done(m.proseAreas(detail.root))));
 
 // Quick-upload dropzone on the picker's source-select screen: drag-drop or "browse files" stages
 // the File objects on window.__pendingPickerFiles and opens the device pane, whose island drains

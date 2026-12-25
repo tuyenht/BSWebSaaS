@@ -10,7 +10,7 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     {{-- Where a request refused for an ended session sends the page (admin-session.js). --}}
     <meta name="bs-session-expired" content="{{ \App\Modules\Admin\Support\AdminPlane::route('session.expired') }}">
-    <title>{{ $title ?? __('admin.dashboard') }} — {{ config('admin.brand.name') }}</title>
+    <title>{{ $title ?? __('admin.dashboard') }} — {{ app(\App\Modules\Shared\Support\PlatformBrand::class)->name() }}</title>
     <link rel="icon" href="/favicon.ico" sizes="any">
     @include('admin::partials.theme-boot')
     @vite(['resources/css/app.css', 'resources/js/app.js'])
@@ -105,13 +105,15 @@
             $trailTop = $trail !== [] && $topLevel;
             // The current page's row (its group's only while that group is closed or the rail is collapsed): white
             // ink, the active fill and an inset bar on the left — told apart by shape, not only by
-            // color, now that resting items are white/.85. Links also carry aria-current="page".
+            // color, now that resting items are white/.85. Links also carry aria-current: "page" on the
+            // page itself, "true" on a screen below it (a post being edited, under its list).
             $currentRow = 'text-sidebar-fg-active bg-sidebar-active shadow-[inset_3px_0_0_var(--color-sidebar-fg-active)]';
         @endphp
         <nav class="flex-1 overflow-y-auto px-3 py-3"
-             x-data="bsAdminNav(@js($activeGroup))"
+             x-data="bsAdminNav(@js($activeGroup), @js($currentRow))"
              data-active-group="{{ $activeGroup }}"
-             x-on:livewire:navigated.document="openGroup = $el.dataset.activeGroup"
+             x-on:livewire:navigated.document="openGroup = current = $el.dataset.activeGroup"
+             x-on:bs-nav-place.window="place($event.detail)"
              x-on:livewire:navigating.document="leaving()"
              x-on:pagehide.window="leaving()"
              @scroll="scrolled()">
@@ -148,12 +150,9 @@
                                              child link carries the bar, so the group row only turns bold and bright —
                                              one marked row, not two. Closed (another group opened) it takes the bar
                                              back, and on the collapsed rail (.is-trail in admin-chrome.css) it always
-                                             has it, so the reader still sees where they are. --}}
-                                        @if ($item->active)
-                                            :class="(openGroup === '{{ $item->key }}' ? 'text-sidebar-fg-active' : '{{ $currentRow }}')"
-                                        @else
-                                            :class="openGroup === '{{ $item->key }}' && 'text-sidebar-fg-active'"
-                                        @endif
+                                             has it, so the reader still sees where they are. groupLook()
+                                             keeps this row right when the place changes while the page stays. --}}
+                                        :class="groupLook('{{ $item->key }}')"
                                         @class([
                                             'group flex min-h-control w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-body transition-colors hover:text-sidebar-fg-hover any-pointer-coarse:min-h-hit',
                                             'font-medium' => ! $item->active,
@@ -168,12 +167,13 @@
                                          reference screenshot, 12px lands the same visual arrow size. --}}
                                     {{-- The server draws the open group as Alpine will (arrow down, links shown), so the
                                          first paint already has its final shape: nothing below it moves when Alpine starts. --}}
-                                    <x-bs-admin::icon name="arrow-right-s" :class="'sidebar-label size-[calc(0.9375rem+var(--user-text-boost))] shrink-0 transition-transform'.($item->active ? ' rotate-90' : '')" ::class="(openGroup === '{{ $item->key }}' || {{ $item->active ? 'true' : 'false' }}) && 'rotate-90'" />
+                                    <x-bs-admin::icon name="arrow-right-s" :class="'sidebar-label size-[calc(0.9375rem+var(--user-text-boost))] shrink-0 transition-transform'.($item->active ? ' rotate-90' : '')" ::class="{ 'rotate-90': openGroup === '{{ $item->key }}' || current === '{{ $item->key }}' }" />
                                 </button>
                                 <ul x-show="openGroup === '{{ $item->key }}'" @if ($item->key !== $activeGroup) x-cloak @endif class="mt-1 space-y-0.5 ps-4">
                                     @foreach ($item->children as $child)
                                         <li>
-                                            <a href="{{ $child->url }}" wire:navigate @unless ($child->active) data-nav-warm @endunless @if ($child->active) aria-current="page" @endif
+                                            <a href="{{ $child->url }}" wire:navigate @unless ($child->active) data-nav-warm @endunless @if ($child->active) aria-current="{{ $child->ariaCurrent() }}" @endif
+                                               data-nav-entry="{{ $child->key }}"
                                                @class([
                                                    'flex min-h-control items-center gap-2.5 px-3 py-2 text-small transition-colors hover:text-sidebar-fg-hover any-pointer-coarse:min-h-hit',
                                                    $currentRow => $child->active,
@@ -186,7 +186,7 @@
                                 </ul>
                             </div>
                         @else
-                            <a href="{{ $item->url }}" wire:navigate @unless ($item->active) data-nav-warm @endunless aria-label="{{ $item->label }}" @if ($item->active) aria-current="page" @endif
+                            <a href="{{ $item->url }}" wire:navigate @unless ($item->active) data-nav-warm @endunless aria-label="{{ $item->label }}" @if ($item->active) aria-current="{{ $item->ariaCurrent() }}" @endif
                                @class([
                                    'group flex min-h-control w-full items-center gap-3 px-3 py-2.5 text-body font-medium transition-colors hover:text-sidebar-fg-hover any-pointer-coarse:min-h-hit',
                                    $currentRow => $item->active,
@@ -233,7 +233,7 @@
 
             {{-- Below 1024px the menu button is followed by the brand mark (the sidebar holds it from 1024px). --}}
             {{-- Owner rule (04/12/2026): the logo keeps its look on hover — no background or colour change; keyboard focus keeps its ring. --}}
-            <a href="{{ route('admin.dashboard') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.dashboard') }}" aria-label="{{ config('admin.brand.name') }}" title="{{ config('admin.brand.name') }}"
+            <a href="{{ route('admin.dashboard') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.dashboard') }}" aria-label="{{ app(\App\Modules\Shared\Support\PlatformBrand::class)->name() }}" title="{{ app(\App\Modules\Shared\Support\PlatformBrand::class)->name() }}"
                class="topbar-logo -ms-1 inline-flex h-hit min-w-hit shrink-0 items-center justify-center rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-topbar-fg lg:hidden">
                 <x-bs-admin::brand-logo context="topbar" />
             </a>

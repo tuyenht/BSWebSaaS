@@ -19,8 +19,9 @@ use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Shared\Support\TurnstileHosts;
 use App\Modules\Shared\Support\TurnstileVerifier;
 use App\Modules\Storefront\Http\Requests\StoreLeadRequest;
+use App\Modules\Storefront\Support\PostOrigin;
 use App\Modules\Storefront\Tracking\Leads\LeadConversions;
-use App\Modules\Tenancy\Context\SiteResolver;
+use App\Modules\Tenancy\Database\TrackedPostgresConnection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
@@ -65,7 +66,7 @@ use Throwable;
  * next opened. None of these ever leaves a thank-you.
  *
  * The endpoint has no CSRF token (the page is cached at the edge), so it refuses a post another
- * website sends: `Sec-Fetch-Site: cross-site`, or an `Origin` naming another host. A header that is
+ * website sends (PostOrigin): `Sec-Fetch-Site: cross-site`, or an `Origin` naming another host. A header that is
  * missing (an old browser) or an opaque `Origin: null` (a privacy setting, a sandboxed page) is let
  * through: only a header that is there and names another website refuses. `Sec-Fetch-Site: same-site`
  * (a page under the same registrable domain, e.g. another website on the same platform base) passes
@@ -89,14 +90,14 @@ final readonly class FormSubmissionController
     /** The hidden field with the background check's answer. No form field can have this name: theirs start with a letter. */
     private const string CHECK_FIELD = '_check';
 
-    public function __construct(private SubmitForm $submit, private PageLinks $pages, private LeadConversions $conversions, private SiteResolver $sites) {}
+    public function __construct(private SubmitForm $submit, private PageLinks $pages, private LeadConversions $conversions, private PostOrigin $origin) {}
 
     public function __invoke(StoreLeadRequest $request, string $key): RedirectResponse
     {
         $form = $request->leadForm();
         abort_if($form === null, 404);
 
-        if ($this->fromAnotherSite($request, Cast::int($form->site_id))) {
+        if ($this->origin->isAnotherWebsite($request, Cast::int($form->site_id))) {
             return redirect()->to($this->ownPage($request))->withInput()->withErrors(['form' => __('forms.cross_site')]);
         }
 
@@ -166,6 +167,7 @@ final readonly class FormSubmissionController
             throw $e;
         } catch (Throwable $e) {
             report($e);
+            self::answersLoss();
 
             // back to the form with what was typed, where the «Chưa gửi được» banner offers the retry
             return $this->sendFailed(back(), $carried);
@@ -192,7 +194,8 @@ final readonly class FormSubmissionController
             report($e);
         }
 
-        $thankYou = $this->thankYouPath($form);
+        // nothing more can be read once the connection dropped, and the lead went with it
+        $thankYou = DB::transactionLevel() < $level ? null : $this->thankYouPath($form);
         if ($thankYou !== null) {
             return $this->unlessLost($request, redirect()->to($thankYou, 303), $level, $carried);
         }
@@ -240,10 +243,24 @@ final readonly class FormSubmissionController
             $thanks->setTargetUrl($form)->setStatusCode(302);
             $this->sendFailed($thanks, $carried);
         };
-        // nothing is left to roll back once the connection dropped, so a callback would never run
-        DB::transactionLevel() < $level ? $lost() : DB::afterRollBack($lost);
+        // the connection dropped already: the answer is made now, and the transaction ends with it
+        if (DB::transactionLevel() < $level) {
+            $lost();
+            self::answersLoss();
+        } else {
+            DB::afterRollBack($lost);
+        }
 
         return $thanks;
+    }
+
+    /** The visitor hears here that nothing was saved, so a request whose connection dropped keeps this answer. */
+    private static function answersLoss(): void
+    {
+        $connection = DB::connection();
+        if ($connection instanceof TrackedPostgresConnection) {
+            $connection->answerLoss();
+        }
     }
 
     /**
@@ -265,38 +282,6 @@ final readonly class FormSubmissionController
         return back()->withInput()->withErrors([
             'form' => __('forms.rate_limited', ['seconds' => RateLimiter::availableIn($throttle)]),
         ]);
-    }
-
-    /**
-     * A post another website sent: the browser says so (`Sec-Fetch-Site: cross-site`), or names an
-     * origin whose host is not this one. A missing header or `Origin: null` names no website: let through,
-     * except after `Sec-Fetch-Site: same-site`, which must name one of this website's own hosts.
-     */
-    private function fromAnotherSite(StoreLeadRequest $request, int $siteId): bool
-    {
-        $fetchSite = strtolower((string) $request->headers->get('Sec-Fetch-Site'));
-        if ($fetchSite === 'cross-site') {
-            return true;
-        }
-        $origin = trim((string) $request->headers->get('Origin'));
-        $opaque = $origin === '' || strtolower($origin) === 'null';
-        $host = $opaque ? null : parse_url($origin, PHP_URL_HOST);
-
-        if ($fetchSite === 'same-site') {
-            // A sibling page (another website under the same base, which may hide itself behind
-            // `Origin: null`): only one of this website's own hosts is let through.
-            return ! is_string($host) || ! ($this->isThisHost($host, $request) || $this->sites->resolve($host)?->siteId === $siteId);
-        }
-        if ($opaque) {
-            return false;
-        }
-
-        return ! is_string($host) || ! $this->isThisHost($host, $request);
-    }
-
-    private function isThisHost(string $host, StoreLeadRequest $request): bool
-    {
-        return strcasecmp(rtrim($host, '.'), rtrim($request->getHost(), '.')) === 0;
     }
 
     /** Where a refused post goes back to: the page it came from when that page is on this host, else the home page. */

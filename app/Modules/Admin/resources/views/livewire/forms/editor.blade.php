@@ -52,8 +52,9 @@
 
     @if (count($langBar) > 1)
         {{-- The language bar (board 15, the editors' shared bar): the language open and how far every other is
-             written; another opens in this editor with its own link, through the unsaved-changes question. --}}
-        <x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" focus="bm-name" />
+             written; another opens in this editor with its own link, through the unsaved-changes question. With
+             «Dịch sang N ngôn ngữ» / «Dịch bản X», or «Dịch — đang khóa» and its band under the bar. --}}
+        @include('admin::partials.ai-lang-bar', ['focus' => 'bm-name', 'planOn' => $langManage !== null, 'glyph' => 'size-[1.15em] shrink-0', 'lockUnder' => true, 'sourceLine' => $aiSourceLine])
     @endif
 
     <div class="flex flex-wrap items-start gap-4">
@@ -63,7 +64,7 @@
                 <div class="{{ $head }}"><h2 id="bm-s1" class="{{ $h2 }}">{{ __('form_builder.card_general') }}</h2></div>
                 <div class="flex min-w-0 flex-col gap-4 p-4">
                     <div>
-                        <label for="bm-name" class="{{ $lab }}">{{ __('form_builder.name_label') }} <span class="text-danger-text" aria-hidden="true">*</span>@if ($multiLang)<x-bs-admin::lang-chip :code="$locale" class="ms-auto" />@endif</label>
+                        <label for="bm-name" class="{{ $lab }}">{{ __('form_builder.name_label') }} <span class="text-danger-text" aria-hidden="true">*</span>@if ($multiLocale)<x-bs-admin::lang-chip :code="$locale" class="ms-auto" />@endif</label>
                         <input id="bm-name" type="text" class="field {{ $in }}" wire:model.blur="name" maxlength="200" dir="{{ $textDir }}" lang="{{ $locale }}" @unless ($translating) required @endunless
                             placeholder="{{ $translating ? $src['name'] : __('form_builder.name_placeholder') }}" @if ($err('name')) aria-invalid="true" @endif
                             aria-describedby="@if ($err('name'))bm-name-e @endif bm-name-h" @if ($isNew && $ulid === null) autofocus @endif>
@@ -147,7 +148,7 @@
                                     <div id="bm-fe-{{ $key }}" class="flex flex-col gap-3 border-t border-dashed border-border-strong bg-surface-muted px-4 pb-4 pt-3" wire:sort:ignore>
                                         <div class="grid gap-4 min-[600px]:grid-cols-2">
                                             <div>
-                                                <label for="bm-l-{{ $key }}" class="{{ $lab }}">{{ __('form_builder.field_label') }} <span class="text-danger-text" aria-hidden="true">*</span>@if ($multiLang)<x-bs-admin::lang-chip :code="$locale" class="ms-auto" />@endif</label>
+                                                <label for="bm-l-{{ $key }}" class="{{ $lab }}">{{ __('form_builder.field_label') }} <span class="text-danger-text" aria-hidden="true">*</span>@if ($multiLocale)<x-bs-admin::lang-chip :code="$locale" class="ms-auto" />@endif</label>
                                                 <input id="bm-l-{{ $key }}" type="text" class="field {{ $in }}" wire:model.blur="fields.{{ $i }}.label" maxlength="200" dir="{{ $textDir }}" lang="{{ $locale }}" @unless ($translating) required @endunless
                                                     placeholder="{{ $translating ? ($src['labels'][$key] ?? '') : __('form_builder.field_label_placeholder') }}" @if ($labelBad) aria-invalid="true" aria-describedby="bm-l-{{ $key }}-e" @endif>
                                                 @if ($labelBad)
@@ -229,7 +230,7 @@
                                         @endif
                                         @if (\App\Modules\Forms\Support\FormFieldTypes::isChoice($f['type']))
                                             <div>
-                                                <label for="bm-o-{{ $key }}" class="{{ $lab }}">{{ __('form_builder.choices_label') }}@if ($multiLang)<x-bs-admin::lang-chip :code="$locale" class="ms-auto" />@endif</label>
+                                                <label for="bm-o-{{ $key }}" class="{{ $lab }}">{{ __('form_builder.choices_label') }}@if ($multiLocale)<x-bs-admin::lang-chip :code="$locale" class="ms-auto" />@endif</label>
                                                 <textarea id="bm-o-{{ $key }}" rows="4" class="{{ $in }} py-2 text-body" wire:model.blur="fields.{{ $i }}.choices" dir="{{ $textDir }}" lang="{{ $locale }}"
                                                     placeholder="{{ $translating ? ($src['choices'][$key] ?? '') : __('form_builder.choices_placeholder') }}" @if ($choicesBad) aria-invalid="true" aria-describedby="bm-o-{{ $key }}-e" @endif></textarea>
                                                 @if ($choicesBad)
@@ -338,7 +339,7 @@
                             @endif
                             @if ($thanks['state'] === 'live' && $thanks['path'] !== null)
                                 <p id="bm-thp-h" class="{{ $hint }}">
-                                    {{ $multiLang ? __('form_builder.thanks_page_go_lang', ['lang' => $langName]) : __('form_builder.thanks_page_go') }}
+                                    {{ $multiLocale ? __('form_builder.thanks_page_go_lang', ['lang' => $langName]) : __('form_builder.thanks_page_go') }}
                                     <a href="{{ $thanks['path'] }}" target="_blank" rel="noopener" class="font-semibold text-primary-text underline underline-offset-2 [overflow-wrap:anywhere]">{{ $thanks['path'] }}</a>.
                                     {{ __('form_builder.thanks_page_only') }}
                                 </p>
@@ -349,7 +350,7 @@
                         </div>
                     @endif
                     <div>
-                        <label for="bm-thx" class="{{ $lab }}">{{ $afterPage ? __('form_builder.success_label_fallback') : __('form_builder.success_label') }}@if ($multiLang)<x-bs-admin::lang-chip :code="$locale" class="ms-auto" />@endif</label>
+                        <label for="bm-thx" class="{{ $lab }}">{{ $afterPage ? __('form_builder.success_label_fallback') : __('form_builder.success_label') }}@if ($multiLocale)<x-bs-admin::lang-chip :code="$locale" class="ms-auto" />@endif</label>
                         <textarea id="bm-thx" rows="3" class="{{ $in }} py-2 text-body" wire:model.blur="success" maxlength="1000" dir="{{ $textDir }}" lang="{{ $locale }}"
                             placeholder="{{ $translating && $src['success'] !== '' ? $src['success'] : __('form_builder.success_placeholder') }}" @if ($err('success')) aria-invalid="true" aria-describedby="bm-thx-e" @endif></textarea>
                         @if ($err('success'))
@@ -458,7 +459,7 @@
         </aside>
     </div>
 
-    <x-bs-admin::save-bar :changes="$changes" :invalid="$invalid" live first-error="bm-first-error" />
+    <x-bs-admin::save-bar :changes="$changes" :invalid="$invalid" :confirm="$unchecked" live first-error="bm-first-error" />
     <x-bs-admin::unsaved-dialog :count="$changes" :label="$title" save="save" discard="resetChanges" :body="$leave"
         :save-label="__('form_builder.leave_save')" :discard-label="__('form_builder.leave_discard')" />
     <x-bs-admin::toast :message="$toastMsg" :tone="$toastTone" :seq="$toastSeq" :sticky="$toastTone === 'info'" dismiss="closeToast" :undo="$removed !== null || $switchUndo !== null ? 'undoLast' : null" />

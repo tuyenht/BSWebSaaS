@@ -34,8 +34,9 @@ function csrfToken() {
  * @param {string} editor.leaveUrl
  * @param {'entry'|'product'} editor.kind
  * @param {string} editor.ulid the item open in this editor
- * @param {(others: {name: string, since: string}[]) => void} [editor.onOthers] told after every answered
- *   beat; `since` is an ISO time in the website's own time zone
+ * @param {(others: {name: string, since: string}[], mark: string|null) => void} [editor.onOthers] told after
+ *   every answered beat; `since` is an ISO time in the website's own time zone, `mark` changes when what is
+ *   stored of the item does (a page or a post only; null for a product, and when the beat was refused)
  * @returns {{ stop: () => void }}
  */
 export function editPresence({ beatUrl, leaveUrl, kind, ulid, onOthers = () => {} }) {
@@ -99,13 +100,13 @@ export function editPresence({ beatUrl, leaveUrl, kind, ulid, onOthers = () => {
             window.bsSessionTouch?.(response); // it renewed the sign-in: the session dialog counts from here
             if (!response.ok) {
                 if (request === mine && REFUSED.includes(response.status)) {
-                    onOthers([]);
+                    onOthers([], null);
                 }
                 return;
             }
-            const { others } = await response.json();
+            const { others, mark = null } = await response.json();
             if (request === mine && Array.isArray(others)) {
-                onOthers(others);
+                onOthers(others, mark);
             }
         } catch {
             // silent: the next beat tries again

@@ -7,9 +7,12 @@ namespace App\Modules\Admin\Livewire\Categories;
 use App\Modules\Admin\Livewire\Concerns\EditsBlockList;
 use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Navigation\MenuPlace;
+use App\Modules\Admin\Support\Builder\FormBlockIds;
 use App\Modules\Admin\Support\Categories\CategoryBands;
 use App\Modules\Admin\Support\Categories\CategorySections;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Cms\Actions\Taxonomies\SetCategoryLayoutBlocks;
 use App\Modules\Cms\Exceptions\LayoutBlocksRejectedException;
 use App\Modules\Cms\Exceptions\TaxonomyChangeRejectedException;
@@ -115,10 +118,10 @@ final class BandEditor extends Component
             return;
         }
         if ($e instanceof ModelNotFoundException) {
-            $this->toast(__('categories.band_gone'), 'error');
+            $this->toast($this->words('band_gone'), 'error');
             $stopPropagation();
         } elseif ($e instanceof TaxonomyChangeRejectedException && $e->reason === 'section_invalid') {
-            $this->toast(__('categories.band_err_moved'), 'error');
+            $this->toast($this->words('band_err_moved'), 'error');
             $stopPropagation();
         }
     }
@@ -130,6 +133,7 @@ final class BandEditor extends Component
         $this->slotName = $slot;
         $category = $this->category();
         Gate::authorize('update', $category);
+        app(MenuPlace::class)->put($this->sectionKey, MenuPlace::TAXONOMY);
         // the language is fixed as the screen opens: one turned off meanwhile never takes this layout
         $locales = app(SiteLocale::class);
         if (! in_array($this->locale, $locales->enabled(), true)) {
@@ -162,6 +166,7 @@ final class BandEditor extends Component
         array_splice($blocks, $index, 1);
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->closePickSearch();
         if ($this->openBlock !== null) {
             $this->openBlock = match (true) {
                 $this->openBlock === $index => null,
@@ -220,19 +225,20 @@ final class BandEditor extends Component
             if ($why !== '') {
                 $this->addError('blocks', $why);
             }
-            $this->toast(__(match ($e->reason) {
-                'version_stale' => 'categories.band_err_stale',
-                'section_invalid' => 'categories.band_err_moved',
-                'locale_invalid' => 'categories.band_err_lang_off',
-                'blocks_invalid', 'blocks_too_many' => 'categories.band_err_body',
-                'outside_category_limits' => 'categories.reason_outside_category_limits',
-                'section_read_only' => 'categories.reason_section_read_only',
-                default => 'categories.band_err_generic',
+            $this->toast($this->words(match ($e->reason) {
+                'version_stale' => 'band_err_stale',
+                'section_invalid' => 'band_err_moved',
+                'locale_invalid' => 'band_err_lang_off',
+                'blocks_invalid', 'blocks_too_many' => 'band_err_body',
+                'outside_category_limits' => 'reason_outside_category_limits',
+                'section_read_only' => 'reason_section_read_only',
+                'products_read_only' => 'reason_products_read_only',
+                default => 'band_err_generic',
             }), 'error');
 
             return false;
         } catch (AuthorizationException) {
-            $this->toast(__('categories.band_err_cannot'), 'error');
+            $this->toast($this->words('band_err_cannot'), 'error');
 
             return false;
         }
@@ -248,7 +254,7 @@ final class BandEditor extends Component
         if (! $this->save()) {
             return;
         }
-        session()->flash(self::FLASH, __('categories.band_saved_back', ['band' => $this->bandLabel(), 'name' => $this->categoryName]));
+        session()->flash(self::FLASH, $this->words('band_saved_back', ['band' => $this->bandLabel(), 'name' => $this->categoryName]));
         $this->redirect($this->backUrl(), navigate: true);
     }
 
@@ -269,10 +275,11 @@ final class BandEditor extends Component
 
     public function render(): View
     {
+        $this->nameBlocks();
         $schemas = $this->schemas();
         $buttonPanel = $this->buttonPanel($schemas);
         $siteLocales = app(SiteLocale::class);
-        $title = __('categories.band_editor_title', ['band' => $this->bandLabel(), 'name' => $this->categoryName]);
+        $title = $this->words('band_editor_title', ['band' => $this->bandLabel(), 'name' => $this->categoryName]);
 
         return view('admin::livewire.categories.band-editor', [
             'title' => $title,
@@ -290,7 +297,6 @@ final class BandEditor extends Component
             'schemas' => $schemas,
             'urls' => app(MediaUrlResolver::class),
             'blockImageUrls' => $this->resolveBlockImageUrls($schemas),
-            'goneProducts' => $this->goneProductKeys(),
             'looks' => $this->looks(),
             'schemeColours' => $this->schemeColours(),
             'support' => app(SupportSession::class)->active(),
@@ -414,6 +420,7 @@ final class BandEditor extends Component
         $this->blocks = $this->layoutForEditor($this->normalizeBlocks($shown));
         $this->openBlock = null;
         $this->lookSplit = [];
+        $this->closePickSearch();
         $main = app(SiteLocale::class)->default();
         $names = TaxonomyTranslation::query()->where('taxonomy_id', $category->id)->pluck('name', 'locale')->all();
         $this->categoryName = Cast::string($names[$main] ?? (reset($names) ?: ''));
@@ -437,6 +444,16 @@ final class BandEditor extends Component
         return Cast::string(__($this->slotName === 'before_list' ? 'categories.ui_band_top' : 'categories.ui_band_bot'));
     }
 
+    /**
+     * A text of the categories screens, in the words of the category's own section.
+     *
+     * @param  array<string, string|int>  $replace
+     */
+    private function words(string $key, array $replace = []): string
+    {
+        return SectionWords::text($this->sectionKey, 'categories.'.$key, $replace);
+    }
+
     private function backUrl(): string
     {
         return route('admin.taxonomies.index', ['section' => $this->sectionKey, 'open' => $this->ulid]);
@@ -444,7 +461,7 @@ final class BandEditor extends Component
 
     private function hash(): string
     {
-        return hash('xxh128', (string) json_encode($this->blocks));
+        return hash('xxh128', (string) json_encode(FormBlockIds::drop($this->blocks)));
     }
 
     private function toast(string $message, string $tone = 'success'): void

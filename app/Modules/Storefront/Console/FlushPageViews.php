@@ -7,6 +7,7 @@ namespace App\Modules\Storefront\Console;
 use App\Modules\Shared\Support\SiteTallyFlush;
 use App\Modules\Storefront\Models\PageViewDaily;
 use App\Modules\Storefront\Support\PageViewCounter;
+use App\Modules\Storefront\Support\PageViewStart;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
@@ -18,11 +19,18 @@ use Illuminate\Support\Facades\DB;
  * runs the buffer (--batch websites at a time, nothing lost or written twice, one failing website
  * never stopping the others); this command writes one website's views: summed per calendar day of
  * the website (its own timezone), then added to its rows with ONE upsert inside its tenant context
- * (RLS) — views add up, never overwrite. Scheduled every five minutes (routes/console.php).
+ * (RLS) — views add up, never overwrite. Scheduled every five minutes (routes/console.php). The first
+ * run on an installation also writes down when counting began (PageViewStart), visitors or not.
  *
- * One run at a time: «nothing lost or written twice» holds for a run alone. The schedule keeps to that;
- * do not start one by hand beside it. A connection lost while a website's rows are being committed
- * leaves the outcome unknown: its views go back to the buffer and may then be counted twice.
+ * One run at a time: «nothing lost or written twice» holds for a run alone that comes to its end. The
+ * schedule keeps to that for 30 minutes, when its overlap lock lapses: a run longer than that can be
+ * joined by a second one. Do not start one by hand beside it. Exceptions within one run: killed
+ * between the moment it starts to write a website's views and the moment it clears them, it loses that
+ * website's views of those minutes unless they were already committed (the next run drops them); a write that
+ * fails while Valkey is down as well cannot put its views back, and they are lost; Valkey failing as it
+ * hands over or takes back a website's views can lose them the same way; and a
+ * connection lost while a website's rows are being committed leaves the outcome unknown: its views go
+ * back to the buffer and may then be counted twice.
  */
 final class FlushPageViews extends Command
 {
@@ -35,6 +43,7 @@ final class FlushPageViews extends Command
     public function handle(Tenancy $tenancy, PageViewCounter $counter, SiteTallyFlush $flush, SiteTime $time): int
     {
         $batch = max(1, is_numeric($this->option('batch')) ? (int) $this->option('batch') : 500);
+        PageViewStart::mark();
 
         ['rows' => $rows, 'sites' => $sites, 'failed' => $failed, 'gone' => $gone] = $flush->run(
             $counter->buffer,

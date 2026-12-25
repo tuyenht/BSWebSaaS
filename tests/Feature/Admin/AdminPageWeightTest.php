@@ -6,6 +6,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 
 /*
@@ -77,7 +78,12 @@ it('keeps the post editor within its page weight', function (): void {
         // 323.8 KB with «Chưa mở được trang» (board 01) on every admin page: its title, line and two buttons
         // then the look panel's text sizes (board 01) on every admin page: the four sizes from one row, the button back
         // to the website's size and the «Theo máy» tile (5.3 KB)
-        ->and($weight['kb'])->toBeLessThanOrEqual(329.8)
+        // and the support desk's channels at the end of «Hướng dẫn», on every screen that has one (1.3 KB)
+        // 331.1 KB before «… đang sửa bài này» (board 07) on a saved post: its strip and the sentences its script says (1.7 KB)
+        // 333.6 KB before the cards of «Văn bản» (board 07): not drawn here, but the form carries their empty fields (1.3 KB)
+        // 334.9 KB before the AI writer's place in the text tab, empty where it is off (0.4 KB)
+        // 335.6 KB before the side menu opens the group of the post being edited and marks its list (0.4 KB)
+        ->and($weight['kb'])->toBeLessThanOrEqual(336.2)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
         // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>;
@@ -88,5 +94,29 @@ it('keeps the post editor within its page weight', function (): void {
         // line when «Xoá và thoát» could not reach the server (template, line, icon and words: 5 elements)
         // 10 more with the card of a page that could not be opened (two groups, title, line, buttons and icon)
         // 19 more with the look panel's text sizes (10) and its «Theo máy» tile (9)
-        ->and($weight['elements'])->toBeLessThanOrEqual(1532);
+        // 5 more with the support desk's channels at the end of «Hướng dẫn»: the heading, the list and one row per channel that is set
+        // 7 more with «… đang sửa bài này» (two boxes, head, line, icon and its shared copy; none per person)
+        // 3 more with the groups that turn the form off when the plan does not give the post's section
+        ->and($weight['elements'])->toBeLessThanOrEqual(1547);
+});
+
+it('adds only a button and the hidden card to the post editor where the AI writer is on and not opened', function (): void {
+    $ulid = app(Tenancy::class)->enter(1, fn () => Entry::query()->where('type', 'post')->value('ulid'));
+    $page = function () use ($ulid): array {
+        app()->forgetScopedInstances();
+        $html = (string) $this->actingAs($this->member)->get("http://a.test/admin/content/{$ulid}/edit")->assertOk()->getContent();
+
+        return [adminPageWeight($html), str_contains($html, 'id="entry-ai-write"')];
+    };
+    [$off, $none] = $page();
+    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key', 'bs-ai.write_post.enabled' => true]);
+    aiWordsPlan(10_000);
+    DB::connection('pgsql_admin')->table('site_features')->upsert([['site_id' => 1, 'feature_key' => 'ai.write_post', 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]], ['site_id', 'feature_key'], ['value', 'updated_at']);
+    [$on, $button] = $page();
+
+    // the button and its icon, the icon's shared copy, and the empty post's card (icon, two lines, button), hidden
+    // in a post with text (3.4 KB); the panel comes at the first press
+    expect([$none, $button])->toBe([false, true])
+        ->and($on['kb'] - $off['kb'])->toBeLessThanOrEqual(3.6)
+        ->and($on['elements'] - $off['elements'])->toBeLessThanOrEqual(16);
 });

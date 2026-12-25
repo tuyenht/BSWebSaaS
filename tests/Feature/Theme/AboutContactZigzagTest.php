@@ -362,6 +362,9 @@ describe('zigzag list', function (): void {
 
             $component = app(EntryGridComponent::class);
             $base = ['taxonomy_slug' => 'nang-luc', 'limit' => 6, 'locale' => 'vi'];
+            // the first list of a request also reads what is kept for the request (the website's languages, for
+            // the links); the two looks compared here both come after it
+            $component->data($base + ['variant' => 'icon-cards']);
             $zigzag = null;
             $zigzagQueries = countQueries(function () use ($component, $base, &$zigzag): void {
                 $zigzag = $component->data($base + ['variant' => 'zigzag']);

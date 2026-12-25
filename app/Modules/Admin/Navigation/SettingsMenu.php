@@ -7,7 +7,7 @@ namespace App\Modules\Admin\Navigation;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\SiteOwner;
 use App\Modules\Admin\Support\TenantMailer;
-use App\Modules\Billing\Support\CheckoutSwitch;
+use App\Modules\Billing\Policies\CustomerBillingPolicy;
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -146,6 +146,9 @@ final class SettingsMenu
     private static function platform(): array
     {
         return [
+            self::group('platform', [
+                self::item('system-info', 'platform.settings.general', 'admin.system_info', 'ri-information-2'),
+            ]),
             self::group('ops', [
                 self::item('system-email', 'platform.settings.email', 'admin.system_email', 'ri-mail-send'),
                 self::item('system-social', 'platform.settings.social', 'admin.system_social', 'ri-shield-user'),
@@ -198,6 +201,7 @@ final class SettingsMenu
             $domains ? self::item('domains', 'admin.settings.domains', 'admin.domains', 'ri-global') : null,
             $manage ? self::item('email', 'admin.settings.email', 'admin.email_settings', 'ri-mail-send') : null,
             $manage ? self::item('social', 'admin.settings.social', 'admin.social_login', 'ri-shield-user') : null,
+            $manage ? self::item('quota', 'admin.settings.plan-usage', 'admin.pu.title', 'ri-sparkling-2') : null,
             $billing ? self::item('billing', 'admin.billing.index', 'admin.bl.title', 'ri-bank-card') : null,
         ]);
         $groups[] = self::group('advanced', [
@@ -209,14 +213,15 @@ final class SettingsMenu
 
     /**
      * Whether «Thanh toán & hóa đơn» is listed: for who may read what the website pays, once there is something
-     * to pay (an order, or customers may open one); never on the console, which has no website.
+     * to pay (an order, or customers may open one); never on the console, which has no website. The member's
+     * permissions, already read for this page, are asked first: only who holds this one costs a query.
      */
     private static function billing(): bool
     {
         $user = auth()->user();
 
-        return $user instanceof User && app(CurrentSite::class)->hasId() && Gate::allows('view', CustomerBilling::class)
-            && (CheckoutSwitch::enabled() || app(CustomerBilling::class)->hasOrders($user));
+        return $user instanceof User && app(CurrentSite::class)->hasId() && $user->can(CustomerBillingPolicy::PERMISSION)
+            && app(CustomerBilling::class)->onMenu($user);
     }
 
     /**

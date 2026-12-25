@@ -1,15 +1,20 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\ButtonActions;
+use App\Modules\Cms\Actions\OpenLegalDocumentSection;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Js;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -127,7 +132,7 @@ it('shows a problem only once the field is left, and an unsafe link at once', fu
             ->call('setButtonField', '0.props.button_url', 'url', 'facebook')
             ->assertSee('Liên kết chưa đúng: cần bắt đầu bằng https://')
             ->call('setButtonField', '0.props.button_url', 'url', 'javascript:alert(1)')
-            ->assertSee('không an toàn nên sẽ bị chặn')
+            ->assertSee('Địa chỉ này không dùng được. Hãy dán địa chỉ bắt đầu bằng https://')
             ->call('setButtonField', '0.props.button_url', 'url', 'https://facebook.com/tencongty')
             // no problem left under the control (the builder around it holds live lines of its own)
             ->assertDontSeeHtml('class="btn-act__err"')
@@ -141,21 +146,31 @@ it('shows a problem only once the field is left, and an unsafe link at once', fu
     });
 });
 
-it('sorts an older address into its kind with the note, and keeps it until changed', function (): void {
+it('sorts an older address into its kind without a word, and keeps it until changed', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $page = actionPage('Liên hệ', '/lien-he');
 
         $c = actionBuilder()
             ->set('blocks', [['type' => 'hero', 'props' => ['cta_label' => 'Liên hệ', 'cta_url' => '/lien-he', 'cta2_label' => 'Zalo', 'cta2_url' => 'https://zalo.me/0915668383']]])
-            ->assertSee('Nút này có liên kết cũ “/lien-he” nên đã được tự xếp vào kiểu “Mở trang trong website”. Chưa đúng thì bấm “Đổi”.')
-            ->assertSee('Nút này có liên kết cũ “https://zalo.me/0915668383” nên đã được tự xếp vào kiểu “Nhắn Zalo”.')
-            ->assertSee('Liên hệ');
+            ->assertSee('Mở trang trong website')
+            ->assertSee('Nhắn Zalo')
+            ->assertDontSee('Nút này có liên kết cũ');
 
         // confirming the sorted kind keeps the address, now as the page it opens
         $c->call('setButtonKind', '0.props.cta_url', 'page')
             ->assertSet('blocks.0.props.cta_url_do', ['k' => 'page', 'page' => $page->ulid])
             ->assertSet('blocks.0.props.cta_url', null)
-            ->assertDontSee('Nút này có liên kết cũ “/lien-he”');
+            ->assertDontSee('Nút này có liên kết cũ');
+    });
+});
+
+it('says how an older address was sorted when it opens no page of the website', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        actionPage('Liên hệ', '/lien-he');
+
+        actionBuilder()
+            ->set('blocks', [['type' => 'hero', 'props' => ['cta_label' => 'Bảng giá', 'cta_url' => '/bang-gia-cu']]])
+            ->assertSee('Nút này có liên kết cũ “/bang-gia-cu” nên đã được tự xếp vào kiểu “Mở trang trong website”. Chưa đúng thì bấm “Đổi”.');
     });
 });
 
@@ -186,6 +201,53 @@ it('finds a page or post by name, ignoring marks, and takes only one of this sit
             ->assertSee('Địa chỉ trang tự cập nhật khi trang đổi tên, nút không bị hỏng.')
             ->call('keepButtonPage', '0.props.button_url')
             ->assertDontSee('Giữ trang đang chọn');
+    });
+});
+
+it('offers only the pages and posts whose version in this language visitors may read', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $open = actionPage('Trang đã đăng', '/da-dang');
+        $draft = actionPage('Thông báo nội bộ', '/thong-bao-noi-bo', 'post');
+        $draft->translations()->update(['status' => 'draft']);
+
+        actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A', 'button_url_do' => ['k' => 'page'], 'button2_label' => 'B', 'button2_url_do' => ['k' => 'tel']]]])
+            ->assertSee('Trang đã đăng')
+            ->assertDontSee('Thông báo nội bộ')
+            ->call('pickButtonPage', '0.props.button_url', $draft->ulid)
+            ->assertSet('blocks.0.props.button_url_do', ['k' => 'page'])
+            ->call('pickButtonPage', '0.props.button_url', $open->ulid)
+            ->assertSet('blocks.0.props.button_url_do', ['k' => 'page', 'page' => $open->ulid]);
+    });
+});
+
+it('offers no document of a section the plan has closed, and keeps showing the one a button already leads to', function (): void {
+    $plan = static fn (string $on) => DB::connection('pgsql_admin')->table('site_features')->upsert(
+        [['site_id' => 1, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => $on, 'created_at' => now(), 'updated_at' => now()]],
+        ['site_id', 'feature_key'],
+        ['value', 'updated_at'],
+    );
+    $plan('true');
+    $ulid = app(Tenancy::class)->enter(1, function (): string {
+        app(OpenLegalDocumentSection::class)->handle();
+        $document = actionPage('Nghị định mẫu', '/nghi-dinh-mau', 'post');
+        $document->assignCategories([(int) ContentSection::query()->where('key', LegalDocumentSection::KEY)->sole()->taxonomy_id]);
+        expect(app(ButtonActions::class)->mayPick((string) $document->ulid, 'vi'))->toBeTrue()
+            // written in one language only: a page in another has no such document to lead to
+            ->and(app(ButtonActions::class)->mayPick((string) $document->ulid, 'en'))->toBeFalse();
+
+        return (string) $document->ulid;
+    });
+
+    $plan('false');
+    app()->forgetScopedInstances();
+    app(Tenancy::class)->enter(1, function () use ($ulid): void {
+        expect(app(ButtonActions::class)->mayPick($ulid, 'vi'))->toBeFalse();
+
+        actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A', 'button_url_do' => ['k' => 'page', 'page' => $ulid]]]])
+            ->assertSee('Nghị định mẫu')
+            ->assertSet('blocks.0.props.button_url_do', ['k' => 'page', 'page' => $ulid]);
     });
 });
 
@@ -340,7 +402,8 @@ it('works on the buttons of list items too', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         actionBuilder()
             ->set('blocks', [['type' => 'quick_links', 'props' => ['items' => [['icon' => 'phone', 'label' => 'Gọi', 'url' => 'tel:0915668383']]]]])
-            ->assertSee('Nút này có liên kết cũ “tel:0915668383” nên đã được tự xếp vào kiểu “Gọi điện”.')
+            ->assertSee('Gọi điện')
+            ->assertDontSee('Nút này có liên kết cũ')
             ->call('setButtonField', '0.props.items.0.url', 'phone', '0915 668 383')
             ->assertSet('blocks.0.props.items.0.url_do', ['k' => 'tel', 'phone' => '0915 668 383'])
             ->assertSet('blocks.0.props.items.0.url', null)
@@ -602,6 +665,53 @@ it('hides the file dialog in the browser first, then clears it without drawing a
     });
 });
 
+it('encodes every value the panel writes into a call', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $this->actingAs(actionEditor());
+        $path = "0.props.items.a'\"<b>.cta_url";
+        $name = "x'\"<b>&#039;y";
+        $row = ['label' => 'Nhãn', 'title' => 'Tên', 'meta' => '', 'icon' => 'ri-hashtag'];
+        $page = ['page' => null, 'pageShown' => '', 'query' => '', 'results' => [$row + ['ulid' => $name]]];
+        $phone = ['sitePhone' => '0915 668 383', 'siteSame' => false];
+        $calls = [];
+        foreach ([
+            ['kind' => 'page', 'searching' => false] + $page,
+            ['kind' => 'page', 'searching' => true, 'value' => ['page' => 'P']] + $page,
+            ['kind' => 'url'],
+            ['kind' => 'anchor', 'anchors' => [$row + ['id' => $name]]],
+            ['kind' => 'tel'] + $phone,
+            ['kind' => 'zalo'] + $phone,
+            ['kind' => 'mail'],
+            ['kind' => 'file', 'file' => null],
+            ['kind' => 'file', 'file' => null, 'value' => ['media' => 'M']],
+        ] as $view) {
+            $html = view('admin::livewire.entries.partials.button-action', ['button' => $view + [
+                'path' => $path, 'fid' => 'f', 'id' => 'btn-act-f', 'label' => 'A', 'icon' => 'ri-link', 'open' => true,
+                'auto' => false, 'raw' => '', 'value' => [], 'error' => null,
+            ]])->render();
+            preg_match_all('~\swire:(?:click|blur)="([^"]*)"~', $html, $found);
+            foreach ($found[1] as $value) {
+                $calls[] = html_entity_decode($value, ENT_QUOTES | ENT_HTML5);
+            }
+        }
+
+        $names = [];
+        foreach ($calls as $call) {
+            // with its quoted texts taken out, a call is its name and the places of its values
+            $bare = preg_replace("~'(?:[^'\\\\]|\\\\.)*'~", '§', $call);
+            expect($bare)->toMatch('~\A\w+\(§(?:, (?:§|\$event\.target\.value))*\)\z~u')
+                ->and($call)->toContain('('.Js::from($path));
+            $names[] = Str::before($call, '(');
+        }
+        expect(array_values(array_unique($names)))->toEqualCanonicalizing([
+            'setButtonKind', 'searchButtonPage', 'touchButton', 'pickButtonPage', 'keepButtonPage', 'setButtonField',
+            'toggleButtonBlank', 'pickButtonAnchor', 'useSitePhone', 'openButtonFilePicker', 'clearButtonFile',
+        ])
+            ->and($calls)->toContain('pickButtonAnchor('.Js::from($path).', '.Js::from($name).')')
+            ->toContain('pickButtonPage('.Js::from($path).', '.Js::from($name).')');
+    });
+});
+
 it('changes no block for a button path whose index has a leading zero', function (string $path): void {
     app(Tenancy::class)->enter(1, function () use ($path): void {
         $c = Livewire::actingAs(actionEditor())->test(Editor::class)->set('blocks', [
@@ -619,3 +729,20 @@ it('changes no block for a button path whose index has a leading zero', function
     'the block of an item' => ['01.props.items.0.url'],
     'the item' => ['1.props.items.00.url'],
 ]);
+
+it('gives the "view all" button of a list block the same control, its words typed once', function (string $type): void {
+    app(Tenancy::class)->enter(1, function () use ($type): void {
+        $c = actionBuilder()
+            ->set('blocks', [['type' => $type, 'props' => ['view_all_label' => 'Xem tất cả', 'view_all_url' => 'https://example.com/a']]])
+            ->assertSeeHtml('id="pb-btn-act-0-props-view_all_url"')
+            ->assertSee('Khi bấm nút “Xem tất cả”')
+            ->assertDontSeeHtml('wire:model="blocks.0.props.view_all_url"');
+
+        expect(substr_count($c->html(), '="blocks.0.props.view_all_label"'))->toBe(1);
+
+        $c->call('setButtonKind', '0.props.view_all_url', 'tel')
+            ->call('setButtonField', '0.props.view_all_url', 'phone', '0915668383')
+            ->assertSet('blocks.0.props.view_all_url_do', ['k' => 'tel', 'phone' => '0915668383'])
+            ->assertSet('blocks.0.props.view_all_url', null);
+    });
+})->with(['entry_grid', 'product_grid']);

@@ -49,6 +49,48 @@
     margin: 0 0 0.875rem;
 }
 
+/* What a formatted text holds besides its paragraphs: lists, links, quotes, small headings. */
+.about__text :is(h3, h4) {
+    color: var(--sch-head, var(--color-text-strong));
+    font-weight: 700;
+    line-height: 1.3;
+    margin: 1.25rem 0 0.5rem;
+}
+
+.about__text h3 {
+    font-size: 1.25rem;
+}
+
+.about__text :is(ul, ol, blockquote) {
+    margin: 0 0 0.875rem;
+    padding-left: 1.5rem;
+    color: var(--sch-body, var(--color-text-secondary));
+    line-height: 1.75;
+}
+
+.about__text ul {
+    list-style: disc;
+}
+
+.about__text ol {
+    list-style: decimal;
+}
+
+.about__text :is(li, blockquote) > :is(p, ul, ol):last-child {
+    margin-bottom: 0;
+}
+
+.about__text blockquote {
+    border-left: 4px solid var(--sch-rule, var(--color-primary));
+    font-style: italic;
+}
+
+.about__text a {
+    color: var(--sch-link, var(--color-primary-text));
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
+
 .about__cta {
     display: inline-flex;
     align-items: center;

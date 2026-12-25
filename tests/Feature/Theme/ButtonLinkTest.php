@@ -217,7 +217,7 @@ describe('saving', function (): void {
         app()->setLocale('vi');
         expect(__('entries.err_block_button_page_missing'))->toStartWith('Một')->toEndWith('nút.')
             ->and(__('entries.btn_kind_page'))->toBe('Mở trang trong website')
-            ->and(__('entries.btn_err_url_unsafe'))->toStartWith('Liên kết')
+            ->and(__('entries.btn_err_url_unsafe'))->toStartWith('Địa chỉ này')
             ->and(__('entries.btn_url_new_tab'))->toBe('Mở ở thẻ mới')
             ->and(__('entries.btn_err_file_gone'))->toStartWith('Tệp')->toEndWith('khác.');
     });
@@ -506,4 +506,95 @@ describe('older plain addresses and mail headers', function (): void {
         'data:' => 'data:text/html,evil.example',
         'a tab inside the scheme' => "java\tscript:alert('evil.example')",
     ]);
+});
+
+describe('the "view all" button of a list block', function (): void {
+    // the looks that draw the button without the display settings: the default ones do not
+    $props = static fn (string $type): array => ['variant' => ['entry_grid' => 'news-cards', 'product_grid' => 'overlay'][$type], 'view_all_label' => 'Xem tất cả'];
+    /** @param  array<string, mixed>  $do */
+    $list = static fn (string $type, array $do, array $more = []): array => ['type' => $type, 'props' => $props($type) + ['view_all_url_do' => $do] + $more];
+    $plain = static fn (string $type, string $url): string => buttonHtml($props($type) + ['view_all_url' => $url], $type);
+
+    it('follows its page, and draws no link for a page that is gone, a draft or not in the language of the page', function (string $type) use ($list, $props): void {
+        app(Tenancy::class)->enter(1, function () use ($type, $list, $props): void {
+            $page = buttonPage('tin-tuc', '/tin-tuc');
+            $block = $list($type, ['k' => 'page', 'page' => $page->ulid], ['view_all_url' => '/dia-chi-cu']);
+            $html = static function (string $locale = 'vi', ?array $other = null) use ($block): string {
+                app()->setLocale($locale);
+
+                return app(BlockRenderer::class)->render(['blocks' => [$other ?? $block]]);
+            };
+
+            expect($html())->toContain('<a class="sf-view-all__link" href="/tin-tuc">Xem tất cả</a>')
+                ->and($html('en'))->not->toContain('sf-view-all')
+                ->and($html('en', ['type' => $type, 'props' => $props($type) + ['view_all_url' => '/news']]))->toContain('<a class="sf-view-all__link" href="/news">');
+
+            SiteRoute::query()->where('entry_id', $page->id)->update(['path' => '/bai-viet']);
+            expect($html())->toContain('href="/bai-viet"');
+
+            $page->delete();
+            expect($html())->not->toContain('sf-view-all');
+
+            $draft = buttonPage('nhap', '/nhap', 'draft');
+            expect(buttonHtml($list($type, ['k' => 'page', 'page' => $draft->ulid])['props'], $type))->not->toContain('sf-view-all');
+        });
+    })->with(['entry_grid', 'product_grid']);
+
+    it('prints what the other buttons print for a new tab and a download', function (string $type) use ($list): void {
+        app(Tenancy::class)->enter(1, function () use ($type, $list): void {
+            $doc = buttonDocument('a/library/ho-so-aaaaaaaaaaaa.pdf');
+            $html = static fn (array $do): string => buttonHtml($list($type, $do)['props'], $type);
+
+            expect($html(['k' => 'url', 'url' => 'https://example.com/a', 'blank' => true]))
+                ->toContain('<a class="sf-view-all__link" href="https://example.com/a" target="_blank" rel="noopener">Xem tất cả<span class="sr-only"> '.__('storefront.new_tab').'</span></a>')
+                ->and($html(['k' => 'file', 'media' => $doc->ulid]))->toMatch('~class="sf-view-all__link" href="[^"]+/a/library/ho-so-aaaaaaaaaaaa\.pdf" download="">Xem tất cả</a>~')
+                ->and($html(['k' => 'tel', 'phone' => '0915 668 383']))->toContain('href="tel:0915668383">Xem tất cả</a>')
+                ->and($html(['k' => 'url', 'url' => '']))->not->toContain('sf-view-all');
+        });
+    })->with(['entry_grid', 'product_grid']);
+
+    it('looks up the pages of every list block on the page at once', function () use ($list): void {
+        app(Tenancy::class)->enter(1, function () use ($list): void {
+            $one = buttonPage('mot', '/mot');
+            $two = buttonPage('hai', '/hai');
+            $routes = static function (array $blocks): int {
+                DB::flushQueryLog();
+                DB::enableQueryLog();
+                app(BlockRenderer::class)->render(['blocks' => $blocks]);
+                $n = count(array_filter(DB::getQueryLog(), static fn (array $q): bool => str_contains($q['query'], 'from "routes" inner join "entries"')));
+                DB::disableQueryLog();
+
+                return $n;
+            };
+            $first = $list('entry_grid', ['k' => 'page', 'page' => $one->ulid]);
+            $second = $list('product_grid', ['k' => 'page', 'page' => $two->ulid]);
+
+            expect($routes([$first]))->toBe(1)
+                ->and($routes([$first, $second, $first, $second]))->toBe(1);
+        });
+    });
+
+    it('opens a plain part of the page, phone or mail as the other buttons do', function (string $type, string $url, string $href) use ($plain): void {
+        expect($plain($type, $url))->toContain('<a class="sf-view-all__link" href="'.$href.'">Xem tất cả</a>');
+    })->with(['entry_grid', 'product_grid'])->with([
+        'a part of the page' => ['#bao-gia', '#bao-gia'],
+        'a phone' => ['tel:0915 668 383', 'tel:0915668383'],
+        'a mail' => ['mailto:a@b.vn', 'mailto:a@b.vn'],
+        'a mail with a subject' => ['MAILTO:a@b.vn?subject=Gia&cc=c@d.vn', 'mailto:a@b.vn?subject=Gia'],
+    ]);
+
+    it('draws no button for a plain address that leads to no safe place, where the same block with a good one draws it', function (string $type, string $url) use ($plain): void {
+        expect($plain($type, $url))->not->toContain('sf-view-all')
+            ->and($plain($type, '/tin-tuc'))->toContain('<a class="sf-view-all__link" href="/tin-tuc">Xem tất cả</a>');
+    })->with(['entry_grid', 'product_grid'])->with(['javascript:alert(1)', '//evil.example', '/\\evil.example', 'www.example.com', 'lien-he', 'sms:0915668383', 'zalo:0915668383', 'mailto:', 'mailto:khong-phai', '#']);
+
+    it('is checked and counted like every other button', function (string $type) use ($list): void {
+        app(Tenancy::class)->enter(1, function () use ($type, $list): void {
+            $errors = static fn (array $do): array => buttonErrors($list($type, $do)['props'], $type);
+
+            expect($errors(['k' => 'page', 'page' => buttonPage('mot', '/mot')->ulid]))->toBe([])
+                ->and($errors(['k' => 'url', 'url' => 'javascript:alert(1)']))->toHaveCount(1)
+                ->and($errors(['k' => 'page', 'page' => '01HZZZZZZZZZZZZZZZZZZZZZZZ']))->toBe([__('entries.err_block_button_page_missing')]);
+        });
+    })->with(['entry_grid', 'product_grid']);
 });

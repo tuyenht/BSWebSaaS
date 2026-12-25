@@ -11,6 +11,7 @@ use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SlideButtons;
 use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
@@ -110,7 +111,7 @@ final readonly class ValidPageJson implements ValidationRule
         }
 
         if (count($value) > self::MAX_BLOCKS) {
-            $fail(__('entries.err_blocks_too_many', ['max' => self::MAX_BLOCKS]));
+            $fail(__('entries.err_blocks_too_many'));
 
             return;
         }
@@ -148,6 +149,13 @@ final readonly class ValidPageJson implements ValidationRule
             if (! is_string($type) || ! $this->registry->has($type) || (! $this->slots && $this->registry->slotOnly($type))) {
                 $shown = is_string($type) ? $type : '?';
                 $fail(__('entries.err_block_unsupported', ['type' => $shown]));
+
+                return;
+            }
+
+            // hidden from visitors is said by `disabled: true` alone: anything else would leave it unclear
+            if (HiddenBlocks::malformed($block)) {
+                $fail(__('entries.err_block_invalid', ['position' => $position]));
 
                 return;
             }
@@ -450,7 +458,8 @@ final readonly class ValidPageJson implements ValidationRule
 
     /**
      * Every `enum` prop (at any depth, through list `of`) holds null or one of its declared options,
-     * compared as strings exactly, and every text prop with a `pattern` holds null or a match. The render side falls back to the default for anything else
+     * compared as strings exactly, every `bool` prop null, true or false, and every text prop with a
+     * `pattern` null or a match. The render side falls back to the default for anything else
      * (SectionProps::choice), so this keeps a stored value honest rather than safe.
      */
     private function choicesValid(mixed $data, mixed $schema): bool
@@ -479,6 +488,11 @@ final readonly class ValidPageJson implements ValidationRule
                 }
 
                 continue;
+            }
+
+            // A tick is on or off; without the key the block draws its own default.
+            if ($type === 'bool' && $value !== null && ! is_bool($value)) {
+                return false;
             }
 
             $of = $spec['of'] ?? null;

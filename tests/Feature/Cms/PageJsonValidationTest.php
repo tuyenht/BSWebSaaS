@@ -227,15 +227,24 @@ it('every author href/src sink in a section partial is a schema-declared url pro
         $blade = (string) file_get_contents($file);
 
         // No unescaped output in a section partial — author props must always render through e().
-        // The ONE exception is the formatted-text block: its `html` prop is sanitized on every write
-        // (the body casts, ADR-19) and prepared by RichHtml before the partial sees it, so the
-        // partial may print exactly that one value raw, once.
+        // The ONE exception is the `html` prop of a block that declares it (listed below by name): it is
+        // sanitized on every write (the body casts, ADR-19) and prepared by RichHtml before the partial
+        // sees it, so the partial may print exactly that one value raw. «Giới thiệu» prints it in its two
+        // places, text and signature, both cut from that value by SectionText::about.
+        $raw = [
+            'richtext_html' => ['$html'],
+            'richtext' => ["trim(\$props['html'])"],
+            'about' => ["\$sfText['body']", "\$sfText['signature']"],
+        ];
+        preg_match_all('/\{!!\s*(.+?)\s*!!\}/s', $blade, $printed);
+        expect($printed[1])->toBe($raw[$type] ?? [], "{$type}.blade: section partials must not use {!! !!} (unescaped author output)")
+            ->and(substr_count($blade, '{!!'))->toBe(count($printed[1]));
         if ($type === 'richtext_html') {
-            expect(substr_count($blade, '{!!'))->toBe(1)
-                ->and($blade)->toContain('{!! $html !!}')
-                ->and($blade)->toContain("\$html = is_string(\$props['html'] ?? null)");
-        } else {
-            expect(str_contains($blade, '{!!'))->toBeFalse("{$type}.blade: section partials must not use {!! !!} (unescaped author output)");
+            expect($blade)->toContain("\$html = is_string(\$props['html'] ?? null)");
+        }
+        if ($type === 'about') {
+            expect(preg_match_all('/\$sfText\s*=(?!=)/', $blade))->toBe(1)
+                ->and($blade)->toContain("\$sfText = is_string(\$props['html'] ?? null) ? \\App\\Modules\\Theme\\Components\\SectionText::about(trim(\$props['html']), \$sfLetter) : null;");
         }
 
         // Top-level author sinks: href/src reading $props['KEY'] must be schema type:url.
@@ -290,13 +299,16 @@ it('rejects a dangerous URL scheme in a contact phone/email/map prop', function 
 });
 
 describe('formatted text (html props)', function (): void {
-    it('declares the html prop type on the formatted-text block only', function (): void {
-        // html is printed without escaping: a second block declaring it would be a second raw sink
-        // the sink sentinel and the write-path test were not written for.
+    it('declares the html prop type on the formatted-text block and the two simple texts only', function (): void {
+        // html is printed without escaping: another block declaring it would be a raw sink the
+        // sink sentinel and the write-path test were not written for. The text of «Văn bản» and «Giới thiệu» keeps
+        // the simple marks alone, so each names the narrower cleaning (`simple`).
         $registry = app(ComponentRegistry::class);
         $declaring = array_values(array_filter($registry->types(), fn (string $type): bool => SchemaHtml::declares($registry->schemaFor($type))));
 
-        expect($declaring)->toBe(['richtext_html'])
+        expect($declaring)->toBe(['richtext', 'about', 'richtext_html'])
+            ->and($registry->schemaFor('richtext')['html'])->toBe(['type' => 'html', 'simple' => true])
+            ->and($registry->schemaFor('about')['html'])->toBe(['type' => 'html', 'simple' => true])
             ->and($registry->schemaFor('richtext_html')['html'])->toBe(['type' => 'html']);
     });
 
@@ -374,3 +386,11 @@ it('passes blocks with other keys once they are numbered, an unknown block kept 
         ->and(validateBlocks($numbered)->passes())->toBeTrue()
         ->and(BlockLists::blocks([$unknown = ['type' => 'not_a_block', 'props' => ['items' => ['k' => 1]]], 'text']))->toBe([$unknown, 'text']);
 });
+
+it('checks the link chosen for the "view all" button of a list block', function (string $type): void {
+    $block = static fn (array $do): array => [['type' => $type, 'props' => ['view_all_label' => 'Xem', 'view_all_url_do' => $do]]];
+
+    expect(validateBlocks($block(['k' => 'tel', 'phone' => '0915668383']))->passes())->toBeTrue()
+        ->and(validateBlocks($block(['k' => 'url', 'url' => 'javascript:alert(1)']))->fails())->toBeTrue()
+        ->and(validateBlocks($block(['k' => 'form']))->fails())->toBeTrue();
+})->with(['entry_grid', 'product_grid']);

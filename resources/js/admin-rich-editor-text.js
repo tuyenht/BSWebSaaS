@@ -133,3 +133,190 @@ export function pointInside(quote, node, offset) {
 
     return [last, last.nodeType === 3 ? last.length : last.childNodes.length];
 }
+
+// What shapes a table or a picture is no formatting of the words: it stays when they are cleared.
+const SHAPE = ['width', 'height'];
+const SHAPED = 'table,thead,tbody,tr,td,th,col,colgroup,img';
+// A video with its frame, and what the writing area itself puts in the text while it works.
+const APART = '.video-embed,iframe,jodit,[data-jodit-temp],[data-jodit-selection_marker]';
+
+/**
+ * Take the formatting off everything in `root`, in place (`self`: off `root` as well, a table's cell):
+ * colours, sizes, fonts and alignments, and the <span>/<font> that only carried them. What the text is
+ * made of stays: headings, bold, lists, links, quotes, tables with their widths, pictures with their
+ * size, side and caption, videos.
+ * Returns whether anything went.
+ */
+export function clearFormats(root, self = false) {
+    let gone = false;
+    for (const el of [...(self ? [root] : []), ...root.querySelectorAll('[style],[class],[align],span,font')]) {
+        if (el.closest(APART)) {
+            continue;
+        }
+        const kept = el.matches(SHAPED) ? SHAPE.map((k) => [k, el.style.getPropertyValue(k)]).filter(([, v]) => v !== '') : [];
+        const style = kept.map(([k, v]) => `${k}: ${v};`).join(' ');
+        gone = el.style.cssText !== style || gone;
+        if (style === '') {
+            el.removeAttribute('style');
+        } else {
+            el.setAttribute('style', style);
+        }
+        for (const name of ['class', 'align']) {
+            gone = el.hasAttribute(name) || gone;
+            el.removeAttribute(name);
+        }
+        if (el.matches('span,font')) {
+            gone = true;
+            el.replaceWith(...el.childNodes);
+        }
+    }
+
+    return gone;
+}
+
+// The letter, picture or line break a place stands at, so the place is still there when the element around
+// it is gone. Returns how to put a range's start back there, or false when that is gone too.
+function letterAt(start, from) {
+    let [node, offset, after] = [start, from, false];
+    while (node.firstChild) {
+        const child = node.childNodes[offset];
+        after = !child;
+        node = child || node.lastChild;
+        offset = child ? 0 : node.nodeType === 3 ? node.length : node.childNodes.length;
+    }
+
+    return (body, range) => {
+        if (!body.contains(node)) {
+            return false;
+        }
+        if (node.nodeType === 3 || node === start) {
+            range.setStart(node, offset);
+        } else {
+            range[after ? 'setStartAfter' : 'setStartBefore'](node); // beside a picture, never in it
+        }
+
+        return true;
+    };
+}
+
+/**
+ * «Xóa định dạng» with no words marked: the cells marked in a table, or else the whole text. The change
+ * is one undo step of its own, and the caret stays at its letter. Returns the name of the message.
+ */
+export function clearText(editor, body, live) {
+    // the same text put back changes nothing: the editor only closes the undo step that is open
+    const step = () => (editor.value = editor.getNativeEditorValue());
+    const cells = editor.getInstance('Table', editor.o).getAllSelectedCells().filter((cell) => body.contains(cell));
+    const some = cells.length > 1; // one marked cell is just where the caret is
+    const at = live ? letterAt(live.startContainer, live.startOffset) : null;
+    step();
+    const gone = some ? cells.map((cell) => clearFormats(cell, true)).includes(true) : clearFormats(body);
+    if (!gone) {
+        return 'clearNone';
+    }
+    const caret = body.ownerDocument.createRange();
+    if (at && at(body, caret)) {
+        editor.s.selectRange(caret);
+    }
+    step();
+
+    return some ? 'cleared' : 'clearedAll';
+}
+
+const SIMPLE = 'P,BR,STRONG,EM,U,A,UL,OL,LI,BLOCKQUOTE,H3,H4'.split(',');
+const SIMPLE_AS = { B: 'strong', I: 'em' };
+const SIMPLE_ROW = 'H1,H2,H5,H6,DIV,TR,FIGCAPTION,CAPTION,PRE,DT,DD,ADDRESS'.split(',');
+const SIMPLE_GONE = 'img, picture, video, audio, iframe, object, embed, svg, canvas, hr, script, style, template';
+const SIMPLE_BLOCKS = 'p, ul, ol, blockquote, h3, h4';
+
+/**
+ * Leaves in `root` only what a simple text keeps (paragraphs, bold, italic, underline, links, lists, quotes,
+ * small headings, no style), as the server does on every save (RichTextSanitizer::simple): anything else
+ * becomes its words, a large heading or a row of a table a paragraph. The editor's own caret marks
+ * (`data-jodit-…`) stay. Returns whether something changed.
+ */
+export function simplify(root) {
+    const doc = root.ownerDocument;
+    let changed = false;
+    for (const el of root.querySelectorAll(SIMPLE_GONE)) {
+        el.remove();
+        changed = true;
+    }
+    const swap = (el, name) => {
+        const to = name ? doc.createElement(name) : null;
+        if (to) {
+            to.append(...el.childNodes);
+            el.replaceWith(to);
+        } else {
+            el.replaceWith(...el.childNodes);
+        }
+        changed = true;
+    };
+    // from the innermost out, so a row knows whether it already holds paragraphs
+    for (const el of Array.from(root.querySelectorAll('*')).reverse()) {
+        if (Array.from(el.attributes).some((a) => a.name.startsWith('data-jodit'))) {
+            continue;
+        }
+        const name = el.nodeName.toUpperCase();
+        if (SIMPLE.includes(name)) {
+            for (const a of Array.from(el.attributes)) {
+                if (!(name === 'A' && a.name === 'href')) {
+                    el.removeAttribute(a.name);
+                    changed = true;
+                }
+            }
+        } else if (SIMPLE_AS[name]) {
+            swap(el, SIMPLE_AS[name]);
+        } else if (name === 'TD' || name === 'TH') {
+            el.append(' ');
+            swap(el, null);
+        } else {
+            swap(el, SIMPLE_ROW.includes(name) && !el.querySelector(SIMPLE_BLOCKS) && !el.closest('p, h3, h4') ? 'p' : null);
+        }
+    }
+
+    return changed;
+}
+
+/** simplify() for HTML in a string, read without running or loading anything it names. */
+export function simpleHtml(html, doc = globalThis.document) {
+    const box = doc.implementation.createHTMLDocument('').body;
+    box.innerHTML = html;
+    simplify(box);
+
+    return box.innerHTML;
+}
+
+const INLINE_AS = { b: 'strong', i: 'em' };
+const INLINE = /^(strong|em|u|s|sub|sup|a|span)$/;
+
+// What a text holds, spelt one way: its elements with their attributes, its words and its line breaks (\u0001)
+function held(node) {
+    return Array.from(node.childNodes, (n) => {
+        if (n.nodeType !== 1) {
+            return n.nodeType === 3 ? n.data.replace(/[\u200b\ufeff]/g, '') : '';
+        }
+        const name = INLINE_AS[n.localName] || n.localName;
+        const inner = held(n).replace(/\u0001+$/, '');
+        if (name === 'br') {
+            return '\u0001';
+        }
+
+        return inner === '' && INLINE.test(name) ? '' : `<${[name, ...Array.from(n.attributes, (a) => JSON.stringify([a.name, a.value])).sort()].join(' ')}>${inner}</>`;
+    }).join('');
+}
+
+/**
+ * Whether two texts differ at most in what the editor tidies by itself: a line break that ends a
+ * block, an empty bold or link, <b> for <strong>, marks nobody sees. Everything else is the same.
+ */
+export function sameText(a, b, doc = globalThis.document) {
+    const [one, two] = [a, b].map((html) => {
+        const tpl = doc.createElement('template');
+        tpl.innerHTML = html;
+
+        return held(tpl.content);
+    });
+
+    return one === two;
+}

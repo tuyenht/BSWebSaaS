@@ -1,6 +1,9 @@
 <?php
 
+use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\ProductsInLanguage;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
@@ -558,7 +561,7 @@ it('renders the admin "Tổng quan" with every card on a flat query budget', fun
 
     app(Tenancy::class)->enter(1, function () use ($member): void {
         grantRole($member, 'everything', ['entries.view', 'entries.create', 'entries.edit.own', 'entries.submit', 'entries.review', 'entries.approve',
-            'settings.manage', 'forms.view', 'domains.manage', 'media.upload', 'menus.manage']);
+            'settings.manage', 'forms.view', 'domains.manage', 'media.upload', 'menus.manage', 'activity.view']);
         SiteModule::query()->create(['module_key' => 'contacts', 'enabled' => true]);
         SiteModule::query()->create(['module_key' => 'media', 'enabled' => true]);
 
@@ -588,6 +591,11 @@ it('renders the admin "Tổng quan" with every card on a flat query budget', fun
             FormSubmission::query()->create(['form_id' => $form->id, 'data' => ['message' => 'x'], 'name' => "Khách {$i}", 'status' => 'new']);
         }
     });
+    // Every row of the log by someone else, each with a support person of its own.
+    foreach (User::factory()->count(12)->create() as $person) {
+        AuditLog::query()->create(['action' => 'cms.menu.saved', 'site_id' => 1, 'actor_id' => $person->id, 'actor_label' => $person->email,
+            'impersonator_id' => User::factory()->create()->id, 'meta' => ['name' => 'Đầu trang']]);
+    }
 
     $this->actingAs($member)->get('http://a.test/admin')->assertOk(); // the permission and settings caches fill on the first request
     $html = '';
@@ -598,13 +606,16 @@ it('renders the admin "Tổng quan" with every card on a flat query budget', fun
     expect($html)->toContain(__('dash.rev_title'))->toContain(__('dash.wr_title'))->toContain(__('dash.wr_returned_title'))
         ->toContain(__('dash.start_title'))->toContain(__('dash.todo_leads', ['n' => 12]))->toContain(__('dash.st_label'))->toContain('id="tq-m-storage"')
         ->toContain('id="tq-m-pages"')->toContain('id="tq-m-posts"')->toContain('id="tq-m-contacts"')
+        ->toContain('id="tq-h-act"')->toContain('id="tq-h-chart"')
         // The shell (tenancy, nav, entitlement) and one bounded read per card: the newest unread
         // leads, the domains, the first steps, the review queue (with its rows' relations), the
         // member's own posts counted up to 99+ in one statement, five recent pages and posts, and
         // the library's storage against the plan in one statement, and the figure cards (pages,
-        // posts, leads of the last 7 days and the 7 before) in one more (measured 42 → 43 with them).
-        // Every list is capped, so the count does not grow with the website's size.
-        ->and($count)->toBeLessThanOrEqual(43); // +1: the account menu's security reminder (one passkey lookup on this address)
+        // posts, leads of the last 7 days and the 7 before) in one more (measured 42 → 43 with them),
+        // the website's views of the last 7 days in one (43 → 44), and the newest five rows of the log:
+        // the rows, the people's names in one, and the three statements that set and put back its time
+        // limit (44 → 49). Every list is capped, so the count does not grow with the website's size.
+        ->and($count)->toBeLessThanOrEqual(49); // +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('keeps the admin "Tổng quan" flat however many sub-categories its rows are filed under', function (): void {
@@ -676,10 +687,11 @@ it('renders the member\'s own account page within its query budget', function ()
     $this->actingAs($user)->get('http://a.test/admin/account')->assertOk(); // warm the caches a signed-in member has
     $count = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=prefs')->assertOk());
     // «Bảo mật» asks once whether the member is platform staff, who may not turn the app off, and
-    // reads the member's passkeys on this host in one query (measured 18, the prefs tab 16).
+    // reads the member's passkeys on this host in one query (measured 18, the prefs tab 16), and the
+    // website's switch that decides what the passkey card says (+1).
     $security = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=security')->assertOk());
 
-    expect($count)->toBeLessThanOrEqual($budget)->and($security)->toBeLessThanOrEqual($budget + 1);
+    expect($count)->toBeLessThanOrEqual($budget)->and($security)->toBeLessThanOrEqual($budget + 2);
 });
 
 it('reads the account page\'s passkeys in one query, however many there are', function (): void {
@@ -869,13 +881,46 @@ it('keeps the builder preview of the blocks that list the website’s posts and 
     $vFew = $visitor('/mot-lan', $data(3));
     $vTwice = $visitor('/hai-lan', [...$data(3), ...$data(3)]);
 
-    // measured 29/11: the frame 11 / 24 / 24 / 37 (a static block; one of each kind at 3 rows; at 12
-    // rows; two of each), a visitor's page 10 / 23 / 36. Flat in the rows; each of these blocks reads
-    // its own rows (13 for one of each kind), on a visitor's page just the same, so the frame adds
-    // its one read and nothing per block.
-    expect($few)->toBeLessThanOrEqual(24)
+    // measured 25/12: the frame 11 / 23 / 23 / 34 (a static block; one of each kind at 3 rows; at 12
+    // rows; two of each), a visitor's page 10 / 22 / 33. Flat in the rows; each of these blocks reads
+    // its own rows (11 for one of each kind), on a visitor's page just the same, so the frame adds
+    // its one read and nothing per block. How many versions the page's language has is asked once a
+    // request, by the first list of posts, so the second set of blocks costs one read less.
+    expect($few)->toBeLessThanOrEqual(23)
         ->and($many)->toBe($few)
-        ->and($twice - $few)->toBe($few - $static)
+        ->and($twice - $few)->toBe($few - $static - 1)
         ->and($few - $vFew)->toBe($static - $vStatic)
         ->and($twice - $vTwice)->toBe($static - $vStatic);
 });
+
+it('reads a product list of each source in no more statements in a second language', function (string $source): void {
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+
+    app(Tenancy::class)->enter(1, function () use ($source): void {
+        $category = Taxonomy::query()->create(['vocabulary' => 'product_cat']);
+        $product = Product::query()->create(['status' => 'published', 'published_at' => now()]);
+        foreach (['vi', 'en'] as $locale) {
+            $product->translations()->create(['locale' => $locale, 'name' => "Hàng {$locale}", 'slug' => "hang-{$locale}"]);
+            SiteRoute::query()->create(['locale' => $locale, 'path' => "/hang-{$locale}", 'product_id' => $product->id]);
+        }
+        $product->assignCategories([$category->id]);
+        $product->images()->create(['media_id' => StorefrontCards::media('qb-lang')->id, 'position' => 0]);
+        $props = ['source' => $source, 'taxonomy_key' => $category->ulid, 'product_keys' => [$product->ulid]];
+        $reads = static function (string $locale) use ($props): int {
+            app()->setLocale($locale);
+            app(ProductGridComponent::class)->data($props);   // what is read once and kept
+            app()->forgetInstance(ProductsInLanguage::class);
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            app(ProductGridComponent::class)->data($props);
+            // the lists' own reads: products (with their addresses), versions, photos and files, the count of versions
+            $count = count(array_filter(DB::getQueryLog(), static fn (array $query): bool => preg_match('/from "?(products|product_translations|product_images|media|routes)\b|as few$/', $query['query']) === 1));
+            DB::disableQueryLog();
+
+            return $count;
+        };
+
+        // the default language reads products, versions, photos and files; another one asks once how to find them
+        expect(['vi' => $reads('vi'), 'en' => $reads('en')])->toBe(['vi' => 4, 'en' => $source === 'picked' ? 4 : 5]);
+    });
+})->with(['latest', 'category', 'picked']);

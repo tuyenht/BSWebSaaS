@@ -50,8 +50,8 @@ use Throwable;
  * transaction per tenant-context entry, so "per item" here means failure-isolated, not
  * independently durable: a bad item rolls back to its own savepoint and is reported as failed,
  * without discarding items already processed in the same run). A concurrency error
- * (Shared\Support\ConcurrencyError) is not isolated: it leaves the caller's transaction aborted,
- * so it is rethrown and the whole run rolls back — the command is re-run. Idempotent: a post already
+ * (Shared\Support\ConcurrencyError) is not isolated: it is no fault of that post, so it is
+ * rethrown and the whole run rolls back — the command is re-run. Idempotent: a post already
  * promoted no longer matches the source query (it is trashed), and a Product that already
  * exists at the target slug is updated in place rather than duplicated.
  *
@@ -258,7 +258,7 @@ final readonly class PromoteAnVinhProductPostsToCatalog
             });
         } catch (Throwable $e) {
             if (ConcurrencyError::is($e)) {
-                throw $e;   // the transaction is aborted: nothing more can run in it
+                throw $e;   // a lock conflict: the whole run goes back, to be run again
             }
 
             return [
@@ -360,7 +360,7 @@ final readonly class PromoteAnVinhProductPostsToCatalog
     /**
      * Flattens a post's Page-JSON body to plain HTML for the product's `description`, then passed
      * through RichTextSanitizer like every other write to that column. Only `richtext` blocks
-     * (heading + paragraphs) are understood — the shape SeedAnVinhContent writes for a product
+     * (heading + formatted text or paragraphs) are understood — the shape SeedAnVinhContent writes for a product
      * post; any other block type is skipped, mirroring BlockRenderer's fail-safe "unknown block
      * types render as nothing" convention rather than guessing at a shape.
      *
@@ -382,6 +382,13 @@ final readonly class PromoteAnVinhProductPostsToCatalog
             $heading = $props['heading'] ?? null;
             if (is_string($heading) && $heading !== '') {
                 $html .= '<h3>'.e($heading).'</h3>';
+            }
+
+            // the block's formatted text stands in place of its plain paragraphs
+            if (is_string($props['html'] ?? null)) {
+                $html .= $props['html'];
+
+                continue;
             }
 
             $paragraphs = is_array($props['paragraphs'] ?? null) ? $props['paragraphs'] : [];

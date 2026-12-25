@@ -1,5 +1,7 @@
 <?php
 
+use App\Modules\Admin\Navigation\NavItem;
+use App\Modules\Admin\Navigation\NavSection;
 use App\Modules\Admin\Navigation\PlatformNav;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -164,32 +166,42 @@ it('gives the platform console a menu button that drives the drawer, the laid-ov
         ->and($backdrop->getAttribute('x-transition:leave'))->toBe('platform-fade');
 
     // With a sidebar, the topbar logo is the phone/tablet way home; the sidebar carries it from 1024px.
-    $home = platformShellOne($dom, 'header > a[href="'.route('platform.tenants.index').'"]');
+    $home = platformShellOne($dom, 'header > a[href="'.route('platform.dashboard').'"]');
     expect(platformShellClasses($home))->toContain('lg:hidden')
-        ->and($aside->querySelector('a.sidebar-brand-link[href="'.route('platform.tenants.index').'"]'))->toBeInstanceOf(Element::class);
+        ->and($aside->querySelector('a.sidebar-brand-link[href="'.route('platform.dashboard').'"]'))->toBeInstanceOf(Element::class);
 });
 
-it('keeps the logo and a way home in the topbar at every width when the operator may see no console screen', function (): void {
+it('keeps the logo and a way home in the topbar at every width when the member has no console menu', function (): void {
     $host = (string) config('tenancy.platform_host');
     $operator = User::factory()->create();
     app(PlatformAccess::class)->onPlatform(function () use ($operator): void {
         $operator->assignRole('billing');
-        // billing's screens are the customers, the plans and the payments received: take them all away
+        // billing's screens are the customers, the plans with their price board, the payments received and the AI screen: take them all away
         $operator->roles()->firstOrFail()->revokePermissionTo('platform.tenants.view');
         $operator->roles()->firstOrFail()->revokePermissionTo('platform.billing.manage');
         $operator->roles()->firstOrFail()->revokePermissionTo('platform.billing.view');
+        $operator->roles()->firstOrFail()->revokePermissionTo('platform.ai.view');
     });
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    app(PlatformAccess::class)->forgetMemo();
+    // the right to handle customers' requests for more AI still opens the AI screen, and no other
+    $items = fn (NavSection $s): array => array_map(fn (NavItem $i): string => $i->key, $s->items);
+    expect(array_merge(...array_map($items, app(PlatformNav::class)->sections($operator->fresh(), null))))->toBe(['dashboard', 'ai']);
+
+    app(PlatformAccess::class)->onPlatform(fn () => $operator->roles()->firstOrFail()->revokePermissionTo('platform.ai.requests'));
     app(PermissionRegistrar::class)->forgetCachedPermissions();
     app(PlatformAccess::class)->forgetMemo();
     $operator = $operator->fresh();
 
-    // Still an operator (the console lets them in), but no nav link is theirs to see.
+    // Still an operator (the console lets them in): «Tổng quan», open to all of the staff, is all they have.
     expect(app(PlatformAccess::class)->isOperator($operator))->toBeTrue()
-        ->and(app(PlatformNav::class)->sections($operator, null))->toBe([]);
+        ->and(array_map(fn (NavSection $s): string => $s->key, app(PlatformNav::class)->sections($operator, null)))->toBe(['top']);
 
-    // No console screen opens for this operator, so the layout is rendered on a probe route that
-    // sits behind the console's own middleware.
-    Route::domain($host)->middleware(['web', 'auth', 'platform'])
+    // Someone who is not staff has no menu at all; no console screen opens for them, so the layout is
+    // rendered on a probe route.
+    $operator = User::factory()->create();
+    expect(app(PlatformNav::class)->sections($operator, null))->toBe([]);
+    Route::domain($host)->middleware(['web', 'auth'])
         ->get('/__shell-probe', fn () => view('admin::layouts.platform', ['slot' => new HtmlString('<p>probe</p>')]));
 
     $dom = platformShellDom((string) $this->actingAs($operator)->get("http://{$host}/__shell-probe")->assertOk()->getContent());
@@ -198,7 +210,7 @@ it('keeps the logo and a way home in the topbar at every width when the operator
         ->and($dom->querySelector('[aria-controls="platform-sidebar"]'))->toBeNull()
         ->and($dom->querySelector('div.platform-shell'))->toBeNull(); // no rail padding on the content
 
-    $home = platformShellOne($dom, 'header > a[href="'.route('platform.tenants.index').'"]');
+    $home = platformShellOne($dom, 'header > a[href="'.route('platform.dashboard').'"]');
     expect(platformShellClasses($home))->not->toContain('lg:hidden')
         ->and($home->firstElementChild)->toBeInstanceOf(Element::class); // the logo (or the initials chip)
 });
@@ -253,7 +265,7 @@ it('gives the platform console logo and footer link a 44px hit area and caption-
 
     $dom = platformShellDom((string) $this->actingAs($operator->fresh())->get("http://{$host}/tenants")->assertOk()->getContent());
 
-    expect(platformShellClasses(platformShellOne($dom, 'header a[href="'.route('platform.tenants.index').'"]')))->toContain('hit-area')
+    expect(platformShellClasses(platformShellOne($dom, 'header a[href="'.route('platform.dashboard').'"]')))->toContain('hit-area')
         ->and(platformShellClasses(platformShellOne($dom, 'div.admin-content > footer')))->toContain('text-caption')->not->toContain('text-xs')
         ->and(platformShellClasses(platformShellOne($dom, 'div.admin-content > footer a[href]')))->toContain('hit-area', 'inline-block');
 });

@@ -332,6 +332,7 @@ const ROWS = [
     // Secondary text.
     { item: 'Chữ phụ', role: 'Chữ phụ (muted) trên thẻ', fg: '--color-text-muted', bg: ['--color-surface'], min: 4.5 },
     { item: 'Chữ phụ', role: 'Chữ phụ (muted) trên nền trang', fg: '--color-text-muted', bg: ['--color-bg'], min: 4.5 },
+    { item: 'Chữ phụ', role: 'Ghi chú dưới hàng ngôn ngữ của Mẫu thư (nền brand 10% trên thẻ)', fg: '--color-text-muted', bgs: [['--color-surface', '--color-primary-soft']], min: 4.5 },
     { item: 'Chữ phụ', role: 'Footer', fg: '--color-footer-fg', bg: ['--color-bg'], min: 4.5 },
     { item: 'Chữ phụ', role: 'Breadcrumb + phụ đề (screen-head)', fg: '--color-text-muted', bg: ['--color-bg'], min: 4.5 },
     { item: 'Chữ phụ', role: 'Tab chưa chọn (x-bs-admin::tabs, trang Nội dung)', fg: '--color-text-muted', bg: ['--color-surface'], min: 4.5 },
@@ -381,12 +382,25 @@ const ROWS = [
         { item: 'Sidebar gradient', role: `${variant} — mục đang chọn, chữ trên nền active (mọi điểm của dải)`, state: { sidebar: variant }, fg: '--color-sidebar-fg-active', bg: [{ gradient: variant }, '--color-sidebar-active'], min: 4.5 },
     ]),
 
+    // The shared confirmation box (bsConfirm), on its card. Its main buttons are the «Nút chính» and
+    // «danger solid» rows, its outlines' edge the «Viền ô nhập» row, its icon circles the status inks.
+    { item: 'Hộp hỏi', role: 'Tiêu đề, chữ nút «Hủy» — thường và khi rê', fg: '--color-text-strong', bgs: [['--color-surface'], ['--color-surface-hover']], min: 4.5 },
+    { item: 'Hộp hỏi', role: 'Nội dung và dòng ghi chú', fg: '--color-text', bg: ['--color-surface'], min: 4.5 },
+    { item: 'Hộp hỏi', role: 'Nút viền nguy hiểm (deny) — chữ, thường và khi rê', fg: '--color-danger-text', bgs: [['--color-surface'], ['--color-surface', ['--color-danger-text', 0.08]]], min: 4.5 },
+
+    { item: 'Hộp hỏi', role: 'Nút chính nguy hiểm — chữ trắng khi rê và khi nhấn', fg: WHITE, bgs: [['color-mix(in srgb, var(--color-danger) 93%, black)'], ['color-mix(in srgb, var(--color-danger) 88%, black)']], min: 4.5 },
+
     // Modal close button (an icon: 3:1).
     { item: 'Modal', role: 'Modal — nút đóng (icon)', fg: '--color-text-muted', bg: ['--color-surface'], min: 3 },
 
     // Secondary role (button + badge): the fill under white, the -text as ink / soft / outline.
     { item: 'Secondary', role: 'Secondary solid — chữ trắng (nút, badge)', fg: WHITE, bg: ['--color-secondary'], min: 4.5 },
     { item: 'Secondary', role: 'Secondary — chữ / soft / outline (nút, badge)', fg: '--color-secondary-text', bgs: [['--color-surface'], ['--color-surface', ['--color-secondary-base', 0.1]]], min: 4.5 },
+
+    // A row's quiet marks: their own ink over an 11% tint of it (.list-doc-val, the status pill).
+    { item: 'Danh sách', role: 'Tình trạng hiệu lực «Hết hiệu lực» — chữ trên nền 11% của chính nó', fg: '--color-danger-text', bg: ['--color-surface', ['--color-danger-text', 0.11]], min: 4.5 },
+    { item: 'Danh sách', role: 'Tình trạng hiệu lực «Hết hiệu lực một phần»', fg: '--color-warning-text', bg: ['--color-surface', ['--color-warning-text', 0.11]], min: 4.5 },
+    { item: 'Danh sách', role: 'Tình trạng hiệu lực «Chưa có hiệu lực» · nhãn «Đã hẹn giờ»', fg: 'color-mix(in oklab, var(--color-secondary-text) 80%, var(--color-text-strong))', bg: ['--color-surface', ['color-mix(in oklab, var(--color-secondary-text) 80%, var(--color-text-strong))', 0.11]], min: 4.5 },
 
     // Topbar text (role line under the name + platform nav links) and the icon focus rings kept in
     // item 1 (ring-topbar-fg) — measured on the light topbar AND the dark (navy) topbar.

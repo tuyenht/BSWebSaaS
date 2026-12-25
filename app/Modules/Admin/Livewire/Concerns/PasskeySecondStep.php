@@ -21,6 +21,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use Carbon\CarbonImmutable;
@@ -476,8 +477,11 @@ trait PasskeySecondStep
         return $this->continueSignedIn();
     }
 
-    /** The browser made the passkey: kept (the member is told in the bell and by mail), then on to the admin. */
-    public function offerCreated(string $response): mixed
+    /**
+     * The browser made the passkey: kept (the member is told in the bell and by mail), then on to the admin.
+     * $discoverable: what the browser said of it (AccountPasskeys::add()).
+     */
+    public function offerCreated(string $response, mixed $discoverable = null): mixed
     {
         $user = Auth::user();
         if ($this->phase !== 'offer' || ! $this->offerBusy || ! $user instanceof User) {
@@ -488,7 +492,7 @@ trait PasskeySecondStep
         // add() takes the challenge whatever it says: these options are spent
         $this->offerOptions = '';
         try {
-            $passkey = app(AccountPasskeys::class)->add($user, $response, afterSignIn: true);
+            $passkey = app(AccountPasskeys::class)->add($user, $response, afterSignIn: true, discoverable: $discoverable);
         } catch (PasswordReplaced) {
             $passkey = null;
         }
@@ -654,7 +658,7 @@ trait PasskeySecondStep
             'pkFallback' => $this->pkFallback,
             'planeName' => AdminPlane::isPlatform()
                 ? __('auth.step2_plane_platform')
-                : (app(SiteDirectory::class)->nameForHost($host) ?? Cast::string(config('admin.brand.name'))),
+                : (app(SiteDirectory::class)->nameForHost($host) ?? app(PlatformBrand::class)->name()),
             'host' => $host,
             'locked' => $this->lockedNow(),
             'pkReady' => $this->passkeyReady(),

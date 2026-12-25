@@ -208,6 +208,28 @@ it('offers «Dịch lại bản X» on a version that holds text and, once confi
     });
 });
 
+it('takes a version translated again off the website out of the ones that come back with the page', function (string $status, string $after): void {
+    $member = artMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member, $status, $after): void {
+        artEnglish();
+        $page = artPage($member);
+        $page->translations()->update(['status' => 'published']);
+        $page->update(['status' => $status, 'published_at' => now()->subDay()]);
+
+        $result = artReturned(artConfirm(artOpen($member, $page)));
+        expect($result['ok'])->toBeTrue()
+            ->and(artEn($page)->title)->toBe('EN: Giới thiệu công ty')
+            ->and(artEn($page)->status)->toBe($after)
+            // the language it was read from is still the text that was on the website
+            ->and($page->fresh()->translationFor('vi')?->status)->toBe('published');
+    });
+})->with([
+    'taken off the website' => ['draft', 'draft'],
+    'archived' => ['archived', 'archived'],
+    'on the website' => ['published', 'published'],
+]);
+
 it('never writes over a version without the confirmation, calling nothing and charging nothing', function (): void {
     $member = artMember();
 

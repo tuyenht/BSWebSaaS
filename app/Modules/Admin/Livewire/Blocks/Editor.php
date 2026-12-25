@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Blocks\Concerns\GatesBlockScreens;
 use App\Modules\Admin\Livewire\Concerns\EditsBlockList;
 use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Support\Builder\FormBlockIds;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\ContentBlocks\PublishContentBlock;
 use App\Modules\Cms\Actions\ContentBlocks\SaveContentBlockBody;
@@ -151,6 +152,7 @@ final class Editor extends Component
         array_splice($blocks, $index, 1);
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->closePickSearch();
         if ($this->openBlock !== null) {
             $this->openBlock = match (true) {
                 $this->openBlock === $index => null,
@@ -281,6 +283,7 @@ final class Editor extends Component
 
     public function render(): View
     {
+        $this->nameBlocks();
         $urls = app(MediaUrlResolver::class);
         $schemas = $this->schemas();
         $buttonPanel = $this->buttonPanel($schemas);
@@ -302,7 +305,6 @@ final class Editor extends Component
             'schemas' => $schemas,
             'urls' => $urls,
             'blockImageUrls' => $this->resolveBlockImageUrls($schemas),
-            'goneProducts' => $this->goneProductKeys(),
             'looks' => $this->looks(),
             'schemeColours' => $this->schemeColours(),
         ])->title($title);
@@ -355,6 +357,7 @@ final class Editor extends Component
         $this->blocks = $this->layoutForEditor($this->normalizeBlocks($saved));
         $this->openBlock = null;
         $this->lookSplit = [];
+        $this->closePickSearch();
         $this->blockName = $block->name;
         $this->isDraft = $block->status !== ContentBlock::PUBLISHED;
         $this->version = ContentBlockVersion::current($block);
@@ -364,7 +367,7 @@ final class Editor extends Component
 
     private function hash(): string
     {
-        return hash('xxh128', (string) json_encode($this->blocks));
+        return hash('xxh128', (string) json_encode(FormBlockIds::drop($this->blocks)));
     }
 
     private function toast(string $message, string $tone = 'success'): void

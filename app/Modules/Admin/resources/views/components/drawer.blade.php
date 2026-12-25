@@ -62,7 +62,7 @@
          back: @js($returnTo),
          opener: null,
          init() { {!! $opener !!} document.body.style.overflow = 'hidden'; this.$nextTick(() => this.$refs.x.focus()); },
-         destroy() { document.body.style.overflow = ''; {!! $giveBack !!} },
+         destroy() { {!! \App\Modules\Admin\Support\DialogLock::FREE !!} {!! $giveBack !!} },
          above() { return [...document.querySelectorAll('[role=dialog][aria-modal=true], [role=alertdialog][aria-modal=true]')].some((d) => d !== this.$refs.panel && d.getClientRects().length > 0); },
          hide() { if (this.$refs.panel.hasAttribute('aria-busy')) return; if (this.held()) return; {!! $hideBody !!} },
          held() {

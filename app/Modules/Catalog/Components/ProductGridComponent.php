@@ -5,32 +5,40 @@ declare(strict_types=1);
 namespace App\Modules\Catalog\Components;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
+use App\Modules\Catalog\Support\ProductsInLanguage;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Support\PostsInLanguage;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Contracts\Component;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
+use App\Modules\Theme\Components\DrawsPickedList;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Collection;
+use Illuminate\Database\Query\JoinClause;
 
 /**
  * A DATA-BOUND grid of published catalog products, rendered as cards (image / name / summary) on the
  * shared grid section. Auto-scoped to the current site (RLS). Reuses the entry-grid card view — a
  * product card carries the same shape (title / url / image / short outcome) minus the sector badge.
- * URLs come from the STORED product routes in ONE batched lookup, so the grid links exactly where
- * the resolver serves (matching the entry grid, no N+1).
+ * URLs come from the STORED product routes, read with the products, so the grid links exactly where
+ * the resolver serves (matching the entry grid, no N+1). It holds only the products it can draw in the
+ * page's language (ProductsInLanguage).
  *
  * The `overlay` variant shows each product as a photo card with its category over it (the shared
  * card partial); it adds the products' categories and their names to the same batch (two reads).
+ * What a card shows of price and stock, and whether a product out of stock is listed, is CatalogMode's
+ * answer, resolved per render (this object is registered once and outlives the request).
  */
-final readonly class ProductGridComponent implements Component
+final readonly class ProductGridComponent implements Component, DrawsPickedList
 {
     /** Cards display ~480px wide; 640 (next Worker-whitelist width) keeps them crisp on retina. */
     private const int CARD_WIDTH = 640;
 
     /** The widths a card photo offers through srcset. */
-    private const array CARD_SRCSET_WIDTHS = [320, 640, 960, 1280];
+    private const array CARD_SRCSET_WIDTHS = [320, 640, 768, 960, 1280];
 
     public function __construct(private MediaUrlResolver $media) {}
 
@@ -44,7 +52,7 @@ final readonly class ProductGridComponent implements Component
      */
     public function schema(): array
     {
-        // `locale` is server-resolved (site default), not author-set → not in the schema.
+        // `locale` is server-resolved (the page's language), not author-set → not in the schema.
         return [
             'heading' => ['type' => 'text'],
             'limit' => ['type' => 'int', 'default' => 6, 'min' => ListDisplay::LIMIT_MIN, 'max' => ListDisplay::LIMIT_MAX],
@@ -55,9 +63,15 @@ final readonly class ProductGridComponent implements Component
             'taxonomy_key' => ['type' => 'text', 'pattern' => SectionProps::ULID_PATTERN],
             // The hand-picked products' ulids, in the order to show them.
             'product_keys' => ['type' => 'list', 'of' => ['type' => 'text', 'pattern' => SectionProps::ULID_PATTERN], 'max' => SectionProps::PRODUCT_PICK_MAX],
+            // What a card shows (ListDisplay::cardParts). No starter value: saved only when ticked.
+            'show_image' => ['type' => 'bool'],
+            'show_price' => ['type' => 'bool'],
+            'show_compare' => ['type' => 'bool'],
+            'show_badge' => ['type' => 'bool'],
+            'show_stock' => ['type' => 'bool'],
             'description' => ['type' => 'textarea'],
             'view_all_label' => ['type' => 'text'],
-            'view_all_url' => ['type' => 'url'],
+            'view_all_url' => ['type' => 'url', 'action' => 'view_all_label'],
         ] + SectionProps::LIST_DISPLAY;
     }
 
@@ -71,7 +85,7 @@ final readonly class ProductGridComponent implements Component
         // careless/forged limit can't issue an unbounded query.
         $rawLimit = $props['limit'] ?? 6;
         $limit = is_numeric($rawLimit) ? min(ListDisplay::LIMIT_MAX, max(ListDisplay::LIMIT_MIN, (int) $rawLimit)) : 6;
-        $locale = is_string($props['locale'] ?? null) ? $props['locale'] : 'vi';
+        $locale = app(PostsInLanguage::class)->ofPage($props);
         $variant = SectionProps::choice($props, 'variant', SectionProps::PRODUCT_GRID_VARIANTS);
 
         $source = SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES);
@@ -81,14 +95,16 @@ final readonly class ProductGridComponent implements Component
             $limit = max(1, count($keys));
         }
 
-        $products = $this->products($props, $source, $keys)
+        $products = $this->products($props, $source, $keys, $locale)
+            // the address of the version shown, in this read
+            ->addSelect(['version_path' => SiteRoute::query()->select('path')->whereColumn('routes.product_id', 'products.id')->where('locale', $locale)->limit(1)])
             ->with($variant === 'overlay' ? ['translations', 'images.media', 'taxonomies.translations'] : ['translations', 'images.media'])
             // One row more than shown when the block carries the display group: it tells "view all"
             // there is more, with no COUNT(*). A picked list has no "more".
             ->limit($limit + ($source !== 'picked' && ListDisplay::applies($props) ? 1 : 0))
             ->get();
         if ($source === 'picked') {
-            // The list's own order; a product that is gone or not published is not in the result.
+            // The list's own order; a product that is gone, not published or without this language is not in the result.
             $order = array_flip($keys);
             $products = $products->sortBy(fn (Product $product): int => $order[$product->ulid] ?? PHP_INT_MAX)->values();
         }
@@ -100,50 +116,105 @@ final readonly class ProductGridComponent implements Component
             $products = $products->take($limit);
         }
 
-        // Stored routes in one batched lookup (no N+1) — the grid links exactly where the resolver serves.
-        $paths = SiteRoute::query()
-            ->whereIn('product_id', $products->pluck('id'))
-            ->where('locale', $locale)
-            ->pluck('path', 'product_id');
-
+        $parts = ListDisplay::cardParts('product_grid', $props);
         if ($variant === 'overlay') {
-            return ['props' => $props, 'items' => $this->cards($products, $locale, $paths), 'variant' => $variant, 'display' => $display];
+            return ['props' => $props, 'items' => $this->cards($products, $locale, $parts), 'variant' => $variant, 'display' => $display, 'cardParts' => $parts];
         }
 
-        $items = $products->map(function (Product $product) use ($locale, $paths): array {
+        $mode = app(CatalogMode::class);
+        $items = $products->map(function (Product $product) use ($locale, $mode, $parts): array {
             $translation = $product->translationFor($locale);
             $media = $product->images->first()?->media;
             $image = $media?->storage_key;
-            $path = $paths->get($product->id);
+            $offer = self::narrowed($mode->offer($product), $product->price, $parts);
 
             return [
                 'title' => $translation !== null ? $translation->name : '',
-                'url' => is_string($path) ? $path : '',
+                'url' => self::address($product, $locale),
                 'image' => is_string($image) && $image !== '' ? $this->media->url($image, self::CARD_WIDTH) : '',
                 'srcset' => is_string($image) && $image !== '' ? $this->media->srcset($image, self::CARD_SRCSET_WIDTHS, $media->width) : null,
                 'short_outcome' => $translation !== null ? ($translation->summary ?? '') : '',
                 'sector' => '',
+                ...($offer !== null ? ['offer' => $offer] : []),
             ];
         })->all();
 
-        return ['props' => $props, 'items' => $items, 'variant' => $variant, 'display' => $display];
+        return ['props' => $props, 'items' => $items, 'variant' => $variant, 'display' => $display, 'cardParts' => $parts];
     }
 
     /**
-     * The picked keys that name no published product of this site (gone, in the trash, a draft, or
-     * another site's), upper case. One query; the editor marks them.
+     * What the card shows of the website's offer: the block's ticks only take away. `off` is the running
+     * sale's reduction in whole percent, only when the block asks for the badge and the website shows the
+     * price before the sale.
      *
-     * @return list<string>
+     * @param  array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string}|null  $offer
+     * @param  array<string, bool>  $parts
+     * @return array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string, off?: int}|null
      */
-    public static function goneKeys(mixed $keys): array
+    private static function narrowed(?array $offer, ?int $regular, array $parts): ?array
     {
-        $keys = self::keys($keys);
+        if ($offer === null) {
+            return null;
+        }
+        if (($parts['show_badge'] ?? false) && $offer['was'] !== '' && $offer['amount'] !== null && $regular !== null && $regular > 0) {
+            // half up; a sale that still costs something never reads as 100%
+            $off = intdiv(($regular - $offer['amount']) * 200 + $regular, $regular * 2);
+            $off = $offer['amount'] > 0 ? min(99, $off) : $off;
+            if ($off > 0) {
+                $offer['off'] = $off;
+            }
+        }
+        if (! ($parts['show_price'] ?? true)) {
+            $offer = ['amount' => null, 'price' => '', 'was' => ''] + $offer;
+        }
+        if (! ($parts['show_compare'] ?? true)) {
+            $offer['was'] = '';
+        }
+        if (! ($parts['show_stock'] ?? true)) {
+            $offer = ['state' => null, 'stock' => ''] + $offer;
+        }
+
+        return $offer['price'] === '' && $offer['state'] === null && ! isset($offer['off']) ? null : $offer;
+    }
+
+    /**
+     * How many products the block draws with these props (its limit at most), for the builder's panel
+     * to say what the list is. The ids only, of the same products as data().
+     *
+     * @param  array<string, mixed>  $props
+     */
+    public function listCount(array $props, string $locale): int
+    {
+        $source = SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES);
+        $keys = $source === 'picked' ? self::keys($props['product_keys'] ?? null) : [];
+        $limit = $source === 'picked' ? max(1, count($keys)) : SectionProps::clampInt($props, 'limit', ListDisplay::LIMIT_MIN, ListDisplay::LIMIT_MAX, 6);
+        $query = $this->products($props, $source, $keys, $locale);
+
+        return count($query->limit($limit)->pluck($query->getModel()->getQualifiedKeyName())->all());
+    }
+
+    public function pickedKeys(mixed $saved): array
+    {
+        return self::keys($saved);
+    }
+
+    public function drawnLanguages(array $keys): array
+    {
         if ($keys === []) {
             return [];
         }
-        $found = Product::query()->where('status', 'published')->whereIn('ulid', $keys)->pluck('ulid')->all();
+        $rows = $this->published()->whereIn('products.ulid', $keys)
+            ->join('product_translations as version', static fn (JoinClause $join) => $join->on('version.product_id', '=', 'products.id')->on('version.site_id', '=', 'products.site_id'))
+            ->where('version.name', '<>', '')
+            ->whereExists(SiteRoute::query()->selectRaw('1')->whereColumn('routes.product_id', 'products.id')->whereColumn('routes.locale', 'version.locale')->toBase())
+            ->toBase()->get(['products.ulid', 'version.locale']);
 
-        return array_values(array_diff($keys, Cast::strings($found)));
+        $drawn = [];
+        foreach ($rows as $row) {
+            $drawn[Cast::string($row->ulid ?? null)][] = Cast::string($row->locale ?? null);
+        }
+
+        return $drawn;
     }
 
     /**
@@ -180,20 +251,37 @@ final readonly class ProductGridComponent implements Component
     }
 
     /**
-     * The published products of the block's source, in the block's order (a picked list is put in
+     * The published products visitors are shown: none on a website whose plan has no products.
+     *
+     * @return Builder<Product>
+     */
+    private function published(): Builder
+    {
+        $query = app(CatalogMode::class)->listed(Product::query())->where('status', 'published');
+
+        // as with none published
+        return app(PlanWrites::class)->productsShown() ? $query : $query->whereRaw('false');
+    }
+
+    /**
+     * The published products of the block's source that have this language, in the block's order (a picked list is put in
      * its own order after the read). All through BelongsToSite, so another site's ulid finds nothing.
      *
      * @param  array<string, mixed>  $props
      * @param  list<string>  $keys
      * @return Builder<Product>
      */
-    private function products(array $props, string $source, array $keys): Builder
+    private function products(array $props, string $source, array $keys, string $locale): Builder
     {
-        $query = Product::query()->where('status', 'published');
+        $query = $this->published();
+        $language = app(ProductsInLanguage::class);
 
         if ($source === 'picked') {
+            $language->among($query, $locale);
+
             return $query->whereIn('ulid', $keys);
         }
+        $language->only($query, $locale);
 
         if ($source === 'category') {
             $key = $props['taxonomy_key'] ?? null;
@@ -207,26 +295,33 @@ final readonly class ProductGridComponent implements Component
             : $query->orderByDesc('published_at')->orderByDesc('id');
     }
 
+    /** The public address of the product read with its `version_path`. */
+    private static function address(Product $product, string $locale): string
+    {
+        return app(PostsInLanguage::class)->url(Cast::string($product->getAttribute('version_path')), $locale);
+    }
+
     /**
      * The card shape the shared card partial reads (no id leaves the server).
      *
      * @param  iterable<Product>  $products
-     * @param  Collection<int|string, mixed>  $paths
-     * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string}>
+     * @param  array<string, bool>  $parts
+     * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string, offer?: array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string, off?: int}}>
      */
-    private function cards(iterable $products, string $locale, Collection $paths): array
+    private function cards(iterable $products, string $locale, array $parts): array
     {
+        $mode = app(CatalogMode::class);
         $cards = [];
         foreach ($products as $product) {
             $translation = $product->translationFor($locale);
             $media = $product->images->first()?->media;
             $key = $media?->storage_key;
-            $path = $paths->get($product->id);
             $category = $product->primaryCategory();
+            $offer = self::narrowed($mode->offer($product), $product->price, $parts);
 
             $cards[] = [
                 'title' => $translation !== null ? $translation->name : '',
-                'url' => is_string($path) ? $path : '',
+                'url' => self::address($product, $locale),
                 'image' => is_string($key) && $key !== '' ? $this->media->url($key, self::CARD_WIDTH) : '',
                 'srcset' => is_string($key) && $key !== '' ? $this->media->srcset($key, self::CARD_SRCSET_WIDTHS, $media->width) : null,
                 'icon' => '',
@@ -235,6 +330,7 @@ final readonly class ProductGridComponent implements Component
                 'datetime' => '',
                 // The category's short card label when it has one, else its name (breadcrumbs and lists keep the name).
                 'label' => $category?->translationFor($locale)?->cardLabel() ?? '',
+                ...($offer !== null ? ['offer' => $offer] : []),
             ];
         }
 

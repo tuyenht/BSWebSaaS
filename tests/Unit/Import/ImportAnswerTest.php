@@ -14,7 +14,8 @@ use App\Modules\Import\Enums\ImportProblem;
 it('keeps the codes other programs read', function (): void {
     expect(array_column(ImportProblem::cases(), 'value'))->toBe([
         'already_here', 'source_changed', 'draft_in_trash', 'draft_deleted', 'parent_missing', 'translation_missing', 'language_mismatch', 'language_off',
-        'entry_live', 'leftover_codes', 'category_invalid', 'fields_invalid', 'plan_full', 'forbidden', 'website_closed', 'not_reached', 'connection_lost', 'fault',
+        'entry_live', 'leftover_codes', 'category_invalid', 'fields_invalid', 'plan_full',
+        'file_in_trash', 'type_refused', 'too_large', 'not_found', 'fetch_failed', 'storage_full', 'forbidden', 'website_closed', 'not_reached', 'connection_lost', 'fault',
     ]);
 });
 

@@ -16,6 +16,7 @@ use App\Modules\Cms\Support\EntryNotifier;
 use App\Modules\Cms\Support\EntryStatusAudit;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
 use App\Modules\Cms\Support\LegalDocumentPublication;
+use App\Modules\Cms\Support\PublicationDate;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
@@ -51,6 +52,7 @@ final readonly class ApplyEntryWorkflowTransition
         private CategoryPublicCounts $publicCounts,
         private EntryDraftFolder $folder,
         private LegalDocumentPublication $documents,
+        private PublicationDate $publicationDate,
     ) {}
 
     /**
@@ -98,6 +100,8 @@ final readonly class ApplyEntryWorkflowTransition
             if ($entry->trashed()) {
                 throw new AuthorizationException(__('entries.err_publish_forbidden'));
             }
+            // the language too: a save that finished while this waited may have changed its status
+            $translation->refresh();
             $entry->loadMissing('taxonomies');   // read once for the checks and the address below
 
             // An entry created before the workflow was switched on carries no state yet: live
@@ -141,14 +145,12 @@ final readonly class ApplyEntryWorkflowTransition
             $entry->update([
                 'workflow_state' => $destination->key,
                 'status' => $status,
-                // Going live keeps the original publication date when there is one in the PAST
-                // (a post taken down and approved again keeps its date), but a slot still in the
-                // future — an entry that was scheduled before the flow was switched on — becomes
-                // now: the decision to publish is being taken today, and post lists order by
-                // this column, so a future date would park it at the top of the news page.
+                // Going live dates the entry by the same rule as «Đăng» (PublicationDate): the decision to
+                // publish is being taken today, and post lists order by this column, so a slot still to
+                // come — an entry scheduled before the flow was switched on — must not park it on top.
                 // A post approved for later that a move takes elsewhere drops the time it was approved for.
                 'published_at' => match (true) {
-                    $destination->is_published => $this->publicationDate($entry),
+                    $destination->is_published => $this->publicationDate->whenPutLive($entry),
                     $entry->scheduled_by !== null => null,
                     default => $entry->published_at,
                 },
@@ -210,13 +212,5 @@ final readonly class ApplyEntryWorkflowTransition
             'archived' => null,   // taken off the website: nothing waits for anyone
             default => $assignTo === null ? $this->notifier->awaitingReview($entry, $locale, $actor, 'entries.review') : null,
         };
-    }
-
-    /** The date to stamp when content goes live — see the call site for why a future slot is dropped. */
-    private function publicationDate(Entry $entry): DateTimeInterface
-    {
-        $existing = $entry->published_at;
-
-        return $existing instanceof DateTimeInterface && $existing <= now() ? $existing : now();
     }
 }

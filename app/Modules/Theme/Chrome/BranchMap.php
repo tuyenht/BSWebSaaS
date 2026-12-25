@@ -26,7 +26,7 @@ final readonly class BranchMap
     /** The card picture: shown 400 wide at most, offered at these widths. */
     private const int CARD_WIDTH = 640;
 
-    private const array CARD_SRCSET_WIDTHS = [640, 960];
+    private const array CARD_SRCSET_WIDTHS = [640, 768, 960];
 
     public function __construct(
         private StorefrontSettings $settings,
@@ -96,6 +96,12 @@ final readonly class BranchMap
         }
 
         return $cards;
+    }
+
+    /** How many cards cards() gives, without looking up their pictures: no query of its own. */
+    public function count(string $locale): int
+    {
+        return count($this->branches($locale));
     }
 
     /**

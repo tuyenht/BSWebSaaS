@@ -191,6 +191,20 @@ it('opens only to billing.manage on the current website', function (): void {
     }
 });
 
+it('opens to a member given billing.manage directly, on that website only', function (): void {
+    [$order1] = [cbillOrder(1, 1), cbillOrder(2, 3)];
+    // an editor on both websites, whose role does not hold it; given it by name on website 1
+    $member = blockLibraryUser(1, 'editor');
+    app(Tenancy::class)->enter(3, fn () => grantRole($member, 'editor', PermissionRegistry::tenantRoleTemplates('corporate')['editor']['permissions']));
+    app(Tenancy::class)->enter(1, fn () => $member->givePermissionTo('billing.manage'));
+    app(TeamContext::class)->forget();
+    $member = $member->fresh() ?? $member;
+    $orders = fn (CustomerBilling $b, User $u): array => array_column($b->orders($u)['rows'], 'ulid');
+
+    expect(cbillAs($member, 1, $orders))->toBe([$order1['ulid']])
+        ->and(fn () => cbillAs($member, 3, $orders))->toThrow(AuthorizationException::class);
+});
+
 it('asks the current website afresh, whatever one user instance read on another website before', function (): void {
     $order1 = cbillOrder(1, 1);
     cbillOrder(2, 3);

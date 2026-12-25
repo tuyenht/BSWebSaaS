@@ -14,20 +14,32 @@
 // page's own listeners) or the focus inside an open dialog of the page (the photo viewer, the menu).
 //
 // The page itself is never used here: everything in the body is inert, and a click on a link or a
-// form sent is stopped before the page sees it. Over it, one layer outside the page's flow (so the
-// page lies exactly as a visitor's) holds the builder's buttons, in the order of the blocks: above each
-// block «Chèn khối vào đây» (`insert` at that place), then the block's own button covering it (`select`,
-// its name in the top corner), and after the last «Thêm khối vào cuối trang» (`insert` at the end).
+// form sent is stopped before the page sees it. Over it, one layer outside the page's flow holds the
+// builder's buttons, in the order of the blocks: above each block «Chèn khối vào đây» (`insert` at that
+// place), then the block's own button covering it and the strip of its name above it (`select`; the page
+// leaves that strip free, so the name covers no word of the page; a block drawn up over the one before
+// it, as the floating figures are, has its name on that block's foot), and after the last «Thêm khối vào
+// cuối trang» (`insert` at the end).
 // The layer holds no words of its own: the editor sends them with the blocks' names (`init`), then
 // which block is chosen (`select`), where the focus goes back to (`focus`) and how small the frame
 // is drawn (`scale`: the buttons are drawn back at their real size). The buttons follow their blocks
 // whenever the page may have moved them (its size, a picture loaded). Where the chosen block is seen
 // goes back as `rects`: one box, the part of it in view, in the frame's own pixels (none when it is
 // out of view or nothing is chosen), so the editor puts its toolbar at the block's top right.
+// «Chèn khối» shows on the line the mouse is near, on the keyboard's focus and at the top and bottom of
+// the chosen block; a screen whose main pointer is a finger shows them all (the stylesheet).
 // A home slider of more than one slide (board 27, «Băng chuyển ảnh») gets its own arrows, a dot per
 // slide and «Ảnh n/N» over it, on the layer (its own controls are hidden here, and it never turns by
 // itself in this frame): a slide shown here is said as `slide` (the block and the slide's place in its
 // list, data-pb-slide), and the editor's `slide` shows that slide.
+// Words of the chosen block are typed in where they stand (sf-builder-type.js, loaded once a block is
+// chosen): a click on them asks the editor (`text`), which answers `edit` when one of its plain-text fields
+// holds them. Each text drawn from such a field names it with a mark no one sees (WordMarks): the marks are
+// taken out of the page first, the names kept. A page that cannot load that part says so (`notype`).
+// What can be added to the chosen block on the page (`adds`: a second button, a plan's line, a picture) is
+// drawn by sf-builder-add.js, loaded when there is any; a press says the field's name (`add`), and the
+// editor's `start` opens the words just added for typing.
+
 const nonce = document.querySelector('meta[name="bs-pb"]')?.content;
 const error = document.querySelector('meta[name="bs-pb-error"]');
 
@@ -39,6 +51,33 @@ if (nonce && window.parent !== window && error) {
     const retry = Number.parseInt(error.dataset.retry ?? '', 10);
     send({ type: 'error', code: Number.parseInt(error.content, 10), retry: Number.isNaN(retry) ? 0 : retry });
 } else if (nonce && window.parent !== window) {
+    const MARK = /\u2063([\ufe00-\ufe0f]+)\u2063/g;
+    // the same in an address made from a field's words (a map's search link)
+    const MARK_IN_LINK = /%E2%81%A3(?:%EF%B8%8[0-9A-F])+%E2%81%A3/gi;
+    const fields = new WeakMap();
+    const unmark = () => {
+        const walk = document.createTreeWalker(document.documentElement, 5 /* elements and text */);
+        while (walk.nextNode()) {
+            const n = walk.currentNode;
+            if (n.nodeType === 1) {
+                for (const a of Array.from(n.attributes)) {
+                    const bare = a.value.replace(MARK, '').replace(MARK_IN_LINK, '');
+                    if (bare !== a.value) {
+                        a.value = bare;
+                    }
+                }
+            } else if (n.data.includes('\u2063')) {
+                const found = Array.from(n.data.matchAll(MARK), (m) => m[1]);
+                n.data = n.data.replace(MARK, '');
+                // words of two fields in one text belong to neither
+                if (found.length === 1) {
+                    const half = Array.from(found[0], (c) => (c.charCodeAt(0) - 0xfe00).toString(16)).join('');
+                    fields.set(n, half.replace(/../g, (h) => String.fromCharCode(Number.parseInt(h, 16))));
+                }
+            }
+        }
+    };
+
     const blocks = () => Array.from(document.querySelectorAll('[data-pb-i]'));
     const top = (el) => el.getBoundingClientRect().top + window.scrollY;
     const round = (v) => Math.max(0, Math.round(v));
@@ -54,66 +93,155 @@ if (nonce && window.parent !== window && error) {
     const layer = document.createElement('div');
     layer.className = 'pbx';
     // room for «Thêm khối vào cuối trang» under the last block (board 27: the box comes after the
-    // blocks, it covers nothing): the only thing put into the page's flow, so the footer moves down
-    // by the box's height and every block stays where the website draws it
+    // blocks, it covers nothing): the footer moves down by the box's height
     const gap = document.createElement('div');
     gap.className = 'pbx-gap';
     gap.setAttribute('aria-hidden', 'true');
     gap.inert = true;
     let count = 0;
     let names = [];
-    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '' };
+    let words = { pick: '', ins: '', insAt: '', pill: '', end: '', slPrev: '', slNext: '', slGo: '', slOf: '', slGroup: '', slTip: '', off: '', offShort: '', floatOver: '' };
     let chosen = null;
     let boxes = [];
+    // how much larger than drawn the page is (1 / the frame's scale): real pixels to the page's own
+    let inv = 1;
     // a new page has said nothing yet: until the editor tells it which block is chosen, the editor keeps
     // the toolbar where it was (no blink, no lost focus while the page reloads); its answer to the
     // editor's `select` is always said
     let told = '[]';
 
-    // the part of the chosen block in view, said only when it changed; a block that shows nothing here
-    // is its 44px line (drawn 22px either side of where it is)
+    // the floating figures: the website draws them up over the block above, so their name and the editor's
+    // toolbar go to their bottom edge and no strip is left above them
+    const floats = (el) => el.matches('.sf-stats--floating') || el.querySelector('.sf-stats--floating') !== null;
+
+    // The strip of each block's name has a room of its own above the block (board 27 .pb3-pick), here only:
+    // the block's own margin grows by the strip, so nothing is put between two blocks and the website's own
+    // rules about neighbours stay true. A block that shows nothing here is a line of its own, its name in it.
+    // Written text (no name) has none. Asked again when the names, the scale or the page's width change
+    let boost = 0;
+    let strip = 0;
+    let wide = 0;
+    let named = false; // the editor sent the names
+    const roomed = new Map(); // element → its own inline margin and height
+    const strips = () => {
+        roomed.forEach(([margin, height], el) => {
+            el.style.marginTop = margin;
+            el.style.minHeight = height;
+        });
+        roomed.clear();
+        wide = window.innerWidth;
+        strip = Math.max(36, 1.4 * (12 + boost)) * inv;
+        const done = new Set();
+        for (const el of blocks()) {
+            const i = Number.parseInt(el.dataset.pbI, 10);
+            const empty = el.hasAttribute('data-pb-empty');
+            const r = el.getBoundingClientRect();
+            if (done.has(i) || (named && typeof names[i] !== 'string') || (!empty && r.width === 0 && r.height === 0)) {
+                continue;
+            }
+            const first = done.size === 0;
+            done.add(i);
+            if (!empty && floats(el)) {
+                continue;
+            }
+            roomed.set(el, [el.style.marginTop, el.style.minHeight]);
+            if (empty) {
+                el.style.minHeight = Math.max(44 * inv, strip) + 'px';
+                continue;
+            }
+            // a first block the website pulls up lies under what is above it here (the page's title, the
+            // header): its name would cover their words
+            const own = Math.max(first ? 0 : -Infinity, Number.parseFloat(window.getComputedStyle(el).marginTop) || 0);
+            el.style.marginTop = own + strip + 'px';
+            // a header drawn over the page's top
+            const head = first ? document.querySelector('.site-header, .sf-header')?.getBoundingClientRect() : null;
+            const over = head && head.height > 0 ? head.bottom - (el.getBoundingClientRect().top - strip) : 0;
+            if (over > 0) {
+                el.style.marginTop = own + strip + over + 'px';
+            }
+        }
+    };
+    // what the reader sees stays where it is while the rooms change
+    const keep = (change) => {
+        const el = window.scrollY > 0 ? blocks().find((b) => b.getBoundingClientRect().bottom > 0) : null;
+        const was = el?.getBoundingClientRect().top;
+        change();
+        const by = el ? Math.round(el.getBoundingClientRect().top - was) : 0;
+        if (by !== 0) {
+            window.scrollTo({ top: Math.max(0, window.scrollY + by), behavior: 'instant' });
+        }
+    };
+
+    // the part of the chosen block in view, said only when it changed
     const tell = () => {
         const box = chosen === null ? null : boxes[chosen] ?? null;
         let rects = [];
         if (box) {
-            const top = box.y - window.scrollY - (box.empty ? 22 : 0);
+            const top = box.y - window.scrollY;
             const left = box.x - window.scrollX;
             const from = Math.max(0, top);
-            const to = Math.min(window.innerHeight, top + Math.max(box.h, box.empty ? 44 : 0));
+            const to = Math.min(window.innerHeight, top + box.h);
             const fromX = Math.max(0, left);
             const toX = Math.min(window.innerWidth, left + box.w);
             if (to > from && toX > fromX) {
                 rects = [[round(fromX), round(from), round(toX - fromX), round(to - from)]];
             }
         }
-        const now = JSON.stringify(rects);
+        // a floating block has the strip of its name at its bottom edge: the toolbar is told how tall, to lie above it
+        const name = box?.foot ? layer.querySelector(`.pbx-pick[data-i="${chosen}"] .pbx-tag`) : null;
+        const foot = box?.foot ? round(name?.getBoundingClientRect().height || strip) : 0;
+        // at full size the editor's toolbar lies in the block's corner: where «Chèn khối» of the block's top
+        // line is, so the two never cover each other
+        let pill = null;
+        if (rects.length > 0 && inv === 1) {
+            const r = layer.querySelector(`.pbx-ins[data-i="${chosen}"] .pbx-pill`)?.getBoundingClientRect();
+            if (r && r.width > 0 && r.bottom > 0) {
+                pill = [round(Math.max(0, r.right)), round(r.bottom)];
+            }
+        }
+        const now = JSON.stringify(rects) + (pill ?? '') + (foot ? ` foot ${foot}` : '');
         if (now !== told) {
             told = now;
-            send({ type: 'rects', rects });
+            send({ type: 'rects', rects, pill, foot });
         }
     };
 
-    // each block's box on the page: every element of its place together (a shared block of three
-    // blocks is one place); a place drawn nowhere (hidden at this width) has no box
+    // each block's box on the page, the strip of its name included: every element of its place together (a shared block of three
+    // blocks is one place); a place drawn nowhere (hidden at this width) has no box. A block a later one
+    // is drawn over (a band of figures pulled up over the header) ends where the first of those begins, so
+    // its ring never crosses it; 44 real pixels of it, or all of a lower one, are always left to press
     const measure = () => {
         const found = new Map();
         for (const el of blocks()) {
             const i = Number.parseInt(el.dataset.pbI, 10);
             const r = el.getBoundingClientRect();
             const empty = el.hasAttribute('data-pb-empty');
+            const off = el.hasAttribute('data-pb-hidden');
             if (!Number.isInteger(i) || i < 0 || i >= count || (!empty && r.width === 0 && r.height === 0)) {
                 continue;
             }
-            const b = { x: r.left + window.scrollX, y: r.top + window.scrollY, r: r.right + window.scrollX, b: r.bottom + window.scrollY, empty };
+            const b = { x: r.left + window.scrollX, y: r.top + window.scrollY - (!empty && roomed.has(el) ? strip : 0), r: r.right + window.scrollX, b: r.bottom + window.scrollY, empty, off };
             const was = found.get(i);
-            found.set(i, was ? { x: Math.min(was.x, b.x), y: Math.min(was.y, b.y), r: Math.max(was.r, b.r), b: Math.max(was.b, b.b), empty: was.empty && empty } : b);
+            // a place is a floating one when its first element drawn is
+            found.set(i, was ? { x: Math.min(was.x, b.x), y: Math.min(was.y, b.y), r: Math.max(was.r, b.r), b: Math.max(was.b, b.b), empty: was.empty && empty, off, foot: was.foot } : { ...b, foot: !empty && floats(el) });
         }
         const width = document.documentElement.clientWidth;
+        found.forEach((b) => {
+            b.b = b.empty ? Math.max(b.b, b.y + 44 * inv) : b.b;
+        });
+        const drawn = Array.from(found.keys()).sort((a, b) => a - b);
+        drawn.forEach((i, k) => {
+            const b = found.get(i);
+            const over = drawn.slice(k + 1).map((j) => found.get(j)).filter((n) => n.y > b.y && n.y < b.b && n.x < b.r && n.r > b.x);
+            if (over.length > 0 && !b.empty) {
+                b.b = Math.max(Math.min(...over.map((n) => n.y)), Math.min(b.b, b.y + strip + 44 * inv));
+            }
+        });
 
         return Array.from({ length: count }, (_, i) => {
             const b = found.get(i);
 
-            return b ? { x: round(b.x), y: round(b.y), w: round((b.empty ? width : b.r) - (b.empty ? 0 : b.x)), h: round(b.b - b.y), empty: b.empty } : null;
+            return b ? { x: round(b.x), y: round(b.y), w: round((b.empty ? width : b.r) - (b.empty ? 0 : b.x)), h: round(b.b - b.y), empty: b.empty, off: b.off, foot: b.foot } : null;
         });
     };
 
@@ -154,6 +282,7 @@ if (nonce && window.parent !== window && error) {
         const to = ((k % s.slides.length) + s.slides.length) % s.slides.length;
         s.root.querySelector(`[data-sf-dot="${to}"]`)?.click();
         paintSlider(i);
+        add?.paint();
 
         return Number.parseInt(s.slides[to].dataset.pbSlide, 10);
     };
@@ -247,9 +376,90 @@ if (nonce && window.parent !== window && error) {
         end.lastChild.textContent = words.end;
         layer.append(end);
         place();
+        type?.built();
+        add?.paint();
+    };
+
+    // «Chèn khối» at the top of the chosen block, and at its bottom (the next line drawn), stay shown
+    const marks = () => {
+        const lines = Array.from(layer.children).filter((el) => el.classList.contains('pbx-ins') && !el.hidden);
+        const at = chosen === null ? -1 : lines.findIndex((el) => Number(el.dataset.i) === chosen);
+        lines.forEach((el, k) => el.classList.toggle('is-on', at >= 0 && (k === at || k === at + 1)));
+    };
+    // the line the mouse is near (within the height of its pill): the lines themselves take no pointer, so
+    // a finger never presses one that is not shown. Asked again when the page moves under a still mouse
+    let mouse = null;
+    const near = () => {
+        const y = mouse ? mouse.clientY + window.scrollY : null;
+        const x = mouse ? mouse.clientX + window.scrollX : 0;
+        let best = null;
+        let far = 20 * inv;
+        for (const el of layer.children) {
+            if (y === null || !el.classList.contains('pbx-ins') || el.classList.contains('pbx-end') || el.hidden) {
+                continue;
+            }
+            const box = boxes[Number(el.dataset.i)];
+            const off = box && x >= box.x && x <= box.x + box.w ? Math.abs(box.y - y) : Infinity;
+            if (off <= far) {
+                best = el;
+                far = off;
+            }
+        }
+        for (const el of layer.children) {
+            if (el.classList.contains('is-near') !== (el === best)) {
+                el.classList.toggle('is-near', el === best);
+            }
+        }
+    };
+
+    // a block hidden from visitors: veiled and striped, with a pill saying so, its own button still
+    // choosing it; its button's name says it too
+    const hush = (pick, off) => {
+        const tag = pick.querySelector('.pbx-off');
+        if (off === (tag !== null)) {
+            return;
+        }
+        pick.classList.toggle('pbx-pick--off', off);
+        const name = words.pick.replace(':name', () => names[Number(pick.dataset.i)] ?? '');
+        pick.setAttribute('aria-label', off ? name + ' · ' + words.off : name);
+        if (!off) {
+            tag.remove();
+
+            return;
+        }
+        const pill = document.createElement('span');
+        pill.className = 'pbx-off';
+        pill.setAttribute('aria-hidden', 'true');
+        const long = document.createElement('span');
+        long.textContent = words.off;
+        pill.append(long);
+        pill.dataset.short = words.offShort || words.off; // what a phone-wide page shows instead
+        pick.append(pill);
+    };
+
+    // a floating block: its name at its bottom edge, saying it lies over the block above (board 27)
+    const lift = (pick, foot) => {
+        pick.classList.toggle('pbx-pick--foot', foot);
+        const tag = pick.querySelector('.pbx-float');
+        if (foot === (tag !== null) || words.floatOver === '') {
+            return;
+        }
+        if (!foot) {
+            tag.remove();
+
+            return;
+        }
+        const note = document.createElement('span');
+        note.className = 'pbx-float';
+        note.textContent = '· ' + words.floatOver;
+        pick.firstChild.append(note);
     };
 
     let queued = false;
+    // the part that adds on the page (sf-builder-add.js), once the editor offered something to add
+    let add = null;
+    let addWait = null;
+    let adds = null;
     const place = () => {
         queued = false;
         boxes = measure();
@@ -257,6 +467,9 @@ if (nonce && window.parent !== window && error) {
         for (const el of layer.children) {
             const i = Number(el.dataset.i);
             const box = boxes[i] ?? null;
+            if (el.classList.contains('pbx-ring') || el.classList.contains('pbx-add')) {
+                continue;
+            }
             if (el.classList.contains('pbx-end')) {
                 el.style.top = (gap.isConnected ? round(gap.getBoundingClientRect().top + window.scrollY) : last) + 'px';
                 el.style.left = '0px';
@@ -284,10 +497,15 @@ if (nonce && window.parent !== window && error) {
             el.style.width = box.w + 'px';
             el.style.top = box.y + 'px';
             if (el.classList.contains('pbx-pick')) {
-                el.style.height = (box.empty ? 0 : box.h) + 'px';
+                el.style.height = box.h + 'px';
                 el.classList.toggle('pbx-pick--empty', box.empty);
+                hush(el, box.off);
+                lift(el, box.foot);
             }
         }
+        marks();
+        near();
+        add?.place();
         tell();
     };
 
@@ -298,24 +516,34 @@ if (nonce && window.parent !== window && error) {
         }
     };
 
-    const choose = (i, show) => {
+    const choose = (i, show, over = 0) => {
         chosen = i;
+        if (i !== null) {
+            typeLoad();
+        }
         for (const el of layer.children) {
             if (el.classList.contains('pbx-pick')) {
                 el.setAttribute('aria-pressed', Number(el.dataset.i) === i ? 'true' : 'false');
             }
         }
+        marks();
         const box = i === null ? null : boxes[i];
         if (show && box) {
-            const view = window.innerHeight;
-            if (box.y + Math.min(box.h, 80) < window.scrollY || box.y > window.scrollY + view - 40) {
-                window.scrollTo({ top: Math.max(0, box.y - 24), behavior: 'instant' });
+            // its top edge in view, below the editor's toolbar where that lies over the page's top (`over`)
+            const room = 24 + over * inv;
+            if (box.y < window.scrollY + Math.min(room, box.y) || box.y > window.scrollY + window.innerHeight - Math.max(40, room)) {
+                window.scrollTo({ top: Math.max(0, box.y - room), behavior: 'instant' });
             }
         }
         tell();
     };
 
     const ready = () => {
+        unmark();
+        // how small the frame is drawn, before the editor says it: the page is not moved again as it comes on
+        const drawn = window.frameElement?.getBoundingClientRect().width / window.innerWidth;
+        inv = drawn > 0 && drawn < 0.99 ? 1 / drawn : 1;
+        strips();
         restore();
         count = new Set(blocks().map((el) => el.dataset.pbI)).size;
         for (const el of document.body.children) {
@@ -337,6 +565,7 @@ if (nonce && window.parent !== window && error) {
                 requestAnimationFrame(() => {
                     where = false;
                     scrolled();
+                    near();
                     tell();
                 });
             }
@@ -346,7 +575,20 @@ if (nonce && window.parent !== window && error) {
             ro.observe(document.body);
             blocks().forEach((el) => ro.observe(el));
         }
-        window.addEventListener('resize', later);
+        window.addEventListener('resize', () => {
+            if (window.innerWidth !== wide) {
+                keep(strips);
+            }
+            later();
+        });
+        // a block that rises into place as it is scrolled to (sf-in-rise) changes no size: its end is told here
+        document.addEventListener('animationend', later);
+        const follow = (e) => {
+            mouse = e.type === 'pointermove' && e.pointerType === 'mouse' ? e : null;
+            near();
+        };
+        window.addEventListener('pointermove', follow, { passive: true });
+        document.documentElement.addEventListener('pointerleave', follow);
         // what the page adds to the body later (a widget's popup) is inert as well
         new MutationObserver((list) => {
             for (const m of list) {
@@ -380,7 +622,7 @@ if (nonce && window.parent !== window && error) {
     // 27): the smallest element of the block there with words or a picture, read from its box (the
     // page is inert under the layer, so nothing is hit-tested): its words (at most 300 characters)
     // or the picture's file name
-    const under = (i, x, y) => {
+    const at = (i, x, y) => {
         let best = null;
         let area = Infinity;
         for (const root of document.querySelectorAll(`[data-pb-i="${i}"]`)) {
@@ -394,6 +636,10 @@ if (nonce && window.parent !== window && error) {
                 }
             }
         }
+
+        return best;
+    };
+    const under = (best) => {
         if (!best) {
             return null;
         }
@@ -404,18 +650,81 @@ if (nonce && window.parent !== window && error) {
         return { text: best.textContent.replace(/\s+/g, ' ').trim().slice(0, 300), img: '' };
     };
 
+    // a pointer's click on block i says what was under it as well; on words or a card of the block already
+    // chosen it asks to type there (`text`) instead of choosing it again
+    let presses = 0;
+    const press = (i, x, y, el = at(i, x, y)) => {
+        const n = ++presses;
+        if (i === chosen && el && !type && !typeGone) {
+            // the part that types is still on its way: the last press goes on once it is here
+            typeLoad().then(() => {
+                if (n === presses && i === chosen) {
+                    press(i, x, y, el);
+                }
+            });
+
+            return;
+        }
+        const hint = under(el);
+        if (i === chosen && typeGone && Array.from(el?.childNodes ?? []).some((c) => c.nodeType === 3 && c.data.trim() !== '')) {
+            // words of the chosen block that cannot be typed in here: the block stays chosen, their field is marked
+            send({ type: 'text', i, ask: n, text: '', path: '', of: 0, card: false, y: 0, hint });
+
+            return;
+        }
+        // the block's formatted text (themes' about, richtext and richtext_html views): written in the panel's area
+        const area = !!el?.closest?.('.about__text, .about__signature, .richtext > :not(h2), .sf-prose:not(.sf-prose--article)');
+        const say = i === chosen && el ? type?.about(i, el, x, y) ?? null : null;
+        send({ type: say && (say.text !== '' || say.card) ? 'text' : 'select', i, ...(say && (say.text !== '' || say.card) ? say : { kb: false }), ...(hint ? { hint } : {}), ...(area ? { area } : {}) });
+    };
+    // the part that types on the page, loaded once: `type` when it is here; where it cannot be loaded a click
+    // on words chooses the block, or keeps it chosen, and marks its field; the editor is told once
+    let type = null;
+    let typeGone = false;
+    let typeWait = null;
+    let texts = null;
+    const typeLoad = () => {
+        typeWait ??= import('./sf-builder-type.js').then(({ typing }) => {
+            type = typing({ layer, send, press, field: (n) => fields.get(n) ?? '' });
+            if (texts) {
+                type.texts(texts);
+            }
+        }).catch(() => {
+            typeGone = true;
+            send({ type: 'notype' });
+        });
+
+        return typeWait;
+    };
+    let moved = null;
+    layer.addEventListener('pointermove', (e) => {
+        const first = moved === null;
+        moved = e;
+        if (first) {
+            requestAnimationFrame(() => {
+                const m = moved;
+                moved = null;
+                const pick = m.pointerType === 'mouse' && m.target instanceof Element ? m.target.closest('.pbx-pick') : null;
+                type?.hover(pick, pick && Number(pick.dataset.i) === chosen ? at(chosen, m.clientX, m.clientY) : null);
+            });
+        }
+    }, { passive: true });
+
     layer.addEventListener('click', (e) => {
         const b = e.target.closest('button');
         // a slider's own arrows and dots answer by themselves (sliderControls)
-        if (!b || !layer.contains(b) || b.closest('.pbx-sl')) {
+        // and so do the ones that add (sf-builder-add.js)
+        if (!b || !layer.contains(b) || b.closest('.pbx-sl, .pbx-add')) {
             return;
         }
         const i = Number(b.dataset.i);
         if (b.classList.contains('pbx-pick')) {
-            // a click from the keyboard (Enter, Space) has no pointer detail: the editor moves the focus on;
-            // a pointer's click says what was under it as well
-            const hint = e.detail > 0 ? under(i, e.clientX, e.clientY) : null;
-            send({ type: 'select', i, kb: e.detail === 0, ...(hint ? { hint } : {}) });
+            // a click from the keyboard (Enter, Space) has no pointer detail: the editor moves the focus on
+            if (e.detail > 0) {
+                press(i, e.clientX, e.clientY);
+            } else {
+                send({ type: 'select', i, kb: true });
+            }
         } else {
             send({ type: 'insert', at: i });
         }
@@ -432,13 +741,16 @@ if (nonce && window.parent !== window && error) {
             count = d.names.length;
             names = d.names.map((n) => (typeof n === 'string' ? n.slice(0, 200) : null));
             words = Object.fromEntries(Object.keys(words).map((k) => [k, String(d.say[k] ?? '')]));
-            layer.style.setProperty('--pbx-b', (Number.isInteger(d.boost) && d.boost >= 0 && d.boost <= 16 ? d.boost : 0) + 'px');
+            boost = Number.isInteger(d.boost) && d.boost >= 0 && d.boost <= 16 ? d.boost : 0;
+            layer.style.setProperty('--pbx-b', boost + 'px');
+            named = true;
+            keep(strips);
             build();
             choose(chosen, false);
         } else if (d.type === 'select' && (d.i === null || whole(d.i))) {
             // the editor asked: it always hears where the block is seen, nothing included (a new page)
             told = '';
-            choose(d.i, d.show === true);
+            choose(d.i, d.show === true, Number.isInteger(d.over) && d.over >= 0 ? Math.min(300, d.over) : 0);
         } else if (d.type === 'focus' && Number.isInteger(d.i) && d.i >= 0 && d.i <= count) {
             // back to a block's own button, or to «Chèn khối vào đây» at that place (`ins`)
             const to = layer.querySelector(`.${d.ins === true ? 'pbx-ins' : 'pbx-pick'}[data-i="${d.i}"]`);
@@ -453,8 +765,29 @@ if (nonce && window.parent !== window && error) {
                 showSlide(d.i, k);
             }
         } else if (d.type === 'scale' && typeof d.s === 'number' && d.s > 0 && d.s <= 1) {
-            layer.style.setProperty('--pbx-i', String(1 / d.s));
-            gap.style.setProperty('--pbx-i', String(1 / d.s));
+            inv = 1 / d.s;
+            layer.style.setProperty('--pbx-i', String(inv));
+            gap.style.setProperty('--pbx-i', String(inv));
+            keep(strips);
+            later();
+        } else if (d.type === 'edit') {
+            type?.edit(d);
+        } else if (d.type === 'start' && whole(d.i) && typeof d.path === 'string') {
+            typeLoad().then(() => type?.start(d.i, d.path));
+        } else if (d.type === 'adds' && Number.isInteger(d.i) && Array.isArray(d.list)) {
+            adds = d;
+            if (d.list.length > 0) {
+                // a page that cannot load it shows no such button: the right panel has every field
+                addWait ??= import('./sf-builder-add.js').then(({ adding }) => {
+                    add = adding({ layer, send, field: (n) => fields.get(n) ?? '', inv: () => inv });
+                }).catch(() => {});
+            }
+            addWait?.then(() => add?.set(adds));
+        } else if (d.type === 'stop') {
+            type?.stop(d);
+        } else if (d.type === 'texts') {
+            texts = d;
+            type?.texts(d);
         }
     });
 

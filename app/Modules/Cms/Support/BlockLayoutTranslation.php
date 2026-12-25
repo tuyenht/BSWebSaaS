@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Support;
 
+use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\Cast;
@@ -12,6 +13,7 @@ use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\SectionText;
 
 /**
  * «Tạo bản từ bản nguồn» (owner, 03/12/2026): a language version of a block-built page, made from the
@@ -322,6 +324,9 @@ final readonly class BlockLayoutTranslation
                 $taken[$id] = true;
             }
             $block['id'] = $id;
+            if (is_array($block['props'] ?? null)) {
+                $block['props'] = SectionText::dropReplaced($block['type'] ?? null, $block['props']);
+            }
             $blocks[$i] = $block;
         }
 
@@ -462,7 +467,9 @@ final readonly class BlockLayoutTranslation
     {
         $keys = [];
         foreach ($blocks as $block) {
-            $key = GridCategoryKey::of(Cast::arr($block['props'] ?? null)['taxonomy_key'] ?? null);
+            $props = Cast::arr($block['props'] ?? null);
+            // a hand-picked list keeps its category key unused
+            $key = ($block['type'] ?? null) === GridCategoryKey::TYPE && EntryGridComponent::picked($props) ? null : GridCategoryKey::of($props['taxonomy_key'] ?? null);
             if ($key !== null) {
                 $keys[$key] = true;
             }

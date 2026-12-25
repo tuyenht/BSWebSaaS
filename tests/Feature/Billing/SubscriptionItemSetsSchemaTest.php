@@ -782,6 +782,8 @@ it('rolls back to the guards 2121, 2122, 2124 and 2126 wrote, file by file or 21
         customPlanSetsUp();
     }
     try {
+        // first: the check of what a promotion took off a line reads the tiers' column, which would take it along
+        billingPromotionsDown();
         $run($tiers, 'down');
         $run($unique, 'down');
         $run($indexes, 'down');
@@ -801,6 +803,7 @@ it('rolls back to the guards 2121, 2122, 2124 and 2126 wrote, file by file or 21
         $run($indexes, 'up');
         $run($unique, 'up');
         $run($tiers, 'up');
+        billingPromotionsUp();
     }
 
     expect($timeout)->toBe('5s')
@@ -816,6 +819,7 @@ it('rolls back to the guards 2121, 2122, 2124 and 2126 wrote, file by file or 21
         ->and((int) $admin->scalar("select count(*) from pg_index i join pg_class c on c.oid = i.indexrelid where c.relname like 'subscription_item%' and not i.indisvalid"))->toBe(0)
         ->and([$definitions(), $objects()])->toBe($built)
         ->and($built[1])->toBe([1, 7, 1, 3, 'YES', 0, false])
+        ->and($admin->table('pg_constraint')->where('conname', 'billing_checkout_lines_promotion_discount_check')->count())->toBe(1)
         ->and(cpsFailure(fn () => cpsSubscription($c, ['site_id' => 2, 'item_id' => $c['custom'], 'price_id' => null])))->toBe('23514')   // the guards are back
         ->and(cpsFailure(fn () => cpsCustom($c, ['site_id' => 2])))->toBeNull();
 });

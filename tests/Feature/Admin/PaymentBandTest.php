@@ -30,7 +30,7 @@ use Spatie\Permission\PermissionRegistrar;
 const PBD_URL = 'http://a.test/admin/settings/billing';
 
 beforeEach(function (): void {
-    pbdReset();
+    pbandReset();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app(PlatformAccess::class)->forgetMemo();
@@ -50,10 +50,10 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
-    pbdReset();
+    pbandReset();
 });
 
-function pbdReset(): void
+function pbandReset(): void
 {
     truncateRbac();
     seedTenancy();
@@ -69,7 +69,7 @@ function pbdReset(): void
  * @param  array<string, mixed>  $order
  * @param  array<string, mixed>|null  $plan
  */
-function pbdOrder(array $order = [], ?array $plan = [], int $site = 1): string
+function pbandOrder(array $order = [], ?array $plan = [], int $site = 1): string
 {
     $code = Str::upper(Str::random(8));
     DB::connection('pgsql_admin')->transaction(function ($admin) use ($order, $plan, $site, $code): void {
@@ -92,7 +92,7 @@ function pbdOrder(array $order = [], ?array $plan = [], int $site = 1): string
 }
 
 /** @return array{array<string, mixed>, array<string, mixed>} an order paid now, and its plan running for a month */
-function pbdPaid(array $order = []): array
+function pbandPaid(array $order = []): array
 {
     $at = now()->subHour()->startOfSecond();
 
@@ -103,7 +103,7 @@ function pbdPaid(array $order = []): array
 }
 
 /** The e-invoice of every order so far. */
-function pbdInvoice(): void
+function pbandInvoice(): void
 {
     DB::connection('pgsql_admin')->transaction(function ($admin): void {
         $admin->statement('set local session_replication_role = replica');
@@ -115,7 +115,7 @@ function pbdInvoice(): void
 }
 
 /** The band of an admin page as $user opens it: its kind and its text, or null. */
-function pbdBand(User $user, string $url = PBD_URL): ?array
+function pbandBand(User $user, string $url = PBD_URL): ?array
 {
     test()->flushSession();
     $html = (string) test()->actingAs($user->fresh() ?? $user)->get($url)->assertOk()->getContent();
@@ -132,7 +132,7 @@ function pbdBand(User $user, string $url = PBD_URL): ?array
 }
 
 /** Staff signed in as $member of website 1, for the requests that follow. */
-function pbdSupport(User $member): void
+function pbandSupport(User $member): void
 {
     $session = app('session')->driver();
     request()->setLaravelSession($session);
@@ -146,11 +146,11 @@ function pbdSupport(User $member): void
 }
 
 it('says how a first plan waits for its money, by the minute', function (string $now, ?string $kind, string $text): void {
-    $code = pbdOrder(['created_at' => '2027-03-03 15:00:00+07', 'expires_at' => '2027-03-10 15:00:00+07']);
+    $code = pbandOrder(['created_at' => '2027-03-03 15:00:00+07', 'expires_at' => '2027-03-10 15:00:00+07']);
     $owner = blockLibraryUser(1, 'owner');
     $this->travelTo(CarbonImmutable::parse($now));
 
-    $band = pbdBand($owner);
+    $band = pbandBand($owner);
     expect($band[0] ?? null)->toBe($kind);
     if ($kind !== null) {
         expect($band[1])->toBe(str_replace('CODE', $code, $text))
@@ -177,57 +177,57 @@ it('says how a first plan waits for its money, by the minute', function (string 
 });
 
 it('counts the days and prints the dates as the order\'s own page does, whatever the website\'s time zone', function (): void {
-    pbdOrder(['created_at' => '2027-03-03 23:30:00+07', 'expires_at' => '2027-03-10 23:30:00+07']);
+    pbandOrder(['created_at' => '2027-03-03 23:30:00+07', 'expires_at' => '2027-03-10 23:30:00+07']);
     DB::connection('pgsql_admin')->table('site_settings')->insert(['site_id' => 1, 'group_name' => 'general', 'key' => 'timezone', 'value' => '{"tz":"Asia/Tokyo"}', 'created_at' => now(), 'updated_at' => now()]);
     $owner = blockLibraryUser(1, 'owner');
     $this->travelTo(CarbonImmutable::parse('2027-03-09 23:00:00+07'));   // already the 10th in Tokyo, where it is due on the 11th
 
-    expect(pbdBand($owner)[0])->toBe('tomorrow')
-        ->and(pbdBand($owner)[1])->toContain('Hạn cuối là ngày mai, 10/03/2027.');
+    expect(pbandBand($owner)[0])->toBe('tomorrow')
+        ->and(pbandBand($owner)[1])->toContain('Hạn cuối là ngày mai, 10/03/2027.');
     $this->travelTo(CarbonImmutable::parse('2027-03-10 21:00:00+07'));
-    expect(pbdBand($owner)[0])->toBe('today');
+    expect(pbandBand($owner)[0])->toBe('today');
     $this->travelTo(CarbonImmutable::parse('2027-03-12 09:00:00+07'));
-    expect(pbdBand($owner)[1])->toContain('đã quá hạn ngày 10/03/2027.', 'đến hết 17/03/2027');
+    expect(pbandBand($owner)[1])->toContain('đã quá hạn ngày 10/03/2027.', 'đến hết 17/03/2027');
 });
 
 it('gives the hour late money stops when the plan is given up during its last day', function (): void {
-    pbdOrder(['created_at' => '2027-03-20 15:00:00+07', 'expires_at' => '2027-03-27 15:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
+    pbandOrder(['created_at' => '2027-03-20 15:00:00+07', 'expires_at' => '2027-03-27 15:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
     $owner = blockLibraryUser(1, 'owner');
 
     $this->travelTo(CarbonImmutable::parse('2027-03-29 14:59:59+07'));
-    expect(pbdBand($owner)[1])->toContain('nhận tiền về muộn và xác nhận đến 15:00 ngày 29/03/2027.');
+    expect(pbandBand($owner)[1])->toContain('nhận tiền về muộn và xác nhận đến 15:00 ngày 29/03/2027.');
     $this->travelTo(CarbonImmutable::parse('2027-03-29 15:00:00+07'));
-    expect(pbdBand($owner))->toBeNull();
+    expect(pbandBand($owner))->toBeNull();
 });
 
 it('gives the hour on the last day of an order that takes nothing after it', function (): void {
-    pbdOrder(['created_at' => '2027-03-27 15:00:00+07', 'expires_at' => '2027-04-03 15:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
+    pbandOrder(['created_at' => '2027-03-27 15:00:00+07', 'expires_at' => '2027-04-03 15:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
     $owner = blockLibraryUser(1, 'owner');
     $this->travelTo(CarbonImmutable::parse('2027-03-29 09:00:00+07'));
 
-    expect(pbdBand($owner)[1])->toEndWith('Hôm nay (29/03/2027) là hạn cuối. Chuyển khoản trước 15:00 để giữ đơn.');
+    expect(pbandBand($owner)[1])->toEndWith('Hôm nay (29/03/2027) là hạn cuối. Chuyển khoản trước 15:00 để giữ đơn.');
     $this->travelTo(CarbonImmutable::parse('2027-03-29 15:00:00+07'));
-    expect(pbdBand($owner))->toBeNull();
+    expect(pbandBand($owner))->toBeNull();
 });
 
 it('says nothing of the free plan to a website on another one, nor what to write while there is no account', function (): void {
-    pbdOrder(['created_at' => '2027-03-03 15:00:00+07', 'expires_at' => '2027-03-10 15:00:00+07']);
+    pbandOrder(['created_at' => '2027-03-03 15:00:00+07', 'expires_at' => '2027-03-10 15:00:00+07']);
     $owner = blockLibraryUser(1, 'owner');
     $this->travelTo(CarbonImmutable::parse('2027-03-05 09:00:00+07'));
     DB::table('platform_settings')->where('group_name', 'billing')->delete();
     DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => DB::table('plans')->where('is_free', false)->value('id')]);
 
-    expect(pbdBand($owner)[1])->toBe('Đang chờ thanh toán 548.900 ₫ (đã gồm VAT). Gói bắt đầu khi chúng tôi xác nhận đã nhận tiền, thường dưới 30 phút trong giờ làm việc. Quá hạn 10/03/2027 mà chưa trả thì đơn hết hạn; dữ liệu giữ nguyên.');
+    expect(pbandBand($owner)[1])->toBe('Đang chờ thanh toán 548.900 ₫ (đã gồm VAT). Gói bắt đầu khi chúng tôi xác nhận đã nhận tiền, thường dưới 30 phút trong giờ làm việc. Quá hạn 10/03/2027 mà chưa trả thì đơn hết hạn; dữ liệu giữ nguyên.');
     $this->travelTo(CarbonImmutable::parse('2027-03-09 09:00:00+07'));
-    expect(pbdBand($owner)[1])->toEndWith('trong giờ làm việc. Hạn cuối là ngày mai, 10/03/2027. Quá hạn thì đơn hết hạn; dữ liệu giữ nguyên.');
+    expect(pbandBand($owner)[1])->toEndWith('trong giờ làm việc. Hạn cuối là ngày mai, 10/03/2027. Quá hạn thì đơn hết hạn; dữ liệu giữ nguyên.');
 });
 
 it('says once per member and order that the money is received', function (): void {
-    $code = pbdOrder(...pbdPaid());
-    pbdInvoice();
+    $code = pbandOrder(...pbandPaid());
+    pbandInvoice();
     $owner = blockLibraryUser(1, 'owner');
     $accountant = blockLibraryUser(1, 'accountant', ['billing.manage', 'settings.manage']);
-    expect(pbdBand($owner))->toBe(['paid', "Đã nhận tiền. Chúng tôi đã nhận 548.900 ₫ cho đơn {$code}. Gói «Website doanh nghiệp» đang chạy tới 10/04/2027. Hóa đơn điện tử gửi tới email nhận hóa đơn.", 'Đã hiểu']);
+    expect(pbandBand($owner))->toBe(['paid', "Đã nhận tiền. Chúng tôi đã nhận 548.900 ₫ cho đơn {$code}. Gói «Website doanh nghiệp» đang chạy tới 10/04/2027. Hóa đơn điện tử gửi tới email nhận hóa đơn.", 'Đã hiểu']);
 
     $mark = app(Tenancy::class)->enter(1, fn (): string => (string) app(FirstPayment::class)->state()['received']);
     app(Tenancy::class)->enter(1, function () use ($owner, $mark): void {
@@ -239,40 +239,40 @@ it('says once per member and order that the money is received', function (): voi
         $band->call('seen', str_repeat('0', 32))->assertSeeHtml('data-payment-state="paid"');
         $band->call('seen', $mark)->assertDontSeeHtml('data-payment-state=')->assertDispatched('payment-put-away');
     });
-    expect(pbdBand($owner))->toBeNull()
+    expect(pbandBand($owner))->toBeNull()
         ->and($owner->fresh()->preferences['payment_seen'])->toBe(['s1' => $mark])
-        ->and(pbdBand($accountant)[0])->toBe('paid');
+        ->and(pbandBand($accountant)[0])->toBe('paid');
 
     // the next order it pays is told again
-    [$order, $plan] = pbdPaid();
-    pbdOrder([...$order, 'purpose' => 'upgrade', 'created_at' => now()], $plan);
-    expect(pbdBand($owner)[0])->toBe('paid');
+    [$order, $plan] = pbandPaid();
+    pbandOrder([...$order, 'purpose' => 'upgrade', 'created_at' => now()], $plan);
+    expect(pbandBand($owner)[0])->toBe('paid');
 });
 
 it('does not promise an e-invoice while none is asked for', function (): void {
-    pbdOrder(...pbdPaid());
+    pbandOrder(...pbandPaid());
 
-    expect(pbdBand(blockLibraryUser(1, 'owner'))[1])->toEndWith('đang chạy tới 10/04/2027.');
+    expect(pbandBand(blockLibraryUser(1, 'owner'))[1])->toEndWith('đang chạy tới 10/04/2027.');
 });
 
 it('tells the order to a member who holds the right to pay themselves, on this website only', function (): void {
-    $code = pbdOrder();
+    $code = pbandOrder();
     $here = blockLibraryUser(1, 'admin');
     $elsewhere = blockLibraryUser(1, 'admin');
     $give = fn (User $user, int $site) => app(Tenancy::class)->enter($site, function () use ($user): void {
         $user->givePermissionTo('billing.manage');
         app(PermissionRegistrar::class)->forgetCachedPermissions();
     });
-    expect(pbdBand($here)[0])->toBe('state');
+    expect(pbandBand($here)[0])->toBe('state');
 
     $give($here, 1);
     $give($elsewhere, 2);
-    expect(pbdBand($here)[1])->toContain($code)
-        ->and(pbdBand($elsewhere)[0])->toBe('state');
+    expect(pbandBand($here)[1])->toContain($code)
+        ->and(pbandBand($elsewhere)[0])->toBe('state');
 });
 
 it('names the plan in the reader\'s language, approved, and a plan put together from features by no name', function (): void {
-    pbdOrder(...pbdPaid());
+    pbandOrder(...pbandPaid());
     $owner = blockLibraryUser(1, 'owner');
     $plan = fn (string $locale): ?string => app(Tenancy::class)->enter(1, function () use ($owner, $locale): ?string {
         app()->setLocale($locale);
@@ -286,33 +286,33 @@ it('names the plan in the reader\'s language, approved, and a plan put together 
         $admin->table('billing_items')->where('id', $this->item)->update(['is_composition' => true]);
     });
     app()->setLocale('vi');
-    expect(pbdBand($owner)[1])->toContain('Gói tùy chỉnh đang chạy tới 10/04/2027.');
+    expect(pbandBand($owner)[1])->toContain('Gói tùy chỉnh đang chạy tới 10/04/2027.');
 });
 
 it('says what was paid too much until staff settle it or the member puts it away', function (): void {
-    [$order, $plan] = pbdPaid(['received_vnd' => 600_000, 'attention' => 'overpaid']);
-    pbdOrder($order, $plan);
+    [$order, $plan] = pbandPaid(['received_vnd' => 600_000, 'attention' => 'overpaid']);
+    pbandOrder($order, $plan);
     $owner = blockLibraryUser(1, 'owner');
     $told = ['overpaid', 'Đã nhận tiền. Gói đã chạy. Bạn chuyển thừa 51.100 ₫; phần thừa sẽ được hoàn lại cho bạn.', 'Đã hiểu'];
     $set = fn (string $table, array $values) => DB::connection('pgsql_admin')->transaction(function ($admin) use ($table, $values): void {
         $admin->statement('set local session_replication_role = replica');
         $admin->table($table)->update($values);
     });
-    expect(pbdBand($owner))->toBe($told);
+    expect(pbandBand($owner))->toBe($told);
 
     // the plan renewed meanwhile: still owed
     $set('subscriptions', ['current_period_start' => now(), 'current_period_end' => now()->addMonth()]);
-    expect(pbdBand($owner))->toBe($told);
+    expect(pbandBand($owner))->toBe($told);
     $set('billing_checkouts', ['attention_resolved_at' => now()]);
-    expect(pbdBand($owner))->toBeNull();
+    expect(pbandBand($owner))->toBeNull();
     $set('subscriptions', ['current_period_start' => now()->subHours(2)]);
-    expect(pbdBand($owner)[0])->toBe('paid');
+    expect(pbandBand($owner)[0])->toBe('paid');
 });
 
 it('says that an order ran out while the website is on the free plan, unless its money came after all', function (): void {
-    $code = pbdOrder(['status' => 'cancelled', 'created_at' => now()->subDays(20), 'expires_at' => now()->subDays(13)], ['status' => 'expired']);
+    $code = pbandOrder(['status' => 'cancelled', 'created_at' => now()->subDays(20), 'expires_at' => now()->subDays(13)], ['status' => 'expired']);
     $owner = blockLibraryUser(1, 'owner');
-    expect(pbdBand($owner))->toBe(['over', "Website đang dùng gói Dùng thử vì đơn {$code} hết hạn mà chưa nhận được tiền. Dữ liệu giữ nguyên. Muốn dùng gói trả phí, hãy chọn lại gói.", '']);
+    expect(pbandBand($owner))->toBe(['over', "Website đang dùng gói Dùng thử vì đơn {$code} hết hạn mà chưa nhận được tiền. Dữ liệu giữ nguyên. Muốn dùng gói trả phí, hãy chọn lại gói.", '']);
 
     DB::connection('pgsql_admin')->transaction(function ($admin): void {
         $admin->statement('set local session_replication_role = replica');
@@ -320,7 +320,7 @@ it('says that an order ran out while the website is on the free plan, unless its
             'gateway' => 'self', 'bank_ref' => 'FT26000009', 'received_vnd' => 548_900]);
         $admin->table('billing_checkouts')->update(['attention' => 'paid_cancelled']);
     });
-    expect(pbdBand($owner))->toBeNull();
+    expect(pbandBand($owner))->toBeNull();
 
     // written on this order by mistake, and settled as such: no money came for it
     DB::connection('pgsql_admin')->transaction(function ($admin): void {
@@ -328,7 +328,7 @@ it('says that an order ran out while the website is on the free plan, unless its
         $admin->table('billing_attention_items')->update(['resolution' => 'dismissed', 'resolution_note' => 'Ghi nhầm đơn', 'resolved_at' => now()]);
         $admin->table('billing_checkouts')->update(['attention_resolved_at' => now()]);
     });
-    expect(pbdBand($owner)[0] ?? null)->toBe('over');
+    expect(pbandBand($owner)[0] ?? null)->toBe('over');
 });
 
 it('speaks of a purpose only when a sentence is true of it', function (string $purpose, ?string $paid): void {
@@ -337,39 +337,39 @@ it('speaks of a purpose only when a sentence is true of it', function (string $p
     $running = ['status' => 'active', 'current_period_start' => now()->subDays(3), 'current_period_end' => now()->addDays(20)];
     $plan = fn (array $columns): ?array => $purpose === 'service' ? null : $columns;
 
-    pbdOrder($with, $plan($running));
-    expect(pbdBand($owner))->toBeNull();
-    pbdOrder([...$with, 'status' => 'expired', 'created_at' => now()->subDays(8), 'expires_at' => now()->subDay()], $plan($running));
-    expect(pbdBand($owner))->toBeNull();
-    [$order, $period] = pbdPaid($with);
-    pbdOrder([...$order, 'created_at' => now()], $plan($period));
-    expect(pbdBand($owner)[0] ?? null)->toBe($paid);
+    pbandOrder($with, $plan($running));
+    expect(pbandBand($owner))->toBeNull();
+    pbandOrder([...$with, 'status' => 'expired', 'created_at' => now()->subDays(8), 'expires_at' => now()->subDay()], $plan($running));
+    expect(pbandBand($owner))->toBeNull();
+    [$order, $period] = pbandPaid($with);
+    pbandOrder([...$order, 'created_at' => now()], $plan($period));
+    expect(pbandBand($owner)[0] ?? null)->toBe($paid);
 })->with([
     'a renewal' => ['renew', null], 'a service' => ['service', null],
     'a move up' => ['upgrade', 'paid'], 'an add-on' => ['addon', 'paid'],
 ]);
 
 it('puts an open first plan before an older order, and never speaks for another website', function (): void {
-    pbdOrder(['created_at' => now()->subDays(20), 'status' => 'cancelled', 'expires_at' => now()->subDays(13)], ['status' => 'expired']);
-    $code = pbdOrder();
+    pbandOrder(['created_at' => now()->subDays(20), 'status' => 'cancelled', 'expires_at' => now()->subDays(13)], ['status' => 'expired']);
+    $code = pbandOrder();
     $owner = blockLibraryUser(1, 'owner');
-    expect(pbdBand($owner)[1])->toContain($code);
+    expect(pbandBand($owner)[1])->toContain($code);
 
-    pbdReset();
+    pbandReset();
     $this->artisan('rbac:sync')->assertSuccessful();
     $this->item = 1;
-    $other = pbdOrder(site: 2);
+    $other = pbandOrder(site: 2);
     $owner = blockLibraryUser(1, 'owner');
-    expect(pbdBand($owner))->toBeNull();
+    expect(pbandBand($owner))->toBeNull();
     $this->actingAs($owner)->get(PBD_URL)->assertDontSee($other);
 });
 
 it('tells a member who may not pay only that the website waits, and nothing of the order', function (array $order, ?array $plan, bool $told): void {
-    $code = pbdOrder([...$order, 'created_at' => '2027-03-03 15:00:00+07', 'expires_at' => '2027-03-10 15:00:00+07'], $plan);
+    $code = pbandOrder([...$order, 'created_at' => '2027-03-03 15:00:00+07', 'expires_at' => '2027-03-10 15:00:00+07'], $plan);
     $this->travelTo(CarbonImmutable::parse($order['now'] ?? '2027-03-10 09:00:00+07'));
     $admin = blockLibraryUser(1, 'admin');
 
-    $band = pbdBand($admin, 'http://a.test/admin');
+    $band = pbandBand($admin, 'http://a.test/admin');
     expect($band)->toBe($told ? ['state', 'Website đang chờ thanh toán. Chủ website hoặc người có quyền thanh toán xử lý việc này. Bạn vẫn soạn nội dung bình thường.', ''] : null);
     $page = $this->actingAs($admin)->get('http://a.test/admin')->assertOk();
     foreach ([$code, '548.900', '548900', '10/03/2027', '2027-03-10', '51.100'] as $secret) {
@@ -377,7 +377,7 @@ it('tells a member who may not pay only that the website waits, and nothing of t
     }
     // the address of an order's page says nothing either, whether or not the code is right
     foreach ([$code, 'NOSUCH99'] as $try) {
-        expect(pbdBand($admin, PBD_URL.'/orders/'.$try))->toBeNull();
+        expect(pbandBand($admin, PBD_URL.'/orders/'.$try))->toBeNull();
     }
 })->with([
     'due today' => [[], [], true],
@@ -388,40 +388,40 @@ it('tells a member who may not pay only that the website waits, and nothing of t
 ]);
 
 it('refuses «Đã hiểu» to a member who may not pay, and to a support session', function (): void {
-    pbdOrder(...pbdPaid());
+    pbandOrder(...pbandPaid());
     $owner = blockLibraryUser(1, 'owner');
     $admin = blockLibraryUser(1, 'admin');
     app(Tenancy::class)->enter(1, function () use ($owner, $admin): void {
         $mark = (string) app(FirstPayment::class)->state()['received'];
         Livewire::actingAs($admin)->test(PaymentBand::class)->assertDontSeeHtml('data-payment-state=')->call('seen', $mark)->assertForbidden();
 
-        pbdSupport($owner);
+        pbandSupport($owner);
         Livewire::test(PaymentBand::class)->assertDontSeeHtml('data-payment-state=')->call('seen', $mark)->assertForbidden();
     });
     expect($owner->fresh()->preferences['payment_seen'] ?? null)->toBeNull();
 });
 
 it('tells a support session the state alone', function (): void {
-    $code = pbdOrder();
+    $code = pbandOrder();
     $owner = blockLibraryUser(1, 'owner');
     app(Tenancy::class)->enter(1, function () use ($owner, $code): void {
-        pbdSupport($owner);
+        pbandSupport($owner);
         Livewire::test(PaymentBand::class)->assertSeeHtml('data-payment-state="state"')->assertDontSee($code)->assertDontSee('548.900');
     });
 });
 
 it('stays away from the order\'s own page, not from the others', function (): void {
-    $code = pbdOrder();
-    $service = pbdOrder(['created_at' => now()->subDays(2)], null);
+    $code = pbandOrder();
+    $service = pbandOrder(['created_at' => now()->subDays(2)], null);
     $owner = blockLibraryUser(1, 'owner');
 
-    expect(pbdBand($owner, PBD_URL.'/orders/'.$code))->toBeNull()
-        ->and(pbdBand($owner, PBD_URL.'/orders/'.strtolower($code)))->toBeNull()
-        ->and(pbdBand($owner, PBD_URL.'/orders/'.$service)[0])->toBe('waiting');
+    expect(pbandBand($owner, PBD_URL.'/orders/'.$code))->toBeNull()
+        ->and(pbandBand($owner, PBD_URL.'/orders/'.strtolower($code)))->toBeNull()
+        ->and(pbandBand($owner, PBD_URL.'/orders/'.$service)[0])->toBe('waiting');
 });
 
 it('shows no band and keeps the page when the read fails', function (): void {
-    pbdOrder();
+    pbandOrder();
     $owner = blockLibraryUser(1, 'owner');
     Exceptions::fake();
     DB::connection()->beforeExecuting(function (string $sql, array $bindings, Connection $connection): void {
@@ -430,7 +430,7 @@ it('shows no band and keeps the page when the read fails', function (): void {
         }
     });
 
-    expect(pbdBand($owner))->toBeNull();
+    expect(pbandBand($owner))->toBeNull();
     Exceptions::assertReported(QueryException::class);
 });
 
@@ -452,8 +452,8 @@ it('adds one query to a page with nothing to say, and two when it says something
     });
     expect([$count($owner), $count($admin)])->toBe([1, 1]);
 
-    pbdOrder();
+    pbandOrder();
     expect([$count($owner), $count($admin)])->toBe([2, 2]);
-    pbdOrder(...pbdPaid());
+    pbandOrder(...pbandPaid());
     expect([$count($owner), $count($admin)])->toBe([2, 2]);
 });

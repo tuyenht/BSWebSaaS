@@ -21,6 +21,8 @@
     answer back; it never opens a prompt by itself.
     The signed-in devices list leaves a support session out: its "Nhân viên hỗ trợ" row and end
     button wait for their design (the server already ends it with "Đăng xuất mọi thiết bị khác").
+    A new password and a new sign-in email give this browser a new session while the page stays: data-csrf
+    carries its form token, which admin-session.js puts where this frame's scripts and Livewire read it.
 --}}
 @php
     $t = fn (string $key, array $replace = []): string => __('admin.account.'.$key, $replace);
@@ -32,13 +34,17 @@
         'prefs' => ['ri-settings-3', $t('tab_prefs')],
     ];
     $lockId = $readOnly ? 'ac-lockwhy' : null;
+    // every two-step sign-in change asks for the password again: without one its buttons are off and point at the reason
+    $tfaDis = $noPassword ? 'true' : null;
+    $tfaWhy = $lockId ?? ($noPassword ? 'ac-tfa-nopw' : null);
+    $tfaDialog = fn (string $kind) => $noPassword ? null : new \Illuminate\Support\HtmlString("openDialog('{$kind}')");
     $profileDirty = '$wire.profileName.trim() !== $wire.savedName || $wire.profileTitle.trim() !== $wire.savedTitle || $wire.profilePhone.trim() !== $wire.savedPhone';
     $glyph = 'size-[calc(1.0625rem+var(--user-text-boost))] shrink-0';
     $small = 'size-[1.15em] shrink-0';
     $providerIcons = ['google' => 'ri-google', 'microsoft' => 'ri-microsoft', 'facebook' => 'ri-facebook-circle', 'yahoo' => 'mail'];
     $groupIcons = ['workflow' => 'ri-git-pull-request', 'lead' => 'ri-mail', 'security' => 'ri-shield-keyhole', 'system' => 'ri-settings-3'];
 @endphp
-<div class="ac-c" data-screen="account" x-data
+<div class="ac-c" data-screen="account" data-csrf="{{ csrf_token() }}" x-data
      x-on:account-focus.window="$nextTick(() => requestAnimationFrame(() => document.getElementById($event.detail.id)?.focus()))">
     @assets
         @vite('resources/css/admin-account.css')
@@ -76,7 +82,7 @@
         @if ($needTwoFactor)
             <div class="ac-al" data-k="warning" role="note">
                 <x-bs-admin::icon name="ri-shield-keyhole" class="mt-0.5 {{ $glyph }}" />
-                <span><strong>{{ $t('tfa_plat_need_title') }}</strong> {{ $t('tfa_plat_need_body') }}</span>
+                <span><strong>{{ $t('tfa_plat_need_title') }}</strong> {{ $t($noPassword ? 'tfa_plat_need_body_no_password' : 'tfa_plat_need_body') }}</span>
             </div>
         @endif
 
@@ -191,7 +197,8 @@
                     {{-- ─────────────── security ─────────────── --}}
                     @if ($tab === 'security')
                         {{-- «Kiểm tra bảo mật» (board 23): safest first, the same tasks as the account menu's reminder (SecurityCheck).
-                             A task to do has its button (none in a support session, or while adding a passkey is locked); a done one reads «Đã xong». --}}
+                             A task to do has its button (none in a support session, or while adding a passkey is locked); a done one reads «Đã xong».
+                             The app and the recovery codes ask for the password: an account without one reads the reason in place of the button. --}}
                         <section class="ac-card" aria-labelledby="ac-h-chk">
                             <div class="ac-ch">
                                 <h2 class="ac-h3" id="ac-h-chk">{{ $t('chk_title') }}</h2>
@@ -207,15 +214,20 @@
                                     @foreach ($checkRows as $c)
                                         <li class="ac-chki" data-t="{{ $c['tone'] }}" data-chk="{{ $c['key'] }}" wire:key="chk-{{ $c['key'] }}">
                                             <x-bs-admin::icon :name="$c['icon']" class="ac-chkic" />
-                                            <div class="ac-chkt"><b>{{ $c['name'] }}</b><span>{{ $c['desc'] }}</span></div>
+                                            <div class="ac-chkt">
+                                                <b>{{ $c['name'] }}</b><span>{{ $c['desc'] }}</span>
+                                                @if ($noPassword && ! $c['done'] && in_array($c['key'], ['app', 'codes'], true))
+                                                    <span class="ac-why"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 {{ $small }}" />{{ $t('pk_why_no_password') }}</span>
+                                                @endif
+                                            </div>
                                             @if ($c['done'])
                                                 <span class="ac-chkok"><x-bs-admin::icon name="ri-checkbox-circle-fill" class="{{ $small }}" />{{ $t('chk_done') }}</span>
                                             @elseif ($c['key'] === 'passkey' && $passkeyLock === null)
                                                 <x-bs-admin::button size="sm" data-chk-btn="passkey" wire:click="openPasskeyAdd">{{ __('admin.sec_todo_passkey') }}</x-bs-admin::button>
-                                            @elseif ($c['key'] === 'app' && ! $readOnly && $tfaStep === 0)
+                                            @elseif ($c['key'] === 'app' && ! $readOnly && ! $noPassword && $tfaStep === 0)
                                                 {{-- not while the app is being set up below: starting again would make a new key the scanned code no longer matches --}}
                                                 <x-bs-admin::button size="sm" variant="outline" color="secondary" data-chk-btn="app" wire:click="openDialog('enable')">{{ __('admin.sec_todo_app') }}</x-bs-admin::button>
-                                            @elseif ($c['key'] === 'codes' && ! $readOnly)
+                                            @elseif ($c['key'] === 'codes' && ! $readOnly && ! $noPassword)
                                                 <x-bs-admin::button size="sm" variant="outline" color="secondary" data-chk-btn="codes" wire:click="openDialog('regen')">{{ $t('regen') }}</x-bs-admin::button>
                                             @elseif ($c['key'] === 'devices')
                                                 <x-bs-admin::button size="sm" variant="ghost" data-chk-btn="devices" wire:click="$set('tab', 'sessions')">{{ $t('chk_dev_btn') }}</x-bs-admin::button>
@@ -337,7 +349,7 @@
                                 @if (! $twoFactorOn && $tfaStep === 0)
                                     <div class="ac-tfa">
                                         <div><div class="ac-sub">{{ $t('tfa_need') }}</div><p class="ac-rule">{{ $t('tfa_need_body') }}</p></div>
-                                        <x-bs-admin::button wire:click="openDialog('enable')" :disabled="$readOnly" :aria-describedby="$lockId">
+                                        <x-bs-admin::button :wire:click="$tfaDialog('enable')" :disabled="$readOnly" :aria-disabled="$tfaDis" :aria-describedby="$tfaWhy">
                                             <x-bs-admin::icon name="ri-shield-keyhole" class="{{ $small }}" />{{ $t('tfa_start') }}
                                         </x-bs-admin::button>
                                     </div>
@@ -492,7 +504,7 @@
                                         <p class="ac-rule">{{ $t($mvUsedRecovery ? 'mv_codes_left_used' : 'mv_codes_left', ['count' => $codesLeft]) }}</p>
                                         <div class="flex flex-wrap items-center gap-2">
                                             <x-bs-admin::button wire:click="finishMove">{{ $t('done') }}</x-bs-admin::button>
-                                            <x-bs-admin::button variant="ghost" wire:click="openDialog('regen')" :disabled="$readOnly" :aria-describedby="$lockId">
+                                            <x-bs-admin::button variant="ghost" :wire:click="$tfaDialog('regen')" :disabled="$readOnly" :aria-disabled="$tfaDis" :aria-describedby="$tfaWhy">
                                                 <x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ $t('regen') }}
                                             </x-bs-admin::button>
                                         </div>
@@ -501,10 +513,10 @@
                                     <div class="ac-tfa">
                                         <div><div class="ac-sub">{{ $t('tfa_since', ['date' => $twoFactorSince]) }}</div><p class="ac-rule">{{ $t('tfa_codes_left', ['count' => $codesLeft]) }}</p></div>
                                         <div class="ac-tfab flex flex-wrap items-center gap-2">
-                                            <x-bs-admin::button variant="outline" color="secondary" wire:click="openDialog('regen')" :disabled="$readOnly" :aria-describedby="$lockId">
+                                            <x-bs-admin::button variant="outline" color="secondary" :wire:click="$tfaDialog('regen')" :disabled="$readOnly" :aria-disabled="$tfaDis" :aria-describedby="$tfaWhy">
                                                 <x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ $t('regen') }}
                                             </x-bs-admin::button>
-                                            <x-bs-admin::button variant="outline" color="secondary" id="ac-mv-open" wire:click="openMove" :disabled="$readOnly" :aria-describedby="$lockId">
+                                            <x-bs-admin::button variant="outline" color="secondary" id="ac-mv-open" :wire:click="$noPassword ? null : 'openMove'" :disabled="$readOnly" :aria-disabled="$tfaDis" :aria-describedby="$tfaWhy">
                                                 <x-bs-admin::icon name="ri-smartphone" class="{{ $small }}" />{{ $t('mv_open') }}
                                             </x-bs-admin::button>
                                         </div>
@@ -515,7 +527,7 @@
                                     <div class="m-0 h-px bg-border"></div>
                                     <div class="ac-tfa">
                                         <div><div class="ac-sub">{{ $t('tfa_disable') }}</div><p class="ac-rule">{{ $t('tfa_disable_body') }}</p></div>
-                                        <x-bs-admin::button variant="outline" color="danger" wire:click="openDialog('disable')" :disabled="$readOnly" :aria-describedby="$lockId">
+                                        <x-bs-admin::button variant="outline" color="danger" :wire:click="$tfaDialog('disable')" :disabled="$readOnly" :aria-disabled="$tfaDis" :aria-describedby="$tfaWhy">
                                             <x-bs-admin::icon name="ri-shield-cross" class="{{ $small }}" />{{ $t('tfa_disable') }}
                                         </x-bs-admin::button>
                                     </div>
@@ -523,6 +535,8 @@
                                 @endif
                                 @if ($readOnly)
                                     <span class="ac-why"><x-bs-admin::icon name="ri-lock" class="mt-0.5 {{ $small }}" />{{ $t('ro_body') }}</span>
+                                @elseif ($noPassword)
+                                    <span class="ac-why" id="ac-tfa-nopw"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 {{ $small }}" />{{ $t('pk_why_no_password') }}</span>
                                 @endif
                             </div>
                         </section>
@@ -543,10 +557,10 @@
                                 @endif
                             </div>
                             <div class="ac-cb">
-                                <p class="ac-rule text-text">{{ $t('pk_intro') }}</p>
+                                <p class="ac-rule text-text">{{ $t(! $passkeyAlone ? 'pk_intro' : ($platform ? 'pk_intro_first_console' : 'pk_intro_first')) }}</p>
                                 <p class="ac-rule flex items-start gap-1.5"><x-bs-admin::icon name="ri-global" class="mt-0.5 {{ $small }}" /><span>{!! str_replace(':host', '<b>'.e($passkeyHost).'</b>', e($t('pk_host'))) !!}</span></p>
                                 @if ($passkeyNoStep)
-                                    <div class="ac-al" data-k="warning"><x-bs-admin::icon name="ri-information" class="mt-0.5 {{ $glyph }}" /><span>{{ $t('pk_no_step') }}</span></div>
+                                    <div class="ac-al" data-k="warning"><x-bs-admin::icon name="ri-information" class="mt-0.5 {{ $glyph }}" /><span>{{ $t($noPassword ? 'pk_no_step_no_password' : 'pk_no_step') }}</span></div>
                                 @endif
                                 @if ($pkUnsupported)
                                     <div class="ac-al" data-k="warning"><x-bs-admin::icon name="ri-alert" class="mt-0.5 {{ $glyph }}" /><span>{{ $t('pk_unsupported') }}</span></div>
@@ -973,6 +987,9 @@
                     @enderror
                 </div>
             @elseif ($pkStep === 'confirm' && $passkeyTarget !== null)
+                @if ($passkeyConnections > 0)
+                    <x-bs-admin::alert color="warning" icon="ri-plug" role="note">{{ trans_choice('admin.account.dlg_pk_del_connections', $passkeyConnections) }}</x-bs-admin::alert>
+                @endif
                 <p class="ac-rule">{{ $t('dlg_pk_del_text', ['name' => $passkeyTarget['name'], 'host' => $passkeyHost, 'provider' => $passkeyTarget['provider'] ?? $t('pk_provider_unknown')]) }}</p>
             @endif
         @elseif ($dialog === 'email')
@@ -982,7 +999,7 @@
                  keeping the address. The server moves focus to each step's field and to a field it refused. --}}
             @php($emRecovery = $emailFactor === 'app' && $emailUseRecovery)
             {{-- the step line never says a code was sent when none was ($emailNotSent); while the hourly number of code mails is used up the hint says from when one can be ($emailCapText) --}}
-            @php($emStepText = match ($emailStep) { 1 => $t('em_step1'), 2 => $emailFactor === 'app' ? $t('em_step2_app') : $t($emailNotSent ? 'em_step2_mail_cap' : 'em_step2_mail', ['email' => $emailSentTo]), 3 => $t($emailNotSent ? 'em_step3_cap' : 'em_step3', ['email' => $emailSentTo]), default => '' })
+            @php($emStepText = match ($emailStep) { 1 => $t('em_step1'), 2 => $emailFactor === 'app' ? $t('em_step2_app') : $t($emailNoCode ? 'em_step2_mail_none' : ($emailNotSent ? 'em_step2_mail_cap' : 'em_step2_mail'), ['email' => $emailSentTo]), 3 => $t($emailNoCode ? 'em_step3_none' : ($emailNotSent ? 'em_step3_cap' : 'em_step3'), ['email' => $emailSentTo]), default => '' })
             <div class="flex items-start gap-3">
                 <span class="ac-dic"><x-bs-admin::icon name="ri-mail-settings" class="size-5" /></span>
                 <p class="ac-rule">{{ $emStepText }}</p>
@@ -1027,7 +1044,7 @@
                     @error('emailFactorCode')
                         <x-bs-admin::field-error class="ac-err" id="ac-em-f-h" wire:key="ac-em-f-error">{{ $message }}</x-bs-admin::field-error>
                     @else
-                        <p class="ac-hint" id="ac-em-f-h" wire:key="ac-em-f-hint">@if ($emailFactor === 'app'){{ $emRecovery ? $t('em_rc_hint') : $t('em_app_hint') }}@elseif ($emailCapText !== null)<x-bs-admin::icon name="ri-time" class="inline size-[1.15em] align-[-0.125em]" /> {{ $emailCapText }}@else{{ $t('em_mail_hint') }}@endif</p>
+                        <p class="ac-hint" id="ac-em-f-h" wire:key="ac-em-f-hint">@if ($emailFactor === 'app'){{ $emRecovery ? $t('em_rc_hint') : $t('em_app_hint') }}@elseif ($emailCapText !== null)<x-bs-admin::icon name="ri-time" class="inline size-[1.15em] align-[-0.125em]" /> {{ $emailCapText }}@else{{ $t($emailNoCode ? 'em_no_code' : 'em_mail_hint') }}@endif</p>
                     @enderror
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
@@ -1052,7 +1069,7 @@
                     @error('emailCode')
                         <x-bs-admin::field-error class="ac-err" id="ac-em-code-h" wire:key="ac-em-code-error">{{ $message }}</x-bs-admin::field-error>
                     @else
-                        <p class="ac-hint" id="ac-em-code-h" wire:key="ac-em-code-hint">@if ($emailCapText !== null)<x-bs-admin::icon name="ri-time" class="inline size-[1.15em] align-[-0.125em]" /> {{ $emailCapText }}@else{{ $t('em_mail_hint') }}@endif</p>
+                        <p class="ac-hint" id="ac-em-code-h" wire:key="ac-em-code-hint">@if ($emailCapText !== null)<x-bs-admin::icon name="ri-time" class="inline size-[1.15em] align-[-0.125em]" /> {{ $emailCapText }}@else{{ $t($emailNoCode ? 'em_no_code' : 'em_mail_hint') }}@endif</p>
                     @enderror
                 </div>
                 <div class="flex flex-wrap items-center gap-2">

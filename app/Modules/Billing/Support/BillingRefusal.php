@@ -20,6 +20,9 @@ use Throwable;
  *    another plan for the website was written at the same moment; the row that won is read again, so a
  *    website that now pays for a plan hears already_subscribed and one whose plan waits for its checkout
  *    hears open_exists.
+ *    The use of a promotion that stopped, or whose list lost the customer, while the order was being written
+ *    («promotion … is not running for customer …»): the promotion is read again, so the customer hears what
+ *    they would have heard a moment later (PromotionUses::whyNot()).
  *  - Paying (payment()): 23505 on billing_checkouts_gateway_ref_unique: the transfer's reference already
  *    paid another checkout (reference_taken). 23514 on billing_checkouts_paid_check only when the amount
  *    received is less than the amount due (underpaid): that CHECK also fails a paid row without its times
@@ -85,6 +88,9 @@ final class BillingRefusal
      */
     public static function checkout(Throwable $e, int $siteId): ?CheckoutRefused
     {
+        if (self::sqlState($e) === '23514' && preg_match('/billing: promotion (\d+) is not running for customer (\d+)/', self::firstLine($e), $m) === 1) {
+            return new CheckoutRefused(PromotionUses::whyNot((int) $m[1], (int) $m[2]) ?? CheckoutRefused::PROMOTION_ENDED, $e);
+        }
         $reason = match ([self::sqlState($e), self::constraint($e)]) {
             ['23505', 'billing_checkouts_one_open_per_subscription'] => CheckoutRefused::OPEN_EXISTS,
             ['23505', 'subscriptions_one_plan_per_site'] => in_array(DB::scalar(<<<'SQL'

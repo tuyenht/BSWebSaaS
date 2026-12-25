@@ -1,4 +1,4 @@
-{{-- «Dịch» beside the languages of an editor that keeps every language in one form until «Lưu» (board 12; the Alpine
+{{-- «Dịch» beside the languages of an editor that keeps every language in one form until «Lưu» (boards 10 and 12; the Alpine
      methods of resources/js/admin-ai-fill.js, the state of Livewire\Concerns\FillsFormWithAi::aiFormBar as $bar). Placed
      in the editor's wrapping row of languages. $id is the prefix of its element ids, $label the button's words before the
      part starts, $lockNote what the plan is missing. A button that is off stays reachable and says why when pressed. --}}

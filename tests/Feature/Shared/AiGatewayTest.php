@@ -33,6 +33,9 @@ it('names every job with the capability its model needs and the book it is count
         ->and(AiTask::Research->capability())->toBe('web_search')
         ->and(AiTask::ImageGenerate->capability())->toBe('image_gen')
         ->and(AiTask::ImageGenerate->book())->toBe('images')
+        // a check has no name of its own in the ledgers; every other job is recorded as itself
+        ->and(array_values(array_filter(AiTask::cases(), fn (AiTask $t): bool => $t->recordedAs() !== $t->value)))->toBe([AiTask::Check])
+        ->and(AiTask::Check->recordedAs())->toBe('rewrite')
         ->and(array_map(fn (AiTask $t): string => $t->book(), array_values(array_filter(AiTask::cases(), fn (AiTask $t): bool => $t !== AiTask::ImageGenerate))))
         ->each->toBe('words');
 });
@@ -46,6 +49,8 @@ it('turns on only translation and the search title suggestion, and only while th
     expect(AiGateway::enabled(AiTask::Translate))->toBeTrue()
         ->and(AiGateway::enabled(AiTask::SeoPair))->toBeTrue()
         ->and(AiGateway::enabled(AiTask::WritePost))->toBeFalse()
+        ->and(AiGateway::enabled(AiTask::Rewrite))->toBeFalse()
+        ->and(AiGateway::enabled(AiTask::Check))->toBeFalse()
         ->and(AiGateway::enabled(AiTask::ImageGenerate))->toBeFalse();
 });
 
@@ -80,6 +85,19 @@ it('gives each website its own slots and the platform a shared cap, and frees th
     $a->release();
     $a->release(); // once only
     expect($ai->acquire(AiTask::Translate, 3))->toBeInstanceOf(AiSlot::class);
+});
+
+it('lets a part cost nothing only for a written post and the question of a check', function (): void {
+    seedTenancy();
+    resetAiLedger();
+    $ai = app(AiGateway::class);
+    foreach ([[AiTask::Translate, AiReserve::Busy], [AiTask::Rewrite, AiReserve::Busy], [AiTask::WritePost, AiReserve::Held], [AiTask::Check, AiReserve::Held]] as [$task, $answer]) {
+        $slot = $ai->acquire($task, 1);
+        expect(app(Tenancy::class)->enter(1, fn (): AiReserve => $ai->reserve($slot, 0, 100)))->toBe($answer)
+            ->and($slot->hold() === null)->toBe($answer === AiReserve::Busy);
+        app(Tenancy::class)->enter(1, fn () => $slot->release());
+    }
+    expect(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
 });
 
 it('refuses every slot while the cache store\'s locks are not shared, or the store is down', function (): void {
@@ -251,6 +269,8 @@ it('keeps a slot\'s locks past the longest its calls can run, the provider\'s on
 })->with([
     'translation' => [AiTask::Translate, 25, 20],
     'search title and description' => [AiTask::SeoPair, 12, 10],
+    'editing a text' => [AiTask::Rewrite, 150, 90],
+    'checking a text' => [AiTask::Check, 45, 30],
 ]);
 
 it('lets a slot go without an error while the cache store fails, leaving the locks to expire', function (): void {

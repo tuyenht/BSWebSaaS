@@ -1,0 +1,100 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Admin\Support\Ai\AiTextPlacing;
+use App\Modules\Admin\Support\Ai\AiTextSource;
+use App\Modules\Cms\Support\EntryPassages;
+use App\Modules\Shared\Ai\Checks\DraftPassages;
+use App\Modules\Shared\Ai\Writing\PostBlock;
+use App\Modules\Shared\Ai\Writing\PostBlockKind;
+
+/*
+ * Where the texts of a run go in a form that went on since (AiTextPlacing). The rows of a draft stand for any
+ * text: passages with a place and a mark, one paragraph each under the heading «Mục».
+ */
+
+/** @param  list<string>  $texts */
+function atlText(array $texts): AiTextSource
+{
+    return AiTextSource::draft([['heading' => 'Mục', 'blocks' => array_map(static fn (string $text): PostBlock => new PostBlock(PostBlockKind::Paragraph, text: $text), $texts)]]);
+}
+
+/** @return list<string> */
+function atlTexts(AiTextSource $text): array
+{
+    return array_map(static fn (PostBlock $block): string => $block->text, $text->rows[0]['blocks']);
+}
+
+/** A change to paragraph $at (from 0) of $texts: its new text, or with $job «outro» or «sections» one behind it. */
+function atlChange(array $texts, int $at, string $now, string $job = 'polish', bool $kept = true): array
+{
+    $passage = DraftPassages::read(atlText($texts)->rows)[$at + 1];
+
+    return ['job' => $job, 'action' => $job === 'polish' ? 'replace' : 'insert_after', 'place' => $passage->place, 'mark' => $passage->mark, 'text' => $now, 'markup' => false,
+        'heading' => false, 'was' => '', 'now' => $now, 'words' => 1, 'to_read' => [], 'lost' => [], 'kept' => $kept];
+}
+
+/** @return array{texts: list<string>, put: list<string>, there: list<string>, left: list<array{key: string, why: string}>} */
+function atlPut(array $read, array $form, array $changes): array
+{
+    // a draft is read and changed without the reader of a form
+    $reader = (new ReflectionClass(EntryPassages::class))->newInstanceWithoutConstructor();
+    ['source' => $source] = $done = AiTextPlacing::of($reader, atlText($read), atlText($form))->put($changes);
+    unset($done['source']);
+
+    return ['texts' => atlTexts($source), ...$done];
+}
+
+it('puts an ending behind the run\'s own new text, taken before', function (): void {
+    $read = ['mở', 'cuối cũ'];
+    $changes = [atlChange($read, 1, 'cuối mới'), atlChange($read, 1, 'lời kết', 'outro', kept: false)];
+    $form = atlPut($read, $read, $changes);
+    expect($form)->toBe(['texts' => ['mở', 'cuối mới'], 'put' => ['0'], 'there' => [], 'left' => []]);
+    $changes[1]['kept'] = true;
+    $whole = atlPut($read, $form['texts'], $changes);
+
+    expect($whole)->toBe(['texts' => ['mở', 'cuối mới', 'lời kết'], 'put' => ['1'], 'there' => ['0'], 'left' => []])
+        ->and(atlPut($read, $whole['texts'], $changes))->toBe(['texts' => $whole['texts'], 'put' => [], 'there' => ['0', '1'], 'left' => []])
+        // the person wrote above it since
+        ->and(atlPut($read, ['thêm', ...$form['texts']], $changes)['texts'])->toBe(['thêm', 'mở', 'cuối mới', 'lời kết']);
+});
+
+it('puts an ending behind the part it put in before it', function (): void {
+    $read = ['mở', 'cuối'];
+    $changes = [atlChange($read, 1, 'lời kết', 'outro'), atlChange($read, 1, 'phần thêm', 'sections')];
+
+    expect(atlPut($read, ['mở', 'cuối', 'phần thêm'], $changes))->toBe(['texts' => ['mở', 'cuối', 'phần thêm', 'lời kết'], 'put' => ['0'], 'there' => ['1'], 'left' => []]);
+});
+
+it('says there only of a text that stands where it belongs, never of the same words of another passage', function (): void {
+    $read = ['mở', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy'];
+    $changes = [atlChange($read, 0, 'hai')];
+    $changed = ['put' => [], 'there' => [], 'left' => [['key' => '0', 'why' => 'changed']]];
+
+    // «hai» was in the text before; the first paragraph was written anew by the person
+    expect(atlPut($read, ['tôi sửa', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy'], $changes))->toMatchArray($changed)
+        ->and(atlPut($read, ['hai', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy'], $changes)['there'])->toBe(['0'])
+        // a new text, far from its passage
+        ->and(atlPut($read, ['tôi sửa', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'mới'], [atlChange($read, 0, 'mới')]))->toMatchArray($changed)
+        ->and(atlPut($read, ['một', 'thêm', 'mới', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy'], [atlChange($read, 0, 'mới')])['there'])->toBe(['0']);
+});
+
+it('names a text given back after it was taken, and not one that never went in', function (): void {
+    $read = ['mở', 'cuối'];
+    $changes = [atlChange($read, 0, 'mở mới', kept: false), atlChange($read, 1, 'cuối mới', kept: false)];
+
+    expect(atlPut($read, ['mở mới', 'cuối'], $changes))->toBe(['texts' => ['mở mới', 'cuối'], 'put' => [], 'there' => ['0'], 'left' => []]);
+});
+
+it('does not guess between passages that are alike', function (): void {
+    $read = ['như nhau', 'như nhau', 'cuối'];
+    $changes = [atlChange($read, 0, 'mới')];
+
+    expect(atlPut($read, $read, $changes)['texts'])->toBe(['mới', 'như nhau', 'cuối'])
+        ->and(atlPut($read, ['tôi sửa', 'như nhau', 'cuối'], $changes))->toBe(['texts' => ['tôi sửa', 'như nhau', 'cuối'], 'put' => [], 'there' => [], 'left' => [['key' => '0', 'why' => 'changed']]]);
+});
+
+it('reads the lines of a text as a reader sees them', function (): void {
+    expect(AiTextPlacing::linesOf("Giá\u{00A0} tốt \n\n cho bạn"))->toBe(['Giá tốt', 'cho bạn']);
+});

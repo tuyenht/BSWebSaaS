@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Support;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlatformBrand;
+use App\Modules\Theme\Components\SectionText;
 use RuntimeException;
 
 /**
@@ -21,8 +23,9 @@ use RuntimeException;
  *   - the templates' own texts of 8 characters or more (the pack is written in Vietnamese): one of them in
  *     another language's version is text nobody translated.
  *
- * The files are read once per worker and never change while it runs; nothing here depends on the site
- * (the brand is the platform's), so it is safe under Octane.
+ * The files are read once per worker and platform name, and only the latest name's copy is kept; nothing here
+ * depends on the site (the brand is the platform's), so it is safe under Octane. A text that names the brand
+ * counts as a sample under the platform's present name only.
  */
 final class TemplateSamples
 {
@@ -41,7 +44,26 @@ final class TemplateSamples
     /** The brand a template names in place of `:brand`: the platform's own (white-label). */
     public static function brand(): string
     {
-        return Cast::string(config('admin.brand.name'));
+        return app(PlatformBrand::class)->name();
+    }
+
+    /**
+     * The texts $value says, as a template writes them: a formatted text is read paragraph by paragraph
+     * without its marks, so sample paragraphs stay known once they are stored as one formatted text.
+     *
+     * @return list<string>
+     */
+    public function lines(string $value): array
+    {
+        if (! str_starts_with($value, '<') || isset($this->data()['texts'][$value])) {
+            return [$value];
+        }
+        $lines = array_map(
+            static fn (array $part): string => trim(html_entity_decode(strip_tags(str_replace(['<br />', '<br>'], "\n", $part['html'])), ENT_QUOTES | ENT_HTML5, 'UTF-8')),
+            SectionText::parts($value),
+        );
+
+        return array_values(array_filter($lines, static fn (string $line): bool => $line !== ''));
     }
 
     /** A whole text a template invents, still word for word. */
@@ -93,8 +115,8 @@ final class TemplateSamples
     {
         $count = 0;
         array_walk_recursive($blocks, function (mixed $value) use (&$count): void {
-            if (is_string($value) && $value !== '' && ($this->isErr($value) || $this->placeholdersIn($value) !== [])) {
-                $count++;
+            foreach (is_string($value) && $value !== '' ? $this->lines($value) : [] as $line) {
+                $count += $this->isErr($line) || $this->placeholdersIn($line) !== [] ? 1 : 0;
             }
         });
 
@@ -121,13 +143,13 @@ final class TemplateSamples
                     }
                 }
             }
-            self::$read[$key] = [
+            self::$read = [$key => [
                 'err' => $set('err', true),
                 'warn' => $set('warn', true),
                 'sig' => $set('sig', true),
                 'placeholders' => array_diff_key($set('placeholders'), ['' => true]),
                 'texts' => $texts,
-            ];
+            ]];
         }
 
         return self::$read[$key];
@@ -144,7 +166,10 @@ final class TemplateSamples
         if (is_string($value)) {
             if (mb_strlen($value) >= 8 && preg_match('/\p{L}/u', $value) === 1 && preg_match('/(url|image|icon|href)$/i', $key) !== 1
                 && preg_match('#^[/\#]|^https?:#', $value) !== 1) {
-                $into[str_replace(self::BRAND, $brand, $value)] = true;
+                $text = str_replace(self::BRAND, $brand, $value);
+                $into[$text] = true;
+                // a formatted text has the bold itself in place of its asterisks
+                $into[str_replace('**', '', $text)] = true;
             }
 
             return;

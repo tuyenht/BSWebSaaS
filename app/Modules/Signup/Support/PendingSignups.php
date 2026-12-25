@@ -384,6 +384,9 @@ final class PendingSignups
             if (! $this->store()->add($this->usedKey($token), '', now()->addMinutes(self::PENDING_MINUTES))) {
                 return SignupRefusal::Expired;
             }
+            // the code proves the mailbox as of when it was mailed, however late it is typed: what the account's
+            // holder proved in between is newer
+            $this->markProved($token, Cast::int($sent['expires_at']) - self::CODE_MINUTES * 60);
             $this->dropCode($token);
 
             return $this->toSignup($token, $record);
@@ -406,7 +409,8 @@ final class PendingSignups
     /**
      * Passes step 2 without a code, for a sign-up made with Google: only when Google runs the mailbox itself
      * and it is still the address the sign-up goes on with. The proof is handed to $session at once. False
-     * leaves the sign-up as it was: it needs a code like any other.
+     * leaves the sign-up as it was: it needs a code like any other. The email is proved as of Google's answer,
+     * not of this moment: the card it filled may have been left open while the email was proved elsewhere.
      */
     public function proveByGoogle(string $token, string $session): bool
     {
@@ -418,7 +422,23 @@ final class PendingSignups
         }
 
         // the claim a right code makes too (verify())
-        return $this->store()->add($this->usedKey($token), $this->sessionKey($session), now()->addMinutes(self::PENDING_MINUTES));
+        if (! $this->store()->add($this->usedKey($token), $this->sessionKey($session), now()->addMinutes(self::PENDING_MINUTES))) {
+            return false;
+        }
+        $this->markProved($token, $google->at);
+
+        return true;
+    }
+
+    /**
+     * When the email of this sign-up was proved (a timestamp), kept until the sign-up is forgotten; null
+     * when it was not, or nobody knows any more.
+     */
+    public function provedAt(string $token): ?int
+    {
+        $at = $this->store()->get($this->provedAtKey($token));
+
+        return is_numeric($at) ? (int) $at : null;
     }
 
     /**
@@ -524,6 +544,7 @@ final class PendingSignups
     public function forget(string $token): void
     {
         $this->store()->forget($this->key($token));
+        $this->store()->forget($this->provedAtKey($token));
         $this->dropCode($token);
     }
 
@@ -669,6 +690,17 @@ final class PendingSignups
     private function usedKey(string $token): string
     {
         return 'signup:used:'.hash('sha256', $token);
+    }
+
+    /** Written by the one request whose claim of the proof passed. */
+    private function markProved(string $token, int $at): void
+    {
+        $this->store()->put($this->provedAtKey($token), $at, now()->addMinutes(self::PENDING_MINUTES));
+    }
+
+    private function provedAtKey(string $token): string
+    {
+        return 'signup:proved-at:'.hash('sha256', $token);
     }
 
     private function newestKey(string $person): string

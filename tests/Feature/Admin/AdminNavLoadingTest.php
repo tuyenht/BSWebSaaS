@@ -137,8 +137,8 @@ it('names the page a logo link opens, not the brand', function (): void {
     $logos = $console->querySelectorAll('a[data-nav-title]');
     expect($logos)->toHaveCount(2);
     foreach ($logos as $logo) {
-        expect($logo->getAttribute('href'))->toBe(route('platform.tenants.index'))
-            ->and($logo->getAttribute('data-nav-title'))->toBe(__('admin.platform_tenants'));
+        expect($logo->getAttribute('href'))->toBe(route('platform.dashboard'))
+            ->and($logo->getAttribute('data-nav-title'))->toBe(__('admin.dashboard'));
     }
 });
 

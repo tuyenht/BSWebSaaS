@@ -32,6 +32,48 @@
     margin-bottom: 0.75rem;
 }
 
+/* What a formatted text holds besides its paragraphs: lists, links, quotes, small headings. */
+.richtext :is(h3, h4) {
+    color: var(--sch-head, var(--color-text-strong));
+    font-weight: 700;
+    line-height: 1.3;
+    margin: 1.25rem 0 0.5rem;
+}
+
+.richtext h3 {
+    font-size: 1.25rem;
+}
+
+.richtext :is(ul, ol, blockquote) {
+    margin: 0 0 0.875rem;
+    padding-left: 1.5rem;
+    color: var(--sch-body, var(--color-text-secondary));
+    line-height: 1.75;
+}
+
+.richtext ul {
+    list-style: disc;
+}
+
+.richtext ol {
+    list-style: decimal;
+}
+
+.richtext :is(li, blockquote) > :is(p, ul, ol):last-child {
+    margin-bottom: 0;
+}
+
+.richtext blockquote {
+    border-left: 4px solid var(--sch-rule, var(--color-primary));
+    font-style: italic;
+}
+
+.richtext a {
+    color: var(--sch-link, var(--color-primary-text));
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
+
 /* ───── Page with a table of contents (layout page-toc) ──────────────────── */
 /* The contents box above the text on a phone; from 1024px a quarter-width column that stays in view
    while the three-quarter text column scrolls. The text blocks inside drop their own section

@@ -8,6 +8,7 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Import\Data\ImportBatch;
 use App\Modules\Import\Data\ImportedEntry;
+use App\Modules\Import\Data\ImportedPicture;
 use App\Modules\Import\Data\ImportedRedirect;
 use App\Modules\Import\Data\ImportItemResult;
 use App\Modules\Import\Data\ImportReport;
@@ -32,7 +33,7 @@ final readonly class ImportRuns
     public function __construct(private ImportContext $context) {}
 
     /**
-     * @param  ImportBatch<ImportedEntry|ImportedRedirect>  $batch
+     * @param  ImportBatch<ImportedEntry|ImportedRedirect|ImportedPicture>  $batch
      * @param  Closure(): void  $authorize  throws AuthorizationException when the member may not
      * @return ImportRun|null null for a trial
      *
@@ -63,9 +64,9 @@ final readonly class ImportRuns
     }
 
     /** @param  list<ImportItemResult>  $items */
-    public function finish(int $siteId, ?ImportRun $run, User $actor, array $items, ?string $connection = null): ImportReport
+    public function finish(int $siteId, ?ImportRun $run, User $actor, array $items, ?string $connection = null, int $withoutAlt = 0, ?bool $goesOn = null): ImportReport
     {
-        $report = new ImportReport($run === null, $run?->ulid, $items);
+        $report = new ImportReport($run === null, $run?->ulid, $items, $withoutAlt, $goesOn);
         if ($run === null) {
             return $report;
         }

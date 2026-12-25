@@ -7,7 +7,7 @@
     $h = 'm-0 text-lead font-semibold leading-tight text-text-strong';
 @endphp
 <div>
-    <x-bs-admin::settings-shell active="billing" card="none">
+    <x-bs-admin::settings-shell active="billing" card="none" below>
         @if ($locked)
             <x-bs-admin::alert color="warning" icon="ri-lock-2" data-bl-locked>{{ __('admin.bl.locked') }}</x-bs-admin::alert>
         @else

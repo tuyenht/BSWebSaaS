@@ -192,7 +192,7 @@ it('shows another holder of settings.manage the page «Chỉ xem», with no save
             ->assertSet('readOnly', true)
             ->assertSee('Chỉ xem')
             ->assertSee('Chỉ Chủ website đổi được mục này.')
-            ->assertSee('nên chỉ xem được. Chỉ Chủ website đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm và quyền đăng nhập của nhân viên hỗ trợ.')
+            ->assertSee('nên chỉ xem được. Chỉ Chủ website đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm, quyền đăng nhập của nhân viên hỗ trợ và đăng nhập không mật khẩu.')
             ->assertSeeHtml('disabled aria-disabled="true"')
             ->assertDontSeeHtml('data-set-savebar')
             ->assertDontSee('Ví dụ: Chúng tôi đang cập nhật');
@@ -224,6 +224,9 @@ it('refuses every change from a member who is not the owner', function (string $
     'a code box' => ['set', ['code.foot', '<script></script>']],
     'the embed-code question' => ['set', ['askCode', true]],
     'toggleSupport' => ['toggleSupport', []],
+    'togglePasskey' => ['togglePasskey', []],
+    'allowPasskey' => ['allowPasskey', []],
+    'the passkey question' => ['set', ['askPasskey', true]],
 ]);
 
 it('refuses the switch from the browser side too', function (string $property, mixed $value): void {
@@ -288,7 +291,7 @@ it('shows the owner what visitors will see, in the language asked for, never cac
 it('puts settings.manage on every action, not only in boot()', function (string $method): void {
     $attrs = (new ReflectionMethod(AdvancedSettings::class, $method))->getAttributes(Authorize::class);
     expect($attrs)->toHaveCount(1)->and($attrs[0]->getArguments()[0])->toBe('settings.manage');
-})->with(['toggleMaintenance', 'toggleCode', 'toggleSupport', 'save', 'resetChanges', 'dismissToast']);
+})->with(['toggleMaintenance', 'toggleCode', 'toggleSupport', 'togglePasskey', 'allowPasskey', 'save', 'resetChanges', 'dismissToast']);
 
 // ── «Mã nhúng thêm» ─────────────────────────────────────────────────────────
 
@@ -511,6 +514,16 @@ it('lets the owner switch support sign-in off and on again, each save stored and
         ]);
 });
 
+it('says what the support switch does to outside applications only while they may connect', function (bool $on): void {
+    config(['mcp.connections.enabled' => $on]);
+    $owner = blockLibraryUser(1, 'owner');
+    $visits = 'mỗi lần đều ghi nhật ký và báo Chủ website. Tắt thì không nhân viên nào đăng nhập dưới tên thành viên được.';
+    $applications = ' Công tắc này cũng cho Quản trị nền tảng kết nối ứng dụng ngoài (như Claude Code) để xem nội dung, thêm bản nháp và thêm chuyển hướng cho website; mỗi lần cho phép đều ghi nhật ký. Tắt thì các ứng dụng đó ngừng ngay; bật lại thì chúng dùng tiếp được.';
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
+        ->assertSeeHtml($visits.($on ? $applications : '').'</p>'));
+})->with(['they may connect' => true, 'they may not' => false]);
+
 it('writes and records nothing for the support switch when it was not changed', function (): void {
     $owner = blockLibraryUser(1, 'owner');
     $auditBefore = (int) app(Tenancy::class)->enter(1, fn () => AuditLog::query()->max('id'));
@@ -545,7 +558,7 @@ it('shows a member who is not the owner the support switch read-only, and refuse
         Livewire::actingAs($member)->test(AdvancedSettings::class)
             ->assertSet('readOnly', true)
             ->assertSee('Cho phép nhân viên hỗ trợ đăng nhập dưới tên thành viên')
-            ->assertSee('mã nhúng thêm và quyền đăng nhập của nhân viên hỗ trợ.')
+            ->assertSee('mã nhúng thêm, quyền đăng nhập của nhân viên hỗ trợ và đăng nhập không mật khẩu.')
             ->assertDontSeeHtml('wire:click="toggleSupport"');
         Livewire::actingAs($member)->test(AdvancedSettings::class)->call('toggleSupport')->assertForbidden();
         Livewire::actingAs($member)->test(AdvancedSettings::class)->call('save')->assertForbidden();

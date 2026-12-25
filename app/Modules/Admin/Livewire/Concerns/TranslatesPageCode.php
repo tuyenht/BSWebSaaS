@@ -15,7 +15,9 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SchemaImages;
+use App\Modules\Theme\Components\SectionText;
 use Carbon\CarbonImmutable;
 use Livewire\Attributes\Renderless;
 
@@ -110,6 +112,7 @@ trait TranslatesPageCode
             $this->blocks = $blocks;
         }
         $this->lookSplit = [];
+        $this->closePickSearch();
         $this->resetErrorBag(['blocks', 'bodyHtml']);
         if ($this->prose) {
             $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: $this->bodyHtml);
@@ -134,7 +137,7 @@ trait TranslatesPageCode
     }
 
     /**
-     * The blocks as stored data ({type, props}, pretty JSON), or null when a picture or video prop
+     * The blocks as stored data ({type, props}, and `disabled` on a hidden one; pretty JSON), or null when a picture or video prop
      * names its file by number.
      *
      * @param  list<array<string, mixed>>  $blocks
@@ -149,7 +152,7 @@ trait TranslatesPageCode
             if ($registry->has($type) && SchemaImages::ids($props, $registry->schemaFor($type)) !== []) {
                 return null;
             }
-            $data[] = ['type' => $type, 'props' => $props];
+            $data[] = ['type' => $type, 'props' => $props] + HiddenBlocks::keyOf($block);
         }
         $json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
@@ -272,7 +275,8 @@ trait TranslatesPageCode
 
     /**
      * The SAVED blocks of this entry's version in $locale, each with its id (one saved without one gets
-     * the id its editor gave it on opening: BlockIds by place). One query; empty when there is none.
+     * the id its editor gave it on opening: BlockIds by place) and its text as that editor copies it (one
+     * kept as plain paragraphs is the same text formatted). One query; empty when there is none.
      *
      * @return list<array<string, mixed>>
      */
@@ -294,7 +298,7 @@ trait TranslatesPageCode
         }
 
         /** @var list<array<string, mixed>> $assigned */
-        $assigned = BlockIds::assign($blocks, BlockIds::seed($this->ulid, $locale));
+        $assigned = BlockIds::assign(SectionText::settleAll($blocks), BlockIds::seed($this->ulid, $locale));
 
         return $assigned;
     }

@@ -106,6 +106,12 @@ Schedule::command('billing:reconcile-counters')->dailyAt('20:25')->timezone('UTC
 // Vietnam, beside the other re-counts.
 Schedule::command('customers:reconcile-site-counts')->dailyAt('20:35')->timezone('UTC')->withoutOverlapping(720);
 
+// Re-count what every platform promotion has given (its uses and the money, against its limits) from the uses
+// on record and report each that differs (one warning per promotion). Nothing is corrected: a person looks
+// first, then runs it with --fix. 20:40 UTC is 03:40 in Vietnam, after the other re-counts; on one server
+// only, whichever takes it first.
+Schedule::command('billing:reconcile-promotions')->dailyAt('20:40')->timezone('UTC')->withoutOverlapping(720)->onOneServer();
+
 // Ask the e-invoice issuer again for every invoice still requested: the after-commit event that asks first
 // can be lost, so the sweep is what makes sure none is forgotten (phase 1's manual issuer answers
 // «requested» and nothing changes until staff type the number from Bkav). The overlap lock lasts 30
@@ -113,8 +119,9 @@ Schedule::command('customers:reconcile-site-counts')->dailyAt('20:35')->timezone
 Schedule::command('billing:issue-invoices')->everyFifteenMinutes()->withoutOverlapping(30);
 
 // Expire checkouts whose time to pay is over (a late transfer can still pay them), cancel plan change
-// checkouts 7 days past it, then expire websites' first plans never paid within 7 days, once the 7 late days of
-// their checkouts and 3 days more for staff to confirm are over, their checkouts cancelled: what they held is released.
+// checkouts 7 days past it, and orders of services holding a promotion's use once their 7 late days and 3 days
+// more for staff to confirm are over, then expire websites' first plans never paid within 7 days, once those same
+// days of their checkouts are over, their checkouts cancelled: what they held is released.
 Schedule::command('billing:expire')->hourly()->withoutOverlapping(30);
 
 // Pause the free-trial websites no member has opened in their admin for trial.idle_pause_days days (each
@@ -141,6 +148,11 @@ Schedule::command('catalog:search-words --recent=500 --rolling=10000')->dailyAt(
 // Tell each website that has used 80 % or 95 % of its storage, once per mark. 21:35 UTC is 04:35 in
 // Vietnam: after the recount of 20:20 has had its hour, so it reads corrected totals.
 Schedule::command('storage:notify-near-limit --minutes=60')->dailyAt('21:35')->timezone('UTC')->withoutOverlapping(720);
+
+// Find the websites that have used 80 % or more of a limit of their plan (a use of one is never near), for
+// the console's «Tổng quan». 22:40 UTC is 05:40 in Vietnam: after the recount of 20:20 and the backups, and
+// its hour ends before the jobs of 07:00.
+Schedule::command('sites:measure-limits --minutes=60')->dailyAt('22:40')->timezone('UTC')->withoutOverlapping(720);
 
 // Check the storefront search words of the next 10,000 posts/pages, products and categories of each
 // site after where the previous night stopped, and write again the ones that differ (one warning per
@@ -189,6 +201,18 @@ Schedule::command('page-views:prune')->daily()->withoutOverlapping(720);
 // record points at any more (consent_records, consent_notices).
 Schedule::command('consent:prune')->dailyAt('03:45')->timezone('UTC')->withoutOverlapping(720);
 
+// One mail to the platform's staff about the abuse reports of the days before that had no mail of their
+// own (abuse_reports.is_mailed); none when there is nothing to tell. After the morning summary.
+Schedule::command('abuse-reports:digest')
+    ->dailyAt('08:35')
+    ->timezone(Cast::string(config('monitoring.timezone'), 'Asia/Ho_Chi_Minh'))
+    ->withoutOverlapping(720)
+    ->onOneServer();
+
+// Retention: the abuse reports about free-trial websites are kept 12 months (abuse_reports). On one
+// machine a night, should the scheduler ever run on several.
+Schedule::command('abuse-reports:purge')->dailyAt('03:25')->timezone('UTC')->withoutOverlapping(720)->onOneServer();
+
 // Retention: in-app notifications are kept 90 days (site_notifications).
 Schedule::command('notifications:prune')->daily()->withoutOverlapping(720);
 // The same 90 days for the platform console's own notices (platform_notifications).
@@ -201,6 +225,11 @@ Schedule::command('cms:prune-revisions')->daily()->withoutOverlapping(720);
 // Delete what people who left an editor without closing it left behind, a day old (edit_sessions).
 // 18:33 UTC is 01:33 in Vietnam, a minute only the every-minute tasks share.
 Schedule::command('presence:purge')->dailyAt('18:33')->timezone('UTC')->withoutOverlapping(720);
+
+// Posts AI wrote that nobody changed for seven days, with the texts they were written from,
+// and the runs over a text nobody changed for as long
+// (PurgeAiPostDrafts): 01:48 in Vietnam, beside no other daily job.
+Schedule::command('ai:purge-drafts')->dailyAt('18:48')->timezone('UTC')->withoutOverlapping(720);
 
 // Check the platform's shared Google/Facebook sign-in apps with their providers: refused keys hide
 // that sign-in button on every website using the shared app (the password still works); a network
@@ -238,6 +267,10 @@ Schedule::command('mail:prune')->dailyAt('03:35')->timezone('UTC')->withoutOverl
 // The AI usage log is one table per month (UTC), kept 13 months: same pair as the mail log.
 Schedule::command('ai:usage-months')->dailyAt('03:10')->timezone('UTC')->withoutOverlapping(720);
 Schedule::command('ai:usage-prune')->dailyAt('03:40')->timezone('UTC')->withoutOverlapping(720);
+
+// Tokens and one-time codes of outside applications (MCP) go a week after they end; an access token stays
+// while its renewal still works. Never with --revoked: a used renewal's row is how a second use is noticed.
+Schedule::command('passport:purge --expired')->dailyAt('03:20')->timezone('UTC')->withoutOverlapping(720);
 
 // Retention: a request to undo a sign-in email change is kept 7 days after it expired, then removed
 // (email_change_reversals holds email addresses).

@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\ButtonActions;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Support\AnchorHost;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
@@ -129,7 +130,7 @@ trait EditsButtonActions
     public function pickButtonPage(string $path, string $ulid): void
     {
         $this->authorizeEditing();
-        if (! $this->buttonPath($path) || ! Entry::query()->where('ulid', $ulid)->whereIn('type', ['page', 'post'])->where('status', 'published')->exists()) {
+        if (! $this->buttonPath($path) || ! app(ButtonActions::class)->mayPick($ulid, $this->locale)) {
             return;
         }
         $this->putButton($path, ['k' => 'page', 'page' => $ulid]);
@@ -235,6 +236,12 @@ trait EditsButtonActions
         }
     }
 
+    /** What the blocks are drawn in, for the places a button can lead to; an entry's editor says which. */
+    protected function anchorHost(): AnchorHost
+    {
+        return AnchorHost::page();
+    }
+
     /**
      * What the panel draws for every button, and the library's documents while the dialog is open.
      *
@@ -252,7 +259,7 @@ trait EditsButtonActions
             'searching' => $this->buttonSearching,
             'queries' => $this->buttonQueries,
             'results' => $this->buttonResults,
-        ], $this->locale, fn (): string => $this->sitePhone());
+        ], $this->locale, fn (): string => $this->sitePhone(), $this->anchorHost());
 
         // Keep each open search's results for the next redraw; a closed search drops its own.
         $results = [];

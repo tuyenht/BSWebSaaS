@@ -611,6 +611,19 @@ it('is in the settings menu once there is something to pay, for who may read it'
     cbsOrder();
     expect($leads($payer))->toBe([true, false]);
 
+    // the menu is drawn on every settings page: two queries for who may pay, none for who may not
+    $asked = fn (User $user): int => app(Tenancy::class)->enter(1, function () use ($user): int {
+        $this->actingAs($user->fresh());
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        SettingsMenu::sections();
+        $log = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        return count(array_filter($log, fn (array $q): bool => str_contains($q['query'], 'billing_checkouts') || in_array('billing.manage', $q['bindings'], true)));
+    });
+    expect($asked($owner))->toBe(2)->and($asked($payer))->toBe(2)->and($asked($admin))->toBe(0)->and($asked($member))->toBe(0);
+
     // the console has no website, so none to pay for
     expect(app(PlatformAccess::class)->onPlatform(function (): array {
         $operator = User::factory()->create();
@@ -621,18 +634,27 @@ it('is in the settings menu once there is something to pay, for who may read it'
     }))->not->toContain('billing');
 });
 
-it('leads each page with one trail and lights the settings in the main menu', function (): void {
+it('leads each page with one trail and marks the settings in the main menu and the payments in the settings column', function (): void {
     $owner = cbsOwner();
+    // who may only pay: «Cài đặt» leads them here, so on the list it is this very page
+    $payer = blockLibraryUser(1, 'accountant', ['billing.manage']);
     // the main menu carries the settings of a website that has them
     DB::connection('pgsql_admin')->table('site_modules')->insertOrIgnore(['site_id' => 1, 'module_key' => 'settings', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
     $code = cbsOrder();
 
-    foreach ([CBS_URL, CBS_URL.'/orders/'.$code] as $url) {
-        $dom = HTMLDocument::createFromString((string) $this->actingAs($owner)->get($url)->assertOk()->getContent(), LIBXML_NOERROR);
-        $lit = array_map(static fn (Element $link): string => (string) $link->getAttribute('aria-label'), iterator_to_array($dom->querySelectorAll('aside a[aria-current="page"]')));
+    $order = CBS_URL.'/orders/'.$code;
+    // «page» is the open page itself, «true» the place it belongs to, still a link that leads there
+    foreach ([[$owner, CBS_URL, 'true', 'page'], [$owner, $order, 'true', 'true'], [$payer, CBS_URL, 'page', 'page'], [$payer, $order, 'true', 'true']] as [$user, $url, $menu, $column]) {
+        $dom = HTMLDocument::createFromString((string) $this->actingAs($user->fresh())->get($url)->assertOk()->getContent(), LIBXML_NOERROR);
+        $settings = array_filter(iterator_to_array($dom->querySelectorAll('aside a[aria-current]')), static fn (Element $link): bool => $link->getAttribute('aria-label') === __('admin.settings'));
+        $marked = iterator_to_array($dom->querySelectorAll('nav[data-set-nav] a[aria-current]'));
 
         expect($dom->querySelectorAll('nav[aria-label="'.__('admin.breadcrumb').'"]'))->toHaveCount(1)
-            ->and($lit)->toContain(__('admin.settings'));
+            ->and($settings)->not->toBeEmpty()
+            ->and(array_unique(array_map(static fn (Element $link): string => (string) $link->getAttribute('aria-current'), array_values($settings))))->toBe([$menu])
+            ->and($marked)->toHaveCount(1)
+            ->and($marked[0]->getAttribute('href'))->toBe(route('admin.billing.index'))
+            ->and($marked[0]->getAttribute('aria-current'))->toBe($column);
     }
 });
 

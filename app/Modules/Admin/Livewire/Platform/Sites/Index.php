@@ -3,7 +3,6 @@
 namespace App\Modules\Admin\Livewire\Platform\Sites;
 
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
-use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Admin\Support\Sites\SiteDirectory;
 use App\Modules\Admin\Support\Sites\SitePermissions;
 use App\Modules\Identity\Models\User;
@@ -19,6 +18,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -189,6 +189,16 @@ final class Index extends Component
         $this->after = $this->before = '';
     }
 
+    /**
+     * «Mở lại» changed a website, or found it changed (ReopenDialog): the render reads the list again. A row
+     * that left the group shown took the focus with it: it goes to the list.
+     */
+    #[On(ReopenDialog::CHANGED)]
+    public function siteChanged(): void
+    {
+        $this->js("if (! document.activeElement || document.activeElement === document.body) document.getElementById('sites-list')?.focus()");
+    }
+
     public function render(): View
     {
         $permissions = app(SitePermissions::class);
@@ -251,8 +261,8 @@ final class Index extends Component
             'canImpersonate' => $permissions->canImpersonate($member),
             'roleStrip' => $permissions->roleStrip($member),
             // «Tạo website»: locked with the reason for a member who may only look (the board's manageWhy)
-            'createLock' => $permissions->canManage($member) ? null
-                : Cast::string(__('admin.psites.wz_locked_why', ['role' => app(CustomerPermissions::class)->groupName($member)])),
+            // and so is «Mở lại» on a paused website
+            'createLock' => $permissions->manageLock($member),
         ]);
         $view->title(__('admin.platform_sites'));
 

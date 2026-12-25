@@ -5,7 +5,9 @@ declare(strict_types=1);
 use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Livewire\Activity\Index;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as ConsoleIndex;
+use App\Modules\Admin\Support\AuditCatalog;
 use App\Modules\Admin\Support\AuditCsvExport;
+use App\Modules\Admin\Support\AuditLogFilter;
 use App\Modules\Admin\Support\SiteDomains;
 use App\Modules\Audit\AuditService;
 use App\Modules\Audit\Facades\Audit;
@@ -592,6 +594,32 @@ it('names every domain an action was done on', function (string $action, array $
     'HTTPS asked for' => ['tenancy.domain.https_requested', ['hostnames' => ['shop.example']], 'shop.example'],
     'spelling chosen' => ['tenancy.domain.spelling_changed', ['runs' => 'www.shop.example'], 'www.shop.example'],
 ]);
+
+it('names a plan feature in the reader\'s language and finds it by that name, on the rows that show it only', function (string $locale, string $name): void {
+    $reader = actMember(1, 'Ngọc Anh');
+    $feature = ['feature' => 'rbac.custom_roles'];
+    $own = actRow('settings.plan.upgrade_requested', 1, ['meta' => $feature]);
+    actRow('settings.plan.upgrade_requested', 1, ['meta' => ['feature' => 'ai.write_post']]);
+    // a row here that keeps the feature without showing it, an action the platform keeps to itself, another website's row
+    actRow('cms.menu.saved', 1, ['meta' => $feature + ['name' => 'Trình đơn chính']]);
+    actRow('tenancy.site.feature_overridden', 1, ['meta' => $feature + ['value' => true]]);
+    actRow('settings.plan.upgrade_requested', 2, ['meta' => $feature]);
+    app()->setLocale($locale);
+
+    actScreen($reader, function (Testable $page) use ($own, $name): void {
+        $page->assertSee($name)->assertDontSee('rbac.custom_roles');
+        expect($page->set('q', $name)->viewData('rows')->pluck('ulid')->all())->toBe([$own->ulid])
+            ->and($page->set('q', 'rbac.custom_roles')->viewData('rows')->count())->toBe(0);
+    });
+})->with([['vi', 'Nhóm quyền tùy chỉnh'], ['en', 'Custom roles'], ['zh', '自定义权限组'], ['ja', 'カスタム権限グループ']]);
+
+it('asks for a plan feature only when the words typed are in the name of one', function (): void {
+    $sql = fn (string $q): string => app(Tenancy::class)->enter(1, fn (): string => AuditLogFilter::of($q, [], [], [], '', '', '', false, '', '')
+        ->forSite(1)->query(app(AuditCatalog::class))->toSql());
+
+    expect($sql('tùy chỉnh'))->toContain("meta->>'feature'")
+        ->and($sql('không-có-gì'))->not->toContain("meta->>'feature'");
+});
 
 it('names the platform, not the person, for what its staff did on the website from the console', function (): void {
     config(['tenancy.custom_domains.target' => 'target.platform.test', 'tenancy.base_domains' => ['platform.test'], 'admin.brand.name' => 'Nền Tảng Thử']);

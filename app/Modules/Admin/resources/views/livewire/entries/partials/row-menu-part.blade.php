@@ -17,9 +17,9 @@
     {{-- a Trash row: Xóa vĩnh viễn, asked first --}}
     @case('destroy')
         <x-bs-admin::list.menu-item icon="ri-delete-bin" danger
-            x-on:click="$bsConfirm({ icon: 'trash-danger', text: {{ $Js::from(__('entries.force_delete_confirm', ['noun' => __('entries.noun_'.$type)])) }}, confirm: {{ $Js::from(__('entries.action_destroy')) }}, cancel: {{ $Js::from(__('admin.cancel')) }} }).then(ok => ok && $wire.forceDelete({{ $Js::from($v['u']) }}))">{{ __('entries.action_destroy') }}</x-bs-admin::list.menu-item>
+            x-on:click="$bsConfirm({ icon: 'trash-danger', text: {{ $Js::from(__('entries.force_delete_confirm', ['noun' => $noun])) }}, confirm: {{ $Js::from(__('entries.action_destroy')) }}, cancel: {{ $Js::from(__('admin.cancel')) }} }).then(ok => ok && $wire.forceDelete({{ $Js::from($v['u']) }}))">{{ __('entries.action_destroy') }}</x-bs-admin::list.menu-item>
         @break
-    {{-- outside the member's limits: every item locked, with the reason --}}
+    {{-- outside the member's limits: every item locked, with the reason; the moves of a row somebody else has open too --}}
     @case('oQuick')
         <x-bs-admin::list.menu-item icon="ri-pencil" :why="$v['ow']" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.quick_edit_title') }}</x-bs-admin::list.menu-item>
         @break
@@ -30,13 +30,13 @@
         <x-bs-admin::list.menu-item icon="ri-file-copy" :why="$v['ow']" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.action_duplicate') }}</x-bs-admin::list.menu-item>
         @break
     @case('oUp')
-        <x-bs-admin::list.menu-item icon="ri-arrow-up" :why="$v['ow']" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.row_move_up') }}</x-bs-admin::list.menu-item>
+        <x-bs-admin::list.menu-item icon="ri-arrow-up" :why="$v['ow']" :aria-describedby="'why-'.$v['u'].'-up'" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.row_move_up') }}</x-bs-admin::list.menu-item>
         @break
     @case('oDown')
-        <x-bs-admin::list.menu-item icon="ri-arrow-down" :why="$v['ow']" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.row_move_down') }}</x-bs-admin::list.menu-item>
+        <x-bs-admin::list.menu-item icon="ri-arrow-down" :why="$v['ow']" :aria-describedby="'why-'.$v['u'].'-down'" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.row_move_down') }}</x-bs-admin::list.menu-item>
         @break
     @case('oTo')
-        <x-bs-admin::list.menu-item icon="ri-drag-move-2" :why="$v['ow']" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.row_move_to') }}</x-bs-admin::list.menu-item>
+        <x-bs-admin::list.menu-item icon="ri-drag-move-2" :why="$v['ow']" :aria-describedby="'why-'.$v['u'].'-to'" x-on:click="$bsToast({{ $lockToast($v['o']) }})">{{ __('entries.row_move_to') }}</x-bs-admin::list.menu-item>
         @break
     @case('oTrash')
         <x-bs-admin::list.menu-sep />
@@ -88,10 +88,10 @@
     @case('moveTo')
         <x-bs-admin::list.menu-item icon="ri-drag-move-2" data-move="to" x-on:click="$dispatch('entries-mv', { ulid: {{ $Js::from($v['u']) }}, name: {{ $Js::from($v['t']) }} })">{{ __('entries.row_move_to') }}</x-bs-admin::list.menu-item>
         @break
-    {{-- locked (the Home page; a colleague's record for a member who may remove only their own), with the reason --}}
+    {{-- locked (the Home page; a colleague's record for a member who may remove only their own; a row somebody else has open), with the reason --}}
     @case('trashLock')
         <x-bs-admin::list.menu-sep data-xm="xt" />
-        <x-bs-admin::list.menu-item icon="ri-delete-bin" danger data-xm="xt" :why="$v['tl']" x-on:click="$bsToast({{ $lockToast($v['tl']) }})">{{ __('entries.action_trash') }}</x-bs-admin::list.menu-item>
+        <x-bs-admin::list.menu-item icon="ri-delete-bin" danger data-xm="xt" :why="$v['tl']" :aria-describedby="'why-'.$v['u'].'-trash'" x-on:click="$bsToast({{ $lockToast($v['tl']) }})">{{ __('entries.action_trash') }}</x-bs-admin::list.menu-item>
         @break
     {{-- at once, with «Hoàn tác» on the message; the server asks first for a page with sub-pages --}}
     @case('trash')
@@ -109,7 +109,7 @@
         @break
     {{-- «Hủy hẹn giờ», asked first: back to a draft, never published at that time --}}
     @case('unsched')
-        <button type="button" role="menuitem" data-unsched x-on:click="$bsConfirm({ icon: 'warning', title: {{ $Js::from(__('entries.unsched_title')) }}, text: {{ $Js::from(__('entries.unsched_text', ['noun' => __('entries.noun_'.$type), 'time' => $v['wt'], 'date' => $v['wd'], 'step' => __('entries.status_draft')])) }}, confirm: {{ $Js::from(__('entries.unsched')) }}, cancel: {{ $Js::from(__('entries.unsched_keep')) }} }).then(ok => { window.bsListFocus?.expect({{ $Js::from($v['u']) }}, 'st', ! ok); ok && $wire.unschedule({{ $Js::from($v['u']) }}) })" class="list-mi rounded">
+        <button type="button" role="menuitem" data-unsched x-on:click="$bsConfirm({ icon: 'warning', title: {{ $Js::from(__('entries.unsched_title')) }}, text: {{ $Js::from(__('entries.unsched_text', ['noun' => $noun, 'time' => $v['wt'], 'date' => $v['wd'], 'step' => __('entries.status_draft')])) }}, confirm: {{ $Js::from(__('entries.unsched')) }}, cancel: {{ $Js::from(__('entries.unsched_keep')) }} }).then(ok => { window.bsListFocus?.expect({{ $Js::from($v['u']) }}, 'st', ! ok); ok && $wire.unschedule({{ $Js::from($v['u']) }}) })" class="list-mi rounded">
             <x-bs-admin::status-pill dot status="scheduled" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ __('entries.unsched') }}</span>
         </button>
         @break
@@ -125,12 +125,13 @@
         @break
     {{-- «Hẹn giờ đăng»: the dialog (one for the list) opens on tomorrow 08:00 of the website's clock --}}
     @case('sched')
-        <button type="button" role="menuitem" data-sched x-on:click="$dispatch('entries-sched', {{ $Js::from(['ulid' => $v['u'], 'for' => __('entries.sched_for', ['title' => $v['t']]), 'hint' => __('entries.sched_hint', ['noun' => __('entries.noun_'.$type)]), 'value' => $schedDefault]) }})" class="list-mi rounded">
+        <button type="button" role="menuitem" data-sched x-on:click="$dispatch('entries-sched', {{ $Js::from(['ulid' => $v['u'], 'for' => __('entries.sched_for', ['title' => $v['t']]), 'hint' => __('entries.sched_hint', ['noun' => $noun]), 'value' => $schedDefault]) }})" class="list-mi rounded">
             <x-bs-admin::status-pill dot status="scheduled" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ __('entries.sched_title') }}</span>
         </button>
         @break
     @default
-        {{-- a status to move to (opt:<status>), or, on the live Home page, the same greyed with its reason (optHome:<status>) --}}
+        {{-- a status to move to (opt:<status>), or, on the live Home page, the same greyed with its reason
+             (optHome:<status>); in a section the plan does not give, leaving the website is asked first (optRo:archived) --}}
         @php
             [$how, $opt] = explode(':', $kind, 2) + [1 => ''];
             $homeLive = $how === 'optHome';
@@ -140,7 +141,7 @@
         @if ($homeLive)
             <button type="button" role="menuitem" aria-disabled="true" data-home-locked="{{ $opt }}" x-on:click="$bsToast({{ $lockToast(__('entries.home_trash_why')) }})" class="list-mi rounded">
         @else
-            <button type="button" role="menuitem" @if ($opt === 'archived') data-archive @endif x-on:click="$wire.changeStatus(@js($v['u']), @js($opt))" class="list-mi rounded">
+            <button type="button" role="menuitem" @if ($opt === 'archived') data-archive @endif x-on:click="@if ($how === 'optRo'){{ $leaveAsk }}.then(ok => ok && $wire.changeStatus(@js($v['u']), @js($opt)))@else$wire.changeStatus(@js($v['u']), @js($opt))@endif" class="list-mi rounded">
         @endif
             <x-bs-admin::status-pill dot :status="$opt" />
             <span class="flex min-w-0 flex-col items-start gap-0.5 [overflow-wrap:anywhere]">

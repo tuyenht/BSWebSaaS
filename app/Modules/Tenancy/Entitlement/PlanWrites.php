@@ -19,8 +19,13 @@ use Illuminate\Support\Facades\DB;
  * and stays readable; only the write is refused. Which screens open and what a role may hold are not
  * decided here (Entitlement::entitledModuleKeys()).
  *
+ * The same answer decides what the website shows: without products no product and no product category,
+ * without a section none of its posts or categories, on any public address (productsShown(), Cms's
+ * HiddenSections). Pages are always shown.
+ *
  * enforced() is config('tenancy.writes_by_plan'), off as shipped: off, nothing is asked and every
- * website writes as before.
+ * website writes and shows as before. Turning it on changes public pages without any write a purge hears:
+ * every website's page cache is emptied then.
  *
  * The answer is Entitlement's (the website's own value, else its plan's, else the default). A SCOPED
  * binding: every value is read in one statement, once per website for one request or job, and
@@ -75,6 +80,16 @@ final class PlanWrites
     public function productsWritable(): bool
     {
         return ! self::enforced() || $this->values()['products'];
+    }
+
+    /**
+     * Whether the website shows its products (and their categories) to visitors: the same answer as
+     * productsWritable(), in the words of the readers. What is not shown is kept, and shown again when the
+     * plan gives products back. The sections not shown are closedSections() (Cms's HiddenSections).
+     */
+    public function productsShown(): bool
+    {
+        return $this->productsWritable();
     }
 
     /** How many pages of its own the website may hold (PageCap says which count); null for no limit. */

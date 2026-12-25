@@ -12,6 +12,7 @@ use App\Modules\Shared\Ai\SeoPair;
 use App\Modules\Shared\Ai\SeoSource;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use Closure;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -32,10 +33,10 @@ use Throwable;
  *    charge, which ends the request with an error page (Tenancy::enter), or a caller that rolls it back)
  *    takes the charge back (DB::afterRollBack): the hold row is back and goes at once, and the paid call
  *    counts toward the pause. Only an answer lost on its way to the browser after the commit leaves a
- *    charge with no pair shown: at most `units` words, as with any call that costs money. A
- *    committed charge is final. The hold is one row settled once, and the slot (with the $job lock) goes
- *    only after the commit or the rollback, so a second request for the same item cannot charge beside
- *    one still open.
+ *    charge with no pair shown: at most `units` words, as with any call that costs money (the writing panel
+ *    shows it at the next press, SuggestsSeoInWriter). A committed charge is final. The hold is one row
+ *    settled once, and the slot (with the $job lock) goes only after the commit or the rollback, so a
+ *    second request for the same item cannot charge beside one still open.
  *  - A pair whose charge was refused (its hold ran out while the AI worked) is not shown.
  *
  * The caller authorizes first. Runs in the current site's tenant context. Holds no state.
@@ -72,9 +73,11 @@ final readonly class AiSeoRun
      * refused before the call, with the reason in `message`.
      *
      * @param  string  $noContent  the sentence for an item with no text yet
+     * @param  (Closure(): bool)|null  $given  asked once this job is held by nobody else: whether its pair came meanwhile, so that none is asked for (a refusal with no message)
+     * @param  (Closure(SeoPair, int): void)|null  $keep  told of the pair and its words once the charge is committed, before the job is let go
      * @return Result
      */
-    public function run(SeoSource $source, string $locale, string $job, string $noContent): array
+    public function run(SeoSource $source, string $locale, string $job, string $noContent, ?Closure $given = null, ?Closure $keep = null): array
     {
         $why = match (true) {
             ! AiGateway::enabled(AiTask::SeoPair) => __('entries.seo_ai.off'),
@@ -106,12 +109,15 @@ final readonly class AiSeoRun
         $reached = false;
         $charged = false;
         try {
+            if ($given !== null && $given()) {
+                return self::refuse('');
+            }
             // built before anything is held: a fault reading the website's own data is not the AI's
             $source = $source->withBrand($this->brief->site($locale, $locale)['brand']);
             $why = match ($this->ai->reserve($slot, $units, $state['limit'])) {
                 AiReserve::Held => null,
                 AiReserve::Full => 'entries.seo_ai.err_held',
-                AiReserve::Expiring => 'entries.ai.err_expiring',
+                AiReserve::Expiring => AiWordsShort::expiringKey(),
                 AiReserve::Busy => 'entries.seo_ai.err_busy',
             };
             if ($why !== null) {
@@ -151,7 +157,13 @@ final readonly class AiSeoRun
         // the charge commits with the request; should its transaction roll back, the hold row is back and
         // goes at once, and the paid call counts toward the pause
         $ai = $this->ai;
-        DB::afterCommit(static fn () => $slot->release());
+        DB::afterCommit(static function () use ($slot, $keep, $pair, $words): void {
+            try {
+                $keep !== null && $keep($pair, $words);
+            } finally {
+                $slot->release();
+            }
+        });
         DB::afterRollBack(static function () use ($ai, $slot): void {
             $ai->failed(AiTask::SeoPair, $slot->siteId);
             $slot->unsettled();

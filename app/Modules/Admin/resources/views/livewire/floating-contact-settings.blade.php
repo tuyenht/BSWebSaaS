@@ -56,7 +56,7 @@
     // member has put that away it lives in the section's (i) note and only the live part stays (how
     // many languages still lack labels) — on a phone inside the bar's own row, otherwise under it.
     // The other languages' lines are live information and always show.
-    $srcHint = __('admin.fc.note_src', ['code' => strtoupper($defaultLocale)]);
+    $srcHint = __('admin.fc.note_src', ['lang' => \App\Modules\Admin\Support\LangName::short($defaultLocale)]);
     $srcHintOk = FirstHints::dismissed(FirstHints::LANG_SOURCE);
     $missingText = $missingLangs > 0 ? __('admin.fc.note_src_missing', ['count' => $missingLangs]) : '';
     $note = match (true) {
@@ -368,7 +368,7 @@
                                                        aria-invalid="{{ $errors->has("channels.$i.tips.$lang") ? 'true' : 'false' }}" lang="{{ $lang }}"
                                                        class="field w-full min-w-0 rounded-md border bg-surface px-2.5 text-text placeholder:text-placeholder {{ $errors->has("channels.$i.tips.$lang") ? 'border-danger-text' : 'border-border-input' }}">
                                                 @if (count($locales) > 1)
-                                                    <span class="inline-flex shrink-0 items-center rounded-sm bg-primary-soft px-1.5 py-px text-caption font-bold text-primary-text uppercase" title="{{ __('admin.fc.lang_chip_title') }}">{{ $lang }}</span>
+                                                    <span class="inline-flex shrink-0 items-center rounded-sm bg-primary-soft px-1.5 py-px text-caption font-bold text-primary-text" title="{{ __('admin.fc.lang_chip_title') }}">{{ \App\Modules\Admin\Support\LangName::short($lang) }}</span>
                                                 @endif
                                             </span>
                                             @error("channels.$i.tips.$lang") <p class="text-caption text-danger-text">{{ $message }}</p> @enderror

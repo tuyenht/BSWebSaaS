@@ -21,7 +21,10 @@
         // a feature by its name in the registry (its key only if it was ever taken out), its value as the plan card writes it
         $feature = $h['feature'] === null ? '' : (FeatureRegistry::all()[$h['feature']]['name'] ?? $h['feature']);
         $what = match ($h['kind']) {
-            'plan_changed' => __('admin.customers_history_plan_changed', ['from' => $h['from'] ?? $noPlan, 'to' => $h['to'] ?? $noPlan]),
+            // a website whose own plan ended on the plan its customer has: nothing changed but whose plan it is
+            'plan_changed' => $h['site'] !== null && $h['same_plan']
+                ? __('admin.customers_history_site_follows', ['site' => $site, 'plan' => $h['to']])
+                : __('admin.customers_history_plan_changed', ['from' => $h['from'] ?? $noPlan, 'to' => $h['to'] ?? $noPlan]),
             'customer_created' => $h['to'] === null ? __('admin.customers_history_customer_created_no_plan') : __('admin.customers_history_customer_created', ['plan' => $h['to']]),
             'site_created' => __('admin.customers_history_site_created', ['site' => $site]),
             'feature_overridden' => $h['value'] === null || $h['feature'] === null

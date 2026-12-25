@@ -166,6 +166,15 @@ class User extends Authenticatable implements HasLocalePreference, MustVerifyEma
     }
 
     /**
+     * Whether an authenticator app is turned on and confirmed: what the console asks of platform staff, and what
+     * an application they connected to a website works under.
+     */
+    public function hasAuthenticatorApp(): bool
+    {
+        return $this->two_factor_confirmed_at !== null;
+    }
+
+    /**
      * When the authenticator app in use was put in place: turned on, or moved to another phone since.
      * An app from before that time was kept counts from when two-step sign-in was turned on.
      */
@@ -204,7 +213,28 @@ class User extends Authenticatable implements HasLocalePreference, MustVerifyEma
      */
     public function lockUnderSamePassword(): self
     {
-        $stored = $this->newQuery()->whereKey($this->getKey())->lockForUpdate()->first();
+        return $this->underSamePassword($this->newQuery()->lockForUpdate());
+    }
+
+    /**
+     * lockUnderSamePassword() for a step that writes nothing on this account: the lock is shared, so such
+     * steps do not wait for one another, only for whoever changes the account.
+     *
+     * @throws PasswordReplaced the account has another password now, or is gone
+     */
+    public function shareUnderSamePassword(): self
+    {
+        return $this->underSamePassword($this->newQuery()->sharedLock());
+    }
+
+    /**
+     * @param  Builder<static>  $locking  takes the lock it reads this account's row with
+     *
+     * @throws PasswordReplaced
+     */
+    private function underSamePassword(Builder $locking): self
+    {
+        $stored = $locking->whereKey($this->getKey())->first();
 
         return $stored instanceof self && hash_equals(Cast::string($this->getAuthPassword()), Cast::string($stored->getAuthPassword()))
             ? $stored
@@ -223,7 +253,30 @@ class User extends Authenticatable implements HasLocalePreference, MustVerifyEma
      */
     public function routeNotificationForMail(): ?string
     {
-        return str_ends_with($this->email, self::UNREACHABLE) ? null : $this->email;
+        return $this->hasNoAddress() ? null : $this->email;
+    }
+
+    /** Whether the account was left without an address of its own (unreachableEmail()). */
+    public function hasNoAddress(): bool
+    {
+        return self::isUnreachable($this->email);
+    }
+
+    /** Whether $email is an address no mail can reach, as unreachableEmail() makes. */
+    public static function isUnreachable(string $email): bool
+    {
+        return str_ends_with(Str::lower($email), self::UNREACHABLE);
+    }
+
+    /**
+     * The accounts left without an address of their own.
+     *
+     * @param  Builder<User>  $query
+     * @return Builder<User>
+     */
+    public function scopeWithoutAddress(Builder $query): Builder
+    {
+        return $query->where('email', 'like', '%'.self::UNREACHABLE);
     }
 
     /**

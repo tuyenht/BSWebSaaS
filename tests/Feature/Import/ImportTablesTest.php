@@ -21,6 +21,9 @@ use Illuminate\Support\Str;
 
 const ITM_MIGRATION = 'migrations/2138_01_01_000000_create_import_tables.php';
 
+/** Gives import_items one more index, outside a transaction; the index goes with the table. */
+const ITM_INDEX_MIGRATION = 'migrations/2158_01_01_000000_index_import_items_by_site_and_id.php';
+
 beforeEach(function (): void {
     seedTenancy();
 });
@@ -139,6 +142,7 @@ it('builds both tables as website tables, with the dedup key, the checks and the
 
 it('rolls both tables back and forward on a real database', function (): void {
     $migration = require database_path(ITM_MIGRATION);
+    $index = require database_path(ITM_INDEX_MIGRATION);
     $shape = itmShape();
     $previous = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_admin');
@@ -151,9 +155,12 @@ it('rolls both tables back and forward on a real database', function (): void {
 
         DB::transaction(fn () => $migration->up());
         DB::transaction(fn () => $migration->up());       // twice is harmless too
+        $index->up();
+        $index->up();
         expect(itmShape())->toEqual($shape);
     } finally {
         DB::transaction(fn () => $migration->up());
+        $index->up();
         DB::setDefaultConnection($previous);
     }
 });

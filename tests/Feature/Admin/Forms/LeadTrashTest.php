@@ -357,6 +357,7 @@ it('shows the Trash on a flat query budget (no N+1 across rows)', function (): v
         }
     };
     $seed(3);
+    warmPlatformBrand(); // in production a request of the last minute has filled the shared copy of the platform's name
     $cold = countQueries(fn () => $this->actingAs($viewer)->get('http://a.test/admin/forms?status=trash')->assertOk());
     $few = countQueries(fn () => $this->actingAs($viewer)->get('http://a.test/admin/forms?status=trash')->assertOk());
     $seed(14);
@@ -365,8 +366,9 @@ it('shows the Trash on a flat query budget (no N+1 across rows)', function (): v
     // the same statements as any other group (LeadInboxTest's ceilings): one list read, one count
     // statement holding every group and the Trash
     // +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day)
-    expect($cold)->toBeLessThanOrEqual(26) // +1: the account menu's security reminder (one passkey lookup on this address)
-        ->and($many)->toBe($few)->toBeLessThanOrEqual(14);
+    // +1: «Khách đến từ đâu» of the open contact (one read of its source row, lead_attributions).
+    expect($cold)->toBeLessThanOrEqual(27) // +1: the account menu's security reminder (one passkey lookup on this address)
+        ->and($many)->toBe($few)->toBeLessThanOrEqual(15);
 });
 
 it('never lets support staff signed in for a member move a lead to the Trash', function (): void {

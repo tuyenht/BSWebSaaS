@@ -4,8 +4,12 @@ namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
+use App\Modules\Admin\Livewire\Concerns\WithdrawsSentInvitations;
 use App\Modules\Admin\Support\ClientAddress;
+use App\Modules\Admin\Support\SentInvitations;
+use App\Modules\Admin\Support\SignInPages;
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Passwords\OwnerInvites;
@@ -69,16 +73,21 @@ use LogicException;
  * ask per address and source address per RESEND_EVERY_S; asking again sooner shows the wait. An
  * invitation is not resent here (staff make those): it points to «Quên mật khẩu» instead.
  *
+ * In the browser that has just taken this very account back (NotMe) the page also lists the invitations
+ * the account sent around the change of its email, to withdraw (SentInvitations). Never beside a dead link.
+ *
  * A reset ends on this page: it is done, and which sign-in accounts (Google, Facebook…) stay linked,
  * as a reset unlinks none. The list is read once, for the account whose token was just spent, and
  * holds each provider's name and the month it was linked, no address and no id; it lives in this page alone, so opening the link again shows a
- * dead link and no list.
+ * dead link and no list. Where this website's sign-in pages do not open for the person (SignInPages), the
+ * page says why and what to do instead, with no way to sign in and no list.
  */
 #[Layout('admin::layouts.auth')]
 final class ResetPassword extends Component
 {
     use FocusesAuthField;
     use SwitchesLocale;
+    use WithdrawsSentInvitations;
 
     /** Seconds before the same address may ask this page for another new link. */
     public const int RESEND_EVERY_S = 600;
@@ -108,6 +117,10 @@ final class ResetPassword extends Component
     /** Why a dead link cannot be used: 'broken' (any case the page cannot tell apart) or 'expired'. */
     #[Locked]
     public string $deadReason = 'broken';
+
+    /** This link was made as the account was taken back in this browser (NotMe): said above the form, never beside a dead link. */
+    #[Locked]
+    public bool $takenBack = false;
 
     /** A new link was asked for from this page («Kiểm tra hộp thư»). */
     #[Locked]
@@ -142,7 +155,16 @@ final class ResetPassword extends Component
         $this->email = self::clean(Cast::string(request('email')));
         $this->invite = Cast::string(request('invite')) === '1';
         $this->linkValid = $this->linkHoldsOnOpen();
+        $takenBack = session()->pull(NotMe::TAKEN_BACK);
+        $this->takenBack = $this->linkValid && is_string($takenBack) && hash_equals($takenBack, hash('sha256', $this->token));
 
+        if ($this->linkValid) {
+            $this->listInvitations($this->email);
+        }
+
+        if ($this->takenBack) {
+            $this->focusField('rp-h');
+        }
         if (! $this->linkValid) {
             $this->resendWait = $this->mayOfferResend() ? self::waitMinutes(self::resendKey($this->email), 1) : 0;
             // A screen reader hears why before anything else.
@@ -289,7 +311,10 @@ final class ResetPassword extends Component
         }
 
         if ($status === Password::PASSWORD_RESET) {
+            SentInvitations::close();
+            $this->dropInvitations();
             $this->done = true;
+            $this->takenBack = false;
             if ($member instanceof User) {
                 $this->noteStillLinked($member);
             }
@@ -345,6 +370,9 @@ final class ResetPassword extends Component
      * on the account locks: the member's row, then the link's. Nothing is written when $link, the
      * hash its row had when it was checked, is not there any more. No passkey of the member replaces
      * the new password until it has passed step two under it.
+     *
+     * The link came by mail, so an email that was proved before is proved anew: a sign-up left open since an
+     * earlier proof cannot replace this password (Signup's ReopenSignup goes by the newest proof).
      */
     private function setPassword(User $user, #[\SensitiveParameter] string $password, ?string $link): void
     {
@@ -357,8 +385,13 @@ final class ResetPassword extends Component
                 || $this->links()->where('email', $user->getEmailForPasswordReset())->where('token', $link)->delete() !== 1) {
                 throw new ResetLinkGone('The set-password link is gone.');
             }
-            $member->forceFill(['password' => $hash])->save();
+            $member->forceFill(['password' => $hash]);
+            if ($member->getAttribute('email_verified_at') !== null) {
+                $member->forceFill(['email_verified_at' => now()]);
+            }
+            $member->save();
             app(PasskeyService::class)->requirePasswordFirst($member);
+            event(new PasswordChanged($member));
         });
     }
 
@@ -383,6 +416,8 @@ final class ResetPassword extends Component
     private function linkGoneOnSubmit(string $reason): void
     {
         $this->linkValid = false;
+        $this->takenBack = false;
+        $this->dropInvitations();
         $this->deadReason = $reason;
         $this->addError('email', __('auth.reset_failed'));
         $this->resendWait = $this->mayOfferResend() ? self::waitMinutes(self::resendKey($this->email), 1) : 0;
@@ -447,7 +482,7 @@ final class ResetPassword extends Component
     }
 
     /** The address as the page shows it: the first letters of the name, then the whole domain. */
-    private static function masked(string $email): string
+    public static function masked(string $email): string
     {
         $at = mb_strrpos($email, '@');
         if ($at === false) {
@@ -467,7 +502,13 @@ final class ResetPassword extends Component
 
         $user = Password::broker()->getUser(['email' => $this->email]);
 
-        return ! $user instanceof User || app(EnsureTenantMember::class)->admits($user);
+        return ! $user instanceof User || self::serves($user);
+    }
+
+    /** Whether this host's reset page sets a password for $user: the console for anyone, a website for its members. */
+    public static function serves(User $user): bool
+    {
+        return ! app(CurrentSite::class)->hasId() || app(EnsureTenantMember::class)->admits($user);
     }
 
     public function render(): View
@@ -485,6 +526,9 @@ final class ResetPassword extends Component
             'dead' => __('auth.reset_dead_title'),
         };
 
+        // the dead page says the same to everybody, wherever they come from
+        $closed = in_array($state, ['form', 'done'], true) ? app(SignInPages::class)->closedBy() : null;
+
         $view = view('admin::livewire.reset-password', [
             'state' => $state,
             'title' => $title,
@@ -492,7 +536,8 @@ final class ResetPassword extends Component
             'minutes' => app(ResetLinks::class)->minutes(),
             'minLength' => Cast::int(PasswordRule::defaults()->appliedRules()['min'], 10),
             'offerResend' => $this->mayOfferResend(),
-            'providers' => array_intersect_key(self::linkableProviders(), $this->stillLinked),
+            'closed' => $closed,
+            'providers' => $closed === null ? array_intersect_key(self::linkableProviders(), $this->stillLinked) : [],
         ]);
         $view->title($title);
 

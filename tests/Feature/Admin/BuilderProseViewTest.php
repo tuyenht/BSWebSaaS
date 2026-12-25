@@ -10,7 +10,7 @@ use Livewire\Livewire;
 
 /*
  * «Soạn thảo» of the full-screen builder (board 27): a formatted-text block's field in the panel is
- * one button, «Mở trình soạn đầy đủ», never its code; the view lists the page's blocks in their order,
+ * one writing area with «Mở khung lớn», never its code; the view lists the page's blocks in their order,
  * each formatted-text block a writing card, any other block a card back to the builder; with none,
  * «Chưa có nội dung văn bản» and «Thêm đoạn văn bản», which adds one. What the browser writes is
  * cleaned by the server when it is saved. The writing itself is admin-rich-editor.js (proseAreas).
@@ -65,7 +65,7 @@ function bpvCards(string $html): array
     return array_map(fn (array $hit): string => ($hit[1] ?? '') !== '' ? 'text:'.$hit[1] : 'block:'.$hit[2], $m);
 }
 
-it('draws a formatted-text field of the panel as «Mở trình soạn đầy đủ», never as code', function (): void {
+it('draws a formatted-text field of the panel as a writing area with «Mở khung lớn», never as code', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = bpvMember();
         $page = bpvPage($member, [bpvCta('Gọi ngay'), bpvText('<p>Chúng tôi</p>')]);
@@ -73,7 +73,9 @@ it('draws a formatted-text field of the panel as «Mở trình soạn đầy đ�
         $html = bpvOpen($member, $page)->html();
 
         expect($html)->toContain('data-pv-open="1"')
-            ->toContain('Mở trình soạn đầy đủ')
+            ->toContain('Mở khung lớn')
+            ->toContain('Nhấn Enter để sang đoạn mới.')
+            ->toContain('wire:model="blocks.1.props.html"')
             ->not->toMatch('/<textarea[^>]*blocks\.1\.props\.html/');
     });
 });

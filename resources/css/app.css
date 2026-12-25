@@ -49,8 +49,11 @@
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 
-/* docs/ holds design exports and handoffs full of prototype classes the app never renders. */
+/* Not pages of the app: docs/ holds design exports and handoffs full of prototype classes, tests/ and
+   .claude/ quote class names to check or explain them. What a page draws is in app/, themes/ and resources/. */
 @source not '../../docs';
+@source not '../../tests';
+@source not '../../.claude';
 
 /*
  | Admin design tokens — names follow docs/notes/design-tokens.md: tier 1 source values, tier 2
@@ -637,6 +640,10 @@
 [data-bs-lazy][data-bs-lazy-failed] [data-bs-lazy-wait] {
     display: none !important;
 }
+/* a text's writing area stands inside the builder, a part of its own that did start */
+[data-pb-text][data-bs-lazy-failed] > [data-bs-lazy-error] {
+    display: flex !important;
+}
 
 /* Keyboard focus — one indicator for every control in the admin shells: the focus-ring tokens
    (admin-chrome.css) as a 2px outline 2px off the element, >= 3:1 on the page, the card and, via
@@ -1146,6 +1153,10 @@ button:not(:disabled) {
 .ref-card[data-k='gone'] {
     border-color: color-mix(in srgb, var(--color-danger-text) 55%, var(--color-surface));
     background: color-mix(in srgb, var(--color-danger-text) 4%, var(--color-surface));
+}
+/* a shared block hidden on this page: the ground of a hidden block's row */
+.ref-card[data-block-hidden] {
+    background: var(--color-surface-hover);
 }
 .ref-card__hd {
     display: flex;

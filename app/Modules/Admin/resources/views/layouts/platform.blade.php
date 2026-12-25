@@ -11,7 +11,7 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     {{-- Where a request refused for an ended session sends the page (admin-session.js). --}}
     <meta name="bs-session-expired" content="{{ \App\Modules\Admin\Support\AdminPlane::route('session.expired') }}">
-    <title>{{ $title ?? __('admin.settings_system') }} — {{ config('admin.brand.name') }}</title>
+    <title>{{ $title ?? __('admin.settings_system') }} — {{ app(\App\Modules\Shared\Support\PlatformBrand::class)->name() }}</title>
     <link rel="icon" href="/favicon.ico" sizes="any">
     @include('admin::partials.theme-boot')
     @vite(['resources/css/app.css', 'resources/js/app.js'])
@@ -23,7 +23,7 @@
     $hasNav = ! empty($platformNav);
     // The current page's row: white ink, the active fill and an inset bar on the left — told
     // apart by shape, not only by colour (same marking as the tenant sidebar). Links also carry
-    // aria-current="page".
+    // aria-current ("page" on the page itself, "true" on a screen below it).
     $currentRow = 'font-semibold text-sidebar-fg-active bg-sidebar-active shadow-[inset_3px_0_0_var(--color-sidebar-fg-active)]';
     // The page's trail (⌂ › menu entry), as on a website's admin: none on an error page inside the
     // frame. Below 600px (and on a short landscape screen) a top-level screen sits 12px under the bar
@@ -114,7 +114,7 @@
                x-effect="$el.inert = mobile && ! open">
             {{-- Brand (from config — white-label safe) --}}
             <div class="flex h-(--topbar-height) shrink-0 items-center px-4">
-                <a href="{{ route('platform.tenants.index') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.platform_tenants') }}" class="sidebar-brand-link flex w-full items-center justify-center gap-2.5 text-sidebar-brand">
+                <a href="{{ route('platform.dashboard') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.dashboard') }}" class="sidebar-brand-link flex w-full items-center justify-center gap-2.5 text-sidebar-brand">
                     <x-bs-admin::brand-logo />
                 </a>
             </div>
@@ -130,7 +130,7 @@
                     <ul @if ($section->label !== null) aria-labelledby="platform-nav-{{ $section->key }}" @endif>
                         @foreach ($section->items as $item)
                             <li>
-                                <a href="{{ $item->url }}" wire:navigate @unless ($item->active) data-nav-warm @endunless @if ($item->active) aria-current="page" @endif
+                                <a href="{{ $item->url }}" wire:navigate @unless ($item->active) data-nav-warm @endunless @if ($item->active) aria-current="{{ $item->ariaCurrent() }}" @endif
                                    @class([
                                        'sidebar-link flex min-h-control w-full items-center gap-3 px-5 py-2 text-body font-medium transition-colors hover:bg-sidebar-hover hover:text-sidebar-fg-hover any-pointer-coarse:min-h-hit',
                                        $currentRow => $item->active,
@@ -174,13 +174,13 @@
                 </button>
             @endif
             {{-- The 28px mark gets a 44px hit area through a transparent extension; the bar keeps its layout. --}}
-            <a href="{{ route('platform.tenants.index') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.platform_tenants') }}" @class(['hit-area flex shrink-0 items-center', 'lg:hidden' => $hasNav])>
+            <a href="{{ route('platform.dashboard') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.dashboard') }}" @class(['hit-area flex shrink-0 items-center', 'lg:hidden' => $hasNav])>
                 {{-- Brand mark stays literal brand: an identity mark, fixed across every scheme. --}}
                 <x-bs-admin::brand-logo context="topbar" />
             </a>
 
             {{-- Search (board 01), as on a website's admin, with the console's addresses and words: the screens, the
-                 customers and the websites the operator may open. $consoleSearch: who the results page lets in. --}}
+                 customers, the websites and the platform's staff, as far as the operator may open them. $consoleSearch: who the results page lets in. --}}
             @if ($consoleSearch)
                 @include('admin::partials.topbar-search', [
                     'quickUrl' => route('platform.search.quick'),
@@ -188,7 +188,7 @@
                     'placeholders' => [__('admin.search_page.platform_placeholder'), __('admin.search_placeholder_4'), __('admin.search_placeholder_5')],
                     'hint' => __('admin.search_page.platform_start_text'),
                     'words' => ['sites' => array_map(__(...), \App\Modules\Admin\Support\Search\Platform\WebsiteSource::STATUS_WORDS)],
-                    'glyphs' => ['screen' => 'ri-arrow-right-up', 'customer' => 'ri-building-2', 'site' => 'ri-window'],
+                    'glyphs' => ['screen' => 'ri-arrow-right-up', 'customer' => 'ri-building-2', 'site' => 'ri-window', 'staff' => 'ri-user-star'],
                 ])
             @endif
 

@@ -146,3 +146,21 @@ it('lets support read customers\' billing without changing it, and the billing r
         ->and($roles['support']['permissions'])->toContain('platform.billing.view')->not->toContain('platform.billing.manage')
         ->and($roles['billing']['permissions'])->toContain('platform.billing.view')->toContain('platform.billing.manage');
 });
+
+it('lets the billing and support staff handle the requests for more AI words or images, by a right of its own', function (): void {
+    $roles = PermissionRegistry::platformRoles();
+
+    expect(PermissionRegistry::PLATFORM_PERMISSIONS)->toContain('platform.ai.requests')
+        ->and($roles['support']['permissions'])->toContain('platform.ai.requests')
+        ->and($roles['billing']['permissions'])->toContain('platform.ai.requests')
+        ->and(PermissionRegistry::withImplied(['platform.ai.view']))->not->toContain('platform.ai.requests');
+});
+
+it('lets the billing and support staff read the AI console, and only the administrators change it', function (): void {
+    $roles = PermissionRegistry::platformRoles();
+
+    expect(PermissionRegistry::PLATFORM_PERMISSIONS)->toContain('platform.ai.view')->toContain('platform.ai.manage');
+    foreach (['support', 'billing'] as $role) {
+        expect($roles[$role]['permissions'])->toContain('platform.ai.view')->not->toContain('platform.ai.manage');
+    }
+});

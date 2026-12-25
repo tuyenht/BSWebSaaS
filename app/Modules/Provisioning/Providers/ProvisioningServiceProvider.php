@@ -23,19 +23,22 @@ use App\Modules\Provisioning\Console\SiteFeatureCommand;
 use App\Modules\Provisioning\Console\SiteLocaleCommand;
 use App\Modules\Provisioning\Console\SyncProductRoutesCommand;
 use App\Modules\Provisioning\Console\SyncSiteProfilesFromBrandCommand;
+use App\Modules\Provisioning\Support\PaidWebsites;
 use App\Modules\Provisioning\Support\StaffSiteProvisioner;
+use App\Modules\Shared\Contracts\PaidWebsiteStarter;
 use App\Modules\Shared\Contracts\SiteProvisioner;
 use Illuminate\Support\ServiceProvider;
 
 final class ProvisioningServiceProvider extends ServiceProvider
 {
     /**
-     * The console's «Tạo website» asks for a website through this seam (the admin may not name
-     * Provisioning, which builds on the admin's settings readers).
+     * The console's «Tạo website», and a customer buying a further website, ask for one through these seams
+     * (the admin may not name Provisioning, which builds on the admin's settings readers).
      *
      * @var array<class-string, class-string>
      */
     public array $bindings = [
+        PaidWebsiteStarter::class => PaidWebsites::class,
         SiteProvisioner::class => StaffSiteProvisioner::class,
     ];
 

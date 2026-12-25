@@ -112,6 +112,10 @@ final class FeatureRegistry
             // (AiWordQuota) until the one-time allowance is built. Bought for one website, so no plan
             // carries it (PlanComposition leaves it out, as it turns locales.extra into locales.max).
             'ai.translation_first_words' => ['name' => 'Số chữ AI dịch lần đầu', 'kind' => 'limit', 'default' => 0, 'scope' => 'site', 'plans' => false],
+            // Whether the website may have posts written by AI from a brief (Admin\Support\Ai\AiPostDrafts): asked
+            // when a draft is started, continued and before each of its steps. Off, a draft already written stays
+            // readable to the person it belongs to until it is cleared. The words it writes draw on ai.words_monthly.
+            'ai.write_post' => ['name' => 'Trợ lý viết bài', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             // Whether the website's «Chuyển hướng» may send a visitor to another website (an https
             // address). Off: the screen does not offer it and the storefront ignores such rows.
             'redirects.external' => ['name' => 'Chuyển hướng sang website khác', 'kind' => 'boolean', 'default' => false, 'scope' => 'site', 'plans' => false],

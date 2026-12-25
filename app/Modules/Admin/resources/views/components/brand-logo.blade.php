@@ -4,7 +4,7 @@
     // white-label install (no logo files, no env override) never shows a broken <img>.
     $logo = config('admin.brand.logo');
     $hasLogo = filled($logo['dark'] ?? null) || filled($logo['light'] ?? null);
-    $brandName = config('admin.brand.name');
+    $brandName = app(\App\Modules\Shared\Support\PlatformBrand::class)->name();
     $brandInitials = collect(explode(' ', (string) $brandName))
         ->map(fn ($w) => mb_strtoupper(mb_substr($w, 0, 1)))
         ->take(2)

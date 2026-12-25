@@ -7,6 +7,7 @@ namespace App\Modules\Theme\Rendering;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Shared\Support\VideoEmbed;
 use App\Modules\Tenancy\Context\OwnHosts;
+use App\Modules\Theme\Components\SchemaHtml;
 
 /**
  * Prepares one stored formatted-text value (an `html` prop, ADR-19) for printing. The media rows come
@@ -114,12 +115,13 @@ final readonly class RichHtml
      * @param  array<string, string>  $srcsets  URL => srcset
      * @param  array<string, string>  $alts  URL => library alt text
      * @param  array<string, array{0: int, 1: int}>  $dims  URL => [width, height] of the master
+     * @param  array<array-key, mixed>  $spec  the prop's schema: a `simple` text holds no more than that kind may
      * @return array{html: string, videos: int}
      */
-    public function render(string $html, array $urls, array $srcsets = [], array $alts = [], array $dims = []): array
+    public function render(string $html, array $urls, array $srcsets = [], array $alts = [], array $dims = [], array $spec = []): array
     {
-        if (! self::looksSanitized($html)) {
-            $html = $this->sanitizer->cms($html);
+        if (! self::looksSanitized($html) || (($spec['simple'] ?? false) === true && ! RichTextSanitizer::looksSimple($html))) {
+            $html = SchemaHtml::clean($this->sanitizer, $html, $spec);
         }
 
         if (stripos($html, '<img') !== false) {

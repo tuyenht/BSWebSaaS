@@ -2,9 +2,13 @@
 
 namespace App\Modules\Admin\Support\Entries;
 
+use App\Modules\Admin\Support\PersonLines;
 use App\Modules\Cms\Enums\PageKind;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\LegalDocumentDetail;
+use App\Modules\Cms\Queries\LegalDocumentList;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VietnameseFold;
 use Closure;
@@ -60,8 +64,11 @@ final class EntryListQuery
     /** @var 'page'|'post' */
     private readonly string $type;
 
-    /** @var array<string, int>|null the authors' ids by ulid, once read (see knowAuthors()) */
-    private ?array $authorIds = null;
+    /** @var array<string, array{id: int, standing: int|null}>|null the authors by ulid, once read (see knowAuthor()) */
+    private ?array $people = null;
+
+    /** @var list<string> the chosen lines of the Người tạo filter (PersonLines) */
+    private array $creators;
 
     /** While facets() builds its statement: the section's posts are read from its `sec` set. */
     private bool $sectionSet = false;
@@ -73,6 +80,7 @@ final class EntryListQuery
         private readonly Closure $select,
     ) {
         $this->type = $filter->type === 'post' ? 'post' : 'page';
+        $this->creators = $filter->creators;
     }
 
     /**
@@ -114,6 +122,7 @@ final class EntryListQuery
     {
         $query = $this->base();
         $this->whereFilters($query);
+        $this->whereDocuments($query, false);
 
         return $query;
     }
@@ -179,11 +188,79 @@ final class EntryListQuery
         $folded = VietnameseFold::pattern($term);
         $literal = '%'.addcslashes($term, '\\%_').'%';
 
+        if ($this->filter->documents !== null) {
+            $this->whereDocumentSearch($query, $this->filter->documents, $term, $folded, $literal);
+
+            return;
+        }
+
         $query->whereExists(fn (QueryBuilder $text) => $text->selectRaw('1')->from('entry_translations as st')
             ->where('st.site_id', $this->siteId)
             ->whereColumn('st.entry_id', 'entries.id')
             ->where(fn (QueryBuilder $either) => $either->whereRaw('st.title ~ ?', [$folded])->orWhere('st.slug', 'ilike', $literal))
             ->offset(0));
+    }
+
+    /**
+     * The search of the «Văn bản» list: the title or the address as everywhere else, or the document's
+     * number. A part of the number is enough, typed with or without spaces («15/2026», «qd-tp»); or every
+     * word typed starts a word of the number or the title («qd tp», «nd cp 15»), after the kind when the
+     * search names one first. The number is split into words as the stored search words split it.
+     *
+     * @param  Builder<Entry>  $query
+     */
+    private function whereDocumentSearch(Builder $query, LegalDocumentFilter $documents, string $term, string $folded, string $literal): void
+    {
+        $words = preg_split('/[^\p{L}\p{N}]+/u', $documents->searchRest, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $starts = array_map(static fn (string $word): string => '(^|[^[:alnum:]])'.VietnameseFold::pattern($word), array_values(array_unique($words)));
+
+        $query->whereExists(fn (QueryBuilder $text) => $text->selectRaw('1')->from('entry_translations as st')
+            ->leftJoin('legal_document_details as sd', fn (JoinClause $facts) => $facts->on('sd.site_id', '=', 'st.site_id')->on('sd.entry_id', '=', 'st.entry_id'))
+            ->where('st.site_id', $this->siteId)
+            ->whereColumn('st.entry_id', 'entries.id')
+            ->where(function (QueryBuilder $either) use ($documents, $term, $folded, $literal, $starts): void {
+                $either->whereRaw('st.title ~ ?', [$folded])
+                    ->orWhere('st.slug', 'ilike', $literal)
+                    ->orWhereRaw('sd.doc_number::text ~ ?', [VietnameseFold::pattern(preg_replace('/\s+/u', '', $term) ?? $term)]);
+                if ($starts === [] && $documents->searchKinds === []) {
+                    return;
+                }
+                $either->orWhere(function (QueryBuilder $every) use ($documents, $starts): void {
+                    foreach ($starts as $start) {
+                        $every->whereRaw("concat_ws(' ', sd.doc_number::text, st.title) ~ ?", [$start]);
+                    }
+                    if ($documents->searchKinds !== []) {
+                        $every->whereExists(fn (QueryBuilder $kind) => $kind->selectRaw('1')->from('entry_taxonomies as sk')
+                            ->where('sk.site_id', $this->siteId)
+                            ->whereColumn('sk.entry_id', 'st.entry_id')
+                            ->where('sk.position', 0)
+                            ->whereRaw('sk.taxonomy_id = any(?::bigint[])', [self::pgArray($documents->searchKinds)]));
+                    }
+                });
+            })
+            ->offset(0));
+    }
+
+    /**
+     * The filters of the «Văn bản» list, by the facts of the document: on the row `ld` the run joins when
+     * $joined (the index that orders the run then serves the filter too), else on the post's own facts.
+     *
+     * @param  Builder<Entry>  $query
+     */
+    private function whereDocuments(Builder $query, bool $joined): void
+    {
+        $f = $this->filter->documents;
+        if ($f?->filtering() !== true) {
+            return;
+        }
+        if ($joined) {
+            LegalDocumentList::narrow($query, $f->issuers, $f->years, $f->states, 'ld');
+
+            return;
+        }
+        $facts = LegalDocumentDetail::query()->selectRaw('1')->whereColumn('legal_document_details.entry_id', 'entries.id');
+        LegalDocumentList::narrow($facts, $f->issuers, $f->years, $f->states);
+        $query->whereExists($facts);
     }
 
     /**
@@ -236,13 +313,15 @@ final class EntryListQuery
         }
 
         if ($f->creators !== []) {
-            if ($this->authorIds !== null) {
-                // one author is an equality the author index walks in order; a ulid nobody wrote with matches nothing
-                $ids = array_values(array_intersect_key($this->authorIds, array_flip($f->creators)));
-                $ids === [] ? $query->whereRaw('false') : $query->whereIn('entries.author_id', $ids);
-            } else {
-                $query->whereIn('entries.author_id', fn (QueryBuilder $people) => $people->select('users.id')->from('users')->whereIn('users.ulid', $f->creators));
+            // everybody under the chosen lines, by id: one author is an equality the author index walks in order;
+            // a value nobody wrote under matches nothing
+            $ids = [];
+            foreach ($this->people() as $ulid => $person) {
+                if (PersonLines::covers($this->creators, $ulid, $person['standing'])) {
+                    $ids[] = $person['id'];
+                }
             }
+            $ids === [] ? $query->whereRaw('false') : $query->whereIn('entries.author_id', $ids);
         }
 
         // «Mẫu trang» of a page list: the page's kind (its layout follows it), a plain page stored as none
@@ -306,6 +385,13 @@ final class EntryListQuery
 
         $groups = match ($key) {
             'pub' => [new ListGroup('', null, 'entries.published_at', 'entries.published_at', 'timestamptz', true, $dir)],
+            // the order of LegalDocumentList::page(); the posts with no day issued follow, whichever way the days run
+            'issued' => [
+                new ListGroup('dated', fn (Builder $q) => LegalDocumentList::joinDated($q, $this->siteId),
+                    'ld.issued_on', 'ld.issued_on', 'date', false, $dir, tie: 'ld.entry_id', tieTurned: true, documents: true),
+                new ListGroup('undated', fn (Builder $q) => LegalDocumentList::whereUndated($q, $this->siteId),
+                    null, null, 'text', false, $dir, rare: true, tieTurned: true),
+            ],
             'views' => [new ListGroup('', null, 'entries.view_count', 'entries.view_count', 'bigint', false, $dir)],
             'order' => [new ListGroup('', null, 'entries.position', 'entries.position', 'integer', false, $dir)],
             'status' => array_map(fn (string $status): ListGroup => $edited($status, fn (Builder $q) => $q->where('entries.status', $status)), self::RANK),
@@ -509,7 +595,9 @@ final class EntryListQuery
      */
     private function runQuery(ListGroup $group): Builder
     {
-        $query = $this->filtered();
+        $query = $this->base();
+        $this->whereFilters($query);
+        $this->whereDocuments($query, $group->documents);
         if ($group->where !== null) {
             ($group->where)($query);
         }
@@ -538,13 +626,17 @@ final class EntryListQuery
     private function afterAnchor(ListGroup $group, array $anchor): array
     {
         $op = $group->dir === 'desc' ? '<' : '>';
-        $tie = [$group->tie.' '.$op.' ?', [$anchor['id']]];
+        $tieOp = $group->tieDir() === 'desc' ? '<' : '>';
+        $tie = [$group->tie.' '.$tieOp.' ?', [$anchor['id']]];
         if ($group->order === null) {
             return [[null, $tie]];
         }
 
         $value = $anchor['v'];
-        $row = ["({$group->order}, {$group->tie}) {$op} (?::{$group->cast}, ?)", [$value, $anchor['id']]];
+        // the first condition walks the index from the anchor's value; the second skips its own rows already shown
+        $row = $group->tieTurned
+            ? ["({$group->order} {$op}= ?::{$group->cast} and ({$group->order} {$op} ?::{$group->cast} or {$group->tie} {$tieOp} ?))", [$value, $value, $anchor['id']]]
+            : ["({$group->order}, {$group->tie}) {$op} (?::{$group->cast}, ?)", [$value, $anchor['id']]];
         if (! $group->nullable) {
             return $value === null ? [] : [[null, $row]];
         }
@@ -595,12 +687,12 @@ final class EntryListQuery
     private function orderSql(ListGroup $group, ?string $part): string
     {
         if ($group->order === null || $part === 'null') {
-            return "{$group->tie} {$group->dir}";
+            return "{$group->tie} {$group->tieDir()}";
         }
         // spelled out: an index on "x NULLS FIRST" read backwards is "x DESC NULLS LAST"
         $nulls = $group->nullable ? ($group->dir === 'desc' ? ' nulls last' : ' nulls first') : '';
 
-        return "{$group->order} {$group->dir}{$nulls}, {$group->tie} {$group->dir}";
+        return "{$group->order} {$group->dir}{$nulls}, {$group->tie} {$group->tieDir()}";
     }
 
     /**
@@ -706,7 +798,7 @@ final class EntryListQuery
      * With $people, the authors (authors()) come back in the same statement.
      *
      * @param  list<int>|null  $only  the rows already known to be the whole of base() (a search's one page)
-     * @return array{n: int, exact: bool, counts: array<string, int>, lang: array<string, int>, trans: array<string, int>, author: array<int, int>, template: array<string, int>, people: list<array{id: int, ulid: string, name: string}>|null}
+     * @return array{n: int, exact: bool, counts: array<string, int>, lang: array<string, int>, trans: array<string, int>, author: array<int, int>, template: array<string, int>, people: list<array{id: int, ulid: string, name: string, standing: int|null, account: string}>|null}
      */
     public function facets(bool $multilingual, bool $tabs = false, ?array $only = null, bool $gate = false, bool $people = false): array
     {
@@ -767,9 +859,10 @@ final class EntryListQuery
         }
         if ($people) {
             [$ids, $values] = $this->authorIdSql();
-            $parts[] = "select 'who', u.ulid::text || u.name, u.id from users u where u.id in ({$ids})";
-            $bindings = [...$bindings, ...$values];
-            $this->authorIds = [];
+            $standing = SitePersonName::standing('u.id', $this->siteId);
+            $parts[] = "select 'who', u.ulid::text || coalesce(({$standing->toSql()})::text, '') || ':' || u.name, u.id from users u where u.id in ({$ids})";
+            $bindings = [...$bindings, ...$standing->getBindings(), ...$values];
+            $this->people = [];
         }
         foreach ($also as $key => [$sql, $values]) {
             if ($size !== null && $sql === $size[0] && $values === $size[1]) {
@@ -796,8 +889,8 @@ final class EntryListQuery
                 'lang' => $out['lang'][Cast::string($v)] = $c,
                 'trans' => $out['trans'][Cast::string($v)] = $c,
                 'count' => $out['counts'][Cast::string($v)] = $c,
-                // a ulid is 26 characters: the name follows it
-                'who' => $out['people'][] = $this->knowAuthor($c, substr(Cast::string($v), 0, 26), substr(Cast::string($v), 26)),
+                // a ulid is 26 characters; what the person is here (digits, or nothing) and the name follow it
+                'who' => $out['people'][] = $this->knowAuthor($c, substr(Cast::string($v), 0, 26), ...explode(':', substr(Cast::string($v), 26), 2)),
                 default => null,
             };
         }
@@ -808,33 +901,57 @@ final class EntryListQuery
 
     /**
      * The people who wrote rows of this type here (live, or in the Trash on the Trash tab), by id.
-     * Their ids stay on the server: the list names them by ulid. Once read, the Người tạo filter
-     * matches their ids directly.
+     * Their ids stay on the server: the list names them by ulid. The Người tạo filter matches the ids
+     * of the people read here. `name` is what the list shows and sorts by (SitePersonName), `standing`
+     * and `account` what a row's author is made of again.
      *
-     * @return list<array{id: int, ulid: string, name: string}>
+     * @return list<array{id: int, ulid: string, name: string, standing: int|null, account: string}>
      */
     public function authors(): array
     {
         [$ids, $bindings] = $this->authorIdSql();
 
         $out = [];
-        $this->authorIds = [];
-        foreach (DB::select("select u.id, u.ulid, u.name from users u where u.id in ({$ids})", $bindings) as $row) {
+        $this->people = [];
+        $standing = SitePersonName::standing('u.id', $this->siteId);
+        foreach (DB::select("select u.id, u.ulid, u.name, ({$standing->toSql()})::text as standing from users u where u.id in ({$ids})", [...$standing->getBindings(), ...$bindings]) as $row) {
             $row = (array) $row;
-            $out[] = $this->knowAuthor(Cast::int($row['id'] ?? 0), Cast::string($row['ulid'] ?? ''), Cast::string($row['name'] ?? ''));
+            $out[] = $this->knowAuthor(Cast::int($row['id'] ?? 0), Cast::string($row['ulid'] ?? ''), Cast::string($row['standing'] ?? ''), Cast::string($row['name'] ?? ''));
         }
 
         return $out;
     }
 
-    /** @return array{id: int, ulid: string, name: string} */
-    private function knowAuthor(int $id, string $ulid, string $name): array
+    /**
+     * The chosen Người tạo lines as this list reads them (PersonLines::settle), for the screen to keep.
+     *
+     * @return list<string>
+     */
+    public function settleCreators(string $me): array
+    {
+        return $this->creators = PersonLines::settle($this->creators, array_map(static fn (array $person): ?int => $person['standing'], $this->people()), $me);
+    }
+
+    /** @return array<string, array{id: int, standing: int|null}> the authors by ulid, read once */
+    private function people(): array
+    {
+        if ($this->people === null) {
+            $this->authors();
+        }
+
+        return $this->people ?? [];
+    }
+
+    /** @return array{id: int, ulid: string, name: string, standing: int|null, account: string} */
+    private function knowAuthor(int $id, string $ulid, string $standing, string $account): array
     {
         $ulid = trim($ulid);
-        $this->authorIds ??= [];
-        $this->authorIds[$ulid] = $id;
+        $standing = $standing === '' ? null : (int) $standing;
+        $this->people ??= [];
+        $this->people[$ulid] = ['id' => $id, 'standing' => $standing];
 
-        return ['id' => $id, 'ulid' => $ulid, 'name' => $name];
+        return ['id' => $id, 'ulid' => $ulid, 'name' => SitePersonName::say($standing, $account) ?? SitePersonName::left(),
+            'standing' => $standing, 'account' => $account];
     }
 
     /**
