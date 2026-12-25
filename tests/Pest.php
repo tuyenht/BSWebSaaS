@@ -106,6 +106,10 @@ function seedTenancy(): void
 {
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate tenant_probes, domains, sites, tenants restart identity cascade');
+    // The trail names a record by its number and no foreign key ties it to a website, while the numbers
+    // restart: a line an earlier test left would be read as this test's own.
+    // Deleted, not truncated: a truncate rebuilds every month's partition, about 70 ms at each call.
+    $admin->statement('delete from audit_logs');
     // A removed website's code stays reserved (never issued again); truncate removes none, but a test
     // that deleted site A or B would otherwise keep its code from the next seed.
     $admin->table('reserved_site_codes')->where('reason', 'deleted_site')->delete();
@@ -883,6 +887,46 @@ function stageSecondStep(User $user, ?string $host = null): void
 }
 
 /**
+ * The next statement of the app connection that starts with $sql and carries $bindings meets a lock
+ * conflict, once. PostgreSQL itself raises it, so what the statement runs in is aborted for real; Laravel
+ * knows a conflict by these very words. The closure returned says whether that moment came.
+ *
+ * @param  list<mixed>  $bindings
+ */
+function lockConflictOnce(string $sql, array $bindings = []): Closure
+{
+    return onceBefore($sql, $bindings, fn () => DB::unprepared("do \$\$ begin raise exception 'deadlock detected' using errcode = '40P01'; end \$\$"));
+}
+
+/**
+ * The connection is gone, for real, when the app connection is about to send its next statement that starts
+ * with $sql and carries $bindings, once. The closure returned says whether that moment came.
+ *
+ * @param  list<mixed>  $bindings
+ */
+function connectionLostOnce(string $sql, array $bindings = []): Closure
+{
+    return onceBefore($sql, $bindings, fn () => DB::select('select pg_terminate_backend(pg_backend_pid())'));
+}
+
+/** @param  list<mixed>  $bindings */
+function onceBefore(string $sql, array $bindings, Closure $do): Closure
+{
+    $done = false;
+    DB::connection('pgsql')->beforeExecuting(function (string $query, array $with) use ($sql, $bindings, $do, &$done): void {
+        if ($done || ! str_starts_with($query, $sql) || array_diff($bindings, array_filter($with, is_scalar(...))) !== []) {
+            return;
+        }
+        $done = true;
+        $do();
+    });
+
+    return static function () use (&$done): bool {
+        return $done;
+    };
+}
+
+/**
  * Has $work happen, committed, at the worst moment: once, on a second connection (the default one
  * meanwhile), right before the app connection next locks a member's row. The closure returned says
  * whether that moment came.
@@ -891,7 +935,7 @@ function justBeforeMemberLock(Closure $work): Closure
 {
     $done = false;
     DB::connection('pgsql')->beforeExecuting(function (string $sql) use ($work, &$done): void {
-        if ($done || preg_match('/ from "users" where .* for update$/', $sql) !== 1) {
+        if ($done || preg_match('/ from "users" where .* for (?:update|share)$/', $sql) !== 1) {
             return;
         }
         $done = true;

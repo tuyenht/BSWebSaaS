@@ -207,7 +207,6 @@ it('prints nothing of it, and keeps the page as it was, where nothing needs cons
         ->and(preg_replace('~<script data-sf-gtag=.*?</script>\s*~s', '', $html))->toBe(preg_replace('~<script data-sf-gtag=.*?</script>\s*~s', '', $before));
 })->with([
     'no tool switched on' => [fn () => null],
-    'a tool that needs no consent (live chat)' => [fn () => cgOn(1, 'tawk', str_repeat('a', 24).'/default')],
     'the website chose «Tắt hỏi»' => [fn () => cgOn(1, 'ga4', 'G-AAAA1111', 'off')],
     'a switched-on row with a malformed id' => [fn () => cgOn(1, 'ga4', 'not-an-id')],
     'a leftover row of the retired Messenger chat' => [fn () => app(Tenancy::class)->enter(1, fn () => SiteIntegration::query()->updateOrCreate(
@@ -215,6 +214,13 @@ it('prints nothing of it, and keeps the page as it was, where nothing needs cons
         ['enabled' => true, 'public_id' => '100063789074118', 'load_strategy' => 'facade'],
     ))],
 ]);
+
+it('asks nothing for a live chat alone, whose own sentence comes at its button', function (): void {
+    cgOn(1, 'tawk', str_repeat('a', 24).'/default');
+
+    expect((string) cgGet($this, 'http://a.test/')->assertOk()->getContent())->toContain('data-sf-chat=')
+        ->not->toContain('sf-cookie')->not->toContain('data-sf-consent')->not->toContain('sf-consent-');
+});
 
 it('gives a visitor with a session the dialog and the footer link, never the bar or the tags, and keeps that page private', function (): void {
     cgOn(1, 'ga4', 'G-AAAA1111');

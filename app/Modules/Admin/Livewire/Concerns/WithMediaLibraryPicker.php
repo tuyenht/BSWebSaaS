@@ -4,6 +4,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\MediaDeleteRights;
 use App\Modules\Admin\Support\MediaUsageLocator;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Actions\PurgeMedia;
@@ -899,8 +900,7 @@ trait WithMediaLibraryPicker
         $places = $detail === null ? ['listed' => [], 'more' => ['gallery' => 0, 'description' => 0, 'cover' => 0, 'content' => 0]] : app(MediaUsageLocator::class)->placesOf($detail, $this->pickerContentLocale());
         $uploaderName = null;
         if ($detail?->created_by !== null) {
-            $name = User::query()->whereKey($detail->created_by)->value('name');
-            $uploaderName = is_string($name) ? $name : null;
+            $uploaderName = SitePersonName::named([$detail->created_by], $detail->site_id)[$detail->created_by] ?? SitePersonName::left();
         }
 
         return [

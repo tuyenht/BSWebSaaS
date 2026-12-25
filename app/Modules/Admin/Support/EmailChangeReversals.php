@@ -10,11 +10,13 @@ use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Rbac\Actions\WithdrawSentPlatformInvitations;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Shared\Support\OpenTransaction;
 use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -36,8 +38,9 @@ use Throwable;
  *
  * What was added to the account in the LOOKBACK_HOURS before the change is as doubtful as what came
  * after it: whoever changes the email of an account that is not theirs may well have added a way in
- * first. One line, LOOKBACK_HOURS before the change, decides for passkeys, Google/Facebook links and
- * the authenticator app alike: at or after it they go.
+ * first. One line, LOOKBACK_HOURS before the change, decides for passkeys, Google/Facebook links,
+ * the authenticator app and the invitations to the platform's staff the account sent alike: at or after
+ * it they go.
  *
  * The token is 256 random bits, given out once by issue() and stored only as its SHA-256, by which it
  * is looked up in one indexed read. A wrong, used or expired token and one whose account is gone are
@@ -45,7 +48,9 @@ use Throwable;
  *
  * Locks are taken in one order everywhere: the member's row first (as a change of email, a new
  * passkey, a recovery code and a password reset do), then the request's row, then reset tokens. A
- * second use of the same token waits on the member and then finds the request used.
+ * second use of the same token waits on the member and then finds the request used. The invitations to
+ * the staff are written with the member's row held: whoever holds one of those rows waits for no lock on
+ * the account that sent it.
  *
  * Holds no request state (Octane).
  */
@@ -77,6 +82,8 @@ final readonly class EmailChangeReversals
         private EmailChange $emailChanges,
         private SupportSignIn $support,
         private PlatformAccess $platform,
+        private WithdrawSentPlatformInvitations $staffInvitations,
+        private SentInvitations $sentInvitations,
     ) {}
 
     /**
@@ -155,6 +162,10 @@ final readonly class EmailChangeReversals
      *    mailed to the account's address;
      *  - the recovery codes always go: nothing tells who has seen them. A member whose app stayed signs
      *    in with it and makes new ones;
+     *  - an invitation to the platform's staff the account sent, or sent again, from that line on and that
+     *    nobody has accepted is withdrawn, on record; older ones stay. How many it sent from that line on
+     *    were accepted by now, to the staff and to the websites it still has a role on, is on this undo's own
+     *    record: whoever accepted stays, and is for a person to look at;
      *  - a sign-in code, a reset or invitation link and an email change waiting on the account go;
      *  - this request is used, and so are those of the account's LATER changes: their «old» address is
      *    one the account was moved to after this change, and must not take it back again. Requests of
@@ -228,6 +239,14 @@ final readonly class EmailChangeReversals
                 default => EmailReversalOutcome::AddressTaken,
             };
 
+            // an account that did not get its address back is found by the one it had until now
+            $label = $outcome === EmailReversalOutcome::Restored ? $user->email : $previousEmail;
+            $this->staffInvitations->handle($user, $label, $since);
+            // after the withdrawal, which waits for an acceptance to the staff that is under way; one to a website
+            // not committed yet is not counted
+            $staffJoined = $this->quietly(fn (): int => $this->staffInvitations->accepted($user, $since));
+            $websitesJoined = $this->quietly(fn (): array => $this->sentInvitations->accepted($user, $since));
+
             // Only the addresses this account had and has: another one may belong to someone else now.
             DB::table(Cast::string(config('auth.passwords.users.table'), 'password_reset_tokens'))
                 ->whereIn('email', [$previousEmail, $user->email])
@@ -238,14 +257,19 @@ final readonly class EmailChangeReversals
 
             Audit::record('identity.email.reversed', [
                 'actor_id' => $user->id,
-                // an account that did not get its address back is found by the one it had until now
-                'actor_label' => $outcome === EmailReversalOutcome::Restored ? $user->email : $previousEmail,
+                'actor_label' => $label,
                 'meta' => [
                     'outcome' => $outcome->value,
                     'passkeys_removed' => $passkeys,
                     'social_links_removed' => $links,
                     'authenticator_removed' => $hadApp && ! $keepsApp,
+                    // null: not all could be ended (endSessions())
                     'devices_signed_out' => $ended,
+                    // null: could not be read; 0 websites: none on those the account still has a role on
+                    'staff_invitations_accepted' => $staffJoined,
+                    'website_invitations_accepted' => $websitesJoined['count'] ?? null,
+                    // the account is on more websites than were read: there may be more
+                    ...($websitesJoined['moreSites'] ?? false ? ['website_invitations_accepted_partial' => true] : []),
                 ],
             ]);
 
@@ -253,6 +277,7 @@ final readonly class EmailChangeReversals
                 $outcome,
                 $user,
                 $previousEmail,
+                $request->changed_at,
                 $outcome === EmailReversalOutcome::Restored ? $this->resetToken($user) : null,
             );
         });
@@ -264,7 +289,9 @@ final readonly class EmailChangeReversals
      * The account is then as after use(): the password is one nobody knows, what was given out in the
      * member's name ends with it (PasswordChanged) and no passkey replaces it, every session of the account
      * and every support session it started ends, and every sign-in code, reset link, email change and
-     * reversal request waiting on it goes. The member sets a password with «Quên mật khẩu».
+     * reversal request waiting on it goes. The member sets a password with «Quên mật khẩu». What use()
+     * decided by its line (passkeys, links, the app, invitations to the staff) went then and is not
+     * asked again.
      *
      * $record is the audit row's context (who did it and why); the row is written or nothing is.
      *
@@ -334,7 +361,7 @@ final readonly class EmailChangeReversals
     }
 
     /** The line for a change made at $changedAt: what was added at it or later goes with the undo. */
-    private static function doubtfulSince(CarbonInterface $changedAt): CarbonInterface
+    public static function doubtfulSince(CarbonInterface $changedAt): CarbonInterface
     {
         return $changedAt->copy()->subHours(self::LOOKBACK_HOURS);
     }
@@ -403,17 +430,42 @@ final readonly class EmailChangeReversals
 
     /**
      * End every session the device index knows, the asking browser's own included. How many of the
-     * member's devices that was; null when the index could not be read (reported).
+     * member's devices that was; null when the index could not be read, or when one of them failed and the
+     * rest ended (reported). Thrown on when the caller's own transaction went with it (OpenTransaction).
      */
     private function endSessions(User $user): ?int
     {
+        $open = OpenTransaction::now();
         try {
-            // in its own savepoint, so a failed statement there does not abort the rest
-            return DB::transaction(fn (): int => $this->devices->signOutOthers($user, '')['members']);
+            // a failed statement or a lock conflict there undoes its own savepoint alone
+            return $this->devices->signOutOthers($user, '')['members'];
         } catch (Throwable $e) {
-            if (ConcurrencyError::is($e)) {
-                throw $e;
-            }
+            $open->goneThrows($e);
+            report($e);
+
+            return null;
+        }
+    }
+
+    /**
+     * $work in its own savepoint, so a failed statement or a lock conflict there does not undo the rest;
+     * null when it fails (reported): a number for the record is never worth leaving the account with whoever
+     * changed its email. Whatever fails there, a query for another website too: the savepoint gives the
+     * database its setting back, and SentInvitations leaves the website it entered. Only a failure that took
+     * the caller's own transaction with it is thrown on.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $work
+     * @return T|null
+     */
+    private function quietly(Closure $work): mixed
+    {
+        $open = OpenTransaction::now();
+        try {
+            return DB::transaction($work);
+        } catch (Throwable $e) {
+            $open->goneThrows($e);
             report($e);
 
             return null;

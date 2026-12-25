@@ -27,7 +27,8 @@ use Throwable;
  *
  * $data holds the facts the sentence is built from when it is read, never the sentence: for a promotion
  * `promotion` (its public id), `name`, `actor` (a display name), `starts_at` (ISO 8601) and `note` (why it
- * was rejected).
+ * was rejected); for a customer's request for more AI words or images `request` (its public id), `code` and
+ * `customer` (a name).
  */
 final readonly class PlatformNotify
 {

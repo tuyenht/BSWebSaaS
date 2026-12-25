@@ -42,7 +42,7 @@ use App\Modules\Theme\Theming\StorefrontSettings;
  * Nothing either where the website's plan lacks `tracking.integrations` (the free trial): its tools stay
  * stored, unprinted (SiteIntegrations::FEATURE_INTEGRATIONS, read in the same query as the tools).
  *
- * Reads the website's switched-on Google tools in one query, once per request, only when the partial
+ * Reads the website's switched-on Google tools, and its live chats (chats(), printed by ChatWidget), in one query, once per request, only when the partial
  * asks and only for a website whose «Tích hợp» screen was ever saved: that save writes the tools and
  * the `tracking`/`config` setting in one transaction, and the setting rides the page's one settings
  * read, so most websites never pay a query for tags they do not have. A writer of site_integrations
@@ -104,6 +104,9 @@ final class GoogleTag
     /** @var list<string> the tools this response printed */
     private array $tools = [];
 
+    /** @var array<string, string> the website's switched-on live chats, tool => accepted id (ChatWidget) */
+    private array $chats = [];
+
     public function __construct(private readonly StorefrontSettings $settings) {}
 
     /** The CSP source that allows INIT and nothing else. */
@@ -128,6 +131,31 @@ final class GoogleTag
         $this->printed = true;
 
         return json_encode($this->forPage, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+    }
+
+    /**
+     * The website's switched-on live chats, read with its tags in the same query: filled only once a page
+     * asked for its tags (take()), so empty on every page that takes none and wherever outside code may not run.
+     *
+     * @return array<string, string> tool => accepted id
+     */
+    public function chats(): array
+    {
+        return $this->chats;
+    }
+
+    /**
+     * chats() of the website in context as a public page where outside code may run gets them, through a
+     * fresh instance as visitorStatus() does.
+     *
+     * @return array<string, string> tool => accepted id
+     */
+    public static function savedChats(StorefrontSettings $settings): array
+    {
+        $reader = new self($settings);
+        $reader->tagsFor($settings->get(self::SETTINGS_GROUP, self::SETTINGS_KEY));
+
+        return $reader->chats;
     }
 
     /** Whether this response printed a Google tag. */
@@ -207,7 +235,7 @@ final class GoogleTag
             ->select(['id', 'provider', 'public_id', 'load_strategy'])
             ->selectRaw($allowed, $bindings)
             ->where('enabled', true)
-            ->whereIn('provider', self::TOOLS)
+            ->whereIn('provider', [...self::TOOLS, ...ChatWidget::TOOLS])
             ->whereNotNull('public_id')
             ->orderBy('provider')
             ->get();
@@ -222,6 +250,11 @@ final class GoogleTag
             $id = (string) $row->public_id;
             // checked again here: a hand-edited row can put nothing but a well-formed id into a page
             if (! TrackingProviders::accepts($row->provider, $id)) {
+                continue;
+            }
+            if (in_array($row->provider, ChatWidget::TOOLS, true)) {
+                $this->chats[$row->provider] = $id;
+
                 continue;
             }
             if ($row->provider === 'ga4') {
