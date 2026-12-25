@@ -72,7 +72,7 @@
     <div x-show="open" x-cloak class="fixed inset-0 z-90 flex items-end justify-center min-[600px]:items-center min-[600px]:p-4">
         <div x-show="open" x-transition.opacity @click="{{ $cancelCall }}" class="absolute inset-0 bg-gray-900/45"></div>
 
-        <div x-show="open" x-transition x-trap="open"
+        <div x-show="open" x-transition x-trap="$drawn(open)"
              role="alertdialog" aria-modal="true" aria-labelledby="{{ $tid }}" aria-describedby="{{ $did }}"
              @class(['relative flex max-h-[92dvh] w-full flex-col rounded-t-xl bg-surface shadow-lg min-[600px]:max-h-[calc(100dvh-2rem)] min-[600px]:rounded-md', $wide ? 'min-[600px]:max-w-130' : 'min-[600px]:max-w-120'])>
             <div class="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto px-5.5 pt-5 pb-4">
