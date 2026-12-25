@@ -267,11 +267,16 @@ function mcpCall(?string $token, string $ulid = MCP_SITE_A, string $method = 'in
     ], (string) json_encode($message));
 }
 
-/** One call with $body as it stands, whatever it is. A worker starts each request without what the last one remembered. */
-function mcpSend(string $token, string $body, string $ulid = MCP_SITE_A): TestResponse
+/**
+ * One call with $body as it stands, whatever it is. A worker starts each request without what the last one
+ * remembered of rights and languages; $fresh false leaves all of it, as if a worker did not.
+ */
+function mcpSend(string $token, string $body, string $ulid = MCP_SITE_A, bool $fresh = true): TestResponse
 {
-    app(PlatformAccess::class)->forgetMemo();
-    app(SiteLocale::class)->forget();
+    if ($fresh) {
+        app(PlatformAccess::class)->forgetMemo();
+        app(SiteLocale::class)->forget();
+    }
 
     return test()->call('POST', mcpUrl('/mcp/sites/'.$ulid), [], [], [], [
         'CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json, text/event-stream', 'HTTP_AUTHORIZATION' => 'Bearer '.$token,
@@ -279,9 +284,9 @@ function mcpSend(string $token, string $body, string $ulid = MCP_SITE_A): TestRe
 }
 
 /** @param  array<string, mixed>  $arguments */
-function mcpTool(string $token, string $tool, array $arguments = [], string $ulid = MCP_SITE_A): TestResponse
+function mcpTool(string $token, string $tool, array $arguments = [], string $ulid = MCP_SITE_A, bool $fresh = true): TestResponse
 {
-    return mcpSend($token, (string) json_encode(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => $tool, 'arguments' => (object) $arguments]]), $ulid);
+    return mcpSend($token, (string) json_encode(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => $tool, 'arguments' => (object) $arguments]]), $ulid, $fresh);
 }
 
 /** @return array<string, mixed> what a tool that was not refused answers */

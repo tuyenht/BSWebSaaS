@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\PageCap;
+use App\Modules\Cms\Taxonomy\CategoryTemplates;
 use App\Modules\Mcp\Models\McpGrant;
 use App\Modules\Mcp\Server\WebsiteServer;
 use App\Modules\Mcp\Support\CallLimits;
@@ -9,6 +12,7 @@ use App\Modules\Mcp\Support\OldText;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
@@ -49,6 +53,31 @@ function mcpToolsLog(Closure $calls): array
     $calls();
 
     return $lines->getArrayCopy();
+}
+
+/** A post category of website A whose posts are shown on $template, or as the one above does ('@parent'). */
+function mcpToolsCategory(?string $template = null, ?int $parent = null): int
+{
+    return (int) DB::connection('pgsql_admin')->table('taxonomies')->insertGetId([
+        'site_id' => 1, 'ulid' => (string) Str::ulid(), 'vocabulary' => 'post_cat', 'position' => 0, 'parent_id' => $parent, 'detail_template' => $template, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+}
+
+/**
+ * The layout get_website gives for each category it lists, beside the one the website itself uses.
+ *
+ * @param  array<string, mixed>  $answer
+ * @return array{said: array<string, string|null>, used: array<string, string|null>} by ulid
+ */
+function mcpToolsLayouts(array $answer): array
+{
+    $said = array_column($answer['categories'], 'template', 'ulid');
+    $used = app(Tenancy::class)->enter(1, fn (): array => Taxonomy::query()->whereIn('ulid', array_keys($said))->get()
+        ->mapWithKeys(fn (Taxonomy $category): array => [(string) $category->ulid => app(CategoryTemplates::class)->detail($category)])->all());
+    ksort($said);
+    ksort($used);
+
+    return ['said' => $said, 'used' => $used];
 }
 
 /** How many statements a call sends beyond those of the connection check, with everything kept between calls already read once. */
@@ -144,12 +173,24 @@ it('refuses a value of the wrong type or shape, by its field and without the val
     'an outcome there is not' => [['outcome' => 'wrong-value']],
     'a number for the outcome' => [['outcome' => 1]],
     'a language that is no code' => [['locale' => "vi' or 1=1"]],
+    'a language in capitals' => [['locale' => 'VI']],
     'an object for the language' => [['locale' => ['a' => 'vi']]],
     'yes for the cursor' => [['cursor' => true]],
     'a number for the cursor' => [['cursor' => 5]],
     'a word for the cursor' => [['cursor' => 'wrong-value']],
     'a cursor without end' => [['cursor' => str_repeat('a', 5000)]],
 ]);
+
+it('refuses an empty text, which would be searched for as it stands', function (string $field, string $empty): void {
+    mcpImported(1, 'https://old.example/page');
+
+    expect(mcpToolRefused(mcpTool($this->token, 'list_imported', [$field => $empty]), 'fields_invalid'))->toContain(__('mcp.tool.fields_invalid', ['fields' => $field], 'vi'));
+})->with(['kind', 'outcome', 'locale', 'cursor'])->with(['nothing' => '', 'spaces' => '  ', 'a line' => "\n"]);
+
+it('names every wrong field at once, the empty ones too', function (): void {
+    expect(mcpToolRefused(mcpTool($this->token, 'list_imported', ['kind' => '', 'outcome' => 'lost', 'locale' => 'vi']), 'fields_invalid'))
+        ->toContain('kind, outcome')->not->toContain('locale');
+});
 
 it('runs no tool while the website is paused, though the connection is live', function (string $tool): void {
     mcpToolsSite('paused');
@@ -188,6 +229,40 @@ it('limits the calls of one person and of one website', function (string $key, i
     'person' => ['mcp-tool-person:', CallLimits::PER_PERSON],
     'website' => ['mcp-tool-website:', CallLimits::PER_WEBSITE],
 ]);
+
+it('does not count a call refused for the person against the website', function (): void {
+    $website = 'mcp-tool-website:'.mcpGrant($this->mcp)->site_id;
+    RateLimiter::increment('mcp-tool-person:'.$this->user->id, amount: CallLimits::PER_PERSON - 1);
+
+    mcpAnswer(mcpTool($this->token, 'get_website'));
+    expect((int) RateLimiter::attempts($website))->toBe(1);
+    mcpToolRefused(mcpTool($this->token, 'get_website'), 'busy');
+    expect((int) RateLimiter::attempts($website))->toBe(1);
+});
+
+it('answers a fault with its code and leaves no website set when the check of the context fails', function (): void {
+    config(['tenancy.assert' => 'strict', 'app.debug' => true]);
+    $this->user->forceFill(['preferences' => []])->save();
+    $failed = 0;
+    DB::listen(static function (QueryExecuted $query) use (&$failed): void {
+        // the first check after the connection itself was let through: that of the tool's own work
+        if ($failed === 0 && request()->attributes->has('mcp.connection') && str_contains($query->sql, "current_setting('app.current_site_id'")) {
+            $failed++;
+            throw new RuntimeException('no context at /srv/secret/File.php');
+        }
+    });
+    $said = null;
+    $log = implode("\n", mcpToolsLog(function () use (&$said): void {
+        $said = mcpTool($this->token, 'get_website');
+    }));
+
+    expect($failed)->toBe(1)
+        ->and(mcpToolRefused($said, 'fault'))->toContain(__('mcp.tool.fault', [], 'vi'))->not->toContain('/srv')
+        ->and($log)->toContain('"outcome":"fault"')->toContain('RuntimeException')->not->toContain('/srv/secret')
+        ->and(app(CurrentSite::class)->hasId())->toBeFalse()
+        ->and(DB::transactionLevel())->toBe(0);
+    mcpAnswer(mcpTool($this->token, 'get_website'));
+});
 
 it('answers a fault with its code alone, and logs it without its words', function (bool $debug): void {
     config(['app.debug' => $debug]);
@@ -285,6 +360,62 @@ it('counts the room by the rules of the website\'s plan', function (): void {
     expect(mcpAnswer(mcpTool($this->token, 'get_website'))['room']['entries_left'])->toBe(0);
 });
 
+it('counts the pages left as the limit itself does, the first ten legal texts beside it', function (): void {
+    config(['tenancy.writes_by_plan' => true]);
+    DB::connection('pgsql_admin')->table('site_features')->insert(['site_id' => 1, 'feature_key' => 'site.pages_max', 'value' => json_encode(5), 'created_at' => now(), 'updated_at' => now()]);
+    $left = fn (): ?int => mcpAnswer(mcpTool($this->token, 'get_website'))['room']['pages_left'];
+
+    mcpPage(1, '/mot');
+    foreach (range(1, PageCap::LEGAL_FREE) as $n) {
+        mcpPage(1, '/chinh-sach-'.$n, values: ['page_kind' => 'legal']);
+    }
+    expect($left())->toBe(4);
+
+    foreach (['/chinh-sach-11', '/chinh-sach-12'] as $path) {
+        mcpPage(1, $path, values: ['page_kind' => 'legal']);
+    }
+    expect($left())->toBe(2)
+        ->and(app(Tenancy::class)->enter(1, fn (): ?string => app(PageCap::class)->refusal(planned: 1)))->toBeNull()
+        ->and(app(Tenancy::class)->enter(1, fn (): ?string => app(PageCap::class)->refusal(planned: 2)))->not->toBeNull();
+
+    foreach (['/hai', '/ba', '/bon'] as $path) {
+        mcpPage(1, $path, 'draft');
+    }
+    expect($left())->toBe(0);
+});
+
+it('gives the layout a category takes from the one above it', function (): void {
+    $top = mcpToolsCategory('project');
+    $middle = mcpToolsCategory('@parent', $top);
+    mcpToolsCategory('@parent', $middle);
+    mcpToolsCategory('capability', $middle);
+    mcpToolsCategory('@parent', mcpToolsCategory());
+    ['said' => $said, 'used' => $used] = mcpToolsLayouts(mcpAnswer(mcpTool($this->token, 'get_website')));
+
+    expect($said)->toBe($used)
+        ->and(array_count_values(array_map(static fn (?string $layout): string => $layout ?? 'none', $said)))->toEqual(['project' => 3, 'capability' => 1, 'none' => 2]);
+});
+
+it('gives that layout too when the one above is past the 200 listed, in one statement more', function (): void {
+    // made first and moved under a later one, $middle comes after its own child in the list
+    $middle = mcpToolsCategory('@parent');
+    $top = mcpToolsCategory('project');
+    DB::connection('pgsql_admin')->table('taxonomies')->where('id', $middle)->update(['parent_id' => $top]);
+    foreach (range(1, 190) as $n) {
+        mcpToolsCategory();
+    }
+    foreach (range(1, 9) as $n) {
+        mcpToolsCategory('@parent', $middle);
+    }
+    $answer = mcpAnswer(mcpTool($this->token, 'get_website'));
+    ['said' => $said, 'used' => $used] = mcpToolsLayouts($answer);
+
+    expect($answer['more'])->toBeTrue()
+        ->and($said)->toBe($used)->toHaveCount(200)
+        ->and(array_count_values(array_filter($said)))->toBe(['project' => 10])
+        ->and(mcpToolCost($this->token, 'get_website'))->toBeLessThanOrEqual(13);
+});
+
 it('says that nothing can be added while the website is being set up', function (): void {
     mcpToolsSite('provisioning');
 
@@ -297,9 +428,10 @@ it('says of staff who are no super admin what the policies say: they may read an
     try {
         $token = mcpToken(mcpStaff('support'), mcpRegistered());
 
-        expect(mcpAnswer(mcpTool($token, 'get_website'))['may'])->toBe(['write' => false, 'pictures' => false, 'redirects' => false]);
-        // and nothing of it is remembered for the next person
-        expect(mcpAnswer(mcpTool($this->token, 'get_website'))['may'])->toBe(['write' => true, 'pictures' => true, 'redirects' => true]);
+        // one after the other with nothing reset between them: what is remembered of one person is not told of the next
+        foreach ([[$token, false], [$this->token, true], [$token, false]] as [$theirs, $may]) {
+            expect(mcpAnswer(mcpTool($theirs, 'get_website', fresh: false))['may'])->toBe(['write' => $may, 'pictures' => $may, 'redirects' => $may]);
+        }
     } finally {
         $group->revokePermissionTo('platform.sites.manage');
     }
@@ -352,7 +484,7 @@ it('gives only the items a filter asks for', function (array $filter, array $lin
     'nothing found' => [['kind' => 'media'], []],
 ]);
 
-it('pages through everything without a gap or a repeat, though items are added meanwhile', function (): void {
+it('pages through everything without a gap or a repeat, an item added after the first page too', function (): void {
     $links = array_map(static fn (int $n): string => 'https://old.example/p-'.$n, range(1, 101));
     foreach ($links as $n => $link) {
         mcpImported($n % 3 === 0 ? 2 : 1, 'https://b.example/p-'.$n, $n % 3 === 0 ? [] : ['status' => 'failed']);
@@ -428,7 +560,16 @@ it('makes an old text safe to give', function (string $text, string $clean): voi
     'broken bytes' => ["ti\xE1\xBAn", 'ti?n'],
     'an address with an e-mail address' => ['https://old.example/?mail=thu.ha%40mail.example&p=1', 'https://old.example/?mail=[…]&p=1'],
     'an e-mail address in a sentence' => ['Hỏi thu.ha@mail.example nhé', 'Hỏi […] nhé'],
+    'one whose @ is encoded twice' => ['https://old.example/?mail=thu.ha%2540mail.example', 'https://old.example/?mail=[…]'],
+    'one encoded throughout' => ['https://old.example/?mail=%74hu%40mail%2Eexample', 'https://old.example/?mail=[…]'],
+    'one encoded throughout, twice' => ['https://old.example/?mail=thu%2540mail%252eexample', 'https://old.example/?mail=[…]'],
+    'one as a page hides it' => ['Hỏi thu&#64;mail.example hoặc ha&#x40;mail.example', 'Hỏi […] hoặc […]'],
+    'one at a host like a picture for sharp screens' => ['Hỏi thu@2x.mail.example nhé', 'Hỏi […] nhé'],
+    'one that only holds a picture\'s ending' => ['Hỏi thu@2x.png.mail.example', 'Hỏi […]'],
     'a file for sharp screens' => ['https://old.example/logo@2x.png', 'https://old.example/logo@2x.png'],
+    'a file for sharp screens, encoded' => ['https://old.example/logo%402x.JPG?v=1', 'https://old.example/logo%402x.JPG?v=1'],
+    'a file for screens in between' => ['https://old.example/logo@1.5x.png', 'https://old.example/logo@1.5x.png'],
+    'a resized file for sharp screens' => ['https://old.example/logo@2x-300x200.jpg.webp', 'https://old.example/logo@2x-300x200.jpg.webp'],
     'a long text' => [str_repeat('ạ', 100), str_repeat('ạ', 60)],
 ]);
 

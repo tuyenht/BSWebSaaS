@@ -30,7 +30,11 @@ final readonly class ImportedItems
 
     /**
      * The items after the one numbered $after, and the number to go on from: null after the last item. The
-     * number is the row's own id: it must not leave the server as it is.
+     * number is the row's own id: it must not leave the server as it is. Ids are given before the import that
+     * adds them commits, so an item of an import still running can turn up behind a number already passed;
+     * read again from the start once the import has ended to be sure of all.
+     *
+     * Read along import_items_site_id_id_index, whatever other websites hold.
      *
      * @return array{items: list<Item>, next: int|null}
      */

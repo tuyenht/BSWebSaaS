@@ -101,6 +101,7 @@ final readonly class ImportTargets
             ->orderByRaw('parent_id nulls first')->orderBy('id')->limit(self::CATEGORIES + 1)
             ->get(['id', 'ulid', 'vocabulary', 'parent_id', 'detail_template']);
         $rows = $found->take(self::CATEGORIES)->keyBy('id');
+        $known = $this->withParents($rows);
         $words = $this->words($rows->modelKeys());
 
         $categories = [];
@@ -109,7 +110,7 @@ final readonly class ImportTargets
                 'ulid' => (string) $row->ulid,
                 'path' => $words[$row->id]['path'] ?? null,
                 'name' => $words[$row->id]['name'] ?? '',
-                'template' => $this->templates->detailFromChain($row->vocabulary, $row->detail_template, self::above($row, $rows)),
+                'template' => $this->templates->detailFromChain($row->vocabulary, $row->detail_template, self::above($row, $known)),
             ];
         }
 
@@ -142,9 +143,35 @@ final readonly class ImportTargets
     }
 
     /**
+     * $rows and every category above them. Those not among $rows are read a level at a time, so in fewer
+     * statements than a category can have levels; as a rule all of them are there and nothing is read.
+     *
+     * @param  Collection<int, Taxonomy>  $rows  by id
+     * @return Collection<int, Taxonomy> by id
+     */
+    private function withParents(Collection $rows): Collection
+    {
+        $known = $rows;
+        for ($level = 1; $level < TaxonomyRules::MAX_DEPTH; $level++) {
+            $missing = [];
+            foreach ($known as $row) {
+                if ($row->parent_id !== null && ! $known->has($row->parent_id)) {
+                    $missing[$row->parent_id] = $row->parent_id;
+                }
+            }
+            if ($missing === []) {
+                break;
+            }
+            $known = $known->union(Taxonomy::query()->whereIn('id', array_values($missing))->get(['id', 'parent_id', 'detail_template'])->keyBy('id'));
+        }
+
+        return $known;
+    }
+
+    /**
      * The post layouts stored on the categories above $row, the nearest first.
      *
-     * @param  Collection<int, Taxonomy>  $rows
+     * @param  Collection<int, Taxonomy>  $rows  by id
      * @return list<string|null>
      */
     private static function above(Taxonomy $row, Collection $rows): array

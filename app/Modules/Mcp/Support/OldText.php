@@ -15,8 +15,14 @@ final readonly class OldText
 
     public const int PROBLEM = 500;
 
-    /** An e-mail address, also as an address carries it (%40); a file name such as logo@2x.png is none. */
-    private const string EMAIL = '~[^\s/?&=#:,;<>"\'()]+(?:@|%40)(?!\d+x\.)[^\s/?&=#:,;<>"\'()@]+\.[^\s/?&=#:,;<>"\'()@.]{2,}~iu';
+    /**
+     * An e-mail address, its @ and dots also as an address writes them (%40 and %2E, encoded again too: %2540)
+     * and its @ as a page does (&#64;). A picture made for sharp screens (logo@2x.png, logo@2x-300x200.jpg.webp)
+     * is none: only a name that goes on to a picture's ending, and stops there.
+     */
+    private const string EMAIL = '~[^\s/?&=#:,;<>"\'()]+(?:@|%(?:25)*40|&#0*64;|&#x0*40;)'
+        .'(?!\d+(?:\.\d+)?x(?:[-_][\w-]*)?(?:(?:\.|%(?:25)*2E)(?:png|jpe?g|gif|webp|avif|svg|bmp|ico|tiff?|heic))+(?:[\s/?&=#:,;<>"\'()]|\z))'
+        .'[^\s/?&=#:,;<>"\'()@]+(?:\.|%(?:25)*2E)[^\s/?&=#:,;<>"\'()@.]{2,}~iu';
 
     public static function clean(?string $text, int $most): ?string
     {

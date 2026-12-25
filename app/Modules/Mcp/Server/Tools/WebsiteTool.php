@@ -13,6 +13,7 @@ use App\Modules\Mcp\Support\CallLog;
 use App\Modules\Mcp\Support\Connection;
 use App\Modules\Mcp\Support\OldText;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use Illuminate\Http\Request as HttpRequest;
@@ -38,7 +39,9 @@ abstract class WebsiteTool extends Tool
     private const string LANGUAGE = 'vi';
 
     /**
-     * The rules of every field the tool takes; a field that is not here is refused.
+     * The rules of every field the tool takes; a field that is not here is refused, and so is an empty text
+     * whatever the rules say: they skip one, and it would be searched for as it stands. No value is null, or
+     * the field left out.
      *
      * @return array<string, list<mixed>>
      */
@@ -71,16 +74,19 @@ abstract class WebsiteTool extends Tool
         return in_array(WebsiteServer::SCOPES[$this->name()] ?? null, Connection::of($http)->scopes, true);
     }
 
-    final public function handle(Request $request, HttpRequest $http, Tenancy $tenancy, Entitlement $entitlement, CallLimits $limits, CallLog $log): Response|ResponseFactory
+    final public function handle(Request $request, HttpRequest $http, Tenancy $tenancy, CurrentSite $current, Entitlement $entitlement, CallLimits $limits, CallLog $log): Response|ResponseFactory
     {
         $started = hrtime(true);
         $website = Cast::string($http->route('ulid'));
         $connection = null;
+        $language = self::LANGUAGE;
         $outcome = 'ok';
         $counts = [];
 
         try {
             $connection = Connection::of($http);
+            // now, while no website is set: for a person who chose none it would read the website's languages
+            $language = $connection->person->preferredLocale() ?? self::LANGUAGE;
             $limits->take($connection);
             $input = $this->input($request);
             $answer = $tenancy->enter($connection->siteId(), function () use ($entitlement, $connection, $input): array {
@@ -93,13 +99,15 @@ abstract class WebsiteTool extends Tool
             $response = Response::structured($answer);
             $counts = $this->counts($answer);
         } catch (Throwable $thrown) {
+            // a fault before the work began leaves the website set
+            $current->clear();
             $refused = $thrown instanceof ToolRefused ? $thrown : new ToolRefused(ToolProblem::Fault);
             if ($refused !== $thrown) {
                 // the class and place of the fault only: its own message may carry values
                 report(new ImportFault($thrown, ['tool' => $this->name(), 'connection' => $connection?->grant->ulid, 'website' => $website]));
             }
             $outcome = $refused->problem->value;
-            $response = $refused->response($connection?->person->preferredLocale() ?? self::LANGUAGE);
+            $response = $refused->response($language);
         }
         $log->write($this->name(), $connection, $website, $outcome, $counts, intdiv(hrtime(true) - $started, 1_000_000));
 
@@ -119,10 +127,14 @@ abstract class WebsiteTool extends Tool
             throw ToolRefused::fields(array_map(static fn (int|string $field): string => (string) OldText::clean((string) $field, 40), array_slice($unknown, 0, 5)));
         }
 
+        $input = [];
+        $wrong = array_keys(array_filter($request->all(), static fn (mixed $value): bool => is_string($value) && trim($value) === ''));
         try {
-            return $request->validate($rules);
+            $input = $request->validate($rules);
         } catch (ValidationException $invalid) {
-            throw ToolRefused::fields(array_map(strval(...), array_keys($invalid->errors())));
+            array_push($wrong, ...array_keys($invalid->errors()));
         }
+
+        return $wrong === [] ? $input : throw ToolRefused::fields(array_values(array_unique(array_map(strval(...), $wrong))));
     }
 }
