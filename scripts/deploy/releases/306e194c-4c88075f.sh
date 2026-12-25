@@ -9,8 +9,8 @@
 #        writable. It is empty on prod (25/12).
 #   2191 the empty table ai_text_runs: what AI does to a text that is there already. Its foreign keys take a short lock on
 #        sites, users, entries and ai_post_drafts; the wait for it ends after 5 s, and the step can then be run again.
-#   No column of an existing table changes, no row is written. PgBouncer is restarted, as the engine's rule asks
-#   whenever a migration touches a table (PGB_SKIP stays empty).
+#   No column of an existing table changes, no row is written. PgBouncer is restarted after 2191, as the engine's rule asks
+#   for a new table; not after 2158, which only builds an index (step 4 stops if a column changed all the same).
 #
 # No change of rights, no scheduled job added or moved, no new name in the settings file, no change in composer.lock or
 #   pnpm-lock.yaml. The nightly `ai:purge-drafts` clears the new table too.
@@ -25,15 +25,17 @@
 #
 # The part to watch: the text of the blocks «Giới thiệu (ảnh + chữ)» and «Văn bản (đơn giản)» of the page builder. The new code
 #   stores it as one formatted text (`html`); the old code reads the older list of paragraphs only. The release itself rewrites
-#   none. But the first save that changes anything in the blocks of a page (or shared block, or category's blocks) stores EVERY
-#   such block of it in the new form, the ones nobody touched too. A save of the title or summary alone does not. What visitors
-#   see on the new code is the same. See the rollback below.
+#   none. But the first save that changes anything in the blocks of a page or a shared block stores EVERY such block of it in
+#   the new form, the ones nobody touched too. So does any save of a category's blocks, and any change of a live page that is
+#   kept waiting for approval, its title alone included. Visitors read the same words on the new code; in «Giới thiệu» a line
+#   break typed inside a paragraph now shows as one, and empty paragraphs go. See the rollback below.
 #   Between the change of the files in step 5 and the reload in step 7, about half a minute, a worker of the old code may read
 #   a class of the new one for the first time: an action of the admin screens, a form or a background job may then answer with
 #   an error; in the last second or two before the reload any page may. Done again after the reload, it works.
 #
 # What visitors see from the reload on (the purge of every website at the end of the reload in step 7 covers kept pages):
-#   - A phone takes a picture 768 pixels wide where it took the one of 960. The picture server gives that width already.
+#   - A phone takes a picture 768 pixels wide where it took the one of 960. The picture server gives that width already;
+#     step 0 asks it for a picture of the front page at that width and stops when it refuses, step 8 asks again.
 #   - A list of products holds only products written in the language of the page, with names and links in it. On a website with
 #     one language the lists stay as they were, unless a product has no name or no address in it. Post lists are as before.
 #   - A picture beside a text may have another shape and other corners, once somebody chooses them. What a screen reader says
@@ -107,7 +109,9 @@ declare -gA MIG_OK=(
 declare -gA MIG_NOTX_OK=(
     [2158_01_01_000000_index_import_items_by_site_and_id]="CREATE INDEX CONCURRENTLY cannot run inside a transaction; the file builds that one index and changes no column, and run again it builds a half-made one anew"
 )
-declare -gA PGB_SKIP=()
+declare -gA PGB_SKIP=(
+    [2158_01_01_000000_index_import_items_by_site_and_id]="index only, no column change: no kept plan goes stale"
+)
 SCHEDULE_ADDED=()
 SCHEDULE_REMOVED=()
 ENV_DEFAULT_OK=()
@@ -135,8 +139,8 @@ REL_CHECKOUT_SQL="select count(*) from platform_settings where group_name = 'bil
 # what the migrations create, when it is there already
 REL_THERE_SQL="select coalesce(string_agg(n, ' ' order by n), 'none') from unnest(array['ai_text_runs', 'import_items_site_id_id_index']) n where to_regclass('public.' || n) is not null"
 # the policy of ai_text_runs: name, commands (* all), permissive | the same rule for reading and for writing | the rule
-REL_POLICY_SQL="select coalesce((select string_agg(p.polname || ' ' || p.polcmd::text || p.polpermissive::int || '|' || coalesce((pg_get_expr(p.polqual, p.polrelid) = pg_get_expr(p.polwithcheck, p.polrelid))::int::text, '-') || '|' || coalesce(pg_get_expr(p.polqual, p.polrelid), 'none'), ' ; ' order by p.polname) from pg_policy p where p.polrelid = to_regclass('public.ai_text_runs')), 'none')"
-REL_POLICY_WANT="ai_text_runs_site_isolation *1|1|(site_id = (NULLIF(current_setting('app.current_site_id'::text, true), ''::text))::bigint)"
+REL_POLICY_SQL="select coalesce((select string_agg(p.polname || ' ' || p.polcmd::text || p.polpermissive::int || '|' || coalesce((pg_get_expr(p.polqual, p.polrelid) = pg_get_expr(p.polwithcheck, p.polrelid))::int::text, '-') || '|' || coalesce(pg_get_expr(p.polqual, p.polrelid), 'none') || '|' || (p.polroles = '{0}')::int, ' ; ' order by p.polname) from pg_policy p where p.polrelid = to_regclass('public.ai_text_runs')), 'none')"
+REL_POLICY_WANT="ai_text_runs_site_isolation *1|1|(site_id = (NULLIF(current_setting('app.current_site_id'::text, true), ''::text))::bigint)|1"
 # the index of import_items: valid, ready, live | what it is
 REL_INDEX_SQL="select coalesce((select x.indisvalid::int::text || x.indisready::int || x.indislive::int || '|' || pg_get_indexdef(x.indexrelid) from pg_index x where x.indexrelid = to_regclass('public.import_items_site_id_id_index')), 'none')"
 REL_INDEX_WANT='111|CREATE INDEX import_items_site_id_id_index ON public.import_items USING btree (site_id, id)'
@@ -281,19 +285,27 @@ rel_counts() { # rel_counts <what rel_lists wrote>: the same as numbers, "/ 24; 
 rel_nothing_there() { # IF NOT EXISTS would keep a table or an index of the same name, whatever its shape
     rel_is "chưa có bảng hay chỉ mục nào mà bản này tạo" "$REL_THERE_SQL" "none"
 }
-rel_picture() { # step 8: the front page offers phones the new width, and the picture server gives it
+rel_picture() { # a picture of the front page at the width phones take on the new code; $1 = the width that page offers now:
+    # 960 in step 0, where a refusal stops the release before anything changes, and 768 in step 8
     local s u i
     s=$(rel_inside "$HOST" / body) || die "không gọi được $HOST/ trong máy chủ"
-    u=$(grep -oE 'https?://[^" ,]*[?&;]w=768' <<<"$s" | head -n 1 || true)
-    [ -n "$u" ] || die "trang chủ $HOST không có ảnh cỡ 768 cho điện thoại"
+    u=$(grep -m 1 -oE "https?://[^\" ,]*[?&;]w=$1" <<<"$s" || true)
+    u=${u%%$'\n'*}
+    if [ -z "$u" ]; then
+        if [ "$1" = 960 ]; then note "trang chủ $HOST không có ảnh nào đủ rộng: bước 8 không thử ảnh cho điện thoại"; rm -f "$STATE/picture-ok"; return 0; fi
+        if [ ! -s "$STATE/picture-ok" ]; then note "trang chủ $HOST không có ảnh nào đủ rộng từ trước khi lên: không thử ảnh cho điện thoại"; return 0; fi
+        die "trang chủ $HOST trước khi lên có ảnh rộng, nay không có cỡ 768 cho điện thoại: có thể trang vừa được sửa, hoặc bản mới chưa vẽ cỡ này. Nhắn AI ngay. $REL_BACK"
+    fi
+    u=${u%w=*}w=768
     for i in 1 2 3; do   # one lost answer on the way is no fault of the release
         s=$(curl -s -m 15 -o /dev/null -w '%{http_code} %{content_type}' "$u" || true)
         case "$s" in '200 image/'*) break ;; esac
         [ "$i" = 3 ] || sleep 5
     done
     case "$s" in
-        '200 image/'*) echo "OK   trang chủ có ảnh cỡ 768 cho điện thoại, máy chủ ảnh trả $s" ;;
-        *) die "ảnh cỡ 768 của trang chủ trả '$s', cần 200 và là ảnh ($u): điện thoại có thể không thấy ảnh. Nhắn AI ngay. $REL_BACK" ;;
+        '200 image/'*) echo "OK   máy chủ ảnh trả ảnh trang chủ ở cỡ 768 cho điện thoại: $s"; echo "$u" > "$STATE/picture-ok" ;;
+        *) [ "$1" = 960 ] && die "máy chủ ảnh chưa trả cỡ 768 (trả '$s' cho $u): bản mới sẽ làm điện thoại mất ảnh. Lần chạy này chưa đổi gì; nhắn AI."
+            die "ảnh cỡ 768 của trang chủ trả '$s', cần 200 và là ảnh ($u): điện thoại có thể không thấy ảnh. Nhắn AI ngay. $REL_BACK" ;;
     esac
 }
 
@@ -320,6 +332,7 @@ release_before() { # read-only, step 0, old code serving: a stop here leaves pro
     n=$(rel_count "khối chữ ở dạng mới" "$REL_TEXT_SQL") || die "không đếm được khối chữ ở dạng mới"
     note "chỗ có khối «Giới thiệu» hoặc «Văn bản» ở dạng mới (lên lần đầu thì là 0; khác 0 mà bản cũ đang chạy là chữ của khối đó không hiện, bản mới sẽ hiện lại): $n"
     rel_cookies
+    rel_picture 960
     n=$(rel_horizon_running)
     expect "Horizon đang chạy (horizon:status) trước khi lên" "$n" "1"
     s=$(rel_lists) || die "không đọc được các danh sách"
@@ -413,7 +426,7 @@ release_smoke() { # after the engine asked every address of PAGES again
         diff <(tr ' ' '\n' <<<"$n") <(tr ' ' '\n' <<<"$s") | grep '^[<>]' | sed 's/^/       /' | head -n 20 || true
     fi
     RESUME=7
-    rel_picture
+    rel_picture 768
     RESUME=
 
     # ---- what only a person can check
@@ -442,7 +455,7 @@ release_rollback() { # after the engine has put 306e194c back
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
     n=$(q "$REL_TEXT_SQL") || n=
     if [ "$n" = 0 ]; then note "Không có khối «Giới thiệu» hay «Văn bản» nào lưu theo cách của bản mới: khách không mất chữ nào."
-    else printf 'LƯU Ý %s chỗ có khối «Giới thiệu» hoặc «Văn bản» đã lưu theo cách của bản mới (cả khối không ai động tới): bản cũ KHÔNG hiện chữ của các khối đó nếu trang đang mở cho khách. Chữ vẫn còn trong cơ sở dữ liệu; đừng lưu các trang đó ở bản cũ. Nhắn AI ngay: tìm các trang đó, hoặc lên lại.\n' "${n:-Không đếm được}"; fi
+    else printf 'LƯU Ý %s chỗ có khối «Giới thiệu» hoặc «Văn bản» đã lưu theo cách của bản mới (cả khối không ai động tới): bản cũ KHÔNG hiện chữ của các khối đó nếu trang đang mở cho khách. Chữ vẫn còn trong cơ sở dữ liệu; đừng lưu các trang đó và đừng duyệt thay đổi đang chờ của chúng ở bản cũ. Nhắn AI ngay: tìm các trang đó, hoặc lên lại.\n' "${n:-Không đếm được}"; fi
     n=$(q "$REL_TEXT_KEPT_SQL") || n=
     [ "$n" = 0 ] || printf 'LƯU Ý %s bản lưu trong lịch sử có khối như vậy: khôi phục một bản đó ở bản cũ thì khối không có chữ.\n' "${n:-Không đếm được}"
     note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; bảng và chỉ mục mới để yên: bản cũ không đọc tới."
