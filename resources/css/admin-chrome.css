@@ -742,6 +742,10 @@
 .nav-tip,
 .nav-more { display: none; }
 
+/* The menu lying over the page (the drawer, or the second column) covers a list's selection bar too: the bar steps
+   down to the top bar's level, under the menu and its dimmed backdrop. */
+.admin-shell-wrapper:has(> .admin-sidebar[role='dialog']) [data-bulk-bar] { z-index: 20; }
+
 @media (min-width: 64rem) {
     :root[data-layout='horizontal'] { --sidebar-width: 0px; }
     :root[data-layout='twocolumn'] { --sidebar-width: 76px; }
@@ -865,7 +869,7 @@
         --nav-column-title-h: calc(2.75rem + var(--user-text-boost));
     }
     :root[data-layout='twocolumn'][data-sidebar='light'] .admin-sidebar { --nav-column-bg: #ffffff; }
-    :root[data-layout='twocolumn'][data-sidebar='dark'][data-bs-theme='dark'] .admin-sidebar { --nav-column-bg: #1a1e22; } /* legacy-token-ok: AdminChromeResolver still writes this attribute */
+    :root[data-layout='twocolumn'][data-sidebar='dark'][data-bs-theme='dark'] .admin-sidebar { --nav-column-bg: color-mix(in srgb, var(--color-sidebar-bg) 96%, #fff); } /* legacy-token-ok: AdminChromeResolver still writes this attribute */
     :root[data-layout='twocolumn'] .admin-sidebar > div:has(> .sidebar-brand-link),
     :root[data-layout='twocolumn'] .admin-sidebar nav { width: 76px; padding-inline: 0; }
     /* the same room on both sides of a scroll bar the rail may need: the icons stay under the logo */
@@ -948,7 +952,7 @@
     }
     :root[data-layout='twocolumn'] .admin-sidebar nav ul ul a { border-radius: 6px; }
 
-    /* 1024-1279px: the second column opens over the page */
+    /* 1024-1279px, the icons-only size, and a page whose entry has no list: the second column opens over the page */
     :root[data-layout='twocolumn'] .admin-sidebar[data-column-over] { width: 312px; box-shadow: 6px 0 34px rgb(15 18 30 / 0.32); }
     :root[data-layout='twocolumn'] .admin-sidebar[data-column-over] .nav-column { display: block; }
     :root[data-layout='twocolumn'] .admin-sidebar[data-column-over] nav > ul > li[data-chosen] > div > ul { display: block !important; }

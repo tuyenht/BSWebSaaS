@@ -107,9 +107,10 @@ export function bsAdminMenu(group = '', names = {}) {
         },
 
         // ---- Two columns: the menu's size choice is the second column. Full size from 1280px: it stands beside the
-        // page. Compact (or a settings page's fold), and below 1280px: only the icons, a list opens over the page ----
+        // page. Compact (or a settings page's fold), below 1280px, and on a page whose entry has no list: only the
+        // icons, a list opens over the page ----
         get beside() {
-            return this.wide && !this.$store.adminTheme.folded;
+            return this.wide && this.home !== '' && !this.$store.adminTheme.folded;
         },
 
         get columnShown() {
@@ -131,20 +132,17 @@ export function bsAdminMenu(group = '', names = {}) {
             }
         },
 
-        // ☰. From 1280px it is the size choice, kept as in the vertical layout. On a page whose entry has no list
-        // it shows the first entry that has one; a menu without any list has nothing to show.
+        // ☰. From 1280px it is the size choice, kept as in the vertical layout. Where no column stands beside the page
+        // (below 1280px, or the page's entry has no list) it opens and closes one over the page and keeps nothing: the
+        // list chosen last, else the first. A menu without any list has nothing to show.
         toggleColumn(button) {
             const key = this.group || Object.keys(this.names)[0];
             if (!key) {
                 return;
             }
-            if (this.wide) {
-                const waiting = this.beside && this.group === ''; // room for the column, only no list chosen yet
+            if (this.wide && this.home !== '') {
                 this.column = false;
-                this.group = key;
-                if (!waiting) {
-                    this.$store.adminTheme.toggleSidebar();
-                }
+                this.$store.adminTheme.toggleSidebar();
             } else if (this.columnShown) {
                 this.close();
             } else {

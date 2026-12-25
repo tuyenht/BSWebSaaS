@@ -29,7 +29,7 @@
 <div x-data="{
         open: false,
         mobile: false,
-        {{-- two columns, 1024-1279px: the second column shown over the page, and the button that opened it (admin-menu-layouts.js) --}}
+        {{-- two columns, where it does not stand beside the page: the second column shown over the page, and the button that opened it (admin-menu-layouts.js) --}}
         column: false,
         from: null,
         {{-- two columns: the chosen entry's list is in sight --}}
@@ -92,7 +92,7 @@
         x-on:bs-nav-fold.window="toggleColumn($event.detail)"
         x-on:livewire:navigating.document="unfit()"
         @keydown.escape.window="escaped()"
-        @if ($chosenGroup !== '') data-column @endif :data-column="group !== '' ? '' : null"
+        @if ($chosenGroup !== '') data-column @endif :data-column="home !== '' ? '' : null"
         :data-column-over="column ? '' : null"
         x-trap.noscroll.noautofocus="(open && mobile) || column"
         :role="(open && mobile) || column ? 'dialog' : null"
@@ -248,7 +248,7 @@
             <div class="nav-more" data-nav-more data-nav-top="+more" hidden :data-drop="drop === '+more' ? '' : null"
                  @pointerenter="hover($event, '+more')" @pointerleave="unhover($event)">
                 <button type="button" @click="toggleDrop('+more')" aria-expanded="false" :aria-expanded="drop === '+more'" :aria-current="moreHere && drop !== '+more' ? 'true' : null" :class="{ 'is-trail font-semibold': moreHere }"
-                        class="flex min-h-control cursor-pointer items-center text-body font-medium transition-colors any-pointer-coarse:min-h-hit">
+                        class="flex min-h-control cursor-pointer items-center py-2.5 text-body font-medium transition-colors any-pointer-coarse:min-h-hit">
                     <x-bs-admin::icon name="ri-more-2-fill" class="size-5 shrink-0" />
                     <span>{{ __('admin.nav_more') }}</span>
                     {{-- the work waiting on the entries that moved in here --}}

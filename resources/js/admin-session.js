@@ -260,6 +260,8 @@ export function sessionGuard(cfg) {
         _exitRun: 0,
         // the exit run with a request in flight (0: none)
         _wipeRun: 0,
+        // what this component listens to, taken off by destroy()
+        _off: [],
 
         init() {
             signedIn = Boolean(cfg.ping);
@@ -273,10 +275,10 @@ export function sessionGuard(cfg) {
             };
             const onOffline = () => this.offline();
             const onOnline = () => this.online();
-            document.addEventListener('bs-session-activity', onActivity);
-            window.addEventListener('storage', onStorage);
-            window.addEventListener('offline', onOffline);
-            window.addEventListener('online', onOnline);
+            for (const [on, type, run] of [[document, 'bs-session-activity', onActivity], [window, 'storage', onStorage], [window, 'offline', onOffline], [window, 'online', onOnline]]) {
+                on.addEventListener(type, run);
+                this._off.push(() => on.removeEventListener(type, run));
+            }
 
             this.startClock();
             if (navigator.onLine === false) {
@@ -285,15 +287,14 @@ export function sessionGuard(cfg) {
             if (cfg.words?.notice && typeof window.bsToast === 'function') {
                 window.bsToast({ text: cfg.words.notice });
             }
+        },
 
-            this.destroy = () => {
-                window.clearInterval(this._timer);
-                window.clearTimeout(this._okTimer);
-                document.removeEventListener('bs-session-activity', onActivity);
-                window.removeEventListener('storage', onStorage);
-                window.removeEventListener('offline', onOffline);
-                window.removeEventListener('online', onOnline);
-            };
+        // Declared here, never set in init(): a key a component does not declare is written on the page shell
+        // around it, where the next component's would replace it.
+        destroy() {
+            window.clearInterval(this._timer);
+            window.clearTimeout(this._okTimer);
+            this._off.splice(0).forEach((off) => off());
         },
 
         startClock() {
@@ -706,6 +707,8 @@ export function siteClosed() {
         // where the focus goes back to, the first that can take it
         _back: [],
         _saidTimer: null,
+        // what this component listens to, taken off by destroy()
+        _off: [],
 
         init() {
             const onRefused = (event) => {
@@ -720,15 +723,16 @@ export function siteClosed() {
                     event.stopImmediatePropagation();
                 }
             };
-            window.addEventListener('bs-site-closed', onRefused);
-            window.addEventListener('bs-site-open', onOpen);
-            window.addEventListener('bs-toast', onToast, true);
-            this.destroy = () => {
-                window.clearTimeout(this._saidTimer);
-                window.removeEventListener('bs-site-closed', onRefused);
-                window.removeEventListener('bs-site-open', onOpen);
-                window.removeEventListener('bs-toast', onToast, true);
-            };
+            for (const [type, run, capture] of [['bs-site-closed', onRefused, false], ['bs-site-open', onOpen, false], ['bs-toast', onToast, true]]) {
+                window.addEventListener(type, run, capture);
+                this._off.push(() => window.removeEventListener(type, run, capture));
+            }
+        },
+
+        // declared here, as in sessionGuard
+        destroy() {
+            window.clearTimeout(this._saidTimer);
+            this._off.splice(0).forEach((off) => off());
         },
 
         // `from`: what held the focus when the refused request was sent. The wait turns a button off, which

@@ -281,19 +281,25 @@ test('crossing 1024px closes the drawer and tells the shell which side it is on'
     assert.deepEqual([menu.mobile, menu.shape], [false, 'horizontal']);
 });
 
-test('two columns on a page whose entry has no list: no second column until an entry with one is pressed', () => {
+test('two columns on a page whose entry has no list: every list opens over the page, and the menu button keeps no size', () => {
     layout = 'twocolumn';
-    menu.group = menu.home = '';
-    assert.equal(menu.columnShown, false);
-    menu.choose('posts', null);
-    assert.equal(menu.columnShown, true);
-    menu.group = '';
-    menu.toggleColumn(null);
-    assert.deepEqual([menu.group, menu.columnShown, theme.toggled], ['pages', true, 0], 'the menu button shows the first list; the size was not the reason it was away');
-    menu.group = '';
-    theme.folded = true;
-    menu.toggleColumn(null);
-    assert.deepEqual([menu.group, menu.columnShown, theme.toggled], ['pages', true, 1]);
+    const fold = document.getElementById('fold');
+    for (const folded of [false, true]) {
+        theme.folded = folded;
+        menu.group = menu.home = '';
+        assert.deepEqual([menu.beside, menu.columnShown], [false, false]);
+        menu.toggleColumn(fold);
+        assert.deepEqual([menu.group, menu.column, menu.columnShown, menu.from], ['pages', true, true, fold], 'the first list, over the page');
+        menu.toggleColumn(fold);
+        assert.deepEqual([menu.column, menu.columnShown], [false, false]);
+        menu.choose('posts', top('posts'));
+        assert.deepEqual([menu.group, menu.column, menu.columnShown], ['posts', true, true], 'an entry pressed opens its list the same way');
+        menu.toggleColumn(fold);
+        menu.toggleColumn(fold);
+        assert.deepEqual([menu.group, menu.columnShown], ['posts', true], 'the list chosen last comes back');
+        menu.toggleColumn(fold);
+        assert.deepEqual([menu.columnShown, theme.folded, theme.toggled], [false, folded, 0], 'the size choice is as it was');
+    }
 });
 
 test('two columns from 1024 to 1279px: only the icons, a press opens the list over the page, the next closes it', () => {
