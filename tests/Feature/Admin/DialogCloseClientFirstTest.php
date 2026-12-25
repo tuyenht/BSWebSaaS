@@ -72,6 +72,16 @@ it('takes the focus into a dialog only once its box is drawn', function (): void
     }
 });
 
+it('keeps the opener of a dialog the server opens, though its button was turned off meanwhile', function (): void {
+    $form = html_entity_decode(Blade::render('<x-bs-admin::modal model="editOpen" title="Sửa"><p>Nội dung</p></x-bs-admin::modal>'), ENT_QUOTES | ENT_HTML5);
+    $question = html_entity_decode(Blade::render('<x-bs-admin::confirm-dialog model="asking" title="Xóa?" ok="Xóa" confirm="confirmAsk" cancel="cancelAsk"><p>Một dòng</p></x-bs-admin::confirm-dialog>'), ENT_QUOTES | ENT_HTML5);
+
+    foreach ([$form, $question] as $html) {
+        expect($html)->toContain('this.opener = window.bsOpener?.(this.$root)')
+            ->toContain('back.focus()'); // and it is given the focus back when the dialog closes
+    }
+});
+
 it('lets the page scroll after a drawer goes only when no dialog is open', function (): void {
     $html = html_entity_decode(Blade::render('<x-bs-admin::drawer title="Chi tiết" close="closeDrawer"><p>Nội dung</p></x-bs-admin::drawer>'), ENT_QUOTES | ENT_HTML5);
 

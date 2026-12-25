@@ -357,7 +357,8 @@ it('says it failed, keeps the reason, and opens the website on another try', fun
         ->assertSet('isOpen', true)->assertSet('failure', '')
         ->set('reason', 'Khách gọi')->call('submit')
         ->assertSet('failure', 'failed')->assertSet('isOpen', true)->assertSet('reason', 'Khách gọi')
-        ->assertSee(__('admin.psites.reopen_failed'))->assertSee(__('admin.list.retry'));
+        ->assertSee(__('admin.psites.reopen_failed'))->assertSee(__('admin.list.retry'))
+        ->assertSeeHtml('x-effect="if (! $wire.isOpen) left = false"');   // the browser knows the property through $wire only
     expect(rpSite('status'))->toBe('paused')->and(rpResumed())->toBe([]);
 
     config(['billing.trial_claim_keys' => $keys]);

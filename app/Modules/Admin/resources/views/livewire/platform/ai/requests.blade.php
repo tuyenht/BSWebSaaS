@@ -155,9 +155,10 @@
     </section>
 
     {{-- While it saves it does not close, so its answer is always seen. When somebody else closed the request, the
-         button that opened the dialog is gone: its row takes the focus back. --}}
+         button that opened the dialog is gone: its row takes the focus back. `void`: Alpine calls a function an
+         expression gives back, and $watch gives back the one that stops it. --}}
     <x-bs-admin::modal model="isClosing" size="form" wire:loading.attr="aria-busy" wire:target="close"
-        x-init="$wire.$watch('isClosing', (on) => { if (! on && $wire.closeRaced !== '') $dispatch('ai-rq-focus', { id: 'ai-rq-' + $wire.closing }) })"
+        x-init="void $wire.$watch('isClosing', (on) => { if (! on && $wire.closeRaced !== '') $dispatch('ai-rq-focus', { id: 'ai-rq-' + $wire.closing }) })"
         :title="__('admin.aic.rq_close_title', ['code' => $dialog['code'] ?? ''])" :subtitle="$dialog === null ? null : __('admin.aic.rq_close_text', ['name' => $dialog['customer']])" :close-label="__('admin.aic.rq_dismiss')">
         <div class="flex flex-col gap-1.5">
             <label for="ai-rq-res" class="text-body font-medium text-text-strong">{{ __('admin.aic.rq_result_label') }}</label>

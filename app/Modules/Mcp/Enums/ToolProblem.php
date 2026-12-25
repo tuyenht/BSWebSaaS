@@ -29,6 +29,9 @@ enum ToolProblem: string
     case OutOfTime = 'out_of_time';
     case OldItemGone = 'old_item_gone';
 
+    /** The old website shows the item, but its text there holds no word and no picture. */
+    case NoOldText = 'no_old_text';
+
     /** The word in the answer. */
     public function code(): string
     {
@@ -51,6 +54,7 @@ enum ToolProblem: string
             self::OldSiteBusy => 'wait some minutes, then send the same call again; after three times, stop and tell the person.',
             self::AnswerUnreadable, self::AnswerTooBig => 'do not send the same call again; go on with other items and tell the person which one was left out.',
             self::OldItemGone => 'check old_id and type with list_old_items; if they are right, tell the person.',
+            self::NoOldText => 'read what visitors see on the page, show it to the person, then send it as html for the same old_id. html "" makes an empty page on purpose, such as one that only stands above others.',
         };
     }
 }

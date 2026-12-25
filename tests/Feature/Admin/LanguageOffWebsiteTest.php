@@ -28,6 +28,7 @@ function lowPage(string $status): Entry
     $page = Entry::query()->create(['type' => 'page', 'status' => $status, 'published_at' => $status === 'scheduled' ? now()->addDay() : now()->subDay(), 'meta' => []]);
     foreach (['vi' => 'Giới thiệu', 'en' => 'About us'] as $locale => $title) {
         $page->translations()->create(['locale' => $locale, 'title' => $title, 'slug' => 'low-'.$locale, 'status' => 'published', 'body' => ['blocks' => []]]);
+        app(RouteSync::class)->sync($page, $locale, 'low-'.$locale);   // it was on the website: its address stays
     }
 
     return $page->fresh() ?? $page;

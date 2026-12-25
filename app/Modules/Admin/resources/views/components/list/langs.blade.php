@@ -11,6 +11,7 @@
     'view' => false,
     'note' => true,
     'part' => 'all',
+    'unpublished' => [],
 ])
 @php
     // A record's language versions in its meta line, as one piece: the "Chưa dịch: Anh" note (shown
@@ -29,6 +30,8 @@
     // as its own last item of the meta line (the card), the other call drawing the chips and the note in front of them.
     // A screen that opens only some versions passes `only` (the locales that open): every other chip is a
     // locked one saying `why`, never a link.
+    // `unpublished`: languages of a live record whose version visitors cannot open yet, said before the
+    // "Chưa dịch" note in the same element, whatever the column choice.
     // `view` is for a member who may read but not change: the versions that open are named «Xem bản …».
     $locales = array_values($locales);
     $has = array_values($has);
@@ -54,6 +57,9 @@
     };
     $missing = array_values(array_filter($locales, fn (string $lc): bool => ! in_array($lc, $has, true)));
     $summary = count($locales) > 4;
+    $unpublished = array_values($unpublished);
+    $unpubWhy = implode(' ', array_map(fn (string $lc): string => __('entries.lc_unpublished_why', ['lang' => $langLow($lc)]), $unpublished));
+    $unpubNote = __('entries.lc_unpublished_note', ['names' => implode(', ', array_map($short, $unpublished))]);
     // 'src' is the source with content; a source without content is 'empty' like any missing one
     // (it keeps its star, see $isSrc).
     $state = fn (string $lc): string => ! in_array($lc, $has, true) ? 'empty' : ($lc === $source ? 'src' : 'full');
@@ -67,6 +73,14 @@
     $Js = \Illuminate\Support\Js::class;
 @endphp
 @if (count($locales) > 1 && $part === 'note')
+    @if ($unpublished !== [])
+        <span class="list-m" data-for="lmiss">
+            <span class="list-lmiss" role="note" title="{{ $unpubWhy }}" aria-label="{{ $unpubWhy }}">
+                <x-bs-admin::icon name="ri-translate-2" class="size-ic-sm shrink-0 list-lmiss-i" />
+                <span>{{ $unpubNote }}</span>
+            </span>
+        </span>
+    @endif
     @if ($missing !== [] && $note)
         @php $tailLabel = __('entries.lc_missing', ['lang' => $list(array_map($langLow, $missing))]); @endphp
         <span class="list-m" data-for="lmiss">
@@ -77,8 +91,14 @@
         </span>
     @endif
 @elseif (count($locales) > 1)
-    <span class="list-m" data-for="langs" data-guide="row-langs"@if ($missing === []) x-show="{{ $show }}"@endif>
+    <span class="list-m" data-for="langs" data-guide="row-langs"@if ($missing === [] && $unpublished === []) x-show="{{ $show }}"@endif>
         <span class="list-lcs">
+            @if ($unpublished !== [])
+                <span class="list-lmiss" role="note" title="{{ $unpubWhy }}" aria-label="{{ $unpubWhy }}">
+                    <x-bs-admin::icon name="ri-translate-2" class="size-ic-sm shrink-0 list-lmiss-i" />
+                    <span>{{ $unpubNote }}</span>
+                </span>
+            @endif
             @if ($missing !== [] && $note)
                 @php $missLabel = __('entries.lc_missing', ['lang' => $list(array_map($langLow, $missing))]); @endphp
                 <span class="list-lmiss" role="note" title="{{ $missLabel }}" aria-label="{{ $missLabel }}">

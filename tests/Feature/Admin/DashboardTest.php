@@ -20,10 +20,12 @@ use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\SiteLocale as SiteLocaleContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteFeature;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
@@ -900,3 +902,24 @@ it('writes a number short as the board does, in every language', function (int $
     [999_950, 'en', '1M'],
     [99_999_500, 'ja', '1億'],
 ]);
+
+it('says which versions of a live post visitors can open when the default one is not published', function (): void {
+    $member = dashMember(['entries.view', 'entries.edit.any']);
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        SiteLocale::query()->updateOrCreate(['locale' => 'vi'], ['is_default' => true, 'enabled' => true, 'is_public' => true]);
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        $post = dashPost(dashCollection(false), $member, 'Bài tiếng Anh', 'bai', 'published');
+        $post->translations()->where('locale', 'vi')->update(['status' => 'draft']);
+        $post->translations()->create(['locale' => 'en', 'title' => 'News', 'slug' => 'news', 'status' => 'published', 'body' => ['blocks' => []]]);
+
+        Livewire::actingAs($member)->test(Dashboard::class)
+            ->assertSee(__('entries.status_published_langs', ['names' => __('entries.lang_short_en')]));
+
+        SiteLocale::query()->where('locale', 'en')->update(['is_public' => false]);
+        app(SiteLocaleContext::class)->forget();
+        Livewire::actingAs($member)->test(Dashboard::class)
+            ->assertSee(__('entries.status_not_public'))
+            ->assertDontSee(__('entries.status_published_langs', ['names' => __('entries.lang_short_en')]));
+    });
+});

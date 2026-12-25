@@ -81,7 +81,7 @@ use Throwable;
  * that is not one), SiteNotActive (paused, closed, archived, being set up), AuthorizationException (the
  * member may not write pages and posts here).
  *
- * Not here: pictures, products, reading WordPress. Holds no state.
+ * Not here: bringing in pictures (a text or cover may only name those of the library), products, reading WordPress. Holds no state.
  */
 final readonly class ImportEntryDrafts
 {
@@ -257,7 +257,7 @@ final readonly class ImportEntryDrafts
      */
     private function write(ImportedEntry $item, User $actor): Entry
     {
-        $codes = BuilderShortcodes::in($item->title, $item->html, $item->excerpt, $item->seoDescription);
+        $codes = BuilderShortcodes::in($item->title, $item->html, $item->excerpt, $item->seoDescription, $item->seoTitle);
         if ($codes !== []) {
             throw new ImportRefused(
                 (string) __('import.builder_codes', ['codes' => implode(', ', array_slice($codes, 0, self::CODES_NAMED))]),
@@ -266,7 +266,7 @@ final readonly class ImportEntryDrafts
         }
         if ($item->addsLanguage()) {
             // before the entry is looked for, as AddEntryLanguageDraft does: the answer says nothing of it
-            EntryDraftFields::refuseBadEncoding(['title' => $item->title, 'body' => $item->html, 'slug' => $item->slug, 'excerpt' => $item->excerpt, 'seo_description' => $item->seoDescription]);
+            EntryDraftFields::refuseBadEncoding(['title' => $item->title, 'body' => $item->html, 'slug' => $item->slug, 'excerpt' => $item->excerpt, 'seo_title' => $item->seoTitle, 'seo_description' => $item->seoDescription, 'cover_alt' => $item->coverAlt]);
             $entry = $this->otherLanguage($item, $actor);
             $this->languages->handle($entry, new EntryLanguageDraftData(
                 locale: $item->locale,
@@ -274,7 +274,9 @@ final readonly class ImportEntryDrafts
                 bodyHtml: $item->html,
                 slug: $item->slug,
                 excerpt: $item->excerpt,
+                seoTitle: $item->seoTitle,
                 seoDescription: $item->seoDescription,
+                coverAlt: $item->coverAlt,
             ), $actor);
 
             return $entry;
@@ -290,6 +292,9 @@ final readonly class ImportEntryDrafts
             seoDescription: $item->seoDescription,
             categoryUlid: $item->categoryUlid,
             parentUlid: $this->parentUlid($item),
+            seoTitle: $item->seoTitle,
+            coverUrl: $item->coverUrl,
+            coverAlt: $item->coverAlt,
         ), $actor);
     }
 
@@ -454,7 +459,7 @@ final readonly class ImportEntryDrafts
 
         return $same === [] ? null : function (?Throwable $refused) use ($item, $actor, $same, $entries): ?DraftRefusal {
             // asked before the draft is looked at: text that is not UTF-8, the member's right, the language itself
-            $text = [$item->title, $item->html, $item->slug, $item->excerpt, $item->seoDescription];
+            $text = [$item->title, $item->html, $item->slug, $item->excerpt, $item->seoTitle, $item->seoDescription, $item->coverAlt];
             if ($refused !== null && (! $refused instanceof ValidationException || isset($refused->errors()['locale']) || ! mb_check_encoding($text, 'UTF-8'))) {
                 return null;
             }
