@@ -32,7 +32,7 @@ export const DEBOUNCE = 600;
 export const GAP = 2000;
 export const TIMEOUT = 8000;
 const SLOW = 300;
-const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype', 'add'];
+const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype', 'add', 'pressed'];
 const MAX_SLIDES = 100;
 const KEEP = 'bswebsaas:pb:device';
 const MAX_PX = 10_000_000;
@@ -119,6 +119,7 @@ export function trusted(event, { origin, frames, count }) {
         case 'done':
             return typeShape(d, count) ? d : null;
         case 'notype':
+        case 'pressed':
             return d;
         case 'add':
             return addShape(d, count) ? d : null;
@@ -723,6 +724,8 @@ export function builder(cfg) {
             window.addEventListener('pointerover', this._tip, { passive: true });
             window.addEventListener('pointerdown', this._item);
             window.addEventListener('popstate', this._pop);
+            this._iconShut = (e) => this.iconShut(e.detail?.i);
+            window.addEventListener('bs-icon-shut', this._iconShut);
             window.addEventListener('bs-builder-open', this._open);
             window.addEventListener('bs-ins-done', this._placed);
             window.addEventListener('bs-ref-placed', this._placed);
@@ -800,6 +803,8 @@ export function builder(cfg) {
             window.removeEventListener('pointerover', this._tip);
             window.removeEventListener('pointerdown', this._item);
             this.barOff?.();
+            clearTimeout(this.barWait);
+            window.removeEventListener('bs-icon-shut', this._iconShut);
             window.removeEventListener('popstate', this._pop);
             window.removeEventListener('bs-builder-open', this._open);
             window.removeEventListener('bs-ins-done', this._placed);
@@ -1356,9 +1361,9 @@ export function builder(cfg) {
                 const kept = this.refocus !== null && this.focusFree() ? this.refocus : null;
                 this.refocus = null;
                 const back = kept ?? (inPage && this.sel !== null ? { i: this.sel, ins: false } : null);
-                // «Liên kết tới…» on its way takes the focus to the panel: the page, which hears this later, does
-                // not take it back
-                const link = this.linking > 0;
+                // «Liên kết tới…» or «Biểu tượng» on its way takes the focus where it leads: the page, which hears this
+                // later, does not take it back. Once the member has chosen another block, it leads nowhere
+                const link = this.linking > 0 && this.sel === this.linkFor.i && (this.ids[this.sel] ?? null) === this.linkFor.id;
                 if (back !== null || inPage) {
                     this.$nextTick(() => {
                         if (link && !this.focusFree()) {
@@ -1388,6 +1393,8 @@ export function builder(cfg) {
                 this.typeSay(d);
             } else if (d.type === 'add') {
                 this.addPress(d);
+            } else if (d.type === 'pressed') {
+                this.barOff?.more();
             } else if (d.type === 'notype') {
                 this.typeOff();
             } else if (d.type === 'key' && d.key === 'Escape') {

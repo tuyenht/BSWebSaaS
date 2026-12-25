@@ -40,6 +40,7 @@
             'subheading' => \App\Modules\Theme\Components\SectionProps::text($sfSlide, 'subheading'),
             'buttons' => \App\Modules\Theme\Components\SlideButtons::forSlide($sfSlide),
             'at' => $sfAt,
+            'props' => $sfSlide,
         ];
         if ($sfFilled && ++$sfShown === 5) {
             break;
@@ -95,10 +96,10 @@
 @if (($sfCta1 !== null && $sfCta1Label !== '') || ($sfCta2 !== null && $sfCta2Label !== ''))
                 <div class="sf-slide__ctas">
 @if ($sfCta1 !== null && $sfCta1Label !== '')
-                    <a class="sf-slide__cta" href="{{ $sfCta1['href'] }}"@if ($sfCta1['blank']) target="_blank" rel="noopener"@elseif ($sfCta1['download']) download=""@endif>{{ $sfCta1Label }}@if ($sfCta1['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+                    <a class="sf-slide__cta" href="{{ $sfCta1['href'] }}"@if ($sfCta1['blank']) target="_blank" rel="noopener"@elseif ($sfCta1['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $sfSlide['props'], 'button' => 'cta', 'words' => $sfCta1Label])@if ($sfCta1['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
 @endif
 @if ($sfCta2 !== null && $sfCta2Label !== '')
-                    <a class="sf-slide__cta sf-slide__cta--accent" href="{{ $sfCta2['href'] }}"@if ($sfCta2['blank']) target="_blank" rel="noopener"@elseif ($sfCta2['download']) download=""@endif>{{ $sfCta2Label }}@if ($sfCta2['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+                    <a class="sf-slide__cta sf-slide__cta--accent" href="{{ $sfCta2['href'] }}"@if ($sfCta2['blank']) target="_blank" rel="noopener"@elseif ($sfCta2['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $sfSlide['props'], 'button' => 'cta2', 'words' => $sfCta2Label])@if ($sfCta2['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
 @endif
                 </div>
 @endif

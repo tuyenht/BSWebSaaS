@@ -8,8 +8,9 @@
 // other value of the block holds them, and they stand once in the block on the page. Anything else — the same
 // words twice, words the theme says by itself — leaves the page as it was, the field only marked.
 // The cards of a list the website fills by itself (posts, products) answer with where they come from.
-// While a button's words are typed the page shows a small bar; its «Liên kết tới…» ends the typing and
-// leads here to that button's «Khi bấm nút» control in the right panel.
+// While a button's words are typed the page shows a small bar. Its «Liên kết tới…» ends the typing and
+// leads here to that button's «Khi bấm nút» control in the right panel; its «Biểu tượng» ends it and opens
+// the icon dialog for that button (builder/icon-picker).
 
 import { CAP, clean } from './builder-words.js';
 
@@ -29,6 +30,7 @@ export function typeShape(d, blocks) {
     }
     if (d.type === 'done') {
         return d.text.length <= CAP && typeof d.back === 'boolean' && (d.link === undefined || d.link === true)
+            && (d.icon === undefined || (d.icon === true && d.link === undefined))
             && ((d.x === undefined && d.y === undefined) || (count(d.x, -BIG, BIG) && count(d.y, -BIG, BIG)));
     }
 
@@ -46,7 +48,7 @@ function holders(props, text) {
                     go(x, path === '' ? k : `${path}.${k}`, field === '' ? k : `${field}.${/^\d+$/.test(k) ? '*' : k}`, deep + 1);
                 }
             }
-        } else if ((typeof v === 'string' || typeof v === 'number') && clean(v) === text) {
+        } else if ((typeof v === 'string' || typeof v === 'number') && !/_icon(_pos)?$/.test(field) && clean(v) === text) {
             out.push({ path, field });
         }
     };
@@ -105,7 +107,7 @@ function buttonOf(panel, i, path) {
 // A press on the page's bar at (x, y) of this window: what goes on from it (a double click, quick taps at one
 // place) lands here once a drawer, its scrim or the block's toolbar came over that place, and does nothing. The
 // next press of its own is heard, and ends this; so does the function given back
-function alone(x, y) {
+function alone(x, y, stopped) {
     const kinds = ['pointerdown', 'mousedown', 'click'];
     let last = new Event('now').timeStamp; // the clock the presses are told by
     let again = false;
@@ -118,6 +120,7 @@ function alone(x, y) {
         }
         if (down ? quick : e.detail > 1 || (e.detail > 0 && (again || quick))) {
             last = e.timeStamp;
+            stopped();
             e.preventDefault();
             e.stopImmediatePropagation();
         } else if (!down && e.detail > 0) {
@@ -125,6 +128,11 @@ function alone(x, y) {
         }
     };
     kinds.forEach((kind) => window.addEventListener(kind, hear, true));
+    // the page stopped one: the quiet time goes on from it here too
+    off.more = () => {
+        last = new Event('now').timeStamp;
+        stopped();
+    };
 
     return off;
 }
@@ -164,11 +172,14 @@ export function typeParts({ mark }) {
         // the last click on words (a count), and whether one waits for what was typed before to be sent
         asks: 0,
         asking: false,
-        // «Liên kết tới…» on its way to the control (how many): the focus goes there, not back to the page
+        // «Liên kết tới…» or «Biểu tượng» on its way (how many, and for which block): the focus goes where it
+        // leads, not back to the page
         linking: 0,
+        linkFor: null,
         // until when a press on the page's bar may go on as a double one, and what stops listening for it
         barUntil: 0,
         barOff: null,
+        barWait: null,
         // the member was told that typing on the page is not available
         offSaid: false,
         // the fields whose words typed on the page were not kept, each with what was said of it, until a press
@@ -276,7 +287,7 @@ export function typeParts({ mark }) {
                 ask: d.ask, value, multi: pre === '' && el.tagName === 'TEXTAREA' && !own, max: el.maxLength > 0 ? el.maxLength - pre.length : null,
                 name: nameOf(el), ph: this.say(emptyKey(path)),
                 // the bar's words; it stands under a block's own button and over one of a list (board 27)
-                ...(button === null ? {} : { bar: { name: this.say('tx_tools'), link: this.say('ie_link'), done: this.say('ie_done'), tip: this.say('ie_done_tip'), under: !path.includes('.') } }),
+                ...(button === null ? {} : { bar: { name: this.say('tx_tools'), link: this.say('ie_link'), icon: this.say('ie_icon'), done: this.say('ie_done'), tip: this.say('ie_done_tip'), under: !path.includes('.') } }),
             });
             if (item) {
                 mark.item(panel, d.i, item[1], Number(item[2]), still);
@@ -329,15 +340,18 @@ export function typeParts({ mark }) {
             if (d.type === 'typed') {
                 this.typeWrite(t, d.text);
             } else {
-                const to = d.link && !d.back && t.button !== null ? { i: t.i, id: t.id, path: t.button, label: t.path } : null;
+                const to = (d.link || d.icon) && !d.back && t.button !== null ? { i: t.i, id: t.id, path: t.button, label: t.path } : null;
                 if (d.x !== undefined) {
                     this.barPressed(d);
                 }
                 // said before the typing ends: a page that waited takes its place there
-                this.linking += to ? 1 : 0;
+                if (to) {
+                    this.linking++;
+                    this.linkFor = to;
+                }
                 this.typeEnd(d.back ? null : d.text, d.back);
                 if (to) {
-                    this.typeLink(to).finally(() => {
+                    this[d.icon ? 'typeIcon' : 'typeLink'](to).finally(() => {
                         this.linking--;
                     });
                 }
@@ -347,7 +361,9 @@ export function typeParts({ mark }) {
         barPressed({ x, y }) {
             const at = this.$refs['frame_' + this.shown]?.getBoundingClientRect();
             this.barOff?.();
-            this.barOff = alone((at?.left ?? 0) + x * this.scale, (at?.top ?? 0) + y * this.scale);
+            this.barOff = alone((at?.left ?? 0) + x * this.scale, (at?.top ?? 0) + y * this.scale, () => {
+                this.barUntil = Date.now() + QUICK;
+            });
             this.barUntil = Date.now() + QUICK;
         },
 
@@ -356,27 +372,66 @@ export function typeParts({ mark }) {
         typeWaits(event) {
             const rest = this.barUntil - Date.now();
             if (rest > 0) {
-                setTimeout(() => this.message(event), rest);
+                clearTimeout(this.barWait);
+                this.barWait = setTimeout(() => this.message(event), rest);
             }
 
             return rest > 0;
         },
 
-        // «Liên kết tới…»: once what was typed is sent and the panel drawn again, the button's control,
-        // its group, tab and item opened, scrolled to, the focus on its current kind; in its drawer on a phone.
-        // A second button left with no words and no address has no control: its words' own field then.
-        // What the member went to meanwhile stays: asked again after every wait. A focus on the body or the
-        // page, and the one the drawer opened here gave its close button, is nobody's
-        async typeLink({ i, id, path, label }) {
+        // What the member went to while «Liên kết tới…» or «Biểu tượng» was on its way stays: asked again after
+        // every wait. A focus on the body or the page, and the one the drawer opened here (`at.close`) gave its
+        // close button, is nobody's
+        typeHeld(i, id) {
             const turn = this.asks;
-            let drawer = this.drawer;
-            let close = null;
+            const at = { drawer: this.drawer, close: null };
             const still = () => {
                 const a = document.activeElement;
 
                 return this.open && turn === this.asks && this.sel === i && (this.ids[i] ?? null) === id && !this.typing && !this.busy && !this.writing
-                    && this.drawer === drawer && (!a || a === document.body || a === this.$refs.frame_a || a === this.$refs.frame_b || a === close);
+                    && this.drawer === at.drawer && (!a || a === document.body || a === this.$refs.frame_a || a === this.$refs.frame_b || a === at.close);
             };
+
+            return { at, still };
+        },
+
+        // «Biểu tượng»: once what was typed is sent, the icon dialog for that button, with what it holds now
+        async typeIcon({ i, id, path }) {
+            const { still } = this.typeHeld(i, id);
+            if (!still()) {
+                return;
+            }
+            await this.flush();
+            if (!still()) {
+                return;
+            }
+            const keys = path.replace(/_url$/, '').split('.');
+            const name = keys.pop();
+            const props = keys.reduce((box, key) => box?.[key], this.blocksNow()[i]?.props);
+            const current = typeof props?.[`${name}_icon`] === 'string' ? props[`${name}_icon`] : '';
+            const pos = props?.[`${name}_icon_pos`] === 'before' ? 'before' : 'after';
+            window.dispatchEvent(new window.CustomEvent('bs-icon-pick', { detail: { set: 'buttons', button: `${i}.props.${path}`, i, current, pos } }));
+        },
+
+        // the icon dialog of a button closed: the focus on that block's button on the page, unless the member
+        // has put it elsewhere
+        iconShut(i) {
+            this.$nextTick(() => requestAnimationFrame(() => {
+                const a = document.activeElement;
+                // (the dialog fading away may still hold the focus: that is nobody's too)
+                const free = !a || a === document.body || a === this.$refs.frame_a || a === this.$refs.frame_b || !!a.closest('[data-icon-picker]');
+                if (this.open && this.sel === i && this.shown && free) {
+                    this.$refs['frame_' + this.shown]?.focus();
+                    this.tell('focus', { i, ins: false });
+                }
+            }));
+        },
+
+        // «Liên kết tới…»: once what was typed is sent and the panel drawn again, the button's control,
+        // its group, tab and item opened, scrolled to, the focus on its current kind; in its drawer on a phone.
+        // A second button left with no words and no address has no control: its words' own field then
+        async typeLink({ i, id, path, label }) {
+            const { at, still } = this.typeHeld(i, id);
             const drawn = () => new Promise((go) => this.$nextTick(() => requestAnimationFrame(go)));
             if (!still()) {
                 return;
@@ -385,19 +440,19 @@ export function typeParts({ mark }) {
             if (!still()) {
                 return;
             }
-            if (drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
+            if (at.drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
                 this.openDrawer('right', this.$refs['frame_' + this.shown]);
-                drawer = this.drawer;
-                close = this.$refs.rightClose ?? null;
+                at.drawer = this.drawer;
+                at.close = this.$refs.rightClose ?? null;
             }
             await drawn();
             const panel = this.typePanel();
             for (const find of [() => buttonOf(panel, i, path)?.querySelector('.btn-act__cur'), () => inputOf(panel, i, label)]) {
-                const at = still() ? find() : null;
-                if (!at) {
+                const found = still() ? find() : null;
+                if (!found) {
                     continue;
                 }
-                mark.open(panel, i, at);
+                mark.open(panel, i, found);
                 // once its group shows
                 await drawn();
                 const to = still() ? find() : null;

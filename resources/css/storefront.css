@@ -241,6 +241,28 @@ p {
     flex-shrink: 0;
 }
 
+/* A block button's icon beside its words (theme::partials.sf-button-words): it sits in their line, takes their
+   colour and size, and never shrinks when they wrap. A button that already leaves a gap adds no margin. */
+.sf-bicon {
+    display: inline-block;
+    width: 1.05em;
+    height: 1.05em;
+    vertical-align: -0.15em;
+}
+
+.sf-bicon--before {
+    margin-inline-end: 0.5em;
+}
+
+.sf-bicon--after {
+    margin-inline-start: 0.5em;
+}
+
+.about--showcase .about__cta > .sf-bicon,
+.about .about__cta--download > .sf-bicon {
+    margin-inline: 0;
+}
+
 /* ───── Site header ──────────────────────────────────────────────────────── */
 .site-header {
     position: sticky;

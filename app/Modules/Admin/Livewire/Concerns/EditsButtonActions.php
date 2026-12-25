@@ -14,9 +14,11 @@ use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Theme\Components\BlockIcons;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Renderless;
 
@@ -106,6 +108,35 @@ trait EditsButtonActions
         if ($field !== 'subject') {
             $this->buttonTouched[ButtonActions::fid($path)] = true;
         }
+    }
+
+    /**
+     * The icon beside a button's words (`$field` `icon`, '' takes it off) or where it stands (`pos`),
+     * from the bar over the words on the page. `$path` names the button by its link, as above.
+     */
+    public function setButtonIcon(string $path, string $field, string $value): void
+    {
+        $this->authorizeEditing();
+        $base = $this->buttonPath($path) ? BlockIcons::buttonBase(Str::afterLast($path, '.')) : null;
+        $known = match ($field) {
+            'icon' => BlockIcons::allows(BlockIcons::BUTTONS, $value),
+            'pos' => in_array($value, BlockIcons::POSITIONS, true),
+            default => false,
+        };
+        if ($base === null || ! $known) {
+            return;
+        }
+
+        $blocks = $this->blocks;
+        $key = Str::beforeLast($path, '.').'.'.$base.($field === 'icon' ? '_icon' : '_icon_pos');
+        if ($value === '') {
+            data_forget($blocks, $key);
+        } else {
+            data_set($blocks, $key, $value);
+        }
+        $this->resetErrorBag('blocks');
+        /** @var list<array<string, mixed>> $blocks */
+        $this->blocks = $blocks;
     }
 
     public function toggleButtonBlank(string $path): void

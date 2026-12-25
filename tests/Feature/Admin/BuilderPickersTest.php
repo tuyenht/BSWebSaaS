@@ -366,7 +366,7 @@ it('names the icon the website draws for a missing or unknown value, and keeps t
         // one search box, there before any set of icons is, so the dialog can open on it
         expect(preg_match_all('/<input\b[^<]*\sdata-icon-search/', $c->html()))->toBe(1)
             // the icon in use is named under the grid, for a finger as for a mouse
-            ->and(substr_count($c->html(), 'data-icon-now'))->toBe(count([BlockIcons::FEATURES, BlockIcons::LINKS]))
+            ->and(substr_count($c->html(), 'data-icon-now'))->toBe(count([BlockIcons::FEATURES, BlockIcons::LINKS, BlockIcons::BUTTONS]))
             ->and($c->html())->not->toMatch('/<template x-if="pick[^>]*>\s*<div[^>]*>\s*<input/');
     });
 });
@@ -408,6 +408,13 @@ it('draws and names every icon it offers, in every admin language', function ():
                 expect(trans()->has('entries.icon_name.'.$glyph, $locale, false))->toBeTrue("{$glyph} {$locale}")
                     ->and(trans()->has('entries.icon_words.'.$glyph, $locale, false))->toBeTrue("{$glyph} {$locale}");
             }
+        }
+    }
+    // a button's glyphs are named by the icon list's words, or by the menus' picker's
+    foreach (BlockIcons::glyphs(BlockIcons::BUTTONS) as $glyph) {
+        expect(view('theme::partials.sf-icon', ['name' => $glyph])->render())->toContain('<svg');
+        foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
+            expect(trans()->has('entries.icon_name.'.$glyph, $locale, false) || trans()->has('menus.icon_'.$glyph, $locale, false))->toBeTrue("{$glyph} {$locale}");
         }
     }
     preg_match_all("/^    '([a-z]+)' => '</m", (string) file_get_contents(base_path('themes/default/partials/icon.blade.php')), $drawn);

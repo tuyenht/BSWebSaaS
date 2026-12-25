@@ -1250,7 +1250,7 @@ try {
     const middle = (b) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
     const press2 = (b) => tapAt(middle(b));
     const barRight = (bar, side) => !!bar && bar.role === 'toolbar' && bar.name === 'Định dạng chữ' && bar.inside && bar.side === side
-        && bar.buttons.map((b) => b.name ?? b.text).join('|') === 'Liên kết tới…|Xong' && bar.buttons.every((b) => b.w >= 43.5 && b.h >= 43.5 && !b.cut);
+        && bar.buttons.map((b) => b.name ?? b.text).join('|') === 'Liên kết tới…|Biểu tượng|Xong' && bar.buttons.every((b) => b.w >= 43.5 && b.h >= 43.5 && !b.cut);
     const shut = async () => {
         await evaluate(`(()=>{const d=${HOST};d.closeDrawer?.();return true})()`);
         await sleep(300);
@@ -1267,12 +1267,12 @@ try {
             await over();
             await typed(0, 'Nhận báo giá');
             const bar = await barIn();
-            check(`at ${stage} a button's words have the bar under them: two named buttons of 44px, inside the page, nothing cut`, barRight(bar, 'under'), bar);
+            check(`at ${stage} a button's words have the bar under them: three named buttons of 44px, inside the page, nothing cut`, barRight(bar, 'under'), bar);
             await shot(`type-bar-${which}-${stage}`);
             await selectAll();
             await send('Input.insertText', { text: 'Gọi ngay' });
             await sleep(100);
-            await press2((await barIn()).buttons[which === 'done' ? 1 : 0]);
+            await press2((await barIn()).buttons[which === 'done' ? 2 : 0]);
             await over();
             await until('window.__ups.length>0', 'the button text sent', 20);
             await idle();
@@ -1282,6 +1282,51 @@ try {
             check(which === 'done' ? `at ${stage} «Xong» keeps the words as one step and leaves the focus on the page` : `at ${stage} «Liên kết tới…» keeps the words as one step and puts the focus on the button's control`,
                 kept && after.steps === 1 && !after.bar && (which === 'done' ? after.frame : after.cur && after.seen), { ...after, kept });
         }
+    }
+
+    // «Biểu tượng»: the words kept, then the icon dialog for that button (board 27 iconPopOpen with `btn`)
+    const watchIcon = `(()=>{window.__calls=[];const of=window.fetch;window.fetch=function(u,o){try{if(String(u).includes('/livewire')&&typeof o?.body==='string'){for(const c of JSON.parse(o.body).components||[]){for(const x of c.calls||[]){window.__calls.push([x.method,x.params])}}}}catch(e){}return of.apply(this,arguments)};return true})()`;
+    const dialog = `document.querySelector('[data-icon-picker] [role=dialog]')`;
+    const inDialog = () => evaluate(`(()=>{const d=${dialog};if(!(${shown})(d))return null;const at=(s)=>d.querySelector(s);const box=(e)=>{const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,w:r.width,h:r.height}};const pos=[...d.querySelectorAll('[data-icon-pos]')].map((e)=>({...box(e),text:e.textContent.trim(),on:e.getAttribute('aria-pressed')}));const off=at('[data-icon-remove]');const icon=[...d.querySelectorAll('[data-icon]')].find((e)=>(${shown})(e));return {title:at('h2').textContent.trim(),pos,off:off&&{...box(off),text:off.textContent.trim()},icon:icon&&box(icon)}})()`);
+    const iconCalls = async () => JSON.parse(await evaluate(`JSON.stringify(window.__calls.filter(([m])=>m==='setButtonIcon'))`));
+    for (const [w, h, opts] of [[1366, 900, {}], [320, 700, { size: 'xxl', theme: 'dark' }]]) {
+        await typePage(w, h, 0, opts);
+        if (w < 1024) {
+            await shut();
+        }
+        await evaluate(watchIcon);
+        const openIt = async () => {
+            await typed(0, 'Nhận báo giá');
+            await press2((await barIn()).buttons[1]);
+            await over();
+            await until(`(${shown})(${dialog})`, 'the icon dialog of a button', 40);
+            await sleep(300);
+
+            return inDialog();
+        };
+        let at = await openIt();
+        check(`at ${stage} «Biểu tượng» opens the dialog for the button: its title, the two places (after pressed) and «Bỏ biểu tượng», 44px on a phone`,
+            at.title === 'Biểu tượng trên nút' && at.pos.map((p) => `${p.text}:${p.on}`).join('|') === 'Trước chữ:false|Sau chữ:true' && at.off?.text === 'Bỏ biểu tượng'
+                && (w >= 1024 || [...at.pos, at.off].every((b) => b.h >= 43.5)), at);
+        await shot(`type-bar-icon-${stage}`);
+        await noScroll(`at ${stage} the icon dialog of a button`);
+        await axe(`icon dialog of a button ${stage}`, '[data-icon-picker] [role=dialog]');
+        await tapAt(at.pos[0]);
+        await sleep(300);
+        const placed = await inDialog();
+        check(`at ${stage} a place is written at once and the dialog stays`, placed?.pos[0].on === 'true'
+            && JSON.stringify(await iconCalls()) === JSON.stringify([['setButtonIcon', ['0.props.cta_url', 'pos', 'before']]]), { placed, calls: await iconCalls() });
+        await evaluate('(()=>{window.__calls.length=0;return true})()');
+        await press('Escape');
+        await sleep(600);
+        check(`at ${stage} Escape closes the dialog, writes nothing, the focus on the page`, await inDialog() === null && (await iconCalls()).length === 0
+            && await evaluate(`document.activeElement?.tagName==='IFRAME'`), { calls: await iconCalls() });
+        at = await openIt();
+        await tapAt(at.icon);
+        await sleep(600);
+        const chosen = await iconCalls();
+        check(`at ${stage} an icon is written and the dialog closes, the focus on the page`, await inDialog() === null && chosen.length === 1 && chosen[0][1][1] === 'icon' && chosen[0][1][2] !== ''
+            && await evaluate(`document.activeElement?.tagName==='IFRAME'`), { chosen });
     }
 
     // where the focus is: a button of the bar, the text box, the button's control in the panel, …
@@ -1312,7 +1357,7 @@ try {
         await selectAll();
         await send('Input.insertText', { text: 'Gọi' });
         const way = [];
-        for (const back of [false, false, true, true]) {
+        for (const back of [false, false, false, true, true, true]) {
             await press('Tab', back);
             way.push([await focusAt(), await evaluate(ring)]);
             if (way.length === 1) {
@@ -1322,7 +1367,7 @@ try {
         await send('Input.insertText', { text: ' ngay' });
         const words = (await box())?.text;
         check(`at ${stage} Tab goes from the words to each button of the bar, with a ring, and back to where the letters go on`,
-            way.map(([at]) => at).join('|') === 'Liên kết tới…|Xong|Liên kết tới…|words' && way.every(([, on]) => on) && words === 'Gọi ngay', { way, words });
+            way.map(([at]) => at).join('|') === 'Liên kết tới…|Biểu tượng|Xong|Biểu tượng|Liên kết tới…|words' && way.every(([, on]) => on) && words === 'Gọi ngay', { way, words });
         await press('Tab');
         await press('Enter');
         await over();
@@ -1332,7 +1377,7 @@ try {
         if (w < 1024) {
             await shut();
         }
-        for (const [keys, words, kept] of [[['Tab', 'Escape'], 'Bỏ đi', 'Nhận báo giá'], [['Tab', 'Tab', 'Tab'], 'Gọi nhé', 'Gọi nhé']]) {
+        for (const [keys, words, kept] of [[['Tab', 'Escape'], 'Bỏ đi', 'Nhận báo giá'], [['Tab', 'Tab', 'Tab', 'Tab'], 'Gọi nhé', 'Gọi nhé']]) {
             await typed(0, 'Nhận báo giá');
             await selectAll();
             await send('Input.insertText', { text: words });
@@ -1363,7 +1408,7 @@ try {
                     await shut();
                 }
                 await typed(0, 'Nhận báo giá');
-                const at = middle((await barIn()).buttons[which === 'done' ? 1 : 0]);
+                const at = middle((await barIn()).buttons[which === 'done' ? 2 : 0]);
                 for (const n of [1, 2, 3]) {
                     await down(at, n);
                     await sleep(150);

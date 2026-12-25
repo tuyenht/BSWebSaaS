@@ -10,17 +10,19 @@
 // together by an input method (Vietnamese Telex, VNI) are never added twice; `done` says the last of it.
 // Text goes in and out as text only. When it ends the page is put back as it was: the same nodes, inert.
 // An `edit` that carries `bar` (a button's words; the editor decides and gives its words) has a small bar
-// by the text box (board 27, .pb3-iebar): «Xong» ends as Enter does, «Liên kết tới…» ends as a press
-// outside does and its `done` says `link`. A press of a mouse or a finger on it is named in `done` (x, y), so
-// that neither side takes what goes on from it (a double click, quick taps) for a press of its own.
+// by the text box (board 27, .pb3-iebar): «Xong» ends as Enter does; «Liên kết tới…» and «Biểu tượng» end
+// as a press outside does and their `done` says `link` or `icon`. A press of a mouse or a finger on it is
+// named in `done` (x, y), so that neither side takes what goes on from it (a double click, quick taps) for a
+// press of its own; each press this page stops is said (`pressed`), so the editor counts from the last one.
 
 import { CAP, clean } from './builder-words.js';
 
 const ASK = 5000; // the longest text asked about
 const QUICK = 500; // presses at one place this close together are one double (or triple) press
 const NEAR = 30; // one place, in pixels on the screen
-// the bar's glyphs (Remix Icon: link, check-line)
+// the bar's glyphs (Remix Icon: link, emotion-line, check-line)
 const LINK = 'M18.36 15.54 16.95 14.12l1.41-1.41a5 5 0 1 0-7.07-7.07L9.88 7.05 8.46 5.64l1.42-1.42a7 7 0 0 1 9.9 9.9zm-2.82 2.82-1.42 1.42a7 7 0 0 1-9.9-9.9l1.42-1.42 1.41 1.41-1.41 1.41a5 5 0 1 0 7.07 7.07l1.41-1.41zm-.71-10.6 1.41 1.41-7.07 7.07-1.41-1.41z';
+const ICON = 'M12 22C6.48 22 2 17.52 2 12S6.48 2 12 2s10 4.48 10 10-4.48 10-10 10zm0-2a8 8 0 1 0 0-16 8 8 0 0 0 0 16zm-4-7h8a4 4 0 0 1-8 0zm0-2a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm8 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z';
 const DONE = 'M10 15.17 19.19 5.98 20.61 7.39 10 18 3.64 11.64 5.05 10.22z';
 const glyph = (d) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
 
@@ -200,7 +202,7 @@ export function typing({ layer, send, press, field }) {
         t.undo.forEach((go) => go());
         t.bar?.remove();
         pickOf(t.i)?.classList.remove('pbx-pass');
-        send({ type: 'done', ask: t.ask, text, back, ...(t.link ? { link: true } : {}), ...t.at });
+        send({ type: 'done', ask: t.ask, text, back, ...(t.to ? { [t.to]: true } : {}), ...t.at });
         if (t.focus) {
             pickOf(t.i)?.focus({ preventScroll: true });
         }
@@ -279,6 +281,9 @@ export function typing({ layer, send, press, field }) {
             }
             if (down ? quick : e.detail > 1 || (e.detail > 0 && (again || quick))) {
                 last = e.timeStamp;
+                if (down) {
+                    send({ type: 'pressed' });
+                }
                 e.preventDefault();
                 e.stopImmediatePropagation();
             } else if (!down && e.detail > 0) {
@@ -308,7 +313,7 @@ export function typing({ layer, send, press, field }) {
     };
 
     const barFor = (words) => {
-        if (!words || !['name', 'link', 'done', 'tip'].every((k) => typeof words[k] === 'string')) {
+        if (!words || !['name', 'link', 'icon', 'done', 'tip'].every((k) => typeof words[k] === 'string')) {
             return null;
         }
         const bar = document.createElement('div');
@@ -319,12 +324,14 @@ export function typing({ layer, send, press, field }) {
         done.className = 'pbx-bar__done';
         done.title = words.tip;
         done.setAttribute('aria-label', words.done);
-        bar.append(barButton(LINK, words.link, () => {
+        // ends the typing for what the editor shows next in place of the words
+        const goTo = (to) => () => {
             if (on) {
-                on.link = true;
+                on.to = to;
                 end(false, false);
             }
-        }), done);
+        };
+        bar.append(barButton(LINK, words.link, goTo('link')), barButton(ICON, words.icon, goTo('icon')), done);
         // a press on it leaves the focus, and the letters an input method is putting together, in the box
         bar.addEventListener('pointerdown', (e) => e.preventDefault());
         bar.addEventListener('mousedown', (e) => e.preventDefault());
@@ -560,7 +567,6 @@ export function typing({ layer, send, press, field }) {
         built: () => {
             if (on) {
                 pickOf(on.i)?.classList.add('pbx-pass');
-                placeBar();
             }
         },
     };

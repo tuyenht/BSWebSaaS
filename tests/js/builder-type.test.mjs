@@ -303,7 +303,7 @@ test('a press outside ends the typing, and its click asks about what it landed o
 });
 
 const BTN = `<main data-r="0,0,1000,1000"><section data-pb-i="0" data-r="0,100,400,300"><a href="/x" data-r="100,200,100,40">Gọi ngay${mark('cta_label')}</a></section></main>`;
-const BAR = { name: 'Định dạng chữ', link: 'Liên kết tới…', done: 'Xong', tip: 'Xong (Enter)', under: true };
+const BAR = { name: 'Định dạng chữ', link: 'Liên kết tới…', icon: 'Biểu tượng', done: 'Xong', tip: 'Xong (Enter)', under: true };
 const barOf = (p) => p.doc.querySelector('.pbx .pbx-bar');
 const downOn = (p, el) => {
     const e = new p.w.MouseEvent('pointerdown', { bubbles: true, cancelable: true });
@@ -320,8 +320,8 @@ test('a button’s words have the bar, other words none', async (t) => {
     const el = p.open(150, 220, { bar: BAR });
     const bar = barOf(p);
     assert.deepEqual([bar.getAttribute('role'), bar.getAttribute('aria-label')], ['toolbar', 'Định dạng chữ']);
-    const [link, done] = bar.querySelectorAll('button');
-    assert.deepEqual([link.textContent, done.textContent, done.title, done.getAttribute('aria-label')], ['Liên kết tới…', '', 'Xong (Enter)', 'Xong']);
+    const [link, icon, done] = bar.querySelectorAll('button');
+    assert.deepEqual([link.textContent, icon.textContent, done.textContent, done.title, done.getAttribute('aria-label')], ['Liên kết tới…', 'Biểu tượng', '', 'Xong (Enter)', 'Xong']);
     assert.equal(downOn(p, link).defaultPrevented, true, 'the focus stays in the box');
     assert.equal(el.isConnected && !!p.doc.querySelector('.pbx-type'), true, 'a press on the bar is not a press outside');
     p.key(el, 'Escape');
@@ -368,7 +368,7 @@ test('the bar goes with every way the typing ends, and stays through a page buil
             assert.notEqual(barOf(p), null, 'the buttons built again keep it');
             p.tell({ type: 'stop', ask: asked + 1 });
         } else if (how === 'Tab') {
-            for (let n = 0; n < 3; n++) {
+            for (let n = 0; n < 4; n++) {
                 assert.notEqual(barOf(p), null, `Tab ${n}`);
                 p.key(p.doc.activeElement, how);
             }
@@ -385,12 +385,15 @@ test('Tab goes from the words to each button of the bar and back; past either en
     const heard = [];
     p.w.addEventListener('keydown', (e) => heard.push(e.key));
     p.type(el, 'Gọi liền');
-    const [link, done] = barOf(p).querySelectorAll('button');
+    const [link, icon, done] = barOf(p).querySelectorAll('button');
     assert.equal(p.key(el, 'Tab').defaultPrevented, true);
     assert.equal(p.doc.activeElement, link);
     p.key(link, 'Tab');
+    assert.equal(p.doc.activeElement, icon);
+    p.key(icon, 'Tab');
     assert.equal(p.doc.activeElement, done);
     p.key(done, 'Tab', { shiftKey: true });
+    p.key(icon, 'Tab', { shiftKey: true });
     p.key(link, 'Tab', { shiftKey: true });
     assert.equal(p.doc.activeElement, el, 'back in the words');
     assert.equal(p.last('done'), undefined, 'none of it ended the typing');
@@ -426,6 +429,17 @@ test('the focus put on a button of the bar keeps the typing and the button works
     link.focus();
     link.blur();
     assert.deepEqual([p.last('done').text, p.last('done').link, barOf(p)], ['Gọi nhé', undefined, null]);
+});
+
+test('«Biểu tượng» keeps the words and says so once', async (t) => {
+    const p = await page(t, BTN);
+    const el = p.open(150, 220, { bar: BAR });
+    p.type(el, 'Gọi nhé');
+    const icon = barOf(p).querySelectorAll('button')[1];
+    icon.click();
+    icon.click();
+    assert.equal(p.sent.filter((m) => m.type === 'done').length, 1);
+    assert.deepEqual([p.last('done').text, p.last('done').icon, p.last('done').link, p.last('done').back, barOf(p)], ['Gọi nhé', true, undefined, false, null]);
 });
 
 // a press of a mouse or a finger: what of it was heard past the first listeners, `ms` after the one before
@@ -471,6 +485,61 @@ test('what goes on from a press on the bar does nothing on the page: the second,
     assert.equal(press(p.pick(), 1, 100, { clientX: 400 }), ALL, 'one elsewhere, however soon');
     onBar();
     assert.match(press(p.pick(), 0, 100), /click$/, 'one by a key or a screen reader');
+    press(p.pick(), 1, 600);
+    onBar();
+    p.sent.length = 0;
+    assert.equal(press(p.pick(), 2, 600), 'pointerdown', 'the browser counts it as the second, however late');
+    onBar();
+    p.sent.length = 0;
+    press(p.pick(), 2, 200);
+    assert.equal(p.sent.filter((m) => m.type === 'pressed').length, 1, 'the editor is told of a press stopped here');
+    press(p.pick(), 1, 600);
+});
+
+const mouse = (w, el, kind, at) => {
+    const e = new w.MouseEvent(kind, { bubbles: true, cancelable: true, detail: kind === 'pointerdown' ? 0 : 1, clientX: 200, clientY: 300 });
+    Object.defineProperty(e, 'timeStamp', { value: at });
+    el.dispatchEvent(e);
+
+    return e.defaultPrevented;
+};
+
+test('a second press held long is stopped whole, and so is a click that comes with no pointer before it', async (t) => {
+    const p = await page(t, BTN);
+    const onBar = () => {
+        p.open(150, 220, { bar: BAR });
+        const e = new p.w.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: 200, clientY: 300 });
+        Object.defineProperty(e, 'timeStamp', { value: 1000 });
+        barOf(p).querySelector('.pbx-bar__done').dispatchEvent(e);
+    };
+    // a press of its own, far later: ends the guard
+    const own = () => ['pointerdown', 'click'].forEach((kind) => mouse(p.w, p.pick(), kind, 9000));
+    onBar();
+    assert.equal(mouse(p.w, p.pick(), 'pointerdown', 1100), true);
+    assert.equal(mouse(p.w, p.pick(), 'mousedown', 1101), true);
+    assert.equal(mouse(p.w, p.pick(), 'click', 1900), true, 'let go late');
+    own();
+    onBar();
+    assert.equal(mouse(p.w, p.pick(), 'click', 1100), true);
+});
+
+test('the distance that is one place grows with the bar on a small page', async (t) => {
+    const p = await page(t, BTN);
+    p.open(150, 220, { bar: BAR });
+    p.doc.querySelector('.pbx').style.setProperty('--pbx-i', '2');
+    const press = presses(p.w);
+    press(barOf(p).querySelector('.pbx-bar__done'), 1, 5000);
+    assert.equal(press(p.pick(), 1, 100, { clientX: 245 }), '');
+});
+
+test('the bar follows its words when the buttons are built again', async (t) => {
+    const p = await page(t, BTN);
+    const el = p.open(150, 220, { bar: BAR });
+    const before = barOf(p).style.top;
+    el.dataset.r = '100,500,100,40';
+    el.closest('a').dataset.r = '100,500,100,40';
+    p.tell({ type: 'init', names: ['Banner', 'Lưới'], say: { pick: 'Chọn :name' } });
+    assert.notEqual(barOf(p).style.top, before);
 });
 
 test('the bar stands under a block’s own button and over one of a list, on the other side where only that one has room', async (t) => {
@@ -1188,4 +1257,113 @@ test('what goes on from a press on the page’s bar does nothing in the panel co
     e.b.shown = 'a';
     await e.go(0, { x: 200, y: 200 });
     assert.equal(press(body, 1, 1000, { clientX: 260 }), ALL, 'one elsewhere, however soon');
+});
+
+test('«Biểu tượng»: what was typed is sent first, then the dialog is asked for that button with what it holds', async (t) => {
+    const e = buttons(t);
+    const asked = [];
+    e.w.addEventListener('bs-icon-pick', (x) => asked.push({ ...x.detail, step: e.b.hist.past.length }));
+    e.props.cta2_icon = 'phone';
+    e.props.cta2_icon_pos = 'before';
+    await e.go(0, { text: 'Dịch vụ mới', link: undefined, icon: true });
+    await wait(60);
+    assert.deepEqual(asked, [{ set: 'buttons', button: '0.props.cta2_url', i: 0, current: 'phone', pos: 'before', step: 1 }]);
+    const slide = await e.click('Xem máy', { path: 'slides.1.cta_label' });
+    e.from({ type: 'done', ask: slide.ask, text: 'Xem máy', back: false, icon: true });
+    await wait(60);
+    assert.deepEqual([asked[1].button, asked[1].current, asked[1].pos], ['0.props.slides.1.cta_url', '', 'after']);
+    assert.equal(typeShape({ type: 'done', ask: 1, text: '', back: false, icon: 'x' }, 2), false);
+    assert.equal(typeShape({ type: 'done', ask: 1, text: '', back: false, icon: true, link: true }, 2), false);
+});
+
+test('«Biểu tượng» opens nothing over what the member went to while the words were sent', async (t) => {
+    const e = buttons(t);
+    let asked = 0;
+    e.w.addEventListener('bs-icon-pick', () => asked++);
+    await e.go(40, { text: 'Dịch vụ mới', link: undefined, icon: true });
+    await wait(15);
+    e.field('heading').focus();
+    await wait(120);
+    assert.equal(asked, 0);
+});
+
+test('the icon dialog closed: the focus goes to the block’s button on the page, unless the member put it elsewhere', async (t) => {
+    const e = buttons(t);
+    const focused = () => e.told.filter((m) => m.type === 'focus');
+    e.b.iconShut(0);
+    await wait(40);
+    assert.deepEqual([focused().length, focused()[0]?.i, focused()[0]?.ins], [1, 0, false]);
+    e.field('heading').focus();
+    e.b.iconShut(0);
+    await wait(40);
+    assert.equal(focused().length, 1);
+});
+
+test('a page drawn after another block was chosen takes the focus again, «Liên kết tới…» still on its way', async (t) => {
+    const e = buttons(t);
+    const next = [];
+    const win = { postMessage: (m) => next.push(m) };
+    const frames = ['a', 'b'].map((k) => {
+        const f = e.w.document.createElement('iframe');
+        e.w.document.body.append(f);
+        e.b.$refs[`frame_${k}`] = f;
+
+        return f;
+    });
+    await e.go(200);
+    await wait(15);
+    e.b.sel = 1;
+    frames[0].focus();
+    e.b.frames.b = { win, nonce: 'c'.repeat(32), rev: 0, print: null };
+    e.b.loading = 'b';
+    e.b.message({ origin: ORIGIN, source: win, data: { type: 'ready', n: 2, height: 10, nonce: 'c'.repeat(32) } });
+    await wait(600);
+    assert.deepEqual(next.filter((m) => m.type === 'focus').map((m) => m.i), [1]);
+});
+
+test('a newer question about words ends «Liên kết tới…», whether or not those words can be typed', async (t) => {
+    const e = buttons(t);
+    await e.go(40, { text: 'Dịch vụ mới' });
+    await wait(15);
+    await e.click('Khoá');
+    await wait(120);
+    assert.equal(e.w.document.activeElement, e.w.document.body);
+});
+
+test('the editor counts its quiet time from the last press the page stopped', async (t) => {
+    const e = buttons(t);
+    e.b.$refs.frame_a.getBoundingClientRect = () => ({ left: 100, top: 200 });
+    e.b.scale = 0.5;
+    const press = presses(e.w);
+    const { body } = e.w.document;
+    const now = () => new e.w.Event('x').timeStamp;
+    e.b.barPressed({ x: 200, y: 200 });
+    await wait(350);
+    e.from({ type: 'pressed' });
+    await wait(300);
+    assert.ok(e.b.barUntil > Date.now(), 'a page just drawn still waits');
+    assert.equal(press(body, 1, now() - 1000), '', 'long after the first, soon after the page’s');
+    assert.equal(press(body, 2, 900), 'pointerdown', 'the browser counts it as the second, however late');
+});
+
+test('one guard of the bar at a time, and none left, nor the page held back, once the builder is gone', async (t) => {
+    const e = buttons(t);
+    e.b.$refs.frame_a.getBoundingClientRect = () => ({ left: 100, top: 200 });
+    e.b.scale = 0.5;
+    const press = presses(e.w);
+    const { body } = e.w.document;
+    const now = () => new e.w.Event('x').timeStamp;
+    e.b.barPressed({ x: 200, y: 200 });
+    e.b.barPressed({ x: 600, y: 600 });
+    assert.equal(press(body, 1, now() - 1000), ALL, 'the earlier guard is gone');
+    e.b.barPressed({ x: 200, y: 200 });
+    const win = { postMessage() {} };
+    e.b.$refs.frame_b = e.w.document.createElement('iframe');
+    e.b.frames.b = { win, nonce: 'c'.repeat(32), rev: 0, print: null };
+    e.b.loading = 'b';
+    e.b.message({ origin: ORIGIN, source: win, data: { type: 'ready', n: 2, height: 10, nonce: 'c'.repeat(32) } });
+    e.b.destroy();
+    assert.equal(presses(e.w)(body, 1, now() - 1000), ALL, 'no guard left behind');
+    await wait(600);
+    assert.equal(e.b.shown, 'a');
 });
