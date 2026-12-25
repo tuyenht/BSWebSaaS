@@ -154,6 +154,7 @@ it('drops the work left for after the commit when a part of the work caught the 
         $answer = '';
         try {
             $answer = DB::transaction($part);
+            expect($answered)->toBeTrue();   // only a part that says so itself returns
         } catch (LostConnectionException) {
             expect($answered)->toBeFalse();   // the part does not pass for done
         }
