@@ -451,7 +451,7 @@ it('reads the tab in the same number of queries however much the website and its
     }
 
     expect($queries())->toBe($few)
-        ->and($few)->toBeLessThanOrEqual(17); // 16 measured; +1: the account menu's security reminder (one passkey lookup on this address)
+        ->and($few)->toBeLessThanOrEqual(18); // 16 measured; +1 each: the account menu's security reminder (one passkey lookup on this address) and the bell's unread count (support reads the notices of requests for more AI words or images)
 });
 
 it('shows beside a website\'s own value why it was given, who gave it and the day, as board 04 does', function (): void {

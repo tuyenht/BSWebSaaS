@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Mail;
 
+use App\Modules\Admin\Notifications\AiTopupDoneNotification;
 use App\Modules\Admin\Notifications\DomainHelpRequestNotification;
 use App\Modules\Admin\Notifications\DomainNoticeNotification;
 use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
@@ -64,6 +65,7 @@ final class MailKinds
         // no kind of their own: `mail_logs.kind` has no code for them, so they read «Thư khác» and are never held
         StorageNearLimitNotification::class => self::OTHER,
         UpgradeRequestedNotification::class => self::OTHER,
+        AiTopupDoneNotification::class => self::OTHER,
     ];
 
     /** The kinds the daily limit may hold back to the next day. */
