@@ -65,8 +65,8 @@ final readonly class OldTextParts
     /** @return list<string> tags, and the texts between them */
     private static function tokens(string $piece): array
     {
-        return array_values(preg_split('~(<[^>]*+>)~', $piece, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY)
-            ?: throw new LogicException('A piece of a text could not be read.'));
+        return preg_split('~(<[^>]*+>)~', $piece, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY)
+            ?: throw new LogicException('A piece of a text could not be read.');
     }
 
     /** The start of an escaped text that takes $most characters at most, cut after a space when it has one. */

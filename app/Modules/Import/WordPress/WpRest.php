@@ -85,6 +85,8 @@ final class WpRest
     /** Whether REST has answered, so that its form of address is known. */
     private bool $found = false;
 
+    private int $made = 0;
+
     public function __construct(
         private readonly SafeHttp $http,
         private readonly CurrentSite $site,
@@ -94,6 +96,12 @@ final class WpRest
         float $seconds = 20.0,
     ) {
         $this->deadline = hrtime(true) + (int) ($seconds * 1e9);
+    }
+
+    /** How many requests were sent so far, those that failed too. */
+    public function made(): int
+    {
+        return $this->made;
     }
 
     /**
@@ -162,25 +170,25 @@ final class WpRest
 
     /**
      * The items with these ids, with their texts as the old website has them, in the order asked for. Their
-     * covers take one more request, when there are any.
+     * covers take one more request, when there are any; without $covers they are not asked for.
      *
      * @param  list<int>  $ids
      *
      * @throws WpReadRefused
      */
-    public function items(string $type, array $ids): WpItems
+    public function items(string $type, array $ids, bool $covers = true): WpItems
     {
         [$entries, $missing] = $this->byId(self::base($type), $ids, self::ITEM_FIELDS);
 
         $coverOf = [];
-        foreach ($entries as $id => $entry) {
+        foreach ($covers ? $entries : [] as $id => $entry) {
             $cover = WpRestFields::id($entry['featured_media'] ?? null);
             if ($cover !== null) {
                 $coverOf[$id] = $cover;
             }
         }
-        $covers = $this->covers(array_values(array_unique($coverOf)));
-        $coverOf = array_map(static fn (int $cover): ?string => $covers[$cover] ?? null, $coverOf);
+        $addresses = $this->covers(array_values(array_unique($coverOf)));
+        $coverOf = array_map(static fn (int $cover): ?string => $addresses[$cover] ?? null, $coverOf);
 
         [$items, $problems] = $this->read($entries, $type, true, $coverOf);
         $without = array_filter($items, static fn (WpItem $item): bool => $item->coverUrl === null && array_key_exists($item->id, $coverOf));
@@ -369,6 +377,7 @@ final class WpRest
                 throw new WpReadRefused(WpReadProblem::OutOfTime);
             }
             $this->requests--;
+            $this->made++;
             try {
                 $response = $this->http->get(
                     $this->address($path, $query),

@@ -18,7 +18,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
-final class GetWebsite extends WebsiteTool
+final class GetWebsite extends OwnWebsiteTool
 {
     #[\Override]
     protected string $name = 'get_website';

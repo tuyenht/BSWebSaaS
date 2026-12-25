@@ -35,6 +35,9 @@ final readonly class OldMarkup
     /** The addresses a link may lead to: a web page, a place on this one or a path, a phone number. */
     private const string LINK = '~\A(?:https?://|tel:|(?![^/?#:]*+:))~i';
 
+    /** The addresses a picture may have: a file on the web, or a path. */
+    private const string PICTURE = '~\A(?:https?://|(?![^/?#:]*+:))~i';
+
     /** @return list<string>|OldHtmlLimit the pieces in their order, or the limit the text passes */
     public static function pieces(string $html): array|OldHtmlLimit
     {
@@ -42,11 +45,15 @@ final readonly class OldMarkup
         if ($body instanceof OldHtmlLimit) {
             return $body;
         }
+        /** @var list<string> $pieces */
         $pieces = [];
         /** @var list<array{string, string|null}> $run the texts since the last block ended, each with the link it is in */
         $run = [];
+        /** @var list<string> $open */
         $open = [];
+        /** @var string|null $heading */
         $heading = null;
+        /** @var Element|null $link */
         $link = null;
         $end = static function () use (&$pieces, &$run, &$open, &$heading): void {
             $text = self::inline($run);
@@ -109,6 +116,28 @@ final readonly class OldMarkup
         $end();
 
         return $pieces;
+    }
+
+    /**
+     * The pictures of the text in their order, without those written into the page itself (data:).
+     *
+     * @return list<array{address: string, alt: string}>|OldHtmlLimit
+     */
+    public static function pictures(string $html): array|OldHtmlLimit
+    {
+        $body = OldHtml::body($html);
+        if ($body instanceof OldHtmlLimit) {
+            return $body;
+        }
+        $pictures = [];
+        foreach ($body->querySelectorAll('img[src]') as $image) {
+            $address = (string) OldText::clean($image->getAttribute('src'), OldText::ADDRESS);
+            if ($address !== '' && preg_match(self::PICTURE, $address) === 1) {
+                $pictures[] = ['address' => $address, 'alt' => (string) OldText::clean($image->getAttribute('alt'), OldText::TITLE)];
+            }
+        }
+
+        return $pictures;
     }
 
     /**

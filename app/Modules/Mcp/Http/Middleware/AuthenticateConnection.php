@@ -65,7 +65,7 @@ final readonly class AuthenticateConnection
 
         $needed = $this->scopeOf($request);
         if ($needed !== null && ! in_array($needed, $connection->scopes, true)) {
-            return $this->answer(new OAuthRefusal('insufficient_scope', 'This connection was not allowed to use this tool. Connect again and allow it.', 403), $ulid, [...$connection->scopes, $needed]);
+            return $this->answer(new OAuthRefusal('insufficient_scope', 'This connection was not allowed to do this. Connect again and allow it.', 403), $ulid, [...$connection->scopes, $needed]);
         }
 
         $connection->putOn($request);
@@ -74,18 +74,23 @@ final readonly class AuthenticateConnection
     }
 
     /**
-     * The scope of the tool this call names, read from the same bytes in the same way as the server does after
-     * this. Null for every other call: a body the server does not take, or a tool it does not have.
+     * The scope of the tool or prompt this call names, read from the same bytes in the same way as the server
+     * does after this. Null for every other call: a body the server does not take, or a name it does not have.
      */
     private function scopeOf(Request $request): ?string
     {
         $call = json_decode($request->getContent(), true);
-        if (! is_array($call) || ($call['method'] ?? null) !== 'tools/call' || ! is_array($call['params'] ?? null)) {
+        if (! is_array($call) || ! is_array($call['params'] ?? null)) {
             return null;
         }
-        $tool = $call['params']['name'] ?? null;
+        $name = $call['params']['name'] ?? null;
+        $scopes = match ($call['method'] ?? null) {
+            'tools/call' => WebsiteServer::SCOPES,
+            'prompts/get' => WebsiteServer::PROMPTS,
+            default => [],
+        };
 
-        return is_string($tool) ? WebsiteServer::SCOPES[$tool] ?? null : null;
+        return is_string($name) ? $scopes[$name] ?? null : null;
     }
 
     /** @throws OAuthRefusal */

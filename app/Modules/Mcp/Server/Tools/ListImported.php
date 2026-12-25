@@ -20,7 +20,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
-final class ListImported extends WebsiteTool
+final class ListImported extends OwnWebsiteTool
 {
     private const array KINDS = ['page', 'post', 'media', 'redirect'];
 
