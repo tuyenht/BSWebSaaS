@@ -24,22 +24,27 @@
      close it with the menu button (the open drawer covers it for touch and mouse, as in the
      design). Opening the theme panel closes the drawer, and so does a link that starts opening another
      page (bs-nav-start, admin-nav-loading.js), so the «Đang mở trang…» layer shows. The closed drawer is
-     inert. `open` resets when the width crosses 1024px. --}}
+     inert. `mobile` (below 1024px) comes from the menu itself (admin-menu-layouts.js), which closes the drawer
+     when the width crosses that line. --}}
 <div x-data="{
         open: false,
         mobile: false,
-        unlisten: null,
+        {{-- two columns, where it does not stand beside the page: the second column shown over the page, and the button that opened it (admin-menu-layouts.js) --}}
+        column: false,
+        from: null,
+        {{-- two columns: the chosen entry's list is in sight --}}
+        listed: false,
+        {{-- what the top bar's menu button opens and closes from 1024px: the full menu, or in two columns the second column --}}
+        get menuShown() {
+            const look = this.$store.adminTheme;
+            return look.state.layout === 'twocolumn' ? this.listed : ! look.folded;
+        },
         init() {
             const root = this.$el;
-            const lg = window.matchMedia('(min-width: 64rem)');
-            const sync = () => { this.mobile = ! lg.matches; this.open = false; };
-            sync();
-            lg.addEventListener('change', sync);
-            // wire:navigate swaps the page: drop the listener with the component.
-            this.unlisten = () => lg.removeEventListener('change', sync);
             this.$watch('$store.adminTheme.open', (value) => {
                 if (value) {
                     this.open = false;
+                    this.column = false;
                 }
             });
             this.$watch('open', (value) => {
@@ -48,10 +53,12 @@
                 }
             });
         },
-        destroy() {
-            this.unlisten?.();
-        },
         close() {
+            if (this.column) {
+                this.column = false;
+                this.$nextTick(() => this.from?.focus());
+                return;
+            }
             if (! this.open) {
                 return;
             }
@@ -62,16 +69,34 @@
      @keydown.escape.window="close()" @bs-nav-start.window="close()" class="admin-shell-wrapper min-h-screen">
 
     {{-- Mobile overlay --}}
-    <div x-show="open" @click="close()" x-cloak
+    <div x-show="open || column" @click="close()" x-cloak :class="{ 'lg:hidden': ! column }"
          x-transition:enter="transition-opacity duration-150 motion-reduce:transition-none" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100"
          x-transition:leave="transition-opacity duration-150 motion-reduce:transition-none" x-transition:leave-start="opacity-100" x-transition:leave-end="opacity-0"
          class="fixed inset-0 z-30 bg-gray-900/40 lg:hidden"></div>
 
     {{-- Sidebar (Velzon dark vertical). `admin-sidebar` is the [data-layout-position] flip hook. --}}
+    @php
+        // Two columns: the menu's entries as icons, the chosen entry's own list beside them. The open page's entry is
+        // chosen; when it has no list, there is no second column on that page until the member asks for one.
+        $menuEntries = collect($navSections)->flatMap(fn ($section) => $section->items);
+        $chosenGroup = $menuEntries->first(fn ($item) => $item->hasChildren() && $item->active)?->key ?? '';
+        $groupNames = $menuEntries->filter(fn ($item) => $item->hasChildren())->mapWithKeys(fn ($item) => [$item->key => $item->label])->all();
+        // The size choice (or a settings page's fold) hides the full menu, or in two columns the second column.
+        $menuFolded = ($chrome['data-sidebar-size'] ?? 'lg') === 'sm' || isset($chrome['data-sidebar-fold'])
+            || (($chrome['data-layout'] ?? 'vertical') === 'twocolumn' && $chosenGroup === '');
+    @endphp
     <aside id="admin-sidebar"
-        x-trap.noscroll.noautofocus="open && mobile"
-        :role="open && mobile ? 'dialog' : null"
-        :aria-label="open && mobile ? @js(__('admin.menu')) : null"
+        x-data="bsAdminMenu(@js($chosenGroup), @js((object) $groupNames))"
+        x-on:bs-nav-place.window="$nextTick(() => placed())"
+        x-on:bs-nav-start.window="drop = ''"
+        x-on:bs-nav-fold.window="toggleColumn($event.detail)"
+        x-on:livewire:navigating.document="unfit()"
+        @keydown.escape.window="escaped()"
+        @if ($chosenGroup !== '') data-column @endif :data-column="group !== '' ? '' : null"
+        :data-column-over="column ? '' : null"
+        x-trap.noscroll.noautofocus="(open && mobile) || column"
+        :role="(open && mobile) || column ? 'dialog' : null"
+        :aria-label="(open && mobile) || column ? @js(__('admin.menu')) : null"
         x-effect="$el.inert = mobile && ! open"
         class="admin-sidebar fixed inset-y-0 left-0 z-40 flex w-(--sidebar-width) flex-col bg-sidebar-bg text-sidebar-fg transition-all duration-200 motion-reduce:transition-none"
         :class="{
@@ -87,6 +112,17 @@
                 <x-bs-admin::brand-logo />
             </a>
         </div>
+
+        {{-- Two columns: what stands above the chosen entry's list: the full logo in the top bar's height and the entry's
+             name, which its list carries too. Over the page the column lies on the menu button: a second press on that spot
+             closes it. The rail's icons name themselves in one bubble (hover and focus). --}}
+        <div class="nav-column" @click="column && close()" aria-hidden="true">
+            <div class="nav-column-logo">
+                <a href="{{ route('admin.dashboard') }}" wire:navigate data-nav-warm data-nav-title="{{ __('admin.dashboard') }}" tabindex="-1"><x-bs-admin::brand-logo /></a>
+            </div>
+            <p class="nav-column-title" x-text="names[group] ?? ''">{{ $groupNames[$chosenGroup] ?? '' }}</p>
+        </div>
+        <span class="nav-tip rounded bg-gray-900 px-2 py-1 text-caption text-white shadow-card" x-show="tip !== ''" x-cloak x-text="tip" :style="{ top: tipTop + 'px', left: tipLeft + 'px' }" aria-hidden="true"></span>
 
         {{-- Nav: Velzon grouped visual on the dynamic, RBAC/tenant-scoped $navItems --}}
         @php
@@ -109,14 +145,16 @@
             // page itself, "true" on a screen below it (a post being edited, under its list).
             $currentRow = 'text-sidebar-fg-active bg-sidebar-active shadow-[inset_3px_0_0_var(--color-sidebar-fg-active)]';
         @endphp
-        <nav class="flex-1 overflow-y-auto px-3 py-3"
+        <nav id="admin-nav" class="flex-1 overflow-y-auto px-3 py-3"
              x-data="bsAdminNav(@js($activeGroup), @js($currentRow))"
              data-active-group="{{ $activeGroup }}"
              x-on:livewire:navigated.document="openGroup = current = $el.dataset.activeGroup"
              x-on:bs-nav-place.window="place($event.detail)"
              x-on:livewire:navigating.document="leaving()"
              x-on:pagehide.window="leaving()"
-             @scroll="scrolled()">
+             @pointerover="name($event)" @pointerleave="tip = ''" @focusin="name($event)"
+             @keydown="keys($event)" @focusout="tip = ''; blurred($event)" @click="pressed($event)" @click.outside="drop = ''"
+             @scroll="tip = ''; scrolled()">
             {{-- wire:navigate draws a new sidebar on every page: it starts where the reader left the
                  old one, with the current page's link in view (resources/js/admin-nav.js). The
                  listeners sit on the element, so they leave with it instead of piling up on the document. --}}
@@ -133,9 +171,11 @@
                 </p>
                 @php $firstHeading = false; @endphp
             @endif
-            <ul class="space-y-1" @if ($section->label !== null) aria-labelledby="admin-nav-{{ $section->key }}" @endif>
+            <ul class="space-y-1" data-nav-list="{{ $section->key }}" @if ($section->label !== null) aria-labelledby="admin-nav-{{ $section->key }}" @endif>
                 @foreach ($section->items as $item)
-                    <li>
+                    <li data-nav-top="{{ $item->key }}" data-nav-home="{{ $section->key }}"
+                        @if ($item->hasChildren() && $item->key === $chosenGroup) data-chosen @endif
+                        @if ($item->hasChildren()) :data-chosen="group === '{{ $item->key }}' ? '' : null" :data-drop="drop === '{{ $item->key }}' ? '' : null" @pointerenter="hover($event, '{{ $item->key }}')" @pointerleave="unhover($event)" @endif>
                         @if ($item->hasChildren())
                             <div>
                                 {{-- Reference state script (_vertical.scss 85-123): an EXPANDED group brightens
@@ -143,9 +183,13 @@
                                      group), and the ACTIVE group keeps its arrow rotated down + bright even while
                                      the accordion has another group open (.collapsed.active::after stays at 90°). --}}
                                 <button type="button" aria-label="{{ $item->label }}"
-                                        @click="openGroup = (openGroup === '{{ $item->key }}' ? '' : '{{ $item->key }}')"
+                                        @click="press('{{ $item->key }}', $el)"
+                                        {{-- a plain heading inside «Khác»: its list carries the name --}}
+                                        :disabled="flat('{{ $item->key }}')" :aria-hidden="flat('{{ $item->key }}') ? 'true' : null"
+                                        {{-- «true», never «page»: the entry inside is the page. Said only in the two other layouts, while the list that holds it is not in sight --}}
+                                        :aria-current="hiddenHere('{{ $item->key }}') ? 'true' : null"
                                         aria-expanded="{{ $item->key === $activeGroup ? 'true' : 'false' }}"
-                                        :aria-expanded="openGroup === '{{ $item->key }}'"
+                                        :aria-expanded="expanded('{{ $item->key }}')"
                                         {{-- The current page's group (design board 01, barOn): while it is open its
                                              child link carries the bar, so the group row only turns bold and bright —
                                              one marked row, not two. Closed (another group opened) it takes the bar
@@ -167,9 +211,9 @@
                                          reference screenshot, 12px lands the same visual arrow size. --}}
                                     {{-- The server draws the open group as Alpine will (arrow down, links shown), so the
                                          first paint already has its final shape: nothing below it moves when Alpine starts. --}}
-                                    <x-bs-admin::icon name="arrow-right-s" :class="'sidebar-label size-[calc(0.9375rem+var(--user-text-boost))] shrink-0 transition-transform'.($item->active ? ' rotate-90' : '')" ::class="{ 'rotate-90': openGroup === '{{ $item->key }}' || current === '{{ $item->key }}' }" />
+                                    <x-bs-admin::icon name="arrow-right-s" :class="'nav-caret sidebar-label size-[calc(0.9375rem+var(--user-text-boost))] shrink-0 transition-transform'.($item->active ? ' rotate-90' : '')" ::class="{ 'rotate-90': openGroup === '{{ $item->key }}' || current === '{{ $item->key }}' }" />
                                 </button>
-                                <ul x-show="openGroup === '{{ $item->key }}'" @if ($item->key !== $activeGroup) x-cloak @endif class="mt-1 space-y-0.5 ps-4">
+                                <ul x-show="openGroup === '{{ $item->key }}'" @if ($item->key !== $activeGroup) x-cloak @endif aria-label="{{ $item->label }}" class="mt-1 space-y-0.5 ps-4">
                                     @foreach ($item->children as $child)
                                         <li>
                                             <a href="{{ $child->url }}" wire:navigate @unless ($child->active) data-nav-warm @endunless @if ($child->active) aria-current="{{ $child->ariaCurrent() }}" @endif
@@ -195,7 +239,7 @@
                                 <span class="sidebar-label">{{ $item->label }}</span>
                                 @if ($item->badge !== null)
                                     {{-- Work waiting on this person; hidden with the labels when the rail collapses. --}}
-                                    <span class="sidebar-label ml-auto rounded-full bg-danger px-1.5 py-0.5 text-caption font-bold leading-none text-white">{{ $item->badge }}</span>
+                                    <span class="nav-badge sidebar-label ml-auto rounded-full bg-danger px-1.5 py-0.5 text-caption font-bold leading-none text-white">{{ $item->badge }}</span>
                                 @endif
                             </a>
                         @endif
@@ -203,6 +247,19 @@
                 @endforeach
             </ul>
             @endforeach
+            {{-- Horizontal: the entries that do not fit the row move in here (admin-menu-layouts.js). --}}
+            <div class="nav-more" data-nav-more data-nav-top="+more" hidden :data-drop="drop === '+more' ? '' : null"
+                 @pointerenter="hover($event, '+more')" @pointerleave="unhover($event)">
+                <button type="button" @click="toggleDrop('+more')" aria-expanded="false" :aria-expanded="drop === '+more'" :aria-current="moreHere && drop !== '+more' ? 'true' : null" :class="{ 'is-trail font-semibold': moreHere }"
+                        class="flex min-h-control cursor-pointer items-center py-2.5 text-body font-medium transition-colors any-pointer-coarse:min-h-hit">
+                    <x-bs-admin::icon name="ri-more-2-fill" class="size-5 shrink-0" />
+                    <span>{{ __('admin.nav_more') }}</span>
+                    {{-- the work waiting on the entries that moved in here --}}
+                    <span data-nav-more-badge hidden class="nav-badge rounded-full bg-danger px-1.5 py-0.5 text-caption font-bold leading-none text-white"></span>
+                    <x-bs-admin::icon name="arrow-right-s" class="nav-caret size-[calc(0.9375rem+var(--user-text-boost))] shrink-0 transition-transform" />
+                </button>
+                <ul x-cloak></ul>
+            </div>
         </nav>
     </aside>
 
@@ -226,8 +283,12 @@
                     <x-bs-admin::icon name="menu" class="size-5" />
                 </span>
             </button>
-            <button type="button" @click="$store.adminTheme.toggleSidebar()" aria-label="{{ __('admin.collapse_menu') }}"
-                    class="hidden size-control any-pointer-coarse:size-hit place-items-center rounded text-topbar-fg transition-colors hover:bg-topbar-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-topbar-fg lg:grid">
+            <button type="button" @click="$store.adminTheme.state.layout === 'twocolumn' ? $dispatch('bs-nav-fold', $el) : $store.adminTheme.toggleSidebar()"
+                    aria-label="{{ $menuFolded ? __('admin.expand_menu') : __('admin.collapse_menu') }}" :aria-label="menuShown ? @js(__('admin.collapse_menu')) : @js(__('admin.expand_menu'))"
+                    aria-controls="admin-nav" aria-expanded="{{ $menuFolded ? 'false' : 'true' }}" :aria-expanded="menuShown ? 'true' : 'false'"
+                    {{-- two columns: a menu with no list has no second column to open --}}
+                    @if ($groupNames === []) data-no-lists @endif
+                    class="topbar-fold hidden size-control any-pointer-coarse:size-hit place-items-center rounded text-topbar-fg transition-colors hover:bg-topbar-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-topbar-fg lg:grid">
                 <x-bs-admin::icon name="menu" class="size-5" />
             </button>
 

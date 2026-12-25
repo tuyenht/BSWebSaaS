@@ -71,6 +71,7 @@ import './admin-session.js';
 // The topbar search box: the placeholder that fits, the phone-width magnifier (Alpine.data 'bsTopSearch').
 import './admin-top-search.js';
 import './admin-nav.js';
+import './admin-menu-layouts.js';
 // The settings frame's section menu: its search box and the phone list page (Alpine.data 'bsSetNav').
 import './admin-settings-nav.js';
 // A button that brings a switch further down the page into view and focuses it (window.bsShowSwitch).
@@ -434,6 +435,13 @@ document.addEventListener('alpine:init', () => {
         onSettings: document.querySelector('[data-set-shell]') !== null,
         unfolded: false,
 
+        // From 1024px the horizontal menu has no side column to size, colour or fill with a picture.
+        desk: window.matchMedia?.('(min-width: 64rem)').matches ?? true,
+
+        get sideHeld() {
+            return this.desk && this.state.layout === 'horizontal';
+        },
+
         get folded() {
             return this.state.sidebar_size === 'sm' || (this.onSettings && !this.unfolded);
         },
@@ -571,15 +579,40 @@ document.addEventListener('alpine:init', () => {
 
     window.Alpine.store('adminTheme').retryPending();
 
+    const desk = window.matchMedia?.('(min-width: 64rem)');
+    desk?.addEventListener('change', () => (window.Alpine.store('adminTheme').desk = desk.matches));
+
     // "Theo máy": theme-boot repaints <html> on a device switch (its listener is the earlier one);
     // the store reads it again, so the top bar's light/dark button shows what the page shows.
     window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', () => window.Alpine.store('adminTheme')._read());
+});
+
+// A page from Livewire's own copy (Back and Forward) brings back the look <html> had when the reader left it:
+// a choice made on a later page would be undone. What <html> shows just before the swap goes back over it.
+const lookAttributes = () => [...Object.values(themeConfig().axes).map((spec) => spec.attr), 'data-scheme-auto', 'data-contrast-auto'];
+let fromCopy = false;
+let lookBefore = null;
+document.addEventListener('livewire:navigate', (event) => {
+    fromCopy = event.detail?.cached === true;
+    lookBefore = null;
+});
+document.addEventListener('livewire:navigating', () => {
+    const html = document.documentElement;
+    lookBefore = fromCopy ? lookAttributes().map((name) => [name, html.getAttribute(name)]) : null;
 });
 
 // The page wire:navigate brings in (also fires on the first load) writes the server's attributes on
 // <html>: a choice still being saved goes back over them, the device decides its two again, the store
 // reads what shows, and the settings fold follows.
 document.addEventListener('livewire:navigated', () => {
+    for (const [name, value] of lookBefore ?? []) {
+        if (value === null) {
+            document.documentElement.removeAttribute(name);
+        } else {
+            document.documentElement.setAttribute(name, value);
+        }
+    }
+    lookBefore = null;
     window.__adminPendingLook?.();
     window.__adminSchemeAuto?.();
     window.__adminContrastAuto?.();

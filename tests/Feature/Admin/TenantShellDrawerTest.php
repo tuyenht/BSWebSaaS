@@ -43,14 +43,14 @@ it('wires the phone drawer for keyboard, screen readers and touch', function ():
         ->and((string) $shell->getAttribute('x-data'))->toContain('#admin-sidebar nav :is(a[href], button)');
 
     $aside = tenantShellOne($dom, 'aside#admin-sidebar');
-    expect($aside->getAttribute('x-trap.noscroll.noautofocus'))->toBe('open && mobile')
+    expect($aside->getAttribute('x-trap.noscroll.noautofocus'))->toBe('(open && mobile) || column') // the drawer below 1024px, or the second column laid over the page
         ->and(array_filter($aside->getAttributeNames(), fn (string $name): bool => str_contains($name, 'aria-modal')))->toBe([])
-        ->and($aside->getAttribute(':role'))->toBe("open && mobile ? 'dialog' : null")
+        ->and($aside->getAttribute(':role'))->toBe("(open && mobile) || column ? 'dialog' : null")
         ->and((string) $aside->getAttribute(':aria-label'))->toContain(__('admin.menu'))
         ->and($aside->getAttribute('x-effect'))->toBe('$el.inert = mobile && ! open')
         ->and(explode(' ', (string) $aside->getAttribute('class')))->toContain('motion-reduce:transition-none');
 
-    $overlay = tenantShellOne($dom, 'div.admin-shell-wrapper > div[x-show="open"]');
+    $overlay = tenantShellOne($dom, 'div.admin-shell-wrapper > div[x-show="open || column"]');
     expect($overlay->getAttribute('@click'))->toBe('close()')
         ->and((string) $overlay->getAttribute('x-transition:enter'))->toContain('motion-reduce:transition-none');
 

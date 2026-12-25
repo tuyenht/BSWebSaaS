@@ -73,6 +73,15 @@
                 </div>
             </div>
 
+            @unless ($planeIsPlatform)
+                <div>
+                    <h3 id="cz-layout-h" class="cz-h">{{ __('admin.look_layout') }}</h3>
+                    <p id="cz-layout-d" class="cz-d">{{ __('admin.look_layout_desc') }}</p>
+                    <x-bs-admin::theme-option axis="layout" labelledby="cz-layout-h" aria-describedby="cz-layout-d"
+                                              :options="$named('layout', $fields['layout'])" />
+                </div>
+            @endunless
+
             <div>
                 <h3 id="cz-scheme-h" class="cz-h cz-h-solo">{{ __('admin.theme_scheme') }}</h3>
                 <x-bs-admin::theme-option axis="scheme" labelledby="cz-scheme-h"
@@ -93,6 +102,10 @@
                                               :options="['fixed' => __('admin.theme_fixed'), 'scrollable' => __('admin.look_scrolls')]" />
                 </div>
 
+                {{-- The horizontal menu has no side column: its size, colour and picture wait for the other two layouts
+                     (below 1024px the drawer still wears them, so they stay free there). --}}
+                <p class="cz-note" x-show="$store.adminTheme.sideHeld" x-cloak><x-bs-admin::icon name="ri-information" class="cz-ic" /><span>{{ __('admin.look_side_note') }}</span></p>
+                <fieldset class="cz-side" :disabled="$store.adminTheme.sideHeld">
                 <div>
                     <h3 id="cz-size-h" class="cz-h">{{ __('admin.look_sidebar_width') }}</h3>
                     <p id="cz-size-d" class="cz-d">{{ __('admin.theme_sidebar_size_desc') }}</p>
@@ -113,6 +126,7 @@
                     <x-bs-admin::theme-option axis="sidebar_image" labelledby="cz-image-h" aria-describedby="cz-image-d"
                                               :options="['none' => __('admin.theme_image_none')] + $named('sidebar_image', array_slice($fields['sidebar_image'], 1))" />
                 </div>
+                </fieldset>
 
                 <div>
                     <h3 id="cz-topbar-h" class="cz-h cz-h-solo">{{ __('admin.look_topbar') }}</h3>
