@@ -176,7 +176,7 @@ it('puts the same line under the Google card button in place of its reason line'
             ->and($line['text'])->toBe($sentence)
             ->and($line['markup'])->toContain('role="status"')
             ->and(str_contains($line['markup'], '<a '))->toBe($link)
-            ->and(awoButton($html, 'data-seo-ask'))->toContain('aria-describedby="entry-seo-ai-out"')
+            ->and(awoButton($html, 'data-seo-ask'))->toContain('aria-describedby="entry-seo-ai-out"')->toContain('title="'.e($sentence).'"')
             ->and($html)->toMatch('/id="entry-seo-ai-why" data-seo-why[^>]*x-cloak/');
     });
 })->with([
@@ -208,11 +208,14 @@ it('adds and removes the lines when the editor learns a new balance', function (
 
         awoWords(100);
         $c->call('suggestSeo');
-        expect($c->html())->toContain('id="lb-ai-out"')->toContain('id="entry-seo-ai-out"');
+        expect($c->html())->toContain('id="lb-ai-out"')->toContain('id="entry-seo-ai-out"')
+            ->and(awoButton($c->html(), 'data-ai-translate'))->toContain('aria-disabled="true"');
 
+        // some words again: neither line stays, and the translate button may be pressed
         awoWords(90);
         $c->call('suggestSeo');
-        expect($c->html())->not->toContain('data-ai-words-out');
+        expect($c->html())->not->toContain('data-ai-words-out')
+            ->and(awoButton($c->html(), 'data-ai-translate'))->not->toBe('')->not->toContain('aria-disabled="true"')->not->toContain(AWO_BUY);
     });
 });
 

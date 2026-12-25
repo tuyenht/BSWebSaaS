@@ -419,6 +419,12 @@ trait TranslatesWithAi
             return;
         }
         $out = $state['left'] <= 0 ? $this->aiWordsOut() : null;
+        if ($out === null && ($this->aiBar['out'] ?? null) !== null) {
+            // words again: the button may run once more, or has another reason not to
+            $this->aiRefreshBar();
+
+            return;
+        }
         $this->aiBar = ['left' => $state['left'], 'out' => $out, ...self::aiQuotaWords($state)] + $this->aiBar;
         if ($out !== null) {
             $this->aiBar['why'] = AiWordsShort::out($out['may']);

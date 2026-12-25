@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\Ai\AiSeoRun;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Ai\AiWordsShort;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
@@ -195,18 +196,23 @@ trait SuggestsSeoPair
         $left = (int) $this->seoAiLeft;
         $units = AiSeoRun::units();
         $short = $left < $units ? AiSeoRun::short($left) : null;
+        // no word at all: the line that says so takes the place of the reason under the button, and its tip says the same
+        $out = $left <= 0 ? $this->aiWordsOut() : null;
         $tip = Cast::string(__('entries.seo_ai.tip', ['need' => AiSeoRun::number($units), 'left' => AiSeoRun::number(max(0, $left - $units))]));
         $this->seoAi = [
             'off' => null,
             'short' => $short,
-            'shortTip' => $short === null ? '' : $short.' '.Cast::string(__('entries.seo_ai.buy')),
+            'shortTip' => match (true) {
+                $short === null => '',
+                $out !== null => AiWordsShort::out($out['may']),
+                default => $short.' '.Cast::string(__('entries.seo_ai.buy')),
+            },
             'fill' => $tip.' '.Cast::string(__('entries.seo_ai.tip_fill', $words)),
             'again' => $tip.' '.Cast::string(__('entries.seo_ai.tip_again')),
             'quota' => Cast::string(__('entries.ai.quota', ['left' => AiSeoRun::number($left)])),
             'quotaTip' => $this->seoAiQuotaTip,
             'blank' => $blank,
-            // no word at all: the line that says so takes the place of the reason under the button
-            'out' => $left <= 0 ? $this->aiWordsOut() : null,
+            'out' => $out,
         ];
     }
 
