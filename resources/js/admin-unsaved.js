@@ -170,6 +170,7 @@ export function unsavedDialog(cfg) {
     let typedField = null;
     // set when the screen's record is gone (moved to the Trash): leaving then asks nothing
     let released = false;
+    const guardAgain = () => (released = false); // the next page could not be opened: what is typed here counts again
     const release = () => {
         released = true;
     };
@@ -263,6 +264,7 @@ export function unsavedDialog(cfg) {
             }
             off = guardLeave({ dirty: () => this.dirty(), ask: (goOn, url) => this.ask(goOn, url) });
             window.addEventListener('admin-editor-leave', release);
+            window.addEventListener('bs-nav-stay', guardAgain);
         },
 
         destroy() {
@@ -270,6 +272,7 @@ export function unsavedDialog(cfg) {
                 off();
             }
             window.removeEventListener('admin-editor-leave', release);
+            window.removeEventListener('bs-nav-stay', guardAgain);
             if (typeof offHook === 'function') {
                 offHook();
             }

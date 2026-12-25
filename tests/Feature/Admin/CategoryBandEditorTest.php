@@ -21,6 +21,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Rendering\LayoutSlots;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Js;
 use Livewire\Livewire;
 
 /*
@@ -146,7 +147,7 @@ it('opens a hidden band empty, and saving it gives the category blocks of its ow
     beIn(1, function (): void {
         Livewire::actingAs($this->editor)->test(BandEditor::class, ['ulid' => $this->jobs->ulid, 'slot' => 'before_list'])
             ->assertSet('blocks', [])->call('addBlock', 'cta')->call('saveAndReturn')->assertHasNoErrors()
-            ->assertRedirect(route('admin.taxonomies.index', ['section' => 'tin-tuc', 'open' => $this->jobs->ulid]));
+            ->assertNoRedirect()->assertJs('window.bsLeaveTo('.Js::encode(route('admin.taxonomies.index', ['section' => 'tin-tuc', 'open' => $this->jobs->ulid])).')');
         expect(session(BandEditor::FLASH))->toBe(__('categories.band_saved_back', ['band' => __('categories.ui_band_top'), 'name' => 'Tuyển dụng']));
     });
 

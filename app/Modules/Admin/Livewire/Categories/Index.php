@@ -151,7 +151,7 @@ final class Index extends Component
         app(MenuPlace::class)->put($this->section, MenuPlace::TAXONOMY);
         $open = request()->query('open');
         $this->open = $this->isUlid($open) ? $open : '';
-        $this->flash = Cast::string(session(BandEditor::FLASH));
+        $this->flash = Cast::string(session()->pull(BandEditor::FLASH));
     }
 
     /**

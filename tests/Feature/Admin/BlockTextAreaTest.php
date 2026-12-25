@@ -449,8 +449,28 @@ it('says which block the written text of a page became, and which block became t
         // a page with nothing written yet: the new empty text is where one writes on
         $blank = tap(Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $member->id, 'meta' => []]),
             static fn (Entry $entry) => $entry->translations()->create(['locale' => 'vi', 'title' => 'Trống', 'slug' => 'trong', 'status' => 'draft', 'body' => ['blocks' => []]]));
+        $full = static fn (string $type, ?string $second = null): string => (string) json_encode([
+            ['type' => $type, 'props' => ['html' => '<p>Có chữ</p>']],
+            ...($second === null ? [['type' => 'cta', 'props' => ['heading' => 'A']]] : [['type' => $type, 'props' => ['html' => $second]]]),
+        ]);
         foreach (['richtext_html', 'richtext'] as $type) {
             $empty = blockTextOpen($member, $blank)->call('addBlock', $type);
+            expect($empty->get('proseId'))->not->toBe('')->toBe($empty->get('blocks.0.id'), $type);
+            // «Hoàn tác» to the empty text, then «Làm lại»
+            $id = $empty->get('proseId');
+            $added = (string) json_encode($empty->get('blocks'));
+            $empty->call('restoreLayout', '[]', $empty->get('layoutVersion'))->assertSet('prose', true)->assertSet('proseId', '')
+                ->call('restoreLayout', $added, $empty->get('layoutVersion'));
+            expect($empty->get('proseId'))->toBe($id, $type);
+            // a text with words of its own is never written over; the empty one beside it is the one
+            $empty->call('restoreLayout', '[]', $empty->get('layoutVersion'))->call('restoreLayout', $full($type), $empty->get('layoutVersion'))->assertSet('proseId', '');
+            $empty->call('restoreLayout', '[]', $empty->get('layoutVersion'))->call('restoreLayout', $full($type, ''), $empty->get('layoutVersion'));
+            expect($empty->get('proseId'))->toBe($empty->get('blocks.1.id'), $type);
+            // two empty texts, one of each kind: the first
+            $empty->call('restoreLayout', '[]', $empty->get('layoutVersion'))->call('restoreLayout', (string) json_encode([
+                ['type' => $type, 'props' => ['html' => '']],
+                ['type' => $type === 'richtext' ? 'richtext_html' : 'richtext', 'props' => ['html' => '']],
+            ]), $empty->get('layoutVersion'));
             expect($empty->get('proseId'))->not->toBe('')->toBe($empty->get('blocks.0.id'), $type);
         }
     });

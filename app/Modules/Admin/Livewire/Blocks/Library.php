@@ -119,7 +119,7 @@ final class Library extends Component
     /** A message the previous screen left for this one (the block editor's «Lưu & quay lại»). */
     public function mount(): void
     {
-        $flash = session(self::FLASH);
+        $flash = session()->pull(self::FLASH);
         if (is_string($flash) && $flash !== '') {
             $this->toast($flash);
         }

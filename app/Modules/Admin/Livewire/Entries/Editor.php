@@ -2353,14 +2353,19 @@ final class Editor extends Component
         }
 
         $wasProse = $this->prose;
+        $wasBlank = $wasProse && EntryProseBody::isBlank($this->bodyHtml);
         $layout = $this->normalizeBlocks($stored);
         if ($layout === [] || (count($layout) === 1 && $layout[0]['type'] === EntryProseBody::TYPE)) {
             $this->openBody($layout, whole: false);
         } else {
             $this->openLayout($layout);
             // the text comes back as the block it was; under another id by now, it is the only one of its kind
+            // (an empty text went on in a block added to it, of either kind: the first with no words of its own)
             if ($wasProse && ! in_array($this->proseId, array_map(self::idOf(...), $this->blocks), true)) {
-                $this->proseId = self::textIdIn($this->blocks, [EntryProseBody::TYPE]);
+                $this->proseId = $wasBlank
+                    ? self::idOf(array_find($this->blocks, static fn (array $block): bool => in_array($block['type'], [EntryProseBody::TYPE, EntryProseBody::PLAIN_TYPE], true)
+                        && EntryProseBody::isBlank(Cast::string(data_get($block, 'props.html')))))
+                    : self::textIdIn($this->blocks, [EntryProseBody::TYPE]);
             }
         }
         $this->lookSplit = [];
