@@ -263,6 +263,10 @@
                             'title' => '_title',
                             default => '',
                         }))
+                        // an order by price says where they stand in its own sentence
+                        .(\App\Modules\Catalog\Components\ProductGridComponent::soldOut($block['props'] ?? []) === 'last'
+                            && ! in_array($block['props']['sort'] ?? null, \App\Modules\Theme\Components\SectionProps::PRICE_SORTS, true)
+                            ? ' '.__('entries.pb.src_hint_out_of_stock_last') : '')
                     : ''])
             @if ($block['type'] === 'about' && $prop === 'image_url' && ! in_array($block['props'][$prop] ?? null, [null, '', 0], true))
                 @include('admin::livewire.entries.partials.builder.picture-frame')

@@ -15487,6 +15487,7 @@
     "entries.pb.src_hint_category_price": "仅显示下方所选分类中的产品，按访客看到的价格排列。没有价格的产品排在最后。",
     "entries.pb.src_hint_latest_price_last": "按访客看到的价格显示网站的产品。没有价格的产品排在有价格的产品之后，缺货的产品排在最后。",
     "entries.pb.src_hint_category_price_last": "仅显示下方所选分类中的产品，按访客看到的价格排列。没有价格的产品排在有价格的产品之后，缺货的产品排在最后。",
+    "entries.pb.src_hint_out_of_stock_last": "缺货的产品排在最后。",
     "entries.pb.src_hint_latest_featured": "先显示精选产品，再显示其余产品。每组中最新的在前。",
     "entries.pb.src_hint_category_featured": "仅显示下方所选分类中的产品：精选产品在前，其余产品在后。",
     "entries.pb.src_hint_latest_title": "按名称 A → Z 显示网站的产品。",

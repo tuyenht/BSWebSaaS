@@ -15487,6 +15487,7 @@
     "entries.pb.src_hint_category_price": "Shows only products in the category chosen below, by the price visitors see. Products without a price come last.",
     "entries.pb.src_hint_latest_price_last": "Shows the website's products by the price visitors see. Products without a price come after those with one, and out-of-stock products come last of all.",
     "entries.pb.src_hint_category_price_last": "Shows only products in the category chosen below, by the price visitors see. Products without a price come after those with one, and out-of-stock products come last of all.",
+    "entries.pb.src_hint_out_of_stock_last": "Out-of-stock products come last of all.",
     "entries.pb.src_hint_latest_featured": "Shows featured products first, then the rest. In each group the newest come first.",
     "entries.pb.src_hint_category_featured": "Shows only products in the category chosen below: featured ones first, then the rest.",
     "entries.pb.src_hint_latest_title": "Shows the website's products by name, A → Z.",

@@ -10,34 +10,39 @@ use Illuminate\Support\Facades\DB;
  * full. The titles of posts have the same index (entry_translations_title_icu_idx).
  *
  * Measured on PostgreSQL 17 as app_user under RLS, best of 4 (ms), 7 rows, on a website of 50,000 published
- * products, 5% of them out of stock, beside 120 websites of 500; without the index -> with it:
+ * products beside 120 websites of 500; without the index -> with it, none out of stock (the usual state of a
+ * website) and 5% out of stock:
  *
- *   the whole website                            91 -> 0.3
- *   the whole website, out of stock last        151 -> 0.6
- *   the whole website, past the first 20         69 -> 0.4
- *   a category of 20,000                         70 -> 0.4
- *   a category of 20,000, out of stock last      78 -> 30
- *   a category of 5,000                          24 -> 19
- *   a category of 5,000, out of stock last       45 -> 48
- *   a category of 37                            0.8 -> 0.7
+ *                                                    none         5%
+ *   the whole website                           58 -> 0.2  55 -> 0.2
+ *   the whole website, out of stock last        64 -> 0.3  57 -> 0.3
+ *   the whole website, past the first 20        58 -> 0.7  61 -> 0.4
+ *   a category of 20,000                        52 -> 0.5  51 -> 0.4
+ *   a category of 20,000, out of stock last     49 -> 0.5  59 -> 0.5
+ *   a category of 20,000, past the first 20      49 -> 13   52 -> 14
+ *   a category of 5,000                          42 -> 15   47 -> 13
+ *   a category of 5,000, out of stock last       28 -> 16   25 -> 15
+ *   a category of 5,000, past the first 20       48 -> 56   41 -> 51
+ *   a category of 37                           0.8 -> 1.4 1.3 -> 1.1
  *
- * In a category of 5,000 the planner may read the category and sort it instead: 14 to 72 with the index, and 17 to
- * 93 past the first 20, where the run without it took 31.
+ * "Out of stock last" costs what the list costs without it because the block reads those products only when the
+ * others leave room (ProductGridComponent::inParts); read each time, they took 67 on the whole website with none out
+ * of stock, since a read that finds nothing never fills up. In a category of 5,000 the planner may read the category
+ * and sort it instead of walking the names.
  *
- * "Featured first" and "out of stock last" walk the indexes that were there. "Featured first" takes up to 38 ms on
- * the whole website and up to 113 in a category; slowest is a category of 5,000 with those out of stock last and the
- * first 20 skipped. Two more indexes were tried and left out, because each makes other lists slower:
+ * "Featured first" and "out of stock last" walk the indexes that were there. "Featured first" with none featured
+ * takes 8 to 10 on the whole website, and at most 46 in a category (one of 5,000, those out of stock last, past the
+ * first 20). An index of the featured products by date, (site_id, status, published_at, id) where is_featured, was
+ * left out on these measurements: no list without it is slow, each website would pay for it at every write, and a
+ * category of a website with most products featured gets slower. Without it -> with it, percent featured / out:
  *
- *   featured products by date, without -> with it (two runs each)
- *     whole website, none featured                                    8-19 -> 0.2-1.2
- *     the slowest list above, none featured, 5% out of stock         54-80 -> 35-41
- *     a category of 20,000, last, past 20, 5% featured, 5% out       54-61 -> 39-42
- *     the same list, 90% featured, 90% out                           42-46 -> 105-149
- *     a category of 5,000, 90% featured, 90% out                       1-2 -> 34-36
- *   out of stock by date, without -> with it
- *     a category of 5,000, last, 5% out of stock                        27 -> 8
- *     the same list, 90% out of stock                                  1-2 -> 38
- *     a category of 20,000, last, 5% out of stock                        1 -> 13
+ *   the whole website, 0 / 0                                      8 -> 0.3
+ *   a category of 5,000, 0 / 0                                   11 -> 0.9
+ *   a category of 5,000, last, past the first 20, 0 / 0          46 -> 21
+ *   the same list, 0 / 5                                         46 -> 39
+ *   a category of 20,000, last, past the first 20, 5 / 5         21 -> 14
+ *   a category of 5,000, 90 / 90                                0.9 -> 29
+ *   the same category, last, 90 / 90                            0.7 -> 15
  *
  * Size (110,000 names, table 12 MB): 7 MB. Write cost: one entry for each name saved; a product edited without its
  * name writes nothing here.

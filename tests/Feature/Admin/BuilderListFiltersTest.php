@@ -291,6 +291,45 @@ it('says where products without a price and those out of stock stand in an order
     });
 })->with(['latest', 'category']);
 
+it('adds where products out of stock stand to every order but those by price, which say it themselves', function (array $props, string $hint, bool $added): void {
+    app(Tenancy::class)->enter(1, function () use ($props, $hint, $added): void {
+        blfCommerce();
+        $line = __('entries.pb.src_hint_out_of_stock_last');
+        $c = blfBuilder('product_grid', $props + ['taxonomy_key' => blfCategory()])->assertDontSee($line)
+            ->set('blocks.0.props.out_of_stock', 'last')->assertSee(__($hint).($added ? ' '.$line : ''));
+        if (! $added) {
+            $c->assertDontSee($line);
+        }
+        $c->set('blocks.0.props.out_of_stock', 'hide')->assertDontSee($line);
+    });
+})->with([
+    'newest' => [['sort' => 'newest'], 'entries.pb.src_hint_latest', true],
+    'no order saved' => [[], 'entries.pb.src_hint_latest', true],
+    'oldest' => [['sort' => 'oldest'], 'entries.pb.src_hint_latest_oldest', true],
+    'featured first' => [['sort' => 'featured'], 'entries.pb.src_hint_latest_featured', true],
+    'a category by name' => [['sort' => 'title', 'source' => 'category'], 'entries.pb.src_hint_category_title', true],
+    'dearest first' => [['sort' => 'price_desc'], 'entries.pb.src_hint_latest_price_last', false],
+    'picked by hand' => [['source' => 'picked'], 'entries.pb.src_hint_picked', false],
+]);
+
+it('lets a press on the choice shown for a value that is none of the three write it, so the block saves again', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        blfCommerce();
+        $press = 'wire:click="$set(\'blocks.0.props.out_of_stock\', \'show\')"';
+        // one press of a radio that is ticked already is a click, not a change
+        $c = blfBuilder('product_grid', ['out_of_stock' => 'gone']);
+        expect(substr_count($c->html(), $press))->toBe(1)
+            ->and(preg_match('/<input type="radio"[^>]*value="show"[^>]*'.preg_quote($press, '/').'/', $c->html()))->toBe(1);
+
+        $c->set('blocks.0.props.out_of_stock', 'show')->assertDontSeeHtml($press);
+        expect(blfStock($c))->toBe(['show' => true, 'last' => false, 'hide' => false])
+            ->and(Validator::make(['blocks' => $c->get('blocks')], ['blocks' => [app(ValidPageJson::class)]])->passes())->toBeTrue();
+
+        // nothing to write for a block that has not chosen
+        blfBuilder('product_grid', [])->assertDontSeeHtml($press);
+    });
+});
+
 it('names the order by title of an article list the same in its choice and its sentence', function (string $locale, string $words): void {
     expect(__('entries.opt_sort_title', [], $locale))->toContain($words)
         ->and(__('entries.pb.src_hint_posts_category_title', [], $locale))->toContain($words);

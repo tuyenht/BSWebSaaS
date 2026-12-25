@@ -157,6 +157,25 @@ it('draws one list from its parts, whatever is chosen together, and skips and cu
     });
 })->with(['newest', 'oldest', 'price_asc', 'price_desc', 'featured', 'title']);
 
+it('fills a list the products in stock leave room in with those out of stock, also when it starts among the first', function (string $sort, array $whole): void {
+    pgoSeed();
+    app(Tenancy::class)->enter(1, function () use ($sort, $whole): void {
+        pgoMode('commerce');
+        $props = ['sort' => $sort, 'out_of_stock' => 'last'];
+
+        // five are in stock: a list they fill to the last place, one they do not, one across the border, one past it
+        expect(pgoDrawn(['limit' => 5] + $props))->toBe(array_slice($whole, 0, 5))
+            ->and(pgoDrawn(['limit' => 6] + $props))->toBe(array_slice($whole, 0, 6))
+            ->and(pgoDrawn(['offset' => 3, 'limit' => 4] + $props))->toBe(array_slice($whole, 3, 4))
+            ->and(pgoDrawn(['offset' => 6, 'limit' => 4] + $props))->toBe(array_slice($whole, 6, 4));
+    });
+})->with([
+    'newest' => ['newest', [7, 3, 2, 10, 6, 5, 9, 1, 4, 8]],
+    'cheapest' => ['price_asc', [10, 2, 3, 6, 7, 5, 8, 1, 4, 9]],
+    'featured' => ['featured', [7, 6, 3, 2, 10, 1, 4, 5, 9, 8]],
+    'by name' => ['title', [6, 3, 2, 10, 7, 1, 9, 4, 8, 5]],
+]);
+
 it('says there is more only when the parts together hold more', function (): void {
     pgoSeed();
     app(Tenancy::class)->enter(1, function (): void {

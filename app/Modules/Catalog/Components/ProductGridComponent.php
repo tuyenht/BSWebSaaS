@@ -23,6 +23,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Facades\DB;
 
 /**
  * A DATA-BOUND grid of published catalog products, rendered as cards (image / name / summary) on the
@@ -402,9 +403,9 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
     /**
      * Each part in two: its products $first holds for, then the others.
      *
-     * @param  list<Builder<Product>>  $parts
+     * @param  non-empty-list<Builder<Product>>  $parts
      * @param  literal-string  $first  never null
-     * @return list<Builder<Product>>
+     * @return non-empty-list<Builder<Product>>
      */
     private static function split(array $parts, string $first): array
     {
@@ -421,7 +422,10 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
      * the list can reach, is one read that an index can walk; the parts are then ordered by their place, the value
      * and the id, so the rows skipped are counted over the whole list.
      *
-     * @param  list<Builder<Product>>  $parts
+     * One statement, in which a part is read only when those before it leave room. A part that holds nothing, as the
+     * products out of stock of most websites, never fills up, so its read would go through every product.
+     *
+     * @param  non-empty-list<Builder<Product>>  $parts
      * @return Builder<Product>
      */
     private function inParts(array $parts, string $sort, string $locale, bool $onSale, int $offset, int $rows, CarbonImmutable $now): Builder
@@ -429,23 +433,34 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
         $byPrice = in_array($sort, SectionProps::PRICE_SORTS, true);
         $direction = in_array($sort, ['oldest', 'price_asc', 'title'], true) ? 'asc' : 'desc';
 
-        /** @var QueryBuilder|null $placed */
-        $placed = null;
+        $reach = $offset + $rows;
+        [$named, $bindings, $listed] = [[], [], null];
         foreach ($parts as $place => $part) {
+            $reads = [];
             foreach ($byPrice ? self::byPrice($part, $onSale, $now) : [[$part, $sort === 'title' ? 'version.name' : 'products.published_at']] as [$read, $value]) {
                 if ($sort === 'title') {
                     $read->join('product_translations as version', static fn (JoinClause $join) => $join->on('version.product_id', '=', 'products.id')
                         ->on('version.site_id', '=', 'products.site_id')->where('version.locale', '=', $locale));
                 }
-                $read = self::walked($read->select(['products.id', "{$value} as sorted_by"])->selectRaw('?::int as place', [$place]), $value, $direction)
-                    ->limit($offset + $rows)->toBase();
-                $placed = $placed === null ? $read : $placed->unionAll($read);
+                $reads[] = self::walked($read->select(['products.id', "{$value} as sorted_by"])->selectRaw('?::int as place', [$place]), $value, $direction)
+                    ->limit($reach)->toBase();
             }
+            $placed = self::allOf($reads);
+            if ($listed !== null) {
+                // says nothing of a row, so it is asked once, before the part is read; and around the part, not among
+                // its own conditions, where the workers of a parallel read would be started first
+                $placed = DB::query()->fromSub($placed, 'part')
+                    ->where(static fn (QueryBuilder $query) => $query->fromSub($listed, 'earlier')->selectRaw('count(*)'), '<', $reach);
+            }
+            $named[] = "part_{$place} as ({$placed->toSql()})";
+            array_push($bindings, ...$placed->getBindings());
+            $listed = self::allOf([...($listed === null ? [] : [$listed]), DB::query()->from("part_{$place}")]);
         }
 
         $value = $sort === 'title' ? 'placed.sorted_by '.self::NAME_ORDER : 'placed.sorted_by';
 
-        return Product::query()->joinSub($placed ?? Product::query()->toBase(), 'placed', 'placed.id', '=', 'products.id')
+        return Product::query()->joinSub('with '.implode(', ', $named).' '.$listed->toSql(), 'placed', 'placed.id', '=', 'products.id')
+            ->addBinding($bindings, 'join')
             ->orderBy('placed.place')
             // products without a price are last either way
             ->orderByRaw($value.($direction === 'asc' ? ' asc' : ' desc').($byPrice ? ' nulls last' : ''))
@@ -455,12 +470,27 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
     }
 
     /**
+     * The rows of every read, as one.
+     *
+     * @param  non-empty-list<QueryBuilder>  $reads
+     */
+    private static function allOf(array $reads): QueryBuilder
+    {
+        $all = array_shift($reads);
+        foreach ($reads as $read) {
+            $all->unionAll($read);
+        }
+
+        return $all;
+    }
+
+    /**
      * The products of $query in three reads, each with the column that holds the price a visitor sees: those on sale
      * now, those at their own price and those without one (only the first when the list holds only what is on sale).
      * That price depends on the time, so no index holds it, but one holds each column.
      *
      * @param  Builder<Product>  $query
-     * @return list<array{0: Builder<Product>, 1: literal-string}>
+     * @return non-empty-list<array{0: Builder<Product>, 1: literal-string}>
      */
     private static function byPrice(Builder $query, bool $onSale, CarbonImmutable $now): array
     {

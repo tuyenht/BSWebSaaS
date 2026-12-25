@@ -15487,6 +15487,7 @@
     "entries.pb.src_hint_category_price": "下で選んだカテゴリの商品だけを、訪問者に表示される価格の順に表示します。価格のない商品は最後になります。",
     "entries.pb.src_hint_latest_price_last": "サイトの商品を、訪問者に表示される価格の順に表示します。価格のない商品は価格のある商品の後に、在庫切れの商品はいちばん最後に並びます。",
     "entries.pb.src_hint_category_price_last": "下で選んだカテゴリの商品だけを、訪問者に表示される価格の順に表示します。価格のない商品は価格のある商品の後に、在庫切れの商品はいちばん最後に並びます。",
+    "entries.pb.src_hint_out_of_stock_last": "在庫切れの商品はいちばん最後に並びます。",
     "entries.pb.src_hint_latest_featured": "注目の商品を先に、続けてそのほかの商品を表示します。それぞれ新しい順に並びます。",
     "entries.pb.src_hint_category_featured": "下で選んだカテゴリの商品だけを表示します。注目の商品が先で、そのほかの商品が続きます。",
     "entries.pb.src_hint_latest_title": "サイトの商品を名前順（A → Z）に表示します。",
