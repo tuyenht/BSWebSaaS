@@ -12,6 +12,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Models\WorkflowState;
+use App\Modules\Workflow\Models\WorkflowTransition;
 
 /**
  * Whether a post may be written in its content section: a section the website's plan does not give
@@ -77,12 +78,29 @@ final readonly class SectionWrites
      */
     public function allowsMove(Entry $entry, Workflow $workflow, string $transitionKey, bool $ofChange = false): bool
     {
-        $to = $workflow->states()
+        return $this->allowsMoveTo($entry, $workflow->states()
             ->whereIn('key', $workflow->transitions()->where('key', $transitionKey)->pluck('to_state')->all())
-            ->first();
+            ->first(), $ofChange);
+    }
 
-        return ! $to instanceof WorkflowState
+    /** allowsMove() for a screen that has the workflow's stages already: $to is the stage the move leads to. */
+    public function allowsMoveTo(Entry $entry, ?WorkflowState $to, bool $ofChange = false): bool
+    {
+        return $to === null
             || (! $to->is_published && ($to->is_initial || (! $ofChange && in_array($entry->status, ['published', 'scheduled'], true))));
+    }
+
+    /**
+     * Of the moves of $entry's pending change, those its section still takes: every one, unless the plan does not
+     * give the section.
+     *
+     * @param  list<WorkflowTransition>  $moves
+     * @return list<WorkflowTransition>
+     */
+    public function changeMovesTaken(Entry $entry, Workflow $workflow, array $moves): array
+    {
+        return $moves === [] || $this->closedNameOf($entry) === null ? $moves
+            : array_values(array_filter($moves, fn (WorkflowTransition $move): bool => $this->allowsMoveTo($entry, $workflow->states->firstWhere('key', $move->to_state), ofChange: true)));
     }
 
     /**
@@ -157,15 +175,28 @@ final readonly class SectionWrites
         return $sectionKey !== null && in_array($sectionKey, $this->plan->closedSections(), true);
     }
 
-    /** Whether $category lies in such a section. */
+    /** Whether the categories of products may only be read: the plan takes no products, and their categories go with them. */
+    public function productCategoriesClosed(): bool
+    {
+        return ! $this->plan->productsWritable();
+    }
+
+    /** Whether $category lies in such a section, or is a product category while the plan takes no products. */
     public function closedAt(Taxonomy $category): bool
     {
+        if ($category->vocabulary === CategoryScopes::PRODUCTS && $this->productCategoriesClosed()) {
+            return true;
+        }
+
         return $this->limits() && $this->closed($this->resolver->forCategory($category)['key'] ?? null);
     }
 
-    /** @throws SectionReadOnlyException $category lies in a closed section */
+    /** @throws SectionReadOnlyException $category lies in a closed section, or is of products the plan does not take */
     public function guardCategory(Taxonomy $category): void
     {
+        if ($category->vocabulary === CategoryScopes::PRODUCTS && $this->productCategoriesClosed()) {
+            self::refuse(Cast::string(__('catalog.err_plan_read_only')));
+        }
         if ($this->limits()) {
             self::refuse($this->say($this->resolver->forCategory($category)['key'] ?? null));
         }
@@ -181,6 +212,18 @@ final readonly class SectionWrites
         $section = fn (int $id): ?string => ($row = $rows->get($id)) instanceof Taxonomy ? ($this->resolver->forCategory($row)['key'] ?? null) : null;
 
         return $this->closed($section($to)) && $section($from) !== $section($to);
+    }
+
+    /** The name of the section with this key when it is closed, or null: what a screen says it is about. */
+    public function closedName(?string $sectionKey): ?string
+    {
+        return $sectionKey !== null && $this->closed($sectionKey) ? $this->resolver->labelOf($sectionKey) : null;
+    }
+
+    /** closedName() of the section $entry is filed in. */
+    public function closedNameOf(Entry $entry): ?string
+    {
+        return $this->closedName($this->sectionOf($entry));
     }
 
     /** The section's key when any section is closed; null otherwise, without a query. */

@@ -31,6 +31,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Taxonomy\CategoryLimitGuard;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
@@ -408,6 +409,8 @@ final class Index extends Component
             'state' => $state,
             'screen' => $found === null ? null : app(CategoryScreen::class)->load($found, $actor),
             'products' => $found !== null && $found['root'] === null,
+            // the plan does not give the section: nothing added, changed or re-ordered (CategoryLimitGuard)
+            'closed' => $found !== null && ($found['root'] === null ? app(SectionWrites::class)->productCategoriesClosed() : app(SectionWrites::class)->closed($found['key'])),
             'label' => $found['label'] ?? '',
             'bases' => $bases,
             'layouts' => TemplateCatalog::names(TemplateCatalog::ROLE_LIST, $found !== null && $found['root'] === null ? TemplateCatalog::KIND_PRODUCT : TemplateCatalog::KIND_POST),

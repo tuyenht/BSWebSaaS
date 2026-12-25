@@ -16,6 +16,16 @@ const frames = { shown: { win: shownWin, nonce: 'a'.repeat(32) }, loading: { win
 const ctx = { origin: ORIGIN, frames, count: 3 };
 const msg = (data, { origin = ORIGIN, source = shownWin } = {}) => ({ origin, source, data });
 
+test('the phone mark of a hidden block stays over the «+» at the block’s bottom edge, and off its name on a low block', () => {
+    const css = readFileSync(new URL('../../resources/css/sf-builder-bridge.css', import.meta.url), 'utf8');
+    const reach = -Number(css.match(/\.pbx-ins \{[^}]*margin-top: calc\((-?\d+)px/)[1]); // how far the «+» goes into the block
+    const [, low, room, high] = css.match(/bottom: clamp\((\d+)px \* var\(--pbx-i, 1\), 100% - (\d+)px \* var\(--pbx-i, 1\), (\d+)px \* var\(--pbx-i, 1\)\)/).map(Number);
+    const bottom = (block) => Math.max(low, Math.min(block - room, high));
+    assert.equal(reach, 20);
+    assert.ok(bottom(180) >= reach + 2, 'clear of the «+»');
+    assert.ok(60 - bottom(60) - 26 >= 26, 'most of the name of a 60px block stays free');
+});
+
 test('believes a shown page only from this origin, from the frame on screen, with its nonce', () => {
     const ok = { type: 'scroll', nonce: 'a'.repeat(32), i: 1, off: 20 };
     assert.deepEqual(trusted(msg(ok), ctx), ok);
@@ -418,7 +428,7 @@ test('the frame leaves room for «Thêm khối vào cuối trang» right after t
 
 test('a block hidden from visitors is veiled with a pill saying so, its own button still choosing it and naming it hidden', async (t) => {
     const { sent, w, doc, tell } = await bridge(t, [], { html: '<section data-pb-i="0">a</section><section data-pb-i="1" data-pb-hidden>b</section><div data-pb-i="2" data-pb-empty="draft" data-pb-hidden></div>' });
-    tell({ type: 'init', names: ['A', 'Giá $& $1', 'C'], say: { ...SAY, off: 'Đã ẩn — khách không thấy khối này' } });
+    tell({ type: 'init', names: ['A', 'Giá $& $1', 'C'], say: { ...SAY, off: 'Đã ẩn — khách không thấy khối này', offShort: 'Đã ẩn · khách không thấy' } });
     await new Promise((r) => w.setTimeout(r, 60));
     const pick = (i) => doc.querySelector(`.pbx-pick[data-i="${i}"]`);
     assert.equal(pick(0).querySelector('.pbx-off'), null, 'a block visitors get has no pill');
@@ -427,6 +437,7 @@ test('a block hidden from visitors is veiled with a pill saying so, its own butt
     assert.equal(pick(1).classList.contains('pbx-pick--off'), true);
     assert.equal(pick(1).querySelectorAll('.pbx-off').length, 1);
     assert.equal(pick(1).querySelector('.pbx-off').textContent, 'Đã ẩn — khách không thấy khối này');
+    assert.equal(pick(1).querySelector('.pbx-off').dataset.short, 'Đã ẩn · khách không thấy', 'the shorter words of a phone-wide page');
     assert.equal(pick(1).querySelector('.pbx-off').getAttribute('aria-hidden'), 'true');
     assert.equal(pick(1).getAttribute('aria-label'), 'Chọn khối Giá $& $1 · Đã ẩn — khách không thấy khối này');
     assert.equal(pick(2).classList.contains('pbx-pick--off'), true, 'a hidden shared block that shows nothing too');
