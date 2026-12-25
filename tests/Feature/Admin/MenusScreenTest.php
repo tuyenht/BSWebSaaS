@@ -493,6 +493,9 @@ it('draws the screen with the menu it opens on, its labels as text only and no r
     // The label reaches the page only inside the screen's data, with its markup escaped.
     expect($html)->toContain('u003Cb')
         ->and($html)->not->toContain('x-html');
+    // A field and the «no label» filter name the language as every other screen does ("Việt"), not by its code.
+    expect($html)->toContain('\u0022shorts\u0022:{\u0022vi\u0022:', 'x-text="locShort(loc)"')
+        ->and($html)->not->toContain('loc.toUpperCase()');
 
     $initial = msInitial($this->editor);
     expect($initial['ok'])->toBeTrue()

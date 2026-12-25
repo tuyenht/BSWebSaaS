@@ -10872,7 +10872,7 @@
     "guide.posts.langs_view": "Viên viền liền là bản đã có, viền đứt là chưa có, có ngôi sao là bản nguồn. Bạn chỉ xem được nên bấm viên chỉ hiện lý do.",
     "guide.posts.langs_sum": "Nút này tóm tắt các bản ngôn ngữ của :unit: đã đủ hay còn thiếu bản nào. Bấm vào để chọn bản muốn mở.",
     "guide.posts.views_title": "Lượt xem",
-    "guide.posts.views": "Con số cạnh tiêu đề là số lượt khách đã xem :unit từ khi đăng. :Unit chưa có lượt xem thì không hiện số.",
+    "guide.posts.views": "Con số cạnh hình con mắt, dưới tiêu đề, là số lượt khách đã xem :unit từ khi đăng. Số 0 nghĩa là chưa có lượt xem nào.",
     "guide.posts.more_title": "Việc ít dùng (nút ⋮)",
     "guide.posts.more_items": "Nút ⋮ gom việc ít dùng của dòng: :items.",
     "guide.posts.more": "Nút ⋮ gom việc ít dùng của dòng.",

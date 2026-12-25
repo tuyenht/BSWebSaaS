@@ -238,9 +238,7 @@ final readonly class DomainHealth
             // other spelling of its name is live on the same site: pointing it later is enough.
             if ($domain->failing_since === null && $domain->created_at !== null && $domain->created_at->lt(now()->subDays(self::WAIT_DAYS))
                 && ! $this->twinIsLive($domain)) {
-                $domain->delete();
-
-                return 'wait_expired';
+                return $this->dropsWaiting($domain) ? 'wait_expired' : null;
             }
 
             return null;
@@ -254,7 +252,9 @@ final readonly class DomainHealth
 
         if ($problem === null) {
             $recovered = $domain->failing_since !== null;
-            $domain->forceFill(['checked_at' => now(), 'failing_since' => null, 'failure_reason' => null])->save();
+            if (! $this->note($domain, ['checked_at' => now(), 'failing_since' => null, 'failure_reason' => null])) {
+                return null;
+            }
 
             if ($recovered && $domain->is_primary) {
                 $this->sites->forgetSite($domain->site_id);   // the site's other hosts send visitors here again
@@ -264,6 +264,21 @@ final readonly class DomainHealth
         }
 
         return $this->fails($domain, $problem, answered: true);
+    }
+
+    /** Drop a name that waited too long, unless it went live, was removed, or its other spelling went live since the sweep read it. */
+    private function dropsWaiting(Domain $domain): bool
+    {
+        return DB::transaction(function () use ($domain): bool {
+            PrimaryDomain::hold([$domain->site_id]);
+            $row = Domain::query()->whereKey($domain->id)->lockForUpdate()->first();
+
+            if ($row === null || $row->verified_at !== null || $row->failing_since !== null || $this->twinIsLive($row)) {
+                return false;
+            }
+
+            return (bool) $row->delete();
+        });
     }
 
     /**
@@ -299,13 +314,28 @@ final readonly class DomainHealth
         $reason = $answered || $domain->failing_since === null ? $problem : $domain->failure_reason;
 
         if ($since->lt(now()->subDays(self::LOST_AFTER_DAYS))) {
-            DB::transaction(function () use ($domain, $checkedAt, $reason): void {
-                $domain->forceFill([
+            $lost = DB::transaction(function () use ($domain, $since, $checkedAt, $reason): bool {
+                PrimaryDomain::hold([$domain->site_id]);
+                $row = Domain::query()->whereKey($domain->id)->lockForUpdate()->first();
+
+                // Removed, or back since the sweep read it: what was settled meanwhile stands.
+                if ($row?->verified_at === null || $row->failing_since === null || ! $row->failing_since->eq($since)) {
+                    return false;
+                }
+
+                $row->forceFill([
                     'verified_at' => null, 'ssl_status' => null, 'is_primary' => false,
                     'checked_at' => $checkedAt, 'failure_reason' => $reason,
                 ])->save();
-                PrimaryDomain::fallBackToSubdomain($domain->site_id);
+                PrimaryDomain::fallBackToSubdomain($row->site_id);
+
+                return true;
             });
+
+            if (! $lost) {
+                return null;
+            }
+
             $this->sites->forget($domain->hostname);
             $this->sites->forgetSite($domain->site_id);
 
@@ -313,11 +343,9 @@ final readonly class DomainHealth
         }
 
         $first = $domain->failing_since === null;
-        $domain->forceFill([
-            'checked_at' => $checkedAt,
-            'failing_since' => $since,
-            'failure_reason' => $reason,
-        ])->save();
+        if (! $this->note($domain, ['checked_at' => $checkedAt, 'failing_since' => $since, 'failure_reason' => $reason])) {
+            return null;
+        }
 
         if ($first && $domain->is_primary) {
             $this->sites->forgetSite($domain->site_id);   // the site's other hosts stop sending visitors here
@@ -331,6 +359,19 @@ final readonly class DomainHealth
         $warnFrom = now()->subDays(self::LOST_AFTER_DAYS - self::WARN_DAYS_BEFORE_LOST);
 
         return $since->lte($warnFrom) && ! Cache::has(self::warningKey($domain)) ? 'expiring' : null;
+    }
+
+    /**
+     * Write what a look at a live name found. False, with nothing to tell, when the name was removed
+     * or stopped being live since the sweep read it.
+     *
+     * @param  array<string, mixed>  $found
+     */
+    private function note(Domain $domain, array $found): bool
+    {
+        $domain->forceFill($found);
+
+        return Domain::query()->whereKey($domain->id)->whereNotNull('verified_at')->update($domain->getDirty()) === 1;
     }
 
     private function twinIsLive(Domain $domain): bool

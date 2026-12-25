@@ -10872,7 +10872,7 @@
     "guide.posts.langs_view": "A chip with a solid border is a version that exists, a dashed one is still missing, and the star marks the source. You may only view, so pressing a chip shows why.",
     "guide.posts.langs_sum": "This button sums up the language versions of the :unit: complete, or which ones are missing. Press it to choose the version to open.",
     "guide.posts.views_title": "Views",
-    "guide.posts.views": "The number by the title is how many times visitors have viewed the :unit since it was published. A :unit with no views yet shows no number.",
+    "guide.posts.views": "The number beside the eye, under the title, is how many times visitors have viewed the :unit since it was published. 0 means no views yet.",
     "guide.posts.more_title": "Less used actions (the ⋮ button)",
     "guide.posts.more_items": "The ⋮ button gathers the row's less used actions: :items.",
     "guide.posts.more": "The ⋮ button gathers the row's less used actions.",

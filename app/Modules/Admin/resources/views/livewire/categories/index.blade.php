@@ -275,7 +275,7 @@
                                     @if ($n['of'] !== null)
                                         <span x-bind:class="filtering ? 'text-caption text-text-muted [overflow-wrap:anywhere]' : 'sr-only'" class="sr-only">{{ $u('of', ['name' => $n['of']]) }}</span>
                                     @endif
-                                    <span class="flex min-w-0 flex-wrap items-center gap-1.5">
+                                    <span class="tree-l1 flex min-w-0 flex-wrap items-center gap-1.5">
                                         <x-bs-admin::tree.name x-on:click="openEdit($el.closest('[data-tree-row]').dataset.k)" :title="$n['name']"
                                             aria-label="{{ $u('row_aria', ['name' => $n['name'], 'level' => $r['level'], 'count' => $count]) }}"><span x-text="part($el, 0)">{{ $n['name'] }}</span><mark x-show="q.trim()" x-text="part($el, 1)" class="rounded-sm bg-warning-soft text-inherit"></mark><span x-text="part($el, 2)"></span></x-bs-admin::tree.name>
                                         @if ($isRoot)

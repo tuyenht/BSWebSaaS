@@ -17,7 +17,7 @@ use Livewire\Livewire;
  * The words of the posts and pages list: the list named as its menu section, the main button
  * saying what it adds, the one set of status words in the design's order with each count in its
  * status's ink, the dates written out in the website's clock ("Sửa hôm nay, 10:20" … "Sửa 7 ngày
- * trước", then the day), views named only where visitors can see the record, and the live record's
+ * trước", then the day), the views of every record, and the live record's
  * "Xem" saying it opens a new tab.
  */
 
@@ -199,7 +199,7 @@ describe('dates', function (): void {
 });
 
 describe('rows', function (): void {
-    it('names views only on a published record, and says that Xem opens a new tab', function (): void {
+    it('names the views of every record, whatever its state, and says that Xem opens a new tab', function (): void {
         $user = User::factory()->create();
 
         app(Tenancy::class)->enter(1, function () use ($user): void {
@@ -214,9 +214,9 @@ describe('rows', function (): void {
             $html = Livewire::actingAs($user->fresh())->test(Index::class, ['section' => 'tin-tuc'])->html();
 
             expect($html)->toContain('1.240 lượt xem')
-                ->and($html)->not->toContain('410 lượt xem')
-                ->and($html)->not->toContain('35 lượt xem')
-                ->and($html)->not->toContain('22 lượt xem')
+                ->and($html)->toContain('410 lượt xem')
+                ->and($html)->toContain('35 lượt xem')
+                ->and($html)->toContain('22 lượt xem')
                 ->and($html)->toContain('aria-label="'.e(__('entries.view_named', ['title' => 'Đang đăng'])).' (mở ở thẻ mới)"')
                 // a preview opens in a new tab too, and says so
                 ->and($html)->toContain('aria-label="'.e(__('entries.view_named', ['title' => 'Kín'])).' (mở ở thẻ mới)"')

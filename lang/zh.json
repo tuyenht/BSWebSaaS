@@ -10872,7 +10872,7 @@
     "guide.posts.langs_view": "实线边框的是已有的版本，虚线的是还没有的版本，带星号的是源版本。您只能查看，所以点击只会显示原因。",
     "guide.posts.langs_sum": "这个按钮汇总了:unit的各语言版本：是否齐全，缺哪些。点击可选择要打开的版本。",
     "guide.posts.views_title": "浏览量",
-    "guide.posts.views": "标题旁的数字是:unit发布以来访客浏览的次数。还没有浏览的:unit不显示数字。",
+    "guide.posts.views": "标题下方眼睛图标旁的数字是:unit发布以来访客浏览的次数。0 表示还没有浏览。",
     "guide.posts.more_title": "不常用的操作（⋮ 按钮）",
     "guide.posts.more_items": "⋮ 按钮汇集了该行不常用的操作：:items。",
     "guide.posts.more": "⋮ 按钮汇集了该行不常用的操作。",

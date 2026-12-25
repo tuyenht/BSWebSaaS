@@ -471,6 +471,10 @@ if (typeof window !== 'undefined' && window.Alpine) {
                 const l = this.d ? this.d.locales.find((x) => x.code === code) : null;
                 return l ? l.name : String(code).toUpperCase();
             },
+            /** The short name every list and editor gives a language («Anh»). */
+            locShort(code) {
+                return cfg.shorts[code] || String(code).toUpperCase();
+            },
             get multi() {
                 return !!this.d && this.d.locales.length > 1;
             },
@@ -569,7 +573,7 @@ if (typeof window !== 'undefined' && window.Alpine) {
                     { k: 'hidden', l: t.fHidden, n: this.items.filter((it) => it.options.hidden).length, title: t.fHiddenTip },
                 ];
                 if (!this.onMain) {
-                    list.push({ k: 'untr', l: fill(t.fUntr, { code: this.loc.toUpperCase() }), n: this.items.filter((it) => this.untranslated(it)).length, title: fill(t.fUntrTip, { lang: this.locName(this.loc) }) });
+                    list.push({ k: 'untr', l: fill(t.fUntr, { code: this.locShort(this.loc) }), n: this.items.filter((it) => this.untranslated(it)).length, title: fill(t.fUntrTip, { lang: this.locName(this.loc) }) });
                 }
                 return list;
             },

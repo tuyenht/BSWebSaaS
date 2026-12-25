@@ -291,18 +291,30 @@ it('keeps the path button inside its meta piece (no negative margin past the lin
         ->and(explode(' ', $button[1]))->toContain('list-path')->not->toContain('hit-area', 'min-h-tap-cell', '-mx-1', 'px-1');
 });
 
-it('draws the name link and the path button at the full target size, the table cutting them to the name-cell size', function (): void {
+it('draws the name, the ✎ and the path as tall as their own text, the target size in an unseen hit area', function (): void {
     $css = listCss();
+
+    // no box of a row's lines takes the 44 target as its height: the lines stand close at every pointer
+    foreach (['list-tl', 'list-name', 'list-path', 'list-lcg'] as $class) {
+        expect($css)->not->toMatch('/\\.'.$class.'\\s*\\{[^}]*min-height/');
+    }
+
+    // the target is reached by a transparent ::after, never past the free room around the line
+    expect($css)->not->toContain('--list-tap')
+        ->toMatch('/:is\\(a, button\\)\\.list-name::after,\\s*\\.list-qe::after \\{\\s*--list-out: max\\(0px, calc\\(var\\(--list-qe-s\\) - 100%\\)\\);/')
+        ->toMatch('/\\.list-path::after,\\s*\\.list-cpy::after \\{\\s*--list-out: max\\(0px, calc\\(var\\(--list-qe-s\\) - 100%\\)\\);[^}]*var\\(--list-air\\)/')
+        ->toMatch('/\\.list-lc::after,\\s*\\.list-lsum::after \\{[^}]*bottom: calc\\(-1 \\* clamp\\(0px, var\\(--list-lc-out\\) - var\\(--list-lc-up\\), var\\(--list-air\\)\\)\\);/')
+        ->toMatch('/\\.list-meta \\{[^}]*row-gap: 0\\.25rem;\\s*margin-top: 0\\.25rem;/');
+});
+
+it('centres every cell of a table row on the row, the cover image beside its text too', function (): void {
     $table = listCssBand('@container list (width >= 56.25rem)', '/* The author column: drawn from 900');
 
-    // 44 everywhere by default: the visible box itself is the target, so nothing reaches over a neighbour
-    expect($css)->toMatch('/\\.list-rows\\s*\\{[^}]*--list-tap: var\\(--spacing-hit\\);/')
-        ->toMatch('/\\.list-tl\\s*\\{[^}]*min-height: var\\(--list-tap\\);/')
-        ->toMatch('/\\.list-name\\s*\\{[^}]*display: flex;\\s*align-items: center;\\s*min-height: var\\(--list-tap\\);/')
-        ->not->toMatch('/\\.list-name\\s*\\{[^}]*padding-block/')
-        ->toMatch('/\\.list-path\\s*\\{[^}]*min-height: var\\(--list-tap\\);/')
-        // the table takes the name-cell size (24 with a mouse at the default text size, 44 otherwise)
-        ->and($table)->toMatch('/\\.list-r\\s*\\{\\s*--list-tap: var\\(--list-qe-s\\);\\s*\\}/');
+    expect($table)->toMatch('/\\.list-r \\{\\s*display: grid;\\s*grid-column: chk \\/ end;[^}]*align-items: center;/')
+        ->toMatch('/\\.list-pw \\{\\s*align-items: center;/')
+        ->and(listCss())->not->toMatch('/\\.list-c-(cat|step) \\{\\s*padding-top/')
+        // a page of the tree starts at the top: its guide lines meet the first line of the name
+        ->toMatch('/\\.list-r:has\\(> \\.list-g-tree\\) > \\.list-c-main \\{\\s*align-self: start;/');
 });
 
 it('keeps the card check box inside its row, with no negative margin into the name', function (): void {
@@ -310,12 +322,6 @@ it('keeps the card check box inside its row, with no negative margin into the na
 
     expect($card)->toMatch('/\\.list-c-chk\\s*\\{[^}]*margin: 0 0 0 calc\\(\\(1\\.125rem - var\\(--spacing-hit\\)\\) \\/ 2\\);/')
         ->not->toContain('-0.5rem');
-});
-
-it('gives the chips line below 900 the height of their hit area', function (): void {
-    expect(listCssBand('@container list (width < 56.25rem)', '@container list (37.5rem <= width < 56.25rem)'))
-        ->toMatch("/\\.list-m\\[data-for='langs'\\]\\s*\\{\\s*--list-lc-up: var\\(--list-qe-s\\);/")
-        ->toMatch('/\\.list-lcg\\s*\\{\\s*min-height: var\\(--list-qe-s\\);/');
 });
 
 it('draws the rows-per-page buttons as the shared pager link, with the row hit area', function (): void {
@@ -352,7 +358,7 @@ describe('the posts and pages list on the shared row', function (): void {
         return $entry;
     }
 
-    it('names views only once there are some, on a record visitors can see, written in the member\'s locale', function (): void {
+    it('shows an eye and the number of views on every record, the words for the tooltip and screen readers, in the member\'s locale', function (): void {
         $user = User::factory()->create();
         app()->setLocale('vi');
 
@@ -361,8 +367,21 @@ describe('the posts and pages list on the shared row', function (): void {
             $entry = listRowEntry($user, 'Bài được đọc', 'bai-duoc-doc');
             Entry::query()->whereKey($entry->getKey())->update(['view_count' => 1234, 'status' => 'published', 'published_at' => now()]);
 
-            Livewire::actingAs($user->fresh())->test(Index::class)
-                ->assertSeeHtml('data-for="views" data-guide="row-views" x-show="vViews">1.234 lượt xem</span>');
+            listRowEntry($user, 'Bản nháp chưa ai xem', 'ban-nhap');
+
+            $html = Livewire::actingAs($user->fresh())->test(Index::class)
+                ->assertSeeHtml('data-for="views" data-guide="row-views" x-show="vViews" title="1.234 lượt xem"')
+                ->assertSeeHtml('1.234</span><span class="sr-only">1.234 lượt xem</span>')
+                // a draft that nobody has seen says 0
+                ->assertSeeHtml('0</span><span class="sr-only">0 lượt xem</span>')
+                ->html();
+
+            // right after the address, before the other facts and the languages, on both rows
+            preg_match_all('/x-show="vPath \|\| slugEd"|data-for="(?:views|tpl|langs)"/', $html, $order);
+            $marks = array_values(array_filter($order[0], fn (string $mark): bool => $mark !== 'data-for="tpl"' && $mark !== 'data-for="langs"'));
+
+            expect($marks)->toBe(['x-show="vPath || slugEd"', 'data-for="views"', 'x-show="vPath || slugEd"', 'data-for="views"'])
+                ->and(array_search('data-for="views"', $order[0], true))->toBe(1);
         });
     });
 
@@ -384,8 +403,7 @@ describe('the posts and pages list on the shared row', function (): void {
                 ->assertSeeHtml('href="'.route('admin.entries.edit', ['ulid' => $entry->ulid]).'"')
                 ->assertMenusSeeHtml(e(__('entries.action_duplicate')))
                 ->assertSeeHtml('class="list-c list-c-act">'.e(__('admin.actions')).'</div>')
-                ->assertDontSeeHtml('data-for="views"')
-                ->assertDontSeeHtml(e(__('entries.views_count', ['count' => 0])));
+                ->assertSeeHtml(e(__('entries.views_count', ['count' => 0])));
 
             $source = (string) file_get_contents(base_path('app/Modules/Admin/resources/views/livewire/entries/index.blade.php'));
             expect($source)->not->toMatch('/\\btruncate\\b|line-clamp/')

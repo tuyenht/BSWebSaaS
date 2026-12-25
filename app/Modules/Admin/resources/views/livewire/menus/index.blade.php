@@ -42,7 +42,7 @@
         'iconAuto' => $u('icon_auto'), 'iconPick' => $u('icon_pick'), 'iconOff' => $u('icon_off'), 'iconOffTip' => $u('icon_off_tip'),
         'iconChange' => $u('icon_change'), 'iconChangeTip' => $u('icon_change_tip'), 'iconAutoTip' => $u('icon_auto_tip'),
     ];
-    $config = ['initial' => $initial, 'main' => $main, 'icons' => $icons, 'kinds' => $kinds, 'texts' => $texts, 'edit' => $edit, 'support' => $support, 'blocks' => $blocks, 'zone' => $zone];
+    $config = ['initial' => $initial, 'main' => $main, 'icons' => $icons, 'kinds' => $kinds, 'texts' => $texts, 'shorts' => \App\Modules\Admin\Support\LangName::shorts(), 'edit' => $edit, 'support' => $support, 'blocks' => $blocks, 'zone' => $zone];
     // The line a locked part of the screen carries during a support session.
     $supNote = 'flex items-start gap-1.5 text-caption leading-normal text-text-muted';
 
@@ -563,7 +563,7 @@
                                         <div class="border-t border-border bg-surface-muted px-4 pb-4 pt-3.5">
                                             <div class="grid grid-cols-2 gap-3.5 @max-[37.5rem]:grid-cols-1">
                                                 <label class="flex min-w-0 flex-col gap-1.5">
-                                                    <span class="flex items-center gap-1.5 text-caption font-semibold text-text">{{ $u('f_label') }}<x-bs-admin::badge soft pill color="secondary"><span x-text="loc.toUpperCase()"></span></x-bs-admin::badge></span>
+                                                    <span class="flex items-center gap-1.5 text-caption font-semibold text-text">{{ $u('f_label') }}<x-bs-admin::badge soft pill color="secondary"><span x-text="locShort(loc)"></span></x-bs-admin::badge></span>
                                                     <x-bs-admin::input id="mn-ed-label" maxlength="120" x-bind:value="label(r.it)" x-on:change="setLabel(r.k, $event.target.value)"
                                                         x-bind:placeholder="onMain ? fallbackName(r.it) : (label(r.it, {{ $j($main) }}) || fallbackName(r.it))" x-bind:aria-invalid="labelErr(r.it)" aria-describedby="mn-lbl-hint" />
                                                     <span id="mn-lbl-hint" class="text-caption leading-normal" :class="labelErr(r.it) ? 'font-semibold text-danger-text' : 'text-text-muted'"
@@ -582,7 +582,7 @@
                                                     {{-- n: the length as typed (the count follows each key; the draft takes the text when the field is left) --}}
                                                     <div class="contents" x-data="{ n: null }" x-effect="desc(r.it); n = null">
                                                     <label class="flex min-w-0 flex-col gap-1.5">
-                                                        <span class="flex items-center gap-1.5 text-caption font-semibold text-text">{{ $u('f_desc') }}<x-bs-admin::badge soft pill color="secondary"><span x-text="loc.toUpperCase()"></span></x-bs-admin::badge>
+                                                        <span class="flex items-center gap-1.5 text-caption font-semibold text-text">{{ $u('f_desc') }}<x-bs-admin::badge soft pill color="secondary"><span x-text="locShort(loc)"></span></x-bs-admin::badge>
                                                             <span class="ml-auto text-right font-normal" :class="(n ?? desc(r.it).length) > descMax(r.it) ? 'text-warning-text' : 'text-text-muted'"
                                                                   x-text="((n ?? desc(r.it).length) > descMax(r.it) ? @js($u('f_desc_count_over')) : @js($u('f_desc_count'))).replace(':n', n ?? desc(r.it).length).replace(':max', descMax(r.it))"></span></span>
                                                         <textarea rows="3" maxlength="500" class="field w-full rounded border border-border-input bg-surface px-3 text-text-strong disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted leading-relaxed" :value="desc(r.it)" x-on:input="n = $event.target.value.trim().length" x-on:change="setDesc(r.k, $event.target.value.trim())"

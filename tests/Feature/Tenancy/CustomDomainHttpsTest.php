@@ -25,6 +25,7 @@ use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Bus\UniqueLock;
 use Illuminate\Cache\Events\CacheMissed;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Queue\Jobs\FakeJob;
 use Illuminate\Support\Facades\Cache;
@@ -1321,6 +1322,82 @@ it('stops serving a domain that has been failing for 30 days and hands the prima
         ->and(httpsRow('a.test')->is_primary)->toBeTrue()
         ->and(app(SiteResolver::class)->resolve('shop.example'))->toBeNull();
 });
+
+it('leaves a domain that was settled while the sweep ran as it was settled', function (Closure $settle, bool $kept): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    $rows = fn () => DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example');
+    $rows()->update(['ssl_status' => 'active']);
+    httpsOnSite(1, fn () => app(SetPrimaryDomain::class)->handle('shop.example'));
+    $this->dns->addresses['shop.example'] = [];
+    $rows()->update(['failing_since' => now()->subDays(31)]);
+
+    // someone settles the name after the sweep read it, before the sweep writes
+    $settled = false;
+    DB::listen(function (QueryExecuted $query) use (&$settled, $settle, $rows): void {
+        if (! $settled && str_contains($query->sql, 'from "sites"') && str_contains($query->sql, 'for no key update')) {
+            $settled = true;
+            $settle($rows());
+        }
+    });
+
+    expect(app(DomainHealth::class)->sweep())->toBe([])
+        ->and($settled)->toBeTrue()
+        ->and(httpsRow('shop.example')?->is_primary)->toBe($kept ? true : null)
+        ->and(httpsRow('shop.example')?->verified_at !== null)->toBe($kept);
+})->with([
+    'found pointing here again' => [fn ($rows) => $rows->update(['failing_since' => null, 'failure_reason' => null]), true],
+    'removed' => [fn ($rows) => $rows->delete(), false],
+]);
+
+it('tells nothing of a name removed while the sweep ran', function (?string $failingFor, bool $pointsHere): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    $rows = fn () => DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example');
+    $rows()->update(['failing_since' => $failingFor !== null ? now()->sub($failingFor) : null]);
+    if (! $pointsHere) {
+        $this->dns->addresses['shop.example'] = [];
+    }
+
+    // removed after the sweep read its names, before it writes
+    $removed = 0;
+    DB::listen(function (QueryExecuted $query) use (&$removed, $rows): void {
+        if ($removed === 0 && $query->connectionName !== 'pgsql_admin' && str_starts_with($query->sql, 'select * from "domains"')) {
+            $removed = $rows()->delete();
+        }
+    });
+
+    expect(app(DomainHealth::class)->sweep())->toBe([])
+        ->and($removed)->toBe(1);
+})->with([
+    'it would start to fail' => [null, false],
+    'it would be a week from its end' => ['25 days', false],
+    'it would be back' => ['3 days', true],
+]);
+
+it('drops a name that waited too long only while it still waits', function (Closure $settle, array $events, bool $kept): void {
+    httpsOnSite(1, fn () => app(AttachDomain::class)->handle('shop.example'));
+    $rows = fn () => DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->where('kind', 'custom');
+    $rows()->where('hostname', 'www.shop.example')->delete();
+    $rows()->update(['created_at' => now()->subYear()]);
+
+    // someone settles the name after the sweep read it, before the sweep drops it
+    $settled = false;
+    DB::listen(function (QueryExecuted $query) use (&$settled, $settle, $rows): void {
+        if (! $settled && str_contains($query->sql, 'from "sites"') && str_contains($query->sql, 'for no key update')) {
+            $settled = true;
+            $settle($rows());
+        }
+    });
+
+    expect(array_column(app(DomainHealth::class)->sweep(), 'event'))->toBe($events)
+        ->and($settled)->toBeTrue()
+        ->and(httpsRow('shop.example') !== null)->toBe($kept);
+})->with([
+    'nobody touched it' => [fn ($rows) => null, ['wait_expired'], false],
+    'found pointing here' => [fn ($rows) => $rows->update(['verified_at' => now()]), [], true],
+    'its other spelling found pointing here' => [fn ($rows) => $rows->insert(['site_id' => 1, 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => true,
+        'hostname' => 'www.shop.example', 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()]), [], true],
+    'removed' => [fn ($rows) => $rows->delete(), [], false],
+]);
 
 it('keeps the row of a lost domain on later sweeps, so its owner can see why and check it again', function (): void {
     liveDomain(1, 'shop.example', $this->dns);
