@@ -34,7 +34,7 @@
             </thead>
             <tbody>
                 @foreach ($lines as $r)
-                    <tr wire:key="pay-row-{{ $r['ulid'] }}" class="align-top">
+                    <tr wire:key="pay-row-{{ $r['ulid'] }}" class="align-middle">
                         <td class="font-mono font-semibold text-text-strong">{{ $r['code'] }}</td>
                         <td class="[overflow-wrap:anywhere]"><b class="block text-text-strong">{{ $r['customer'] }}</b>{{ $r['website'] }}</td>
                         <td class="[overflow-wrap:anywhere]">{{ $r['what'] }}</td>

@@ -32,7 +32,7 @@
             </thead>
             <tbody>
                 @foreach ($lines as $r)
-                    <tr wire:key="pay-thing-{{ $r['key'] }}" class="align-top">
+                    <tr wire:key="pay-thing-{{ $r['key'] }}" class="align-middle">
                         <td><x-bs-admin::badge soft :color="$r['color']">{{ $r['badge'] }}</x-bs-admin::badge><br>{{ $r['todo'] }}</td>
                         <td class="[overflow-wrap:anywhere]"><b class="block font-mono text-text-strong">{{ $r['code'] }}</b>{{ $r['customer'] }}</td>
                         <td class="[overflow-wrap:anywhere] tabular-nums">@include('admin::livewire.platform.payments.partials.sum')</td>

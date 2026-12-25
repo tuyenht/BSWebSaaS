@@ -128,7 +128,7 @@ it('shows a post\'s description only once the member picks Mô tả', function (
     });
 });
 
-it('counts views only on a published post, under the member\'s Lượt xem choice', function (): void {
+it('counts views on every post, drafts too, under the member\'s Lượt xem choice', function (): void {
     $user = User::factory()->create();
 
     app(Tenancy::class)->enter(1, function () use ($user): void {
@@ -141,8 +141,8 @@ it('counts views only on a published post, under the member\'s Lượt xem choic
         Livewire::actingAs($user->fresh())->test(Index::class, ['section' => 'tin-tuc'])
             ->assertSee(__('entries.views_count', ['count' => Number::format(1234, locale: app()->getLocale())]))
             ->assertSee('x-show="vViews"', false)
-            ->assertDontSee(__('entries.views_count', ['count' => '777']))
-            ->assertDontSee(__('entries.views_count', ['count' => '555']));
+            ->assertSee(__('entries.views_count', ['count' => '777']))
+            ->assertSee(__('entries.views_count', ['count' => '555']));
     });
 });
 
@@ -222,7 +222,7 @@ it('leaves «Nút trên dòng» out for a member who may neither copy nor remove
     });
 });
 
-it('draws no row buttons in the Trash, hides views there and gives a member who may only copy no Thùng rác button', function (): void {
+it('draws no row buttons in the Trash, shows views there too and gives a member who may only copy no Thùng rác button', function (): void {
     $user = User::factory()->create();
 
     app(Tenancy::class)->enter(1, function () use ($user): void {
@@ -239,7 +239,7 @@ it('draws no row buttons in the Trash, hides views there and gives a member who 
         $list->call('setTab', 'trash')->assertSet('tab', 'trash')
             ->assertSee('Bài đã xóa')->assertDontSee('Bài sống')
             ->assertDontSee('data-x="xd"', false)->assertDontSee('data-x="xt"', false)
-            ->assertDontSee(__('entries.views_count', ['count' => Number::format(9191, locale: app()->getLocale())]));
+            ->assertSee(__('entries.views_count', ['count' => Number::format(9191, locale: app()->getLocale())]));
     });
 
     $copier = User::factory()->create();
