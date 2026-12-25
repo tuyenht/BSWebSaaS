@@ -256,8 +256,8 @@ it('draws every on/off switch of the admin with the one shared switch', function
     // quick sign-in 1 (one per provider, in a loop), signing in with a passkey 1 (its card), «Mẫu thư» 3 (one per template row in a loop;
     // the editor's switch, and its locked one for a «Bắt buộc» mail), «Giá & bán hàng» 4 (Sắp có, one per feature
     // row in a loop; Gợi ý chọn and Đang bán of the plan being built; Đang bán, one per add-on row in a loop),
-    // the rich editor's «Chèn video» 1 (one per player option in a loop)
-    expect($found)->toBe(49);
+    // the rich editor's «Chèn video» 1 (one per player option in a loop), a list block's filters 1 (one partial for every filter)
+    expect($found)->toBe(50);
 });
 
 it('sizes the image picker and theme panel buttons by the shared control tokens', function (string $view, string $marker, string $size): void {

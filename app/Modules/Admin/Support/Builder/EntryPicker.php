@@ -65,26 +65,31 @@ final class EntryPicker
 
     /**
      * Whether an article grid's setting does nothing under its present source (board 27 leaves it out):
-     * the category, its tabs, the count and the posts skipped when they are picked by hand (the list is all of them).
+     * the category and what narrows, orders or cuts its posts when they are picked by hand (the list is all of them);
+     * the categories below while none is chosen.
      * The saved value stays; a number that cannot be saved is still shown, to be put right.
      *
      * @param  array<array-key, mixed>  $props
      */
     public static function idle(string $type, string $prop, array $props): bool
     {
-        if ($type !== 'entry_grid' || ! EntryGridComponent::picked($props)) {
+        if ($type !== 'entry_grid') {
             return false;
+        }
+        if (! EntryGridComponent::picked($props)) {
+            return $prop === 'include_children' && in_array($props['taxonomy_key'] ?? null, [null, ''], true) && in_array($props['taxonomy_slug'] ?? null, [null, ''], true);
         }
 
         return match ($prop) {
-            'taxonomy_key', 'tabs' => true,
+            'taxonomy_key', 'tabs', 'include_children', 'has_cover', 'sort' => true,
             'limit' => self::savable($props['limit'] ?? null, ListDisplay::LIMIT_MIN, ListDisplay::LIMIT_MAX),
-            'offset' => self::savable($props['offset'] ?? null, 0, SectionProps::ENTRY_OFFSET_MAX),
+            'offset' => self::savable($props['offset'] ?? null, 0, SectionProps::LIST_OFFSET_MAX),
             default => false,
         };
     }
 
-    private static function savable(mixed $value, int $min, int $max): bool
+    /** Whether a saved whole number (or none) passes the save as it is. */
+    public static function savable(mixed $value, int $min, int $max): bool
     {
         if ($value === null || $value === '') {
             return true;
