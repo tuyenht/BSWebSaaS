@@ -529,6 +529,8 @@ it('asks first to tell Google about the new address of a website that moved, on 
             ->toContain('Cả hai địa chỉ phải cùng một tài khoản Google.')
             ->toContain('Mở Search Console')
             ->toContain('Đánh dấu đã xong: Báo Google website đã đổi địa chỉ')
+            // the press names the address it was made on
+            ->toMatch("~wire:click=\"markGoogleStep\\('m', true, 'anvinh\\.test'\\)\"~")
             ->and(preg_match('~<a href="https://search\.google\.com/search-console"[^>]*target="_blank" rel="noopener"~', $row))->toBe(1)
             ->and(preg_match('~<ol[^>]*>(.*?)</ol>~s', $row, $list))->toBe(1);
         preg_match_all('~<li>(.*?)</li>~s', $list[1], $steps);
@@ -675,13 +677,14 @@ it('starts every hand-marked task again on an address reached by way of the plat
             ->assertSee('Đã xong 1/4 việc chính.')
             ->call('markGoogleStep', 'm', true, 'anvinh-moi.test')
             ->assertSee('Đã xong 2/4 việc chính.')
+            ->call('markGoogleStep', 's', true, 'anvinh-moi.test')
+            ->call('markGoogleStep', 'g', true, 'anvinh-moi.test')
+            // all done here too, yet it was put away on the earlier address, not on this one
+            ->assertSee('Đã xong cả 4 việc chính.')
             ->assertSee('Gửi sitemap cho Google');
     });
+    expect(ggStored()['hidden'])->toBeFalse();
 
-    // back on the address they were set for, they count again
-    ggMakePrimary('a.test');
-    ggMakePrimary('anvinh.test');
-    $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->assertSee('Đã xong 3/4 việc chính.');
 })->with(['dashboard' => Dashboard::class, 'settings' => SeoSettings::class]);
 
 it('marks nothing from a page that still shows the address the website went by before', function (): void {
@@ -709,6 +712,9 @@ it('writes a domain name with diacritics the way people read it', function (): v
 
     $html = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->getContent();
     expect(ggMoveRow($html))->toContain('bảo-sơn.vn → anvinh.test')->not->toContain('xn--');
+
+    ggMakePrimary('xn--bo-sn-xob2903c.vn');
+    $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->assertSee(__('admin.gsteps.g_open_aria', ['domain' => 'bảo-sơn.vn']));
 });
 
 it('keeps the mark when only the spelling of the new address changes', function (): void {

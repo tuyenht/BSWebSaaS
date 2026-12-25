@@ -62,7 +62,7 @@
                     'b1' => ['href' => $ggSitemapUrl, 'label' => __('admin.gsteps.s_off_btn'), 'aria' => __('admin.gsteps.s_off_btn_aria'), 'icon' => 'ri-arrow-right'],
                     'lk' => null, 'mk' => false],
             ['k' => 'g', 'icon' => 'ri-search-eye', 'title' => __('admin.gsteps.g_title'), 'sub' => __('admin.gsteps.g_text'), 'url' => null, 'b1' => null,
-                'lk' => ['href' => 'https://www.google.com/search?q=site:'.rawurlencode($ggDom), 'label' => __('admin.gsteps.g_open'), 'aria' => __('admin.gsteps.g_open_aria', ['domain' => $ggDom])], 'mk' => true],
+                'lk' => ['href' => 'https://www.google.com/search?q=site:'.rawurlencode($ggDom), 'label' => __('admin.gsteps.g_open'), 'aria' => __('admin.gsteps.g_open_aria', ['domain' => DomainName::display($ggDom)])], 'mk' => true],
             ['k' => 'b', 'icon' => 'ri-search', 'title' => __('admin.gsteps.b_title'), 'sub' => __('admin.gsteps.b_text'), 'url' => null,
                 'b1' => ['href' => $integ.'#bing-webmaster', 'label' => __($ggDone['b'] ? 'admin.gsteps.view_code' : 'admin.gsteps.b_enter'), 'aria' => __($ggDone['b'] ? 'admin.gsteps.b_view_aria' : 'admin.gsteps.b_enter_aria'), 'icon' => 'ri-arrow-right'],
                 'lk' => null, 'mk' => false],

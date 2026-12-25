@@ -131,3 +131,8 @@ it('undoes the move when what listens to it fails', function (): void {
     expect(fn () => pdmMakePrimary('new.example'))->toThrow(RuntimeException::class, 'not noted');
     expect(pdmPrimary())->toBe('shop.example')->and(pdmNoted())->toBeFalse();
 });
+
+it('notes no move of another website', function (): void {
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => event(new PrimaryDomainMoved(2, 'shop.example', 'new.example'))))->toThrow(LogicException::class)
+        ->and(pdmNoted())->toBeFalse();
+});
