@@ -293,14 +293,17 @@ it('gives figures only to billing.manage on the current website', function (): v
     }
 });
 
-it('gives the end of the paid period once the money is received, and no order when there is nothing to pay', function (): void {
+it('gives the end of the paid period once the money is received, and no order when there is nothing to say', function (): void {
     fppFreePlan();
     $owner = blockLibraryUser(1, 'owner');
     $figures = fn (CustomerBilling $b, User $u): array => app(FirstPayment::class)->figures($u);
     expect(fppAs($owner, 1, $figures))->toBe(['state' => FirstPaymentState::None, 'received' => null, 'order' => null]);
 
     fppOrder(order: ['status' => 'cancelled', 'created_at' => now()->subDays(20)], plan: ['status' => 'expired']);
-    expect(fppAs($owner, 1, $figures))->toBe(['state' => FirstPaymentState::BackOnTrial, 'received' => null, 'order' => null]);
+    $over = fppAs($owner, 1, $figures);
+    expect($over['state'])->toBe(FirstPaymentState::BackOnTrial)
+        ->and($over['order']['code'])->toBe((string) DB::table('billing_checkouts')->value('code'))
+        ->and([$over['order']['period_end'], $over['order']['received_vnd'], $over['order']['on_trial']])->toBe([null, null, true]);
 
     $at = now()->subHour()->startOfSecond();
     $end = $at->copy()->addMonth();
