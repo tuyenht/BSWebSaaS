@@ -144,12 +144,15 @@ it('queues a passkey notice only once its request commits', function (bool $fail
         ->and(DB::connection('pgsql_admin')->table('user_passkeys')->count())->toBe($fails ? 0 : 1);
 })->with(['fault' => [true], 'success' => [false]]);
 
-it('sends every notice of a changed sign-in factor after the commit', function (string $file): void {
+it('sends every notice of a changed sign-in factor after the commit', function (string $file, string $language): void {
     $code = (string) file_get_contents(app_path($file));
 
     expect(substr_count($code, 'new TwoFactorDisabledNotification('))->toBeGreaterThan(0)
-        ->toBe(substr_count($code, '->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user)'));
-})->with(['Modules/Admin/Livewire/Account.php', 'Modules/Admin/Support/AccountPasskeys.php']);
+        ->toBe(substr_count($code, "->forCurrentSite()->locale({$language})->tellAfterCommit(\$user)"));
+})->with([
+    ['Modules/Admin/Livewire/Account.php', 'app()->getLocale()'],
+    ['Modules/Admin/Support/AccountPasskeys.php', 'ReaderLocale::of($user)'],
+]);
 
 it('answers as usual, and puts it on record, when the notice of a saved change cannot be queued', function (): void {
     Exceptions::fake();

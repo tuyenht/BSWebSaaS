@@ -171,7 +171,7 @@ trait AppliesPageTemplates
         if ($replace) {
             $this->blocks = [];
             $this->lookSplit = [];
-            $this->closeProductSearch();
+            $this->closePickSearch();
         }
 
         return $this->placeBlocks($blocks, $at);

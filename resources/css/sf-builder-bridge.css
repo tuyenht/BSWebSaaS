@@ -100,6 +100,35 @@ html :is(.site-header, .sf-header--sticky) {
 }
 
 /*
+ | The floating figures (board 27 .pb3-sec-float) lie 40px over the block above: the name sits at their
+ | bottom edge, and once chosen a dashed line marks the part that lies over.
+ */
+.pbx-pick--foot .pbx-tag {
+    top: auto;
+    bottom: 0;
+    border-radius: 0 7px 0 0;
+    transform-origin: 0 100%;
+}
+
+.pbx-float {
+    margin-left: 4px;
+    font-weight: 500;
+    opacity: 0.85;
+}
+
+.pbx-pick--foot[aria-pressed="true"]::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 40px;
+    border-bottom: 2px dashed rgb(32 80 160 / 0.55);
+    background: rgb(32 80 160 / 0.06);
+    pointer-events: none;
+}
+
+/*
  | A block hidden from visitors (board 27:671): a white veil and slanted stripes over it, and a pill at the
  | top centre saying so; it is chosen and edited like any other.
  */
@@ -150,6 +179,13 @@ html :is(.site-header, .sf-header--sticky) {
 
         &::after {
             content: attr(data-short);
+        }
+
+        /* the name has the bottom edge of a floating block */
+        .pbx-pick--foot & {
+            top: calc(48px * var(--pbx-i, 1));
+            bottom: auto;
+            transform-origin: 0 0;
         }
     }
 

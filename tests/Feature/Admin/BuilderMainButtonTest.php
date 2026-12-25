@@ -81,6 +81,32 @@ it('is the one filled button of the builder’s top: «Lưu & thu nhỏ» beside
     });
 });
 
+it('keeps «Lưu & thu nhỏ» for a phone as the first item of «⋯», says «Đang lưu…» in both places, and reads the head’s hidden sentences', function (): void {
+    $publisher = bmbMember('bmb-phone-head', ['entries.publish']);
+
+    app(Tenancy::class)->enter(1, function () use ($publisher): void {
+        $html = bmbOpen($publisher, bmbPage($publisher, [['type' => 'hero', 'props' => ['heading' => 'Chào']]]))->html();
+        $bar = substr($html, (int) strpos($html, 'class="pb-ctx"'), (int) strpos($html, 'id="pb-h1"') - (int) strpos($html, 'class="pb-ctx"'));
+        $menu = substr($html, (int) strpos($html, 'id="pb-menu"'), (int) strpos($html, 'data-pb-code-open') - (int) strpos($html, 'id="pb-menu"'));
+
+        // the bar: the whole sentence for screen readers, the page's name alone to be seen on a phone
+        expect($bar)->toContain('<span class="pb-ctx__l">'.e(__('entries.pb.ctx', ['unit' => 'trang', 'name' => 'Giới thiệu'])).'</span>')
+            ->toContain('<span class="pb-ctx__s" aria-hidden="true">Giới thiệu</span>')
+            ->toContain(__('admin.savebar.saving'));
+        // «⋯»: the save first, a line under it, then the rest
+        expect($menu)->toContain('data-pb-menu-save', e(__('entries.pb.save_shrink')), __('admin.savebar.saving'), 'pb-menu__sep--svr')
+            ->and(strpos($menu, 'data-pb-menu-save'))->toBeLessThan(strpos($menu, 'pb-menu__sep--svr'))
+            ->and(strpos($menu, 'pb-menu__sep--svr'))->toBeLessThan(strpos($menu, 'pb-menu__view'));
+        // the one title, where the focus starts, stands between the two bars: the next Tab is the second one's first button
+        $head = substr($html, (int) strpos($html, 'class="pb-ctx"'), (int) strpos($html, 'id="pb-menu"') - (int) strpos($html, 'class="pb-ctx"'));
+        expect(substr_count($head, '<h1'))->toBe(1)
+            ->and($head)->toMatch('~<h1 class="pb-vh" id="pb-h1" tabindex="-1" x-ref="h1fo">[^<]+</h1>\s*<p class="pb-vh">[^<]+</p>\s*<div class="pb-tb">~');
+        expect($html)->toContain('<p class="pb-vh">'.e(__('entries.pb.sub')).'</p>')
+            ->toContain('x-bind:title="stText"')
+            ->toContain('data-saved="'.e(__('entries.pb.sv_saved')).'"', 'pb-status__i--error', 'pb-status__i--offline');
+    });
+});
+
 it('is the editor’s main button in each state of the content, and its save where it has no other', function (): void {
     $publisher = bmbMember('bmb-publisher', ['entries.publish']);
     $sender = bmbMember('bmb-sender', ['entries.submit']);

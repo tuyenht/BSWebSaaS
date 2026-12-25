@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Builder;
 
+use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
@@ -34,6 +35,7 @@ final class LookRows
         'gallery' => ['caption_style'],
         'faq' => ['style'],
         'video' => ['player_width'],
+        'page_header' => ['overlay', 'pattern', 'mark'],
     ];
 
     /** The settings of a row that scrolls. */
@@ -43,12 +45,17 @@ final class LookRows
     private const array DISPLAY = ['layout', 'columns', 'mobile', 'autoplay', 'arrows', 'advance', 'loop', 'view_all'];
 
     /**
-     * Whether this prop is chosen on «Trình bày» through Editor::setBlockChoice.
+     * Whether this prop is on «Trình bày»: a choice made through Editor::setBlockChoice, or the darkness
+     * of a page title band's photo, typed there.
      *
      * @param  array<array-key, mixed>  $spec
      */
     public static function holds(string $type, string $prop, array $spec): bool
     {
+        if ($type === 'page_header' && $prop === 'overlay') {
+            return true;
+        }
+
         return ($spec['type'] ?? null) === 'enum' && (
             ($spec['group'] ?? null) === 'display'
             || $prop === self::layoutProp($type)
@@ -57,8 +64,9 @@ final class LookRows
     }
 
     /**
-     * The choice shown as chosen, or null: none is on a list saved before its settings existed, nor for
-     * a saved value that is not listed.
+     * The choice the block holds or its kind defaults to, or null: none for a setting of a list saved
+     * before its settings existed, nor for a saved value that is not listed. What the panel shows as
+     * chosen where this is null: row() and display().
      *
      * @param  array<array-key, mixed>  $spec
      * @param  array<array-key, mixed>  $props
@@ -132,8 +140,9 @@ final class LookRows
     }
 
     /**
-     * How the block's list is laid out. A block saved before these settings existed shows none chosen;
-     * the first choice turns them on.
+     * How the block's list is laid out. A block saved before these settings existed shows as chosen what
+     * the page draws for it (ListDisplay::begin), none where no choice draws that; the first choice turns
+     * them on.
      *
      * @param  array<array-key, mixed>  $schema
      * @param  array<array-key, mixed>  $props
@@ -147,6 +156,7 @@ final class LookRows
     {
         $rows = [];
         $works = ListDisplay::settings($type, $props, $tabs);
+        $drawn = ListDisplay::applies($props) ? null : ListDisplay::begin($type, $props, $tabs);
         foreach (self::DISPLAY as $prop) {
             $spec = $schema[$prop] ?? null;
             if (! is_array($spec) || ($spec['group'] ?? null) !== 'display'
@@ -155,6 +165,9 @@ final class LookRows
             }
             $row = self::row($prop, $spec, $props);
             $row['label'] = Cast::string(__('entries.disp.'.$prop));
+            if ($drawn !== null) {
+                $row['now'] = self::unlisted($prop, $spec, $props) ? null : (is_string($drawn[$prop] ?? null) ? $drawn[$prop] : null);
+            }
             foreach ($row['options'] as $k => $option) {
                 $row['options'][$k]['label'] = Cast::string(__('entries.disp_'.$prop.'.'.$option['value']));
             }
@@ -243,7 +256,7 @@ final class LookRows
             'swipe' => 'swipe',
             'one' => $slides ? 'slide_one' : 'one',
             'two' => $slides ? 'slide' : 'two',
-            default => 'slide',
+            default => 'peek',
         };
 
         return self::line('logo_size', 'entries.disp_logo_size', rtrim(Cast::string(__('entries.disp_logo_size_note', [
@@ -282,7 +295,7 @@ final class LookRows
      */
     private static function unlisted(string $prop, array $spec, array $props): bool
     {
-        return ($props[$prop] ?? null) !== null && ! in_array($props[$prop], self::values($spec), true);
+        return ($spec['type'] ?? null) === 'enum' && ($props[$prop] ?? null) !== null && ! in_array($props[$prop], self::values($spec), true);
     }
 
     /**
@@ -310,12 +323,17 @@ final class LookRows
     }
 
     /**
+     * A choice with nothing saved shows «Tự động» as chosen where the row has it (nothing is written:
+     * now() still says there is none, so pressing it saves it).
+     *
      * @param  array<array-key, mixed>  $spec
      * @param  array<array-key, mixed>  $props
      * @return Row
      */
     private static function row(string $prop, array $spec, array $props): array
     {
+        $auto = ($props[$prop] ?? null) === null && in_array('auto', self::values($spec), true) ? 'auto' : null;
+
         return [
             'prop' => $prop,
             'label' => PropLabel::for($prop),
@@ -323,7 +341,7 @@ final class LookRows
                 'value' => $value,
                 'label' => Cast::string(__('entries.opt_'.$prop.'_'.$value)),
             ], self::values($spec)),
-            'now' => self::now($prop, $spec, $props),
+            'now' => self::now($prop, $spec, $props) ?? $auto,
             'note' => self::unlisted($prop, $spec, $props) ? Cast::string(__('entries.pb.choice_unlisted')) : '',
         ];
     }
