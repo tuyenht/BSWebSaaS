@@ -207,7 +207,7 @@ viết), mỗi ngôn ngữ, mỗi loại (`edit`, `check`) giữ lượt mới n
   ngay trước lúc lưu: không còn được sửa thì không lưu, không trừ. Lúc đưa vào biểu mẫu, đoạn đã bị sửa sau đó được để nguyên và nêu tên.
 - Câu hỏi kiểm bài miễn phí, tối đa 4 lần mỗi nội dung mỗi ngày; một việc sửa đi hết
   nội dung mà không ra gì tối đa 3 lần mỗi ngày (đếm từng phần, theo từng việc). Mỗi website còn có trần
-  chung mỗi ngày cho lượt gọi AI không trừ từ: 100 lượt câu hỏi và, đếm riêng, 100 lượt sửa không ra gì (`site_repeats`).
+  chung mỗi ngày cho lượt gọi AI không trừ từ: 100 câu hỏi và, đếm riêng, 100 phần sửa không ra gì (`site_repeats`).
 - Đoạn dài quá một lần gọi được nêu tên (`too_long`), không bỏ qua lặng lẽ.
 - Bản nháp của khung viết được làm lại từ đầu là nội dung khác: lượt sửa cũ trả lời `changed`. Bản nháp sống ít nhất
   bằng lượt sửa của nó.

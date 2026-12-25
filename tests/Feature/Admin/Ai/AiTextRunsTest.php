@@ -843,8 +843,9 @@ it('lets somebody who waits go before the first part of a new run, and of one ru
     atxrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $stopped['run']));
 
     expect(atxrQueued($id)[1]->delay)->toBe(AiTurns::SECONDS);
-    atxrStart(atxrMember(), atxrEntry());
-    expect(Queue::pushed(EditTextStep::class)->last()->delay)->toBe(AiTurns::SECONDS);
+    expect(atxrStart(atxrMember(), atxrEntry())['ok'])->toBeTrue()
+        ->and(Queue::pushed(EditTextStep::class))->toHaveCount(3)
+        ->and(Queue::pushed(EditTextStep::class)->last()->delay)->toBe(AiTurns::SECONDS);
 });
 
 it('takes a text that writes out the code of a character, and is over one text always', function (): void {
