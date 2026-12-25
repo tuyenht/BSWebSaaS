@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Menus;
 
+use App\Modules\Admin\Support\Entries\PublicVersions;
 use App\Modules\Catalog\Models\ProductTranslation;
+use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\TaxonomyTranslation;
@@ -19,10 +21,12 @@ use Illuminate\Database\Eloquent\Model;
  * name in the site's main language contains what the editor typed, ignoring accents and case
  * ("dich vu" finds "Dịch vụ"). With nothing typed it lists the newest ones. Each kind returns at
  * most LIMIT rows (no OFFSET: the panel asks the editor to type more instead of paging), so a
- * search costs one query per kind plus one for "already in this menu", whatever the site's size.
+ * search costs one query per kind, one more for pages and one for posts (which of them visitors can
+ * open) and one for "already in this menu", whatever the site's size.
  *
  * Each result: key "<type>:<ulid>" and link {type, ref} (what a draft's `link` takes), the title,
- * the kind (page|post|category|product), whether visitors can open it (published), and whether
+ * the kind (page|post|category|product), whether visitors can open it (published; a page or post in
+ * any language), and whether
  * the menu already links to it (inMenu), and its own short text in that language (summary: the
  * excerpt, description or product summary, else the Google description; plain text, capped like an
  * item description) for "Lấy từ mô tả trang". Never an id. Categories are those of posts and products
@@ -36,6 +40,8 @@ final class MenuSourceSearch
     public const int QUERY_MAX = 100;
 
     public const array KINDS = ['page', 'post', 'category', 'product'];
+
+    public function __construct(private readonly PublicVersions $versions) {}
 
     /**
      * @return list<array{key: string, link: array{type: string, ref: string}, title: string, kind: string, published: bool, inMenu: bool, summary: string|null}>
@@ -117,6 +123,9 @@ final class MenuSourceSearch
             $query->whereRaw(VietnameseFold::sql($title).' LIKE ?', [$like]);
         }
         $rows = $query->orderByDesc('target_id')->limit(self::LIMIT)->get();
+        $open = $type === 'entry' && $rows->isNotEmpty()
+            ? $this->versions->open(Entry::query()->whereIn('id', $rows->map(static fn (Model $row): int => Cast::int($row->getAttribute('target_id')))->all()))->pluck('id')->flip()
+            : null;
 
         $out = [];
         foreach ($rows as $row) {
@@ -128,7 +137,9 @@ final class MenuSourceSearch
                 Cast::string($row->getAttribute('target_ulid')),
                 Cast::string($row->getAttribute('target_title')),
                 $kind,
-                $published === null || $row->getAttribute('target_status') === $published,
+                $open !== null
+                    ? $open->has(Cast::int($row->getAttribute('target_id')))
+                    : $published === null || $row->getAttribute('target_status') === $published,
                 MenuItemOptions::suggestedDescription(is_string($summary) ? $summary : null)
                     ?? MenuItemOptions::suggestedDescription(is_string($seo) ? $seo : null),
             ];

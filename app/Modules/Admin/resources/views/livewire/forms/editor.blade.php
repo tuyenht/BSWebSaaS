@@ -328,7 +328,7 @@
                             @if ($thanks['state'] === 'off' || $thanks['state'] === 'gone')
                                 <x-bs-admin::alert color="warning" icon="ri-alert" role="status" class="mt-2">
                                     <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-                                    <span class="min-w-0 flex-[1_1_15rem] text-small [overflow-wrap:anywhere]">{{ $thanks['state'] === 'off' ? __('form_builder.thanks_page_off', ['title' => $thanks['title']]) : __('form_builder.thanks_page_gone') }}</span>
+                                    <span class="min-w-0 flex-[1_1_15rem] text-small [overflow-wrap:anywhere]">{{ $thanks['state'] === 'off' ? __($thanks['shut'] ? 'form_builder.thanks_page_shut' : 'form_builder.thanks_page_off', ['title' => $thanks['title']]) : __('form_builder.thanks_page_gone') }}</span>
                                     @if ($thanks['state'] === 'off' && $pagesHref !== null)
                                         <x-bs-admin::button size="sm" variant="outline" color="secondary" :href="$pagesHref" target="_blank" rel="noopener">
                                             <x-bs-admin::icon name="ri-external-link" class="size-4" /> {{ __('form_builder.thanks_page_open') }}

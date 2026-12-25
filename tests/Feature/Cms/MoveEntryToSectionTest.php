@@ -635,6 +635,19 @@ it('sends the one language a post has published whichever language the move is m
     });
 });
 
+it('sends the default language along for review when its text was never on the website', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $news = mtsCategory('su-kien', mtsSection('tin-tuc'));
+        $jobs = mtsCategory('ky-thuat', mtsSection('tuyen-dung', order: 2));
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true);
+        $publisher = mtsPublisher();
+        $post = mtsPost([$news], $publisher, ['vi', 'en']);
+
+        expect(mtsMove($post, 'tuyen-dung', $jobs, $publisher, 'en'))->toMatchArray(['status' => 'pending', 'submitted' => true])
+            ->and(mtsLanguages($post))->toBe(['en' => 'pending', 'vi' => 'pending']);
+    });
+});
+
 it('refuses into a section with an approval workflow a post with another language waiting for approval, from either language; nothing changed, not offered', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $news = mtsCategory('su-kien', mtsSection('tin-tuc'));
