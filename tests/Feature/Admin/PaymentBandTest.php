@@ -160,10 +160,10 @@ it('says how a first plan waits for its money, by the minute', function (string 
 })->with(function (): array {
     $wait = 'Đang chờ thanh toán 548.900 ₫ (đã gồm VAT), nội dung chuyển khoản BSW CODE. ';
     $start = 'Gói bắt đầu khi chúng tôi xác nhận đã nhận tiền, thường dưới 30 phút trong giờ làm việc. Trong lúc chờ, website chạy ở gói Dùng thử. ';
-    $first = $wait.$start.'Quá hạn 10/03/2027 mà chưa trả thì đơn hết hạn; dữ liệu giữ nguyên.';
-    $tomorrow = $wait.$start.'Hạn cuối là ngày mai, 10/03/2027. Quá hạn thì đơn hết hạn; dữ liệu giữ nguyên.';
+    $first = $wait.$start.'Quá hạn 10/03/2027 mà chưa trả thì đơn hết hạn; dữ liệu giữ nguyên. Đã chuyển khoản thì không cần làm gì thêm.';
+    $tomorrow = $wait.$start.'Hạn cuối là ngày mai, 10/03/2027. Quá hạn thì đơn hết hạn; dữ liệu giữ nguyên. Đã chuyển khoản thì không cần làm gì thêm.';
     $today = $wait.'Hôm nay (10/03/2027) là hạn cuối. Chuyển khoản trước 15:00 để giữ đơn; đã chuyển thì không cần làm gì thêm.';
-    $late = 'Đơn CODE đã quá hạn ngày 10/03/2027. Nếu bạn đã chuyển khoản, chúng tôi vẫn nhận tiền về muộn và xác nhận trong 7 ngày, đến hết 17/03/2027. Chưa chuyển thì đừng chuyển vào đơn này: hãy chọn lại gói để tạo đơn mới.';
+    $late = 'Đơn CODE đã quá hạn ngày 10/03/2027. Nếu bạn đã chuyển khoản, chúng tôi vẫn nhận tiền về muộn đến hết ngày 17/03/2027. Đơn được xác nhận sau khi chúng tôi thấy tiền về. Chưa chuyển thì hãy tạo đơn mới.';
 
     return [
         'two days before, its last minute' => ['2027-03-08 23:59:59+07', 'waiting', $first],
@@ -188,7 +188,7 @@ it('counts the days and prints the dates as the order\'s own page does, whatever
     $this->travelTo(CarbonImmutable::parse('2027-03-10 21:00:00+07'));
     expect(pbandBand($owner)[0])->toBe('today');
     $this->travelTo(CarbonImmutable::parse('2027-03-12 09:00:00+07'));
-    expect(pbandBand($owner)[1])->toContain('đã quá hạn ngày 10/03/2027.', 'đến hết 17/03/2027');
+    expect(pbandBand($owner)[1])->toContain('đã quá hạn ngày 10/03/2027.', 'đến hết ngày 17/03/2027');
 });
 
 it('gives the hour late money stops when the plan is given up during its last day', function (): void {
@@ -196,7 +196,7 @@ it('gives the hour late money stops when the plan is given up during its last da
     $owner = blockLibraryUser(1, 'owner');
 
     $this->travelTo(CarbonImmutable::parse('2027-03-29 14:59:59+07'));
-    expect(pbandBand($owner)[1])->toContain('nhận tiền về muộn và xác nhận đến 15:00 ngày 29/03/2027.');
+    expect(pbandBand($owner)[1])->toContain('nhận tiền về muộn đến 15:00 ngày 29/03/2027. Đơn được xác nhận sau khi chúng tôi thấy tiền về.');
     $this->travelTo(CarbonImmutable::parse('2027-03-29 15:00:00+07'));
     expect(pbandBand($owner))->toBeNull();
 });
@@ -204,6 +204,11 @@ it('gives the hour late money stops when the plan is given up during its last da
 it('gives the hour on the last day of an order that takes nothing after it', function (): void {
     pbandOrder(['created_at' => '2027-03-27 15:00:00+07', 'expires_at' => '2027-04-03 15:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
     $owner = blockLibraryUser(1, 'owner');
+    // nor is «nothing more to do» said the days before: a transfer the bank credits after that hour does not count
+    foreach (['27 16:00', '28 09:00'] as $day) {
+        $this->travelTo(CarbonImmutable::parse("2027-03-{$day}:00+07"));
+        expect(pbandBand($owner)[1])->toEndWith('dữ liệu giữ nguyên.');
+    }
     $this->travelTo(CarbonImmutable::parse('2027-03-29 09:00:00+07'));
 
     expect(pbandBand($owner)[1])->toEndWith('Hôm nay (29/03/2027) là hạn cuối. Chuyển khoản trước 15:00 để giữ đơn.');
@@ -218,9 +223,9 @@ it('says nothing of the free plan to a website on another one, nor what to write
     DB::table('platform_settings')->where('group_name', 'billing')->delete();
     DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => DB::table('plans')->where('is_free', false)->value('id')]);
 
-    expect(pbandBand($owner)[1])->toBe('Đang chờ thanh toán 548.900 ₫ (đã gồm VAT). Gói bắt đầu khi chúng tôi xác nhận đã nhận tiền, thường dưới 30 phút trong giờ làm việc. Quá hạn 10/03/2027 mà chưa trả thì đơn hết hạn; dữ liệu giữ nguyên.');
+    expect(pbandBand($owner)[1])->toBe('Đang chờ thanh toán 548.900 ₫ (đã gồm VAT). Gói bắt đầu khi chúng tôi xác nhận đã nhận tiền, thường dưới 30 phút trong giờ làm việc. Quá hạn 10/03/2027 mà chưa trả thì đơn hết hạn; dữ liệu giữ nguyên. Đã chuyển khoản thì không cần làm gì thêm.');
     $this->travelTo(CarbonImmutable::parse('2027-03-09 09:00:00+07'));
-    expect(pbandBand($owner)[1])->toEndWith('trong giờ làm việc. Hạn cuối là ngày mai, 10/03/2027. Quá hạn thì đơn hết hạn; dữ liệu giữ nguyên.');
+    expect(pbandBand($owner)[1])->toEndWith('trong giờ làm việc. Hạn cuối là ngày mai, 10/03/2027. Quá hạn thì đơn hết hạn; dữ liệu giữ nguyên. Đã chuyển khoản thì không cần làm gì thêm.');
 });
 
 it('says once per member and order that the money is received', function (): void {
@@ -230,7 +235,7 @@ it('says once per member and order that the money is received', function (): voi
     $accountant = blockLibraryUser(1, 'accountant', ['billing.manage', 'settings.manage']);
     expect(pbandBand($owner))->toBe(['paid', "Đã nhận tiền. Chúng tôi đã nhận 548.900 ₫ cho đơn {$code}. Gói «Website doanh nghiệp» đang chạy tới 10/04/2027. Hóa đơn điện tử gửi tới email nhận hóa đơn.", 'Đã hiểu']);
 
-    $mark = app(Tenancy::class)->enter(1, fn (): string => (string) app(FirstPayment::class)->state()['received']);
+    $mark = app(Tenancy::class)->enter(1, fn (): string => (string) app(FirstPayment::class)->state()['mark']);
     app(Tenancy::class)->enter(1, function () use ($owner, $mark): void {
         $band = Livewire::actingAs($owner->fresh())->test(PaymentBand::class)->assertSeeHtml('data-payment-state="paid"')
             // the focus goes to the page once the band is put away, and the page stops being a stop when it leaves
@@ -313,7 +318,7 @@ it('says what was paid too much until staff settle it or the member puts it away
 it('says that an order ran out while the website is on the free plan, unless its money came after all', function (): void {
     $code = pbandOrder(['status' => 'cancelled', 'created_at' => now()->subDays(20), 'expires_at' => now()->subDays(13)], ['status' => 'expired']);
     $owner = blockLibraryUser(1, 'owner');
-    expect(pbandBand($owner))->toBe(['over', "Website đang dùng gói Dùng thử vì đơn {$code} hết hạn mà chưa nhận được tiền. Dữ liệu giữ nguyên. Muốn dùng gói trả phí, hãy chọn lại gói.", '']);
+    expect(pbandBand($owner))->toBe(['over', "Website đang dùng gói Dùng thử vì đơn {$code} hết hạn mà chưa nhận được tiền. Dữ liệu giữ nguyên. Muốn dùng gói trả phí, hãy chọn lại gói.", 'Đã hiểu']);
 
     DB::connection('pgsql_admin')->transaction(function ($admin): void {
         $admin->statement('set local session_replication_role = replica');
@@ -330,6 +335,23 @@ it('says that an order ran out while the website is on the free plan, unless its
         $admin->table('billing_checkouts')->update(['attention_resolved_at' => now()]);
     });
     expect(pbandBand($owner)[0] ?? null)->toBe('over');
+});
+
+it('says that an order ran out until the member puts it away, and tells the next one that does', function (): void {
+    pbandOrder(['status' => 'cancelled', 'created_at' => now()->subDays(40), 'expires_at' => now()->subDays(33)], ['status' => 'expired']);
+    $owner = blockLibraryUser(1, 'owner');
+    $accountant = blockLibraryUser(1, 'accountant', ['billing.manage', 'settings.manage']);
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        $mark = (string) app(FirstPayment::class)->state()['mark'];
+        expect($mark)->toMatch('/\A[0-9a-f]{32}\z/');
+        Livewire::actingAs($owner->fresh())->test(PaymentBand::class)->assertSeeHtml('data-payment-state="over"')
+            ->call('seen', str_repeat('0', 32))->assertSeeHtml('data-payment-state="over"')
+            ->call('seen', $mark)->assertDontSeeHtml('data-payment-state=')->assertDispatched('payment-put-away');
+    });
+    expect(pbandBand($owner))->toBeNull()->and(pbandBand($accountant)[0])->toBe('over');
+
+    pbandOrder(['status' => 'cancelled', 'created_at' => now()->subDays(20), 'expires_at' => now()->subDays(13)], ['status' => 'expired']);
+    expect(pbandBand($owner)[0])->toBe('over');
 });
 
 it('speaks of a purpose only when a sentence is true of it', function (string $purpose, ?string $paid): void {
@@ -395,7 +417,7 @@ it('refuses «Đã hiểu» to a member who may not pay, and to a support sessio
     $owner = blockLibraryUser(1, 'owner');
     $admin = blockLibraryUser(1, 'admin');
     app(Tenancy::class)->enter(1, function () use ($owner, $admin): void {
-        $mark = (string) app(FirstPayment::class)->state()['received'];
+        $mark = (string) app(FirstPayment::class)->state()['mark'];
         Livewire::actingAs($admin)->test(PaymentBand::class)->assertDontSeeHtml('data-payment-state=')->call('seen', $mark)->assertForbidden();
 
         pbandSupport($owner);
@@ -407,7 +429,7 @@ it('refuses «Đã hiểu» to a member who may not pay, and to a support sessio
 it('answers a page left open with nothing of the order once the website is not open, and writes nothing', function (string $status): void {
     $code = pbandOrder(...pbandPaid());
     $owner = blockLibraryUser(1, 'owner');
-    $mark = app(Tenancy::class)->enter(1, fn (): string => (string) app(FirstPayment::class)->state()['received']);
+    $mark = app(Tenancy::class)->enter(1, fn (): string => (string) app(FirstPayment::class)->state()['mark']);
     $html = (string) $this->actingAs($owner)->get(PBD_URL)->assertOk()->getContent();
     preg_match_all('/wire:snapshot="([^"]*)"/', $html, $found);
     $name = app('livewire.finder')->normalizeName(PaymentBand::class);

@@ -622,7 +622,7 @@ it('says on the main language to press Dịch while AI can be used, and that a t
     app(Tenancy::class)->enter(1, function () use ($member): void {
         faiLanguages('en', 'ja');
         $form = faiForm();
-        $line = 'Đây là bản nguồn — nhập đủ và chuẩn các ô có chip Việt, rồi bấm Dịch để đổ sang 2 ngôn ngữ còn lại. Hiện còn 2 bản chưa đủ nội dung.';
+        $line = 'Đây là bản nguồn — nhập đủ và chuẩn các ô có nhãn “Việt”, rồi bấm Dịch để đổ sang 2 ngôn ngữ còn lại. Hiện còn 2 bản chưa đủ nội dung.';
         $shared = __('admin.lb.n_source', ['lang' => 'Việt']);
 
         $main = faiOpen($member, $form)->html();
