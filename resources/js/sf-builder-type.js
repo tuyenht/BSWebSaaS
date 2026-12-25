@@ -11,11 +11,14 @@
 // Text goes in and out as text only. When it ends the page is put back as it was: the same nodes, inert.
 // An `edit` that carries `bar` (a button's words; the editor decides and gives its words) has a small bar
 // by the text box (board 27, .pb3-iebar): «Xong» ends as Enter does, «Liên kết tới…» ends as a press
-// outside does and its `done` says `link`.
+// outside does and its `done` says `link`. A press of a mouse or a finger on it is named in `done` (x, y), so
+// that neither side takes what goes on from it (a double click, quick taps) for a press of its own.
 
 import { CAP, clean } from './builder-words.js';
 
 const ASK = 5000; // the longest text asked about
+const QUICK = 500; // presses at one place this close together are one double (or triple) press
+const NEAR = 30; // one place, in pixels on the screen
 // the bar's glyphs (Remix Icon: link, check-line)
 const LINK = 'M18.36 15.54 16.95 14.12l1.41-1.41a5 5 0 1 0-7.07-7.07L9.88 7.05 8.46 5.64l1.42-1.42a7 7 0 0 1 9.9 9.9zm-2.82 2.82-1.42 1.42a7 7 0 0 1-9.9-9.9l1.42-1.42 1.41 1.41-1.41 1.41a5 5 0 1 0 7.07 7.07l1.41-1.41zm-.71-10.6 1.41 1.41-7.07 7.07-1.41-1.41z';
 const DONE = 'M10 15.17 19.19 5.98 20.61 7.39 10 18 3.64 11.64 5.05 10.22z';
@@ -197,7 +200,7 @@ export function typing({ layer, send, press, field }) {
         t.undo.forEach((go) => go());
         t.bar?.remove();
         pickOf(t.i)?.classList.remove('pbx-pass');
-        send({ type: 'done', ask: t.ask, text, back, ...(t.link ? { link: true } : {}) });
+        send({ type: 'done', ask: t.ask, text, back, ...(t.link ? { link: true } : {}), ...t.at });
         if (t.focus) {
             pickOf(t.i)?.focus({ preventScroll: true });
         }
@@ -214,6 +217,26 @@ export function typing({ layer, send, press, field }) {
             on.el.blur();
         }
         finish();
+    };
+
+    // the focus left the box or the bar: going from one to the other is no end
+    const leave = (e) => {
+        if (e.relatedTarget !== on.el && !on.bar?.contains(e.relatedTarget)) {
+            finish();
+        }
+    };
+
+    // Escape and Tab: Tab goes from the box to the bar's buttons, Shift+Tab back. Before the box, after the
+    // last button and in a text without a bar it ends the typing
+    const walk = (e) => {
+        e.preventDefault();
+        const stops = [on.el, ...(on.bar?.querySelectorAll('button') ?? [])];
+        const to = e.key === 'Tab' ? stops[stops.indexOf(e.currentTarget === on.el ? on.el : e.target.closest('button')) + (e.shiftKey ? -1 : 1)] : null;
+        if (to) {
+            to.focus();
+        } else {
+            end(e.key === 'Escape', true);
+        }
     };
 
     // the bar by the text box, at real size: centred on the block, under a block's own button (so the
@@ -241,6 +264,30 @@ export function typing({ layer, send, press, field }) {
         Object.assign(bar.style, { left: left + window.scrollX + 'px', top: top + window.scrollY + 'px' });
     };
 
+    // The presses that go on from `first`, one on the bar (a double click, quick taps at one place), land on
+    // what the bar covered: they do nothing there, nor take the focus. The next press of its own is heard
+    const alone = (first) => {
+        const off = new AbortController();
+        const near = NEAR * (Number(layer.style.getPropertyValue('--pbx-i')) || 1);
+        let last = first.timeStamp;
+        let again = false;
+        const hear = (e) => {
+            const quick = e.timeStamp - last < QUICK && Math.hypot(e.clientX - first.clientX, e.clientY - first.clientY) < near;
+            const down = e.type === 'pointerdown';
+            if (down) {
+                again = quick;
+            }
+            if (down ? quick : e.detail > 1 || (e.detail > 0 && (again || quick))) {
+                last = e.timeStamp;
+                e.preventDefault();
+                e.stopImmediatePropagation();
+            } else if (!down && e.detail > 0) {
+                off.abort();
+            }
+        };
+        ['pointerdown', 'mousedown', 'click'].forEach((kind) => window.addEventListener(kind, hear, { capture: true, signal: off.signal }));
+    };
+
     const barButton = (path, name, press) => {
         const b = document.createElement('button');
         b.type = 'button';
@@ -248,15 +295,12 @@ export function typing({ layer, send, press, field }) {
         if (name !== '') {
             b.append(name);
         }
-        b.addEventListener('click', () => {
-            // the second press of a double click lands on what the bar covered: it does nothing there
-            const once = new AbortController();
-            document.addEventListener('click', (c) => {
-                once.abort();
-                if (c.detail > 1) {
-                    c.stopPropagation();
-                }
-            }, { capture: true, signal: once.signal });
+        b.addEventListener('click', (e) => {
+            // a key or a screen reader has no place on the screen, and nothing goes on from it
+            if (on && e.detail > 0) {
+                on.at = { x: Math.round(e.clientX), y: Math.round(e.clientY) };
+                alone(e);
+            }
             press();
         });
 
@@ -284,6 +328,14 @@ export function typing({ layer, send, press, field }) {
         // a press on it leaves the focus, and the letters an input method is putting together, in the box
         bar.addEventListener('pointerdown', (e) => e.preventDefault());
         bar.addEventListener('mousedown', (e) => e.preventDefault());
+        bar.addEventListener('focusout', (e) => on?.bar === bar && leave(e));
+        // Enter and Space press the button with the focus, as anywhere; no key here is the page's or the builder's
+        bar.addEventListener('keydown', (e) => {
+            e.stopPropagation();
+            if (e.key === 'Escape' || e.key === 'Tab') {
+                walk(e);
+            }
+        });
 
         return bar;
     };
@@ -312,12 +364,15 @@ export function typing({ layer, send, press, field }) {
         if (e.isComposing || e.keyCode === 229) {
             return;
         }
-        if (e.key === 'Escape' || e.key === 'Tab' || (e.key === 'Enter' && !on.multi)) {
-            e.preventDefault();
-            end(e.key === 'Escape', true);
+        if (e.key === 'Escape' || e.key === 'Tab') {
+            walk(e);
         } else if (e.key === 'Enter') {
             e.preventDefault();
-            put('\n');
+            if (on.multi) {
+                put('\n');
+            } else {
+                end(false, true);
+            }
         }
     };
 
@@ -440,7 +495,7 @@ export function typing({ layer, send, press, field }) {
         }, opt);
         el.addEventListener('paste', paste, opt);
         el.addEventListener('drop', (e) => e.preventDefault(), opt);
-        el.addEventListener('blur', finish, opt);
+        el.addEventListener('blur', leave, opt);
         document.addEventListener('pointerdown', outside, { ...opt, capture: true });
         // a link or a question the words are in neither opens nor folds while they are typed
         document.addEventListener('click', (e) => {
@@ -501,15 +556,11 @@ export function typing({ layer, send, press, field }) {
         },
         // the page moved or changed its size
         place: placeBar,
-        // the buttons were built again (their words changed): the one over the text lets it through still,
-        // and the bar goes back on the layer
+        // the buttons were built again (their words changed): the one over the text lets it through still
         built: () => {
             if (on) {
                 pickOf(on.i)?.classList.add('pbx-pass');
-                if (on.bar) {
-                    layer.append(on.bar);
-                    placeBar();
-                }
+                placeBar();
             }
         },
     };

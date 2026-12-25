@@ -610,7 +610,11 @@ it('names each button control by its path, and gives the page the words of its b
             ->set('blocks', [['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Một'], ['heading' => 'Hai', 'cta_label' => 'Xem máy']]]], ['type' => 'hero', 'props' => ['heading' => 'Xin chào', 'cta2_label' => 'Gọi ngay']]])
             ->assertSeeHtml('data-pb-btn="0.props.slides.1.cta_url"')
             ->assertSeeHtml('data-pb-btn="1.props.cta2_url"')
-            ->assertSee(['ie_link', 'ie_done_tip', 'tx_tools', 'ie_done']);
+            ->assertSeeHtml(array_map(
+                static fn (string $key, string $words): string => '\u0022'.$key.'\u0022:\u0022'.__($words).'\u0022',
+                ['ie_link', 'ie_done', 'ie_done_tip', 'tx_tools'],
+                ['entries.pb.ie_link', 'entries.filter_done', 'entries.pb.ie_done_tip', 'entries.pb.tx_tools'],
+            ));
     });
 });
 

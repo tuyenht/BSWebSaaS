@@ -14,6 +14,8 @@
 import { CAP, clean } from './builder-words.js';
 
 const WAIT = 500; // the page's last word on a text it was told to end
+const QUICK = 500; // presses at one place this close together are one double (or triple) press
+const NEAR = 30; // one place, in pixels on the screen
 const BIG = 10_000_000;
 const count = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 
@@ -26,7 +28,8 @@ export function typeShape(d, blocks) {
         return d.text.length <= CAP;
     }
     if (d.type === 'done') {
-        return d.text.length <= CAP && typeof d.back === 'boolean' && (d.link === undefined || d.link === true);
+        return d.text.length <= CAP && typeof d.back === 'boolean' && (d.link === undefined || d.link === true)
+            && ((d.x === undefined && d.y === undefined) || (count(d.x, -BIG, BIG) && count(d.y, -BIG, BIG)));
     }
 
     return count(d.i, 0, blocks - 1) && d.text.length <= CAP && typeof d.card === 'boolean' && count(d.y, -BIG, BIG)
@@ -99,6 +102,33 @@ function buttonOf(panel, i, path) {
     return Array.from(panel?.querySelectorAll('[data-pb-btn]') ?? []).find((x) => x.dataset.pbBtn === `${i}.props.${path}`) ?? null;
 }
 
+// A press on the page's bar at (x, y) of this window: what goes on from it (a double click, quick taps at one
+// place) lands here once a drawer, its scrim or the block's toolbar came over that place, and does nothing. The
+// next press of its own is heard, and ends this; so does the function given back
+function alone(x, y) {
+    const kinds = ['pointerdown', 'mousedown', 'click'];
+    let last = new Event('now').timeStamp; // the clock the presses are told by
+    let again = false;
+    const off = () => kinds.forEach((kind) => window.removeEventListener(kind, hear, true));
+    const hear = (e) => {
+        const quick = e.timeStamp - last < QUICK && Math.hypot(e.clientX - x, e.clientY - y) < NEAR;
+        const down = e.type === 'pointerdown';
+        if (down) {
+            again = quick;
+        }
+        if (down ? quick : e.detail > 1 || (e.detail > 0 && (again || quick))) {
+            last = e.timeStamp;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        } else if (!down && e.detail > 0) {
+            off();
+        }
+    };
+    kinds.forEach((kind) => window.addEventListener(kind, hear, true));
+
+    return off;
+}
+
 // the field's name as its label says it
 function nameOf(el) {
     const label = el.labels?.[0] ?? el.closest('label');
@@ -121,7 +151,10 @@ export function emptyKey(path) {
 /** One field of one block; a block without an id of its own goes by its place. */
 const fieldKey = (t) => `${t.id ?? `#${t.i}`}|${t.path}`;
 
-/** The part of the builder that types on the page; `mark` marks a field of the right panel (markHint, markItem). */
+/**
+ * The part of the builder that types on the page; `mark` marks a field of the right panel (markHint, markItem),
+ * opens what holds it (openAt) and says whether it shows (shownEl).
+ */
 export function typeParts({ mark }) {
     return {
         // the text being typed on the page: { ask, i, id, path, was, last, … }, or null
@@ -131,6 +164,11 @@ export function typeParts({ mark }) {
         // the last click on words (a count), and whether one waits for what was typed before to be sent
         asks: 0,
         asking: false,
+        // «Liên kết tới…» on its way to the control (how many): the focus goes there, not back to the page
+        linking: 0,
+        // until when a press on the page's bar may go on as a double one, and what stops listening for it
+        barUntil: 0,
+        barOff: null,
         // the member was told that typing on the page is not available
         offSaid: false,
         // the fields whose words typed on the page were not kept, each with what was said of it, until a press
@@ -291,19 +329,55 @@ export function typeParts({ mark }) {
             if (d.type === 'typed') {
                 this.typeWrite(t, d.text);
             } else {
-                const to = d.link && !d.back && t.button !== null ? { i: t.i, id: t.id, path: t.button } : null;
+                const to = d.link && !d.back && t.button !== null ? { i: t.i, id: t.id, path: t.button, label: t.path } : null;
+                if (d.x !== undefined) {
+                    this.barPressed(d);
+                }
+                // said before the typing ends: a page that waited takes its place there
+                this.linking += to ? 1 : 0;
                 this.typeEnd(d.back ? null : d.text, d.back);
                 if (to) {
-                    this.typeLink(to);
+                    this.typeLink(to).finally(() => {
+                        this.linking--;
+                    });
                 }
             }
         },
 
+        barPressed({ x, y }) {
+            const at = this.$refs['frame_' + this.shown]?.getBoundingClientRect();
+            this.barOff?.();
+            this.barOff = alone((at?.left ?? 0) + x * this.scale, (at?.top ?? 0) + y * this.scale);
+            this.barUntil = Date.now() + QUICK;
+        },
+
+        // a page drawn right after a press on the bar takes its place once that press cannot go on any more: the
+        // page on screen knows it, the next one would take it for a press on what it has there
+        typeWaits(event) {
+            const rest = this.barUntil - Date.now();
+            if (rest > 0) {
+                setTimeout(() => this.message(event), rest);
+            }
+
+            return rest > 0;
+        },
+
         // «Liên kết tới…»: once what was typed is sent and the panel drawn again, the button's control,
-        // its group, tab and item opened, scrolled to, the focus on its current kind; in its drawer on a phone
-        async typeLink({ i, id, path }) {
+        // its group, tab and item opened, scrolled to, the focus on its current kind; in its drawer on a phone.
+        // A second button left with no words and no address has no control: its words' own field then.
+        // What the member went to meanwhile stays: asked again after every wait. A focus on the body or the
+        // page, and the one the drawer opened here gave its close button, is nobody's
+        async typeLink({ i, id, path, label }) {
             const turn = this.asks;
-            const still = () => turn === this.asks && this.sel === i && (this.ids[i] ?? null) === id && !this.typing && !this.busy && !this.writing;
+            let drawer = this.drawer;
+            let close = null;
+            const still = () => {
+                const a = document.activeElement;
+
+                return this.open && turn === this.asks && this.sel === i && (this.ids[i] ?? null) === id && !this.typing && !this.busy && !this.writing
+                    && this.drawer === drawer && (!a || a === document.body || a === this.$refs.frame_a || a === this.$refs.frame_b || a === close);
+            };
+            const drawn = () => new Promise((go) => this.$nextTick(() => requestAnimationFrame(go)));
             if (!still()) {
                 return;
             }
@@ -311,21 +385,29 @@ export function typeParts({ mark }) {
             if (!still()) {
                 return;
             }
-            if (this.drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
+            if (drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
                 this.openDrawer('right', this.$refs['frame_' + this.shown]);
+                drawer = this.drawer;
+                close = this.$refs.rightClose ?? null;
             }
-            await new Promise((go) => this.$nextTick(() => requestAnimationFrame(go)));
+            await drawn();
             const panel = this.typePanel();
-            const control = still() ? buttonOf(panel, i, path) : null;
-            if (!control) {
-                return;
+            for (const find of [() => buttonOf(panel, i, path)?.querySelector('.btn-act__cur'), () => inputOf(panel, i, label)]) {
+                const at = still() ? find() : null;
+                if (!at) {
+                    continue;
+                }
+                mark.open(panel, i, at);
+                // once its group shows
+                await drawn();
+                const to = still() ? find() : null;
+                if (mark.shown(to)) {
+                    to.scrollIntoView({ block: 'nearest' });
+                    to.focus({ preventScroll: true });
+
+                    return;
+                }
             }
-            mark.open(panel, i, control);
-            // once its group shows
-            await new Promise((go) => this.$nextTick(() => requestAnimationFrame(go)));
-            const current = control.querySelector('.btn-act__cur');
-            current?.scrollIntoView({ block: 'nearest' });
-            current?.focus({ preventScroll: true });
         },
 
         // the typing ends with `text` (null: as last typed), or with the words from before (`back`): the field
@@ -387,7 +469,8 @@ export function typeParts({ mark }) {
         },
 
         // something else goes on (a button, a save, another block): the page ends its text first and says the
-        // last of it; a page that does not answer has said all but the last letters already
+        // last of it; a page that does not answer has said all but the last letters already («Liên kết tới…»
+        // pressed at that very moment is then dropped with its late `done`: the words are kept, nothing is said)
         typeStop() {
             const t = this.typing;
             if (!t) {

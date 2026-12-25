@@ -349,7 +349,8 @@ if (nonce && window.parent !== window && error) {
     // the buttons for the names the editor sent: «Chèn khối vào đây» and the block's own button for
     // each block it can be chosen in (written text, a null name, has none), then the end
     const build = () => {
-        layer.replaceChildren();
+        // but the bar over typed words, which may have the focus (sf-builder-type.js)
+        Array.from(layer.children).forEach((el) => el.classList.contains('pbx-bar') || el.remove());
         for (let i = 0; i < count; i++) {
             const ins = button('ins', i);
             // the pill says «Chèn khối»; its tip and its name say where (board 27:570)

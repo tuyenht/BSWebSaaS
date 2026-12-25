@@ -40,7 +40,10 @@
 //     it was; a double click opens the text it was on; a text of several lines keeps its lines and ends when left; a space in
 //     a question types a space and folds nothing; a button's words have their small bar (a heading none), «Xong»
 //     and «Liên kết tới…» (to the button's control in the right panel) keep the words as one step, at 1366, 390
-//     and 320 with the largest text; pasted formatting comes in as plain words; a card of a list
+//     and 320 with the largest text; it stands under a block's own button and over a slide's; Tab goes from the
+//     words to its buttons and back, Enter presses one, Escape on it puts the old words back; the second press of
+//     a double click or a double tap on it does nothing, a later one does what it is on; a second button left with
+//     no words and no address leads to its words' own field; pasted formatting comes in as plain words; a card of a list
 //     the website fills says «Nội dung lấy tự động», «Đổi nguồn lấy bài» goes to its field;
 //   - on a page like a member's own (editor-builder-panel) at 1536 with touch, 1366, 1024 and 390, at the
 //     default and the largest text size: the frame fits its column before and after the editor is drawn
@@ -1243,14 +1246,20 @@ try {
     check('the button’s words are sent whole, once', (await ups()).filter((u) => 'blocks.0.props.cta_label' in u).map((u) => u['blocks.0.props.cta_label']).join('|') === 'Gọi ngay nhé', { ups: await ups() });
 
     // the small bar over a button's words while they are typed (board 27 .pb3-iebar), in real pixels
-    const barIn = () => evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const b=d.querySelector('.pbx-bar');const t=d.querySelector('.pbx-type');if(!b||!t)return null;const k=f.getBoundingClientRect().width/f.contentWindow.innerWidth;const fr=f.getBoundingClientRect();const box=(e)=>{const r=e.getBoundingClientRect();return {x:fr.x+r.x*k,y:fr.y+r.y*k,w:r.width*k,h:r.height*k,left:r.left,right:r.right,top:r.top,bottom:r.bottom}};const r=box(b);const w=box(t);const buttons=[...b.querySelectorAll('button')].map((e)=>({...box(e),text:e.textContent,name:e.getAttribute('aria-label'),cut:e.scrollWidth>e.clientWidth+1}));return {role:b.getAttribute('role'),name:b.getAttribute('aria-label'),inside:r.left>=0&&r.right<=d.documentElement.clientWidth+1,clear:r.bottom<=w.top+1||r.top>=w.bottom-1,buttons}})()`);
-    const press2 = (b) => tapAt({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+    const barIn = () => evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const b=d.querySelector('.pbx-bar');const t=d.querySelector('.pbx-type');if(!b||!t)return null;const k=f.getBoundingClientRect().width/f.contentWindow.innerWidth;const fr=f.getBoundingClientRect();const box=(e)=>{const r=e.getBoundingClientRect();return {x:fr.x+r.x*k,y:fr.y+r.y*k,w:r.width*k,h:r.height*k,left:r.left,right:r.right,top:r.top,bottom:r.bottom}};const r=box(b);const w=box(t);const buttons=[...b.querySelectorAll('button')].map((e)=>({...box(e),text:e.textContent,name:e.getAttribute('aria-label'),cut:e.scrollWidth>e.clientWidth+1}));return {role:b.getAttribute('role'),name:b.getAttribute('aria-label'),inside:r.left>=0&&r.right<=d.documentElement.clientWidth+1,side:r.bottom<=w.top+1?'over':r.top>=w.bottom-1?'under':'on the words',buttons}})()`);
+    const middle = (b) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+    const press2 = (b) => tapAt(middle(b));
+    const barRight = (bar, side) => !!bar && bar.role === 'toolbar' && bar.name === 'Định dạng chữ' && bar.inside && bar.side === side
+        && bar.buttons.map((b) => b.name ?? b.text).join('|') === 'Liên kết tới…|Xong' && bar.buttons.every((b) => b.w >= 43.5 && b.h >= 43.5 && !b.cut);
+    const shut = async () => {
+        await evaluate(`(()=>{const d=${HOST};d.closeDrawer?.();return true})()`);
+        await sleep(300);
+    };
     for (const [w, h, opts] of [[1366, 900, {}], [390, 844, {}], [320, 700, { size: 'xxl', theme: 'dark' }]]) {
         for (const which of ['done', 'link']) {
             await typePage(w, h, 0, opts);
             if (w < 1024) {
-                await evaluate(`(()=>{const d=${HOST};d.closeDrawer?.();return true})()`);
-                await sleep(300);
+                await shut();
             }
             await typed(0, H);
             check(`at ${stage} a heading has no bar`, await barIn() === null);
@@ -1258,8 +1267,7 @@ try {
             await over();
             await typed(0, 'Nhận báo giá');
             const bar = await barIn();
-            check(`at ${stage} a button's words have the bar: two buttons of 44px, inside the page, clear of the words, nothing cut`,
-                !!bar && bar.role === 'toolbar' && bar.buttons.length === 2 && bar.inside && bar.clear && bar.buttons.every((b) => b.w >= 43.5 && b.h >= 43.5 && !b.cut), bar);
+            check(`at ${stage} a button's words have the bar under them: two named buttons of 44px, inside the page, nothing cut`, barRight(bar, 'under'), bar);
             await shot(`type-bar-${which}-${stage}`);
             await selectAll();
             await send('Input.insertText', { text: 'Gọi ngay' });
@@ -1274,6 +1282,108 @@ try {
             check(which === 'done' ? `at ${stage} «Xong» keeps the words as one step and leaves the focus on the page` : `at ${stage} «Liên kết tới…» keeps the words as one step and puts the focus on the button's control`,
                 kept && after.steps === 1 && !after.bar && (which === 'done' ? after.frame : after.cur && after.seen), { ...after, kept });
         }
+    }
+
+    // where the focus is: a button of the bar, the text box, the button's control in the panel, …
+    const focusAt = (path = '0.props.cta_url') => evaluate(`(()=>{const a=document.activeElement;if(a?.tagName!=='IFRAME')return a?.matches('[data-pb-btn="${path}"] .btn-act__cur')?'control':(a?.getAttribute('wire:model')??a?.className??'');const e=a.contentDocument.activeElement;return e.closest('.pbx-bar')?(e.getAttribute('aria-label')??e.textContent):e.matches('.pbx-type')?'words':e.className||e.tagName})()`);
+    for (const [w, h] of [[1366, 900], [390, 844]]) {
+        // a slide's button: the bar over it
+        await typePage(w, h, 1, { screen: 'editor-add', blocks: 8 });
+        if (w < 1024) {
+            await shut();
+        }
+        await evaluate(`(${FRAME}).contentDocument.querySelector('.pbx-sl-next').click()`);
+        await sleep(400);
+        await typed(1, 'Xem máy');
+        const onSlide = await barIn();
+        check(`at ${stage} a slide's button has the bar over it`, barRight(onSlide, 'over'), onSlide);
+        await shot(`type-bar-slide-${stage}`);
+        await press2(onSlide.buttons[0]);
+        await over();
+        await sleep(900);
+        check(`at ${stage} «Liên kết tới…» on a slide goes to that slide's button`, await focusAt('1.props.slides.1.cta_url') === 'control', { focus: await focusAt() });
+
+        // the keyboard alone
+        await typePage(w, h, 0);
+        if (w < 1024) {
+            await shut();
+        }
+        await typed(0, 'Nhận báo giá');
+        await selectAll();
+        await send('Input.insertText', { text: 'Gọi' });
+        const way = [];
+        for (const back of [false, false, true, true]) {
+            await press('Tab', back);
+            way.push([await focusAt(), await evaluate(ring)]);
+            if (way.length === 1) {
+                await shot(`type-bar-focus-${stage}`);
+            }
+        }
+        await send('Input.insertText', { text: ' ngay' });
+        const words = (await box())?.text;
+        check(`at ${stage} Tab goes from the words to each button of the bar, with a ring, and back to where the letters go on`,
+            way.map(([at]) => at).join('|') === 'Liên kết tới…|Xong|Liên kết tới…|words' && way.every(([, on]) => on) && words === 'Gọi ngay', { way, words });
+        await press('Tab');
+        await press('Enter');
+        await over();
+        await sleep(900);
+        check(`at ${stage} Enter on «Liên kết tới…» keeps the words and goes to the control`, await focusAt() === 'control' && await field('blocks.0.props.cta_label') === 'Gọi ngay', { focus: await focusAt() });
+        await typePage(w, h, 0);
+        if (w < 1024) {
+            await shut();
+        }
+        for (const [keys, words, kept] of [[['Tab', 'Escape'], 'Bỏ đi', 'Nhận báo giá'], [['Tab', 'Tab', 'Tab'], 'Gọi nhé', 'Gọi nhé']]) {
+            await typed(0, 'Nhận báo giá');
+            await selectAll();
+            await send('Input.insertText', { text: words });
+            for (const k of keys) {
+                await press(k);
+            }
+            await over();
+            await sleep(700); // the page with the new words has taken its place
+            check(`at ${stage} ${keys.join(', ')} from the words ends with «${kept}», the focus on the block's button`, await field('blocks.0.props.cta_label') === kept && /pbx-pick/.test(await focusAt()), { focus: await focusAt(), field: await field('blocks.0.props.cta_label') });
+        }
+
+        // a double click, a triple one and quick taps on it; then a press of its own at the same place
+        for (const how of w < 1024 ? ['mouse', 'finger'] : ['mouse']) {
+            await send('Emulation.setTouchEmulationEnabled', { enabled: how === 'finger', ...(how === 'finger' ? { maxTouchPoints: 5 } : {}) });
+            const down = async (at, n) => {
+                if (how === 'finger') {
+                    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+                    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+                } else {
+                    for (const type of ['mousePressed', 'mouseReleased']) {
+                        await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: n });
+                    }
+                }
+            };
+            for (const which of ['link', 'done']) {
+                await typePage(w, h, 0);
+                if (w < 1024) {
+                    await shut();
+                }
+                await typed(0, 'Nhận báo giá');
+                const at = middle((await barIn()).buttons[which === 'done' ? 1 : 0]);
+                for (const n of [1, 2, 3]) {
+                    await down(at, n);
+                    await sleep(150);
+                }
+                await over();
+                await sleep(900);
+                const now = await evaluate(`(()=>{const d=${HOST};return {drawer:d.drawer,sel:d.sel,typing:!!d.typing}})()`);
+                const focus = await focusAt();
+                check(`at ${stage} the second and third quick press (${how}) on «${which === 'done' ? 'Xong' : 'Liên kết tới…'}» do nothing`,
+                    now.sel === 0 && !now.typing && (which === 'done' ? !now.drawer && /pbx-pick/.test(focus) : focus === 'control' && (w >= 1024 || now.drawer === 'right')), { ...now, focus });
+                if (which === 'link' && w < 1024) {
+                    // the scrim is where the bar was, or the drawer: a press on the scrim closes it
+                    const scrim = await evaluate(`(()=>{const x=8;const y=${at.y};return document.elementFromPoint(x,y)?.className})()`);
+                    await down({ x: 8, y: at.y }, 1);
+                    await sleep(400);
+                    check(`at ${stage} a later press (${how}) beside the drawer closes it`, scrim === 'pb-scrim' && await evaluate(`!${HOST}.drawer`), { scrim });
+                }
+            }
+        }
+        await send('Emulation.setTouchEmulationEnabled', { enabled: false });
     }
 
     await typePage(1366, 900, 1);
@@ -1543,6 +1653,21 @@ try {
         await shot(`add-typing-${w}`);
         await press('Escape');
         await over();
+        if (device !== 'desktop' || w > 1023) {
+            // a second button with no address, its words emptied: its control goes, the words' field has the focus
+            await open(w, h, { screen: 'editor-add', blocks: 8 });
+            await addOn(0);
+            await tapAt(await addAt('cta2_label'));
+            await until(`!!(${FRAME}).contentDocument.querySelector('.pbx-type')`, 'typing at the words added', 40);
+            await evaluate(`(()=>{const w=${HOST}.$wire;w.$set('blocks.0.props.cta2_url','',false);w.$set('blocks.0.props.cta2_url_do',{},false);return true})()`);
+            await press('Backspace');
+            await sleep(100);
+            await press2((await barIn()).buttons[0]);
+            await until(`!(${FRAME}).contentDocument.querySelector('.pbx-type')`, 'the typing to end', 20);
+            await sleep(900);
+            const emptied = await evaluate(`(()=>{const a=document.activeElement;return {on:a?.getAttribute('wire:model')??a?.className,seen:(${shown})(a),value:a?.value,control:(${shown})(document.querySelector('[data-pb-btn="0.props.cta2_url"]'))}})()`);
+            check(`at ${w} «Liên kết tới…» on a second button left with no words and no address goes to its words' field`, emptied.on === 'blocks.0.props.cta2_label' && emptied.seen && emptied.value === '' && !emptied.control, emptied);
+        }
         if (w > 1023) {
             drawnLate = 1200;
             await open(w, h, { screen: 'editor-add', blocks: 8 });
