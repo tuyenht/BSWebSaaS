@@ -14825,6 +14825,7 @@
     "admin.promo_toast_approved": "Approved. “:name” runs from :date.",
     "admin.promo_toast_approved_over": "Approved, but “:name” is past its end date, so it does not run.",
     "admin.promo_toast_rejected": "Rejected.",
+    "admin.promo_toast_told": ":text Its creator was told.",
     "admin.promo_toast_over_already": "This promotion has already ended, so there is nothing to stop.",
     "admin.promo_toast_stopped": "The promotion is stopped.",
     "admin.promo_edit_customers": "Edit the customer list",

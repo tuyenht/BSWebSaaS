@@ -42,6 +42,7 @@ use App\Modules\Admin\Listeners\NoteMoveForGoogle;
 use App\Modules\Admin\Listeners\RecordTenantMail;
 use App\Modules\Admin\Listeners\ReserveMailQuota;
 use App\Modules\Admin\Listeners\RingStaffForAiTopup;
+use App\Modules\Admin\Listeners\RingStaffForPromotion;
 use App\Modules\Admin\Listeners\SendLeadAcknowledgement;
 use App\Modules\Admin\Listeners\SetTenantReplyTo;
 use App\Modules\Admin\Listeners\TellAiTopupAsker;
@@ -142,6 +143,8 @@ use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Billing\Events\AiTopupClosed;
 use App\Modules\Billing\Events\AiTopupRequested;
 use App\Modules\Billing\Events\IdleSitesPaused;
+use App\Modules\Billing\Events\PromotionDecided;
+use App\Modules\Billing\Events\PromotionSubmitted;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
@@ -502,6 +505,8 @@ final class AdminServiceProvider extends ServiceProvider
         Event::listen(IdleSitesPaused::class, MailPausedSiteOwners::class);
         Event::listen(AiTopupRequested::class, RingStaffForAiTopup::class);
         Event::listen(AiTopupClosed::class, TellAiTopupAsker::class);
+        Event::listen(PromotionSubmitted::class, [RingStaffForPromotion::class, 'submitted']);
+        Event::listen(PromotionDecided::class, [RingStaffForPromotion::class, 'decided']);
 
         // When and on which host each session signed in: an ended session the index may have forgotten is
         // told apart by the time, and a session holds on its own host only (SessionHost).

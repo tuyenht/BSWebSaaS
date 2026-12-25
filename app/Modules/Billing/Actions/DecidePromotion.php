@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Actions;
 
+use App\Modules\Billing\Events\PromotionDecided;
 use App\Modules\Billing\Exceptions\PromotionRefused;
 use App\Modules\Billing\Models\Promotion;
 use App\Modules\Billing\Policies\PromotionPolicy;
@@ -25,6 +26,8 @@ use Illuminate\Support\Facades\DB;
  *
  * $submittedAt is the submission the approver was reading: one taken back, changed and submitted again
  * meanwhile is refused, so nobody approves terms they have not seen.
+ *
+ * A committed decision is announced (PromotionDecided).
  */
 final readonly class DecidePromotion
 {
@@ -54,6 +57,7 @@ final readonly class DecidePromotion
             Catalog::audit($actor, 'billing.promotion.approved', [
                 'promotion' => $promotion->ulid, 'name' => $promotion->name, 'over_ceiling' => $promotion->over_ceiling, 'legal_basis' => $basis, 'note' => $note,
             ]);
+            $this->announce($actor, $promotion, null);
         });
     }
 
@@ -70,6 +74,7 @@ final readonly class DecidePromotion
             $promotion = $this->waiting($actor, $ulid, $submittedAt);
             $this->write($actor, $promotion, ['status' => Promotion::REJECTED, 'decision_note' => $reason]);
             Catalog::audit($actor, 'billing.promotion.rejected', ['promotion' => $promotion->ulid, 'name' => $promotion->name, 'note' => $reason]);
+            $this->announce($actor, $promotion, $reason);
         });
     }
 
@@ -98,6 +103,14 @@ final readonly class DecidePromotion
         }
 
         return $promotion;
+    }
+
+    /** @param string|null $reason why it was rejected; null when it was approved */
+    private function announce(User $actor, Promotion $promotion, ?string $reason): void
+    {
+        $decided = new PromotionDecided($promotion->ulid, $promotion->name, $promotion->starts_at?->toIso8601String(), $actor->name,
+            $reason === null, $reason, $promotion->created_by, $promotion->submitted_by);
+        DB::afterCommit(static fn () => event($decided));
     }
 
     /** @param array<string, string|null> $decision */
