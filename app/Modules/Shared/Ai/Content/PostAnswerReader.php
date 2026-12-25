@@ -12,6 +12,7 @@ use App\Modules\Shared\Ai\Writing\PostExtra;
 use App\Modules\Shared\Ai\Writing\PostLink;
 use App\Modules\Shared\Ai\Writing\PostOutline;
 use App\Modules\Shared\Ai\Writing\PostOutlineRow;
+use App\Modules\Shared\Ai\Writing\VoiceManner;
 use App\Modules\Shared\Ai\Writing\WrittenFinish;
 use App\Modules\Shared\Ai\Writing\WrittenOutline;
 use App\Modules\Shared\Ai\Writing\WrittenSection;
@@ -23,6 +24,9 @@ use App\Modules\Shared\Support\PlainText;
  * alone. Anything else makes the whole answer a refused one, with what to fix. An answer in order comes
  * back typed, with the figures the customer's texts do not hold (PostFigures) beside it. Deterministic,
  * no AI. Pure and stateless.
+ *
+ * The manner of writing is the one part that never refuses an answer: it is read only when posts to learn from were
+ * sent, its known choices are taken (VoiceManner::read) and anything else in it is dropped unread.
  */
 final class PostAnswerReader
 {
@@ -64,6 +68,11 @@ final class PostAnswerReader
      */
     public static function outline(PostBrief $brief, array $answer): PostReading
     {
+        $voice = [];
+        if (($brief->voice->samples ?? []) !== []) {
+            $voice = VoiceManner::read($answer['voice'] ?? null, $brief->language);
+            unset($answer['voice']);
+        }
         $list = self::fields($answer, ['rows'])['rows'] ?? null;
         if (! is_array($list) || ! array_is_list($list)) {
             return PostReading::refused(['Answer with `rows`, a list, and nothing else.']);
@@ -105,7 +114,7 @@ final class PostAnswerReader
         array_push($problems, ...self::said($brief, $texts, $texts, $material));
 
         return $problems === []
-            ? new PostReading(new WrittenOutline($outline, $figures = PostFigures::unsupported($material, $texts)), [], $figures)
+            ? new PostReading(new WrittenOutline($outline, $figures = PostFigures::unsupported($material, $texts), $voice), [], $figures)
             : PostReading::refused($problems);
     }
 

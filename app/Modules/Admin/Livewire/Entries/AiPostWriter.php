@@ -200,6 +200,7 @@ class AiPostWriter extends Component
         $this->fresh = $this->seen !== null;
         if ($this->step !== 'brief') {
             $this->form = AiPostBriefForm::blank();
+            $this->nearest = null;
         }
         $this->step = 'brief';
         $this->refused($this->user());
