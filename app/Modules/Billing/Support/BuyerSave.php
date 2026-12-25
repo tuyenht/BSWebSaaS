@@ -68,13 +68,19 @@ final readonly class BuyerSave
 
     /**
      * Whether $actor, who may not change them (may()), is told that the customer's account owner does: they are
-     * another member, or a support session runs. Not the owner themselves, whom only the platform switch stops.
+     * another member, or a support session runs. Not while the platform switch is off, when the owner may not
+     * either, nor of a customer without an owner.
      */
     public function ownersAlone(User $actor): bool
     {
         $current = app(CurrentSite::class);
 
-        return $current->hasId() && ($this->support->active() || ! self::owned($current->id(), $actor)->exists());
+        if (! $current->hasId() || ! CheckoutSwitch::enabled()) {
+            return false;
+        }
+        $owner = self::website($current->id())->value('t.owner_user_id');
+
+        return $owner !== null && ($this->support->active() || Cast::int($owner) !== Cast::int($actor->getKey()));
     }
 
     /**
@@ -142,7 +148,7 @@ final readonly class BuyerSave
         if (! $current->hasId() || $this->support->active() || ! Gate::forUser($actor)->allows('pay', CustomerBilling::class)) {
             return null;
         }
-        $row = self::owned($current->id(), $actor)->first(['t.ulid', 's.ulid as site']);
+        $row = self::website($current->id())->where('t.owner_user_id', $actor->getKey())->first(['t.ulid', 's.ulid as site']);
         if (! $row instanceof stdClass || (! CheckoutSwitch::enabled() && ! $this->staff->allows($actor))) {
             return null;
         }
@@ -150,12 +156,11 @@ final readonly class BuyerSave
         return ['ulid' => Cast::string($row->ulid), 'site' => Cast::string($row->site)];
     }
 
-    /** The website $siteId with its customer, when $actor owns that customer's account. */
-    private static function owned(int $siteId, User $actor): Builder
+    /** The website $siteId with its customer. */
+    private static function website(int $siteId): Builder
     {
         return DB::table('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
-            ->where('s.id', $siteId)->where('t.owner_user_id', $actor->getKey())
-            ->whereNull('s.deleted_at')->whereNull('t.deleted_at');
+            ->where('s.id', $siteId)->whereNull('s.deleted_at')->whereNull('t.deleted_at');
     }
 
     private function release(string $customer, string $save): void

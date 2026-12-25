@@ -83,9 +83,9 @@ final class PaymentBand
         }
         $parts[] = [self::t('stop'), false];
 
+        // a plan ordered again as late as it may be takes nothing after its hour: no «nothing more to do»
+        $last = $order['late_until']->lessThanOrEqualTo($order['expires_at']);
         if ($state === FirstPaymentState::DueToday) {
-            // a plan ordered again as late as it may be takes nothing after its hour: no «nothing more to do»
-            $last = $order['late_until']->lessThanOrEqualTo($order['expires_at']);
             $time = ['time' => self::hour($order['expires_at'])];
 
             return self::band('today', 'warning', 'ri-alarm-warning', [
@@ -103,6 +103,9 @@ final class PaymentBand
             $parts = [...$parts, [' ', false], [self::t('tomorrow', ['date' => $date]), true]];
         }
         $parts[] = [' '.($state === FirstPaymentState::DueTomorrow ? self::t('tomorrow_text') : self::t('wait_text', ['date' => $date])), false];
+        if (! $last) {
+            $parts[] = [' '.self::t('sent'), false];
+        }
 
         return $state === FirstPaymentState::DueTomorrow
             ? self::band('tomorrow', 'warning', 'ri-alarm-warning', $parts, $order['code'], true)

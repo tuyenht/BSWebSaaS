@@ -314,11 +314,31 @@ it('shows no account for a first plan\'s order once its plan runs already', func
     TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
     $owner = cbsOwner();
     $plan = cbsPlan();
-    $code = cbsOrder(['purpose' => 'new', 'cycle' => 'yearly', 'subscription_id' => $plan], plan: true);
+    $due = CarbonImmutable::now('Asia/Ho_Chi_Minh')->addDays(7)->utc();
+    $code = cbsOrder(['purpose' => 'new', 'cycle' => 'yearly', 'subscription_id' => $plan, 'expires_at' => $due], plan: true);
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="waiting"')->toContain('0123 4567 89');
 
     DB::table('subscriptions')->where('id', $plan)->update(['status' => 'active', 'current_period_start' => now(), 'current_period_end' => now()->addYear()]);
     expect(cbsShown($owner, $code))->toContain('data-bl-standing="expired"')->not->toContain('0123 4567 89');
+
+    // nor is a transfer still looked for once its late days are over
+    Carbon::setTestNow($due->setTimezone('Asia/Ho_Chi_Minh')->addDays(7)->endOfDay()->addSecond());
+    expect(cbsShown($owner, $code))->toContain('data-bl-standing="expired"');
+});
+
+it('says a transfer is being checked until the plan it is for is given up', function (): void {
+    TransferAccount::tidy('970436', '0123456789', 'CONG TY BAO SON')->save();
+    $owner = cbsOwner();
+    $plan = cbsPlan();
+    // its late days are whole, the days staff confirm in are not
+    $given = CarbonImmutable::parse((string) DB::table('subscriptions')->where('id', $plan)->value('created_at'))->addDays(28);
+    $code = cbsOrder(['purpose' => 'new', 'cycle' => 'yearly', 'subscription_id' => $plan, 'expires_at' => $given->subDays(9)], plan: true);
+
+    Carbon::setTestNow($given->subMinute());
+    expect(cbsShown($owner, $code))->toContain('data-bl-standing="checking"');
+    // giving the plan up cancels its orders
+    DB::table('billing_checkouts')->where('code', $code)->update(['status' => 'cancelled']);
+    expect(cbsShown($owner, $code))->toContain('data-bl-standing="cancelled"');
 });
 
 it('takes a plan change past its time to pay as over, with no late days and no account', function (): void {
@@ -558,7 +578,7 @@ it('lets only the account owner change the details, outside a support session, w
     $owner = cbsOwner();
     $payer = blockLibraryUser(1, 'owner');
     DB::table('billing_accounts')->insert(['tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => 'ref-1', 'buyer_kind' => 'person', 'buyer_name' => 'Nguyễn An', 'invoice_email' => 'an@anvinh.test']);
-    // told whom to ask, unless they are the owner, whom only the switch stops
+    // told whom to ask, once that person may
     $readsOnly = fn (User $user, bool $told = true) => cbsPage($user, function (Testable $page) use ($told): void {
         expect(str_contains($page->html(), 'Chỉ chủ tài khoản của khách hàng sửa được'))->toBe($told);
         $page->assertSet('form.buyer_name', 'Nguyễn An')->assertSeeHtml('readonly')->assertDontSee('Lưu thông tin')->assertDontSeeHtml('wire:poll');
@@ -566,8 +586,12 @@ it('lets only the account owner change the details, outside a support session, w
     }, ['tab' => 'buyer']);
 
     $readsOnly($owner, false);   // the switch is off
+    $readsOnly($payer, false);
     cbsSwitchOn();
     $readsOnly($payer);
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => null]);
+    $readsOnly($payer, false);   // nobody to ask
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['owner_user_id' => $owner->getKey()]);
     cbsPage($owner, fn (Testable $page) => $page->assertSee('Lưu thông tin')->assertDontSee('Chỉ chủ tài khoản'), ['tab' => 'buyer']);
 
     $session = app('session')->driver();

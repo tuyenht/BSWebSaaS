@@ -473,7 +473,8 @@ final readonly class CustomerBilling
     /**
      * Whether staff still confirm a transfer that came in the late days of an order read with its plan, these being
      * over: a first plan's or one of services, for ExpireBilling::CONFIRM_DAYS days more, as the desk lists it
-     * (PaymentDesk). Not one whose late days were cut short: its plan is given up at that moment.
+     * (PaymentDesk), or until its plan is given up, which cancels the order. Not one whose late days were cut
+     * short: its plan is given up at that moment.
      */
     private static function checking(object $row, ?CarbonImmutable $lateUntil): bool
     {

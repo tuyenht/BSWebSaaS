@@ -204,6 +204,11 @@ it('gives the hour late money stops when the plan is given up during its last da
 it('gives the hour on the last day of an order that takes nothing after it', function (): void {
     pbandOrder(['created_at' => '2027-03-27 15:00:00+07', 'expires_at' => '2027-04-03 15:00:00+07'], ['created_at' => '2027-03-01 15:00:00+07']);
     $owner = blockLibraryUser(1, 'owner');
+    // nor is «nothing more to do» said the days before: a transfer the bank credits after that hour does not count
+    foreach (['27 16:00', '28 09:00'] as $day) {
+        $this->travelTo(CarbonImmutable::parse("2027-03-{$day}:00+07"));
+        expect(pbandBand($owner)[1])->toEndWith('dữ liệu giữ nguyên.');
+    }
     $this->travelTo(CarbonImmutable::parse('2027-03-29 09:00:00+07'));
 
     expect(pbandBand($owner)[1])->toEndWith('Hôm nay (29/03/2027) là hạn cuối. Chuyển khoản trước 15:00 để giữ đơn.');

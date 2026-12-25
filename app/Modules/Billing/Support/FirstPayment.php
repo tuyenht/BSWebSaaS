@@ -28,8 +28,9 @@ use stdClass;
  *
  *  - state() is for any member of the website, so it carries no figure and no hint of one: no amount, order
  *    code, ulid, date or count. An order due today or tomorrow is Waiting there, as on any day before. Once
- *    the money is received, or the order has run out, it also gives a mark of the order, for the caller to remember whom it told: a
- *    keyed hash, always the same for one order, that says nothing about it;
+ *    the money is received, or the order has run out and the website is on trial again, it also gives a mark of
+ *    the order, for the caller to remember whom it told: a keyed hash, always the same for one order, that says
+ *    nothing about it;
  *  - figures() tells the days and adds the order itself, for a member holding `billing.manage`
  *    (CustomerBillingPolicy). It answers the state and the same mark too, so a page asks one of the two;
  *  - forPage() is what an admin page asks: figures() for a member holding the right, state() for any other
