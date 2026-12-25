@@ -75,7 +75,7 @@ function assertChildBar(mixed $component): void
     $component->assertSeeHtml('class="ped-h1 m-0"')
         ->assertSeeHtml('ped-help')
         ->assertSeeHtml('class="list-mi ped-child-mi"')
-        ->assertSeeHtml('class="ped-fs"')
+        ->assertSeeHtml('class="ped-fs fs-box"')
         ->assertSee('Cỡ chữ')
         ->assertSeeHtml('role="menuitemradio"')
         ->assertSeeHtml('<span class="bs-save-state-l" x-text="text()"></span><span class="bs-save-state-s" aria-hidden="true" x-text="short()"></span>')

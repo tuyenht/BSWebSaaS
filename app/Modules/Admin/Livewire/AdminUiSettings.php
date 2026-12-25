@@ -140,6 +140,7 @@ final class AdminUiSettings extends Component
         $this->dispatch(
             'admin-chrome-changed',
             attributes: app(AdminChromeResolver::class)->attributes($user instanceof User ? $user : null),
+            siteTextSize: app(AdminChromeResolver::class)->resolve(null)['text_size'],
         );
     }
 

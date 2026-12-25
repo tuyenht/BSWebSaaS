@@ -140,9 +140,9 @@
                         @endif
                     @endif
                     {{-- Cỡ chữ: on a phone the admin's top bar (and its way to the member's settings) is gone --}}
-                    <div class="ped-fs" role="group" aria-labelledby="ped-fs-h">
+                    <div class="ped-fs fs-box" role="group" aria-labelledby="ped-fs-h">
                         <p class="ped-fs-h" id="ped-fs-h">{{ __('admin.account.text_size') }}</p>
-                        <div class="ped-fs-g">
+                        <div class="ped-fs-g fs-four">
                             @foreach ($sizes as $value => $label)
                                 <button type="button" role="menuitemradio" aria-checked="false" x-bind:aria-checked="($store.adminTheme && $store.adminTheme.state.text_size === '{{ $value }}') ? 'true' : 'false'"
                                         x-on:click="$store.adminTheme && $store.adminTheme.set('text_size', '{{ $value }}')">{{ $label }}</button>
