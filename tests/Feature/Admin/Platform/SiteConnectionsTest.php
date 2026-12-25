@@ -106,12 +106,12 @@ function connStopLines(): int
 }
 
 /** The module's own list and stop, except where the test says otherwise. */
-function connFake(?Closure $count = null, ?Closure $list = null, ?Closure $stop = null): void
+function connFake(?Closure $count = null, ?Closure $list = null, ?Closure $stop = null, ?Closure $isOpen = null): void
 {
     $real = app(WebsiteConnections::class);
-    app()->instance(WebsiteConnections::class, new class($real, $count, $list, $stop) implements WebsiteConnections
+    app()->instance(WebsiteConnections::class, new class($real, $count, $list, $stop, $isOpen) implements WebsiteConnections
     {
-        public function __construct(private WebsiteConnections $real, private ?Closure $count, private ?Closure $list, private ?Closure $stop) {}
+        public function __construct(private WebsiteConnections $real, private ?Closure $count, private ?Closure $list, private ?Closure $stop, private ?Closure $isOpen) {}
 
         public function openCount(int $siteId): ?int
         {
@@ -130,7 +130,7 @@ function connFake(?Closure $count = null, ?Closure $list = null, ?Closure $stop 
 
         public function isOpen(int $siteId, string $ulid): bool
         {
-            return $this->real->isOpen($siteId, $ulid);
+            return $this->isOpen === null ? $this->real->isOpen($siteId, $ulid) : ($this->isOpen)($this->real, $siteId, $ulid);
         }
     });
 }
@@ -540,10 +540,12 @@ it('lets nothing go on after a read in the wrong website\'s name', function (str
     $wrong = fn () => throw new TenantContextMismatch('2', 1);
     $ulid = connRow($this->user);
     $dialog = connDialog($this->user)->call('open')->call('ask', $ulid);
-    connFake(count: $wrong, list: $wrong, stop: $wrong);
+    $what === 'the look after a failed stop'
+        ? connFake(stop: fn (): bool => throw new RuntimeException('no answer'), isOpen: $wrong)
+        : connFake(count: $wrong, list: $wrong, stop: $wrong);
 
-    expect(fn () => $what === 'the card' ? connPage($this->user) : $dialog->call($what))->toThrow('Tenant isolation assertion failed');   // by its words: a page being drawn wraps it
-})->with(['the card', 'open', 'stop']);
+    expect(fn () => $what === 'the card' ? connPage($this->user) : $dialog->call($what === 'open' ? 'open' : 'stop'))->toThrow('Tenant isolation assertion failed');   // by its words: a page being drawn wraps it
+})->with(['the card', 'open', 'stop', 'the look after a failed stop']);
 
 it('does not close while it stops one, and tells the server when it was closed', function (): void {
     $html = connDialog($this->user)->call('open')->html();

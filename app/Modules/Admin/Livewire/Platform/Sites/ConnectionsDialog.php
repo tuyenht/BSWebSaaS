@@ -244,7 +244,7 @@ final class ConnectionsDialog extends Component
     }
 
     /**
-     * The listed connection $ulid, while it is in use.
+     * The listed connection $ulid, while it is not stopped.
      *
      * @return array{ulid: string, app: string, who: string, made: string, scopes: string, last: string, open: bool}|null
      */

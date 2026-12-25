@@ -11895,7 +11895,7 @@
     "admin.psites.mc_stopped_at": "撤销于 :at",
     "admin.psites.mc_stopped_by": "撤销于 :at · 由 :name（平台工作人员）操作",
     "admin.psites.mc_just_stopped": "刚刚撤销 · 已无权限",
-    "admin.psites.mc_more": "共 :n 个连接，当前显示 :shown 个，正在使用的排在前面。",
+    "admin.psites.mc_more": "共 :n 个连接，当前显示 :shown 个，未撤销的排在前面。",
     "admin.psites.mc_lock_look": "您仍可查看连接列表。",
     "admin.psites.mc_stop": "撤销",
     "admin.psites.mc_stop_aria": "撤销 :who 的连接",

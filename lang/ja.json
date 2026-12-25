@@ -11895,7 +11895,7 @@
     "admin.psites.mc_stopped_at": "取り消し日時 :at",
     "admin.psites.mc_stopped_by": "取り消し日時 :at · :name（プラットフォームのスタッフ）",
     "admin.psites.mc_just_stopped": "取り消したばかり · 権限はありません",
-    "admin.psites.mc_more": ":n 件のうち、使用中の接続を先頭に :shown 件を表示しています。",
+    "admin.psites.mc_more": ":n 件のうち、取り消されていない接続を先頭に :shown 件を表示しています。",
     "admin.psites.mc_lock_look": "接続の一覧は引き続き表示できます。",
     "admin.psites.mc_stop": "取り消す",
     "admin.psites.mc_stop_aria": ":who の接続を取り消す",

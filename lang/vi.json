@@ -11895,7 +11895,7 @@
     "admin.psites.mc_stopped_at": "Thu hồi lúc :at",
     "admin.psites.mc_stopped_by": "Thu hồi lúc :at · bởi :name (nhân viên nền tảng)",
     "admin.psites.mc_just_stopped": "Vừa thu hồi · không còn quyền",
-    "admin.psites.mc_more": "Đang hiện :shown kết nối trong :n, kết nối đang dùng xếp trước.",
+    "admin.psites.mc_more": "Đang hiện :shown kết nối trong :n, kết nối chưa thu hồi xếp trước.",
     "admin.psites.mc_lock_look": "Bạn vẫn xem được danh sách kết nối.",
     "admin.psites.mc_stop": "Thu hồi",
     "admin.psites.mc_stop_aria": "Thu hồi kết nối của :who",

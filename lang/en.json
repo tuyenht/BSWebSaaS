@@ -11895,7 +11895,7 @@
     "admin.psites.mc_stopped_at": "Withdrawn :at",
     "admin.psites.mc_stopped_by": "Withdrawn :at · by :name (platform staff)",
     "admin.psites.mc_just_stopped": "Just withdrawn · no longer has access",
-    "admin.psites.mc_more": "Showing :shown of :n connections, those in use first.",
+    "admin.psites.mc_more": "Showing :shown of :n connections, those not withdrawn first.",
     "admin.psites.mc_lock_look": "You can still view the list of connections.",
     "admin.psites.mc_stop": "Withdraw",
     "admin.psites.mc_stop_aria": "Withdraw the connection of :who",
