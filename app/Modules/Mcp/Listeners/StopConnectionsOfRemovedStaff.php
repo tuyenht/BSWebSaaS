@@ -28,7 +28,7 @@ final readonly class StopConnectionsOfRemovedStaff
         try {
             DB::transaction(function () use ($event): void {
                 User::query()->whereKey($event->person->id)->lockForUpdate()->first(['id']);
-                $this->connections->handle($event->person->id);
+                $this->connections->endAllOf($event->person->id);
             });
         } catch (Throwable $e) {
             report($e);

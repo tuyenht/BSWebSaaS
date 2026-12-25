@@ -26,7 +26,8 @@ use Illuminate\Support\Facades\Gate;
  * holds the move to (it checks them all again when the move is made):
  *
  *  - a category never goes under itself or its own branch (those are not offered);
- *  - a section the website's plan does not give takes no category in (section_read_only);
+ *  - a section the website's plan does not give takes no category in (section_read_only), and while it
+ *    takes no products their categories stay where they are (products_read_only);
  *  - the tree stays within TaxonomyRules::MAX_DEPTH levels: the parent's level plus the height of
  *    the moved branch (depth_exceeded);
  *  - posts whose section runs an approval workflow never leave it (workflow_governed);
@@ -140,6 +141,8 @@ final readonly class CategoryMoveTargets
         $reason = null;
         if ($current) {
             $reason = null;
+        } elseif ($moving->vocabulary === CategoryScopes::PRODUCTS && $this->writes->productCategoriesClosed()) {
+            $reason = 'products_read_only';
         } elseif (! LegalDocumentKinds::crosses($from, $to) && $this->writes->closed($to)) {
             $reason = 'section_read_only';
         } elseif ($level + $height > TaxonomyRules::MAX_DEPTH) {

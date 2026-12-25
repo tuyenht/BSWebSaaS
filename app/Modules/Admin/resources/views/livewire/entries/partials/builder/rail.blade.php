@@ -98,8 +98,12 @@
                     <span>{{ $preflight['title'] }}</span>
                 </div>
                 @if (($builder['main']['live'] ?? false) && $preflight['ask'] > 0)
-                    {{-- while the bar's button reads «Vẫn đăng» (board 27 `pfArm`) --}}
-                    <p class="pb-pf__arm" id="pb-pf-arm" x-show="armed" style="display: none">{{ __($preflight['state'] === 'err' ? 'entries.pb.arm_note_err' : 'entries.pb.arm_note', ['button' => $builder['main']['label']]) }}</p>
+                    {{-- while the bar's button reads «Vẫn đăng» (board 27 `pfArm`). The button is described by the one
+                         sentence that holds: a reader takes every word of a part named while it is out of sight --}}
+                    <p class="pb-pf__arm" x-show="armed" style="display: none">
+                        <span id="pb-pf-arm" x-show="! paused">{{ __($preflight['soft'] ? 'entries.pb.arm_note_err' : 'entries.pb.arm_note', ['what' => $preflight['what'], 'button' => $builder['main']['label']]) }}</span>
+                        <span id="pb-pf-held" x-show="paused" style="display: none"><x-bs-admin::icon name="ri-pause-circle" class="me-1 inline-block size-[calc(0.875rem+var(--user-text-boost)*0.5)] align-[-0.15em]" />{{ __('entries.pb.arm_held', ['what' => $preflight['what']]) }}</span>
+                    </p>
                 @endif
                 @if ($preflight['items'] !== [])
                     {{-- the browser keeps the list it has (wire:ignore) while its key stays the same: an answer that
