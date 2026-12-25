@@ -20,8 +20,7 @@ use App\Modules\Billing\Support\PromotionBoard;
 use App\Modules\Billing\Support\PromotionDesk;
 use App\Modules\Billing\Support\PromotionNeed;
 use App\Modules\Identity\Models\User;
-use App\Modules\Notifications\Registry\PlatformNotificationKinds;
-use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Notifications\Support\PlatformNotify;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\View\View;
@@ -146,7 +145,7 @@ final class Show extends Component
             app(DecidePromotion::class)->approve($actor, $this->ulid, self::instant($this->submittedAt), $this->basis, $this->reason);
             $row = app(PromotionBoard::class)->one($actor, $this->ulid);
             $over = ($row['state'] ?? '') === 'over';
-            $this->say($this->andTold($actor, PromotionText::say($over ? 'toast_approved_over' : 'toast_approved', [
+            $this->say($this->andTold($actor, 'promotion.approved', PromotionText::say($over ? 'toast_approved_over' : 'toast_approved', [
                 'name' => $row['name'] ?? '', 'date' => ($row['starts_at'] ?? null) === null ? '' : PromotionText::day($row['starts_at']),
             ])), $over ? 'warn' : 'success');
         });
@@ -156,7 +155,7 @@ final class Show extends Component
     {
         $this->act(function (User $actor): void {
             app(DecidePromotion::class)->reject($actor, $this->ulid, self::instant($this->submittedAt), $this->reason);
-            $this->say($this->andTold($actor, PromotionText::say('toast_rejected')), 'info');
+            $this->say($this->andTold($actor, 'promotion.rejected', PromotionText::say('toast_rejected')), 'info');
         });
     }
 
@@ -322,13 +321,12 @@ final class Show extends Component
         };
     }
 
-    /** $text, and that the creator was told: said only when they hold the right to read that notice (RingStaffForPromotion). */
-    private function andTold(User $actor, string $text): string
+    /** $text, and that the creator was told of this decision: said only when their bell has the notice (RingStaffForPromotion). */
+    private function andTold(User $actor, string $kind, string $text): string
     {
         $creator = app(PromotionDesk::class)->standing($actor, $this->ulid)['creator'] ?? null;
-        $right = PlatformNotificationKinds::rightOf('promotion.approved');
 
-        return $creator !== null && $right !== null && app(PlatformAccess::class)->holds($creator, $right)
+        return $creator !== null && app(PlatformNotify::class)->wasTold($creator->id, $kind, 'promotion', $this->ulid, self::instant($this->submittedAt))
             ? PromotionText::say('toast_told', ['text' => $text]) : $text;
     }
 

@@ -5,17 +5,20 @@ use App\Modules\Admin\Support\Promotions\PromotionText;
 use App\Modules\Billing\Actions\DecidePromotion;
 use App\Modules\Billing\Actions\SavePromotion;
 use App\Modules\Billing\Actions\SubmitPromotion;
+use App\Modules\Billing\Events\PromotionDecided;
+use App\Modules\Billing\Events\PromotionSubmitted;
 use App\Modules\Billing\Models\Promotion;
 use App\Modules\Billing\Support\PromotionTerms;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Livewire\Livewire;
 
 /*
  * The console's bell for a promotion: the super admins who may decide on one that waits, then whoever created
- * and whoever submitted it once it is decided. The page says the creator was told only when they can read it.
+ * and whoever submitted it once it is decided. The page says the creator was told only when their bell has the notice.
  */
 
 beforeEach(function (): void {
@@ -96,16 +99,48 @@ it('rings for nobody when a promotion runs at once', function (): void {
     expect(pbeSubmit($staff, pbeDraft($staff, 1_000_000)))->toBe('approved')->and(pbeBell())->toBe([]);
 });
 
-it('rings for nobody when the submission is rolled back', function (): void {
-    pbeStaff('super_admin');
+it('announces a submission and a decision once everything around them is saved, never before', function (): void {
     $staff = pbeStaff();
+    $decider = pbeStaff('super_admin');
     $ulid = pbeDraft($staff);
+    $heard = [];
+    Event::listen(PromotionSubmitted::class, function () use (&$heard): void {
+        $heard[] = ['submitted', DB::transactionLevel()];
+    });
+    Event::listen(PromotionDecided::class, function () use (&$heard): void {
+        $heard[] = ['decided', DB::transactionLevel()];
+    });
+    $around = DB::transactionLevel();
+    $steps = [
+        'submitted' => fn () => pbeSubmit($staff, $ulid),
+        'decided' => fn () => app(DecidePromotion::class)->reject($decider, $ulid, pbeRow($ulid)->submitted_at ?? now(), 'Chưa rõ'),
+    ];
+    foreach ($steps as $name => $step) {
+        $heard = [];
+        $undo = function () use ($step, &$heard): void {
+            $step();
+            expect($heard)->toBe([]);
+            throw new RuntimeException('undone');
+        };
+        expect(fn () => DB::transaction($undo))->toThrow(RuntimeException::class, 'undone')->and($heard)->toBe([]);
 
-    expect(fn () => DB::transaction(function () use ($staff, $ulid): void {
-        pbeSubmit($staff, $ulid);
-        throw new RuntimeException('undone');
-    }))->toThrow(RuntimeException::class, 'undone');
-    expect(pbeRow($ulid)->status)->toBe(Promotion::DRAFT)->and(pbeBell())->toBe([]);
+        DB::transaction(function () use ($step, &$heard): void {
+            $step();
+            expect($heard)->toBe([]);
+        });
+        expect($heard)->toBe([[$name, $around]]);
+    }
+});
+
+it('does not say the creator was told when the notice could not be written', function (): void {
+    $creator = pbeStaff();
+    $ulid = pbeDraft($creator);
+    pbeSubmit($creator, $ulid);
+    $page = Livewire::actingAs(pbeStaff('super_admin'))->test(Show::class, ['promotion' => $ulid])->set('reason', 'Ngân sách chưa rõ');
+    Event::forget(PromotionDecided::class);
+
+    expect($page->call('reject')->get('toast'))->toBe(PromotionText::say('toast_rejected'))
+        ->and(pbeRow($ulid)->status)->toBe(Promotion::REJECTED);
 });
 
 it('tells whoever created and whoever submitted it what was decided, once each', function (bool $approve, bool $same): void {

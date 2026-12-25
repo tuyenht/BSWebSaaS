@@ -8,6 +8,7 @@ use App\Modules\Notifications\Models\PlatformNotification;
 use App\Modules\Notifications\Registry\PlatformNotificationKinds;
 use App\Modules\Rbac\Support\PlatformAccess;
 use Closure;
+use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -58,15 +59,26 @@ final readonly class PlatformNotify
     }
 
     /**
+     * Whether person $userId was sent a notice of $kind whose fact $fact is $value, at $since or later: for a page
+     * that says so. Read through the index of that person's own notices.
+     */
+    public function wasTold(int $userId, string $kind, string $fact, string $value, DateTimeInterface $since): bool
+    {
+        return PlatformNotification::query()->where('user_id', $userId)->where('kind', $kind)
+            ->where('created_at', '>=', $since)->where("data->{$fact}", $value)->exists();
+    }
+
+    /**
      * @param  Closure(): list<int>  $receivers
      * @param  array<string, mixed>  $data
      * @param  list<int|null>  $except  people left out, by id (null, nobody known, is skipped)
      */
     private function send(Closure $receivers, string $kind, array $data, array $except): int
     {
-        DB::beginTransaction(); // inside the caller's transaction: a savepoint
-        $level = DB::transactionLevel();
+        $level = null;
         try {
+            DB::beginTransaction(); // inside the caller's transaction: a savepoint
+            $level = DB::transactionLevel();
             $right = PlatformNotificationKinds::rightOf($kind)
                 ?? throw new InvalidArgumentException("Unknown platform notice kind [{$kind}].");
             $ids = array_diff(array_intersect($receivers(), $this->access->holderIds($right)), array_filter($except, static fn (?int $id): bool => $id !== null));
@@ -83,7 +95,7 @@ final readonly class PlatformNotify
 
             return count($rows);
         } catch (Throwable $e) {
-            if (DB::transactionLevel() >= $level) { // a closed savepoint leaves only the caller's transaction, which stays
+            if ($level !== null && DB::transactionLevel() >= $level) { // a closed savepoint leaves only the caller's transaction, which stays
                 DB::rollBack();
             }
             report($e);
