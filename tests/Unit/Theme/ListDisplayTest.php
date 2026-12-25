@@ -165,9 +165,10 @@ it('holds two rows of the resolved columns in a product grid before it becomes a
     'product, four columns, eight' => ['product', ['columns' => '4'], 8, 'grid'],
 ]);
 
-it('makes partner logos a rotating three-logo slider on a phone, even when the wide layout is a grid', function (): void {
+it('makes partner logos a slider on a phone that rotates from three on, even when the wide layout is a grid', function (): void {
     $grid = ListDisplay::plan('partners', ['layout' => 'auto'], 5, PHP_INT_MAX);
     $slider = ListDisplay::plan('partners', ['layout' => 'auto'], 8, PHP_INT_MAX);
+    $two = ListDisplay::plan('partners', ['layout' => 'auto'], 2, PHP_INT_MAX);
     $three = ListDisplay::plan('partners', ['layout' => 'auto'], 3, PHP_INT_MAX);
     $off = ListDisplay::plan('partners', ['layout' => 'auto', 'autoplay' => 'off'], 5, PHP_INT_MAX);
     $swipe = ListDisplay::plan('partners', ['layout' => 'auto', 'mobile' => 'swipe'], 5, PHP_INT_MAX);
@@ -175,7 +176,9 @@ it('makes partner logos a rotating three-logo slider on a phone, even when the w
     expect($grid)->toMatchArray(['layout' => 'grid', 'mobile' => 'slider', 'interval' => 3000, 'bar' => 'phone'])
         ->and($grid['class'])->toContain('sf-rail__list--m-slider')
         ->and($slider)->toMatchArray(['layout' => 'slider', 'mobile' => 'slider', 'interval' => 3000, 'bar' => '', 'scrolls' => true])
-        ->and($three['interval'])->toBe(0)
+        // a phone holds two
+        ->and($two)->toMatchArray(['interval' => 0, 'bar' => ''])
+        ->and($three)->toMatchArray(['layout' => 'grid', 'interval' => 3000, 'bar' => 'phone'])
         ->and($off['interval'])->toBe(0)
         ->and($swipe['mobile'])->toBe('swipe')->and($swipe['interval'])->toBe(0)
         ->and(ListDisplay::plan('news', ['layout' => 'auto'], 9, 50)['mobile'])->toBe('swipe');
@@ -186,7 +189,7 @@ it('keeps the Pause bar only on the widths where the list rotates', function ():
     $always = ListDisplay::plan('news', ['layout' => 'slider', 'mobile' => 'two'], 9, 50);
     $none = ListDisplay::plan('news', ['layout' => 'grid'], 9, 50);
 
-    $fewLogos = ListDisplay::plan('partners', ['layout' => 'slider', 'columns' => '2'], 3, PHP_INT_MAX);
+    $fewLogos = ListDisplay::plan('partners', ['layout' => 'slider', 'columns' => '2', 'mobile' => 'swipe'], 3, PHP_INT_MAX);
 
     expect($fewLogos)->toMatchArray(['interval' => 3000, 'bar' => 'wide'])
         ->and($wideOnly['bar'])->toBe('wide')->and($always['bar'])->toBe('')->and($none['interval'])->toBe(0)->and($none['scrolls'])->toBeFalse();
