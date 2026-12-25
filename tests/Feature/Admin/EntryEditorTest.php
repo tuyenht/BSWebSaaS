@@ -2,8 +2,11 @@
 
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
+use App\Modules\Cms\Actions\TransitionEntryStatus;
+use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -475,3 +478,102 @@ it('saves a scheduled page, or an old page still in the retired private, without
             ->and($translation->status)->toBe('draft');
     });
 })->with(['scheduled', 'private']);
+
+/** A new page written in Vietnamese (the website's default) and English, both drafts; English open to visitors or not. */
+function twoVersionEditorPage(bool $englishOpen = true): Entry
+{
+    SiteLocale::query()->updateOrCreate(['locale' => 'vi'], ['is_default' => true, 'enabled' => true, 'is_public' => true]);
+    SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => $englishOpen]);
+    $page = Entry::query()->create(['type' => 'page', 'status' => 'draft']);
+    foreach (['vi' => 'gioi-thieu', 'en' => 'about'] as $locale => $slug) {
+        $page->translations()->create(['locale' => $locale, 'title' => $slug, 'slug' => $slug, 'status' => 'draft', 'body' => ['blocks' => []]]);
+    }
+
+    return $page;
+}
+
+it('says both versions went up when «Đăng» on another language took the default one along', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
+        $page = twoVersionEditorPage();
+
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->call('publish')
+            ->assertDispatched('bs-toast', text: __('entries.ed.toast_published_with', [
+                'unit' => __('entries.noun_page'),
+                'lang' => __('entries.lang_inline', ['name' => __('entries.lang_short_en')]),
+                'main' => __('entries.lang_inline', ['name' => __('entries.lang_short_vi')]),
+            ]));
+    });
+});
+
+it('reads «Chưa đăng» with «Đăng» on an unpublished version of a live entry, and says when visitors still see nothing', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
+        $page = twoVersionEditorPage(englishOpen: false);
+        $page->update(['status' => 'published', 'published_at' => now()->subDay()]);
+
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->assertViewHas('pill', ['status' => 'draft', 'label' => __('entries.status_not_public')])
+            ->assertViewHas('actions', fn (array $actions): bool => $actions['primary'] === __('entries.publish') && $actions['primaryAction'] === 'publish')
+            ->call('publish')
+            ->assertDispatched('bs-toast', text: __('entries.ed.toast_published_unseen', [
+                'lang' => __('entries.lang_inline', ['name' => __('entries.lang_short_en')]),
+                'main' => __('entries.lang_inline', ['name' => __('entries.lang_short_vi')]),
+            ]))
+            ->assertViewHas('pill', ['status' => 'draft', 'label' => __('entries.ed.pill_lang_closed')]);
+    });
+});
+
+it('says what visitors have when the open language is closed to them', function (): void {
+    $editor = User::factory()->create();
+    $in = fn (string $code): string => __('entries.lang_inline', ['name' => __('entries.lang_short_'.$code)]);
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $in): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
+        $page = twoVersionEditorPage(englishOpen: false);
+        $open = fn () => Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en']);
+
+        // the first time: the default version went up with it, the open one is not there for visitors
+        $open()->call('publish')
+            ->assertDispatched('bs-toast', text: __('entries.ed.toast_published_main', ['unit' => __('entries.noun_page'), 'lang' => $in('en'), 'main' => $in('vi')]))
+            ->assertViewHas('pill', ['status' => 'draft', 'label' => __('entries.ed.pill_lang_closed')]);
+        // and again on a live page
+        $open()->call('publish')->assertDispatched('bs-toast', text: __('entries.ed.toast_lang_closed', ['lang' => $in('en')]));
+        // taken off and put back up from here: the default version is there for visitors again
+        app(TransitionEntryStatus::class)->handle($page->fresh(), EntryStatus::Draft, $editor->fresh());
+        $open()->call('publish')
+            ->assertDispatched('bs-toast', text: __('entries.ed.toast_published_main', ['unit' => __('entries.noun_page'), 'lang' => $in('en'), 'main' => $in('vi')]));
+        // the version visitors read says so
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertViewHas('pill', fn (array $pill): bool => $pill['status'] === 'published');
+    });
+});
+
+it('names the default version and its address when that one is taken, not the open version\'s link field', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
+        $page = twoVersionEditorPage();
+        $other = Entry::query()->create(['type' => 'page', 'status' => 'published']);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/gioi-thieu', 'entry_id' => $other->id]);
+
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->call('publish')
+            ->assertHasNoErrors('slug')
+            ->assertHasErrors('workflow')
+            ->assertSee(__('entries.version_path_taken', ['lang' => __('entries.lang_inline', ['name' => __('entries.lang_short_vi')]), 'path' => '/gioi-thieu']));
+        expect($page->fresh()->status)->toBe('draft');
+
+        // an address the website keeps for a page of its own is said as that
+        $page->translations()->where('locale', 'vi')->update(['slug' => trim(PathBuilder::SEARCH_PATH, '/')]);
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->call('publish')
+            ->assertSee(__('entries.version_path_reserved', ['lang' => __('entries.lang_inline', ['name' => __('entries.lang_short_vi')]), 'path' => PathBuilder::SEARCH_PATH]));
+    });
+});

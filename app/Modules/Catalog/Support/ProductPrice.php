@@ -64,6 +64,29 @@ final class ProductPrice
     }
 
     /**
+     * saleApplies() for a statement that reads `products`: true or false, never null.
+     *
+     * @return array{0: literal-string, 1: list<string>} the condition in brackets and its bindings
+     */
+    public static function onSaleSql(DateTimeInterface $now): array
+    {
+        $at = self::moment($now);
+
+        return [
+            '(products.sale_price is not null and products.price is not null and products.sale_price < products.price'
+            .' and (products.sale_starts_at is null or products.sale_starts_at <= ?::timestamptz)'
+            .' and (products.sale_ends_at is null or products.sale_ends_at >= ?::timestamptz))',
+            [$at, $at],
+        ];
+    }
+
+    /** A moment as a statement binds it, whatever the time zone of the connection. */
+    public static function moment(DateTimeInterface $at): string
+    {
+        return $at->format('Y-m-d H:i:s.uP');
+    }
+
+    /**
      * The digits of the text ('' for a blank one), or null when the text is not a whole number.
      */
     private static function digits(?string $typed): ?string

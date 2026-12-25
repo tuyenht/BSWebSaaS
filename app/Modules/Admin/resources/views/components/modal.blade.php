@@ -15,7 +15,8 @@
 ])
 @php
     // Self-contained per-instance modal. $trigger opens it; Escape / backdrop / close button
-    // shut it. Focus: the opener is stored and refocused on close, and the first focusable inside
+    // shut it. Focus: the opener is stored (the element focused last, when a waiting button has lost it) and
+    // refocused on close, and the first focusable inside
     // the dialog (or the one marked [autofocus]) is focused on open; Tab stays inside while open.
     // Scroll-lock is bound to `open` (released automatically on close or a wire:navigate reset).
     //
@@ -42,7 +43,8 @@
     $sheetBox = $sheetBoxes[$size] ?? $sheetBoxes['md'];
     $tid = ($model ?? $state) !== null ? 'modal-title-'.substr(md5((string) ($model ?? $state)), 0, 8) : 'modal-title-'.\Illuminate\Support\Str::random(6);
     $alpine = $state !== null;
-    $watchOpener = " init() { this.\$watch('open', (v) => { if (v) { this.opener = document.activeElement; return; }"
+    // resources/js/admin-opener.js: the opener is often turned off while its request runs, and has lost the focus
+    $watchOpener = " init() { this.\$watch('open', (v) => { if (v) { this.opener = window.bsOpener?.(this.\$root) ?? document.activeElement; return; }"
         ." const back = this.opener; this.opener = null; this.\$nextTick(() => { if (back && back.isConnected) back.focus(); }); }); } }";
     $state = $alpine
         ? '{ get open() { return !!('.$state.'); }, opener: null, hide() { '.$close.'; },'.$watchOpener
@@ -51,8 +53,7 @@
         // back to it on close while it is still on the page (a row menu's item is gone by then, but the
         // menu puts focus on its ⋮ before the dialog opens, so the ⋮ is what is kept)
         ? "{ open: \$wire.entangle('".$model."'), opener: null, show() { this.open = true; }, hide() { if (this.\$root.getAttribute('aria-busy') !== 'true'".($hold !== null ? ' && ! '.$hold : '').") { this.open = false;".($dismiss !== null ? ' this.$wire.'.$dismiss.'();' : '').' } },'
-            ." init() { this.\$watch('open', (v) => { if (v) { this.opener = document.activeElement; return; }"
-            ." const back = this.opener; this.opener = null; this.\$nextTick(() => { if (back && back.isConnected) back.focus(); }); }); } }"
+            .$watchOpener
         : '{ open: false, opener: null, show() { this.opener = document.activeElement; this.open = true; }, hide() { this.open = false; this.opener?.focus(); } }');
     $state = substr($state, 0, -1).', '.\App\Modules\Admin\Support\DialogLock::RELEASE.' }';
     $form = $model !== null || $alpine;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Builder;
 
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Shared\Support\Cast;
@@ -19,8 +20,8 @@ use App\Modules\Theme\Components\SectionProps;
  * EXTRA) · btn · contact (a contact block's Zalo and hours) · media · src · list · contact (an address,
  * phone, email or map anywhere) · text · more. The src rule comes before list so a grid's hand-picked
  * keys stay with its source. Groups follow the order their first field has in the schema, «Tùy chọn
- * thêm» always last; a product grid's source fields are asked source first, then how many, then in what
- * order. A «Danh sách» group holding one list is named after it. A field the present source has no use for (idle())
+ * thêm» always last; a product grid's source fields are asked source first, then what narrows it, in
+ * what order and how many. A «Danh sách» group holding one list is named after it. A field the present source has no use for (idle())
  * is not one of its group's fields, and a group left without any is no group.
  *
  * Summaries read the block's own props and the grid's category list, which the form's category field
@@ -42,13 +43,13 @@ final class FieldGroups
     ];
 
     /** The props that say where a block's content comes from. */
-    private const array SOURCE = ['taxonomy_key', 'taxonomy_slug', 'limit', 'sort', 'form_key', 'source', 'product_keys', 'entry_keys', 'offset'];
+    private const array SOURCE = ['taxonomy_key', 'taxonomy_slug', 'limit', 'sort', 'form_key', 'source', 'product_keys', 'entry_keys', 'offset', 'include_children', 'has_cover', 'featured_only', 'on_sale_only'];
 
     /** Wording the page has a default for (or does without): board 27's «more» fields. */
     private const array EXTRA = ['address_label', 'phone_label', 'email_label', 'zalo_label', 'link_label', 'count_label', 'empty_text'];
 
     /** The order a product grid asks its source in, as an article grid does. */
-    private const array PRODUCT_SOURCE_ORDER = ['source', 'taxonomy_key', 'product_keys', 'limit', 'sort'];
+    private const array PRODUCT_SOURCE_ORDER = ['source', 'taxonomy_key', 'product_keys', 'featured_only', 'on_sale_only', 'sort', 'limit', 'offset'];
 
     /** The props of a place to reach someone. */
     private const array CONTACT = ['address', 'phone', 'email', 'map_embed'];
@@ -62,7 +63,7 @@ final class FieldGroups
      * Whether the content form draws this prop: not a look (StyleProps, the section heading's decoration
      * and alignment, list display: all on «Trình bày», board 27),
      * not a background video (kept as saved), not an article grid's old slug (its category is picked), not a
-     * tick of what a card shows (the panel's own group, LookRows::ticks; the form under a row has none),
+     * tick of what a card shows (the panel's own group, LookRows::ticks) nor a list's filter (the form under a row has none),
      * not a choice of the picture's box (LookRows::framed: drawn under the picture).
      *
      * @param  array<array-key, mixed>  $spec
@@ -77,13 +78,23 @@ final class FieldGroups
 
     /**
      * Whether the builder's panel draws this prop on «Nội dung»: a drawn prop that is not one of the
-     * choices of «Trình bày» (LookRows). The form under a block's row has no tabs and draws them all.
+     * choices of «Trình bày» (LookRows), or a list's filter. The form under a block's row has no tabs and draws them all.
      *
      * @param  array<array-key, mixed>  $spec
      */
     public static function onContent(string $type, string $prop, array $spec): bool
     {
-        return self::drawn($type, $prop, $spec) && ! LookRows::holds($type, $prop, $spec);
+        return (self::drawn($type, $prop, $spec) || self::filters($prop, $spec)) && ! LookRows::holds($type, $prop, $spec);
+    }
+
+    /**
+     * Whether a prop is a switch that narrows what a list block shows.
+     *
+     * @param  array<array-key, mixed>  $spec
+     */
+    public static function filters(string $prop, array $spec): bool
+    {
+        return ($spec['type'] ?? null) === 'bool' && in_array($prop, self::SOURCE, true);
     }
 
     /** @param  array<array-key, mixed>  $spec */
@@ -92,6 +103,7 @@ final class FieldGroups
         $kind = $spec['type'] ?? 'text';
 
         return match (true) {
+            self::filters($prop, $spec) => 'src',
             $kind === 'bool' => 'show',
             in_array($prop, ['side', 'side_items'], true) => 'side',
             in_array($prop, self::EXTRA, true) => 'more',
@@ -286,7 +298,10 @@ final class FieldGroups
         $limit = is_numeric($props['limit'] ?? null)
             ? min(ListDisplay::LIMIT_MAX, max(ListDisplay::LIMIT_MIN, Cast::int($props['limit'])))
             : $default;
-        $sort = $products && in_array($props['sort'] ?? null, SectionProps::PRODUCT_SORTS, true) ? Cast::string($props['sort']) : 'newest';
+        $sort = SectionProps::choice($props, 'sort', $products ? SectionProps::PRODUCT_SORTS : SectionProps::ENTRY_SORTS);
+        if (in_array($sort, SectionProps::PRICE_SORTS, true) && ! app(CatalogMode::class)->showsPrice()) {
+            $sort = 'newest'; // as the page draws it
+        }
 
         return implode(' · ', [
             $products && $from === 'latest' ? Cast::string(__('entries.grp.latest')) : self::category($type, $props, $locale),

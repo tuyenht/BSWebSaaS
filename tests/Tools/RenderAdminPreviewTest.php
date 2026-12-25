@@ -41,6 +41,7 @@ use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Payments\Index as PaymentsIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
 use App\Modules\Admin\Livewire\Platform\Promotions\Edit as PromotionForm;
+use App\Modules\Admin\Livewire\Platform\Sites\ConnectionsDialog;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Features as SiteFeaturesTab;
 use App\Modules\Admin\Livewire\Platform\Sites\ReopenDialog;
@@ -1242,6 +1243,31 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $root = $withState($component);
         file_put_contents($dir.'/'.$name.'.html', substr($featuresPage, 0, $from).$root.substr($featuresPage, (int) $to));
     }
+    // «Kết nối Claude Code (MCP)» of the website: its card, and its dialog on the list, on the question before one is
+    // stopped, and without a connection
+    $admin = DB::connection('pgsql_admin');
+    $this->flushSession();
+    $connections = fn () => Livewire::actingAs($top)->test(ConnectionsDialog::class, ['ulid' => $siteUlid, 'name' => 'Website'])->call('open')->assertSet('list', 'ready');
+    $dialogs = ['site-connections-none' => $withState($connections()->assertSet('rows', []))];
+    $applications = [];
+    try {
+        foreach ([[], ['last_used_at' => now()->subHour()], ['last_used_at' => now()->subDays(2)], ['revoked_at' => now()->subDay(), 'revoked_by_id' => $top->id]] as $n => $grant) {
+            $applications[] = $application = (string) str()->uuid7();
+            $admin->table('oauth_clients')->insert(['id' => $application, 'name' => 'Claude Code', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => isset($grant['revoked_at'])]);
+            $admin->table('oauth_access_tokens')->insert(['id' => str()->random(80), 'user_id' => $top->id, 'client_id' => $application, 'revoked' => isset($grant['revoked_at']), 'expires_at' => $n === 2 ? now()->subDay() : now()->addHour()]);
+            $admin->table('mcp_grants')->insert(['ulid' => (string) str()->ulid(), 'site_id' => 1, 'user_id' => $top->id, 'oauth_client_id' => $application, 'scopes' => '{mcp:read,mcp:import,mcp:redirects}', 'created_at' => now()->subDays(3), ...$grant]);
+        }
+        $connected = str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, (string) $this->actingAs($top)->get($platform.'/sites/'.$siteUlid)->assertOk()->assertSee(trans_choice('admin.psites.mc_count', 2))->getContent());
+        $dialogs['site-connections'] = $withState($listed = $connections()->assertSee(__('admin.psites.mc_expired')));
+        $dialogs['site-connections-ask'] = $withState($listed->call('ask', $listed->get('rows')[0]['ulid'])->assertSee(__('admin.psites.mc_ask_title')));
+        foreach ($dialogs as $name => $open) {
+            file_put_contents($dir.'/'.$name.'.html', str_replace('</body>', $open.'</body>', $connected));
+        }
+    } finally {
+        $admin->table('mcp_grants')->whereIn('oauth_client_id', $applications)->delete();
+        $admin->table('oauth_clients')->whereIn('id', $applications)->delete();
+    }
+
     // A paused free trial: its group of the list, its page (since when and why), and «Mở lại» open on that page:
     // ready, after a try that failed, and refused because another trial of the customer takes the place
     $admin = DB::connection('pgsql_admin');

@@ -20,5 +20,5 @@
             @endforeach
         </div>
     </fieldset>
-    <p id="{{ $esId }}-hint" class="m-0 text-caption text-text-muted">{{ __('entries.pb.src_hint_posts_'.$esNow) }}</p>
+    <p id="{{ $esId }}-hint" class="m-0 text-caption text-text-muted">{{ __('entries.pb.src_hint_posts_'.$esNow.($esNow === 'category' && \App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'sort', \App\Modules\Theme\Components\SectionProps::ENTRY_SORTS) === 'oldest' ? '_oldest' : '')) }}</p>
 </div>
