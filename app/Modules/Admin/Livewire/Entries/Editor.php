@@ -2691,7 +2691,8 @@ final class Editor extends Component
         $was = $this->status;
 
         try {
-            $this->status = app(PublishEntry::class)->handle($entry, $this->locale, $this->user());
+            $done = app(PublishEntry::class)->attempt($entry, $this->locale, $this->user());
+            $this->status = $done['status'];
             // live now: the end time that waited is written; a refusal is said under its field, the input kept
             $expiryRefused = $expiryWaits && ! $this->applyExpiry($entry->refresh());
             $typed = $this->expiresAt;
@@ -2704,7 +2705,11 @@ final class Editor extends Component
             $this->liveAddress = $this->routedAddress($entry->id);
             $this->readLangBar($entry->refresh());   // the version is live now: what «Dịch lại» writes to follows it
             $unit = $this->unit();
+            $inline = static fn (string $code): string => (string) __('entries.lang_inline', ['name' => LangName::short($code)]);
             $this->dispatch('bs-toast', text: match (true) {
+                // published, yet visitors can open no version: say so, with the reason
+                $this->status === 'published' && $this->noVersionOpen() => __('entries.ed.toast_published_unseen', ['lang' => $inline($this->locale), 'main' => $inline(app(SiteLocale::class)->default())]),
+                $this->status === 'published' && $was !== 'published' && $done['with'] !== null => __('entries.ed.toast_published_with', ['unit' => $unit, 'lang' => $inline($this->locale), 'main' => $inline($done['with'])]),
                 $this->status === 'published' && $was !== 'published' => __('entries.ed.toast_published', ['unit' => $unit]),
                 $this->status === 'published' => __('entries.ed.toast_updated'),
                 $this->status === 'pending' => __('entries.ed.toast_sent', ['unit' => $unit]),
@@ -2723,6 +2728,12 @@ final class Editor extends Component
             // draft is saved, and the next render swaps in the approval block.
             $this->addError('workflow', __('entries.workflow_governed'));
         }
+    }
+
+    /** Whether visitors can open no version of the saved entry (as the language bar read it; none on a one-language site). */
+    private function noVersionOpen(): bool
+    {
+        return $this->langBar !== [] && array_filter($this->langBar, static fn (array $version): bool => $version['live'] && $version['public']) === [];
     }
 
     /**
@@ -5225,6 +5236,18 @@ final class Editor extends Component
         return $this->type === 'page' ? (string) __('entries.noun_page') : mb_strtolower($this->listLabel);
     }
 
+    /** Whether the open language's version is not published, as the language bar read it (no bar: a one-language site). */
+    private function openVersionUnpublished(): bool
+    {
+        foreach ($this->langBar as $version) {
+            if ($version['current']) {
+                return ! $version['live'];
+            }
+        }
+
+        return false;
+    }
+
     /**
      * The status pill of the "Đăng" card: the saved status (a new entry reads as a draft).
      *
@@ -5233,6 +5256,10 @@ final class Editor extends Component
     private function statusPill(): array
     {
         $status = $this->status ?? 'draft';
+        // a live entry, but not the version that is open: it is not on the website
+        if ($status === 'published' && $this->openVersionUnpublished()) {
+            return ['status' => 'draft', 'label' => (string) __('entries.status_not_public')];
+        }
         $key = 'entries.ed.pill_'.$status;
 
         return ['status' => $status, 'label' => Lang::has($key) ? (string) __($key) : $status];
@@ -5305,7 +5332,7 @@ final class Editor extends Component
                 // a new entry set to «Hẹn giờ đăng» is not updated yet: its button reads «Đăng» (board 07)
                 'primary' => (string) __(match (true) {
                     ! $canPublish => 'entries.ed.save_plain',
-                    $this->ulid === null => 'entries.publish',
+                    $this->ulid === null, $status === 'published' && $this->openVersionUnpublished() => 'entries.publish',
                     default => 'entries.ed.update',
                 }),
                 'primaryAction' => $canPublish && $status === 'published' ? 'publish' : 'save',

@@ -505,7 +505,22 @@
                         }
                         // visitors see only a published record, so only its views are named; none of a post the plan
                         // takes off the website
-                        $isLive = $status === 'published' && ! $trashed && ! $rowCan[$entry->ulid]['off'];
+                        // a live row whose default version is not published: the other languages visitors can open, or none
+                        $instead = $rowCan[$entry->ulid]['instead'];
+                        $unseen = $instead === [];
+                        // the address visitors can open this row at: the default one, another language's, or none
+                        $public = $instead === null ? $path : $rowCan[$entry->ulid]['insteadPath'];
+                        $unpublishedWhy = $instead === null ? null : __('entries.lc_unpublished_why', ['lang' => __('entries.lang_inline', ['name' => \App\Modules\Admin\Support\LangName::short($locale)])]);
+                        // the status pill says what visitors have: «Đã đăng: Anh», or «Chưa đăng» in a draft's look
+                        $pillStatus = $unseen ? 'draft' : $status;
+                        $pillText = match (true) {
+                            $unseen => __('entries.status_not_public'),
+                            $instead !== null => __('entries.status_published_langs', ['names' => implode(', ', array_map(\App\Modules\Admin\Support\LangName::short(...), $instead))]),
+                            default => __('entries.status_'.$status),
+                        };
+                        $pillWhy = $unseen ? $unpublishedWhy : null;
+                        $pillMenu = $unseen ? $pillWhy.' · '.__('entries.status_menu_label') : __('entries.status_menu_label');
+                        $isLive = $status === 'published' && ! $trashed && ! $rowCan[$entry->ulid]['off'] && ! $unseen;
                         $slugLeaf = $t?->slug;
                         $slugPrefix = ($path !== null && $slugLeaf) ? \Illuminate\Support\Str::beforeLast($path, $slugLeaf) : '/';
                         // the plan gives neither the list's section nor, in a list of every post, the one this post is filed in
@@ -525,7 +540,7 @@
                         $outWhy = $out !== null ? (preg_replace('/[.。]$/u', '', $out) ?? $out) : null;
                         // «Xem trước» of a row visitors cannot see yet opens the admin's preview (for who may open it);
                         // a published one opens on the website, or in the preview too in a section the plan takes off it
-                        $viewHref = $isLive ? $path : $may['preview'];
+                        $viewHref = $isLive ? $public : $may['preview'];
                         // Thùng rác shown locked with its reason: the Home page (for who may remove the row otherwise), or a
                         // colleague's record for a member who may remove only their own
                         $trashLock = $trashed ? null : (($may['home'] && $may['delete']) ? __('entries.home_trash_why') : ($may['trashWhy'] ?? ($lock !== null && $may['delete'] ? $lock['why'] : null)));
@@ -586,7 +601,7 @@
                                     }
                                 @endphp
                                 <div x-show="! editing">
-                                    <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit || $readOnlyEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed || $may['off'] ? null : ($lock !== null ? $viewHref : $path))" :external="! $quickEdit && ! $readOnlyEdit" :tip="$readOnlyEdit ? __('entries.ro_open_title') : null"
+                                    <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit || $readOnlyEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed || $may['off'] ? null : ($lock !== null ? $viewHref : ($public ?? $may['preview'])))" :external="! $quickEdit && ! $readOnlyEdit" :tip="$readOnlyEdit ? __('entries.ro_open_title') : null"
                                         :quick-edit="$quickEdit ? __('entries.quick_edit_named', ['title' => $title]) : null" :grip="$grip">{!! $nameHtml !!}<x-slot:tag>@if ($homeChip)<span class="list-home"><x-bs-admin::icon name="ri-home-4" class="list-home-i" />{{ __('entries.kind_home') }}</span>@endif</x-slot:tag></x-bs-admin::list.name>
                                 </div>
                                 @if ($typed && $typedIn === 'title')
@@ -658,6 +673,7 @@
                                     @endif
                                     <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$title" show="vLangs"
                                         :has="$entry->translations->pluck('locale')->all()"
+                                        :unpublished="$instead === null ? [] : [$locale]"
                                         :href="$quickEdit ? fn (string $lc): string => route('admin.entries.edit', ['ulid' => $entry->ulid, 'locale' => $lc]) : null"
                                         :why="$closed !== null ? __('entries.ro_title', ['section' => $closed]) : ($trashed ? __('entries.lc_why_trashed') : $lock['why'] ?? __('entries.lc_why_view_only', ['noun' => $words('entries.noun_'.$entry->type)]))" />
                                     {{-- a page's «Mẫu trang»: the layout its kind gives (a plain page: «Mặc định»), as board 05 names every row's --}}
@@ -701,13 +717,13 @@
                                 @if ($lock !== null && ($governed && array_key_exists($entry->ulid, $rowMoves) ? $rowMoves[$entry->ulid] !== [] : $may['publish'] || $may['send']))
                                     {{-- somebody else has it open: the pill says why it offers no move --}}
                                     @php $stWhy = __('entries.held_status', ['why' => $lock['why']]); @endphp
-                                    <x-bs-admin::status-pill button :status="$status" aria-disabled="true" :title="$stWhy" x-on:click="$bsToast({{ $lockToast($stWhy) }})">{{ __('entries.status_'.$status) }}<span class="sr-only"> · {{ $stWhy }}</span></x-bs-admin::status-pill>
+                                    <x-bs-admin::status-pill button :status="$pillStatus" aria-disabled="true" :title="$stWhy" x-on:click="$bsToast({{ $lockToast($stWhy) }})">{{ $pillText }}<span class="sr-only"> · {{ $pillWhy === null ? $stWhy : $pillWhy.' · '.$stWhy }}</span></x-bs-admin::status-pill>
                                 @elseif ($lock === null && $governed && ! $trashed && array_key_exists($entry->ulid, $rowMoves))
                                     {{-- a section with an approval workflow: the engine's moves this member may make from the row's stage
                                          (a move that asks for a reason opens the reason dialog; the first approval asks first, and so does a move that takes a live post off the website) --}}
                                     @if ($rowMoves[$entry->ulid] !== [])
                                         <div x-data="{ open: false }" @click.outside="open = false" @keydown.escape="if (open) { open = false; $refs.pill.focus() }" x-on:bs-nav-start.window="if (open) { $el.contains(document.activeElement) && $refs.pill.focus(); open = false }" class="relative inline-block">
-                                            <x-bs-admin::status-pill button x-ref="pill" :status="$status" x-on:click="open = ! open" x-bind:aria-expanded="open.toString()" aria-haspopup="true" title="{{ __('entries.status_menu_label') }}">{{ __('entries.status_'.$status) }}<span class="sr-only"> · {{ __('entries.status_menu_label') }}</span></x-bs-admin::status-pill>
+                                            <x-bs-admin::status-pill button x-ref="pill" :status="$pillStatus" x-on:click="open = ! open" x-bind:aria-expanded="open.toString()" aria-haspopup="true" title="{{ $pillMenu }}">{{ $pillText }}<span class="sr-only"> · {{ $pillMenu }}</span></x-bs-admin::status-pill>
                                             <div x-show="open" x-cloak x-transition
                                                 class="absolute left-0 z-30 mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-surface p-1 shadow-lg">
                                                 @foreach ($rowMoves[$entry->ulid] as $move)
@@ -740,12 +756,12 @@
                                             </div>
                                         </div>
                                     @else
-                                        <x-bs-admin::status-pill :status="$status">{{ __('entries.status_'.$status) }}</x-bs-admin::status-pill>
+                                        <x-bs-admin::status-pill :status="$pillStatus" :title="$pillWhy">{{ $pillText }}@if ($pillWhy !== null)<span class="sr-only"> · {{ $pillWhy }}</span>@endif</x-bs-admin::status-pill>
                                     @endif
                                 @elseif ($lock === null && $may['send'] && ! $trashed)
                                     {{-- a sender's one move here: «Gửi duyệt» on their draft --}}
                                     <div x-data="{ open: false }" @click.outside="open = false" @keydown.escape="if (open) { open = false; $refs.pill.focus() }" x-on:bs-nav-start.window="if (open) { $el.contains(document.activeElement) && $refs.pill.focus(); open = false }" class="relative inline-block">
-                                        <x-bs-admin::status-pill button x-ref="pill" :status="$status" x-on:click="open = ! open" x-bind:aria-expanded="open.toString()" aria-haspopup="true" title="{{ __('entries.status_menu_label') }}">{{ __('entries.status_'.$status) }}<span class="sr-only"> · {{ __('entries.status_menu_label') }}</span></x-bs-admin::status-pill>
+                                        <x-bs-admin::status-pill button x-ref="pill" :status="$pillStatus" x-on:click="open = ! open" x-bind:aria-expanded="open.toString()" aria-haspopup="true" title="{{ $pillMenu }}">{{ $pillText }}<span class="sr-only"> · {{ $pillMenu }}</span></x-bs-admin::status-pill>
                                         <div x-show="open" x-cloak x-transition
                                             class="absolute left-0 z-30 mt-1 w-56 rounded-lg border border-border bg-surface p-1 shadow-lg">
                                             <button type="button" x-on:click="$wire.changeStatus(@js($entry->ulid), 'pending'); open = false" class="list-mi rounded">
@@ -771,7 +787,7 @@
                                                 if ($isScheduled) {
                                                     $stOpts[] = 'unsched';
                                                 }
-                                            } elseif ($opt === 'archived' ? $status === 'published' : $opt !== $status) {
+                                            } elseif ($opt === 'archived' ? $status === 'published' : ($opt !== $status || ($opt === 'published' && $unseen && $may['defaultText']))) {
                                                 $stOpts[] = $opt;
                                             }
                                         }
@@ -782,18 +798,19 @@
                                             $opt === 'unsched' => 'unsched',
                                             $opt === 'sched' => $homeLive ? 'schedHome' : 'sched',
                                             $closed !== null => 'optRo:'.$opt,
-                                            default => ($homeLive ? 'optHome:' : 'opt:').$opt,
+                                            // «Đã đăng» puts the default version up; the Home page's lock is for leaving the website
+                                            default => ($homeLive && $opt !== 'published' ? 'optHome:' : 'opt:').$opt,
                                         }, $stOpts), ['u' => $entry->ulid, 't' => $title, 'wt' => $when?->format('H:i'), 'wd' => $when?->format('d/m/Y')]);
                                     @endphp
                                     <div x-data="bsListPill" x-on:click.outside="open = false" x-on:keydown.escape="esc($event)" x-on:bs-nav-start.window="open && close($el.contains(document.activeElement))" class="relative inline-block">
-                                        <x-bs-admin::status-pill button x-ref="pill" :status="$status" aria-haspopup="menu" x-bind:aria-expanded="open.toString()" title="{{ __('entries.status_menu_label') }}"
-                                            x-on:click="toggle($el)">{{ __('entries.status_'.$status) }}<span class="sr-only"> · {{ __('entries.status_menu_label') }}</span></x-bs-admin::status-pill>
+                                        <x-bs-admin::status-pill button x-ref="pill" :status="$pillStatus" aria-haspopup="menu" x-bind:aria-expanded="open.toString()" title="{{ $pillMenu }}"
+                                            x-on:click="toggle($el)">{{ $pillText }}<span class="sr-only"> · {{ $pillMenu }}</span></x-bs-admin::status-pill>
                                         {{-- «Đổi trạng thái» over the row's moves (partials/row-menu-part): «Hủy hẹn giờ» asked first, «Hẹn giờ đăng»
                                              through the list's one dialog, a status to move to; on the live Home page each greyed with its reason --}}
                                         <x-bs-admin::list.menu-kit :kit="$stMenu" />
                                     </div>
                                 @else
-                                    <x-bs-admin::status-pill :status="$status">{{ __('entries.status_'.$status) }}</x-bs-admin::status-pill>
+                                    <x-bs-admin::status-pill :status="$pillStatus" :title="$pillWhy">{{ $pillText }}@if ($pillWhy !== null)<span class="sr-only"> · {{ $pillWhy }}</span>@endif</x-bs-admin::status-pill>
                                 @endif
                             </div>
                             {{-- above the chain below: a locked row keeps its reason too --}}
@@ -861,11 +878,11 @@
                                     $rowKinds[] = 'oTrash';
                                 }
                             } else {
-                                $rowWords += ['vh' => $viewHref, 'cu' => $publicOrigin.$path, 'ch' => $may['child'], 'cw' => $may['childWhy'], 'tl' => $trashLock];
+                                $rowWords += ['vh' => $viewHref, 'cu' => $publicOrigin.$public, 'ch' => $may['child'], 'cw' => $may['childWhy'], 'tl' => $trashLock];
                                 if ($viewHref) {
                                     $rowKinds[] = $isLive ? 'view:1' : 'view:0';
                                 }
-                                if ($path) {
+                                if ($public) {
                                     $rowKinds[] = 'copy';
                                 }
                                 if (($viewHref || $path) && ($quickEdit || $may['duplicate'] || $may['child'] !== null || $may['childWhy'] !== null)) {

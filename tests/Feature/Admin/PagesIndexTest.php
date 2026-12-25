@@ -7,10 +7,12 @@ use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\SiteLocale as SiteLocaleContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Dom\HTMLDocument;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -791,5 +793,115 @@ it('navigates to a specific page via the footer pager', function (): void {
         Livewire::actingAs($user->fresh())->test(Index::class)
             ->call('gotoPage', 2)
             ->assertSet('page', 2);
+    });
+});
+
+/** A status pill reading «Chưa đăng» (the note beside a title starts with the same words, then a colon). */
+function notPublicPill(): string
+{
+    return '<span>'.__('entries.status_not_public').'<';
+}
+
+/**
+ * A live page whose Vietnamese (default) version is a draft and whose English one is published, the
+ * English language open to visitors or not.
+ */
+function liveWithoutDefaultPage(User $author, bool $englishOpen = true, string $slug = 'gioi-thieu'): Entry
+{
+    SiteLocale::query()->updateOrCreate(['locale' => 'vi'], ['is_default' => true, 'enabled' => true, 'is_public' => true]);
+    SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => $englishOpen]);
+    $page = makePageEntry($author, 'Giới thiệu', $slug);
+    $page->translations()->create(['locale' => 'en', 'title' => 'About', 'slug' => 'about-'.$slug, 'status' => 'published', 'body' => ['blocks' => []]]);
+    SiteRoute::query()->create(['locale' => 'en', 'path' => '/about-'.$slug, 'entry_id' => $page->id]);
+
+    return $page;
+}
+
+it('names the published language and links to its address when the default version is not published', function (): void {
+    $user = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        grantRole($user, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
+        liveWithoutDefaultPage($user);
+
+        Livewire::actingAs($user->fresh())->test(Index::class)
+            ->assertSee(__('entries.status_published_langs', ['names' => __('entries.lang_short_en')]))
+            ->assertSee(__('entries.lc_unpublished_note', ['names' => __('entries.lang_short_vi')]))
+            ->assertSeeHtml('href="/en/about-gioi-thieu"')
+            ->assertDontSeeHtml('href="/gioi-thieu"')
+            ->assertDontSeeHtml(notPublicPill());
+    });
+});
+
+it('reads «Chưa đăng» and opens the preview when visitors can open no version', function (): void {
+    $user = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        grantRole($user, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
+        $page = liveWithoutDefaultPage($user, englishOpen: false);
+
+        Livewire::actingAs($user->fresh())->test(Index::class)
+            ->assertSeeHtml(notPublicPill())
+            ->assertSee(__('entries.lc_unpublished_why', ['lang' => __('entries.lang_inline', ['name' => __('entries.lang_short_vi')])]))
+            ->assertSeeHtml('href="'.route('admin.entries.preview', ['ulid' => $page->ulid]).'"')
+            ->assertDontSeeHtml('href="/gioi-thieu"')
+            ->assertDontSeeHtml('href="/en/about-gioi-thieu"');
+    });
+});
+
+it('puts the default version up from the status menu of a «Chưa đăng» row', function (): void {
+    $user = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        grantRole($user, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
+        $page = liveWithoutDefaultPage($user, englishOpen: false);
+
+        Livewire::actingAs($user->fresh())->test(Index::class)
+            ->assertSeeHtml('changeStatus(')
+            ->call('changeStatus', $page->ulid, 'published')
+            ->assertDontSeeHtml(notPublicPill())
+            ->assertDontSee(__('entries.lc_unpublished_note', ['names' => __('entries.lang_short_vi')]))
+            ->assertSeeHtml('href="/gioi-thieu"');
+
+        expect($page->translations()->where('locale', 'vi')->value('status'))->toBe('published');
+    });
+
+    $this->get('http://a.test/gioi-thieu')->assertOk();
+});
+
+it('says nothing about an unpublished default version on a row that is not live', function (): void {
+    $user = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        grantRole($user, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
+        liveWithoutDefaultPage($user)->update(['status' => 'draft']);
+
+        Livewire::actingAs($user->fresh())->test(Index::class)
+            ->assertDontSeeHtml(notPublicPill())
+            ->assertDontSee(__('entries.lc_unpublished_note', ['names' => __('entries.lang_short_vi')]));
+    });
+});
+
+it('reads the published versions of such rows without a query per row', function (): void {
+    $user = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        grantRole($user, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
+        $queries = function () use ($user): int {
+            app(SiteLocaleContext::class)->forget();
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            Livewire::actingAs($user->fresh())->test(Index::class);
+            DB::disableQueryLog();
+
+            return count(DB::getQueryLog());
+        };
+        liveWithoutDefaultPage($user, slug: 'mot');
+        $queries();   // warm the once-per-process reads
+        $one = $queries();
+        liveWithoutDefaultPage($user, slug: 'hai');
+        liveWithoutDefaultPage($user, slug: 'ba');
+
+        expect($queries())->toBeLessThanOrEqual($one);
     });
 });

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Dashboard;
 
+use App\Modules\Admin\Support\Entries\PublicVersions;
 use App\Modules\Admin\Support\Entries\ReviewWaiting;
 use App\Modules\Admin\Support\Entries\SectionBranch;
 use App\Modules\Admin\Support\Leads\LeadListQuery;
@@ -485,17 +486,15 @@ final class DashboardReader
     }
 
     /**
-     * What a row shows, and no more: its title in the default language, its author's name and its
-     * primary category (its section, and whether a member limited to some categories may edit it).
+     * What a row shows, and no more: its title in the default language, which versions are published
+     * (PublicVersions), its author's name and its primary category (its section, and whether a member limited to some categories may edit it).
      *
      * @return array<int|string, string|Closure>
      */
     private function rowRelations(): array
     {
-        $locale = app(SiteLocale::class)->default();
-
         return [
-            'translations' => fn (Relation $q) => $q->where('locale', $locale)->select(['id', 'entry_id', 'site_id', 'locale', 'title']),
+            'translations' => fn (Relation $q) => $q->select(['id', 'entry_id', 'site_id', 'locale', 'title', 'status']),
             'author' => SitePersonName::load(app(CurrentSite::class)->id()),
             'taxonomies' => static function (Relation $primary): void {
                 if ($primary instanceof BelongsToMany) {
@@ -524,6 +523,8 @@ final class DashboardReader
                 'title' => $this->title($entry),
                 'type' => $entry->type,
                 'status' => (string) $entry->status,
+                // a live entry whose default version is not published: the other languages visitors can open
+                'instead' => app(PublicVersions::class)->insteadOfDefault($entry),
                 'stage' => $section !== null ? ($stages[$section][(string) $entry->workflow_state] ?? null) : null,
                 'section' => $section !== null ? ($sections[$section] ?? '') : '',
                 'author' => SitePersonName::orLeft($entry->author) ?? '',
