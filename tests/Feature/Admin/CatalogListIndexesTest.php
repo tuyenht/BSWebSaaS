@@ -6,6 +6,7 @@ use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -176,10 +177,14 @@ it('plans the nightly purge of the Trash on the Trash index', function (): void 
 it('plans the lists of a product block that follow the price on the two price indexes', function (): void {
     $admin = DB::connection('pgsql_admin');
     $admin->statement("update products set published_at = created_at, sale_price = case when id % 100 = 0 then price / 2 end, sale_ends_at = case when id % 200 = 0 then timestamptz '2027-06-01 00:00:00+00' end");
-    $admin->statement('analyze products');
+    // the block lists products that have a name and an address in the page's language
+    $admin->statement("insert into product_translations (site_id, product_id, locale, name, slug, created_at, updated_at) select site_id, id, 'vi', 'SP ' || id, 'sp-' || id, now(), now() from products");
+    $admin->statement("insert into routes (site_id, locale, path, product_id, created_at, updated_at) select site_id, 'vi', '/sp-' || id, id, now(), now() from products");
+    $admin->statement('analyze products, product_translations, routes');
     $this->travelTo(Carbon::parse('2027-01-15 10:00:00', 'UTC'));
 
     app(Tenancy::class)->enter(1, function (): void {
+        SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'mode'], ['value' => ['value' => 'commerce']]); // with prices shown
         $plans = static function (array $props): array {
             $sent = null;
             DB::listen(function (QueryExecuted $query) use (&$sent): void {
