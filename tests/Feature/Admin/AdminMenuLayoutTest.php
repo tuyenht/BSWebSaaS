@@ -77,3 +77,12 @@ it('leaves the second column out on a page whose entry has no list', function ()
         ->and($dom->querySelectorAll('#admin-sidebar li[data-chosen]')->length)->toBe(0)
         ->and($dom->querySelector('#admin-sidebar nav > ul > li > a[aria-current]'))->not->toBeNull();
 });
+
+it('offers the three layouts in the member\'s look panel, and holds the side menu\'s choices for the layouts that have one', function (): void {
+    $dom = amlPage((string) $this->actingAs(amlOwner())->get('http://a.test/admin')->assertOk()->getContent());
+
+    expect($dom->querySelector('[role="radiogroup"][aria-labelledby="cz-layout-h"] template')?->getAttribute('x-for'))->toContain('vertical')->toContain('horizontal')->toContain('twocolumn')
+        ->and($dom->querySelector('fieldset.cz-side')?->getAttribute(':disabled'))->toContain("=== 'horizontal'")
+        ->and($dom->querySelector('fieldset.cz-side [aria-labelledby="cz-size-h"]'))->not->toBeNull()
+        ->and($dom->querySelector('fieldset.cz-side [aria-labelledby="cz-sidebar-h"]'))->not->toBeNull();
+});

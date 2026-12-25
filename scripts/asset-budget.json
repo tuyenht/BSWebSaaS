@@ -105,7 +105,7 @@
       "css": 3067
     },
     "resources/js/app.js": {
-      "js": 36629,
+      "js": 39321,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -223,11 +223,11 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 57140,
+      "js": 59868,
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 49198,
+      "js": 51153,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -267,7 +267,7 @@
       "css": 920
     },
     "resources/js/media-uppy.js": {
-      "js": 119442,
+      "js": 123592,
       "css": 10606
     },
     "resources/js/admin-lang-bar.js": {
@@ -303,7 +303,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 48026,
+      "js": 49981,
       "css": 0
     },
     "resources/js/admin-bell.js": {
