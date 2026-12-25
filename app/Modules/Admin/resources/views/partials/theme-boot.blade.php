@@ -19,6 +19,11 @@
     // the member's OWN text size (same reading as the account page); a support session never takes one over
     $ownTextSize = in_array($prefs['text_size'] ?? null, \App\Modules\Admin\Theme\AdminChromeResolver::FIELDS['text_size'], true);
     $supportSession = app(\App\Modules\Identity\Support\SupportSession::class)->active();
+    // the website's text size (the platform's on the console): without a size of their own the page already
+    // carries it, so only a member who has one costs the read
+    $siteTextSize = $ownTextSize
+        ? app(\App\Modules\Admin\Theme\AdminChromeResolver::class)->resolve(null)['text_size']
+        : ($chrome['data-text-size'] ?? \App\Modules\Admin\Theme\AdminChromeResolver::FIELDS['text_size'][0]);
     foreach ($planeFields as $field) {
         $axes[$field] = [
             'attr' => \App\Modules\Admin\Theme\AdminChromeResolver::ATTRIBUTES[$field],
@@ -26,12 +31,16 @@
         ];
     }
 @endphp
+{{-- The two facts "back to the default" compares, read again by app.js after wire:navigate: a meta tag is
+     replaced with the page, while a script the head already holds is not run a second time. --}}
+<meta name="bs-text-size" data-site="{{ $siteTextSize }}" data-own="{{ $ownTextSize ? '1' : '0' }}">
 <script>
     window.__adminTheme = {
         axes: @js($axes),
         saveUrl: @js(\App\Modules\Admin\Support\AdminPlane::route('theme.save')),
         resetUrl: @js(\App\Modules\Admin\Support\AdminPlane::route('theme.reset')),
         ownTextSize: @js($ownTextSize),
+        siteTextSize: @js($siteTextSize),
         supportSession: @js($supportSession),
     };
     // A text size picked on the sign-in page leaves a one-time mark. A member with no size of their own

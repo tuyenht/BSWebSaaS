@@ -61,6 +61,7 @@ export function addsOf(type, props, texts, { say, max, pics }) {
  * What a press on a button or a line writes: [[path, value], …]. A button with no link gets one, or it would
  * not be drawn. A link chosen in the panel (`<url>_do`) counts before the plain address, as ButtonLink::of
  * reads them; one that names nothing yet goes, so the two never disagree (EditsButtonActions::putButton).
+ * An icon and its place left from the words that stood there before go: a new button has none.
  */
 export function writesOf(add, props, { say, max }) {
     const at = (path) => path.split('.').reduce((o, k) => o?.[k], props);
@@ -73,11 +74,12 @@ export function writesOf(add, props, { say, max }) {
 
     const typed = at(`${url}_do`) ?? null;
     const words = [add.path, say(add.path.endsWith('cta2_label') ? 'new_btn2' : 'new_btn')];
+    const bare = ['_icon', '_icon_pos'].map((k) => add.path.replace(/_label$/, k)).filter((path) => (at(path) ?? null) !== null).map((path) => [path, null]);
     if (typed === null ? !blank(at(url)) : LINKED.some((k) => !blank(typed[k]))) {
-        return [words];
+        return [words, ...bare];
     }
 
-    return [words, [url, '/lien-he'], ...(typed === null ? [] : [[`${url}_do`, null]])];
+    return [words, [url, '/lien-he'], ...(typed === null ? [] : [[`${url}_do`, null]]), ...bare];
 }
 
 export function addParts({ on, pics, max }) {

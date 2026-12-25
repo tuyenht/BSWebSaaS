@@ -91,7 +91,7 @@ function page({ own = {}, pending, deviceDark = false, deviceContrast = false } 
     for (const query of Object.keys(media)) delete media[query];
     window.matchMedia('(prefers-color-scheme: dark)').matches = deviceDark;
     window.matchMedia('(prefers-contrast: more)').matches = deviceContrast;
-    window.__adminTheme = { axes: AXES, saveUrl: '/theme', resetUrl: '/theme', ownTextSize: own.text_size !== undefined };
+    window.__adminTheme = { axes: AXES, saveUrl: '/theme', resetUrl: '/theme', ownTextSize: own.text_size !== undefined, siteTextSize: 'lg' };
     window.eval(boot);
     document.dispatchEvent(new window.Event('alpine:init'));
     return stores.adminTheme;
@@ -149,6 +149,72 @@ test('a reset with nothing picked after it gives the website size back', async (
 
     assert.equal(store.state.text_size, 'lg');
     assert.equal(store.ownTextSize, false);
+});
+
+test('"back to the default" has nothing to do while the size in use is the website\'s', () => {
+    assert.equal(page().textSizeDiffers, false, 'no size of their own');
+    assert.equal(page({ own: { text_size: 'lg' } }).textSizeDiffers, false, 'their own choice is the website size');
+    assert.equal(page({ own: { text_size: 'xl' } }).textSizeDiffers, true);
+});
+
+test('it follows the size picked, and a website size changed later', async () => {
+    const store = page({ own: { text_size: 'xl' } });
+    store.set('text_size', 'lg');
+    await done(store);
+    assert.equal(store.textSizeDiffers, false);
+
+    document.dispatchEvent(new window.CustomEvent('admin-chrome-changed', { detail: { attributes: answer(), siteTextSize: 'md' } }));
+    assert.equal(store.textSizeDiffers, true);
+    assert.equal(saved.text_size, 'lg', 'the stored choice stays');
+});
+
+/** The next page of the menu, with the two text size facts its head carries. */
+function nextPageSaying(site, own) {
+    document.head.innerHTML = `<meta name="bs-text-size" data-site="${site}" data-own="${own ? '1' : '0'}">`;
+    nextPage();
+    document.head.innerHTML = '';
+}
+
+test('a website size changed on another page shows or hides "back to the default" without a reload', () => {
+    const store = page({ own: { text_size: 'xl' } });
+    nextPageSaying('xl', true);
+    assert.equal(store.textSizeDiffers, false, 'the website now has the size in use');
+
+    nextPageSaying('md', true);
+    assert.equal(store.textSizeDiffers, true, 'the website left it again');
+
+    nextPageSaying('md', false);
+    assert.equal(store.textSizeDiffers, false, 'their own size was given back elsewhere');
+});
+
+test('what a page says of the text size is read once: Back and a link to a place on it do not repeat it', async () => {
+    const store = page();
+    document.head.innerHTML = '<meta name="bs-text-size" data-site="lg" data-own="0">';
+    document.dispatchEvent(new window.Event('livewire:navigated'));
+    assert.equal(document.querySelector('meta[name="bs-text-size"]'), null, 'so the copy kept for Back has none');
+
+    store.set('text_size', 'xl');
+    await done(store);
+    document.dispatchEvent(new window.Event('livewire:navigated')); // a link to a place on this page
+    assert.equal(store.textSizeDiffers, true, 'the choice made since then stands');
+});
+
+test('a size still being saved stays their own on a page that does not know it yet', async () => {
+    const store = page();
+    store.set('text_size', 'xl');
+    nextPageSaying('lg', false); // before the save is answered
+    assert.equal(store.textSizeDiffers, true);
+    await done(store);
+});
+
+test('a reset tells the panel the website size of now', async () => {
+    const store = page({ own: { text_size: 'xl' } });
+    store.siteTextSize = 'md'; // read before the website changed it
+    store.resetTextSize();
+    await done(store);
+
+    assert.equal(store.siteTextSize, 'lg');
+    assert.equal(store.textSizeDiffers, false);
 });
 
 test('picking a size keeps the contrast the device asked for', async () => {

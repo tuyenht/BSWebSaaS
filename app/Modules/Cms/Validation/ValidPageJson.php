@@ -7,6 +7,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VideoEmbed;
+use App\Modules\Theme\Components\BlockIcons;
 use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ButtonLink;
@@ -214,7 +215,7 @@ final readonly class ValidPageJson implements ValidationRule
                 return;
             }
 
-            if (! $this->choicesValid($block['props'], $schema)) {
+            if (! $this->choicesValid($block['props'], $schema) || ! BlockIcons::buttonsValid($block['props'], $schema)) {
                 $fail(__('entries.err_block_option_invalid', ['type' => $type]));
 
                 return;
