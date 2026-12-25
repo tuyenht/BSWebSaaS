@@ -1,0 +1,133 @@
+@php
+    // The writing panel's frame: the shared dialog in its working size, the steps under its header, one view
+    // per step, one row of actions. Closed, the dialog stays in the page empty, so the way back to the button
+    // that opened it is kept. The quality dialog stands beside it, not in it: Escape closes the top one only.
+    $icon = 'size-(--icon-sm) shrink-0';
+    $steps = ['brief', 'outline', 'draft'];
+    $stepAt = array_search($step, $steps, true);
+    $isDraft = $open && $refusal === '' && ! $asks && $step === 'draft' && $draft !== null;
+    $isBrief = $open && $refusal === '' && ! $asks && $step === 'brief';
+    $isOutline = $open && $refusal === '' && ! $asks && $step === 'outline' && $order !== [];
+    // a fault stands at its field; it is said on top when that field is not on the screen
+    $atField = $problem !== null && match (true) {
+        $isBrief => in_array($problem['field'], ['topic', 'keyword', 'further_keywords', 'notes', 'links', 'references'], true),
+        $isOutline => in_array($problem['row'], $order, true),
+        default => false,
+    };
+@endphp
+{{-- leaving(): a draft that holds texts nobody put into the post is asked about before the panel closes; the
+     question comes after the key press that asked for it, or that same press would answer it. refocus(): a redraw
+     that took the focused button away, or turned it off, leaves the focus in the panel. land(): the focus that comes
+     into the panel as it opens goes on to the topic, where there is one. drawn(): the state of the draft shown at
+     this moment, as a copy (an answer still on its way changes $wire.seen in place); every press that spends words
+     sends it along. aim(): a press on a button names the state shown as it goes down: a pointer and Space click as
+     they come up, a held Enter goes on clicking. release(): a while after that same press came up, once it has
+     clicked, the next one looks for itself. A key is not kept with Ctrl or ⌘ down: on a Mac
+     nothing says it came up. --}}
+<div x-data="{
+         wide: false, rules: false, opening: false,
+         aimed: {},
+         state() { return JSON.parse(JSON.stringify($wire.seen ?? null)); },
+         aim(event) {
+             const by = event.type === 'pointerdown' ? 'pointer' : event.key;
+             if (by === 'Meta') this.letKeysGo();
+             if (event.repeat || ! ['pointer', ' ', 'Enter'].includes(by)) return;
+             delete this.aimed[by];
+             if (event.button || (by !== 'pointer' && (event.ctrlKey || event.metaKey)) || ! event.target.closest?.('button')) return;
+             this.aimed[by] = { at: this.state() };
+         },
+         letKeysGo() { this.aimed = this.aimed.pointer ? { pointer: this.aimed.pointer } : {}; },
+         release(by) {
+             const press = this.aimed[by];
+             if (press) setTimeout(() => { if (this.aimed[by] === press) delete this.aimed[by]; }, 400);
+         },
+         drawn() {
+             const first = Object.values(this.aimed)[0];
+             return first ? first.at : this.state();
+         },
+         land() {
+             if (! this.opening || ! document.activeElement?.closest('[role=dialog]') || ! this.$root.querySelector('[aria-current=step]')) return;
+             this.opening = false;
+             this.$root.querySelector('#aw-topic')?.focus({ preventScroll: true });
+         },
+         leaving() {
+             if ($wire.step !== 'draft' || $wire.seen === null || $wire.asks || $wire.inserted.length > 0) return false;
+             setTimeout(() => { $wire.ask = 'close'; });
+             return true;
+         },
+         refocus() {
+             const now = document.activeElement;
+             if (! $wire.shown || $wire.ask !== '' || this.rules || (now !== document.body && ! now?.disabled)) return;
+             const near = now?.closest('[data-aw-row]')?.querySelector('button:enabled');
+             (near ?? this.$root.querySelector('[aria-current=step]'))?.focus({ preventScroll: true });
+         },
+     }" data-ai-writer
+     x-init="$wire.$hook('morphed', () => $nextTick(() => { refocus(); land(); }))"
+     x-on:ai-writer-open.window="opening = true" x-on:focusin="land()"
+     x-on:pointerdown.window.capture="aim($event)" x-on:keydown.window.capture="aim($event)" x-on:pointercancel.window.capture="delete aimed.pointer" x-on:blur.window="letKeysGo()"
+     x-on:pointerup.window.capture="release('pointer')" x-on:keyup.window.capture="release($event.key)"
+     x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules && $wire.ask === '') { $event.preventDefault(); $wire.runStep(drawn()); }">
+    <x-bs-admin::modal work model="shown" dismiss="shut" hold="leaving()" :title="__('entries.write_ai.title')"
+                       :subtitle="__('entries.write_ai.context', ['title' => trim($title) !== '' ? $title : __('entries.write_ai.new_post')])"
+                       :close-label="__('entries.write_ai.close_label')">
+        <x-slot:lead>
+            <span class="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary-text"><x-bs-admin::icon name="ri-quill-pen" class="size-(--icon-md)" /></span>
+        </x-slot:lead>
+        @if ($open)
+            <x-slot:tools>
+                <div class="flex flex-wrap items-center gap-2 max-[599.98px]:order-last max-[599.98px]:w-full">
+                    <x-bs-admin::button variant="outline" color="neutral" size="sm" x-on:click="rules = true" :title="__('entries.write_ai.quality_tip')" aria-haspopup="dialog">
+                        <x-bs-admin::icon name="ri-file-shield-2" :class="$icon" />{{ __('entries.write_ai.quality') }}
+                    </x-bs-admin::button>
+                    <span data-aw-quota title="{{ $quota['quotaTip'] }}" @class(['inline-flex items-center gap-1 whitespace-nowrap text-caption font-semibold', 'text-text-muted' => ! $quota['low'], 'text-warning-text' => $quota['low']])>
+                        <x-bs-admin::icon name="ri-sparkling-2" :class="$icon" />{{ $quota['quota'] }}<span class="sr-only">. {{ $quota['quotaTip'] }}</span>
+                    </span>
+                </div>
+                <x-bs-admin::button variant="ghost" color="primary" icon class="max-[599.98px]:hidden" x-on:click="wide = ! wide"
+                                    :title="__('entries.write_ai.widen')" x-bind:title="wide ? {{ \Illuminate\Support\Js::from(__('entries.write_ai.narrow')) }} : {{ \Illuminate\Support\Js::from(__('entries.write_ai.widen')) }}"
+                                    :aria-label="__('entries.write_ai.widen')" x-bind:aria-label="wide ? {{ \Illuminate\Support\Js::from(__('entries.write_ai.narrow')) }} : {{ \Illuminate\Support\Js::from(__('entries.write_ai.widen')) }}">
+                    <x-bs-admin::icon name="ri-fullscreen" class="size-5" x-show="! wide" />
+                    <x-bs-admin::icon name="ri-fullscreen-exit" class="size-5" x-show="wide" x-cloak />
+                </x-bs-admin::button>
+            </x-slot:tools>
+            <x-slot:bar>
+                <nav aria-label="{{ __('entries.write_ai.steps') }}" class="shrink-0 overflow-x-auto border-b border-border bg-surface-muted px-3 py-2 min-[600px]:px-4">
+                    <ol class="m-0 flex list-none items-center gap-1 p-0">
+                        @foreach ($steps as $i => $name)
+                            @php($can = $name !== $step && in_array($name, $reachable, true))
+                            <li class="flex items-center gap-1">
+                                <button type="button" wire:click="goTo('{{ $name }}')" @disabled(! $can && $name !== $step) @if ($name === $step) aria-current="step" @endif
+                                        title="{{ __('entries.write_ai.step_'.$name.'_tip') }}"
+                                        @class(['hit-area inline-flex min-h-control-row items-center gap-1.5 whitespace-nowrap rounded px-2 text-caption', 'bg-primary-soft font-semibold text-primary-text' => $name === $step, 'font-medium text-text hover:bg-surface-hover' => $can, 'font-medium text-text-muted' => ! $can && $name !== $step])>
+                                    <span aria-hidden="true" @class(['flex size-[calc(1.125rem+var(--user-text-boost))] items-center justify-center rounded-full font-bold', 'bg-primary text-white' => $name === $step, 'bg-success-soft text-success-text' => $i < $stepAt, 'bg-surface-hover text-text-muted' => $i > $stepAt])>{{ $i + 1 }}</span>{{ __('entries.write_ai.step_'.$name) }}
+                                </button>
+                                @if (! $loop->last)<x-bs-admin::icon name="ri-arrow-right-s" class="size-(--icon-sm) shrink-0 text-text-muted" />@endif
+                            </li>
+                        @endforeach
+                    </ol>
+                </nav>
+                {{-- here, where no scrolling hides it: a poll out of sight does not run --}}
+                @if ($polls)
+                    <span wire:poll.2500ms.visible="poll" wire:key="aw-poll" class="block h-px shrink-0" aria-hidden="true"></span>
+                @endif
+            </x-slot:bar>
+            <x-slot:footer>
+                @includeWhen($refusal === '' && ! $asks, 'admin::livewire.entries.partials.ai-writer.foot')
+            </x-slot:footer>
+
+            @if ($notice !== '' && ! $atField)
+                <x-bs-admin::alert color="warning" icon="ri-error-warning" data-aw-notice>{{ $problem !== null && $problem['row'] === null ? $problem['text'] : $notice }}</x-bs-admin::alert>
+            @endif
+            @include('admin::livewire.entries.partials.ai-writer.card')
+            @if ($isBrief)
+                @include('admin::livewire.entries.partials.ai-writer.brief')
+            @elseif ($isOutline)
+                @include('admin::livewire.entries.partials.ai-writer.outline')
+            @elseif ($isDraft)
+                @include('admin::livewire.entries.partials.ai-writer.draft')
+            @endif
+        @endif
+    </x-bs-admin::modal>
+    @includeWhen($isDraft, 'admin::livewire.entries.partials.ai-writer.dialogs')
+    @include('admin::livewire.entries.partials.ai-writer.quality')
+</div>
