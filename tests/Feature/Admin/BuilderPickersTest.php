@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\FormPicker;
 use App\Modules\Admin\Support\Builder\ProductPicker;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Support\CategoryScopes;
@@ -11,6 +12,7 @@ use App\Modules\Forms\Models\Form;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\BlockIcons;
 use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Support\Facades\DB;
@@ -56,6 +58,14 @@ function pickerProduct(string $name, string $status = 'published'): Product
 function pickerGrid(array $keys = []): array
 {
     return [['type' => 'product_grid', 'props' => ['source' => 'picked', 'product_keys' => $keys]]];
+}
+
+/** How the website shows its products: selling or presenting, and what happens to those out of stock. */
+function pickerStockRule(string $mode, string $out): void
+{
+    foreach (['mode' => ['value' => $mode], CatalogMode::DISPLAY => ['out_of_stock' => $out]] as $key => $value) {
+        SiteSetting::query()->updateOrCreate(['group_name' => CatalogMode::GROUP, 'key' => $key], ['value' => $value]);
+    }
 }
 
 /** What the last answer asks the browser to run. */
@@ -169,6 +179,68 @@ it('reads the names in one query and searches only for the grid whose search is 
         $c->assertSet('productOpen', 2)->assertSet('productQuery', [2 => 'mot']);
     });
 });
+
+it('marks the chosen and the found products the website hides while they are out of stock', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        pickerStockRule(CatalogMode::COMMERCE, CatalogMode::OUT_HIDE);
+        $none = pickerProduct('Trục hết');
+        $none->update(['stock' => 0]);
+        $some = pickerProduct('Trục còn');
+        $some->update(['stock' => 3]);
+        $untracked = pickerProduct('Trục không đếm');
+        $draft = pickerProduct('Trục nháp', 'draft');
+        $draft->update(['stock' => 0]);
+        $keys = [$some->ulid, $none->ulid, $untracked->ulid, $draft->ulid];
+
+        $label = 'Hết hàng, khách không thấy';
+        $c = pickerBuilder()->set('blocks', pickerGrid($keys));
+        $chosen = app(ProductPicker::class)->chosen(pickerGrid($keys), 'vi');
+        expect(array_column($chosen, 'out', 'name'))->toEqual(['Trục còn' => false, 'Trục hết' => true, 'Trục không đếm' => false, 'Trục nháp' => false]);
+        // one chip; the three buttons of its row say it too
+        expect(substr_count($c->html(), $label))->toBe(4);
+        $c->assertSeeHtml('aria-label="Bỏ khỏi danh sách: Trục hết ('.$label.')"')
+            ->assertSeeHtml('aria-label="Bỏ khỏi danh sách: Trục còn"')
+            ->assertSee(__('entries.pick_products_out_note', ['n' => 1]));
+
+        // a search result says it after its small line
+        $found = app(ProductPicker::class)->results('truc', [], 'vi');
+        expect(array_column($found, 'meta', 'name'))->toEqual(['Trục còn' => '', 'Trục hết' => $label, 'Trục không đếm' => '']);
+
+        // a member who may not see products learns nothing of the stock either
+        app()->forgetInstance(ProductPicker::class);
+        $c = pickerBuilder(['entries.create', 'entries.edit.any'])->set('blocks', pickerGrid($keys));
+        $c->assertDontSee($label)->assertDontSee('Website đang ẩn sản phẩm hết hàng');
+    });
+
+    // the products of another website are unknown here, whatever their stock
+    $other = app(Tenancy::class)->enter(2, function (): string {
+        $product = pickerProduct('Hàng nơi khác');
+        $product->update(['stock' => 0]);
+
+        return (string) $product->ulid;
+    });
+    app(Tenancy::class)->enter(1, function () use ($other): void {
+        pickerBuilder();
+        expect(array_values(app(ProductPicker::class)->chosen(pickerGrid([$other]), 'vi')))->toBe([['name' => null, 'gone' => true, 'out' => false]]);
+    });
+});
+
+it('marks nothing where the website keeps showing what is out of stock', function (string $mode, string $out): void {
+    app(Tenancy::class)->enter(1, function () use ($mode, $out): void {
+        pickerStockRule($mode, $out);
+        $none = pickerProduct('Trục hết');
+        $none->update(['stock' => 0]);
+
+        pickerBuilder()->set('blocks', pickerGrid([$none->ulid]))
+            ->assertSee('Trục hết')
+            ->assertDontSee('Hết hàng, khách không thấy')
+            ->assertDontSee('Website đang ẩn sản phẩm hết hàng');
+        expect(array_column(app(ProductPicker::class)->results('truc', [], 'vi'), 'meta'))->toBe(['']);
+    });
+})->with([
+    'shown and marked' => [CatalogMode::COMMERCE, CatalogMode::OUT_SHOW],
+    'a website that only presents' => [CatalogMode::BROCHURE, CatalogMode::OUT_HIDE],
+]);
 
 it('drops the open search when the blocks change places', function (): void {
     app(Tenancy::class)->enter(1, function (): void {

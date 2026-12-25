@@ -11,6 +11,7 @@ use App\Modules\Admin\Livewire\Concerns\EditsPageOrder;
 use App\Modules\Admin\Livewire\Concerns\EditsPendingChange;
 use App\Modules\Admin\Livewire\Concerns\MovesPostToSection;
 use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
+use App\Modules\Admin\Livewire\Concerns\PutsAiDraftIntoForm;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
 use App\Modules\Admin\Livewire\Concerns\SuggestsSeoPair;
@@ -189,6 +190,7 @@ final class Editor extends Component
     use EditsPendingChange;
     use MovesPostToSection;
     use PlacesSharedBlocks;
+    use PutsAiDraftIntoForm;
     use ShowsEntryRevisions;
     use StartsPageFromTemplate;
     use SuggestsSeoPair;
@@ -1716,7 +1718,7 @@ final class Editor extends Component
      * being edited in this language, every other language as it would go live (its pending change's
      * bodies when one is open).
      *
-     * @return array{state: 'ok'|'err'|'warn', title: string, parts: string, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool, ask: int}|null
+     * @return array{state: 'ok'|'err'|'warn', title: string, parts: string, named: string, what: string, soft: bool, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool, ask: int}|null
      */
     private function preflightPanel(?Entry $row): ?array
     {
@@ -1737,7 +1739,7 @@ final class Editor extends Component
         }
 
         $items = app(PublishChecklist::class)->check($bodies, $this->anchorHost());
-        $panel = PreflightPanel::view($items, $this->locale, $builders);
+        $panel = PreflightPanel::view($items, $this->locale, $builders, PublishChecklist::enforced());
         $this->preflightDrawn = $panel['items'] === [] ? '' : md5((string) json_encode($panel['items']));
 
         return $panel + [
@@ -3741,6 +3743,8 @@ final class Editor extends Component
             'tagsHeld' => $liveRow !== null,
             'sharedLock' => $this->locale !== app(SiteLocale::class)->default(),
             'sharedWhy' => Cast::string(__('entries.ed.shared_guard', ['lang' => Locales::label(app(SiteLocale::class)->default())])),
+            // «Bắt đầu bài» over an empty new post names what is written, as the hint below does.
+            'startUnit' => mb_strtolower($this->unit()),
             // The writing area's hint: in another language it says that version is still empty.
             'bodyPlaceholder' => $this->locale === app(SiteLocale::class)->default()
                 ? __('entries.ed.body_placeholder', ['unit' => mb_strtolower($this->unit())])
@@ -3763,6 +3767,8 @@ final class Editor extends Component
                 'doc' => $this->docNoun(),
                 'undo' => $this->seoUndo !== null,
             ],
+            // «Trợ lý viết bài» (PutsAiDraftIntoForm)
+            'aiWriter' => $this->writerCard($this->ulid !== null && $actions['secondary'] === null && $actions['primary'] === null),
             'blockImageUrls' => $this->resolveBlockImageUrls($schemas),
             'looks' => $this->looks(),
             'schemeColours' => $this->schemeColours(),
@@ -6017,6 +6023,7 @@ final class Editor extends Component
         }
 
         if ($wasNew) {
+            $this->tieAiDraft($entry);
             // The address becomes this entry's edit address, so a reload (or reopening it from the
             // browser's history) keeps editing this entry instead of starting a second one. The
             // form stays as it is: no new page, the focus and the scroll where they were.

@@ -22,6 +22,7 @@ use App\Modules\Cms\Exceptions\CategoryScopeRejectedException;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Notifications\Messages\SiteNotice;
@@ -43,6 +44,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
@@ -653,6 +655,8 @@ final class Index extends Component
                 $results[] = ['email' => $issued->invitation->email, 'ok' => true, 'text' => __('admin.members.inv_res_ok', ['days' => InviteMember::VALID_DAYS])];
             } catch (AuthorizationException) {
                 $results[] = ['email' => $email, 'ok' => false, 'text' => __('admin.role_change_denied')];
+            } catch (PasswordReplaced) {
+                throw new AuthenticationException;   // what the next request of this session is told: it ends the list, not one address
             } catch (InvitationRejectedException $e) {
                 $results[] = ['email' => $email, 'ok' => false, 'text' => __('rbac.invitation.error_'.$e->reason)];
             } catch (CategoryScopeRejectedException $e) {
