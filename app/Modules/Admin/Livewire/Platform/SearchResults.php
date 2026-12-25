@@ -9,6 +9,7 @@ use App\Modules\Admin\Livewire\Concerns\ShowsSearchResults;
 use App\Modules\Admin\Support\Search\Platform\CustomerSource;
 use App\Modules\Admin\Support\Search\Platform\PlatformScreenSource;
 use App\Modules\Admin\Support\Search\Platform\PlatformSearch;
+use App\Modules\Admin\Support\Search\Platform\StaffSource;
 use App\Modules\Admin\Support\Search\Platform\WebsiteSource;
 use App\Modules\Admin\Support\Search\SearchGroup;
 use App\Modules\Admin\Support\Search\SearchQuery;
@@ -24,8 +25,8 @@ use Livewire\Component;
 /**
  * «Kết quả tìm kiếm» on the console (design board c-ket-qua-tim-kiem, the platform plane): the page is
  * ShowsSearchResults, shared with the website admin's. Here is what is the console's: PlatformSearch's
- * groups (the console screens, the customers, the websites, each only when the operator may open its
- * screen), no language filter, a website's status in the board's words.
+ * groups (the console screens, the customers, the websites, the platform's staff, each only when the
+ * operator may open its screen), no language filter, a website's status in the board's words.
  */
 #[Layout('admin::layouts.platform')]
 final class SearchResults extends Component
@@ -38,6 +39,7 @@ final class SearchResults extends Component
         PlatformScreenSource::KEY => ['ri-layout-4', 'ri-layout-4'],
         CustomerSource::KEY => ['ri-building-2', 'ri-building-2'],
         WebsiteSource::KEY => ['ri-window', 'ri-window'],
+        StaffSource::KEY => ['ri-user-star', 'ri-user-star'],
     ];
 
     /** Every later request (the shared Livewire endpoint skips the console's middleware), a plain refresh included. */
@@ -81,7 +83,7 @@ final class SearchResults extends Component
         return self::ICONS;
     }
 
-    /** A website shows its status; a customer or a screen none, as on the board. */
+    /** A website shows its status; a customer, a screen or a person none, as on the board. */
     private function statusText(string $key, string $status): ?string
     {
         return $key === WebsiteSource::KEY && isset(WebsiteSource::STATUS_WORDS[$status]) ? Cast::string(__(WebsiteSource::STATUS_WORDS[$status])) : null;
