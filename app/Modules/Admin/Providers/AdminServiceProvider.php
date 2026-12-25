@@ -8,6 +8,7 @@ use App\Modules\Admin\Console\EnsureMailMonths;
 use App\Modules\Admin\Console\FillPdfPages;
 use App\Modules\Admin\Console\GiveAccountAddress;
 use App\Modules\Admin\Console\ListHiddenBlocks;
+use App\Modules\Admin\Console\MeasureSiteLimits;
 use App\Modules\Admin\Console\MediaRefsById;
 use App\Modules\Admin\Console\NotifyStorageNearLimit;
 use App\Modules\Admin\Console\PruneAiUsage;
@@ -61,6 +62,7 @@ use App\Modules\Admin\Livewire\EmailOtpChallenge;
 use App\Modules\Admin\Livewire\EmailRecentMail;
 use App\Modules\Admin\Livewire\EmailSettings;
 use App\Modules\Admin\Livewire\EmailTemplates;
+use App\Modules\Admin\Livewire\Entries\AiPostWriter;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index as EntriesIndex;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
@@ -106,6 +108,7 @@ use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\CatalogPriceFloor;
 use App\Modules\Admin\Support\Builder\CategoryPicker;
 use App\Modules\Admin\Support\Builder\FormPicker;
+use App\Modules\Admin\Support\Builder\ListCount;
 use App\Modules\Admin\Support\Builder\ProductPicker;
 use App\Modules\Admin\Support\CompactListHtml;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
@@ -218,6 +221,8 @@ final class AdminServiceProvider extends ServiceProvider
         // A block form's chosen products and forms, read once for the page it draws.
         $this->app->scoped(ProductPicker::class);
         $this->app->scoped(FormPicker::class);
+        // How many items the page draws in each list block, read once for the panel that says it.
+        $this->app->scoped(ListCount::class);
         // Feature modules record a mail that failed in the website's mail log through Shared.
         $this->app->bind(MailFailureRecorder::class, MailLogWriter::class);
         // The storefront asks whether a signed-in session still holds by the admin's rules, through Shared.
@@ -235,7 +240,7 @@ final class AdminServiceProvider extends ServiceProvider
         View::addNamespace('admin', $this->app->basePath('app/Modules/Admin/resources/views'));
 
         if ($this->app->runningInConsole()) {
-            $this->commands([CheckSocialApps::class, FillPdfPages::class, GiveAccountAddress::class, ListHiddenBlocks::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PurgeAiPostDrafts::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class, NotifyStorageNearLimit::class]);
+            $this->commands([CheckSocialApps::class, FillPdfPages::class, GiveAccountAddress::class, ListHiddenBlocks::class, MeasureSiteLimits::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PurgeAiPostDrafts::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class, NotifyStorageNearLimit::class]);
         }
 
         // Meta's data-deletion callback and its status page: per IP, a burst Meta never needs.
@@ -354,6 +359,7 @@ final class AdminServiceProvider extends ServiceProvider
             ? static fn (string $html): string => CompactListHtml::apply($html)
             : null);
         Livewire::component('admin.entries.editor', Editor::class);
+        Livewire::component('admin.entries.ai-post-writer', AiPostWriter::class);
         Livewire::component('admin.entries.review-changes', ReviewChanges::class);
         Livewire::component('admin.users.index', UsersIndex::class);
         Livewire::component('admin.roles.index', RolesIndex::class);
