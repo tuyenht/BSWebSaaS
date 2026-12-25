@@ -5,6 +5,7 @@ use App\Modules\Admin\Support\Builder\ListCount;
 use App\Modules\Admin\Support\Builder\LookRows;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -184,8 +185,10 @@ it('counts the posts and products the page draws, up to the limit', function ():
         $draft = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []]);
         $draft->translations()->create(['locale' => 'vi', 'title' => 'Bài nháp', 'slug' => 'bai-nhap', 'status' => 'draft', 'body' => ['blocks' => []]]);
         $draft->assignCategories([$category->id]);
-        foreach (['published', 'published', 'draft'] as $status) {
-            Product::query()->create(['status' => $status, 'published_at' => $status === 'published' ? now()->subMinute() : null]);
+        foreach (['published', 'published', 'draft'] as $i => $status) {
+            $product = Product::query()->create(['status' => $status, 'published_at' => $status === 'published' ? now()->subMinute() : null]);
+            $product->translations()->create(['locale' => 'vi', 'name' => "Hàng {$i}", 'slug' => "hang-{$i}"]);
+            SiteRoute::query()->create(['locale' => 'vi', 'path' => "/hang-{$i}", 'product_id' => $product->id]);
         }
 
         $count = app(ListCount::class);

@@ -505,6 +505,13 @@ final class Editor extends Component
      */
     public string $bodyHtml = '';
 
+    /**
+     * The block id the written body has as a block, once the page turns from one into the other ('' for
+     * none): the words being written meanwhile follow their text (admin-area-words.js). Never saved.
+     */
+    #[Locked]
+    public string $proseId = '';
+
     /** The body is written as one document (rich editor); false for a page layout edited block by block. */
     #[Locked]
     public bool $prose = true;
@@ -1923,11 +1930,17 @@ final class Editor extends Component
 
         $this->resetErrorBag('blocks');
         // A block added to a written body makes it a layout: the document becomes its first block.
+        $blank = $this->prose && EntryProseBody::isBlank($this->bodyHtml);
         if ($this->prose) {
             $this->leaveProse();
         }
 
-        return $this->placeBlocks([['type' => $type, 'props' => $this->defaultProps($type)]], $at);
+        $place = $this->placeBlocks([['type' => $type, 'props' => $this->defaultProps($type)]], $at);
+        if ($blank && in_array($type, [EntryProseBody::TYPE, EntryProseBody::PLAIN_TYPE], true)) {
+            $this->proseId = self::idOf($this->blocks[$place]);   // the empty text is written on in the new block
+        }
+
+        return $place;
     }
 
     /**
@@ -2166,6 +2179,7 @@ final class Editor extends Component
         $this->prose = true;
         $this->blocks = [];
         $this->bodyHtml = $prose['html'];
+        $this->proseId = self::textIdIn(BlockIds::assign($blocks, $this->blockSeed()));
         $this->proseLook = $prose['look'];
         $this->proseHead = $this->headWithId($prose['head']);
         $this->converted = $this->converted || $prose['converted'];
@@ -2251,11 +2265,31 @@ final class Editor extends Component
     {
         // the ids the stored blocks get by their place (BlockIds): text copied from them still finds them
         $this->blocks = $this->proseLayout(PlainText::lines($this->bodyHtml, trim: false));
+        $this->proseId = self::textIdIn($this->blocks);
         $this->prose = false;
         $this->bodyHtml = '';
         $this->proseLook = [];
         $this->proseHead = null;
         $this->resetErrorBag('bodyHtml');
+    }
+
+    /**
+     * The id of the only text among $blocks (of these kinds: those a written body is made from); '' for
+     * none, or for several, which became one text no block holds.
+     *
+     * @param  array<array-key, mixed>  $blocks
+     * @param  list<string>  $kinds
+     */
+    private static function textIdIn(array $blocks, array $kinds = [EntryProseBody::TYPE, EntryProseBody::PLAIN_TYPE]): string
+    {
+        $texts = array_filter($blocks, static fn (mixed $block): bool => is_array($block) && in_array($block['type'] ?? null, $kinds, true));
+
+        return count($texts) === 1 ? self::idOf(reset($texts)) : '';
+    }
+
+    private static function idOf(mixed $block): string
+    {
+        return is_array($block) ? BlockIds::valid($block['id'] ?? null) ?? '' : '';
     }
 
     /**
@@ -2274,6 +2308,7 @@ final class Editor extends Component
             if ($text === null || ($text['head'] !== null && $this->type !== 'page')) {
                 return;
             }
+            $this->proseId = self::textIdIn($this->blocks);
             $this->prose = true;
             $this->blocks = [];
             $this->openBlock = null;
@@ -2328,6 +2363,10 @@ final class Editor extends Component
             $this->openBody($layout, whole: false);
         } else {
             $this->openLayout($layout);
+            // the text comes back as the block it was; under another id by now, it is the only one of its kind
+            if ($wasProse && ! in_array($this->proseId, array_map(self::idOf(...), $this->blocks), true)) {
+                $this->proseId = self::textIdIn($this->blocks, [EntryProseBody::TYPE]);
+            }
         }
         $this->lookSplit = [];
         $this->closePickSearch();
@@ -2415,6 +2454,7 @@ final class Editor extends Component
             $this->blocks = [];
             $this->openBlock = null;
             $this->bodyHtml = is_string($html) ? $html : '';
+            $this->proseId = self::textIdIn($blocks);
             $this->proseLook = $props !== [] ? EntryProseBody::look($props) : [];
             $this->resetErrorBag('blocks');
             // the writing area was not on the page: the browser starts it now

@@ -170,10 +170,7 @@ document.addEventListener('livewire:navigated', mountRichEditors);
 document.addEventListener('bs-rich-editors-remount', mountRichEditors);
 // The page builder's «Soạn thảo» asks for its writing areas on the same engine (proseAreas): loaded
 // here, so the builder's own chunk stays free of it; the answer goes to detail.done.
-document.addEventListener('bs-prose-areas', async (e) => {
-    const { proseAreas } = await import('./admin-rich-editor.js');
-    e.detail?.done?.(proseAreas(e.detail.root));
-});
+document.addEventListener('bs-prose-areas', ({ detail }) => import('./admin-rich-editor.js').then((m) => detail.done(m.proseAreas(detail.root))));
 
 // Quick-upload dropzone on the picker's source-select screen: drag-drop or "browse files" stages
 // the File objects on window.__pendingPickerFiles and opens the device pane, whose island drains

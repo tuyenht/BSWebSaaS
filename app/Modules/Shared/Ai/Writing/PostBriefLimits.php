@@ -82,6 +82,7 @@ final readonly class PostBriefLimits
             ?? self::tooMany('links', $brief->links, $this->links)
             ?? self::tooMany('references', $brief->references, $this->references)
             ?? self::tooMany('about', $brief->about, $this->about)
+            ?? self::tooMany('samples', $brief->samples, PostVoice::SAMPLES)
             ?? self::tooLong('topic', [$brief->topic], $this->topic)
             ?? self::tooLong('keyword', [$brief->keyword], $this->keyword)
             ?? self::tooLong('further_keywords', $brief->furtherKeywords, $this->keyword)

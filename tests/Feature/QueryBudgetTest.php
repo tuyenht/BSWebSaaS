@@ -1,7 +1,9 @@
 <?php
 
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\ProductsInLanguage;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
@@ -890,3 +892,35 @@ it('keeps the builder preview of the blocks that list the website’s posts and 
         ->and($few - $vFew)->toBe($static - $vStatic)
         ->and($twice - $vTwice)->toBe($static - $vStatic);
 });
+
+it('reads a product list of each source in no more statements in a second language', function (string $source): void {
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+
+    app(Tenancy::class)->enter(1, function () use ($source): void {
+        $category = Taxonomy::query()->create(['vocabulary' => 'product_cat']);
+        $product = Product::query()->create(['status' => 'published', 'published_at' => now()]);
+        foreach (['vi', 'en'] as $locale) {
+            $product->translations()->create(['locale' => $locale, 'name' => "Hàng {$locale}", 'slug' => "hang-{$locale}"]);
+            SiteRoute::query()->create(['locale' => $locale, 'path' => "/hang-{$locale}", 'product_id' => $product->id]);
+        }
+        $product->assignCategories([$category->id]);
+        $product->images()->create(['media_id' => StorefrontCards::media('qb-lang')->id, 'position' => 0]);
+        $props = ['source' => $source, 'taxonomy_key' => $category->ulid, 'product_keys' => [$product->ulid]];
+        $reads = static function (string $locale) use ($props): int {
+            app()->setLocale($locale);
+            app(ProductGridComponent::class)->data($props);   // what is read once and kept
+            app()->forgetInstance(ProductsInLanguage::class);
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            app(ProductGridComponent::class)->data($props);
+            // the lists' own reads: products (with their addresses), versions, photos and files, the count of versions
+            $count = count(array_filter(DB::getQueryLog(), static fn (array $query): bool => preg_match('/from "?(products|product_translations|product_images|media|routes)\b|as few$/', $query['query']) === 1));
+            DB::disableQueryLog();
+
+            return $count;
+        };
+
+        // the default language reads products, versions, photos and files; another one asks once how to find them
+        expect(['vi' => $reads('vi'), 'en' => $reads('en')])->toBe(['vi' => 4, 'en' => $source === 'picked' ? 4 : 5]);
+    });
+})->with(['latest', 'category', 'picked']);

@@ -8,7 +8,9 @@ use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Cms\Validation\ValidPageJson;
+use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Theme\Components\BlockLists;
+use App\Modules\Theme\Components\SectionText;
 use App\Modules\Theme\Components\SlideButtons;
 use Illuminate\Validation\ValidationException;
 
@@ -21,7 +23,8 @@ use Illuminate\Validation\ValidationException;
  * that names its category by key keeps no old slug beside it (the key wins on the page; the slug would
  * only mislead). Each block keeps its
  * block id and source id (BlockIds) when well-formed and loses a malformed one; with $ids, a block
- * with none (or one an earlier block holds) gets a new one. The items of a block are always a list
+ * with none (or one an earlier block holds) gets a new one. The id a block has only while its form is
+ * open (FormBlockIds) is taken off. The items of a block are always a list
  * (BlockLists). Holds no state.
  */
 final readonly class LayoutForStorage
@@ -37,6 +40,7 @@ final readonly class LayoutForStorage
      */
     public function blocks(array $blocks, bool $keepForeign = false, bool $ids = false): array
     {
+        $blocks = FormBlockIds::drop($blocks);
         if (self::tooBig($blocks)) {
             /** @var list<array{type: string, props: array<string, mixed>}> $blocks */
             return $blocks;
@@ -60,6 +64,15 @@ final readonly class LayoutForStorage
             if (is_array($block) && ($block['type'] ?? null) === GridCategoryKey::TYPE && is_array($props)
                 && array_key_exists('taxonomy_slug', $props) && GridCategoryKey::of($props['taxonomy_key'] ?? null) !== null) {
                 unset($props['taxonomy_slug']);
+                $block['props'] = $props;
+                $blocks[$index] = $block;
+            }
+            // the text of «Giới thiệu» and «Văn bản»: cleaned here as the body cast does, and kept in one place
+            if (is_array($block) && is_array($props) && SectionText::has($block['type'] ?? null)) {
+                $props = SectionText::settle($block['type'], $props);
+                if (is_string($props['html'] ?? null)) {
+                    $props['html'] = app(RichTextSanitizer::class)->simple($props['html']);
+                }
                 $block['props'] = $props;
                 $blocks[$index] = $block;
             }
@@ -90,7 +103,7 @@ final readonly class LayoutForStorage
     private static function tooBig(array $blocks): bool
     {
         return count($blocks) > ValidPageJson::MAX_BLOCKS
-            || array_sum(array_map(static fn (mixed $block): int => strlen(self::html($block) ?? ''), $blocks)) > EntryProseBody::MAX_SENT_BYTES;
+            || array_sum(array_map(self::htmlBytes(...), $blocks)) > EntryProseBody::MAX_SENT_BYTES;
     }
 
     /** The formatted text of a block, or null for any other block. */
@@ -100,5 +113,13 @@ final readonly class LayoutForStorage
         $html = is_array($props) ? ($props['html'] ?? null) : null;
 
         return is_string($html) ? $html : null;
+    }
+
+    /** How many bytes of formatted text a block holds, of either kind. */
+    private static function htmlBytes(mixed $block): int
+    {
+        $html = is_array($block) && is_array($block['props'] ?? null) ? ($block['props']['html'] ?? null) : null;
+
+        return is_string($html) ? strlen($html) : 0;
     }
 }

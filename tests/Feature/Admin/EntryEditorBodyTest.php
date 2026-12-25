@@ -69,7 +69,7 @@ describe('in the editor', function (): void {
                 ->assertSet('prose', true)
                 ->assertSet('converted', true)
                 ->assertSet('blocks', [])
-                ->assertSet('bodyHtml', '<h2>Về chúng tôi</h2><p>Xưởng <strong>cơ khí</strong> &lt;chính xác&gt;<br>hai mươi năm</p><p>Đoạn hai</p>')
+                ->assertSet('bodyHtml', '<h2>Về chúng tôi</h2><p>Xưởng <strong>cơ khí</strong> &lt;chính xác&gt;<br />hai mươi năm</p><p>Đoạn hai</p>')
                 ->assertSeeHtml('data-rte="bodyHtml"')
                 // the conversion is not an unsaved change of the person's
                 ->assertViewHas('changes', 0);

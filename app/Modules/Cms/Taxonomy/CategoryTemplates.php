@@ -64,6 +64,16 @@ final class CategoryTemplates
         return self::pick(TemplateCatalog::kindOf($vocabulary), TemplateCatalog::ROLE_LIST, $stored, $above);
     }
 
+    /**
+     * The same for the layout of its posts: the answer of detail(), from a chain already read. No query.
+     *
+     * @param  list<string|null>  $above
+     */
+    public function detailFromChain(string $vocabulary, ?string $stored, array $above): ?string
+    {
+        return self::pick(TemplateCatalog::kindOf($vocabulary), TemplateCatalog::ROLE_POST, $stored, $above);
+    }
+
     private function resolve(Taxonomy $category, string $column, string $role): ?string
     {
         $kind = TemplateCatalog::kindOf($category->vocabulary);

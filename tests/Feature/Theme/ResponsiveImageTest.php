@@ -8,7 +8,8 @@ use Tests\Fixtures\StorefrontCards;
 
 /*
  * Responsive images: srcset candidates snap to the widths the media Worker serves, never exceed
- * the master, keep the smallest and drop duplicates; the static driver (one file) gives none. The
+ * the master, keep the smallest, end with the whole master when it is small and drop duplicates; the
+ * static driver (one file) gives none. The
  * page's images still resolve in one query, and image_url keeps its 1280 URL.
  */
 
@@ -27,6 +28,20 @@ it('builds a srcset capped at the master width and snapped to the served widths'
         ->and($resolver->srcset('s/a.webp', [640, 960], 300))->toBeNull()          // only the smallest is left
         ->and($resolver->srcset('s/a.webp', [3000, 4000]))->toBeNull();             // both snap to 2048: one URL
 });
+
+it('ends the list with the whole master when that is small and lies between two served widths', function (int $master, ?string $last): void {
+    config(['media.driver' => 'cloudflare']);
+    $srcset = app(MediaUrlResolver::class)->srcset('s/a.webp', [640, 960, 1280], $master);
+
+    expect($srcset === null ? null : last(explode(', ', $srcset)))->toBe($last);
+})->with([
+    'narrower than the smallest' => [600, null],
+    'as wide as the smallest' => [640, null],
+    'between the first two' => [900, 'https://files.test/s/a.webp?w=960 900w'],
+    'exactly a served width' => [960, 'https://files.test/s/a.webp?w=960 960w'],
+    'wide, between the last two' => [1000, 'https://files.test/s/a.webp?w=960 960w'],
+    'wider than them all' => [3000, 'https://files.test/s/a.webp?w=1280 1280w'],
+]);
 
 it('gives no srcset on the static driver, which serves one file at every width', function (): void {
     config(['media.driver' => 'static']);

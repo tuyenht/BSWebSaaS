@@ -130,7 +130,7 @@ trait EditsButtonActions
     public function pickButtonPage(string $path, string $ulid): void
     {
         $this->authorizeEditing();
-        if (! $this->buttonPath($path) || ! Entry::query()->where('ulid', $ulid)->whereIn('type', ['page', 'post'])->where('status', 'published')->exists()) {
+        if (! $this->buttonPath($path) || ! app(ButtonActions::class)->mayPick($ulid, $this->locale)) {
             return;
         }
         $this->putButton($path, ['k' => 'page', 'page' => $ulid]);

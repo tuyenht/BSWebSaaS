@@ -1,13 +1,17 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\ButtonActions;
+use App\Modules\Cms\Actions\OpenLegalDocumentSection;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Js;
@@ -197,6 +201,53 @@ it('finds a page or post by name, ignoring marks, and takes only one of this sit
             ->assertSee('Địa chỉ trang tự cập nhật khi trang đổi tên, nút không bị hỏng.')
             ->call('keepButtonPage', '0.props.button_url')
             ->assertDontSee('Giữ trang đang chọn');
+    });
+});
+
+it('offers only the pages and posts whose version in this language visitors may read', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $open = actionPage('Trang đã đăng', '/da-dang');
+        $draft = actionPage('Thông báo nội bộ', '/thong-bao-noi-bo', 'post');
+        $draft->translations()->update(['status' => 'draft']);
+
+        actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A', 'button_url_do' => ['k' => 'page'], 'button2_label' => 'B', 'button2_url_do' => ['k' => 'tel']]]])
+            ->assertSee('Trang đã đăng')
+            ->assertDontSee('Thông báo nội bộ')
+            ->call('pickButtonPage', '0.props.button_url', $draft->ulid)
+            ->assertSet('blocks.0.props.button_url_do', ['k' => 'page'])
+            ->call('pickButtonPage', '0.props.button_url', $open->ulid)
+            ->assertSet('blocks.0.props.button_url_do', ['k' => 'page', 'page' => $open->ulid]);
+    });
+});
+
+it('offers no document of a section the plan has closed, and keeps showing the one a button already leads to', function (): void {
+    $plan = static fn (string $on) => DB::connection('pgsql_admin')->table('site_features')->upsert(
+        [['site_id' => 1, 'feature_key' => LegalDocumentSection::FEATURE, 'value' => $on, 'created_at' => now(), 'updated_at' => now()]],
+        ['site_id', 'feature_key'],
+        ['value', 'updated_at'],
+    );
+    $plan('true');
+    $ulid = app(Tenancy::class)->enter(1, function (): string {
+        app(OpenLegalDocumentSection::class)->handle();
+        $document = actionPage('Nghị định mẫu', '/nghi-dinh-mau', 'post');
+        $document->assignCategories([(int) ContentSection::query()->where('key', LegalDocumentSection::KEY)->sole()->taxonomy_id]);
+        expect(app(ButtonActions::class)->mayPick((string) $document->ulid, 'vi'))->toBeTrue()
+            // written in one language only: a page in another has no such document to lead to
+            ->and(app(ButtonActions::class)->mayPick((string) $document->ulid, 'en'))->toBeFalse();
+
+        return (string) $document->ulid;
+    });
+
+    $plan('false');
+    app()->forgetScopedInstances();
+    app(Tenancy::class)->enter(1, function () use ($ulid): void {
+        expect(app(ButtonActions::class)->mayPick($ulid, 'vi'))->toBeFalse();
+
+        actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A', 'button_url_do' => ['k' => 'page', 'page' => $ulid]]]])
+            ->assertSee('Nghị định mẫu')
+            ->assertSet('blocks.0.props.button_url_do', ['k' => 'page', 'page' => $ulid]);
     });
 });
 

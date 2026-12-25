@@ -10,6 +10,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Components\SectionText;
 use App\Modules\Theme\Components\StyleProps;
 use App\Modules\Theme\Rendering\RichHtml;
 
@@ -410,8 +411,8 @@ readonly class EntryProseBody
     }
 
     /**
-     * Older plain-text block props → formatted text, drawn as the plain-text block drew them: the
-     * heading as a level-2 heading, a line break kept as a line break, text between two pairs of
+     * The props of a `richtext` block → formatted text, drawn as the block draws them: the heading as a
+     * level-2 heading, then its formatted text, or its older plain paragraphs: a line break kept as a line break, text between two pairs of
      * asterisks closed in the same line bold, everything else escaped. Empty paragraphs are left out.
      *
      * @param  array<string, mixed>  $props
@@ -424,15 +425,7 @@ readonly class EntryProseBody
             $html .= '<h2>'.e(trim((string) $heading)).'</h2>';
         }
 
-        foreach ((array) ($props['paragraphs'] ?? []) as $paragraph) {
-            if (! is_scalar($paragraph) || trim((string) $paragraph) === '') {
-                continue;
-            }
-            $lines = array_map(self::bold(...), preg_split('/\R/u', (string) $paragraph) ?: []);
-            $html .= '<p>'.implode('<br>', $lines).'</p>';
-        }
-
-        return $html;
+        return $html.(is_string($props['html'] ?? null) ? $props['html'] : SectionText::fromParagraphs($props['paragraphs'] ?? null, true));
     }
 
     /**
@@ -465,23 +458,6 @@ readonly class EntryProseBody
         }
 
         return preg_replace('/[\s\x{00A0}\x{200B}]+/u', '', html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5)) === '';
-    }
-
-    /** One line of a plain-text paragraph, as the plain-text block draws it. */
-    private static function bold(string $line): string
-    {
-        $parts = explode('**', $line);
-        $closed = count($parts) - (count($parts) % 2 === 0 ? 1 : 0);
-        $out = '';
-        foreach ($parts as $index => $part) {
-            if ($index >= $closed && $index > 0) {
-                $out .= '**'.e($part);
-            } else {
-                $out .= $index % 2 === 1 ? '<strong>'.e($part).'</strong>' : e($part);
-            }
-        }
-
-        return $out;
     }
 
     /**

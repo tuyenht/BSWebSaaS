@@ -92,7 +92,7 @@
 </div>
 
 <section class="rounded-md border border-border" x-data>
-    <button type="button" x-on:click="$wire.more = ! $wire.more" x-bind:aria-expanded="$wire.more ? 'true' : 'false'" aria-controls="aw-more" class="flex min-h-hit w-full flex-wrap items-center gap-2 px-3 py-2 text-start hover:bg-surface-hover">
+    <button type="button" x-on:click="$wire.more = ! $wire.more; if ($wire.more) $wire.$refresh()" x-bind:aria-expanded="$wire.more ? 'true' : 'false'" aria-controls="aw-more" class="flex min-h-hit w-full flex-wrap items-center gap-2 px-3 py-2 text-start hover:bg-surface-hover">
         <x-bs-admin::icon name="ri-arrow-down-s" class="size-(--icon-md) shrink-0 text-text-muted" x-bind:class="$wire.more ? '' : '-rotate-90'" />
         <span class="text-small font-semibold text-text-strong">{{ __('entries.write_ai.more') }}</span>
         <span class="ms-auto text-caption text-text-muted">{{ $summary }}</span>
@@ -128,6 +128,19 @@
                 @endforeach
             </div>
         </div>
+        @if ($voice['site'] !== null || $voice['samples'] !== [])
+            <div class="flex flex-col gap-1.5" role="group" aria-labelledby="aw-voice">
+                <span id="aw-voice" class="text-caption font-semibold text-text">{{ __('entries.write_ai.voice') }}</span>
+                <div class="flex flex-wrap gap-1.5">
+                    @if ($voice['site'] !== null)
+                        <button type="button" wire:key="aw-v-site" wire:click="toggleSiteVoice" aria-pressed="{{ $voice['site'] ? 'true' : 'false' }}" title="{{ $say($voice['site'] ? 'voice_site_on' : 'voice_site_off') }}" class="{{ $pill($voice['site']) }}"><x-bs-admin::icon :name="$voice['site'] ? 'ri-check' : 'ri-add'" :class="$sm" />{{ __('entries.write_ai.voice_site') }}</button>
+                    @endif
+                    @foreach ($voice['samples'] as $post)
+                        <button type="button" wire:key="aw-v-{{ $post['ulid'] }}" wire:click="toggleSample('{{ $post['ulid'] }}')" aria-pressed="{{ $post['on'] ? 'true' : 'false' }}" title="{{ $post['title'] }}" class="{{ $pill($post['on']) }} max-w-full"><x-bs-admin::icon :name="$post['on'] ? 'ri-check' : 'ri-add'" :class="$sm" /><span class="min-w-0 truncate">{{ $post['title'] }}</span>@if ($post['near'])<span class="shrink-0">· {{ __('entries.write_ai.voice_near') }}</span>@endif</button>
+                    @endforeach
+                </div>
+            </div>
+        @endif
     </div>
 </section>
 @endif

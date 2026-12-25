@@ -2508,6 +2508,39 @@ test('no script gives an object the same name twice: the last one would win sile
     assert.ok(read > 500, `names read: ${read}`);
 });
 
+test('a key pressed while a letter is being composed is the keyboard\'s, not the builder\'s', (t) => {
+    const dom = new JSDOM('<!doctype html><body><div id="ov"><div id="area" contenteditable="true" tabindex="0"></div><button id="last"></button></div></body>');
+    const d = dom.window.document;
+    globalThis.Element = dom.window.Element;
+    globalThis.document = d;
+    t.after(() => {
+        delete globalThis.Element;
+        delete globalThis.document;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.open = true;
+    b.writing = true;
+    b.$refs = { ov: d.getElementById('ov') };
+    b.stops = () => [d.getElementById('area'), d.getElementById('last')];
+    const did = [];
+    b.escape = () => did.push('escape');
+    d.addEventListener('keydown', (e) => b.key(e));
+    d.getElementById('last').focus();
+    const press = (key, init = {}) => {
+        const e = new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+        d.getElementById('area').dispatchEvent(e);
+
+        return e.defaultPrevented;
+    };
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+        assert.equal(press('Escape', init), false);
+        assert.equal(press('Tab', init), false);
+    }
+    assert.deepEqual(did, []);
+    assert.equal(press('Escape'), true);
+    assert.deepEqual(did, ['escape']);
+});
+
 test('Escape in «Soạn thảo» steps back to the page', async (t) => {
     const { b, log } = proseRig(t);
     await b.openProse(0);
@@ -2567,7 +2600,7 @@ test('«Soạn thảo» opened from a block is in that block\'s context until it
     assert.equal(b.pvCtx, true);
     await b.closeProse();
     assert.equal(b.pvCtx, false);
-    assert.equal(log.at(-1), 'panel', 'back on «Mở trình soạn đầy đủ»');
+    assert.equal(log.at(-1), 'panel', 'back on «Mở khung lớn»');
 
     b.$root = { querySelector: (q) => (q === '[data-pb-pick="2"]' ? el('pick-2') : null) };
     await b.mode(true, el('prose-tab'));
@@ -2575,6 +2608,15 @@ test('«Soạn thảo» opened from a block is in that block\'s context until it
     await b.closeProse(2);
     assert.equal(b.sel, 2);
     assert.equal(log.at(-1), 'pick-2');
+
+    // «Về Trình dựng» on the card of a block's text: that block, the caret in the same text in the panel
+    b.textFocus = (i) => log.push(`text-${i}`);
+    await b.openProse(1, el('panel'));
+    log.length = 0;
+    await b.closeProse(1, true);
+    assert.equal(b.sel, 1);
+    assert.equal(log.at(-1), 'text-1');
+    assert.equal(log.includes('panel'), false);
 });
 
 

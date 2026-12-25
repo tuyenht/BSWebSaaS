@@ -7,8 +7,9 @@
     plain link does without script.
 
     The letter look: the first paragraph is the greeting (bold) and, from three paragraphs up, the last
-    two are the signature (name, then title); the author types plain paragraphs only. Every saved text
-    is printed escaped. The showcase look puts a rule under the heading and ends in a dark pill button
+    two are the signature (name, then title). The text is formatted text (`html`), or the plain
+    paragraphs of a block saved before it, each printed escaped. The showcase look puts a rule
+    under the heading and ends in a dark pill button
     with an arrow (a file to download gets an outlined button with the download glyph instead). `bg`
     (none, surface, tint) paints a band behind the block. The photo focus is a fixed class from a lookup table, never the saved string.
 --}}
@@ -22,6 +23,9 @@
     $sfSigned = $sfLetter && count($sfParagraphs) >= 3;
     $sfBody = $sfSigned ? array_slice($sfParagraphs, 0, -2) : $sfParagraphs;
     $sfSignature = $sfSigned ? array_slice($sfParagraphs, -2) : [];
+    // Formatted text, cleaned on every write and prepared for printing by BlockRenderer (RichHtml), like the
+    // formatted-text block's; a block saved before it has plain paragraphs, printed escaped below.
+    $sfText = is_string($props['html'] ?? null) ? \App\Modules\Theme\Components\SectionText::about(trim($props['html']), $sfLetter) : null;
     $sfTiles = [];
     foreach (\App\Modules\Theme\Components\SectionProps::items($props, 'links') as $sfItem) {
         $sfHref = \App\Modules\Theme\Components\ButtonLink::of($sfItem, 'url');
@@ -56,11 +60,18 @@
         @if (($sfHeading = \App\Modules\Theme\Components\SectionProps::text($props, 'heading')) !== '')
             <h2 class="about__heading">{{ $sfHeading }}</h2>
         @endif
-        @foreach ($sfLetter ? $sfBody : (array) ($props['paragraphs'] ?? []) as $sfIndex => $paragraph)
+        @if ($sfText === null)@foreach ($sfLetter ? $sfBody : (array) ($props['paragraphs'] ?? []) as $sfIndex => $paragraph)
             <p class="about__paragraph{{ $sfLetter && $sfIndex === 0 ? ' about__paragraph--greeting' : '' }}">{{ $paragraph }}</p>
         @endforeach@if ($sfSignature !== [])
             <div class="about__signature"><p class="about__signer">{{ $sfSignature[0] }}</p><p class="about__signer-role">{{ $sfSignature[1] }}</p></div>
         @endif
+@else
+@if ($sfText['body'] !== '')<div class="about__text">{!! $sfText['body'] !!}</div>
+@endif
+@if ($sfText['signature'] !== '')
+            <div class="about__signature">{!! $sfText['signature'] !!}</div>
+@endif
+@endif
         @if (! empty($props['cta_label']) && ($cta = \App\Modules\Theme\Components\ButtonLink::of($props, 'cta_url')) !== null)
             <a class="about__cta{{ $cta['download'] ? ' about__cta--download' : '' }}" href="{{ $cta['href'] }}"@if ($cta['blank']) target="_blank" rel="noopener"@elseif ($cta['download']) download=""@endif>@if ($cta['download'])<svg class="about__cta-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>@endif{{ $props['cta_label'] }}@if ($sfShowcase && ! $cta['download'])<span class="about__cta-arrow" aria-hidden="true">→</span>@endif@if ($cta['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
         @endif@if ($sfTiles !== [])

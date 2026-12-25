@@ -640,6 +640,10 @@
 [data-bs-lazy][data-bs-lazy-failed] [data-bs-lazy-wait] {
     display: none !important;
 }
+/* a text's writing area stands inside the builder, a part of its own that did start */
+[data-pb-text][data-bs-lazy-failed] > [data-bs-lazy-error] {
+    display: flex !important;
+}
 
 /* Keyboard focus — one indicator for every control in the admin shells: the focus-ring tokens
    (admin-chrome.css) as a 2px outline 2px off the element, >= 3:1 on the page, the card and, via
