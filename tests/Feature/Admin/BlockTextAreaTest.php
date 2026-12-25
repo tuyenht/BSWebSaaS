@@ -447,10 +447,12 @@ it('says which block the written text of a page became, and which block became t
         expect(blockTextStored($page))->toBe($before);
 
         // a page with nothing written yet: the new empty text is where one writes on
-        $empty = blockTextOpen($member, tap(Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $member->id, 'meta' => []]),
-            static fn (Entry $entry) => $entry->translations()->create(['locale' => 'vi', 'title' => 'Trống', 'slug' => 'trong', 'status' => 'draft', 'body' => ['blocks' => []]])));
-        $empty->call('addBlock', 'richtext_html');
-        expect($empty->get('proseId'))->toBe($empty->get('blocks.0.id'));
+        $blank = tap(Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $member->id, 'meta' => []]),
+            static fn (Entry $entry) => $entry->translations()->create(['locale' => 'vi', 'title' => 'Trống', 'slug' => 'trong', 'status' => 'draft', 'body' => ['blocks' => []]]));
+        foreach (['richtext_html', 'richtext'] as $type) {
+            $empty = blockTextOpen($member, $blank)->call('addBlock', $type);
+            expect($empty->get('proseId'))->not->toBe('')->toBe($empty->get('blocks.0.id'), $type);
+        }
     });
 });
 

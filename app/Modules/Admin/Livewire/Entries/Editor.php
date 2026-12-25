@@ -1926,7 +1926,7 @@ final class Editor extends Component
         }
 
         $place = $this->placeBlocks([['type' => $type, 'props' => $this->defaultProps($type)]], $at);
-        if ($blank && $type === EntryProseBody::TYPE) {
+        if ($blank && in_array($type, [EntryProseBody::TYPE, EntryProseBody::PLAIN_TYPE], true)) {
             $this->proseId = self::idOf($this->blocks[$place]);   // the empty text is written on in the new block
         }
 
