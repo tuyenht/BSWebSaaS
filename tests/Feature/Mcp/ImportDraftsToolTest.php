@@ -299,8 +299,8 @@ it('parses the texts with nothing of ours open', function (): void {
         $open[] = DB::transactionLevel() > 0 || app(CurrentSite::class)->hasId();
     });
     expect(mcpAnswer(mcpTool($this->token, 'import_drafts', mcpDrfAsk([['old_id' => 7], ['old_id' => 8]], ['leave_out_pictures' => true])))['created'])->toBe(2)
-        // each as it was read, each for its pictures, and the one with a picture once more to change it
-        ->and($open)->toBe(array_fill(0, 5, false));
+        // each as it was read, each for the hash it is known by, each for its pictures, and the one with a picture once more to change it
+        ->and($open)->toBe(array_fill(0, 7, false));
 });
 
 it('makes typed items without asking the old website, though another call reads one', function (): void {

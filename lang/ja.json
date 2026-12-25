@@ -15543,7 +15543,7 @@
     "mcp.tool.source_moved": "旧ウェブサイトは別のアドレスに転送しています：:host",
     "mcp.tool.source_moved_away": "旧ウェブサイトは、読み取れない別の場所に転送しています。",
     "mcp.tool.old_site_unreachable": "旧ウェブサイトに接続できませんでした。現在停止している可能性があります。",
-    "mcp.tool.old_site_refused": "旧ウェブサイトが内容の読み取りを許可していません。管理している方に許可を依頼してください。",
+    "mcp.tool.old_site_refused": "旧ウェブサイトの内容を読み取れませんでした。WordPress で作られていないか、読み取りが制限されています。WordPress の場合は、管理している方に許可を依頼してください。",
     "mcp.tool.old_site_busy": "旧ウェブサイトが混み合っています。しばらく待ってからお試しください。",
     "mcp.tool.answer_unreadable": "旧ウェブサイトから届いた内容を読み取れませんでした。",
     "mcp.tool.answer_too_big": "旧ウェブサイトから届いた内容が大きすぎて読み取れません。",

@@ -6,6 +6,7 @@ namespace App\Modules\Mcp\Support;
 
 use App\Modules\Import\Actions\ImportEntryDrafts;
 use App\Modules\Import\Data\ImportedEntry;
+use App\Modules\Import\Data\ImportItemResult;
 use App\Modules\Import\Data\ImportReport;
 use App\Modules\Import\Enums\ImportedKind;
 use App\Modules\Import\Enums\ImportOutcome;
@@ -482,7 +483,7 @@ final readonly class DraftRound
                 'outcome' => $outcome->value,
                 'code' => $code?->value,
                 'problem' => $problem === null ? null : OldText::clean($problem, OldText::PROBLEM),
-                'next' => $code === null ? $this->pair($request) : ($result === null ? $refusal['next'] ?? null : null) ?? self::next($code, $trial, $made),
+                'next' => $code === null ? $this->pair($request) : ($result === null ? $refusal['next'] ?? null : null) ?? $this->beside($request, $code, $results) ?? self::next($code, $trial, $made),
                 'entry' => $result?->entryUlid,
                 ...($isNew && ($this->leftOut[$place] ?? 0) > 0 ? ['pictures_left_out' => $this->leftOut[$place]] : []),
                 ...($isNew && $request->translationOf === null && in_array($request->oldId, $this->items->withoutCover, true) ? ['cover_not_read' => true] : []),
@@ -492,6 +493,27 @@ final readonly class DraftRound
         }
 
         return $rows;
+    }
+
+    /**
+     * What to do about a language whose first one is in this call too, and was refused there; null for all others.
+     *
+     * @param  array<int, ImportItemResult>  $results  by the place of the item in the call
+     */
+    private function beside(DraftRequest $request, ImportProblem|ToolProblem $code, array $results): ?string
+    {
+        if ($code !== ImportProblem::TranslationMissing) {
+            return null;
+        }
+        $first = $request->isTyped() ? SourceAddress::of((string) $request->translationOfUrl)?->key : $request->translationOf;
+        foreach ($this->requests as $place => $other) {
+            $isFirst = $first !== null && $other !== $request && $first === ($other->isTyped() ? SourceAddress::of($other->oldUrl)?->key : $other->oldId);
+            if ($isFirst && (isset($results[$place]) ? $results[$place]->outcome === ImportOutcome::Failed : isset($this->refused[$place]))) {
+                return 'the item this is another language of is in this call and was not made: do what its own row says, then send both again.';
+            }
+        }
+
+        return null;
     }
 
     /** What to do about an item written on its own although the old website pairs it with another one of this call. */
@@ -522,7 +544,7 @@ final readonly class DraftRound
             ImportProblem::SourceChanged => 'nothing is written over: look at the difference with compare_texts and tell the person.',
             ImportProblem::DraftInTrash, ImportProblem::DraftDeleted => 'tell the person; it is not made again.',
             ImportProblem::ParentMissing => 'import its parent page first, in the same language, then this one; if that is not on the old website any more, tell the person.',
-            ImportProblem::TranslationMissing => 'import the item named by translation_of first, then this one.',
+            ImportProblem::TranslationMissing => 'import the item named by translation_of or translation_of_url first, then this one.',
             ImportProblem::LanguageMismatch => 'check locale and translation_of with list_old_items and list_imported; if they are right, tell the person.',
             ImportProblem::LanguageOff => 'use a language get_website names, or ask the person to switch this one on.',
             ImportProblem::EntryLive => 'no language can be added to it by an import: tell the person.',

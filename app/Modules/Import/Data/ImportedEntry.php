@@ -22,8 +22,8 @@ use InvalidArgumentException;
  * more language of the page or post that item is here. The category and the parent page are that one's,
  * so the two fields of this item are not read; neither is `coverUrl`, for the cover is every language's.
  *
- * `sourceHash` is the SHA-256 (64 lower-case hex digits) of the old text as the caller read it, for one
- * that sends another text than it read: the next import then compares old text with old text. Without it
+ * `sourceHash` is the SHA-256 (64 lower-case hex digits) of the old text as the caller read it, or of
+ * the part of it that counts as the text, for one that sends another text than it read: the next import then compares old text with old text. Without it
  * the text sent is compared. One website's imports keep to one of the two ways.
  */
 final readonly class ImportedEntry
