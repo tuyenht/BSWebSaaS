@@ -9,10 +9,12 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Actions\AttachDomain;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DnsLookup;
 use App\Modules\Tenancy\Domains\OwnershipProof;
 use App\Modules\Tenancy\Domains\PointingMethod;
+use App\Modules\Tenancy\Exceptions\DomainChangeRejectedException;
 use App\Modules\Tenancy\Jobs\IssueDomainCertificate;
 use App\Modules\Tenancy\Jobs\ProbeDomain;
 use Dom\HTMLDocument;
@@ -388,13 +390,72 @@ it('counts a stopped name against the plan, and says how to free a place', funct
     $screen = dsScreen(dsMember(1, 'owner'))
         ->assertSee('Đã dùng 1 / 1 tên miền riêng')
         ->assertSee('Khóa theo gói')
-        ->assertSee('Gói hiện tại cho 1 tên miền riêng (có và không www tính là 1) — đã dùng 1. Gỡ bớt một tên miền để thêm tên khác. Gỡ tên miền đã ngừng để thêm tên mới. Cần thêm? Liên hệ hỗ trợ.');
+        ->assertSee('Gói hiện tại cho 1 tên miền riêng (có và không www tính là 1) — đã dùng 1. Muốn thêm tên khác, hãy gỡ bớt tên không phải tên miền chính. Gỡ tên miền đã ngừng để thêm tên mới. Cần thêm? Liên hệ hỗ trợ.');
 
     dsIn(1, fn () => $screen->call('openAdd'))->assertSet('addOpen', false)->assertSet('toastTone', 'error');
     dsIn(1, fn () => $screen->set('addName', 'moi.vn')->call('submitAdd'))->assertHasErrors('addName');
 
     expect(dsHosts(1))->not->toContain('moi.vn');
 });
+
+it('advises removing a stopped name only when that makes room for another', function (): void {
+    dsPair(1, 'moi.vn', ['failing_since' => now()->subDays(40), 'failure_reason' => 'not_pointing']);
+    dsLive(1, 'cu.vn');
+    $advice = 'Gỡ tên miền đã ngừng để thêm tên mới.';
+
+    // the main name stopped, so the website is back on its subdomain and the name kept beside it counts
+    dsScreen(dsMember(1, 'owner'))->assertSee('Đã dùng 2 / 1 tên miền riêng')->assertSee('hãy gỡ bớt tên không phải tên miền chính')->assertDontSee($advice);
+
+    // the kept name made the main one: the stopped one is the only thing in the way
+    DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->update(['is_primary' => DB::raw("hostname = 'cu.vn'")]);
+    dsScreen(dsMember(1, 'owner'))->assertSee('Đã dùng 1 / 1 tên miền riêng')->assertSee($advice);
+    dsIn(1, fn () => DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->where('hostname', 'like', '%moi.vn')->delete());
+    expect(dsIn(1, fn () => app(AttachDomain::class)->handle('khac.vn')))->not->toBeNull();
+});
+
+it('offers another name exactly when one may be added, on the website\'s own page and on the console\'s', function (array $names, ?string $main, int $limit, bool $offered, ?string $says): void {
+    foreach ($names as $name) {
+        dsLive(1, $name, primary: $name === $main);
+    }
+    $this->artisan('site:feature', ['host' => 'a.test', 'feature' => 'custom_domains.max', 'value' => (string) $limit])->assertSuccessful();
+
+    $open = static function (Testable $screen): bool {
+        $button = HTMLDocument::createFromString('<!doctype html>'.$screen->html(), LIBXML_NOERROR)->querySelector('[wire\\:click="openAdd"]');
+
+        return $button !== null && $button->getAttribute('aria-disabled') !== 'true';
+    };
+    $ops = dsStaff('super_admin');
+    $this->actingAs($ops);
+    $console = Livewire::actingAs($ops)->test(Domains::class, ['ulid' => 'SITEA000000000000000000001']);
+    expect($open($console))->toBe($offered);
+
+    $screen = dsScreen(dsMember(1, 'owner'));
+    expect($open($screen))->toBe($offered)
+        ->and(str_contains($screen->html(), 'id="tm-lim-why"'))->toBe(! $offered && $limit > 0);
+    if ($says !== null) {
+        $screen->assertSee($says);
+    }
+
+    dsIn(1, fn () => $screen->set('addName', 'moi.vn')->call('checkName'));
+    $offered ? $screen->assertHasNoErrors('addName') : $screen->assertHasErrors('addName');
+    dsIn(1, fn () => $screen->call('openAdd'))->assertSet('addOpen', $offered);
+
+    $refused = null;
+    try {
+        dsIn(1, fn () => app(AttachDomain::class)->handle('moi.vn'));
+    } catch (DomainChangeRejectedException $e) {
+        $refused = $e->reason;
+    }
+    expect($refused)->toBe($offered ? null : 'limit_reached');
+})->with([
+    'no name yet' => [[], null, 1, true, 'Đã dùng 0 / 1 tên miền riêng'],
+    'one name, the website still on its subdomain' => [['mot.vn'], null, 1, false, 'Đã dùng 1 / 1 tên miền riêng'],
+    'the website runs on its one name' => [['mot.vn'], 'mot.vn', 1, true, 'Đã dùng 1 / 1 tên miền riêng'],
+    'the old name kept beside the new one' => [['mot.vn', 'hai.vn'], 'hai.vn', 1, false, 'Đã dùng 1 / 1 tên miền riêng'],
+    'a plan of two with the old name kept' => [['mot.vn', 'hai.vn'], 'hai.vn', 2, true, 'Đã dùng 1 / 2 tên miền riêng'],
+    'a plan of two, all used' => [['mot.vn', 'hai.vn', 'ba.vn'], 'hai.vn', 2, false, 'Đã dùng 2 / 2 tên miền riêng'],
+    'a plan without names, one left from an earlier plan' => [['mot.vn'], 'mot.vn', 0, false, null],
+]);
 
 it('shows the ownership proof right away for a name another site serves', function (): void {
     dsLive(2, 'tranh-chap.vn', primary: true);
