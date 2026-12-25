@@ -160,6 +160,18 @@ it('says how many places show the block when «Lưu & xuất bản» publishes o
     });
 });
 
+it('takes the message the library left for the block editor as it shows it', function (): void {
+    $editor = blockLibraryUser(1, 'editor');
+    $draft = statusBlock('moi-tao', 'draft');
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $draft): void {
+        session()->put(Library::FLASH, 'Đã tạo khối');
+        Livewire::actingAs($editor)->test(BlockEditor::class, ['ulid' => $draft->ulid])->assertSet('toastMsg', 'Đã tạo khối');
+        expect(session(Library::FLASH))->toBeNull();
+        Livewire::actingAs($editor)->test(BlockEditor::class, ['ulid' => $draft->ulid])->assertSet('toastMsg', '');
+    });
+});
+
 it('does not delete when the open question is «Đưa về nháp», nor take to draft when it is the delete question', function (): void {
     $editor = blockLibraryUser(1, 'editor');
     $live = statusBlock('c', 'published', 'menu');
