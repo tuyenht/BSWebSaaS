@@ -10,6 +10,7 @@ use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\TrialSiteGuard;
 use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\SiteTime;
 use Closure;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -35,14 +36,14 @@ use Throwable;
  *    it again at the new plan's price), and once the renewal is paid the change's money waits for staff
  *    (ConfirmPayment). The customer's own new change replaces it at once (ChangeSitePlan). Confirmed after
  *    the cancellation, it waits for staff (a transfer item).
- *    An order of services that used a promotion is cancelled the same way, as long after its time to pay ended:
- *    until then a late transfer still pays it at its price, and then its use and its money go back to the
- *    promotion. An order of services without one waits, as before, until it is paid or staff cancel it.
+ *    An order of services that used a promotion is cancelled the same way, once its late days ended, in Vietnam,
+ *    CONFIRM_DAYS days ago or more: a transfer the bank received on the last of them still pays it at its price
+ *    while staff confirm it, and then its use and its money go back to the promotion. An order of services without one waits, as before, until it is paid or staff cancel it.
  *  - pendingSubscriptions(): a website's first plan never paid: a `pending` subscription made PENDING_DAYS
- *    days ago or more, none of whose checkouts (open or expired) had its time to pay end less than
- *    LATE_DAYS days ago, becomes `expired`: a transfer sent on the last day and confirmed a few days later
- *    still starts the plan (a first plan's payment has no time to pay of its own: an expired checkout is
- *    still paid while its subscription is pending). Whatever its checkouts, one made PENDING_MAX_DAYS days
+ *    days ago or more, all of whose checkouts (open or expired) had their late days end, in Vietnam, CONFIRM_DAYS
+ *    days ago or more (PaymentDesk::lateUntil, the day everyone is told), becomes `expired`: a transfer the
+ *    bank received on that last day and staff confirm within those days still starts the plan (one received
+ *    later does not: ConfirmPayment). Whatever its checkouts, one made PENDING_MAX_DAYS days
  *    ago or more expires too: ordering again points the same subscription at a new checkout, and a website
  *    waiting for its first payment is not counted toward the customer's website limit (SiteLimit), so
  *    without this bound an order renewed every few days would keep it out of the limit for good. In the
@@ -73,18 +74,29 @@ final readonly class ExpireBilling
     public const int PENDING_MAX_DAYS = 2 * (OpenCheckout::OPEN_DAYS + self::LATE_DAYS);
 
     /**
-     * How many days after a checkout's time to pay ended a late transfer may still reach it before the
-     * platform cancels it (a pending plan's, with its subscription; a plan change's). An unpaid renewal's plan
-     * is kept as long after the day its customer was told (RollPeriod::STAFF_DAYS).
+     * How many days after a checkout's time to pay ended the bank may still receive its money (an order of
+     * services, a first plan's: which the platform cancels, with its subscription, CONFIRM_DAYS later), and
+     * after how many a plan change's is cancelled. An unpaid renewal's plan is kept as long
+     * after the day its customer was told (RollPeriod::STAFF_DAYS).
      */
     public const int LATE_DAYS = 7;
 
-    /** The checkouts changeCheckouts() ends: a plan change's, and an order of services that holds a promotion's use. */
-    private const string ENDS_UNPAID = <<<'SQL'
-        (purpose in ('upgrade', 'addon') or (purpose = 'service' and exists (
-            select 1 from billing_promotion_redemptions r where r.checkout_id = billing_checkouts.id
-        )))
-        SQL;
+    /**
+     * How many days more a first plan, or an order of services that holds a promotion's use, waits after its late
+     * days (PaymentDesk::lateUntil), for staff to confirm a transfer that came on the last of them, a weekend
+     * included. Within PENDING_MAX_DAYS.
+     */
+    public const int CONFIRM_DAYS = 3;
+
+    /**
+     * The checkouts changeCheckouts() ends, once their time to pay ended LATE_DAYS days ago: a plan change's, and
+     * an order of services that holds a promotion's use, this one only when its late days ended, in Vietnam,
+     * CONFIRM_DAYS days ago or more (PaymentDesk::lateUntil), as a first plan's.
+     */
+    private const string ENDS_UNPAID = "(purpose in ('upgrade', 'addon') or (purpose = 'service'
+        and expires_at < (date_trunc('day', now() at time zone '".SiteTime::DEFAULT_ZONE."') - make_interval(days => "
+        .(self::LATE_DAYS + self::CONFIRM_DAYS).")) at time zone '".SiteTime::DEFAULT_ZONE."'
+        and exists (select 1 from billing_promotion_redemptions r where r.checkout_id = billing_checkouts.id)))";
 
     /** How many rows are read at a time. */
     public const int PAGE = 200;
@@ -317,8 +329,9 @@ final readonly class ExpireBilling
     }
 
     /**
-     * Pending for PENDING_DAYS days or more, with no checkout (open or expired) whose time to pay ended less
-     * than LATE_DAYS days ago, or has not ended; or pending for PENDING_MAX_DAYS days or more, whatever its
+     * Pending for PENDING_DAYS days or more, with no checkout (open or expired) whose time to pay has not
+     * ended, whose late days still run, to the end of the last one in Vietnam (PaymentDesk::lateUntil), or ended
+     * less than CONFIRM_DAYS days ago; or pending for PENDING_MAX_DAYS days or more, whatever its
      * checkouts ($q reads `subscriptions as s`).
      */
     private static function stale(Builder $q): void
@@ -328,6 +341,6 @@ final readonly class ExpireBilling
             ->where(static fn (Builder $due) => $due
                 ->whereRaw('s.created_at <= now() - make_interval(days => ?)', [self::PENDING_MAX_DAYS])
                 ->orWhereNotExists(static fn (Builder $c) => $c->from('billing_checkouts as c')->whereColumn('c.subscription_id', 's.id')
-                    ->whereIn('c.status', ['open', 'expired'])->whereRaw('c.expires_at > now() - make_interval(days => ?)', [self::LATE_DAYS])));
+                    ->whereIn('c.status', ['open', 'expired'])->whereRaw('c.expires_at >= (date_trunc(\'day\', now() at time zone ?) - make_interval(days => ?)) at time zone ?', [SiteTime::DEFAULT_ZONE, self::LATE_DAYS + self::CONFIRM_DAYS, SiteTime::DEFAULT_ZONE])));
     }
 }

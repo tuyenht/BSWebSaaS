@@ -67,6 +67,7 @@ use App\Modules\Admin\Livewire\Platform\Ai\Index as AiConsoleIndex;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as AuditIndex;
 use App\Modules\Admin\Livewire\Platform\Notifications as PlatformNotifications;
 use App\Modules\Admin\Livewire\Platform\Overview as PlatformOverview;
+use App\Modules\Admin\Livewire\Platform\Payments\Index as PaymentsIndex;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
@@ -324,6 +325,9 @@ Route::domain((string) config('tenancy.platform_host'))
         // names per language; seeing it needs platform.billing.manage or platform.tenants.view (read only),
         // changing it platform.billing.manage (checked by the component on every request, actions included).
         Route::get('/pricing', PricingIndex::class)->name('platform.pricing.index');
+        // «Xác nhận tiền đã về»: the orders waiting for a bank transfer; seeing them needs platform.billing.view,
+        // recording money platform.billing.manage (both checked by the component on every request).
+        Route::get('/payments', PaymentsIndex::class)->name('platform.payments.index');
 
         // «Thông tin»: the platform's name, tagline and support channels (super_admin only, checked by the component on every request).
         Route::get('/settings/general', PlatformGeneralSettings::class)->name('platform.settings.general');
