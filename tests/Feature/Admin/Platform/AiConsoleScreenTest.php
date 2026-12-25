@@ -163,10 +163,10 @@ it('gives staff who only handle customers\' requests that tab alone, whatever is
 
     foreach (['overview', 'providers', 'models', 'routes', 'logs', 'requests'] as $tab) {
         $screen = aicScreen($staff, $tab)->assertSet('tab', 'requests')->assertSee(__('admin.aic.rq_title'))
-            ->assertViewHas('tabs', ['requests'])->assertViewHas('catalog', null)->assertViewHas('cost', 0)->assertViewHas('split', [])
-            ->assertViewHas('today', null)->assertViewHas('calls', null)->assertDontSee(' USD')->assertDontSee('Claude');
+            ->assertViewHas('tabs', ['requests'])->assertViewHas('catalog', fn (mixed $value): bool => $value === null)->assertViewHas('cost', 0)->assertViewHas('split', [])
+            ->assertViewHas('today', fn (mixed $value): bool => $value === null)->assertViewHas('calls', fn (mixed $value): bool => $value === null)->assertDontSee(' USD')->assertDontSee('Claude');
         // set from the page, not by its button
-        $screen->set('tab', $tab)->assertSet('tab', 'requests')->assertViewHas('catalog', null)->assertViewHas('calls', null);
+        $screen->set('tab', $tab)->assertSet('tab', 'requests')->assertViewHas('catalog', fn (mixed $value): bool => $value === null)->assertViewHas('calls', fn (mixed $value): bool => $value === null);
         if ($tab !== 'requests') {
             aicScreen($staff)->call('openTab', $tab)->assertForbidden();
         }

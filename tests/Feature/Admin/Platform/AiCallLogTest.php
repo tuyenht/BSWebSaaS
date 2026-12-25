@@ -170,7 +170,7 @@ it('refuses the log to staff without the right, at each way in and in the reader
         $support = aclgPerson('support');
         foreach ([['pick', 'ok'], ['clearLog'], ['older', 'x'], ['newer', 'x'], ['set', 'q', 'nha'], ['openTab', 'logs']] as $call) {
             $screen = aclgScreen($support)->assertSee(__($seen))->assertDontSee(__('admin.aic.log_title'))->assertDontSee('Nha khoa Tâm Đức')
-                ->assertViewHas('calls', null)->assertViewHas('counts', null)->assertViewHas('today', null);
+                ->assertViewHas('calls', fn (mixed $value): bool => $value === null)->assertViewHas('counts', fn (mixed $value): bool => $value === null)->assertViewHas('today', fn (mixed $value): bool => $value === null);
             ($call[0] === 'set' ? $screen->set($call[1], $call[2]) : $screen->call(...$call))->assertForbidden();
         }
         $this->actingAs($support)->get(aclgUrl())->assertForbidden();
