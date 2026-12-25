@@ -2,7 +2,7 @@
     // The box «Nâng cấp bài viết / trang»: one view per step (pick, run, done, locked; shut: none) in the shared dialog. The jobs
     // are ticked in the browser, with the server's prices; the start and the insert are the editor's own methods, as
     // only it holds the text. What is told here of a run is what AiTextRuns stored; raw texts are escaped.
-    // $reads: the entry takes no text of AI, so `run` and `done` are drawn for reading only, under the reason.
+    // $reads: the entry takes no text of AI, so `run` and `done` are drawn for reading only, under the reason. $ends: its next step ends the run.
     use App\Modules\Admin\Support\Ai\AiSeoRun;
     use App\Modules\Admin\Support\Ai\AiTextRuns;
     use Illuminate\Support\Js;
@@ -23,7 +23,6 @@
     $writing = $step === 'run' && ! $queued ? array_search('waits', array_column($jobs, 'state'), true) : null;
     $landed = $step === 'done' && ! $reads && $good > 0 && $changes->isNotEmpty();
     $held = $coming || $reads;   // no «Chạy lại»: while a part comes in it would drop that part
-    $ends = $reads && $refusal !== '';   // the stored entry takes no more, so the next step ends the run; one refused for the unsaved form goes on
 @endphp
 {{-- focusIn(): a view that took the focused button away leaves the focus in the dialog. go(): the start names the offer
      and the state of the run shown at the press; the server prices the text again. pick: the ticked jobs, held here so

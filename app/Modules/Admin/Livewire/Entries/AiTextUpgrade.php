@@ -116,7 +116,6 @@ class AiTextUpgrade extends Component
     {
         $this->notice = '';
         $this->back = false;
-        $this->askRefusal();   // the editor's «no» may be for the form alone, and then a run goes on
         $this->lookAnew($this->look());
     }
 
@@ -196,6 +195,8 @@ class AiTextUpgrade extends Component
         return view('admin::livewire.entries.ai-text-upgrade', [
             'step' => $step,
             'reads' => $reads,
+            // the stored entry takes no more, so the next step ends the run; one refused for the unsaved form goes on
+            'ends' => $reads && $step === 'run' && ($this->refusal !== '' || $this->runs()->refusal($this->user(), $this->subject()) !== null),
             'view' => $view,
             'noun' => AiTextOffer::noun($this->type),
             'clash' => $told ? $this->answer['clash'] : [],
