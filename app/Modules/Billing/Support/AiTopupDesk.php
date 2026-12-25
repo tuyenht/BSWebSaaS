@@ -28,6 +28,7 @@ use Illuminate\Support\Facades\DB;
  * tenants.status (active, suspended), as stored; `site_trashed` and `customer_trashed` say that the website or
  * the customer is in the trash, whatever its status says.
  *
+ * @phpstan-type AiTopupNamed array{ulid: string, name: string, status: string, trashed: bool}
  * @phpstan-type AiTopupRow array{ulid: string, code: string, customer: string, customer_ulid: string|null, customer_status: string, customer_trashed: bool, site: string, site_ulid: string|null, site_status: string, site_trashed: bool, asker: string|null, kind: AiTopupKind, message: string|null, left_when_sent: int|null, sent_at: CarbonImmutable, status: AiTopupStatus, by: string|null, taken_at: CarbonImmutable|null, closed_at: CarbonImmutable|null, result: string|null, others_open: int}
  */
 final readonly class AiTopupDesk
@@ -58,7 +59,7 @@ final readonly class AiTopupDesk
         }
 
         $found = AiTopupRequest::query()
-            ->with(['site:id,ulid,name,status,deleted_at', 'tenant:id,ulid,name,status,deleted_at', 'requester:id,name', 'handler:id,name'])
+            ->with(['requester:id,name', 'handler:id,name'])
             ->when($filter === AiTopupFilter::Open, static fn (Builder $q): Builder => $q->whereRaw("status <> 'done'"))
             ->when($filter === AiTopupFilter::Done, static fn (Builder $q): Builder => $q->whereRaw("status = 'done'"))
             ->when($after !== null, static fn (Builder $q): Builder => $q->where('id', '<', AiTopupRequest::query()->select('id')->where('ulid', $after)))
@@ -67,7 +68,9 @@ final readonly class AiTopupDesk
             ->get();
         $page = $found->take(self::PER_PAGE);
         $open = self::openOf($page);
-        $rows = array_values($page->map(static fn (AiTopupRequest $request): array => self::row($request, $open))->all());
+        $sites = self::named('sites', $page, 'site_id');
+        $customers = self::named('tenants', $page, 'tenant_id');
+        $rows = array_values($page->map(static fn (AiTopupRequest $request): array => self::row($request, $sites[$request->site_id] ?? null, $customers[$request->tenant_id] ?? null, $open))->all());
 
         return ['rows' => $rows, 'next' => $found->count() > self::PER_PAGE ? $rows[self::PER_PAGE - 1]['ulid'] : null];
     }
@@ -126,19 +129,50 @@ final readonly class AiTopupDesk
     }
 
     /**
+     * The websites (`sites`) or the customers (`tenants`) the requests of $page name, those in the trash too: they
+     * keep their name on the staff's list. One statement whatever the page holds.
+     *
+     * @param  'sites'|'tenants'  $table
+     * @param  Collection<int, AiTopupRequest>  $page
+     * @param  'site_id'|'tenant_id'  $key
+     * @return array<int, AiTopupNamed> by id
+     */
+    private static function named(string $table, Collection $page, string $key): array
+    {
+        $named = [];
+        if ($page->isEmpty()) {
+            return $named;
+        }
+        $found = DB::table($table)
+            ->whereIn('id', $page->pluck($key)->unique()->values()->all())
+            ->get(['id', 'ulid', 'name', 'status', 'deleted_at']);
+        foreach ($found as $row) {
+            $row = Cast::arr((array) $row);
+            $named[Cast::int($row['id'] ?? 0)] = [
+                'ulid' => Cast::string($row['ulid'] ?? ''), 'name' => Cast::string($row['name'] ?? ''),
+                'status' => Cast::string($row['status'] ?? ''), 'trashed' => ($row['deleted_at'] ?? null) !== null,
+            ];
+        }
+
+        return $named;
+    }
+
+    /**
+     * @param  AiTopupNamed|null  $site
+     * @param  AiTopupNamed|null  $customer
      * @param  array<string, int>  $open  openOf() the page
      * @return AiTopupRow
      */
-    private static function row(AiTopupRequest $request, array $open): array
+    private static function row(AiTopupRequest $request, ?array $site, ?array $customer, array $open): array
     {
         $sameOpen = $open[self::openKey($request->tenant_id, $request->kind->value)] ?? 0;
 
         return [
             'ulid' => $request->ulid, 'code' => $request->code,
-            'customer' => Cast::string($request->tenant?->name), 'customer_ulid' => $request->tenant?->ulid,
-            'customer_status' => Cast::string($request->tenant?->status), 'customer_trashed' => $request->tenant?->trashed() ?? false,
-            'site' => Cast::string($request->site?->name), 'site_ulid' => $request->site?->ulid,
-            'site_status' => Cast::string($request->site?->status), 'site_trashed' => $request->site?->trashed() ?? false,
+            'customer' => $customer['name'] ?? '', 'customer_ulid' => $customer['ulid'] ?? null,
+            'customer_status' => $customer['status'] ?? '', 'customer_trashed' => $customer['trashed'] ?? false,
+            'site' => $site['name'] ?? '', 'site_ulid' => $site['ulid'] ?? null,
+            'site_status' => $site['status'] ?? '', 'site_trashed' => $site['trashed'] ?? false,
             'asker' => $request->requester?->name,
             'kind' => $request->kind, 'message' => $request->message, 'left_when_sent' => $request->left_when_sent,
             'sent_at' => $request->created_at, 'status' => $request->status,

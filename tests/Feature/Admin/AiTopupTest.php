@@ -392,7 +392,10 @@ it('says how many other requests for the same thing the customer has open, and w
     $admin->table('tenants')->where('id', 2)->update(['deleted_at' => now()]);
     expect($state('MT-BBBBBB'))->toBe(['customer_status' => 'suspended', 'customer_trashed' => false, 'site_status' => 'active', 'site_trashed' => true])
         ->and($state('MT-CCCCCC'))->toBe(['customer_status' => 'suspended', 'customer_trashed' => false, 'site_status' => 'suspended', 'site_trashed' => false])
-        ->and($state('MT-EEEEEE'))->toBe(['customer_status' => 'active', 'customer_trashed' => true, 'site_status' => 'active', 'site_trashed' => false]);
+        ->and($state('MT-EEEEEE'))->toBe(['customer_status' => 'active', 'customer_trashed' => true, 'site_status' => 'active', 'site_trashed' => false])
+        // in the trash, a website and a customer keep their name and their address on the console
+        ->and($read()['MT-BBBBBB'])->toMatchArray(['site' => 'A', 'site_ulid' => $admin->table('sites')->where('id', 1)->value('ulid')])
+        ->and($read()['MT-EEEEEE'])->toMatchArray(['customer' => 'T2', 'customer_ulid' => $admin->table('tenants')->where('id', 2)->value('ulid')]);
 });
 
 it('sends each channel as the asker chose', function (bool $bell, bool $mail): void {

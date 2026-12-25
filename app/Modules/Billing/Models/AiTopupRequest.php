@@ -7,8 +7,6 @@ namespace App\Modules\Billing\Models;
 use App\Modules\Billing\Support\AiTopupKind;
 use App\Modules\Billing\Support\AiTopupStatus;
 use App\Modules\Identity\Models\User;
-use App\Modules\Tenancy\Models\Site;
-use App\Modules\Tenancy\Models\Tenant;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -36,8 +34,6 @@ use Illuminate\Support\Str;
  * @property string|null $result
  * @property CarbonImmutable $created_at
  * @property CarbonImmutable $updated_at
- * @property-read Site|null $site
- * @property-read Tenant|null $tenant
  * @property-read User|null $requester
  * @property-read User|null $handler
  */
@@ -57,18 +53,6 @@ final class AiTopupRequest extends Model
     public static function key(string $typed): ?string
     {
         return Str::isUlid($typed) ? strtoupper($typed) : null;
-    }
-
-    /** @return BelongsTo<Site, $this> a website in the trash keeps its name on the staff's list */
-    public function site(): BelongsTo
-    {
-        return $this->belongsTo(Site::class)->withTrashed();
-    }
-
-    /** @return BelongsTo<Tenant, $this> */
-    public function tenant(): BelongsTo
-    {
-        return $this->belongsTo(Tenant::class)->withTrashed();
     }
 
     /** @return BelongsTo<User, $this> */
