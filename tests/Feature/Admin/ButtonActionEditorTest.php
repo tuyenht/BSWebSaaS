@@ -200,6 +200,23 @@ it('finds a page or post by name, ignoring marks, and takes only one of this sit
     });
 });
 
+it('offers only the pages and posts whose version in this language visitors may read', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $open = actionPage('Trang đã đăng', '/da-dang');
+        $draft = actionPage('Bản nháp chưa đăng', '/ban-nhap', 'post');
+        $draft->translations()->update(['status' => 'draft']);
+
+        actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A', 'button_url_do' => ['k' => 'page'], 'button2_label' => 'B', 'button2_url_do' => ['k' => 'tel']]]])
+            ->assertSee('Trang đã đăng')
+            ->assertDontSee('Bản nháp chưa đăng')
+            ->call('pickButtonPage', '0.props.button_url', $draft->ulid)
+            ->assertSet('blocks.0.props.button_url_do', ['k' => 'page'])
+            ->call('pickButtonPage', '0.props.button_url', $open->ulid)
+            ->assertSet('blocks.0.props.button_url_do', ['k' => 'page', 'page' => $open->ulid]);
+    });
+});
+
 it('says at once when the chosen page has gone', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $page = actionPage('Liên hệ', '/lien-he');
