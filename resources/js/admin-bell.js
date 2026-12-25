@@ -28,6 +28,9 @@ export function bsBell() {
         said: '',
         narrow: false,
         live: false,
+        // named here, so it is this part's own: a name nothing declares is written on the page's outermost x-data
+        stopIntercept: null,
+        stopNarrow: null,
 
         init() {
             const mq = window.matchMedia ? window.matchMedia(NARROW) : null;

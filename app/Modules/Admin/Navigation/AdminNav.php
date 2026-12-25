@@ -41,9 +41,14 @@ final class AdminNav
     private const SECTION_ICONS = [
         'pages' => 'ri-file-text',
         'posts' => 'ri-newspaper',
+        'news' => 'ri-newspaper',
         'services' => 'ri-briefcase',
         'products' => 'ri-box-3',
         'projects' => 'ri-folder-2',
+        'careers' => 'ri-user-search',
+        'jobs' => 'ri-user-search',
+        'documents' => 'ri-scales-3',
+        LegalDocumentSection::KEY => 'ri-scales-3',
     ];
 
     /** A content section's glyph: its own when set, else the default for its key, else the document glyph. */

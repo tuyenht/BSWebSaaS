@@ -10379,7 +10379,6 @@
     "admin.account.fs_lg": "Lớn",
     "admin.account.fs_xl": "Rất lớn",
     "admin.account.fs_xxl": "Cực lớn",
-    "admin.account.fs_site": "(theo website)",
     "admin.account.fs_hint": "Áp cho mọi màn của trang quản trị, chỉ cho riêng bạn, và được nhớ cho lần sau. Chưa tự chọn thì dùng cỡ chữ mặc định của website.",
     "admin.account.fs_reset": "Về mặc định",
     "admin.account.motion": "Giảm chuyển động",

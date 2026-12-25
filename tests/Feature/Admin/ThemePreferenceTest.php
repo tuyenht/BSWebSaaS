@@ -11,6 +11,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
 use Illuminate\Support\Js;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 
 /*
@@ -292,7 +293,9 @@ it('draws the four text sizes and the looks as cards in the panel, telling it th
         // only the size in use differing from the website's shows the button, not merely having one's own
         ->toContain('x-show="$store.adminTheme.textSizeDiffers"', '<meta name="bs-text-size" data-site="lg" data-own="0">')
         // two buttons read «Về mặc định»: the one under the size is described by its heading, the footer's says more
-        ->toContain('aria-describedby="ct-fs-h"', 'aria-label="'.e(__('admin.look_reset_all')).'"', e(__('admin.theme_text_size_desc')));
+        ->toContain('aria-describedby="ct-fs-h"', 'aria-label="'.e(__('admin.look_reset_all')).'"', e(__('admin.theme_text_size_desc')))
+        // the account menu names a size other than the usual one, never whose choice it is
+        ->and(Str::betweenFirst($html, 'data-look-meta', '</span>'))->toContain('state.text_size')->not->toContain('ownTextSize');
 
     // a size of their own does not move the website's
     $user->preferences = ['theme' => ['text_size' => 'xl']];

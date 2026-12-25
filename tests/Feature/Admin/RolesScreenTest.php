@@ -153,7 +153,7 @@ it('never shows, opens or explains another website\'s role', function (): void {
 
     // a link naming it opens the list
     rscPage($owner, fn (Testable $page) => $page->assertSet('role', '')->assertSet('mode', '')
-        ->assertViewHas('viewed', null), ['nhom' => 'Riêng của B', 'che' => 'xem']);
+        ->assertViewHas('viewed', fn (mixed $value): bool => $value === null), ['nhom' => 'Riêng của B', 'che' => 'xem']);
 
     expect(rscPage($owner, fn (Testable $page): array => rscKeys($page)))->not->toContain('Riêng của B');
 });
@@ -171,7 +171,7 @@ it('keeps a role in the trash out of the list, its counts and its links', functi
         ->and($page->viewData('custom'))->toBe(1));
     rscPage($owner, fn (Testable $page) => $page->call('openRole', 'Đã bỏ')->assertSet('mode', '')
         ->assertSet('toast', __('admin.members.x_gone')));
-    rscPage($owner, fn (Testable $page) => $page->assertViewHas('viewed', null), ['nhom' => 'Đã bỏ', 'che' => 'xem']);
+    rscPage($owner, fn (Testable $page) => $page->assertViewHas('viewed', fn (mixed $value): bool => $value === null), ['nhom' => 'Đã bỏ', 'che' => 'xem']);
 });
 
 it('counts each role\'s members and pending invitations, and links the members to the members screen', function (): void {
@@ -316,7 +316,7 @@ it('opens one role read-only from a link or the list, every catalog permission h
 
         $page->set('permSearch', 'zzz')->assertSee(__('admin.roles.perm_nomatch', ['q' => 'zzz']))
             ->call('clearPermSearch')->assertSet('permSearch', '')
-            ->call('backToList')->assertSet('role', '')->assertSet('mode', '')->assertViewHas('viewed', null);
+            ->call('backToList')->assertSet('role', '')->assertSet('mode', '')->assertViewHas('viewed', fn (mixed $value): bool => $value === null);
     }, ['nhom' => 'Duyệt tin', 'che' => 'xem']);
 
     // «sua» on a system role is its read-only view; «moi» while the plan has no custom roles is the list
@@ -348,7 +348,7 @@ it('explains a role in the side panel and gives the focus back to the button tha
         ->assertSet('explainRole', 'author')->assertSet('explainFrom', 'xd-r1234567890')
         ->assertSee(__('admin.members.x_title', ['role' => __('rbac.role.author')]))
         ->assertViewHas('explain', fn (?array $x): bool => $x !== null && $x['areas'] !== [])
-        ->call('closeExplain')->assertSet('explainRole', '')->assertViewHas('explain', null)
+        ->call('closeExplain')->assertSet('explainRole', '')->assertViewHas('explain', fn (mixed $value): bool => $value === null)
         // a made-up element id is never handed to the page
         ->call('openExplain', 'author', '"><script>')->assertSet('explainFrom', ''));
 });

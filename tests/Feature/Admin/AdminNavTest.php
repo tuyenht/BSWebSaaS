@@ -3,10 +3,12 @@
 use App\Modules\Admin\Navigation\AdminNav;
 use App\Modules\Admin\Navigation\NavItem;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Dom\Element;
@@ -445,4 +447,13 @@ it('draws the open group on the server as Alpine will, so the sidebar does not m
         ->and($nav?->hasAttribute('x-on:livewire:navigated.document'))->toBeTrue()
         ->and($nav?->getAttribute('x-on:livewire:navigating.document'))->toBe('leaving()')
         ->and($nav?->getAttribute('x-on:pagehide.window'))->toBe('leaving()');
+});
+
+it('gives every kind of content the product makes a glyph of its own, the ordinary page’s left to pages', function (): void {
+    $glyph = static fn (string $key): string => AdminNav::sectionIcon(new ContentSection(['key' => $key]));
+    $kinds = [...array_keys(PlanWrites::SECTIONS), LegalDocumentSection::KEY];
+
+    expect(array_filter($kinds, static fn (string $key): bool => $glyph($key) === $glyph('pages')))->toBe([])
+        // the icons-only menu tells these apart by the glyph alone
+        ->and(array_unique(array_map($glyph, ['pages', 'posts', 'services', 'products', 'projects', 'jobs', 'documents'])))->toHaveCount(7);
 });

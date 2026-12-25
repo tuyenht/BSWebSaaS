@@ -10379,7 +10379,6 @@
     "admin.account.fs_lg": "大",
     "admin.account.fs_xl": "很大",
     "admin.account.fs_xxl": "最大",
-    "admin.account.fs_site": "（网站默认）",
     "admin.account.fs_hint": "适用于管理后台的所有页面，仅对您生效，并会被记住。未自选时使用网站的默认字号。",
     "admin.account.fs_reset": "恢复默认",
     "admin.account.motion": "减少动态效果",

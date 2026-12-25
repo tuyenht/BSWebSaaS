@@ -195,7 +195,7 @@ describe('«Khi lưu, … sẽ là»', function (): void {
             app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
 
             Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid])
-                ->assertViewHas('statusPanel', null)->assertDontSeeHtml('data-status-btn')
+                ->assertViewHas('statusPanel', fn (mixed $value): bool => $value === null)->assertDontSeeHtml('data-status-btn')
                 ->set('statusTo', 'published')->assertSet('statusTo', '');
         });
     });

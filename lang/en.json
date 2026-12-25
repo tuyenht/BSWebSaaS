@@ -10379,7 +10379,6 @@
     "admin.account.fs_lg": "Large",
     "admin.account.fs_xl": "Larger",
     "admin.account.fs_xxl": "Largest",
-    "admin.account.fs_site": "(website default)",
     "admin.account.fs_hint": "Applies to every admin screen, for you only, and is remembered. Until you choose, the website's default size is used.",
     "admin.account.fs_reset": "Back to default",
     "admin.account.motion": "Reduce motion",

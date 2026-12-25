@@ -10379,7 +10379,6 @@
     "admin.account.fs_lg": "大",
     "admin.account.fs_xl": "特大",
     "admin.account.fs_xxl": "最大",
-    "admin.account.fs_site": "(ウェブサイトの既定)",
     "admin.account.fs_hint": "管理画面のすべての画面に、あなただけに適用され、次回も記憶されます。未選択の間はウェブサイトの既定サイズを使います。",
     "admin.account.fs_reset": "既定に戻す",
     "admin.account.motion": "動きを減らす",
