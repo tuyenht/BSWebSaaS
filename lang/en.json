@@ -669,7 +669,7 @@
     "entries.pb.page_used": ":pct% used",
     "entries.pb.page_lang": "Language version being edited",
     "entries.pb.page_over": "The page is too long, so it cannot be saved yet. Remove a few blocks or shorten the text.",
-    "entries.pb.pick_hint": "Select a block in «Layout» to edit its content.",
+    "entries.pb.pick_hint": "Select a block on the page to edit its content.",
     "entries.pb.theme_title": "The website's colours and fonts",
     "entries.pb.theme_text": "Change them in Website appearance — they apply to every page.",
     "entries.pb.theme_open": "Open Website appearance",

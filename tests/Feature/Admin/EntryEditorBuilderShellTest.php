@@ -476,6 +476,9 @@ it('names the version being built as a read-only tag on a multilingual site, wit
         expect($html)->toContain('class="pb-lang" title="'.$note.'"')
             ->and($html)->toContain(e(__('entries.pb.lang_tag', ['lang' => $lang])))
             ->and($html)->toContain('<span class="sr-only"> · '.$note.'</span>')
+            // beside «Đang sửa trang …», before the bar with the page's heading
+            ->and(strpos($html, 'class="pb-lang"'))->toBeGreaterThan(strpos($html, 'class="pb-ctx__t'))
+            ->and(strpos($html, 'class="pb-lang"'))->toBeLessThan(strpos($html, 'id="pb-h1"'))
             // not a control: no link, no button, not focusable, and the VI/EN/JA segmented control is gone
             ->and(preg_match('~<(a|button)[^>]*class="pb-lang"|class="pb-lang"[^>]*(tabindex|role=|href=)~', $html))->toBe(0)
             ->and($html)->not->toContain('class="pb-seg__b" title=')

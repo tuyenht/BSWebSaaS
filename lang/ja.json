@@ -669,7 +669,7 @@
     "entries.pb.page_used": "使用率 :pct%",
     "entries.pb.page_lang": "編集中の言語版",
     "entries.pb.page_over": "ページが長すぎるため、まだ保存できません。ブロックをいくつか減らすか、文章を短くしてください。",
-    "entries.pb.pick_hint": "内容を編集するには「レイアウト」でブロックを選択してください。",
+    "entries.pb.pick_hint": "内容を編集するには、ページ上のブロックを選択してください。",
     "entries.pb.theme_title": "ウェブサイトの色と書体",
     "entries.pb.theme_text": "「ウェブサイトの外観」で変更します — すべてのページに適用されます。",
     "entries.pb.theme_open": "ウェブサイトの外観を開く",

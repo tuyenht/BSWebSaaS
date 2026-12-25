@@ -669,7 +669,7 @@
     "entries.pb.page_used": "Đã dùng :pct%",
     "entries.pb.page_lang": "Bản ngôn ngữ đang sửa",
     "entries.pb.page_over": "Trang đã quá dài nên chưa lưu được. Bớt vài khối hoặc rút ngắn chữ.",
-    "entries.pb.pick_hint": "Chọn một khối ở «Bố cục» để chỉnh nội dung.",
+    "entries.pb.pick_hint": "Chọn một khối trên trang để chỉnh nội dung.",
     "entries.pb.theme_title": "Màu và kiểu chữ của website",
     "entries.pb.theme_text": "Đổi ở Giao diện website — áp cho mọi trang.",
     "entries.pb.theme_open": "Mở Giao diện website",

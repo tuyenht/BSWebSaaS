@@ -669,7 +669,7 @@
     "entries.pb.page_used": "已用 :pct%",
     "entries.pb.page_lang": "正在编辑的语言版本",
     "entries.pb.page_over": "页面内容过长，暂时无法保存。请删除几个区块或缩短文字。",
-    "entries.pb.pick_hint": "在“布局”中选择一个区块以编辑内容。",
+    "entries.pb.pick_hint": "在页面上选择一个区块以编辑内容。",
     "entries.pb.theme_title": "网站的颜色与字体",
     "entries.pb.theme_text": "在“网站外观”中更改——适用于所有页面。",
     "entries.pb.theme_open": "打开网站外观",

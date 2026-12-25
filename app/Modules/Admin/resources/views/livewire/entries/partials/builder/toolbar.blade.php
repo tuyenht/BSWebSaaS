@@ -1,20 +1,27 @@
 {{-- The full-screen builder's top (board 27:401-467). First the context bar: what is being edited and
      what a save does to the website (the editor's own save route: $builder['note']), with «Thu nhỏ»
-     (back to the editor, the changes kept) and «Lưu & thu nhỏ». Then the bar: the page's one h1 (the
-     visible title is the same words, hidden from readers), «Soạn thảo | Trình dựng», the language of the content (each chip
-     opens that language's editor, in the builder, through the shared unsaved-changes question), the
+     (back to the editor, the changes kept) and «Lưu & thu nhỏ», and which language's version this is. Then the
+     bar: the page's one h1 (the visible title is the same words, hidden from readers), «Soạn thảo | Trình dựng», the
      frame size, the save state (the editor's own pill, mirrored) and «⋯»: «Mã trang (chữ để dịch)»
      (builder/code) always, and the frame sizes at 1023px and below, where the size buttons and both
      panels fold away (the panels open as drawers from «Khối» / «Thuộc tính»). Takes $builder, $frame, $langBar, $title and $unit from the editor. --}}
 @php
     $tbGlyph = 'size-[calc(0.9375rem+var(--user-text-boost)*0.5)] shrink-0';
     $devices = ['desktop' => 'ri-computer', 'tablet' => 'ri-tablet', 'phone' => 'ri-smartphone'];
+    $tbLang = collect($langBar)->firstWhere('current', true)['label'] ?? '';
     $pageName = trim($title) !== '' ? $title : $frame['title'];
 @endphp
 <div class="pb-ctx">
     <p class="pb-ctx__t m-0">
         <x-bs-admin::icon name="ri-layout-grid" class="size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0" />
-        <span>{{ __('entries.pb.ctx', ['unit' => mb_strtolower($unit), 'name' => $pageName]) }}{{ $builder['note'] }}</span>
+        <span>{{ __('entries.pb.ctx', ['unit' => mb_strtolower($unit), 'name' => $pageName]) }}@if (count($langBar) > 1 && $tbLang !== '')
+            {{-- the language of this version, beside the name of what is being edited and read-only (no link, no
+                 button, not focusable): the language is chosen on the page editor's language bar. The sentence is
+                 the tip and the screen readers' text --}}
+            <span class="pb-lang" title="{{ __('entries.pb.lang_note', ['lang' => $tbLang]) }}">
+                <x-bs-admin::icon name="ri-translate-2" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)] shrink-0" />{{ __('entries.pb.lang_tag', ['lang' => $tbLang]) }}<span class="sr-only"> · {{ __('entries.pb.lang_note', ['lang' => $tbLang]) }}</span>
+            </span>
+        @endif{{ $builder['note'] }}</span>
     </p>
     <span class="pb-ctx__a">
         <button type="button" class="pb-ib" x-ref="shrink" x-on:click="shrink()" x-bind:disabled="busy">
@@ -22,9 +29,10 @@
         </button>
         {{-- no save on an entry locked for this member: it would be refused --}}
         @if ($builder['save'] !== null)
-            <x-bs-admin::button size="sm" x-on:click="saveShrink()" x-bind:disabled="busy" x-bind:aria-busy="busy ? 'true' : 'false'">
-                <x-bs-admin::icon name="ri-save-3" :class="$tbGlyph" /> {{ __('entries.pb.save_shrink') }}
-            </x-bs-admin::button>
+            {{-- outlined: the bar below always has the editor's main button when there is a save, and a screen has one main button --}}
+            <button type="button" class="pb-ib" x-on:click="saveShrink()" x-bind:disabled="busy" x-bind:aria-busy="busy ? 'true' : 'false'" data-pb-save-shrink>
+                <x-bs-admin::icon name="ri-save-3" :class="$tbGlyph" />{{ __('entries.pb.save_shrink') }}
+            </button>
         @endif
     </span>
 </div>
@@ -47,18 +55,7 @@
         </button>
     </div>
 
-    @php $tbLang = collect($langBar)->firstWhere('current', true)['label'] ?? ''; @endphp
-    @if (count($langBar) > 1 && $tbLang !== '')
-        {{-- board 27: the language of this version, read-only (no link, no button, not focusable): the language is
-             chosen on the page editor's language bar. The sentence is the tip and the screen readers' text --}}
-        <span class="pb-tbc">
-            <span class="pb-lang" title="{{ __('entries.pb.lang_note', ['lang' => $tbLang]) }}">
-                <x-bs-admin::icon name="ri-translate-2" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)] shrink-0" />{{ __('entries.pb.lang_tag', ['lang' => $tbLang]) }}<span class="sr-only"> · {{ __('entries.pb.lang_note', ['lang' => $tbLang]) }}</span>
-            </span>
-        </span>
-    @else
-        <span class="pb-tbc" aria-hidden="true"></span>
-    @endif
+    <span class="pb-tbc" aria-hidden="true"></span>
 
     <div class="pb-tbr">
         <span class="pb-dbtns">

@@ -68,6 +68,19 @@ function bmbMain(Testable $c): array
     return [$main['label'] ?? null, $main['action'] ?? null, $main['live'] ?? null];
 }
 
+it('is the one filled button of the builder’s top: «Lưu & thu nhỏ» beside it is outlined', function (): void {
+    $publisher = bmbMember('bmb-one-main', ['entries.publish']);
+
+    app(Tenancy::class)->enter(1, function () use ($publisher): void {
+        $html = bmbOpen($publisher, bmbPage($publisher, [['type' => 'hero', 'props' => ['heading' => 'Chào']]]))->html();
+        $top = substr($html, (int) strpos($html, 'class="pb-ctx"'), (int) strpos($html, 'id="pb-menu"') - (int) strpos($html, 'class="pb-ctx"'));
+
+        expect(substr_count($top, 'pb-main-b'))->toBe(1)
+            ->and(preg_match('~<button type="button" class="pb-ib" [^>]*data-pb-save-shrink~', $top))->toBe(1)
+            ->and($top)->not->toContain('bg-admin-primary');
+    });
+});
+
 it('is the editor’s main button in each state of the content, and its save where it has no other', function (): void {
     $publisher = bmbMember('bmb-publisher', ['entries.publish']);
     $sender = bmbMember('bmb-sender', ['entries.submit']);
