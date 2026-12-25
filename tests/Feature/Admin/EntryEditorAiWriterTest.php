@@ -886,16 +886,25 @@ it('offers a saved post whose own draft is gone no draft of a new post', functio
         $own = eawDraft($this->user);
         $panel = eawPanel($c, $this->user);
         eawOn(fn () => $panel->call('resumeDraft')->assertSet('step', 'draft'));
+        eawOn(fn () => match ($first) {
+            'first saved here, closed' => $panel->call('shut'),
+            'first saved here, at the brief' => $panel->call('goTo', 'brief'),
+            default => $panel,
+        });
         eawOn(fn () => $c->set('writerDraft', $own['ulid'])->call('autosave')->assertHasNoErrors()->assertNotSet('ulid', null));
-        eawRedrawn($c, $panel)->assertSet('step', 'draft')->assertSet('unfiled', false);
+        eawRedrawn($c, $panel)->assertSet('unfiled', false);
     }
     DB::connection('pgsql_admin')->table('ai_post_drafts')->where('ulid', $own['ulid'])->delete();
     $theirs = eawDraft($this->user);
 
-    eawOn(fn () => $panel->call('$refresh')->assertSet('asks', false)->assertSet('step', 'brief')->assertSet('seen', null)
-        ->assertSet('notice', __('entries.write_ai.err_gone')));
+    eawOn(fn () => match ($first) {
+        'first saved here, closed' => $panel->call('open'),
+        'first saved here, at the brief' => $panel->call('start', $panel->get('seen'))->assertSet('notice', __('entries.write_ai.err_gone')),
+        default => $panel->call('$refresh')->assertSet('notice', __('entries.write_ai.err_gone')),
+    });
+    $panel->assertSet('asks', false)->assertSet('step', 'brief')->assertSet('seen', null);
     expect(eawRow($theirs['ulid'])->entry_id)->toBeNull();
-})->with(['saved before', 'first saved here']);
+})->with(['saved before', 'first saved here', 'first saved here, closed', 'first saved here, at the brief']);
 
 it('keeps what was typed in the brief, and takes none of the other post\'s, when another new post starts over', function (string $does): void {
     eawSection('news');
@@ -958,6 +967,27 @@ it('keeps the panel and its request whole when the draft cannot go to the saved 
     Event::forget($fault);
     eawOn(fn () => $panel->call('poll')->assertSet('seen', $seen)->assertSet('notice', ''));
     expect(eawRow($seen['ulid'])->entry_id)->toBe($post);
+});
+
+it('asks about the draft that cannot go to the saved post at a new outline, and calls it not gone', function (): void {
+    eawSection('news');
+    Queue::fake();
+    $draft = eawDraft($this->user);
+    $c = eawEditor($this->user, ['section' => 'news']);
+    eawOn(fn () => $c->set('title', 'Bài đầu'));
+    $panel = eawPanel($c, $this->user);
+    eawOn(fn () => $panel->call('resumeDraft')->call('goTo', 'brief'));
+    $post = eawFirstSave($c);
+    Exceptions::fake();
+    $fault = 'eloquent.updating: '.AiPostDraft::class;
+    Event::listen($fault, fn () => DB::statement('select 1 / 0'));
+    eawRedrawn($c, $panel);
+    eawOn(fn () => $panel->call('start', $draft)->assertSet('asks', true)->assertSet('seen', $draft)->assertSet('notice', ''));
+    Queue::assertNothingPushed();
+
+    Event::forget($fault);
+    eawOn(fn () => $panel->call('resumeDraft')->assertSet('step', 'draft')->assertSet('notice', ''));
+    expect(eawRow($draft['ulid'])->entry_id)->toBe($post);
 });
 
 it('starts over the draft of a post saved meanwhile, not beside it', function (): void {

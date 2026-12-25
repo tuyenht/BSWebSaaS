@@ -29,7 +29,7 @@ use Livewire\Component;
  *
  *  - The host mounts it at the first press on its button ($atOnce: it opens as it comes into the page) and keeps
  *    it mounted, so what was typed stays when the panel is closed. The browser event `ai-writer-open` shows it.
- *    Closed, it draws and reads nothing.
+ *    Closed, it draws nothing, and reads only once: whether the first save gave the post its draft.
  *  - The host hands over the post (its ulid once it is saved), the title, the category (its ulid) of a post not
  *    saved yet or filed anew in the form, the fields that hold text and a mark of each; the browser cannot change
  *    them. That category is asked again before every start.
@@ -237,9 +237,10 @@ class AiPostWriter extends Component
             // the draft the new one takes the place of is this post's; one started here whose answer was lost is asked about
             $seen = $this->seen;
             $view = $this->look();
-            if ($view !== null && $this->loose && $view['ulid'] !== $seen['ulid']) {
+            if ($view !== null && $this->loose) {
                 $this->askAbout($view);
-                $this->say(AiPostDrafts::sentence(AiPostDrafts::parted($seen, $view)));
+                // the same one: it could not go to the post, and «Tiếp tục bản nháp» tries again
+                $this->say($view['ulid'] === $seen['ulid'] ? '' : AiPostDrafts::sentence(AiPostDrafts::parted($seen, $view)));
 
                 return;
             }
@@ -313,6 +314,9 @@ class AiPostWriter extends Component
 
     public function render(): View
     {
+        if ($this->unfiled && $this->ulid !== null && ! $this->asks && ! $this->fresh) {
+            $this->look();   // whatever is drawn: once the post has its own draft, no other is offered to it
+        }
         if (! $this->shown) {
             return view('admin::livewire.entries.ai-post-writer', ['open' => false]);
         }
