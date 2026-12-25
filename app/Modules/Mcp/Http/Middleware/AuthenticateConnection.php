@@ -8,6 +8,7 @@ use App\Modules\Mcp\Actions\CheckConnection;
 use App\Modules\Mcp\Exceptions\OAuthRefusal;
 use App\Modules\Mcp\Models\McpGrant;
 use App\Modules\Mcp\OAuth\IssuedTokens;
+use App\Modules\Mcp\Server\WebsiteServer;
 use App\Modules\Mcp\Support\Connection;
 use App\Modules\Mcp\Support\ConsentRules;
 use App\Modules\Mcp\Support\ResourceAddress;
@@ -62,9 +63,29 @@ final readonly class AuthenticateConnection
             throw new TooManyRequestsHttpException(max(1, RateLimiter::availableIn($key)), 'Too many calls. Wait a moment.');
         }
 
+        $needed = $this->scopeOf($request);
+        if ($needed !== null && ! in_array($needed, $connection->scopes, true)) {
+            return $this->answer(new OAuthRefusal('insufficient_scope', 'This connection was not allowed to use this tool. Connect again and allow it.', 403), $ulid, [...$connection->scopes, $needed]);
+        }
+
         $connection->putOn($request);
 
         return $next($request);
+    }
+
+    /**
+     * The scope of the tool this call names, read from the same bytes in the same way as the server does after
+     * this. Null for every other call: a body the server does not take, or a tool it does not have.
+     */
+    private function scopeOf(Request $request): ?string
+    {
+        $call = json_decode($request->getContent(), true);
+        if (! is_array($call) || ($call['method'] ?? null) !== 'tools/call' || ! is_array($call['params'] ?? null)) {
+            return null;
+        }
+        $tool = $call['params']['name'] ?? null;
+
+        return is_string($tool) ? WebsiteServer::SCOPES[$tool] ?? null : null;
     }
 
     /** @throws OAuthRefusal */
@@ -111,12 +132,18 @@ final readonly class AuthenticateConnection
         return new OAuthRefusal('invalid_token', 'The access token is missing, has ended, or is not for this address. Connect again.', 401);
     }
 
-    /** The header (RFC 6750, 9728) tells the application where to connect again, when that would help. */
-    private function answer(OAuthRefusal $refused, string $ulid): Response
+    /**
+     * The header (RFC 6750, 9728) tells the application where to connect again, when that would help, and for
+     * which scopes when the call itself says so.
+     *
+     * @param  list<string>  $scopes
+     */
+    private function answer(OAuthRefusal $refused, string $ulid, array $scopes = []): Response
     {
         $response = $refused->response();
         if (in_array($refused->error, ['invalid_token', 'insufficient_scope'], true)) {
-            $response->headers->set('WWW-Authenticate', sprintf('Bearer error="%s", resource_metadata="%s"', $refused->error, ResourceAddress::metadataOf($ulid)));
+            $response->headers->set('WWW-Authenticate', sprintf('Bearer error="%s", resource_metadata="%s"', $refused->error, ResourceAddress::metadataOf($ulid))
+                .($scopes === [] ? '' : sprintf(', scope="%s"', implode(' ', $scopes))));
         }
 
         return $response;

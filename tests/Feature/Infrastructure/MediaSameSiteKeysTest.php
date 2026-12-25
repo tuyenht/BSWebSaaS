@@ -155,6 +155,10 @@ function sskLater(string $step): void
         $migration = require database_path($path);
         DB::transaction(fn () => $migration->{$step}());
     }
+    if ($step === 'up') {
+        // the index a later migration gave import_items went with the table; it is built outside a transaction
+        (require database_path('migrations/2158_01_01_000000_index_import_items_by_site_and_id.php'))->up();
+    }
 }
 
 /** Runs $step with the migrations' connection as the default, as `migrate --database=pgsql_admin` does. */
