@@ -3,6 +3,7 @@
 namespace App\Modules\Admin\Support\Catalog;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\ProductPrice;
 use App\Modules\Catalog\Support\ProductSearchWords;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Database\Eloquent\Builder;
@@ -47,15 +48,8 @@ final class ProductListQuery
     /** The order of names: Vietnamese alphabet, case and accents in their places. */
     private const string NAME_COLLATION = '"vi-VN-x-icu"';
 
-    /**
-     * A sale is on: a lower price than the regular one, inside its dates, an open end counting as always.
-     */
-    private const string ON_SALE = 'products.sale_price is not null and products.price is not null'
-        .' and products.sale_price < products.price'
-        .' and (products.sale_starts_at is null or products.sale_starts_at <= now())'
-        .' and (products.sale_ends_at is null or products.sale_ends_at >= now())';
-
-    private const string ON_SALE_GROUP = '('.self::ON_SALE.')';
+    /** A sale is on: the storefront's rule, in brackets. */
+    private const string ON_SALE = ProductPrice::ON_SALE_NOW;
 
     /** How many of the site's languages a product has a translation row in (two bindings: site, languages). */
     private const string HAVE = '(select count(*) from product_translations tr where tr.site_id = ? and tr.product_id = products.id and tr.locale = any(?::text[]))';
@@ -265,7 +259,7 @@ final class ProductListQuery
             });
         }
         if ($f->sale) {
-            $query->whereRaw(self::ON_SALE_GROUP);
+            $query->whereRaw(self::ON_SALE);
         }
     }
 
@@ -321,7 +315,7 @@ final class ProductListQuery
             $wanted['s_none'] = $this->base()->whereNull('products.stock');
         }
         if ($priced) {
-            $wanted['sale'] = $this->base()->whereRaw(self::ON_SALE_GROUP);
+            $wanted['sale'] = $this->base()->whereRaw(self::ON_SALE);
         }
         if ($n >= 2) {
             $have = [$this->siteId, self::pgArray($locales)];
@@ -448,7 +442,7 @@ final class ProductListQuery
         $query = $this->filtered($key)
             ->select(array_map(fn (string $column): string => 'products.'.$column, self::COLUMNS))
             ->selectRaw("({$value})::text as __sv")
-            ->selectRaw('('.self::ON_SALE.') as on_sale'); // the sale state is the one the filter and the sort use, never re-worked in PHP
+            ->selectRaw(self::ON_SALE.' as on_sale'); // the sale state is the one the filter and the sort use, never re-worked in PHP
         if ($key === 'name') {
             $query->leftJoin('product_translations as nt', fn (JoinClause $title) => $title->on('nt.product_id', '=', 'products.id')
                 ->where('nt.site_id', '=', $this->siteId)

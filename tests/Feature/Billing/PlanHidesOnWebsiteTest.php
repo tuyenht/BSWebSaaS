@@ -720,6 +720,8 @@ it('has no product to narrow or to order by price on a plan without products', f
 })->with([
     'featured' => [['featured_only' => true]],
     'on sale' => [['on_sale_only' => true]],
+    'featured first, out of stock last' => [['sort' => 'featured', 'out_of_stock' => 'last']],
+    'by name' => [['sort' => 'title']],
     'by price' => [['sort' => 'price_asc']],
     'by price in a category' => [['sort' => 'price_desc', 'source' => 'category']],
 ]);

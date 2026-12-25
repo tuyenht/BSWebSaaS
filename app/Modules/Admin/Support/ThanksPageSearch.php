@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Admin\Support\Entries\PublicVersions;
 use App\Modules\Admin\Support\Search\SearchContext;
 use App\Modules\Admin\Support\Search\SearchQuery;
 use App\Modules\Cms\Models\Entry;
@@ -36,8 +37,9 @@ final readonly class ThanksPageSearch
     /** Most published pages tested one by one when what is typed is too common to start from. */
     public const int WALK = 1500;
 
-    /** The published pages of one website, the ones a search may return. */
-    private const string PAGES = "e.site_id = ? and e.type = 'page' and e.status = 'published' and e.deleted_at is null";
+    /** The pages of one website visitors can open in some language, the ones a search may return (as PublicVersions::open()). */
+    private const string PAGES = "e.site_id = ? and e.type = 'page' and e.status = 'published' and e.deleted_at is null"
+        ." and exists (select 1 from entry_translations o where o.site_id = e.site_id and o.entry_id = e.id and o.status = 'published' and o.locale = any (?::text[]))";
 
     /** As the list shows them: the newest change first. */
     private const string NEWEST = 'order by e.updated_at desc, e.id desc limit ?';
@@ -45,6 +47,7 @@ final readonly class ThanksPageSearch
     public function __construct(
         private CurrentSite $site,
         private SiteLocale $locales,
+        private PublicVersions $versions,
     ) {}
 
     /**
@@ -67,6 +70,7 @@ final readonly class ThanksPageSearch
 
         $site = $this->site->id();
         $locales = '{'.implode(',', $this->locales->enabled()).'}';
+        $open = '{'.implode(',', $this->locales->public()).'}';
         [$named, $namedBindings] = $this->named($query->needles, $locales);
         [$range, $values] = self::slugRange($address);
         $parts = [];
@@ -76,17 +80,17 @@ final readonly class ThanksPageSearch
             $parts[] = '(select e.id, false as walked from entries e where '.self::PAGES.' and e.id = any (array('
                 ."select w.entry_id from entry_search_words w where w.site_id = ? and w.locale = any (?::text[]) and {$rarest} and w.weight = ?"
                 .")) and {$named} ".self::NEWEST.')';
-            $b = [...$b, $site, $site, $locales, ...$rarestValues, SiteSearchWords::TITLE, ...$namedBindings, $limit + 1];
+            $b = [...$b, $site, $open, $site, $locales, ...$rarestValues, SiteSearchWords::TITLE, ...$namedBindings, $limit + 1];
         }
         if ($slugs > 0 && ! $walkSlugs) {
             $parts[] = '(select e.id, false as walked from entries e where '.self::PAGES.' and e.id = any (array('
                 ."select t.entry_id from entry_translations t where t.site_id = ? and t.locale = any (?::text[]) and {$range}"
                 .')) '.self::NEWEST.')';
-            $b = [...$b, $site, $site, $locales, ...$values, $limit + 1];
+            $b = [...$b, $site, $open, $site, $locales, ...$values, $limit + 1];
         }
         if ($walkWords || $walkSlugs) {
             $tests = [];
-            $b = [...$b, $site, self::WALK];
+            $b = [...$b, $site, $open, self::WALK];
             if ($walkWords) {
                 $tests[] = $named;
                 $b = [...$b, ...$namedBindings];
@@ -107,7 +111,7 @@ final readonly class ThanksPageSearch
             $ids[] = Cast::int($row['id'] ?? 0);
             $walked += ($row['walked'] ?? false) === true ? 1 : 0;
         }
-        $pages = self::pages()->whereIn('id', array_unique($ids))
+        $pages = $this->pages()->whereIn('id', array_unique($ids))
             ->with(['translations' => fn ($q) => $q->select(['id', 'entry_id', 'locale', 'title'])])
             ->orderByDesc('updated_at')->orderByDesc('id')->limit($limit + 1)->get(['id', 'ulid', 'status']);
 
@@ -116,14 +120,14 @@ final readonly class ThanksPageSearch
             'more' => $pages->count() > $limit,
             // the walk stopped at its last page, not because enough matched, and the website has older ones
             'partial' => ($walkWords || $walkSlugs) && $walked <= $limit
-                && self::pages()->offset(self::WALK)->limit(1)->exists(),
+                && $this->pages()->offset(self::WALK)->limit(1)->exists(),
         ];
     }
 
     /** @return Builder<Entry> */
-    private static function pages(): Builder
+    private function pages(): Builder
     {
-        return Entry::query()->where('type', 'page')->where('status', 'published');
+        return $this->versions->open(Entry::query()->where('type', 'page'));
     }
 
     /**

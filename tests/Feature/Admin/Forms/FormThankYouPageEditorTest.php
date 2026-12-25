@@ -187,6 +187,41 @@ it('lists only published pages of this website in the picker', function (): void
     });
 });
 
+it('offers no live page whose every version is unpublished or in a language closed to visitors, and says a chosen one is off', function (): void {
+    $form = tpForm();
+    $user = tpUser();
+    tpEntry(1, title: 'Trang mở được');
+    $shut = tpEntry(1, title: 'Trang chưa mở được');
+    $closed = tpEntry(1, title: 'Trang chưa mở tiếng Anh');
+    app(Tenancy::class)->enter(1, function () use ($shut, $closed): void {
+        SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => false]);
+        foreach ([$shut, $closed] as $ulid) {
+            Entry::query()->where('ulid', $ulid)->firstOrFail()->translations()->update(['status' => 'draft']);
+        }
+        Entry::query()->where('ulid', $closed)->firstOrFail()->translations()->create(['locale' => 'en', 'title' => 'Closed', 'slug' => 'closed', 'status' => 'published', 'body' => ['blocks' => []]]);
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($user, $form, $shut, $closed): void {
+        $editor = Livewire::actingAs($user)->test(FormEditor::class, ['ulid' => $form->ulid])->set('afterPage', true)
+            ->assertSee('Trang mở được')->assertDontSee('Trang chưa mở');
+        foreach ([$shut => 'Trang chưa mở được', $closed => 'Trang chưa mở tiếng Anh'] as $ulid => $title) {
+            // published still: the words say visitors cannot open it, not that it was taken down
+            $editor->set('thanksPage', $ulid)
+                ->assertSee(trans('form_builder.thanks_page_shut', ['title' => $title], 'en'))
+                ->assertSee(trans('form_builder.thanks_page_shut_option', ['title' => $title], 'en'))
+                ->assertDontSee(trans('form_builder.thanks_page_off', ['title' => $title], 'en'));
+            expect($editor->viewData('thanks')['state'])->toBe('off');
+        }
+    });
+
+    // the search, on a website with more pages than the select holds
+    tpFill(FormEditor::THANKS_PICKER_MAX + 1);
+    tpEditor($form, $user, function (Testable $editor): void {
+        expect(tpListed($editor->set('thanksSearch', 'trang mo')))->toBe(['Trang mở được'])
+            ->and(tpListed($editor->set('thanksSearch', 'trang chua')))->toBe([]);
+    });
+});
+
 it('refuses a forged thank-you page value of the wrong shape', function (): void {
     $form = tpForm();
     $user = tpUser();
@@ -245,6 +280,7 @@ it('still shows the saved page in the picker when it is past the first 200', fun
             $rows[] = ['site_id' => 1, 'ulid' => (string) Str::ulid(), 'type' => 'page', 'status' => 'published', 'created_at' => now(), 'updated_at' => now()];
         }
         DB::connection('pgsql_admin')->table('entries')->insert($rows);
+        tpPublishedVersions();
     });
 
     app(Tenancy::class)->enter(1, function () use ($user, $form): void {
@@ -324,6 +360,15 @@ function tpFill(int $n, int $age = 100): void
         fn (): array => ['site_id' => 1, 'ulid' => (string) Str::ulid(), 'type' => 'page', 'status' => 'published', 'created_at' => $at, 'updated_at' => $at],
         range(1, $n),
     ));
+    tpPublishedVersions();
+}
+
+/** Gives every entry of site 1 without a version its published Vietnamese one, as a page visitors can open has. */
+function tpPublishedVersions(): void
+{
+    DB::connection('pgsql_admin')->statement("insert into entry_translations (site_id, entry_id, locale, title, slug, status, body, created_at, updated_at)
+        select e.site_id, e.id, 'vi', '', 'trang-'||e.id, 'published', '{\"blocks\":[]}'::jsonb, e.created_at, e.updated_at from entries e
+        where e.site_id = 1 and not exists (select 1 from entry_translations t where t.entry_id = e.id)");
 }
 
 /** The editor on a new page-mode choice, run inside site 1. */
@@ -557,7 +602,9 @@ it('says older pages were not searched instead of finding none', function (): vo
     tpFill(ThanksPageSearch::WALK - 1);
     $part = fn (int $n): string => trans_choice('form_builder.thanks_page_found_part', $n, ['n' => $n, 'max' => '1,500'], 'en');
 
-    // every published page is within reach: the oldest is found
+    // every published page is within reach: the oldest is found, one visitors cannot open is not
+    $shut = tpEntry(1, title: 'Phổ biến chưa mở');
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->where('ulid', $shut)->firstOrFail()->translations()->update(['status' => 'draft']));
     tpEditor($form, $user, function (Testable $editor) use ($part): void {
         expect(tpListed($editor->set('thanksSearch', 'pho bien')))->toBe(['Phổ biến lâu rồi']);
         $editor->assertDontSee($part(1));
