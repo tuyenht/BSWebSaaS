@@ -921,6 +921,7 @@ final class Editor extends Component
         $this->loadLegal($entry);
         $this->saved = $this->tracked();
         $this->guideDue = true;
+        $this->aiEntry = $entry;   // as stored: the first draw asks its AI rules of this one, not of a second read
         $this->readLangBar($entry);
         // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder);
         // a post of a section the plan does not give is read in the form, where nothing can be changed

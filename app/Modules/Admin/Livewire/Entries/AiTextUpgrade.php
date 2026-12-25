@@ -178,6 +178,7 @@ class AiTextUpgrade extends Component
         $state = app(AiWordQuota::class)->state(...);
         $quota = $this->shown ? $state() : null;
         $step = match (true) {
+            ! $this->shown => 'shut',   // nothing is read of a run that goes on behind a closed box
             $this->refusal !== '' => 'locked',
             $this->isBusy() => 'run',
             $view === null || $this->answer['settled'] || ($this->dropped && $view['status'] === AiTextStatus::Stopped->value && self::isBare($view)) => 'pick',

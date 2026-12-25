@@ -1,5 +1,5 @@
 @php
-    // The box «Nâng cấp bài viết / trang»: one view per step (pick, run, done, locked) in the shared dialog. The jobs
+    // The box «Nâng cấp bài viết / trang»: one view per step (pick, run, done, locked; shut: none) in the shared dialog. The jobs
     // are ticked in the browser, with the server's prices; the start and the insert are the editor's own methods, as
     // only it holds the text. What is told here of a run is what AiTextRuns stored; raw texts are escaped.
     use App\Modules\Admin\Support\Ai\AiSeoRun;
