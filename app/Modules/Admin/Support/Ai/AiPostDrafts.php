@@ -546,7 +546,7 @@ final readonly class AiPostDrafts
      *
      * @param  array<array-key, mixed>  $texts
      */
-    private static function storable(array $texts): bool
+    public static function storable(array $texts): bool
     {
         $ok = true;
         array_walk_recursive($texts, static function (mixed $text) use (&$ok): void {

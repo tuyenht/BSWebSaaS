@@ -16,6 +16,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\AiTurns;
 use App\Modules\Shared\Ai\AiUsageMeter;
 use App\Modules\Shared\Ai\Editing\CallVerdict;
 use App\Modules\Shared\Ai\Editing\CheckRequest;
@@ -35,6 +36,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 
@@ -793,4 +795,53 @@ it('edits the text of a layout in its block', function (): void {
 it('starts nothing in a language the website has off', function (): void {
     expect(atxrOn(fn (AiTextRuns $d): array => $d->start($this->user, AiTextSubject::entry($this->entry, 'fr'), AiTextSource::written(ATR_HTML), [new AiTextJob(EditInstruction::Intro)]))['code'])->toBe('language')
         ->and(atxrRow())->toBeNull();
+});
+
+it('stores and charges a part once when a second worker has it too and it is stopped', function (): void {
+    $view = atxrStart($this->user, $this->entry)['run'];
+    $id = (int) atxrRow()->id;
+    $job = atxrQueued($id)[0];
+    $this->editor->during = function () use ($job, $view, $id): void {
+        $this->editor->during = fn () => atxrOn(fn (AiTextRuns $d): array => $d->stop($this->user, $view['ulid'], $view['run']));
+        // the first worker outlived its locks, and the second one took the same part
+        foreach (["job:1:run:{$id}", 'site:1:0', 'slot:0'] as $lock) {
+            Cache::lock("ai-rewrite:{$lock}")->forceRelease();
+        }
+        app()->call([$job, 'handle']);
+    };
+    atxrJob($job);
+
+    expect($this->editor->asked)->toBe(['intro', 'intro'])->and(atxrUsed())->toBe(6)
+        ->and(json_decode(atxrRow()->results, true))->toHaveCount(1)
+        ->and(atxrView($this->user, $this->entry))->toMatchArray(['status' => 'stopped', 'words_charged' => 6]);
+});
+
+it('gives a website so many calls a day that charge nothing, over all its texts', function (): void {
+    $other = AiTextSubject::entry(atxrEntry(), 'vi');
+    $check = fn (): array => atxrOn(fn (AiTextRuns $d): array => $d->check($this->user, AiTextSubject::entry($this->entry, 'vi'), AiTextSource::written(ATR_HTML), ['Vì sao?']));
+    atxrOn(function (AiTextRuns $d) use ($other): void {
+        for ($i = 0; $i < 100; $i++) {
+            $d->countFree($other, $i % 2 === 0 ? 'check' : 'edit', $i % 2 === 0 ? '' : 'polish', 50);
+        }
+    });
+
+    expect($check())->toMatchArray(['ok' => false, 'code' => 'site_repeats'])
+        ->and(atxrStart($this->user, $this->entry))->toMatchArray(['ok' => false, 'code' => 'site_repeats'])
+        ->and(atxrOn(fn (AiTextRuns $d): ?string => $d->tooOften($other, 'check'), 2))->toBeNull();
+});
+
+it('lets somebody who waits go before the first part of a new run, and of one run again', function (): void {
+    $view = atxrStart($this->user, $this->entry)['run'];
+    $id = (int) atxrRow()->id;
+    expect(atxrQueued($id)[0]->delay)->toBeNull();
+    $stopped = atxrOn(fn (AiTextRuns $d): array => $d->stop($this->user, $view['ulid'], $view['run']))['run'];
+    AiTurns::waits(AiTask::Rewrite, 'somebody else');
+    atxrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $stopped['run']));
+
+    expect(atxrQueued($id)[1]->delay)->toBe(AiTurns::SECONDS);
+});
+
+it('takes a text that writes out the code of a character, and is over one text always', function (): void {
+    expect(atxrStart($this->user, $this->entry, html: ATR_HTML.'<p>JSON viết \\u0000 cho ký tự rỗng</p>')['ok'])->toBeTrue()
+        ->and(fn (): mixed => atxrOn(fn (): int => DB::table('ai_text_runs')->update(['entry_id' => null])))->toThrow(QueryException::class, 'ai_text_runs_one_text_check');
 });

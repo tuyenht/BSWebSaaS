@@ -18,6 +18,8 @@ use Throwable;
  *  - Two marks are kept, so one of them is always somebody else's. Two workers may write at the same moment and one
  *    mark be lost; it is there again at the next try. A cache that fails is nobody waiting: the slots themselves
  *    are never decided here.
+ *  - A mark does not say which slot was taken. With one platform slot it is always that one; with more, a mark left
+ *    for a website's own slot holds others back for one turn too, no longer.
  */
 final class AiTurns
 {

@@ -105,9 +105,10 @@ final class EditTextStep implements ShouldQueue
         $this->afterCommit();
     }
 
-    /** Queue the part $run stands at, once the caller's transaction commits; no worker takes it for $delay seconds. */
-    public static function send(AiTextRun $run, ?int $delay = null): void
+    /** Queue the part $run stands at, the first one too, once the caller's transaction commits; later while somebody else waits. */
+    public static function send(AiTextRun $run): void
     {
+        $delay = AiTurns::othersWait($run->task(), AiTurns::who($run->site_id, $run->user_id)) ? self::TURN_SECONDS : null;
         self::dispatch($run->site_id, $run->id, $run->run, $run->step, CarbonImmutable::now()->getTimestamp())->delay($delay);
     }
 
@@ -414,12 +415,12 @@ final class EditTextStep implements ShouldQueue
         return $next === null ? 'rests' : 'next';
     }
 
-    /** Queue the part after this one once this one is stored, unless the person did something since; later while somebody else waits. */
+    /** Queue the part after this one once this one is stored, unless the person did something since. */
     private function queueNext(): void
     {
         $run = AiTextRun::query()->whereKey($this->runId)->first(['id', 'site_id', 'user_id', 'kind', 'run', 'step', 'status']);
         if ($run !== null && $run->run === $this->run && $run->step !== $this->step && $run->status === AiTextStatus::Queued) {
-            self::send($run, AiTurns::othersWait($run->task(), AiTurns::who($run->site_id, $run->user_id)) ? self::TURN_SECONDS : null);
+            self::send($run);
         }
     }
 
@@ -492,10 +493,18 @@ final class EditTextStep implements ShouldQueue
         return $run->run === $this->run && $run->step === $this->step && $run->status->isActive();
     }
 
-    /** Whether the run still takes what this part brings: it waits for it, or the person only pressed «stop» since. */
+    /**
+     * Whether the run still takes what this part brings: it waits for it, or the person only pressed «stop» since.
+     * A stopped run stays at its step once the part is stored, so the part itself must be one still left.
+     */
     private function takes(AiTextRun $run): bool
     {
-        return $this->isCurrent($run)
-            || ($run->run === $this->run + 1 && $run->step === $this->step && $run->status === AiTextStatus::Stopped && $run->error_code === null);
+        if ($this->isCurrent($run)) {
+            return true;
+        }
+        [$job, $part] = $run->at($this->step) ?? [-1, -1];
+
+        return $run->run === $this->run + 1 && $run->step === $this->step && $run->status === AiTextStatus::Stopped && $run->error_code === null
+            && ($run->jobs[$job]['parts'][$part]['state'] ?? null) === AiTextRun::LEFT;
     }
 }

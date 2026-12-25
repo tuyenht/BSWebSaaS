@@ -62,13 +62,14 @@ final readonly class AiTextRuns
 {
     /**
      * The codes beside those of AiEntryRights. Of a refusal: one (another run is under way), quota, repeats (asked
-     * as often as a day allows; a job is named), nothing (a job, named, has nothing to do), too_long (what a job,
-     * named, is for is longer than one call takes), twice (a job is named twice), refused (the text cannot be
-     * stored or asked about), changed (the run went on, there is none, or its draft was started over).
-     * Of a run that rests: quota, paused, busy (no turn in time), fault, expired, unreadable, repeats, off, changed
-     * (its draft was started over). Of a failed job: answer (no usable answer), refused.
+     * as often as a day allows; a job is named), site_repeats (the website used up its free calls of the day),
+     * nothing (a job, named, has nothing to do), too_long (what a job, named, is for is longer than one call takes),
+     * twice (a job is named twice), refused (the text cannot be stored or asked about), changed (the run went on,
+     * there is none, or its draft was started over).
+     * Of a run that rests: quota, paused, busy (no turn in time), fault, expired, unreadable, repeats, site_repeats,
+     * off, changed (its draft was started over). Of a failed job: answer (no usable answer), refused.
      */
-    public const array CODES = ['one', 'quota', 'repeats', 'nothing', 'too_long', 'twice', 'refused', 'changed', 'paused', 'busy', 'fault', 'expired', 'unreadable', 'answer'];
+    public const array CODES = ['one', 'quota', 'repeats', 'site_repeats', 'nothing', 'too_long', 'twice', 'refused', 'changed', 'paused', 'busy', 'fault', 'expired', 'unreadable', 'answer'];
 
     /** The entry types whose text may be edited. */
     private const array TYPES = ['post', 'page'];
@@ -81,6 +82,9 @@ final readonly class AiTextRuns
 
     /** What one such go counts; a part of it counts its share, so that a long text and a short one use up the same. */
     private const int GO = 1000;
+
+    /** How many calls a website has a day that charge it nothing, over all its texts and people: questions, and parts that found nothing. */
+    private const int FREE_A_DAY = 100;
 
     /** What is stored of a run, less the text it was started from: that one is read by its steps alone. */
     private const array SHOWN = ['id', 'ulid', 'site_id', 'user_id', 'entry_id', 'draft_id', 'draft_ulid', 'locale', 'kind', 'status', 'run', 'step', 'step_started_at', 'error_code', 'words_charged', 'jobs', 'results', 'expires_at'];
@@ -303,12 +307,17 @@ final readonly class AiTextRuns
     }
 
     /**
-     * Whether a day's free calls about the text are used up, as a code; `busy` when the count cannot be read. Of a
-     * job: its parts that came back with nothing make up EMPTY_A_DAY whole goes, whatever the size of each.
+     * Whether a day's free calls are used up, as a code: `site_repeats` for those of the website, `repeats` for those
+     * about the text, `busy` when the count cannot be read. Of a job: its parts that came back with nothing make up
+     * EMPTY_A_DAY whole goes, whatever the size of each.
      */
     public function tooOften(AiTextSubject $subject, string $kind, string $job = ''): ?string
     {
         try {
+            if (RateLimiter::tooManyAttempts(self::websiteCounter(), self::FREE_A_DAY)) {
+                return 'site_repeats';
+            }
+
             return RateLimiter::tooManyAttempts(self::counter($subject, $kind, $job), $kind === AiTextRun::CHECK ? self::CHECKS_A_DAY : self::EMPTY_A_DAY * self::GO) ? 'repeats' : null;
         } catch (Throwable $e) {
             report($e);
@@ -317,10 +326,11 @@ final readonly class AiTextRuns
         }
     }
 
-    /** One more free call about the text today: a question, or one of the $parts parts of the job $job that came back with nothing. */
+    /** One more free call today, about the text and of the website: a question, or one of the $parts parts of the job $job that came back with nothing. */
     public function countFree(AiTextSubject $subject, string $kind, string $job = '', int $parts = 1): void
     {
         try {
+            RateLimiter::increment(self::websiteCounter(), 86400);
             RateLimiter::increment(self::counter($subject, $kind, $job), 86400, $kind === AiTextRun::CHECK ? 1 : (int) ceil(self::GO / max(1, $parts)));
         } catch (Throwable $e) {
             report($e);
@@ -351,7 +361,7 @@ final readonly class AiTextRuns
     private function begin(User $user, AiTextSubject $subject, string $kind, AiTextSource $source, array $jobs, mixed $saw): array
     {
         $text = $source->toStorage();
-        if (! self::storable([$text, $jobs])) {
+        if (! AiPostDrafts::storable([$text, $jobs])) {
             return self::refuse('refused');
         }
 
@@ -555,12 +565,9 @@ final readonly class AiTextRuns
         return "ai-text-{$kind}-free:".app(CurrentSite::class)->id().':'.$subject->key().($job === '' ? '' : ':'.$job);
     }
 
-    /** Whether PostgreSQL can store the texts: JSONB takes no NUL character, and only UTF-8. */
-    private static function storable(mixed $texts): bool
+    private static function websiteCounter(): string
     {
-        $json = json_encode($texts);
-
-        return $json !== false && ! str_contains($json, '\u0000');
+        return 'ai-text-free:'.app(CurrentSite::class)->id();
     }
 
     /** @return Result */

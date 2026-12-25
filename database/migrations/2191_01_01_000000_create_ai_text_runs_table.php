@@ -60,7 +60,7 @@ return new class extends Migration
                 expires_at      timestamptz NOT NULL,
                 CONSTRAINT ai_text_runs_ulid_unique UNIQUE (ulid),
                 CONSTRAINT ai_text_runs_one_per_text_unique UNIQUE NULLS NOT DISTINCT (site_id, user_id, entry_id, draft_id, locale, kind),
-                CONSTRAINT ai_text_runs_one_text_check CHECK (entry_id IS NULL OR draft_id IS NULL),
+                CONSTRAINT ai_text_runs_one_text_check CHECK (num_nonnulls(entry_id, draft_id) = 1),
                 CONSTRAINT ai_text_runs_draft_check CHECK ((draft_id IS NULL) = (draft_ulid IS NULL)),
                 CONSTRAINT ai_text_runs_kind_check CHECK (kind IN ('check', 'edit')),
                 CONSTRAINT ai_text_runs_status_check CHECK (status IN ('queued', 'running', 'done', 'stopped', 'failed')),
