@@ -30,7 +30,7 @@ final readonly class TextMeasure
     private const array RHYTHM = [5, 30];
 
     /** Scripts written without spaces: a phrase may begin and end inside a run of them. */
-    private const string UNSPACED = ScriptSigns::HAN.'\p{Hiragana}'.ScriptSigns::KATAKANA.'ー';
+    private const string UNSPACED = ScriptSigns::HAN.'\p{sc:Hiragana}'.ScriptSigns::KATAKANA.'ー';
 
     /**
      * The end of a sentence: a Latin mark before a space, a full-width one anywhere, «!» and «?» also between
@@ -128,7 +128,7 @@ final readonly class TextMeasure
             return 0;
         }
         $before = preg_match('/\A['.self::UNSPACED.']/u', $phrase) === 1 ? '' : '(?<![\p{L}\p{N}\p{M}](?<!['.self::UNSPACED.']))';
-        $after = preg_match('/['.self::UNSPACED.']\z/u', $phrase) === 1 ? '' : '(?!(?![\p{Hangul}'.self::UNSPACED.'])[\p{L}\p{N}\p{M}])';
+        $after = preg_match('/['.self::UNSPACED.']\z/u', $phrase) === 1 ? '' : '(?!(?![\p{sc:Hangul}'.self::UNSPACED.'])[\p{L}\p{N}\p{M}])';
 
         return (int) preg_match_all('/'.$before.preg_quote($phrase, '/').$after.'/u', $text);
     }

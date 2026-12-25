@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Support;
 
 /**
- * Parts of a character class (PCRE, with the u flag) for scripts whose plain name would take in too much. `\p{Han}`,
- * `\p{Katakana}` and `\p{Thai}` mean every sign used with the script, a list that grows with the library: newer ones
- * count signs in it that Vietnamese and other Latin texts use too, such as the loose marks of «ạ» and «ã». So Thai is
- * written `\p{sc:Thai}`, its own characters, and the other two as here.
+ * Parts of a character class (PCRE, with the u flag) that name a script. The plain name of a script (`\p{Han}`) means
+ * every sign used with it, a list that grows with the library: newer ones count signs in it that other texts use too,
+ * such as the loose marks of «ạ» and «ã», «·» or «《». So a pattern names a script by its own characters
+ * (`\p{sc:Thai}`), and those whose shared signs matter as here. Hiragana shares none that Katakana does not have.
  */
 final class ScriptSigns
 {
@@ -17,4 +17,7 @@ final class ScriptSigns
 
     /** Katakana with the signs Japanese shares with other scripts («ー», «、», «・», «「»…), as Unicode 15 has them. */
     public const string KATAKANA = '\p{sc:Katakana}\x{3001}-\x{3003}\x{3008}-\x{3011}\x{3013}-\x{301F}\x{3030}-\x{3035}\x{3037}\x{303C}-\x{303D}\x{3099}-\x{309C}\x{30A0}\x{30FB}-\x{30FC}\x{FE45}-\x{FE46}\x{FF61}-\x{FF65}\x{FF70}\x{FF9E}-\x{FF9F}';
+
+    /** Hangul with the signs it shares with other scripts («、», «。», «「»…), as Unicode 15 has them. */
+    public const string HANGUL = '\p{sc:Hangul}\x{3001}-\x{3003}\x{3008}-\x{3011}\x{3013}-\x{301F}\x{3030}\x{3037}\x{30FB}\x{FE45}-\x{FE46}\x{FF61}-\x{FF65}';
 }

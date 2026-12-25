@@ -49,9 +49,9 @@ final class AiWords
             $plain = html_entity_decode(strip_tags(str_replace('<', ' <', $text)), ENT_QUOTES | ENT_HTML5);
             // each character of a script without spaces stands apart, then a run of the abugidas counts
             // per SCRIPT_CHARS letters
-            $plain = (string) preg_replace('/(['.ScriptSigns::HAN.'\p{Hiragana}'.ScriptSigns::KATAKANA.'\p{Yi}\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}\x{FF10}-\x{FF19}])/u', ' $1 ', $plain);
+            $plain = (string) preg_replace('/(['.ScriptSigns::HAN.'\p{sc:Hiragana}'.ScriptSigns::KATAKANA.'\p{sc:Yi}\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}\x{FF10}-\x{FF19}])/u', ' $1 ', $plain);
             $plain = (string) preg_replace_callback(
-                '/[\p{sc:Thai}\p{Lao}\p{Khmer}\p{Myanmar}\p{Tibetan}\p{Javanese}\p{Balinese}\p{Tai_Viet}\p{Tai_Tham}]+/u',
+                '/[\p{sc:Thai}\p{sc:Lao}\p{sc:Khmer}\p{sc:Myanmar}\p{sc:Tibetan}\p{sc:Javanese}\p{sc:Balinese}\p{sc:Tai_Viet}\p{sc:Tai_Tham}\x{A92E}\x{A9CF}]+/u',
                 static fn (array $run): string => ' '.str_repeat('w ', (int) ceil(mb_strlen($run[0]) / self::SCRIPT_CHARS)),
                 $plain,
             );
