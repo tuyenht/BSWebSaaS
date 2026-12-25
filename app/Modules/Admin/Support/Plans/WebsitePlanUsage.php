@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\DB;
  * switches the plan gives. Every value that holds is Entitlement's (the website's own value included) and
  * every use is counted as the code that refuses past the limit counts it: the media library's bytes
  * (MediaStorage), the switched-on languages against the plan's, bought and given ones (localeLimit()), the
- * website's own domain names (DomainGroups: a name and its www. spelling once).
+ * website's own domain names (DomainGroups::used()).
  *
  * All of it is the current website's (explicit site id, and RLS where the table has it), except how many
  * trial websites its customer has (SiteLimit): a count only, never a name, read only while the website is on

@@ -27,7 +27,7 @@ use Illuminate\Support\Number;
  *
  * Usage is counted where the database already knows it:
  * - websites: the customer's websites counted toward `sites.max` (Tenancy\Entitlement\SiteLimit);
- * - per live website, own domains (a name and its www. spelling count once, as AttachDomain does)
+ * - per live website, own domains (the ones that count toward the limit: DomainAllowance)
  *   against `custom_domains.max`, and switched-on languages against `locales.max` plus the
  *   languages bought for that website and given to it (`locales.extra`, `locales.gift`, which stay
  *   whatever the plan).
@@ -107,8 +107,8 @@ final readonly class PlanChangePreview
         }
 
         // the websites' own domains, through the site relation (a hostname is resolved only by SiteResolver)
-        $domains = Site::query()->whereIn('id', $liveSites->pluck('id')->all())->with('domains:id,site_id,hostname,kind')->get(['id'])
-            ->mapWithKeys(fn (Site $s): array => [$s->id => $s->domains->where('kind', 'custom')->pluck('hostname')->all()]);
+        $domains = Site::query()->whereIn('id', $liveSites->pluck('id')->all())->with('domains:id,site_id,hostname,kind,is_primary')->get(['id'])
+            ->mapWithKeys(fn (Site $s): array => [$s->id => $s->domains->where('kind', 'custom')->pluck('is_primary', 'hostname')->all()]);
 
         $out = [];
         foreach ($liveSites as $site) {
@@ -124,7 +124,6 @@ final readonly class PlanChangePreview
             $out[] = [
                 'site' => $site->name,
                 'own' => Cast::strings(is_array($own) ? $own : []),
-                // a name and its www. spelling count once, as AttachDomain does
                 'domains' => SiteUsage::domainNames(Cast::arr($domains->get($site->id))),
                 'locales' => Cast::int($row->locales ?? null),
                 'locales_extra' => Cast::int($row->locales_extra ?? null),
