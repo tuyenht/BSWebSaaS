@@ -23,9 +23,11 @@
 #     asked on a website that shows no stock (a brochure) or for a hand-picked list; one that hides them everywhere reads a line
 #     saying so.
 #   - The cards of «Bộ màu» in the page builder show both buttons of the set and «Dễ đọc» or «Khó đọc». With the mouse or the
-#     keyboard's focus on a card, the chosen block of the preview wears that set until it is left; nothing is saved by that (#2432).
+#     keyboard's focus on a card, the chosen block of the preview wears that set until it is left; nothing is saved by that;
+#     a block with a background picture does not try the sets on (#2432).
 #   - The search, the menu editor and the page and post editor say what visitors can open, as the list does since the last
-#     release; a form's «Trang cảm ơn» offers only pages visitors can open (#2425).
+#     release; a form's «Trang cảm ơn» offers only pages visitors can open; the tip of the
+#     view count in the list says it is written every five minutes (#2425).
 #   - The import's sentence about an old address that starts with a language code is reworded (#2424).
 #
 # Switched off, and it stays off:
@@ -41,7 +43,8 @@
 # Rollback to 06d7757e (code only), possible at any time: nothing kept is lost, and the new index stays and serves the old code
 #   as well. A list block saved with one of the new choices meanwhile draws as if none was made: newest first, products out of
 #   stock among the others. The choice stays stored; a page with an order by name or with the featured ones first cannot be
-#   saved on the old code until another order is picked (a block with picked products: until its source is changed first).
+#   saved on the old code until another order is picked (a block with picked products or posts: until
+#   its source is changed first).
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons. Further back than 4c88075f, texts of two blocks saved
 #   since then do not show either: the file 306e194c-4c88075f.sh says how to count them first. What the
 #   releases before this one add, and what is not shown without them, is in the headers of their files.
@@ -265,7 +268,7 @@ release_check() { # step 3, after the dump, before migrate
         "$REL_INDEXES_WANT ; $REL_INDEXES_OLD") echo "OK   chỉ mục mới của bản này đã có sẵn, đúng cột; bước 4 chỉ còn bỏ chỉ mục cũ" ;;
         # step 4 compares the tables with what they are now: from another state it would stop with no way on. An interruption
         # of step 4 inside this run is another matter: run on from 4, the migration ends what it began
-        *) die "chỉ mục của bảng tên sản phẩm không như lúc duyệt bản này: $got. Website vẫn chạy bình thường. Nhắn AI. Dòng product_translations_name_icu_idx có số khác 111: anh duyệt lệnh DROP INDEX CONCURRENTLY public.product_translations_name_icu_idx; dòng product_translations_site_id_locale_index có số khác 111: anh duyệt lệnh REINDEX INDEX CONCURRENTLY public.product_translations_site_id_locale_index; xong thì chạy lại từ bước 3" ;;
+        *) die "chỉ mục của bảng tên sản phẩm không như lúc duyệt bản này: $got. Website vẫn chạy bình thường. Nhắn AI. Dòng product_translations_name_icu_idx có số khác 111: anh duyệt lệnh DROP INDEX CONCURRENTLY public.product_translations_name_icu_idx; dòng product_translations_site_id_locale_index có số khác 111: anh duyệt lệnh REINDEX INDEX CONCURRENTLY public.product_translations_site_id_locale_index; xong thì chạy lại từ bước 3. Thiếu hẳn một dòng: AI xem ai đã sửa tay trước khi làm tiếp" ;;
     esac
 }
 
@@ -365,8 +368,8 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       1. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó. Trên website dùng để thử thì đăng bài đó lên rồi gỡ xuống"
     echo "       2. trang liên hệ của website dùng để thử: gửi một tin, thấy lời cảm ơn, tin có trong trang quản trị"
     echo "       3. trên website dùng để thử có vài sản phẩm, một trang nháp: thêm khối «Lưới sản phẩm», chọn sắp «Tên A → Z»: bản xem trước xếp đúng thứ tự chữ cái tiếng Việt. Nếu website đó có bán hàng và không ẩn hàng hết ở mọi nơi thì khối có thêm mục «Sản phẩm đã hết hàng»: chọn «Xếp cuối», sản phẩm hết hàng đứng sau cùng"
-    echo "       4. cũng ở trang nháp đó, mục «Bộ màu» của một khối: đưa chuột lên từng thẻ, khối trong bản xem trước đổi màu theo; đưa chuột ra thì về màu cũ. Bấm một thẻ rồi lưu, tải lại trang: màu còn đó"
-    echo "       5. ô tìm kiếm trong trang quản trị, gõ tên một bài nháp: kết quả ghi «Chưa đăng»; gõ tên một bài đã đăng: ghi như trong danh sách bài"
+    echo "       4. cũng ở trang nháp đó, mục «Bộ màu» của một khối không có ảnh nền: đưa chuột lên từng thẻ, khối trong bản xem trước đổi màu theo; đưa chuột ra thì về màu cũ. Bấm một thẻ rồi lưu, tải lại trang: màu còn đó"
+    echo "       5. ô tìm kiếm trong trang quản trị, gõ tên một bài nháp: kết quả ghi «Bản nháp»; gõ tên một bài đã đăng: ghi như trong danh sách bài"
     echo "       6. mở một biểu mẫu, phần «Khách thấy gì sau khi gửi», chọn «Chuyển tới một trang cảm ơn»: chỉ thấy các trang khách mở được. Đóng lại, không cần lưu"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
     for s in "${REL_LINES[@]}"; do
