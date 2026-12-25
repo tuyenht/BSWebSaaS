@@ -1164,27 +1164,30 @@ it('shows a run under way that the entry will take no more of, lets it be stoppe
     aubReads($box, __('entries.upgrade_ai.err_scheduled_later', ['noun' => 'bài']));
 })->with(['stopped' => [true], 'left to end' => [false]]);
 
-it('says of a waiting run that it goes on only where the stored entry still takes texts', function (bool $stored): void {
-    $editor = aubPressed($this->user, $post = aubEntry());
-    $box = aubBox($editor, $this->user);
+it('says of a run under way that it goes on only where the stored entry still takes texts', function (string $case): void {
+    [$goesOn, $lines] = $case === 'the form files it elsewhere' ? [true, ['note_running']] : [false, ['queued', 'note_queued']];
+    $first = aubPressed($this->user, $post = aubEntry());
+    $choosing = aubBox($first, $this->user);
+    $editor = aubPressed($this->user, $post);
     aubStart($editor, ['intro', 'polish'])->assertSet('upgrade.code', '');
-    aubRedrawn($editor, $box);
-    if ($stored) {
-        aubSchedule($post);
-    } else {
+    if ($goesOn) {
+        aubWork(1);
         $legal = aubLegal();
         aubOn(fn () => $editor->set('categoryId', $legal));
+    } else {
+        aubSchedule($post);
     }
-    $box = aubReopened($editor, $this->user);
+    // the last case: a tab that was still at the choice, told of both by its start
+    $box = $case === 'scheduled, in another tab' ? aubRedrawn(aubStart($first, ['polish'])->assertSet('upgrade.code', 'no'), $choosing) : aubReopened($editor, $this->user);
     $html = $box->html();
     expect($box->viewData('step'))->toBe('run')->and($box->viewData('reads'))->toBeTrue()->and($html)->toContain('data-up-why', 'wire:click="stop"');
-    foreach (['queued', 'note_queued'] as $line) {
-        expect(str_contains($html, e(__("entries.upgrade_ai.{$line}"))))->toBe(! $stored, $line);
+    foreach ($lines as $line) {
+        expect(str_contains($html, e(__("entries.upgrade_ai.{$line}"))))->toBe($goesOn, $line);
     }
     // and so it does: the job asks the stored entry
     aubWork();
-    expect($this->ai->asked)->toBe($stored ? [] : ['intro', 'polish']);
-})->with(['refused as stored' => [true], 'refused as the form files it' => [false]]);
+    expect($this->ai->asked)->toBe($goesOn ? ['intro', 'polish'] : []);
+})->with(['scheduled', 'scheduled, in another tab', 'the form files it elsewhere']);
 
 it('turns to reading when a run ends in an open box because the entry takes no more', function (): void {
     $editor = aubPressed($this->user, $post = aubEntry());

@@ -116,6 +116,7 @@ class AiTextUpgrade extends Component
     {
         $this->notice = '';
         $this->back = false;
+        $this->askRefusal();   // the editor's «no» may be for the form alone, and then a run goes on
         $this->lookAnew($this->look());
     }
 
