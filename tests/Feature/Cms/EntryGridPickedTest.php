@@ -1,7 +1,6 @@
 <?php
 
 use App\Modules\Cms\Components\EntryGridComponent;
-use App\Modules\Cms\Models\ContentSection;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Queries\PublishChecklist;
@@ -9,6 +8,7 @@ use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Components\ListDisplay;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
