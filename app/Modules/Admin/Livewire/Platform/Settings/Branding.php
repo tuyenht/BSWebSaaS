@@ -131,8 +131,6 @@ final class Branding extends Component
         $view = view('admin::livewire.platform.settings.branding', [
             'choices' => $choices,
             'tokens' => $tokens,
-            // the colour whose block the layout printed in this page's head
-            'printed' => AdminBrandColor::pick(app(PlatformBrand::class)->color())['key'] ?? '',
             'showsBuiltBy' => ($this->sent()['built_by_show'] ?? null) === '1',
             'changes' => $this->unsavedCount(),
         ]);

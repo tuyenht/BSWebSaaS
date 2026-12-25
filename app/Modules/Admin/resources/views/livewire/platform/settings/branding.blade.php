@@ -12,41 +12,25 @@
 <x-bs-admin::settings-shell active="branding" :unsaved="$changes" :invalid="$errorCount" live-errors first-error="branding-first-error">
     <div class="@container/gs flex flex-col gap-4" data-set-form
          x-data="{ open: 'console', info: null }"
-         x-on:branding-first-error.window="open = 'console'; $nextTick(() => $el.querySelector('[aria-invalid=true]:not([disabled])')?.focus())"
+         x-on:branding-first-error.window="open = 'console'; $nextTick(() => { const bad = $el.querySelector('[aria-invalid=true]'); (bad?.querySelector('input:checked') ?? bad?.querySelector('input') ?? bad)?.focus() })"
          x-on:keydown.escape="if (info) { const b = $el.querySelector('[aria-controls=\'' + info + '\']'); info = null; b?.focus() }">
         @if ($errorCount > 0)
             <x-bs-admin::alert color="danger" icon="ri-error-warning">{{ __('admin.gs.banner', ['count' => $errorCount]) }}</x-bs-admin::alert>
         @endif
 
-        {{-- The preview: the chosen colour's tokens in a style of their own after the printed block, gone when
-             the page is left. wire:ignore keeps what was printed at load through the redraws. --}}
-        <div hidden wire:ignore
-             x-data="{
-                 tokens: {{ \Illuminate\Support\Js::from($tokens) }},
-                 printed: {{ \Illuminate\Support\Js::from($printed) }},
-                 drop() { document.getElementById('wl-preview')?.remove() },
-                 paint(key) {
-                     this.drop();
-                     if (key === this.printed || ! Object.hasOwn(this.tokens, key)) return;
-                     const sheet = document.createElement('style');
-                     sheet.id = 'wl-preview';
-                     sheet.textContent = ':root{' + Object.entries(this.tokens[key]).map(([name, value]) => '--' + name + ':' + value + ';').join('') + '}';
-                     document.head.appendChild(sheet);
-                 },
-                 destroy() { this.drop() },
-             }"
-             x-effect="paint($wire.form.color)"></div>
+        {{-- The preview (resources/js/admin-brand.js): the chosen colour's tokens in a style of their own, gone when
+             the page is left. wire:ignore keeps what was drawn at load through the redraws. --}}
+        <div hidden wire:ignore x-data="brandPreview({{ \Illuminate\Support\Js::from($tokens) }})" x-effect="paint($wire.form.color)"></div>
 
         <x-bs-admin::settings-group key="console" id="wl-g-console" :title="__('admin.whitelabel.g.console')" :count="$showsBuiltBy ? 3 : 2" :bad="$errorCount"
                                     :first="true" class="flex flex-col gap-4">
-            <div role="radiogroup" aria-labelledby="wl-color-l" aria-describedby="wl-color-d" class="flex min-w-0 flex-col gap-2">
+            <div role="radiogroup" aria-labelledby="wl-color-l" aria-describedby="wl-color-d{{ $errors->has('form.color') ? ' wl-color-err' : '' }}" aria-invalid="{{ $errors->has('form.color') ? 'true' : 'false' }}" class="flex min-w-0 flex-col gap-2">
                 <span id="wl-color-l" class="{{ $label }}">{{ __('admin.whitelabel.f.color') }}</span>
                 <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10.625rem),1fr))] gap-2">
                     @foreach ($choices as $key => $sample)
                         <label wire:key="wl-color-{{ $key }}"
                                class="group flex min-h-hit min-w-0 cursor-pointer items-center gap-2.5 rounded-md border border-border-input bg-surface px-3 py-2.5 hover:border-primary-text has-[:checked]:border-primary-text has-[:checked]:bg-[color-mix(in_srgb,var(--color-primary-base)_6%,var(--color-surface))] has-[:checked]:shadow-[0_0_0_1px_var(--color-primary-text)] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-primary-text">
-                            <input type="radio" name="wl-color" value="{{ $key }}" wire:model.live="form.color" class="sr-only" @checked(($form['color'] ?? null) === $key)
-                                   aria-invalid="{{ $errors->has('form.color') ? 'true' : 'false' }}">
+                            <input type="radio" name="wl-color" value="{{ $key }}" wire:model.live="form.color" class="sr-only" @checked(($form['color'] ?? null) === $key)>
                             <span class="hidden shrink-0 text-primary-text group-has-[:checked]:inline-flex"><x-bs-admin::icon name="ri-checkbox-circle-fill" :class="$glyph" /></span>
                             <span class="inline-flex shrink-0 text-text-muted group-has-[:checked]:hidden"><x-bs-admin::icon name="ri-checkbox-blank-circle" :class="$glyph" /></span>
                             <span class="size-[1.375rem] shrink-0 rounded border border-border-input" style="background: {{ $sample }};" aria-hidden="true"></span>
@@ -55,7 +39,7 @@
                     @endforeach
                 </div>
                 <span id="wl-color-d" class="text-caption leading-relaxed text-text-muted">{{ __('admin.whitelabel.hint.color') }}</span>
-                @error('form.color')<x-bs-admin::field-error>{{ $message }}</x-bs-admin::field-error>@enderror
+                @error('form.color')<x-bs-admin::field-error id="wl-color-err">{{ $message }}</x-bs-admin::field-error>@enderror
             </div>
 
             <div class="flex min-w-0 flex-col gap-1.5" wire:key="wl-f-show">

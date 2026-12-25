@@ -143,7 +143,6 @@ it('gives the preview the tokens of each choice', function (): void {
     foreach ($tokens as $key => $variables) {
         expect($variables)->toBe(AdminBrandColor::cssVariables($key));
     }
-    expect($page->viewData('printed'))->toBe('bao-son');
 });
 
 it('offers the colour in force first when it is not one of the six', function (): void {
@@ -260,15 +259,14 @@ it('prints the saved colour on every page of the admin, signing in and signing u
     $this->actingAs(pbsOwner())->get('http://a.test/admin')->assertOk()->assertSee($token, false);
 });
 
-it('prints a block of its own on each admin page, so a page change takes the colour in force', function (): void {
-    $staff = pbsStaff();
-    $block = function () use ($staff): string {
-        preg_match('~<style>:root\{.*?</style>~', (string) $this->actingAs($staff)->get(pbsUrl())->getContent(), $found);
+it('says on every page left without a reload when its colour block was made', function (): void {
+    $this->freezeTime();
+    $block = '<style data-brand-at="'.now()->getTimestampMs().'">:root{--color-primary-base:#2050a0;';
 
-        return $found[0] ?? '';
-    };
-
-    expect($block())->not->toBe('')->not->toBe($block());
+    $this->get(route('platform.login'))->assertOk()->assertSee($block, false);
+    $this->get('http://a.test/admin/login')->assertOk()->assertSee($block, false);
+    $this->actingAs(pbsStaff())->get(pbsUrl())->assertOk()->assertSee($block, false);
+    $this->actingAs(pbsOwner())->get('http://a.test/admin')->assertOk()->assertSee($block, false);
 });
 
 it('draws the maintenance and database-fault pages in the last known colour, asking the database nothing', function (string $fault): void {
