@@ -20,6 +20,7 @@ use App\Modules\Forms\Support\LeadCounts;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\SiteLocale as SiteLocaleContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\ContentSection;
@@ -914,5 +915,11 @@ it('says which versions of a live post visitors can open when the default one is
 
         Livewire::actingAs($member)->test(Dashboard::class)
             ->assertSee(__('entries.status_published_langs', ['names' => __('entries.lang_short_en')]));
+
+        SiteLocale::query()->where('locale', 'en')->update(['is_public' => false]);
+        app(SiteLocaleContext::class)->forget();
+        Livewire::actingAs($member)->test(Dashboard::class)
+            ->assertSee(__('entries.status_not_public'))
+            ->assertDontSee(__('entries.status_published_langs', ['names' => __('entries.lang_short_en')]));
     });
 });

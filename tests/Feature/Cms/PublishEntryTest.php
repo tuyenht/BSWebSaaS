@@ -487,3 +487,25 @@ it('sends the default-language text for review together with the one sent from a
             ->and(languageAddresses($page))->toBe([]);
     });
 });
+
+it('takes the default-language text along whatever publication date the never-live entry carries', function (Closure $dated): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $dated): void {
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.publish']);
+        $page = twoLanguageDraftPage($editor);
+        $dated($page, $editor->fresh());
+        expect($page->fresh()->published_at)->not->toBeNull();
+
+        expect(app(PublishEntry::class)->attempt($page->fresh(), 'en', $editor->fresh())['with'])->toBe('vi')
+            ->and(languageStatuses($page))->toBe(['en' => 'published', 'vi' => 'published'])
+            ->and(array_keys(languageAddresses($page)))->toBe(['en', 'vi']);
+    });
+})->with([
+    'scheduled, then put back to a draft' => [function (Entry $page, User $editor): void {
+        app(TransitionEntryStatus::class)->handle($page->fresh(), EntryStatus::Scheduled, $editor, now()->addDay());
+        app(TransitionEntryStatus::class)->handle($page->fresh(), EntryStatus::Draft, $editor);
+    }],
+    'scheduled, then put up now' => [fn (Entry $page, User $editor) => app(TransitionEntryStatus::class)->handle($page->fresh(), EntryStatus::Scheduled, $editor, now()->addDay())],
+    'dated by hand' => [fn (Entry $page, User $editor) => $page->update(['published_at' => now()->subMonth()])],
+]);

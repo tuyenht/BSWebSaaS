@@ -42,8 +42,8 @@ use RuntimeException;
  * therefore takes it offline again, which is the point of an approval gate. A pending change to
  * the live entry is folded into it then (EntryDraftFolder), in the same transaction.
  *
- * A move that first puts the entry on the website from another language takes the default-language text
- * along, as «Đăng» does (DefaultLanguageText).
+ * A move made from another language takes a default-language text that has never been on the website along
+ * at every stage, as «Đăng» and «Gửi duyệt» do (DefaultLanguageText): what goes live was sent and judged.
  */
 final readonly class ApplyEntryWorkflowTransition
 {
@@ -122,8 +122,8 @@ final readonly class ApplyEntryWorkflowTransition
             $destination = $this->engine->apply(
                 $workflow, $transitionKey, $fromState, $actor, $entry->id, $locale, $note, $assignTo,
             );
-            // judged before anything is written: the default-language text that goes live with this one
-            $along = $destination->is_published ? $this->defaultText->goingWith($entry, $locale) : null;
+            // judged before anything is written: the default-language text that moves with this one
+            $along = $this->defaultText->goingWith($entry, $locale);
             $going = $along === null ? [$locale] : [$locale, $along->locale];
             // not live past its end time (the move and its trail row roll back with the refusal)
             if ($destination->is_published) {

@@ -522,6 +522,45 @@ it('reads «Chưa đăng» with «Đăng» on an unpublished version of a live e
                 'lang' => __('entries.lang_inline', ['name' => __('entries.lang_short_en')]),
                 'main' => __('entries.lang_inline', ['name' => __('entries.lang_short_vi')]),
             ]))
+            ->assertViewHas('pill', ['status' => 'draft', 'label' => __('entries.ed.pill_lang_closed')]);
+    });
+});
+
+it('says what visitors have when the open language is closed to them', function (): void {
+    $editor = User::factory()->create();
+    $in = fn (string $code): string => __('entries.lang_inline', ['name' => __('entries.lang_short_'.$code)]);
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $in): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
+        $page = twoVersionEditorPage(englishOpen: false);
+        $open = fn () => Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en']);
+
+        // the first time: the default version went up with it, the open one is not there for visitors
+        $open()->call('publish')
+            ->assertDispatched('bs-toast', text: __('entries.ed.toast_published_main', ['unit' => __('entries.noun_page'), 'lang' => $in('en'), 'main' => $in('vi')]))
+            ->assertViewHas('pill', ['status' => 'draft', 'label' => __('entries.ed.pill_lang_closed')]);
+        // and again on a live page
+        $open()->call('publish')->assertDispatched('bs-toast', text: __('entries.ed.toast_lang_closed', ['lang' => $in('en')]));
+        // the version visitors read says so
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
             ->assertViewHas('pill', fn (array $pill): bool => $pill['status'] === 'published');
+    });
+});
+
+it('names the default version and its address when that one is taken, not the open version\'s link field', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
+        $page = twoVersionEditorPage();
+        $other = Entry::query()->create(['type' => 'page', 'status' => 'published']);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/gioi-thieu', 'entry_id' => $other->id]);
+
+        Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->call('publish')
+            ->assertHasNoErrors('slug')
+            ->assertHasErrors('workflow')
+            ->assertSee(__('entries.version_path_taken', ['lang' => __('entries.lang_inline', ['name' => __('entries.lang_short_vi')]), 'path' => '/gioi-thieu']));
+        expect($page->fresh()->status)->toBe('draft');
     });
 });

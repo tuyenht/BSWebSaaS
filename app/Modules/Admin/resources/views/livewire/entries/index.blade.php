@@ -673,7 +673,7 @@
                                     @endif
                                     <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$title" show="vLangs"
                                         :has="$entry->translations->pluck('locale')->all()"
-                                        :unpublished="$instead === null ? [] : [$locale]"
+                                        :unpublished="$instead === null || ! $may['defaultText'] ? [] : [$locale]"
                                         :href="$quickEdit ? fn (string $lc): string => route('admin.entries.edit', ['ulid' => $entry->ulid, 'locale' => $lc]) : null"
                                         :why="$closed !== null ? __('entries.ro_title', ['section' => $closed]) : ($trashed ? __('entries.lc_why_trashed') : $lock['why'] ?? __('entries.lc_why_view_only', ['noun' => $words('entries.noun_'.$entry->type)]))" />
                                     {{-- a page's «Mẫu trang»: the layout its kind gives (a plain page: «Mặc định»), as board 05 names every row's --}}
@@ -787,7 +787,7 @@
                                                 if ($isScheduled) {
                                                     $stOpts[] = 'unsched';
                                                 }
-                                            } elseif ($opt === 'archived' ? $status === 'published' : ($opt !== $status || ($opt === 'published' && $unseen && $may['defaultText']))) {
+                                            } elseif ($opt === 'archived' ? $status === 'published' : ($opt !== $status || ($opt === 'published' && $instead !== null && $may['defaultText']))) {
                                                 $stOpts[] = $opt;
                                             }
                                         }

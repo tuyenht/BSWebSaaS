@@ -31,8 +31,8 @@ use RuntimeException;
  * send this entry (EntryPolicy::submit: entries.submit plus the right to edit it) parks a DRAFT
  * as `pending` for a publisher to review. Only published entries with a published translation reach the
  * public (RouteResolver). A publish or a send from another language than the website's default takes the
- * default-language text along when that text has never been on the website (DefaultLanguageText; a draft
- * given a publication date by hand is not carried). The checks and the rollback cover both languages.
+ * default-language text along when that text has never been on the website (DefaultLanguageText). The
+ * checks and the rollback cover both languages.
  *
  * Tầng-1 remains the behaviour for every site that has not switched a workflow on — which is
  * all of them by default. Where one IS active, this straight-through path would be a hole

@@ -812,7 +812,7 @@ function liveWithoutDefaultPage(User $author, bool $englishOpen = true, string $
     SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => $englishOpen]);
     $page = makePageEntry($author, 'Giới thiệu', $slug);
     $page->translations()->create(['locale' => 'en', 'title' => 'About', 'slug' => 'about-'.$slug, 'status' => 'published', 'body' => ['blocks' => []]]);
-    SiteRoute::query()->create(['locale' => 'en', 'path' => '/about-'.$slug, 'entry_id' => $page->id]);
+    SiteRoute::query()->create(['locale' => 'en', 'path' => '/company/about-'.$slug, 'entry_id' => $page->id]);
 
     return $page;
 }
@@ -827,7 +827,7 @@ it('names the published language and links to its address when the default versi
         Livewire::actingAs($user->fresh())->test(Index::class)
             ->assertSee(__('entries.status_published_langs', ['names' => __('entries.lang_short_en')]))
             ->assertSee(__('entries.lc_unpublished_note', ['names' => __('entries.lang_short_vi')]))
-            ->assertSeeHtml('href="/en/about-gioi-thieu"')
+            ->assertSeeHtml('href="/en/company/about-gioi-thieu"')
             ->assertDontSeeHtml('href="/gioi-thieu"')
             ->assertDontSeeHtml(notPublicPill());
     });
@@ -845,7 +845,7 @@ it('reads «Chưa đăng» and opens the preview when visitors can open no versi
             ->assertSee(__('entries.lc_unpublished_why', ['lang' => __('entries.lang_inline', ['name' => __('entries.lang_short_vi')])]))
             ->assertSeeHtml('href="'.route('admin.entries.preview', ['ulid' => $page->ulid]).'"')
             ->assertDontSeeHtml('href="/gioi-thieu"')
-            ->assertDontSeeHtml('href="/en/about-gioi-thieu"');
+            ->assertDontSeeHtml('href="/en/company/about-gioi-thieu"');
     });
 });
 
@@ -867,6 +867,35 @@ it('puts the default version up from the status menu of a «Chưa đăng» row',
     });
 
     $this->get('http://a.test/gioi-thieu')->assertOk();
+});
+
+it('offers «Đã đăng» on a live row whose default version is not published, the Home page too', function (bool $englishOpen, string $slug): void {
+    $user = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($user, $englishOpen, $slug): void {
+        grantRole($user, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
+        $page = liveWithoutDefaultPage($user, $englishOpen, $slug);
+        $offered = fn (): bool => preg_match('/changeStatus\([^)]*published/', html_entity_decode(listMenusOpen(Livewire::actingAs($user->fresh())->test(Index::class)->html()))) === 1;
+
+        expect($offered())->toBeTrue();
+        $page->translations()->where('locale', 'vi')->update(['status' => 'published']);
+        expect($offered())->toBeFalse();
+    });
+})->with([[true, 'gioi-thieu'], [false, 'gioi-thieu'], [false, 'home']]);
+
+it('says only that the default language is not translated on a live row with no text in it, and previews the one it has', function (): void {
+    $user = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        grantRole($user, 'editor', ['entries.view', 'entries.edit.any', 'entries.publish']);
+        $page = liveWithoutDefaultPage($user, englishOpen: false);
+        $page->translations()->where('locale', 'vi')->delete();
+
+        Livewire::actingAs($user->fresh())->test(Index::class)
+            ->assertSeeHtml(notPublicPill())
+            ->assertDontSee(__('entries.lc_unpublished_note', ['names' => __('entries.lang_short_vi')]))
+            ->assertSeeHtml('href="'.route('admin.entries.preview', ['ulid' => $page->ulid, 'locale' => 'en']).'"');
+    });
 });
 
 it('says nothing about an unpublished default version on a row that is not live', function (): void {

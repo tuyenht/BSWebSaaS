@@ -2,6 +2,7 @@
 
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\PublishEntry;
+use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
@@ -337,7 +338,7 @@ it('never moves an entry that sits in the Trash, even one the screen loaded befo
     });
 });
 
-it('takes the default-language text along when a move first puts a post on the website from another language', function (): void {
+it('takes a default-language text that was never on the website along at every stage', function (): void {
     $editor = User::factory()->create();
 
     app(Tenancy::class)->enter(1, function () use ($editor): void {
@@ -351,10 +352,35 @@ it('takes the default-language text along when a move first puts a post on the w
         $statuses = fn (): array => $entry->translations()->orderBy('locale')->pluck('status', 'locale')->all();
 
         $action->handle($entry->fresh(), 'en', $editor->fresh(), 'submit');
-        expect($statuses())->toBe(['en' => 'pending', 'vi' => 'draft']);
+        expect($statuses())->toBe(['en' => 'pending', 'vi' => 'pending']);
 
         $action->handle($entry->fresh(), 'en', $editor->fresh(), 'approve');
         expect($statuses())->toBe(['en' => 'published', 'vi' => 'published'])
             ->and(SiteRoute::query()->where('entry_id', $entry->id)->orderBy('locale')->pluck('locale')->all())->toBe(['en', 'vi']);
+    });
+});
+
+it('changes neither language when an approval finds the default-language address taken', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.submit', 'entries.approve']);
+        SiteLocale::query()->updateOrCreate(['locale' => 'vi'], ['is_default' => true, 'enabled' => true, 'is_public' => true]);
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        activeNewsWorkflow();
+        $action = app(ApplyEntryWorkflowTransition::class);
+        $live = newsPost();
+        $entry = newsPost(slug: 'ban-tin-moi');
+        $entry->translations()->create(['locale' => 'en', 'title' => 'News', 'slug' => 'news', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        foreach ([[$live, 'vi'], [$entry, 'en']] as [$post, $locale]) {
+            $action->handle($post->fresh(), $locale, $editor->fresh(), 'submit');
+        }
+        $action->handle($live->fresh(), 'vi', $editor->fresh(), 'approve');
+        $entry->translations()->where('locale', 'vi')->update(['slug' => 'ban-tin']);
+
+        expect(fn () => $action->handle($entry->fresh(), 'en', $editor->fresh(), 'approve'))->toThrow(RouteConflictException::class)
+            ->and($entry->fresh()->status)->toBe('pending')
+            ->and($entry->translations()->pluck('status')->unique()->all())->toBe(['pending'])
+            ->and(SiteRoute::query()->where('entry_id', $entry->id)->count())->toBe(0);
     });
 });
