@@ -349,8 +349,11 @@ it('checks picked lists in each language, with as many reads for many grids as f
 
         // no post has an English version; the products are drawn in both
         $empty = Str::after(__('entries.pf.picked_posts_empty', ['block' => '|']), '|');
-        $warned = array_filter($checklist->check(['vi' => $many, 'en' => $many]), static fn (array $item): bool => str_contains($item['text'], $empty));
+        $emptyProducts = Str::after(__('entries.pf.picked_products_empty', ['block' => '|']), '|');
+        $items = $checklist->check(['vi' => $many, 'en' => $many]);
+        $of = static fn (string $text): array => array_map(static fn (array $item): string => $item['locale'].$item['index'], array_values(array_filter($items, static fn (array $item): bool => str_contains($item['text'], $text))));
 
-        expect(array_map(static fn (array $item): string => $item['locale'].$item['index'], array_values($warned)))->toBe(['en0', 'en1', 'en2']);
+        expect($of($empty))->toBe(['en0', 'en1', 'en2'])
+            ->and($of($emptyProducts))->toBe([]);
     });
 });

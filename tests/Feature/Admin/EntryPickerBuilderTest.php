@@ -411,3 +411,20 @@ it('finds a member\'s own older post by a common word, however many newer posts 
         expect(array_column(app(EntryPicker::class)->results('truc', [], 'vi'), 'name'))->toBe(['Trục cũ của tôi']);
     });
 });
+
+it('finds an older post of the member\'s categories by a common word, however many newer posts lie outside them', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = epkMember(['entries.create', 'entries.edit.any']);
+        $news = app(CreateTaxonomy::class)->handle('post_cat', null, new TaxonomyData(names: ['vi' => 'Tin riêng']));
+        $mine = epkPost('Trục trong chuyên mục', category: $news->id);
+        $mine->forceFill(['published_at' => now()->subMonth()])->save();
+        DB::table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $user->id, 'taxonomy_id' => $news->id]);
+        app(CategoryScopes::class)->forget();
+        DB::statement("insert into entries (ulid, site_id, type, status, created_at, updated_at, published_at)
+            select 'H' || lpad(g::text, 25, '0'), 1, 'post', 'published', now(), now(), now() - g * interval '1 second' from generate_series(1, ?) as g", [EntryPicker::WALK]);
+        epkCommonWord(epkPost('Ngoài chuyên mục'));
+        Auth::login($user);
+
+        expect(array_column(app(EntryPicker::class)->results('truc', [], 'vi'), 'name'))->toBe(['Trục trong chuyên mục']);
+    });
+});

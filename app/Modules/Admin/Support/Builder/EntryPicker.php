@@ -262,7 +262,8 @@ final class EntryPicker
      * Narrows to the posts whose titles, in any language, hold a word starting with each needle. The word
      * index is never read whole, as in the other title searches (SearchContext): each needle is counted up
      * to GATHER; with the rarest under it only the posts that word names are tested, else the newest WALK
-     * published posts this member may see are.
+     * of the posts $query already allows (its member, plan and document conditions), found among the
+     * newest SCAN published ones (of the member's own, when they see only those).
      *
      * @param  Builder<Entry>  $query
      * @param  list<string>  $needles
@@ -288,10 +289,16 @@ final class EntryPicker
 
         $list = '{'.implode(',', $locales).'}';
         if (SearchContext::walks($counts)) {
-            // the member's own condition goes inside, before the limit: their older posts are not pushed out
-            // by everyone else's newer ones (`entries` in it names the sub-read's own table)
-            [$mine, $mineBindings] = $this->mineSql();
-            $query->whereRaw("entries.id = any (array(select entries.id from entries where entries.site_id = ? and entries.type = 'post' and entries.status = 'published' and entries.deleted_at is null and {$mine} order by entries.published_at desc nulls last, entries.id desc limit ?))", [$site, ...$mineBindings, self::WALK]);
+            // the author condition goes inside, before the limit: a member's older posts are not pushed out by
+            // everyone else's newer ones, and the index finds them. The other conditions have no index of their
+            // own to stop on, so they are tested over a fixed number of posts, never the whole website.
+            $author = $this->onlyAuthor();
+            $own = $author === null ? '' : ' and entries.author_id = ?';
+            $newest = (clone $query)
+                ->whereRaw("entries.id = any (array(select entries.id from entries where entries.site_id = ? and entries.type = 'post' and entries.status = 'published' and entries.deleted_at is null{$own} order by entries.published_at desc nulls last, entries.id desc limit ?))", [$site, ...($author === null ? [] : [$author]), SearchContext::SCAN])
+                ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')
+                ->limit(self::WALK)->select('entries.id')->toBase();
+            $query->whereIn('entries.id', $newest);
         } else {
             [$range, $values] = WordRange::of('w.word', $needles[SearchContext::rarest($counts)]);
             $query->whereRaw("entries.id = any (array(select w.entry_id from entry_search_words w where w.site_id = ? and w.locale = any (?::text[]) and {$range} and w.weight = ?))", [$site, $list, ...$values, SiteSearchWords::TITLE]);
@@ -305,6 +312,14 @@ final class EntryPicker
             $bindings = [...$bindings, ...$values];
         }
         $query->whereRaw('(select '.implode(' and ', $all).' from entry_search_words w where w.site_id = ? and w.entry_id = entries.id and w.locale = any (?::text[]) and w.weight = ?)', [...$bindings, $site, $list, SiteSearchWords::TITLE]);
+    }
+
+    /** The member's id when they see only the posts they wrote. */
+    private function onlyAuthor(): ?int
+    {
+        $user = Auth::user();
+
+        return $user instanceof User && ! $user->can('entries.view') && ! $user->can('entries.edit.any') ? (int) $user->id : null;
     }
 
     /**
@@ -321,12 +336,9 @@ final class EntryPicker
         if ($user->can('entries.view')) {
             return ['true', []];
         }
-        $sql = 'true';
-        $bindings = [];
-        if (! $user->can('entries.edit.any')) {
-            $sql = 'entries.author_id = ?';
-            $bindings[] = (int) $user->id;
-        }
+        $author = $this->onlyAuthor();
+        $sql = $author === null ? 'true' : 'entries.author_id = ?';
+        $bindings = $author === null ? [] : [$author];
         $within = $this->scopes->allowedTaxonomyIds($user);
         if ($within !== null) {
             $sql .= ' and exists (select 1 from entry_taxonomies main where main.site_id = ? and main.entry_id = entries.id and main.position = 0 and main.taxonomy_id = any(?::bigint[]))';

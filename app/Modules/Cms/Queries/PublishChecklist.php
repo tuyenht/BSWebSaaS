@@ -48,9 +48,10 @@ use Illuminate\Support\Facades\DB;
  * What the save already refuses (a type the website does not know, an unsafe link, a malformed button,
  * a block only a slot may hold) cannot be in a stored body, so it is not checked again.
  *
- * At most seven queries, each only when a block needs it, all inside the site's RLS: picture descriptions,
- * forms, categories, addresses, shared blocks, hand-picked posts, hand-picked products (the errors alone: at most three). A link to a place none of the
- * page's own blocks is asks PageAnchors, which may read the shared blocks' bodies and the layout's slots. The
+ * At most eight queries, each only when a block needs it, all inside the site's RLS: picture descriptions,
+ * forms, categories, addresses, shared blocks and their languages (two), hand-picked posts, hand-picked products
+ * (the errors alone: at most four). The website's settings and plan may add their own read, once per request.
+ * A link to a place none of the page's own blocks is asks PageAnchors, which may read the shared blocks' bodies and the layout's slots. The
  * platform's name, which the sample texts carry, may add one read when its shared copy (PlatformBrand) has run out.
  *
  * @phpstan-type Item array{level: 'err'|'warn', locale: string, index: int|null, text: string, at?: string}
@@ -493,8 +494,8 @@ final readonly class PublishChecklist
     }
 
     /**
-     * What the rules need from the database, read once for every language and block: at most seven
-     * queries (three for the errors alone), each only when a block asks.
+     * What the rules need from the database, read once for every language and block: at most eight
+     * queries (four for the errors alone), each only when a block asks.
      *
      * @param  array<string, array<int, array<array-key, mixed>>>  $bodies
      * @return array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>, posts: array<string, list<string>>, products: array<string, true>}

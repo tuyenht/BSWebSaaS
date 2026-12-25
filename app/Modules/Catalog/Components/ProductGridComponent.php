@@ -202,7 +202,7 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
 
     public function drawnKeys(array $keys): array
     {
-        return $keys === [] ? [] : array_values(Cast::strings($this->products([], 'picked', $keys)->pluck('ulid')->all()));
+        return $keys === [] ? [] : Cast::strings($this->products([], 'picked', $keys)->pluck('ulid')->all());
     }
 
     /**
