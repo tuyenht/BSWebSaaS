@@ -12,6 +12,7 @@ use App\Modules\Shared\Ai\Writing\PostVoice;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SiteSearchWords;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Tenancy\Registry\ModuleCatalog;
 use Illuminate\Support\Facades\DB;
@@ -19,14 +20,15 @@ use Illuminate\Support\Str;
 
 /**
  * The website's own posts the writer may learn a manner of writing from. Every read asks the same (open()): a
- * post on the website now and published in the language of the text, no legal document, in a section the plan gives
- * and the member may view, and inside the member's categories when they are limited to some; none for a member who
- * may not see the list of posts. A ulid the browser names that is not such a post, another website's included, is
+ * post visitors can read now, in the language of the text, no legal document, in a section the plan gives and the
+ * member may view, and inside the member's categories when they are limited to some; none for a member who may not
+ * see the list of posts, nor in a language visitors cannot open yet. A ulid the browser names that is not such a post, another website's included, is
  * left out without a word.
  *
  * near() is one statement and reads no body. What it weighs is bounded however many posts the website has: the
- * newest WINDOW, and for each of the topic's words the newest WINDOW with that word in their title
- * (entry_search_words). Every table names the website besides RLS. Runs in the website's context. Holds no state.
+ * newest WINDOW of those on the website in a section open to the member, and for each of the topic's words the newest
+ * WINDOW with that word in their title (entry_search_words). The language and the member's own categories are asked of
+ * these alone: a post past both windows is not offered. Every table names the website besides RLS. Runs in the website's context. Holds no state.
  *
  * @phpstan-type Choice array{ulid: string, title: string, near: bool}
  */
@@ -40,11 +42,18 @@ final readonly class AiVoiceSamples
     /** The words of the topic a title must share to be called near it; all of them when the topic has fewer. */
     private const int NEAR = 2;
 
+    /** The post `e` is on the website now, in no category of `closed` (open()). */
+    private const string LIVE = "e.type = 'post' and e.status = 'published' and e.deleted_at is null
+        and (e.published_at is null or e.published_at <= now()) and (e.expires_at is null or e.expires_at > now())
+        and not exists (select 1 from entry_taxonomies filed where filed.site_id = e.site_id and filed.entry_id = e.id
+            and filed.position = 0 and filed.taxonomy_id = any (array(select id from closed)))";
+
     public function __construct(
         private CurrentSite $site,
         private CategoryScopes $scopes,
         private PlanWrites $plan,
         private EntrySeoSource $source,
+        private SiteLocale $locales,
     ) {}
 
     /**
@@ -57,7 +66,7 @@ final readonly class AiVoiceSamples
      */
     public function near(User $user, string $locale, string $topic, array $ticked = [], ?string $not = null): array
     {
-        $open = $this->open($user);
+        $open = $this->open($user, $locale);
         if ($open === null) {
             return [];
         }
@@ -66,7 +75,7 @@ final readonly class AiVoiceSamples
         [$named, $names] = self::named('e.ulid', $ticked);
         [$kept, $keptNames] = self::named('k.ulid', $ticked);
         $rows = DB::select(
-            'with hits as materialized (
+            $open['with'].', hits as materialized (
                 select h.entry_id as id, count(*) as n
                 from jsonb_array_elements_text(?::jsonb) as needle (word)
                 cross join lateral (
@@ -76,8 +85,8 @@ final readonly class AiVoiceSamples
                 ) h
                 group by h.entry_id order by count(*) desc, h.entry_id desc limit ?
             ), newest as materialized (
-                select l.id from entries l where l.site_id = ? and l.type = \'post\' and l.deleted_at is null
-                order by l.published_at desc nulls last, l.id desc limit ?
+                select e.id from entries e where e.site_id = ? and '.self::LIVE.'
+                order by e.published_at desc nulls last, e.id desc limit ?
             )
             select e.ulid, t.title, coalesce(hits.n, 0) as n
             from entries e
@@ -85,11 +94,11 @@ final readonly class AiVoiceSamples
             left join hits on hits.id = e.id
             where e.site_id = ? and e.id = any (array(
                 select id from hits union select id from newest union select k.id from entries k where k.site_id = ? and '.$kept.'
-            )) and e.ulid <> ? and '.$open[0].'
+            )) and e.ulid <> ? and '.$open['where'].'
             order by case when '.$named.' then 0 else 1 end, coalesce(hits.n, 0) desc, e.published_at desc nulls last, e.id desc limit ?',
             [
-                json_encode($words, JSON_THROW_ON_ERROR), $site, $locale, SiteSearchWords::TITLE, self::WINDOW, self::WINDOW,
-                $site, self::WINDOW, $locale, $site, $site, ...$keptNames, $not ?? '', ...$open[1], ...$names, PostVoice::SAMPLES,
+                ...$open['closed'], json_encode($words, JSON_THROW_ON_ERROR), $site, $locale, SiteSearchWords::TITLE, self::WINDOW, self::WINDOW,
+                $site, self::WINDOW, $locale, $site, $site, ...$keptNames, $not ?? '', ...$open['own'], ...$names, PostVoice::SAMPLES,
             ],
         );
         $found = array_map(static function (mixed $row): array {
@@ -143,15 +152,15 @@ final readonly class AiVoiceSamples
     private function read(User $user, string $locale, array $ulids, string $columns): array
     {
         [$named, $names] = self::named('e.ulid', $ulids);
-        $open = $names === [] ? null : $this->open($user);
+        $open = $names === [] ? null : $this->open($user, $locale);
         if ($open === null) {
             return [];
         }
         $found = [];
         foreach (DB::select(
-            "select {$columns} from entries e join entry_translations t on t.site_id = e.site_id and t.entry_id = e.id and t.locale = ?"
-                ." where e.site_id = ? and {$named} and {$open[0]}",
-            [$locale, $this->site->id(), ...$names, ...$open[1]],
+            "{$open['with']} select {$columns} from entries e join entry_translations t on t.site_id = e.site_id and t.entry_id = e.id and t.locale = ?"
+                ." where e.site_id = ? and {$named} and {$open['where']}",
+            [...$open['closed'], $locale, $this->site->id(), ...$names, ...$open['own']],
         ) as $row) {
             $row = (array) $row;
             $found[Cast::string($row['ulid'] ?? null)] = $row;
@@ -168,14 +177,17 @@ final readonly class AiVoiceSamples
     }
 
     /**
-     * The condition on the post `e` and its text `t`; null for a member who may see no list of posts. A post in no
-     * section is a plain post: `entries.view` answers for it.
+     * What every read asks: `with` names the categories closed to the member (`closed`: those of the sections, with
+     * what lies under them, the website's tree read once as in SectionResolver::categoriesIn()), `where` is the
+     * condition on the post `e` and its text `t`; `closed` and `own` are their bindings. Null for a member who may see
+     * no list of posts and for a language visitors cannot open. A post in no section is a plain post: `entries.view`
+     * answers for it.
      *
-     * @return array{0: string, 1: list<int|string>}|null
+     * @return array{with: string, closed: list<int|string>, where: string, own: list<int|string>}|null
      */
-    private function open(User $user): ?array
+    private function open(User $user, string $locale): ?array
     {
-        if (! $user->can('entries.view')) {
+        if (! $user->can('entries.view') || ! $this->locales->isPublic($locale)) {
             return null;
         }
         $prefixes = array_values(array_filter(
@@ -183,31 +195,30 @@ final readonly class AiVoiceSamples
             static fn (string $prefix): bool => $user->can($prefix.'.view'),
         ));
         $site = $this->site->id();
-        $sql = "e.type = 'post' and e.status = 'published' and e.deleted_at is null and (e.expires_at is null or e.expires_at > now()) and t.status = 'published'"
-            // the categories of the sections that are closed to the member, with those under them (SectionResolver::categoriesIn())
-            .' and not exists (select 1 from entry_taxonomies filed where filed.site_id = ? and filed.entry_id = e.id and filed.position = 0 and filed.taxonomy_id = any (array(
-                with recursive held (id) as (
+        $allowed = $this->scopes->allowedTaxonomyIds($user);
+
+        return [
+            'with' => 'with recursive tree as materialized (
+                    select id, parent_id from taxonomies where site_id = ? and parent_id is not null
+                ), closed (id) as (
                     select csc.taxonomy_id from content_sections cs
                         join content_section_categories csc on csc.site_id = cs.site_id and csc.content_section_id = cs.id
                         where cs.site_id = ? and (cs.key::text in (select jsonb_array_elements_text(?::jsonb))
                             or coalesce(nullif(cs.permission_prefix, \'\'), \'entries\') not in (select jsonb_array_elements_text(?::jsonb)))
                     union
-                    select c.id from held h join taxonomies c on c.site_id = ? and c.parent_id = h.id
-                        where not exists (select 1 from content_section_categories o where o.site_id = c.site_id and o.taxonomy_id = c.id)
-                ) select held.id from held)))';
-        $bindings = [
-            $site, $site,
-            json_encode([LegalDocumentSection::KEY, ...$this->plan->closedSections()], JSON_THROW_ON_ERROR),
-            json_encode($prefixes, JSON_THROW_ON_ERROR),
-            $site,
+                    select below.id from closed join tree below on below.parent_id = closed.id
+                        where not exists (select 1 from content_section_categories own where own.site_id = ? and own.taxonomy_id = below.id)
+                )',
+            'closed' => [
+                $site, $site,
+                json_encode([LegalDocumentSection::KEY, ...$this->plan->closedSections()], JSON_THROW_ON_ERROR),
+                json_encode($prefixes, JSON_THROW_ON_ERROR),
+                $site,
+            ],
+            'where' => self::LIVE." and t.status = 'published'".($allowed === null ? ''
+                : ' and exists (select 1 from entry_taxonomies own where own.site_id = ? and own.entry_id = e.id and own.position = 0 and own.taxonomy_id = any (?::bigint[]))'),
+            'own' => $allowed === null ? [] : [$site, '{'.implode(',', $allowed).'}'],
         ];
-        $allowed = $this->scopes->allowedTaxonomyIds($user);
-        if ($allowed !== null) {
-            $sql .= ' and exists (select 1 from entry_taxonomies own where own.site_id = ? and own.entry_id = e.id and own.position = 0 and own.taxonomy_id = any (?::bigint[]))';
-            $bindings = [...$bindings, $site, '{'.implode(',', $allowed).'}'];
-        }
-
-        return [$sql, $bindings];
     }
 
     /**

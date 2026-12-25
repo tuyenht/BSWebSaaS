@@ -68,8 +68,9 @@ final class PostAnswerReader
     public static function outline(PostBrief $brief, array $answer): PostReading
     {
         $voice = [];
-        if (($brief->voice->samples ?? []) !== []) {
-            $voice = VoiceNotes::read($answer['voice'] ?? null, $brief->brand);
+        $samples = $brief->voice->samples ?? [];
+        if ($samples !== []) {
+            $voice = VoiceNotes::read($answer['voice'] ?? null, $brief->brand, $samples);
             unset($answer['voice']);
         }
         $list = self::fields($answer, ['rows'])['rows'] ?? null;

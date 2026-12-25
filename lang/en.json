@@ -13785,6 +13785,7 @@
     "entries.write_ai.voice_site_on": "The website's style notes are in use. Press to leave them out for this post",
     "entries.write_ai.voice_site_off": "Use the website's style notes for this post",
     "entries.write_ai.voice_near": "closest to the topic",
+    "entries.write_ai.voice_note_invalid": "This note cannot be saved: say only how to write, with no figures, addresses, links, or names of people or other companies.",
     "entries.write_ai.rules": "Writing style",
     "entries.write_ai.rules_help": "on by default so the post does not sound like a machine",
     "entries.write_ai.rule_cliche": "No stock phrases",

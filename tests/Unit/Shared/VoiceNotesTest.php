@@ -71,6 +71,41 @@ it('leaves out a note that holds more than a manner', function (mixed $note): vo
     'no text' => [['Câu ngắn']],
 ]);
 
+it('leaves out a note that opens a sentence with a name the posts hold', function (string $note, string $sample): void {
+    expect(VoiceNotes::read([$note, 'Câu ngắn, rõ ý.'], 'Minh Trí', ['Bài mở đầu.', $sample]))->toBe(['Câu ngắn, rõ ý.']);
+})->with([
+    'a company' => ['Vingroup được nhắc ở đầu bài.', 'Khu đô thị do Vingroup làm chủ đầu tư.'],
+    'a person' => ['Lan thường mở bài bằng câu hỏi.', 'Xưởng của chị Lan ở Củ Chi.'],
+    'a person in the second sentence' => ['Gọi người đọc là Bạn. Tuấn hay kể chuyện.', 'Theo anh Tuấn, sơn phải khô.'],
+    'a name behind a colon' => ['Lan hay kể chuyện.', 'Tác giả: Lan'],
+    'a name in capitals' => ['Vingroup được nhắc ở đầu bài.', 'Dự án của VINGROUP'],
+    'a name behind the brand' => ['Steel hay được nhắc.', 'Minh Trí Steel nhận gia công.'],
+    'letters written apart' => [Normalizer::normalize('Tuấn hay kể chuyện.', Normalizer::FORM_D), 'Theo anh Tuấn, sơn phải khô.'],
+    'a Japanese person' => ['山田は短い文で書く。', '工場長の山田が答えます。'],
+    'a Japanese company in Katakana' => ['トヨタの話から始める。', '今年はトヨタに納めました。'],
+    'Chinese companies' => ['常提到华为和小米。', '我们为华为供货。'],
+]);
+
+it('keeps a note on the manner whose words the posts hold too', function (string $note, string $sample): void {
+    expect(VoiceNotes::read([$note], 'Minh Trí', [$sample]))->toBe([$note]);
+})->with([
+    'a word at the start of a sentence' => ['Câu ngắn, rõ ý.', "Thép tốt. Câu chuyện bắt đầu ở xưởng.\nCâu hỏi hay gặp"],
+    'a word in small letters' => ['Mở bài bằng câu hỏi.', 'Xưởng mở cửa cả tuần.'],
+    'a word of the brand' => ['Minh họa bằng ví dụ gần gũi.', 'Thép do Minh Trí cung cấp.'],
+    'a word of address' => ['Bạn là cách gọi người đọc.', 'Chúc Bạn một ngày vui.'],
+    'a language' => ['Việt hóa từ chuyên môn.', 'Tài liệu tiếng Việt có sẵn.'],
+    'Japanese' => ['「お客様」と呼びかけ、短い文章で丁寧に書く。', 'お客様へ。文章は丁寧に読みます。'],
+    'Chinese' => ['称呼读者为“您”,句子简短。', '读者来信:句子简短,称呼亲切。'],
+]);
+
+it('reads long posts in a time that grows with their length alone', function (string $part): void {
+    $read = static fn (int $times): array => VoiceNotes::read(['Câu ngắn, rõ ý.'], 'Minh Trí', array_fill(0, 3, str_repeat($part, $times)));
+    $start = hrtime(true);
+
+    expect($read(20_000))->toBe(['Câu ngắn, rõ ý.'])
+        ->and((hrtime(true) - $start) / 1e9)->toBeLessThan(5.0);
+})->with(['dots' => '.', 'marks' => '."', 'capitals' => 'Ab ', 'one long word' => 'Aa', 'Han' => '山田', 'spaces' => ' .  ']);
+
 it('keeps eight notes and eighty words at most, each note once', function (): void {
     $note = static fn (int $i): string => 'câu ngắn '.str_repeat('a', $i + 1);
     $long = static fn (int $i): string => trim(str_repeat('rõ ', 29)).' '.str_repeat('b', $i + 1);
@@ -94,6 +129,13 @@ it('reads the notes beside an outline, and never fails the outline for them', fu
     'an object' => [['a' => ['b' => 1]], []],
     'nothing' => [null, []],
 ]);
+
+it('reads the notes of an outline beside the posts they were made from', function (): void {
+    $brief = vntBrief(new PostVoice(samples: ['Khu đô thị do Vingroup làm chủ đầu tư.']));
+    $reading = PostAnswerReader::outline($brief, vntOutline(['voice' => ['Vingroup được nhắc ở đầu bài.', 'Câu ngắn, rõ ý.']]));
+
+    expect($reading->problems)->toBe([])->and($reading->value?->voice)->toBe(['Câu ngắn, rõ ý.']);
+});
 
 it('reads an answer with no notes, and refuses notes nobody asked for, as before', function (): void {
     $learning = vntBrief(new PostVoice(samples: ['Chúng tôi viết câu ngắn.']));

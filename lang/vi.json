@@ -13785,6 +13785,7 @@
     "entries.write_ai.voice_site_on": "Đang dùng ghi chú văn phong của website. Bấm để bỏ cho bài này",
     "entries.write_ai.voice_site_off": "Dùng ghi chú văn phong của website cho bài này",
     "entries.write_ai.voice_near": "gần chủ đề nhất",
+    "entries.write_ai.voice_note_invalid": "Ghi chú này không lưu được: chỉ ghi cách viết, đừng ghi con số, địa chỉ, đường link, tên người hay tên công ty khác.",
     "entries.write_ai.rules": "Chuẩn văn phong",
     "entries.write_ai.rules_help": "bật sẵn để bài viết không nghe như máy đọc",
     "entries.write_ai.rule_cliche": "Bỏ sáo ngữ",

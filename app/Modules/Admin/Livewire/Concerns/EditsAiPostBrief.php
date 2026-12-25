@@ -93,6 +93,9 @@ trait EditsAiPostBrief
     /** Tick or untick a post to learn the manner of writing from. Whether it may be learned from is asked when it is read. */
     public function toggleSample(string $ulid): void
     {
+        if (! $this->choosesVoice()) {
+            return;
+        }
         $form = AiPostBriefForm::read($this->form);
         $ticked = $this->ticked($form);
         $this->form = AiPostBriefForm::read([...$form, 'samples' => in_array($ulid, $ticked, true) ? array_values(array_diff($ticked, [$ulid])) : [...$ticked, $ulid]]);
@@ -101,9 +104,20 @@ trait EditsAiPostBrief
     /** Use the website's own notes on its manner for this post, or leave them; the website's setting stays as it is. */
     public function toggleSiteVoice(): void
     {
+        if (! $this->choosesVoice()) {
+            return;
+        }
         $form = AiPostBriefForm::read($this->form);
         $on = self::siteVoice($form);
         $this->form = $on === null ? $form : [...$form, 'site_voice' => ! $on];
+    }
+
+    /** Whether a signed-in person is at the brief and may write: what the manner is learned from is chosen nowhere else. */
+    private function choosesVoice(): bool
+    {
+        $this->user();
+
+        return $this->step === 'brief' && ! $this->asks && $this->refusal === '';
     }
 
     public function addKeyword(): void

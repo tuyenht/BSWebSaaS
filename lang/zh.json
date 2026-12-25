@@ -13785,6 +13785,7 @@
     "entries.write_ai.voice_site_on": "正在使用网站的文风备注。点击后本文不使用",
     "entries.write_ai.voice_site_off": "本文使用网站的文风备注",
     "entries.write_ai.voice_near": "最接近主题",
+    "entries.write_ai.voice_note_invalid": "无法保存这条备注：只写写作方式，不要写数字、地址、链接、人名或其他公司名称。",
     "entries.write_ai.rules": "文风标准",
     "entries.write_ai.rules_help": "默认开启，避免文章像机器写的",
     "entries.write_ai.rule_cliche": "去除套话",
