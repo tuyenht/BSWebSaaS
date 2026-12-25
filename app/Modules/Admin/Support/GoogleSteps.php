@@ -23,15 +23,17 @@ use Illuminate\Support\Facades\Gate;
  * and at the top of «Google & mạng xã hội». Its tasks:
  *   m — tell Google that the website changed its address: only for a website that moved from one
  *       domain name of its own to another (noteMove), and only while the old name is still its own,
- *       since Google's tool needs it to send visitors on. The member marks it;
+ *       since Google's tool needs it to send visitors on. The member marks it, and the mark holds
+ *       for the address Google was told of: a later change asks again;
  *   v — verify the website with Google Search Console: done once a Google code is saved and on in
  *       «Tích hợp & Theo dõi» (site_settings storefront / verification, SiteVerification);
  *   s — send the sitemap to Google, and g — see the website on Google: the member marks these;
  *   b — add the website to Bing (optional): done once a Bing code is saved and on there.
  * The member's marks and «Ẩn danh sách này» are kept per website (site_settings seo /
- * google_steps: {marks: {s: bool, g: bool, m?: bool}, hidden: bool, moved?: {from: hostname,
- * at: ISO time in UTC}}, the last two of a website that moved); the list may be put away only once
- * v, s, g and, while it shows, m are done, and comes back by itself if one of them is undone.
+ * google_steps: {marks: {s: bool, g: bool}, hidden: bool, moved?: {from: hostname, at: ISO time in
+ * UTC, told?: hostname}}, the last one of a website that moved, `told` the address the member told
+ * Google of); the list may be put away only once v, s, g and, while it shows, m are done, and comes
+ * back by itself if one of them is undone.
  *
  * What the list says, in order: the website runs only on the platform's address (no own domain
  * is its primary one) → «Cần tên miền riêng trước»; «Cho Google tìm thấy website» is off →
@@ -41,7 +43,7 @@ use Illuminate\Support\Facades\Gate;
  * query, the website's own domains in another.
  *
  * @phpstan-type GoogleList array{state: 'nodom'|'hidden'|'list', domain: string|null, old: string|null, sitemap: bool, done: array{m: bool, v: bool, s: bool, g: bool, b: bool}, s_marked: bool, all: bool, n: int, t: int, put_away: bool, kept_away: bool}
- * @phpstan-type Kept array{marks: array{s: bool, g: bool, m?: bool}, hidden: bool, moved?: array{from: string, at: string}}
+ * @phpstan-type Kept array{marks: array{s: bool, g: bool}, hidden: bool, moved?: array{from: string, at: string, told?: string}}
  */
 final class GoogleSteps
 {
@@ -107,9 +109,17 @@ final class GoogleSteps
     public function mark(string $step, bool $done): void
     {
         $this->write(static function (array $kept) use ($step, $done): array {
-            if ($step !== 'm' || isset($kept['moved'])) {
+            if ($step !== 'm') {
                 $kept['marks'][$step] = $done;
+
+                return $kept;
             }
+            ['primary' => $domain, 'others' => $others] = app(SiteDirectory::class)->ownDomainsOf(app(CurrentSite::class)->id());
+            $move = self::move($kept, $domain, $others);
+            if ($move === null || $move['done'] === $done || ! isset($kept['moved'])) {
+                return $kept;
+            }
+            $kept['moved'] = ['from' => $move['old'], 'at' => $kept['moved']['at']] + ($done ? ['told' => (string) $domain] : []);
 
             return $kept;
         });
@@ -117,26 +127,48 @@ final class GoogleSteps
 
     /**
      * The website moved from its own domain $from to its own domain $to: Google is to be told, and what
-     * was marked about the address it left (its sitemap, its results) is to be done again. While an
-     * earlier move is not marked done, the results on Google are still those of the address that move
-     * started from: that one stays the old address as long as it is the website's, and a return to it
-     * leaves nothing to tell. Called inside the transaction of the change, with the site's row locked.
+     * was marked about the address it left (its sitemap, its results) is to be done again. The results
+     * on Google are those of the address it was last told of, or, before the first telling, of the one
+     * the move started from: that is the old address as long as it is the website's, and a return to
+     * it leaves nothing to tell. Called inside the transaction of the change, with the site's row locked.
      */
     public function noteMove(string $from, string $to): void
     {
         $this->write(static function (array $kept) use ($from, $to): array {
             $fresh = ['marks' => ['s' => false, 'g' => false], 'hidden' => false];
-            $first = isset($kept['moved']) && ($kept['marks']['m'] ?? false) === false ? $kept['moved']['from'] : null;
-            if ($first !== null && DomainName::pairKey($first) === DomainName::pairKey($to)) {
+            $known = $kept['moved']['told'] ?? $kept['moved']['from'] ?? null;
+            if ($known !== null && DomainName::pairKey($known) === DomainName::pairKey($to)) {
                 return $fresh;
             }
-            if ($first !== null && in_array($first, app(SiteDirectory::class)->ownDomainsOf(app(CurrentSite::class)->id())['others'], true)) {
-                $from = $first;
+            if ($known !== null && in_array($known, app(SiteDirectory::class)->ownDomainsOf(app(CurrentSite::class)->id())['others'], true)) {
+                $from = $known;
             }
-            $fresh['marks']['m'] = false;
 
             return $fresh + ['moved' => ['from' => $from, 'at' => now()->utc()->toIso8601ZuluString()]];
         });
+    }
+
+    /**
+     * The move the member is asked to tell Google of, for the website's primary domain $domain and its
+     * $others: the old address, and whether Google was told of $domain. Null when there is none, or its
+     * old address is no longer the website's.
+     *
+     * @param  Kept  $kept
+     * @param  list<string>  $others
+     * @return array{old: string, done: bool}|null
+     */
+    private static function move(array $kept, ?string $domain, array $others): ?array
+    {
+        if (! isset($kept['moved']) || $domain === null) {
+            return null;
+        }
+        $told = $kept['moved']['told'] ?? null;
+        $done = $told !== null && DomainName::pairKey($told) === DomainName::pairKey($domain);
+        $old = $done ? $kept['moved']['from'] : ($told ?? $kept['moved']['from']);
+
+        return in_array($old, $others, true) && DomainName::pairKey($old) !== DomainName::pairKey($domain)
+            ? ['old' => $old, 'done' => $done]
+            : null;
     }
 
     /** Put the list away («Ẩn danh sách này») or bring it back. */
@@ -184,19 +216,18 @@ final class GoogleSteps
         $codes = array_column(SiteVerification::tags($value('storefront', 'verification')), 'name');
 
         // Only a domain of the website's own counts; the platform's address is never on Google.
-        $from = $kept['moved']['from'] ?? null;
         ['primary' => $domain, 'others' => $others] = app(SiteDirectory::class)->ownDomainsOf(app(CurrentSite::class)->id());
-        $old = $from !== null && $domain !== null && in_array($from, $others, true) && DomainName::pairKey($from) !== DomainName::pairKey($domain) ? $from : null;
+        $move = self::move($kept, $domain, $others);
 
         $done = [
-            'm' => $old !== null && ($kept['marks']['m'] ?? false),
+            'm' => $move['done'] ?? false,
             'v' => in_array(SiteVerification::PROVIDERS['google']['meta'], $codes, true),
             's' => $kept['marks']['s'],
             'g' => $kept['marks']['g'],
             'b' => in_array(SiteVerification::PROVIDERS['bing']['meta'], $codes, true),
         ];
 
-        return self::withIndexable(['state' => 'list', 'domain' => $domain, 'old' => $old, 'sitemap' => $seo['sitemap'], 'done' => $done, 's_marked' => $done['s'], 'all' => false, 'n' => 0, 't' => 0, 'put_away' => false, 'kept_away' => $kept['hidden']], $seo['indexable']);
+        return self::withIndexable(['state' => 'list', 'domain' => $domain, 'old' => $move['old'] ?? null, 'sitemap' => $seo['sitemap'], 'done' => $done, 's_marked' => $done['s'], 'all' => false, 'n' => 0, 't' => 0, 'put_away' => false, 'kept_away' => $kept['hidden']], $seo['indexable']);
     }
 
     /**
@@ -243,8 +274,8 @@ final class GoogleSteps
             'hidden' => ($value['hidden'] ?? false) === true,
         ];
         if ($from !== '') {
-            $kept['marks']['m'] = ($marks['m'] ?? false) === true;
-            $kept['moved'] = ['from' => $from, 'at' => Cast::string($moved['at'] ?? null)];
+            $told = Cast::string($moved['told'] ?? null);
+            $kept['moved'] = ['from' => $from, 'at' => Cast::string($moved['at'] ?? null)] + ($told !== '' ? ['told' => $told] : []);
         }
 
         return $kept;

@@ -494,6 +494,12 @@ function ggMoved(): void
     ggMakePrimary('anvinh.test');
 }
 
+/** «Đánh dấu đã xong» on the tell-Google task of site 1. */
+function ggTellGoogle(bool $done = true): void
+{
+    app(Tenancy::class)->enter(1, fn () => app(GoogleSteps::class)->mark('m', $done));
+}
+
 /** The markup of the tell-Google task alone. */
 function ggMoveRow(string $html): string
 {
@@ -548,7 +554,7 @@ it('marks the tell-Google task done and undone, and shows its steps only while i
             ->assertDontSee('Cả hai địa chỉ phải cùng một tài khoản Google.');
         expect(ggMoveRow($page->html()))->toContain('data-done="true"')->toContain('Mở Search Console')->not->toContain('<ol');
     });
-    expect(ggStored()['marks'])->toEqual(['s' => false, 'g' => false, 'm' => true]);
+    expect(ggStored()['moved'])->toMatchArray(['from' => 'anvinhgroup.test', 'told' => 'anvinh.test']);
 
     app(Tenancy::class)->enter(1, function () use ($admin, $screen): void {
         Livewire::actingAs($admin)->test($screen)
@@ -556,7 +562,7 @@ it('marks the tell-Google task done and undone, and shows its steps only while i
             ->assertSee('Đã xong 0/4 việc chính.')
             ->assertSee('Mở Cài đặt › Thay đổi địa chỉ.');
     });
-    expect(ggStored()['marks']['m'])->toBeFalse()
+    expect(ggStored()['moved'])->not->toHaveKey('told')
         ->and(ggStored()['moved']['from'])->toBe('anvinhgroup.test');
 })->with(['dashboard' => Dashboard::class, 'settings' => SeoSettings::class]);
 
@@ -593,7 +599,7 @@ it('starts the sitemap and see-on-Google tasks again after a move, and brings a 
 
     ggMakePrimary('anvinh.test');
 
-    expect(ggStored())->toEqual(['marks' => ['s' => false, 'g' => false, 'm' => false], 'hidden' => false, 'moved' => ['from' => 'anvinhgroup.test', 'at' => '2026-12-25T03:04:05Z']])
+    expect(ggStored())->toEqual(['marks' => ['s' => false, 'g' => false], 'hidden' => false, 'moved' => ['from' => 'anvinhgroup.test', 'at' => '2026-12-25T03:04:05Z']])
         // another website is never touched
         ->and(app(Tenancy::class)->enter(2, fn () => SiteSetting::query()->where('key', 'google_steps')->exists()))->toBeFalse();
     $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->assertSee('Đã xong 1/4 việc chính.');
@@ -614,17 +620,49 @@ it('keeps the address a move not yet told to Google started from, while it is th
 
 it('starts from the address just left once the earlier move is marked done', function (): void {
     ggMoved();
-    ggSetting('seo', 'google_steps', ['marks' => ['m' => true] + ggStored()['marks']] + ggStored());
+    ggTellGoogle();
     ggAttach('anvinh-moi.test');
 
     ggMakePrimary('anvinh-moi.test');
     expect(ggStored()['moved']['from'])->toBe('anvinh.test')
-        ->and(ggStored()['marks']['m'])->toBeFalse();
+        ->and(ggStored()['moved'])->not->toHaveKey('told');
 
     // told, then back to where that move started: Google is to be told of that too
-    ggSetting('seo', 'google_steps', ['marks' => ['m' => true] + ggStored()['marks']] + ggStored());
+    ggTellGoogle();
     ggMakePrimary('anvinh.test');
     expect(ggStored()['moved']['from'])->toBe('anvinh-moi.test');
+});
+
+it('asks again when the website goes on to another domain by way of the platform\'s address', function (): void {
+    $admin = ggMember();
+    ggMoved();
+    ggTellGoogle();
+    ggAttach('anvinh-moi.test');
+    ggMakePrimary('a.test');
+    ggMakePrimary('anvinh-moi.test');
+
+    // Google knows the address it was told of, so that one is the old address now
+    $html = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->getContent();
+    expect(ggMoveRow($html))->toContain('data-done="false"')->toContain('>anvinh.test → anvinh-moi.test</p>');
+
+    ggTellGoogle(false); // nothing marked for this address: what Google was told is kept
+    expect(ggStored()['moved'])->toMatchArray(['from' => 'anvinhgroup.test', 'told' => 'anvinh.test']);
+
+    ggTellGoogle();
+    expect(ggStored()['moved'])->toMatchArray(['from' => 'anvinh.test', 'told' => 'anvinh-moi.test']);
+    $html = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->getContent();
+    expect(ggMoveRow($html))->toContain('data-done="true"')->toContain('>anvinh.test → anvinh-moi.test</p>');
+});
+
+it('keeps the mark when only the spelling of the new address changes', function (): void {
+    $admin = ggMember();
+    ggMoved();
+    ggTellGoogle();
+    ggAttach('www.anvinh.test');
+    ggMakePrimary('www.anvinh.test');
+
+    $html = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->getContent();
+    expect(ggMoveRow($html))->toContain('data-done="true"')->toContain('>anvinhgroup.test → www.anvinh.test</p>');
 });
 
 it('has nothing to tell Google when the website goes back before the move was marked done', function (string $back): void {
@@ -683,7 +721,7 @@ it('keeps the tell-Google mark from a member who does not run the settings', fun
     ggMoved();
 
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($member)->test(Dashboard::class)->call('markGoogleStep', 'm', true)->assertForbidden());
-    expect(ggStored()['marks']['m'])->toBeFalse();
+    expect(ggStored()['moved'])->not->toHaveKey('told');
 });
 
 it('writes an odd stored address as text', function (): void {
@@ -696,7 +734,7 @@ it('writes an odd stored address as text', function (): void {
         ->assertSee('<b>x</b>.test → anvinh.test')
         ->assertDontSeeHtml('<b>x</b>');
 
-    ggSetting('seo', 'google_steps', ['moved' => ['from' => ['x']], 'marks' => ['m' => true]]);
+    ggSetting('seo', 'google_steps', ['moved' => ['from' => ['x'], 'told' => 'anvinh.test']]);
     $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->assertSee('Đã xong 0/3 việc chính.');
 });
 
