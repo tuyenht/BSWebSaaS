@@ -11,6 +11,7 @@ use App\Modules\Admin\Support\Settings\ConsentNoticeWords;
 use App\Modules\Admin\Support\Settings\SetConsentPolicyPage;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
@@ -635,19 +636,14 @@ final class ConsentNoticeSettings extends Component
     }
 
     /**
-     * The names of those who published $notices, by user id.
+     * The names of those who published $notices, by user id (SitePersonName; one it does not name is left out).
      *
      * @param  array<ConsentNotice>  $notices
      * @return array<int, string>
      */
     private function authors(array $notices): array
     {
-        $names = [];
-        foreach (DB::table('users')->whereIn('id', array_filter(array_map(fn (ConsentNotice $n): ?int => $n->published_by, $notices)))->pluck('name', 'id') as $id => $name) {
-            $names[Cast::int($id)] = Cast::string($name);
-        }
-
-        return $names;
+        return SitePersonName::named(array_map(fn (ConsentNotice $n): ?int => $n->published_by, $notices), app(CurrentSite::class)->id());
     }
 
     /** Whether $locale holds a colleague's words the member has not had on screen: a compared field still on its old base. */

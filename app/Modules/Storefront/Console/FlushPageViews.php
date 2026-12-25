@@ -7,6 +7,7 @@ namespace App\Modules\Storefront\Console;
 use App\Modules\Shared\Support\SiteTallyFlush;
 use App\Modules\Storefront\Models\PageViewDaily;
 use App\Modules\Storefront\Support\PageViewCounter;
+use App\Modules\Storefront\Support\PageViewStart;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
@@ -18,7 +19,8 @@ use Illuminate\Support\Facades\DB;
  * runs the buffer (--batch websites at a time, nothing lost or written twice, one failing website
  * never stopping the others); this command writes one website's views: summed per calendar day of
  * the website (its own timezone), then added to its rows with ONE upsert inside its tenant context
- * (RLS) — views add up, never overwrite. Scheduled every five minutes (routes/console.php).
+ * (RLS) — views add up, never overwrite. Scheduled every five minutes (routes/console.php). The first
+ * run on an installation also writes down when counting began (PageViewStart), visitors or not.
  *
  * One run at a time: «nothing lost or written twice» holds for a run alone that comes to its end. The
  * schedule keeps to that for 30 minutes, when its overlap lock lapses: a run longer than that can be
@@ -41,6 +43,7 @@ final class FlushPageViews extends Command
     public function handle(Tenancy $tenancy, PageViewCounter $counter, SiteTallyFlush $flush, SiteTime $time): int
     {
         $batch = max(1, is_numeric($this->option('batch')) ? (int) $this->option('batch') : 500);
+        PageViewStart::mark();
 
         ['rows' => $rows, 'sites' => $sites, 'failed' => $failed, 'gone' => $gone] = $flush->run(
             $counter->buffer,

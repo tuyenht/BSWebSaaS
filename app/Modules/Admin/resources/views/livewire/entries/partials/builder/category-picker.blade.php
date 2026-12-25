@@ -16,9 +16,15 @@
     $pickSay = $pickType === \App\Modules\Cms\Support\GridCategoryKey::TYPE ? 'entries.cat_pick_' : 'entries.cat_pick_product_';
     $pickHintId = ($idp ?? '').'cat-'.$i;
     $pickLang = \App\Modules\Admin\Support\Builder\CategoryPicker::languageName($pickLocale);
+    // board 27: an article grid in the builder says what it shows, above the category it speaks of
+    $pickSource = ($grouped ?? false) && $pickType === \App\Modules\Cms\Support\GridCategoryKey::TYPE ? $pickHintId.'-source' : null;
+    $pickDescribed = implode(' ', array_filter([$pickSource, $pickWarn || $pickGone || $pickOptions === [] ? $pickHintId : null]));
 @endphp
 <label class="flex min-w-0 flex-col gap-1.5 text-body font-medium text-text">{{ \App\Modules\Admin\Support\Builder\PropLabel::for($pickType === \App\Modules\Cms\Support\GridCategoryKey::TYPE ? 'taxonomy_slug' : 'taxonomy_key') }}
-    <select wire:model.live="blocks.{{ $i }}.props.taxonomy_key" class="field block w-full rounded border border-border-input bg-surface px-3 font-normal text-text transition-colors focus:border-primary-text"@if ($pickWarn || $pickGone || $pickOptions === []) aria-describedby="{{ $pickHintId }}"@endif>
+    @if ($pickSource !== null)
+        <span id="{{ $pickSource }}" class="text-caption font-normal text-text-muted">{{ __('entries.pb.src_hint_posts') }}</span>
+    @endif
+    <select wire:model.live="blocks.{{ $i }}.props.taxonomy_key" class="field block w-full rounded border border-border-input bg-surface px-3 font-normal text-text transition-colors focus:border-primary-text"@if ($pickDescribed !== '') aria-describedby="{{ $pickDescribed }}"@endif>
         <option value="">{{ __($pickSay.'none') }}</option>
         @if ($pickGone)
             <option value="{{ $pickValue }}">{{ __($pickSay.'gone') }}</option>
