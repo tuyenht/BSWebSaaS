@@ -1297,21 +1297,25 @@ export function proseAreas(root) {
         }
     };
 
-    const lineText = (el) => el.textContent.replace(/\s+/g, ' ').trim();
+    // the engine keeps invisible characters of its own in the text: they are no part of a line or a place in it
+    const seen = (text) => text.replace(/\uFEFF/g, '');
+    const lineText = (el) => seen(el.textContent).replace(/\s+/g, ' ').trim();
     const leaveSpot = (st) => {
         const r = st.saved;
         const line = around(st, PV_LINE);
+        spot = null;
         if (!r || !line || !line.contains(r.startContainer)) {
             return;
         }
         const upTo = r.cloneRange();
         upTo.setStart(line, 0);
         upTo.setEnd(r.startContainer, r.startOffset);
+        const before = upTo.cloneContents();
         spot = {
             target: st.card.querySelector('[data-pv-sync]')?.getAttribute('wire:model'),
             line: [...st.body.querySelectorAll(PV_LINE)].indexOf(line),
             text: lineText(line),
-            at: upTo.toString().length,
+            at: seen(before.textContent).length + before.querySelectorAll('br').length,   // a break counts as one
         };
     };
     // the caret where it was left; the line must still say the same, or another text is in this field now
@@ -1323,14 +1327,28 @@ export function proseAreas(root) {
         }
         const r = document.createRange();
         r.selectNodeContents(line);
+        r.collapse(false);
         let left = spot.at;
-        const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
         for (let node = walk.nextNode(); node; node = walk.nextNode()) {
-            if (left <= node.length) {
-                r.setStart(node, left);
-                break;
+            if (node.nodeName === 'BR') {
+                if (left === 0) {
+                    r.setStartBefore(node);
+                    break;
+                }
+                left--;
+            } else if (node.nodeType === 3) {
+                const length = seen(node.data).length;
+                if (left <= length) {
+                    let i = 0;
+                    for (let n = left; n > 0; i++) {
+                        n -= node.data[i] === '\uFEFF' ? 0 : 1;
+                    }
+                    r.setStart(node, i);
+                    break;
+                }
+                left -= length;
             }
-            left -= node.length;
         }
         r.collapse(true);
         st.editor.s.selectRange(r);

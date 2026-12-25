@@ -891,6 +891,40 @@ test('from the panel to the large editor and back the caret stays where it was, 
     f.end();
 });
 
+test('a place beside a break stays on its side, and the marks the engine keeps in the text do not count', () => {
+    window.Element.prototype.scrollIntoView ??= () => {};
+    const f = form({ large: true, texts: ['<p>sáu<br>bảy<br><br>tám</p>'] });
+    f.show();
+    f.show('large');
+    const [here, there] = ['panel', 'large'].map((view) => f.body(0, view).querySelector('p'));
+    here.firstChild.data = 'sá\uFEFFu';
+    const leave = (node, offset) => {
+        f.body().focus();
+        window.getSelection().collapse(node, offset);
+        doc.dispatchEvent(new window.Event('selectionchange'));
+        f.body().blur();
+        f.focus('large', 0);
+        const r = window.getSelection().getRangeAt(0);
+        f.body(0, 'large').blur();
+        f.focus();
+        f.body().blur();
+
+        return [r.startContainer, r.startOffset];
+    };
+    assert.deepEqual(leave(here.firstChild, 4), [there.firstChild, 3]);
+    assert.deepEqual(leave(here.childNodes[2], 0), [there.childNodes[2], 0]);
+    assert.deepEqual(leave(here, 4), [there, 4]);
+    assert.deepEqual(leave(here.lastChild, 3), [there.lastChild, 3]);
+    // everything chosen is no place in a line: the one before it is not gone back to
+    f.body().focus();
+    window.getSelection().selectAllChildren(f.body());
+    doc.dispatchEvent(new window.Event('selectionchange'));
+    f.body().blur();
+    f.focus('large', 0);
+    assert.equal(window.getSelection().anchorNode, f.body(0, 'large'));
+    f.end();
+});
+
 test('words an earlier answer wrote over are put back and sent, though the area is not on screen', () => {
     const f = form();
     f.show();

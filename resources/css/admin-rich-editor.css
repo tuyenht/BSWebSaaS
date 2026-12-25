@@ -993,6 +993,10 @@
 .tx--large {
     margin-bottom: 1.25rem;
 }
+/* a line brought into view stops below the bar that stays */
+.tx--large .jodit-wysiwyg :is(p, li, h2, h3, h4) {
+    scroll-margin-top: calc(var(--spacing-control) + 16px);
+}
 .tx--large .tx__bar {
     position: sticky;
     top: 0;
