@@ -127,7 +127,7 @@ it('refuses arguments that are no object', function (string $arguments): void {
 })->with(['a word' => '"page"', 'a list' => '["page"]', 'nothing' => 'null']);
 
 it('refuses a field it does not have, by name', function (string $tool, array $arguments, string $named): void {
-    expect(mcpRefused(mcpTool($this->token, $tool, $arguments), 'fields_invalid'))->toContain($named);
+    expect(mcpToolRefused(mcpTool($this->token, $tool, $arguments), 'fields_invalid'))->toContain($named);
 })->with([
     'a website' => ['get_website', ['site_id' => 2], 'site_id'],
     'a person' => ['list_imported', ['kind' => 'page', 'user' => 1], 'user'],
@@ -135,7 +135,7 @@ it('refuses a field it does not have, by name', function (string $tool, array $a
 ]);
 
 it('refuses a value of the wrong type or shape, by its field and without the value', function (array $arguments): void {
-    $said = mcpRefused(mcpTool($this->token, 'list_imported', $arguments), 'fields_invalid');
+    $said = mcpToolRefused(mcpTool($this->token, 'list_imported', $arguments), 'fields_invalid');
 
     expect($said)->toContain((string) array_key_first($arguments))->not->toContain('wrong-value');
 })->with([
@@ -154,7 +154,7 @@ it('refuses a value of the wrong type or shape, by its field and without the val
 it('runs no tool while the website is paused, though the connection is live', function (string $tool): void {
     mcpToolsSite('paused');
     mcpCall($this->token)->assertOk();
-    expect(mcpRefused(mcpTool($this->token, $tool), 'website_closed'))->toContain(__('mcp.tool.website_closed', [], 'vi'));
+    expect(mcpToolRefused(mcpTool($this->token, $tool), 'website_closed'))->toContain(__('mcp.tool.website_closed', [], 'vi'));
 
     mcpToolsSite('provisioning');
     mcpAnswer(mcpTool($this->token, $tool));
@@ -182,7 +182,7 @@ it('limits the calls of one person and of one website', function (string $key, i
     RateLimiter::increment($key.($key === 'mcp-tool-person:' ? $this->user->id : $grant->site_id), amount: $most - 1);
 
     mcpAnswer(mcpTool($this->token, 'get_website'));
-    expect(mcpRefused(mcpTool($this->token, 'get_website'), 'busy'))->toMatch('/next: wait \d+ seconds, then/')->not->toContain(':seconds');
+    expect(mcpToolRefused(mcpTool($this->token, 'get_website'), 'busy'))->toMatch('/next: wait \d+ seconds, then/')->not->toContain(':seconds');
     mcpCall($this->token)->assertOk();
 })->with([
     'person' => ['mcp-tool-person:', CallLimits::PER_PERSON],
@@ -201,7 +201,7 @@ it('answers a fault with its code alone, and logs it without its words', functio
         $said = mcpTool($this->token, 'list_imported');
     }));
 
-    expect(mcpRefused($said, 'fault'))->not->toContain('select')->not->toContain('/srv')->not->toContain('import_items')
+    expect(mcpToolRefused($said, 'fault'))->not->toContain('select')->not->toContain('/srv')->not->toContain('import_items')
         ->and($log)->toContain('"outcome":"fault"')->toContain('RuntimeException')->not->toContain('/srv/secret')
         ->and(app(CurrentSite::class)->hasId())->toBeFalse()
         ->and(DB::transactionLevel())->toBe(0);
@@ -211,10 +211,10 @@ it('speaks the language of the person, Vietnamese when they chose none', functio
     mcpToolsSite('paused');
     foreach (['en', 'ja', 'zh'] as $language) {
         $this->user->forceFill(['preferences' => ['locale' => $language]])->save();
-        expect(mcpRefused(mcpTool($this->token, 'get_website'), 'website_closed'))->toContain(__('mcp.tool.website_closed', [], $language));
+        expect(mcpToolRefused(mcpTool($this->token, 'get_website'), 'website_closed'))->toContain(__('mcp.tool.website_closed', [], $language));
     }
     $this->user->forceFill(['preferences' => []])->save();
-    expect(mcpRefused(mcpTool($this->token, 'get_website'), 'website_closed'))->toContain(__('mcp.tool.website_closed', [], 'vi'));
+    expect(mcpToolRefused(mcpTool($this->token, 'get_website'), 'website_closed'))->toContain(__('mcp.tool.website_closed', [], 'vi'));
 });
 
 it('logs one line for a call: names and numbers, no address', function (): void {
@@ -393,7 +393,7 @@ it('refuses a cursor changed on the way or made for another website or list', fu
     $own = mcpAnswer(mcpTool($this->token, 'list_imported'))['cursor'];
 
     foreach ([$theirs, substr($own, 0, -6).'AAAAA=', encrypt('mcp-cursor|list_imported|1|5'), app('encrypter')->encryptString('1'), app('encrypter')->encryptString('mcp-cursor|other|1|5')] as $cursor) {
-        expect(mcpRefused(mcpTool($this->token, 'list_imported', ['cursor' => $cursor]), 'fields_invalid'))->toContain('cursor');
+        expect(mcpToolRefused(mcpTool($this->token, 'list_imported', ['cursor' => $cursor]), 'fields_invalid'))->toContain('cursor');
     }
     expect(mcpAnswer(mcpTool($this->token, 'list_imported', ['cursor' => $own]))['items'])->toHaveCount(1);
 });

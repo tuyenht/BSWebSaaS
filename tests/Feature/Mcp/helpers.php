@@ -293,7 +293,7 @@ function mcpAnswer(TestResponse $said): array
 }
 
 /** The text of a refused call: `code: sentence`, then `next: …`. */
-function mcpRefused(TestResponse $said, string $code): string
+function mcpToolRefused(TestResponse $said, string $code): string
 {
     $said->assertOk()->assertJsonPath('result.isError', true)->assertJsonMissingPath('result.structuredContent');
     $text = $said->json('result.content.0.text');

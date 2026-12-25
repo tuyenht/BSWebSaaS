@@ -34,7 +34,7 @@ it('answers each website with its own rows only, refused calls between them too'
 
     foreach (['A', 'B', 'B', 'A', 'x', 'B', 'A', 'x', 'A', 'B'] as $name) {
         if ($name === 'x') {
-            mcpRefused(mcpTool($tokens['A'], 'list_imported', ['cursor' => 'no-cursor']), 'fields_invalid');
+            mcpToolRefused(mcpTool($tokens['A'], 'list_imported', ['cursor' => 'no-cursor']), 'fields_invalid');
             mcpTool($tokens['A'], 'list_imported', ulid: MCP_SITE_B)->assertUnauthorized();
         } else {
             $list = mcpAnswer(mcpTool($tokens[$name], 'list_imported', ulid: $ulids[$name]));

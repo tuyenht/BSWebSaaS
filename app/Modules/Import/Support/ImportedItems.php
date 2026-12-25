@@ -96,10 +96,10 @@ final readonly class ImportedItems
 
         $here = [];
         foreach ($rows as $row) {
-            $entry = $found[$row->entry_id] ?? null;
-            if ($entry === null) {
+            if ($row->entry_id === null || ! isset($found[$row->entry_id])) {
                 continue;
             }
+            $entry = $found[$row->entry_id];
             $text = $texts[$row->entry_id][$row->locale] ?? null;
             $status = Cast::string($entry->status);
             $here[$row->id] = [
