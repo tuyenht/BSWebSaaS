@@ -52,7 +52,8 @@ function pspUrl(string $path): string
 /** An operator with the authenticator app holding the platform role $role (super_admin, support, billing). */
 function pspOperator(string $role): User
 {
-    $user = User::factory()->withAuthenticatorApp()->create(['name' => 'Nhân viên']);
+    // an address with no letters before the @: the factory's own holds any two letters now and then, and staff are found by it
+    $user = User::factory()->withAuthenticatorApp()->create(['name' => 'Nhân viên', 'email' => hrtime(true).'@example.com']);
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
     RateLimiter::clear(QuickSearchController::limiterKey($user->id));
