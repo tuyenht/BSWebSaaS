@@ -263,7 +263,7 @@ final class PostFigures
      * «2 tháng 11, 12» and «3 tháng 10, 11 và 12» are months where the list ends or goes on, or one of these words
      * follows, or «trong» stands before; with any other word («2 tháng 9, 10 khách», «30 tháng 6, 8h») it is a day, and a number of its own.
      */
-    private const string MONTHS_LISTED = '(?<=(?<!\d)[23]\stháng\s|hai\stháng\s|ba\stháng\s)\d{1,2}(?:,|\s+và(?=\s))\s*(?:0?[1-9]|1[0-2])(?![\d%]|[.,:\/]\d)(?:'.SpokenNumbers::DAYS_END.'|(?<=trong\s[23]\stháng\s\d\svà\s\d|trong\s[23]\stháng\s\d,\s\d|trong\s[23]\stháng\s\d{2}\svà\s\d{2}|trong\s[23]\stháng\s\d{2},\s\d{2}|trong\s[23]\stháng\s\d\svà\s\d{2}|trong\s[23]\stháng\s\d,\s\d{2})|(?=(?:,|\s+và)\s+\d|\s+(?:cho|để|với|khi|thì|là|được|sẽ|đều|này|tới|sau|của|tại|ở|giảm|giá|cuối|năm\s+(?:nay|sau|tới|trước|ngoái|\d{4}))(?![\p{L}\p{M}])))';
+    private const string MONTHS_LISTED = '(?<=(?<!\d)[23]\stháng\s|hai\stháng\s|ba\stháng\s)\d{1,2}(?:,|\s+và(?=\s))\s*(?:0?[1-9]|1[0-2])(?![\d%]|[.,:\/]\d|\s*(?:[\-–—\x7E]|(?:đến|tới)\s)\s*\d)(?:'.SpokenNumbers::DAYS_END.'|(?<=trong\s[23]\stháng\s\d\svà\s\d|trong\s[23]\stháng\s\d,\s\d|trong\s[23]\stháng\s\d{2}\svà\s\d{2}|trong\s[23]\stháng\s\d{2},\s\d{2}|trong\s[23]\stháng\s\d\svà\s\d{2}|trong\s[23]\stháng\s\d,\s\d{2})|(?=(?:,|\s+và)\s+\d|\s+(?:cho|để|với|khi|thì|là|được|sẽ|đều|này|tới|sau|của|tại|ở|giảm|giá|cuối|năm\s+(?:nay|sau|tới|trước|ngoái|\d{4}))(?![\p{L}\p{M}])))';
 
     /** Behind a month that is one; UNIT stands for unitPattern(), and the year may follow («30 tháng 4 năm nay»). */
     private const string MEASURES_NOTHING = '(?:(?=\s+(?:năm|giờ\s+vàng|ngày\s+(?:nào|này|mai))(?![\p{L}\p{M}]))|(?!'.self::SCALED.'|'.self::COUNTED.'|\s?%|UNIT))';
@@ -480,6 +480,17 @@ final class PostFigures
                     $values[SpokenNumbers::number($m[2])][self::SAID_MONTHS] = true;
                 }
             }
+            // «2 tháng 11 và 12» may be two months or a day and a number, whichever the words around it say: both are held
+            preg_match_all('/(?<![\p{L}\p{M}\d.,\/])(2|3|hai|ba)\s+tháng\s+(1[0-2]|0?[1-9])(?:,\s*|\s+và\s+)(1[0-2]|0?[1-9])(?![\p{L}\p{M}\d%]|[.,:\/]\d)/iu', $plain, $listed, PREG_SET_ORDER);
+            foreach ($listed as [$all, $count, $first, $second]) {
+                foreach (self::date('dm', [$all, $count, $first]) as [$value]) {
+                    $values[$value][self::SAID] = true;
+                }
+                $values[SpokenNumbers::number($count)][self::SAID_MONTHS] = true;
+                foreach ([(int) $first, (int) $second] as $month) {
+                    $values[$month][self::SAID] = $values['month '.$month][self::SAID] = true;
+                }
+            }
             $left = $plain; // «5 tháng chín» holds the 9 of «5 tháng 9», «trong tháng ba người» may be three men
             foreach (self::take($left, '/(?|\d\s+tháng\s+('.SpokenNumbers::MONTH.')|tháng\s+('.SpokenNumbers::MONTH.')(?=\s+(?:bên|người)(?![\p{L}\p{M}])))/iu') as [, $m]) {
                 $values[SpokenNumbers::number($m[1])][self::SAID] = true;
@@ -530,6 +541,7 @@ final class PostFigures
                     || (isset($units[self::DATE]) && ($unit !== self::BOUND || ctype_digit($value)))
                     || ($unit !== self::BOUND && $large && isset($units['vnd'])),
                 self::HOURS => isset($units['hour']),
+                self::DATE => ! $sure && isset($units[self::SAID]),
                 'month' => ! $sure && (isset($units[self::SAID_MONTHS]) || isset($units[self::SAID_NEAR])),
                 self::SAID_MONTHS => isset($units['month']),
                 self::SAID => array_intersect_key($units, [self::ALONE => 1, self::BOUND => 1, self::EACH => 1, self::DATE => 1]) !== [],
