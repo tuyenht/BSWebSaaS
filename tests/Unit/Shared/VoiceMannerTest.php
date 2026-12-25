@@ -163,9 +163,11 @@ it('puts the learned words and rhythm before a rule ticked beforehand, never bef
     expect(str_ends_with((string) $line, 'they come first.'))->toBe($first);
 })->with([
     'the reader\'s name, ticked beforehand' => [PostKind::Blog, StyleRule::WeAndYou, [VoiceManner::ReaderAnhChi], true],
+    'the writer\'s name, ticked beforehand' => [PostKind::Page, StyleRule::WeAndYou, [VoiceManner::WriterMinh], true],
     'the sentences, ticked beforehand' => [PostKind::News, StyleRule::VariedSentences, [VoiceManner::SentencesShort], true],
     'the reader\'s name, ticked by the person' => [PostKind::News, StyleRule::WeAndYou, [VoiceManner::ReaderAnhChi], false],
     'nothing learned of it' => [PostKind::Blog, StyleRule::WeAndYou, [VoiceManner::SentencesShort], false],
     'no manner' => [PostKind::Blog, StyleRule::WeAndYou, [], false],
+    'a hard rule' => [PostKind::Blog, StyleRule::NoHype, [VoiceManner::WriterMinh, VoiceManner::ReaderAnhChi, VoiceManner::SentencesShort], false],
     'short paragraphs' => [PostKind::News, StyleRule::ShortParagraphs, [VoiceManner::ParagraphsLong], false],
 ]);

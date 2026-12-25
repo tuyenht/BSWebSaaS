@@ -67,8 +67,9 @@ final readonly class AiSiteVoice
 
     /**
      * A note as it is kept, on one line; null for one that shows nothing, is no plain text, or holds a link, an
-     * e-mail address, a phone number, a digit, a price or a share in words, or the name of an AI service. Any other
-     * count in words is no figure here («hai câu», «ba phút»). Its length is the caller's to ask.
+     * e-mail address, a phone number, a figure or the name of an AI service. In words a figure is what PostFigures
+     * reads as one: a small count passes («hai câu»), a larger one, a price, a share or a length of time does not.
+     * Its length is the caller's to ask.
      */
     public static function note(string $note): ?string
     {
@@ -78,7 +79,7 @@ final readonly class AiSiteVoice
         }
         foreach (PostFigures::unsupported('', [$text]) as $figure) {
             // without a digit, the name of a standard or a certificate is a word like any other here
-            if (! in_array($figure->kind, [FigureKind::Standard, FigureKind::Certificate, FigureKind::Amount, FigureKind::Number], true)) {
+            if (! in_array($figure->kind, [FigureKind::Standard, FigureKind::Certificate], true)) {
                 return null;
             }
         }
