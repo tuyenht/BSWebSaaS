@@ -363,11 +363,39 @@ it('names the icon the website draws for a missing or unknown value, and keeps t
         expect(substr_count($c->html(), 'aria-label="Chọn biểu tượng: '.__('entries.icon_name.link').'"'))->toBeGreaterThanOrEqual(2)
             ->and($c->html())->toContain('aria-label="Chọn biểu tượng: '.__('entries.icon_none').'"')
             ->not->toContain('aria-label="Chọn biểu tượng: Chọn biểu tượng"');
-        // one search box, there before any set of icons is, so the dialog can open on it
-        expect(preg_match_all('/<input\b[^<]*\sdata-icon-search/', $c->html()))->toBe(1)
+        // one search box in each of the two dialogs (a list's icon, a button's), there before any set of icons
+        // is, so the dialog can open on it
+        expect(preg_match_all('/<input\b[^<]*\sdata-icon-search/', $c->html()))->toBe(2)
             // the icon in use is named under the grid, for a finger as for a mouse
-            ->and(substr_count($c->html(), 'data-icon-now'))->toBe(count([BlockIcons::FEATURES, BlockIcons::LINKS]))
+            ->and(substr_count($c->html(), 'data-icon-now'))->toBe(count([BlockIcons::FEATURES, BlockIcons::LINKS, BlockIcons::BUTTONS]))
             ->and($c->html())->not->toMatch('/<template x-if="pick[^>]*>\s*<div[^>]*>\s*<input/');
+    });
+});
+
+it('names the ✕ of each icon dialog after its own title, the title as tall as the ✕', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $dialogs = [];
+        preg_match_all('/data-icon-dialog="(\w+)".*?<h2[^>]*>(.*?)<\/h2>.*?aria-label="([^"]*)"/s', pickerBuilder()->html(), $found, PREG_SET_ORDER);
+        foreach ($found as [, $kind, $title, $close]) {
+            expect($title)->toContain('min-h-control')->toContain('items-center');
+            $dialogs[$kind] = [trim(strip_tags($title)), $close];
+        }
+
+        expect($dialogs)->toBe([
+            'list' => ['Chọn biểu tượng', 'Đóng hộp Chọn biểu tượng'],
+            'button' => ['Biểu tượng trên nút', 'Đóng hộp Biểu tượng trên nút'],
+        ]);
+    });
+});
+
+it('fills the place in use of a button\'s icon, and offers a list\'s icons no place', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $html = pickerBuilder()->html();
+        preg_match_all('/<button type="button" class="([^"]*)"\s+data-icon-pos="(\w+)"/', $html, $found);
+
+        expect($found[2])->toBe(BlockIcons::POSITIONS)
+            ->and($found[1])->each->toContain('aria-pressed:bg-primary-soft')
+            ->and(strpos($html, 'data-icon-pos='))->toBeGreaterThan((int) strpos($html, 'data-icon-dialog="button"'));
     });
 });
 
@@ -408,6 +436,13 @@ it('draws and names every icon it offers, in every admin language', function ():
                 expect(trans()->has('entries.icon_name.'.$glyph, $locale, false))->toBeTrue("{$glyph} {$locale}")
                     ->and(trans()->has('entries.icon_words.'.$glyph, $locale, false))->toBeTrue("{$glyph} {$locale}");
             }
+        }
+    }
+    // a button's glyphs are named by the icon list's words, or by the menus' picker's
+    foreach (BlockIcons::glyphs(BlockIcons::BUTTONS) as $glyph) {
+        expect(view('theme::partials.sf-icon', ['name' => $glyph])->render())->toContain('<svg');
+        foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
+            expect(trans()->has('entries.icon_name.'.$glyph, $locale, false) || trans()->has('menus.icon_'.$glyph, $locale, false))->toBeTrue("{$glyph} {$locale}");
         }
     }
     preg_match_all("/^    '([a-z]+)' => '</m", (string) file_get_contents(base_path('themes/default/partials/icon.blade.php')), $drawn);
