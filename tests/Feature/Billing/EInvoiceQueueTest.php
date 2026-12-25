@@ -542,29 +542,63 @@ it('requests the one original of a paid order once its customer\'s invoice detai
         ->and(DB::table('einvoices')->count())->toBe(1);
 });
 
-it('reads the staff queue requested first then failed, oldest first, a page at a time by a cursor that names no bigint id', function (): void {
+/** Invoice $ulid was requested at $at (frozen by its guard, so it is planted with the checks switched off, privileged role only). */
+function eiqRequestedAt(string $ulid, CarbonImmutable $at): void
+{
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($ulid, $at): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('einvoices')->where('ulid', $ulid)->update(['created_at' => $at]);
+    });
+}
+
+it('reads the staff queue oldest first over both statuses, a page at a time by a cursor that names no bigint id', function (): void {
+    DB::connection('pgsql_admin')->table('sites')->insert(['ulid' => 'SITEC000000000000000000001', 'tenant_id' => 1, 'code' => 'cccccc', 'name' => 'C', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
     $staff = eiqStaff();
+    [$firstOrder, $first] = eiqPaid($staff, 'FTEIQ14');
     $this->issuer->issueNext(new EInvoiceResult(EInvoiceStatus::Failed, errorCode: 'ERR_1'));
-    [$failedOrder, $failed] = eiqPaid($staff, 'FTEIQ14');
-    [$requestedOrder, $requested] = eiqPaid($staff, 'FTEIQ15', 'SITEB000000000000000000001');
+    [$failedOrder, $failed] = eiqPaid($staff, 'FTEIQ15', 'SITEB000000000000000000001');
+    [, $last] = eiqPaid($staff, 'FTEIQ16', 'SITEC000000000000000000001');
     $queue = app(InvoiceQueue::class);
+    $walk = function () use ($queue, $staff): array {
+        $seen = [];
+        $after = null;
+        do {
+            $page = $queue->page($staff, $after, 1);
+            $seen = [...$seen, ...array_column($page['rows'], 'invoice')];
+            $after = $page['next'];
+        } while ($after !== null && count($seen) < 10);
 
-    $first = $queue->page($staff, null, 1);
-    $second = $queue->page($staff, $first['next'], 1);
-    $whole = $queue->page($staff);
+        return $seen;
+    };
 
-    expect(array_column($first['rows'], 'invoice'))->toBe([$requested])
-        ->and($first['rows'][0])->toMatchArray(['kind' => 'original', 'status' => 'requested', 'code' => $requestedOrder->code, 'amount_vnd' => $requestedOrder->amountVnd, 'buyer_name' => 'Nguyễn Văn An'])
-        ->and($first['next'])->toBe('requested:'.$requested)
-        ->and(array_column($second['rows'], 'invoice'))->toBe([$failed])
-        ->and($second['rows'][0])->toMatchArray(['status' => 'failed', 'code' => $failedOrder->code])
-        ->and($second['next'])->toBeNull()
-        ->and(array_column($whole['rows'], 'invoice'))->toBe([$requested, $failed])
-        ->and($whole['next'])->toBeNull();
+    $one = $queue->page($staff, null, 1);
+    $two = $queue->page($staff, $one['next'], 1);
+    expect($one['rows'][0])->toMatchArray(['invoice' => $first, 'kind' => 'original', 'status' => 'requested', 'code' => $firstOrder->code, 'amount_vnd' => $firstOrder->amountVnd, 'buyer_name' => 'Nguyễn Văn An', 'of' => null, 'waiting' => null])
+        ->and($one['next'])->toBe($first)
+        ->and($two['rows'][0])->toMatchArray(['invoice' => $failed, 'status' => 'failed', 'code' => $failedOrder->code])
+        ->and($walk())->toBe([$first, $failed, $last])
+        ->and(array_column($queue->page($staff)['rows'], 'invoice'))->toBe([$first, $failed, $last])
+        ->and($queue->page($staff)['next'])->toBeNull()
+        ->and($queue->count($staff))->toBe(3);
 
-    eiqRecord($staff, $requested);
-    expect(array_column($queue->page($staff)['rows'], 'invoice'))->toBe([$failed])
-        ->and(fn () => $queue->page($staff, 'issued:'.$requested))->toThrow(InvalidArgumentException::class);
+    // requested at the same moment: in the order they were made, none twice and none left out
+    $moment = CarbonImmutable::now()->subDay();
+    foreach ([$first, $failed, $last] as $ulid) {
+        eiqRequestedAt($ulid, $moment);
+    }
+    expect($walk())->toBe([$first, $failed, $last]);
+    eiqRequestedAt($failed, $moment->subSecond());
+    expect($walk())->toBe([$failed, $first, $last]);
+
+    eiqRecord($staff, $first);
+    expect($walk())->toBe([$failed, $last])
+        ->and($queue->count($staff))->toBe(2)
+        // still read by its ulid once it left the queue, and where the cursor stood on it the page goes on
+        ->and($queue->invoice($staff, $first))->toMatchArray(['invoice' => $first, 'status' => 'issued'])
+        ->and(array_column($queue->page($staff, $first)['rows'], 'invoice'))->toBe([$last])
+        ->and($queue->invoice($staff, '01JNOTANINVOICE00000000000'))->toBeNull()
+        ->and($queue->invoice($staff, "x' or 1=1"))->toBeNull()
+        ->and(fn () => $queue->page($staff, 'requested:'.$last))->toThrow(InvalidArgumentException::class);
 });
 
 it('refuses anyone without the right to manage billing, and anyone in a support session, changing nothing', function (): void {
@@ -584,7 +618,9 @@ it('refuses anyone without the right to manage billing, and anyone in a support 
     foreach ($writes as $write) {
         expect(fn () => $write($member))->toThrow(AuthorizationException::class);
     }
-    expect(fn () => app(InvoiceQueue::class)->page($member))->toThrow(AuthorizationException::class);
+    expect(fn () => app(InvoiceQueue::class)->page($member))->toThrow(AuthorizationException::class)
+        ->and(fn () => app(InvoiceQueue::class)->invoice($member, $invoice))->toThrow(AuthorizationException::class)
+        ->and(fn () => app(InvoiceQueue::class)->count($member))->toThrow(AuthorizationException::class);
 
     eiqSupportSession($staff);
     foreach ($writes as $write) {
