@@ -574,13 +574,6 @@ document.addEventListener('alpine:init', () => {
     window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', () => window.Alpine.store('adminTheme')._read());
 });
 
-// Back and Forward show Livewire's copy of a page as it was first loaded: what it says about the
-// text size is older than what the store knows.
-let fromHistory = false;
-document.addEventListener('livewire:navigate', (event) => {
-    fromHistory = event.detail?.cached === true;
-});
-
 // The page wire:navigate brings in (also fires on the first load) writes the server's attributes on
 // <html>: a choice still being saved goes back over them, the device decides its two again, the store
 // reads what shows, and the settings fold follows.
@@ -593,12 +586,13 @@ document.addEventListener('livewire:navigated', () => {
         return;
     }
     theme._read();
-    // the website's text size and whether the member has their own, as the new page knows them
-    const textSize = fromHistory ? null : document.querySelector('meta[name="bs-text-size"]')?.dataset;
-    fromHistory = false;
+    // the website's text size and whether the member has their own, as the new page knows them. Read once:
+    // the copy Livewire keeps for Back, or a link to a place on this page, must not say it again later.
+    const textSize = document.querySelector('meta[name="bs-text-size"]');
     if (textSize) {
-        theme.siteTextSize = textSize.site;
-        theme.ownTextSize = textSize.own === '1' || readPendingTheme().text_size !== undefined;
+        theme.siteTextSize = textSize.dataset.site;
+        theme.ownTextSize = textSize.dataset.own === '1' || readPendingTheme().text_size !== undefined;
+        textSize.remove();
     }
     theme.onSettings = document.querySelector('[data-set-shell]') !== null;
     if (!theme.onSettings) {
