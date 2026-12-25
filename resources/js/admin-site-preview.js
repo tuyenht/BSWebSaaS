@@ -14,8 +14,6 @@ export function sitePreview() {
             this.dev = 'd';
             this.open = true;
             document.body.style.overflow = 'hidden';
-            // as the board: «Đóng» takes the focus (after the trap has put it on the first button)
-            setTimeout(() => this.$root.querySelector('[data-site-preview-close]')?.focus(), 30);
         },
         // Escape pressed inside the frame (same origin) never reaches this window's listeners. One
         // Escape closes one thing: while the website's phone menu or search panel is open (its opener,

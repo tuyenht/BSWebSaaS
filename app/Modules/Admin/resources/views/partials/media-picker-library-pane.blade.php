@@ -387,7 +387,7 @@
          loop; «Bỏ lọc» puts sort, type and format back as the picker opened, «Xong» closes it. --}}
     @unless ($pickerTrash)
         <div x-show="sheet" x-cloak class="fixed inset-0 z-[95] flex items-end bg-black/45" x-on:click.self="sheet = false" x-on:keydown.escape.stop="sheet = false">
-                <div role="dialog" aria-modal="true" aria-labelledby="mp-fsh-t" x-trap.inert="sheet" data-mp-sheet
+                <div role="dialog" aria-modal="true" aria-labelledby="mp-fsh-t" x-trap.inert="$drawn(sheet)" data-mp-sheet
                      class="flex max-h-[85%] w-full flex-col gap-3 overflow-auto rounded-t-xl bg-surface px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] pt-3">
                     <div class="flex items-center gap-2">
                         <h2 id="mp-fsh-t" class="m-0 min-w-0 flex-1 text-lead font-semibold text-text-strong">{{ __('media.picker_filter_title') }}</h2>
