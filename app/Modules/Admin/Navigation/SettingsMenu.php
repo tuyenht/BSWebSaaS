@@ -7,7 +7,7 @@ namespace App\Modules\Admin\Navigation;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\SiteOwner;
 use App\Modules\Admin\Support\TenantMailer;
-use App\Modules\Billing\Support\CheckoutSwitch;
+use App\Modules\Billing\Policies\CustomerBillingPolicy;
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -213,14 +213,15 @@ final class SettingsMenu
 
     /**
      * Whether «Thanh toán & hóa đơn» is listed: for who may read what the website pays, once there is something
-     * to pay (an order, or customers may open one); never on the console, which has no website.
+     * to pay (an order, or customers may open one); never on the console, which has no website. The member's
+     * permissions, already read for this page, are asked first: only who holds this one costs a query.
      */
     private static function billing(): bool
     {
         $user = auth()->user();
 
-        return $user instanceof User && app(CurrentSite::class)->hasId() && Gate::allows('view', CustomerBilling::class)
-            && (CheckoutSwitch::enabled() || app(CustomerBilling::class)->hasOrders($user));
+        return $user instanceof User && app(CurrentSite::class)->hasId() && $user->can(CustomerBillingPolicy::PERMISSION)
+            && app(CustomerBilling::class)->onMenu($user);
     }
 
     /**

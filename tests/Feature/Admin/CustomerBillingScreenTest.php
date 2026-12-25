@@ -611,6 +611,19 @@ it('is in the settings menu once there is something to pay, for who may read it'
     cbsOrder();
     expect($leads($payer))->toBe([true, false]);
 
+    // the menu is drawn on every settings page: two queries for who may pay, none for who may not
+    $asked = fn (User $user): int => app(Tenancy::class)->enter(1, function () use ($user): int {
+        $this->actingAs($user->fresh());
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        SettingsMenu::sections();
+        $log = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        return count(array_filter($log, fn (array $q): bool => str_contains($q['query'], 'billing_checkouts') || in_array('billing.manage', $q['bindings'], true)));
+    });
+    expect($asked($owner))->toBe(2)->and($asked($payer))->toBe(2)->and($asked($admin))->toBe(0)->and($asked($member))->toBe(0);
+
     // the console has no website, so none to pay for
     expect(app(PlatformAccess::class)->onPlatform(function (): array {
         $operator = User::factory()->create();

@@ -338,14 +338,22 @@ final readonly class CustomerBilling
     }
 
     /**
-     * Whether the current website has any order: whether its menu leads to them while customers cannot open one
-     * themselves (CheckoutSwitch).
-     *
-     * @throws AuthorizationException without billing.manage on the current website, or with no website context
+     * Whether the menu of the current website leads $actor to its payments: who may read them, once there is
+     * something to pay (customers may open an order, or the website has one). The menu is drawn on every
+     * settings page, so this asks at most two queries: the permission, then the switch and the orders in one.
      */
-    public function hasOrders(User $actor): bool
+    public function onMenu(User $actor): bool
     {
-        return self::checkouts(...$this->scope($actor))->exists();
+        $current = app(CurrentSite::class);
+        if (! $current->hasId() || ! Gate::forUser($actor)->allows('view', self::class)) {
+            return false;
+        }
+
+        // the orders of this website, under the customer it belongs to: checkouts() with both ids read in place
+        $orders = DB::table('billing_checkouts as c')->join('sites as w', 'w.id', '=', 'c.site_id')
+            ->where('w.id', $current->id())->where('c.site_id', $current->id())->whereColumn('c.tenant_id', 'w.tenant_id');
+
+        return CheckoutSwitch::on()->selectRaw('1')->unionAll($orders->selectRaw('1'))->exists();
     }
 
     /**
