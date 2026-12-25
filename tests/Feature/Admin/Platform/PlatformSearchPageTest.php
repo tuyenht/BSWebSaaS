@@ -26,8 +26,11 @@ use Spatie\Permission\PermissionRegistrar;
  * is PlatformSearchTest's; the shared page's own states are SearchResultsPageTest's.
  */
 
-/** The page opened with words, a cold request on warm caches (measured, see the budget tests below): 7, the bell's unread count and the staff's rows. */
-const PSP_BUDGET_GET = 9;
+/**
+ * The page opened with words, a cold request on warm caches (measured, see the budget tests below): 7, the
+ * bell's unread count, and the matching staff with their count.
+ */
+const PSP_BUDGET_GET = 10;
 
 /** One «Xem thêm»: the operator's roles, the cursor's row, the next rows, their count. */
 const PSP_BUDGET_MORE = 5;
@@ -81,6 +84,16 @@ function pspSite(string $name, string $status = 'active'): void
 {
     DB::connection('pgsql_admin')->table('sites')->insert(['ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'name' => $name, 'status' => $status,
         'created_at' => now(), 'updated_at' => now()]);
+}
+
+/** $count members of the platform's staff, named «$name 1», «$name 2»… */
+function pspStaff(string $name, int $count): void
+{
+    foreach (range(1, $count) as $i) {
+        $person = User::factory()->create(['name' => "{$name} {$i}"]);
+        app(PlatformAccess::class)->onPlatform(fn () => $person->assignRole('support'));
+    }
+    app(PlatformAccess::class)->forgetMemo();
 }
 
 /** The page as a Livewire component on the console for $user, opened at the address $query. */
@@ -372,13 +385,14 @@ it('answers on the console alone: nothing inside a website\'s context', function
 
 it('opens the page on a flat query budget whatever the number of matches', function (int $count): void {
     pspData('Website Lò Hơi', $count);
+    pspStaff('Website người giữ', $count);
     $operator = pspOperator('super_admin');
     // warm the shared caches (permissions) as a second visit would find them; the per-request memo starts empty
     $this->actingAs($operator)->withSession(['locale' => 'vi'])->get(pspUrl('/search?q=website'))->assertOk();
     app(PlatformAccess::class)->forgetMemo();
 
     $queries = countQueries(fn () => $this->actingAs($operator)->withSession(['locale' => 'vi'])->get(pspUrl('/search?q=website'))->assertOk()
-        ->assertSee('ksg-screens-', false)->assertSee('ksg-customers-', false)->assertSee('ksg-sites-', false));
+        ->assertSee('ksg-screens-', false)->assertSee('ksg-customers-', false)->assertSee('ksg-sites-', false)->assertSee('ksg-staff-', false));
 
     expect($queries)->toBeLessThanOrEqual(PSP_BUDGET_GET);
 })->with([3, 30]);
@@ -415,10 +429,7 @@ it('reads only the group\'s next rows on «Xem thêm», on a flat query budget',
 
 it('draws the staff group after customers and websites, and «Xem thêm» adds its next people', function (): void {
     pspData('Lò Hơi', 1);
-    foreach (range(1, 7) as $i) {
-        $person = User::factory()->create(['name' => "Lò Hơi người {$i}", 'email' => "lh{$i}@hotro.test"]);
-        app(PlatformAccess::class)->onPlatform(fn () => $person->assignRole('support'));
-    }
+    pspStaff('Lò Hơi người', 7);
     $page = pspPage(pspOperator('super_admin'), ['q' => 'lo hoi']);
 
     $shown = $page->viewData('shown');
