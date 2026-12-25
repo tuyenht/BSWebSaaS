@@ -17,6 +17,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Livewire\Livewire;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -402,6 +403,36 @@ it('refuses «Đã hiểu» to a member who may not pay, and to a support sessio
     });
     expect($owner->fresh()->preferences['payment_seen'] ?? null)->toBeNull();
 });
+
+it('answers a page left open with nothing of the order once the website is not open, and writes nothing', function (string $status): void {
+    $code = pbandOrder(...pbandPaid());
+    $owner = blockLibraryUser(1, 'owner');
+    $mark = app(Tenancy::class)->enter(1, fn (): string => (string) app(FirstPayment::class)->state()['received']);
+    $html = (string) $this->actingAs($owner)->get(PBD_URL)->assertOk()->getContent();
+    preg_match_all('/wire:snapshot="([^"]*)"/', $html, $found);
+    $name = app('livewire.finder')->normalizeName(PaymentBand::class);
+    $band = array_values(array_filter(array_map(fn (string $raw): string => html_entity_decode($raw, ENT_QUOTES), $found[1]),
+        fn (string $snapshot): bool => json_decode($snapshot, true)['memo']['name'] === $name));
+    expect($band)->toHaveCount(1);
+    $press = function () use ($band, $mark): TestResponse {
+        Livewire::flushState(); // each request of a worker starts so
+
+        return $this->postJson('http://a.test/livewire/update', ['components' => [[
+            'snapshot' => $band[0], 'updates' => [], 'calls' => [['method' => 'seen', 'params' => [$mark], 'metadata' => []]],
+        ]]], ['X-Livewire' => '1']);
+    };
+
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => $status]);
+    $answer = $press()->assertForbidden();
+    foreach ([$code, $mark, '548.900', '548900', '10/04/2027', '2027-04-10'] as $secret) {
+        $answer->assertDontSee($secret, false);
+    }
+    expect($owner->fresh()->preferences['payment_seen'] ?? null)->toBeNull();
+
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'active']);
+    $press()->assertOk();
+    expect($owner->fresh()->preferences['payment_seen'])->toBe(['s1' => $mark]);
+})->with(['paused', 'suspended']);
 
 it('tells a support session the state alone', function (): void {
     $code = pbandOrder();

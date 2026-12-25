@@ -85,7 +85,7 @@ it('keeps the post editor within its page weight', function (): void {
         // 335.6 KB before the side menu opens the group of the post being edited and marks its list (0.4 KB)
         // then «Website đang tạm ngưng» (board 25) on every page of a website: the box and its strip, in the words
         // of four readers (10.9 KB, 1.6 KB as sent; kept in <template>s, so not drawn until it is needed)
-        // then the empty place of the payment band under the top bar, on every page of a website (1 KB, 1 element)
+        // then the empty place of the payment band under the top bar, on every page of a website (1 element; 348.2 KB with it)
         ->and($weight['kb'])->toBeLessThanOrEqual(349.0)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
