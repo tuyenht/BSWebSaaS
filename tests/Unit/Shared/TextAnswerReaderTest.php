@@ -341,6 +341,8 @@ it('refuses a date changed beyond doubt', function (string $source, string $answ
     'a month and its year' => ['Khai trương tháng năm năm 2026.', 'Xưởng khai trương tháng sáu năm 2026.', 'tháng năm năm 2026', 'tháng sáu năm 2026'],
     'a quarter and its year' => ['Hàng về quý hai năm 2026.', 'Hàng sẽ về quý ba năm 2026.', 'quý hai năm 2026', 'quý ba năm 2026'],
     'a Roman quarter for one in digits' => ['Hàng về trong quý II.', 'Hàng sẽ về trong quý 3.', 'quý II', 'quý 3'],
+    'a date without «ngày»' => ['Khai trương 5 tháng chín.', 'Khai trương 5 tháng mười.', '5 tháng chín', '5 tháng mười'],
+    'a day of a date for one in digits' => ['Khai trương thứ hai, ngày 5/10.', 'Khai trương thứ 3, ngày 5/10.', 'thứ hai', 'thứ 3'],
     'the day of a date' => ['Khai trương thứ hai ngày 5/10.', 'Khai trương thứ ba ngày 5/10.', 'thứ hai', 'thứ ba'],
     'the day of a date, before a comma' => ['Khai trương thứ hai, ngày 5 tháng chín.', 'Khai trương thứ ba, ngày 5 tháng chín.', 'thứ hai', 'thứ ba'],
 ]);
@@ -358,6 +360,17 @@ it('takes any other day, month, quarter or rank changed in words, and tells of b
     'a day' => ['Xưởng nghỉ thứ bảy hằng tuần.', 'Xưởng nghỉ thứ sáu hằng tuần.', ['thứ bảy'], ['thứ sáu']],
     'a day whose number counts something else' => ['Có 6 mẫu và 7 màu, giao thứ bảy.', 'Có 6 mẫu và 7 màu, giao vào thứ sáu.', ['thứ bảy'], ['thứ sáu']],
     'a day of the next week' => ['Xưởng giao Thứ Năm tuần sau.', 'Xưởng sẽ giao Thứ Tư tuần sau.', ['Thứ Năm'], ['Thứ Tư']],
+    'a day of Tết' => ['Khai xuân sáng mùng chín Tết.', 'Khai xuân sáng mùng năm Tết.', ['mùng chín'], ['mùng năm']],
+    'a day of Tết that is said again' => ['Nghỉ Tết đến hết mùng năm, mùng sáu mở cửa.', 'Nghỉ Tết đến hết mùng một, mùng sáu mở cửa.', ['mùng năm'], ['mùng một']],
+    'a day of Tết whose number counts something else' => ['Mở cửa lại vào mùng tám Tết. Có tám mẫu mới và sáu quà tặng.', 'Mở cửa lại vào mùng sáu Tết. Có tám mẫu mới và sáu quà tặng.', ['mùng tám'], ['mùng sáu']],
+    'a pay day' => ['Trả lương vào ngày năm hằng tháng.', 'Trả lương vào ngày chín hằng tháng.', ['ngày năm'], ['ngày chín']],
+    'days of the month in a list' => ['Họp vào các ngày hai, tư, sáu.', 'Họp vào các ngày hai, năm, sáu.', ['ngày hai, tư, sáu'], ['ngày hai, năm, sáu']],
+    'class hours with slashes' => ['Lớp học tối thứ hai/tư/sáu.', 'Lớp học tối thứ hai/năm/sáu.', ['thứ hai/tư/sáu'], ['thứ hai/năm/sáu']],
+    'days with a wave between them' => ['Xưởng mở thứ hai ~ năm.', 'Xưởng mở thứ hai ~ tư.', ['thứ hai ~ năm'], ['thứ hai ~ tư']],
+    'a day named twice' => ['Nhận đơn thứ hai và thứ hai tuần sau, giao thứ sáu.', 'Nhận đơn thứ hai và thứ sáu tuần sau, giao thứ sáu.', ['thứ hai'], ['thứ sáu']],
+    'the start of a longer name' => ['Tháng tám giao hàng, hạn chót ngày 20 tháng chín.', 'Tháng mười giao hàng, hạn chót ngày 20 tháng chín và tháng mười một.', ['Tháng tám'], ['Tháng mười', 'tháng mười một']],
+    'a day in English' => ['We are open Monday to Friday.', 'We are open from Monday to Saturday.', ['Friday'], ['Saturday']],
+    'a month in English' => ['The sale runs through September.', 'The sale runs through October.', ['September'], ['October']],
     'Sunday' => ['Xưởng nghỉ chủ nhật hằng tuần.', 'Xưởng nghỉ thứ hai hằng tuần.', ['chủ nhật'], ['thứ hai']],
     'a month' => ['Xưởng khai trương vào tháng năm.', 'Xưởng khai trương vào tháng mười một.', ['tháng năm'], ['tháng mười một']],
     'a month of this year' => ['Xưởng khai trương tháng sáu năm nay.', 'Xưởng khai trương tháng bảy năm nay.', ['tháng sáu'], ['tháng bảy']],
@@ -368,7 +381,6 @@ it('takes any other day, month, quarter or rank changed in words, and tells of b
     'a day at the head of its hours' => ['Thứ hai, 8h đến 17h.', 'Thứ ba, 8h đến 17h.', ['Thứ hai'], ['Thứ ba']],
     'a day off' => ['Thứ hai là ngày nghỉ của xưởng.', 'Thứ ba là ngày nghỉ của xưởng.', ['Thứ hai'], ['Thứ ba']],
     'a day before a comma' => ['Xưởng nghỉ thứ hai, trừ dịp lễ.', 'Xưởng nghỉ thứ ba, trừ dịp lễ.', ['thứ hai'], ['thứ ba']],
-    'a month behind a bare day' => ['Khai trương 5 tháng chín.', 'Khai trương 5 tháng mười.', ['tháng chín'], ['tháng mười']],
     'our day' => ['Thứ hai bên mình nghỉ.', 'Thứ ba bên mình nghỉ.', ['Thứ hai'], ['Thứ ba']],
     'a third party and a second point' => ['Bên thứ ba không được xem dữ liệu.', 'Thứ hai, không ai khác được xem dữ liệu.', ['thứ ba'], ['Thứ hai']],
     'a third party and a day' => ['Bên thứ ba không được xem dữ liệu.', 'Không ai khác được xem dữ liệu, kể cả vào thứ sáu.', ['thứ ba'], ['thứ sáu']],
@@ -439,6 +451,12 @@ it('takes any other day, month, quarter or rank changed in words, and tells of b
     ['Tháng Tư, tháng Năm giảm 5%.', 'Tháng Ba, tháng Năm giảm 5%.', ['Tháng Tư'], ['Tháng Ba']],
 ]);
 
+it('tells a name once, whatever its case', function (): void {
+    $edit = tarRead(tarRequest(['Thứ bảy nghỉ. Xưởng nghỉ thứ bảy.']), [1 => 'Cuối tuần nghỉ. Xưởng nghỉ cuối tuần.'])->edits[1][0];
+
+    expect($edit->lost)->toBe(['Thứ bảy']);
+});
+
 it('takes a whole date for a month in words, and no month in words for a whole date', function (): void {
     [$month, $date] = ['Xưởng khai trương vào tháng chín.', 'Xưởng khai trương ngày 5/10/2026.'];
     $edit = tarRead(tarRequest([$month]), [1 => $date])->edits[1][0];
@@ -481,7 +499,6 @@ it('takes a passage whose day, month, quarter or rank in words is only gone or o
     'a second home' => ['Đây là ngôi nhà thứ hai của thợ.', 'Thợ coi đây như nhà của mình.', ['thứ hai']],
     'the next order' => ['Đơn hàng thứ hai được miễn phí giao.', 'Đơn hàng tiếp theo được miễn phí giao.', ['thứ hai']],
     'an owner from Japan' => ['Máy của chủ Nhật giao lại còn tốt.', 'Máy do ông chủ người Nhật giao lại còn tốt.', ['chủ Nhật']],
-    'a whole date' => ['Khai trương ngày 20 tháng mười một năm 2026.', 'Xưởng khai trương ngày 20/11/2026.', ['tháng mười một']],
     'day, month and year' => ['Hãy ghi ngày tháng năm sinh vào đơn.', 'Hãy điền ngày sinh vào đơn.', ['tháng năm']],
     'everything parents need' => ['Xưởng có mọi thứ ba mẹ cần.', 'Xưởng có đủ đồ cho cha mẹ.', ['thứ ba']],
     'everything two sides agreed on' => ['Xưởng lo mọi thứ hai bên đã thỏa thuận.', 'Xưởng lo tất cả những gì hai bên đã thỏa thuận.', ['thứ hai']],
@@ -511,6 +528,19 @@ it('takes a day, month or quarter written another way or said elsewhere, and tel
     'a range that says the day once' => ['Xưởng mở từ thứ hai đến thứ sáu hằng tuần.', 'Xưởng mở cửa thứ 2 – 6 hằng tuần.'],
     'a list that says it once' => ['Lớp học thứ hai, thứ tư và thứ sáu.', 'Lớp học vào thứ hai, tư, sáu.'],
     'days beside a slash' => ['Xưởng giao thứ hai, thứ tư hằng tuần.', 'Xưởng sẽ giao thứ 2/thứ 4 hằng tuần.'],
+    'days with slashes' => ['Lớp học tối thứ hai/tư/sáu.', 'Lớp học vào tối thứ 2, thứ 4, thứ 6.'],
+    'a day of Tết in digits' => ['Khai xuân sáng mùng chín Tết.', 'Khai xuân vào sáng mùng 9 Tết.'],
+    'a holiday' => ['Xưởng nghỉ lễ 30 tháng tư.', 'Xưởng nghỉ lễ 30/4.'],
+    'a holiday, its month in digits' => ['Xưởng nghỉ lễ 30 tháng 4.', 'Nghỉ lễ 30/4 toàn xưởng.'],
+    'a holiday with «ngày»' => ['Khai trương 15 tháng tám.', 'Xưởng khai trương ngày 15 tháng tám.'],
+    'a holiday inside a sentence' => ['Lễ 30 tháng tư xưởng đóng cửa.', 'Xưởng đóng cửa dịp lễ 30 tháng tư.'],
+    'the last month' => ['Xưởng nghỉ từ ngày 20 tháng chạp.', 'Xưởng nghỉ từ 20 tháng chạp.'],
+    'months of advice' => ['Miễn phí 30 tháng tư vấn thiết kế.', 'Tư vấn miễn phí 30 tháng, tháng tư vấn nào cũng có thợ.'],
+    'a date whose month is a word' => ['Khai giảng ngày 5 tháng chín.', 'Lễ khai giảng: 05/09.'],
+    'a date in words' => ['Khai giảng ngày mười hai tháng chín.', 'Lễ khai giảng: 12/9.'],
+    'a whole date' => ['Khai trương ngày 20 tháng mười một năm 2026.', 'Xưởng khai trương ngày 20/11/2026.'],
+    'more and more' => ['Khách đến ngày một đông.', 'Khách đến càng lúc càng đông.'],
+    'the first days of a year' => ['Những ngày năm mới xưởng rất đông.', 'Đầu xuân xưởng rất đông.'],
     'an ordinal' => ['Đây là lần thứ hai mươi xưởng dự hội chợ.', 'Xưởng dự hội chợ lần thứ 20.'],
     'Sunday, short' => ['Xưởng nghỉ thứ bảy, chủ nhật.', 'Xưởng nghỉ thứ 7 và CN.'],
     'a day before another number' => ['Thứ hai 100 khách đầu tiên có quà.', 'Có quà cho 100 khách đầu tiên vào thứ hai.'],

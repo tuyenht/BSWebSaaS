@@ -246,6 +246,7 @@ final class PostFigures
     private const array CALENDAR = [
         ['w', '~(?<![\p{L}\p{M}\d])thứ\s+(hai|ba|tư|năm|sáu|bảy|bẩy)(?=,?\s+ngày\s+(?:(?:mùng|mồng)\s+)?'.self::DAY_SAID.')~iu'],
         ['dmy', '~(?<![\p{L}\p{M}\d])(?:ngày|mùng|mồng)\s+('.self::DAY_SAID.')(?:\s+tháng\s+|/(?='.self::MONTH_SAID.'(?![\d/])))('.self::MONTH_SAID.')(?|\s+năm\s+'.self::SHORT_YEAR.'|\s*[/,]\s*'.self::YEAR.'|(?![\d/]))~iu'],
+        ['dmy', '~(?<![\p{L}\p{M}\d.,/])(0?[1-9]|[12]\d|3[01])\s+tháng\s+('.self::MONTH_SAID.')(?|\s+năm\s+'.self::SHORT_YEAR.'|\s*[/,]\s*'.self::YEAR.'|(?:'.SpokenNumbers::DAYS_END.'|(?=\s+(?:âm|dương|tại|này|tới|là|năm\s+(?:nay|sau|tới|ngoái|trước))(?![\p{L}\p{M}]))))~iu'],
         ['my', '~(?<![\p{L}\p{M}])tháng\s+(?|('.self::MONTH_SAID.')(?:\s+năm\s+|\s*/\s*)'.self::SHORT_YEAR.'|(giêng|chạp)(?![\p{L}\p{M}]))~iu'],
         ['qy', '~(?<![\p{L}\p{M}])quý\s+(?|('.self::MONTH_SAID.')(?:\s+năm\s+|\s*/\s*)'.self::SHORT_YEAR.'|(i{1,3}|iv)(?![\p{L}\p{M}]))~iu'],
     ];
@@ -325,18 +326,45 @@ final class PostFigures
     }
 
     /**
-     * The days of the week and ranks, months and quarters that $from has in words, and more often than $in has
-     * them in words or digits. «mọi thứ hai bên cần» is among them: whether it means a day is for a person.
+     * The days, ranks, months and quarters that $from has in words, and names more often than $in does, in words
+     * or digits; a date in digits names its day and its month. «mọi thứ hai bên cần» is among them: whether it means a day is for a person.
      *
      * @return list<string> the words as they stand in $from
      */
     public static function names(string $from, string $in): array
     {
-        $names = SpokenNumbers::names(self::composed($from));
-        $had = array_count_values(array_column($names, 'name'));
-        $has = array_count_values(array_column(SpokenNumbers::names(self::composed($in)), 'name'));
+        [$had, $has] = [self::namings($from), self::namings($in)];
+        $words = [];
+        foreach (SpokenNumbers::names(self::composed($from)) as $name) {
+            if (! $name['digits'] && $had[$name['name']] > ($has[$name['name']] ?? 0)) {
+                $words[mb_strtolower($name['words'])] ??= $name['words'];
+            }
+        }
 
-        return array_values(array_unique(array_column(array_filter($names, static fn (array $name): bool => ! $name['digits'] && $had[$name['name']] > ($has[$name['name']] ?? 0)), 'words')));
+        return array_values($words);
+    }
+
+    /** @return array<string, int> how often a text names each day, month and quarter («month 9») */
+    private static function namings(string $text): array
+    {
+        $text = self::composed($text);
+        $names = array_column(SpokenNumbers::names($text), 'name');
+        foreach (self::figures($text, true) ?? [] as $figure) {
+            $held = [];
+            foreach ([...$figure['parts'], ...$figure['also']] as [$value, $unit]) {
+                if ($unit === self::DATE && preg_match('~\A(?:(\d+)/(\d+)|month (\d+)\z)~', $value, $m) === 1) {
+                    $held[] = 'month '.($m[3] ?? $m[2]);
+                    $held[] = isset($m[3]) ? '' : 'date '.$m[1];
+                }
+            }
+            if ($held !== []) {
+                // «ngày» may stand before a date and be no part of it
+                $said = SpokenNumbers::names(mb_substr($text, max(0, $figure['start'] - 5), $figure['length'] + min(5, $figure['start'])));
+                array_push($names, ...array_diff(array_unique($held), [''], array_column($said, 'name')));
+            }
+        }
+
+        return array_count_values($names);
     }
 
     /**
@@ -386,13 +414,22 @@ final class PostFigures
 
         $plain = self::read($material)[0];
         if ($named) {
-            foreach (SpokenNumbers::names($plain) as ['name' => $name, 'digits' => $digits]) {
+            foreach (SpokenNumbers::names($plain) as ['name' => $name, 'digits' => $digits, 'number' => $inWords]) {
                 [$kind, $number] = explode(' ', $name);
                 if (! $digits || $kind === 'day') {
                     $values[$name] = [self::BOUND => true, self::DATE => true];
                 }
-                if (! $digits && $kind !== 'month') {
+                if ($inWords) {
                     $values[$number][self::BOUND] = true; // «thứ hai đến thứ sáu» holds the 6 of «thứ 2 – 6»
+                }
+            }
+            $left = $plain; // «30 tháng tư» may be a date or a length of time: it holds both
+            foreach (self::take($left, '/(?<![\p{L}\p{M}\d.,\/])('.self::DAY_SAID.')\s+tháng\s+('.self::MONTH_SAID.')/iu') as [, $m]) {
+                foreach (self::date('dm', $m) as [$value, $unit]) {
+                    $values[$value][$unit] = true;
+                }
+                foreach ([self::BOUND, (string) self::unitName('tháng')] as $unit) {
+                    $values[SpokenNumbers::number($m[1])][$unit] = true;
                 }
             }
             $left = $plain; // «5 tháng chín» holds the 9 of «5 tháng 9», «trong tháng ba người» may be three men

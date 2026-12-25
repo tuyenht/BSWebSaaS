@@ -8,6 +8,7 @@ use App\Modules\Shared\Ai\Content\FigureKind;
 use App\Modules\Shared\Ai\Content\PostFigure;
 use App\Modules\Shared\Ai\Content\PostFigures;
 use App\Modules\Shared\Ai\Content\PostText;
+use App\Modules\Shared\Ai\Content\SpokenNumbers;
 
 /**
  * The figures an edit brought in or lost, as PostFigures reads them, the small counts («3 bước»,
@@ -21,7 +22,7 @@ final class EditFigures
     private const string CLAIM = '/chứng nhận|chứng chỉ|certif|認証|认证|認證/iu';
 
     /** A day, month or quarter in words alone, by itself or in a date. */
-    private const string NAME = '/\A(?:(?:ngày|mùng|mồng|thứ|tháng|quý|chủ|chúa)\s\P{N}*|CN)\z/iu';
+    private const string NAME = '/\A(?:(?:ngày|mùng|mồng|thứ|tháng|quý|chủ|chúa)\s\P{N}*|CN|'.SpokenNumbers::EN_NAME.')\z/iu';
 
     /**
      * The figures of $text that $known does not hold, for a person to read again, and every day, month and
@@ -36,9 +37,9 @@ final class EditFigures
             PostFigures::unsupported($known, [$text], counts: true),
             static fn (PostFigure $figure): bool => ! self::isCertificate($figure) || ! in_array(self::name($figure), $names, true),
         ));
-        $told = implode("\n", array_column($figures, 'words'));
+        $told = array_map(mb_strtolower(...), array_column(SpokenNumbers::names(implode("\n", array_column($figures, 'words'))), 'words'));
         foreach (PostFigures::names($text, $source ?? $known) as $words) {
-            if (! str_contains($told, $words)) {
+            if (! in_array(mb_strtolower($words), $told, true)) {
                 $figures[] = new PostFigure(FigureKind::Year, $words, 0);
             }
         }

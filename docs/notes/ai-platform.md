@@ -180,7 +180,7 @@ Mặc định tắt, chưa có màn hình. Hai việc, hai công tắc riêng, c
   `EditInstruction` cho một số đoạn có đánh số. Đoạn không được hỏi thì bỏ; thẻ HTML phải đúng như đoạn gốc, không thêm
   liên kết hay ảnh; không được làm mất con số, chứng nhận, ô trống cần điền (`{{ten}}`) của đoạn gốc, trừ hai chỉ dẫn
   `answer_reader` và `call_to_action`: chỗ mất được trả kèm ở `lost`; con số mới ở `toRead`.
-  Thứ, tháng, quý và số thứ tự viết bằng chữ («thứ ba», «tháng năm», «quý hai») thêm vào hay mất đi đều được nhận và luôn được báo ở `toRead` hoặc `lost` để người dùng đọc lại; chỉ khi một ngày tháng không thể hiểu khác bị đổi («ngày 5 tháng chín», «tháng năm năm 2026», «thứ hai, ngày 5/10», «quý II», «tháng giêng», «tháng chạp») thì câu trả lời mới bị từ chối. Số từ tính trên cả câu trả
+  Thứ, ngày trong tháng, tháng, quý và số thứ tự viết bằng chữ («thứ ba», «mùng chín», «tháng năm», «quý hai», «Monday», «September») thêm vào hay mất đi đều được nhận và luôn được báo ở `toRead` hoặc `lost` để người dùng đọc lại (so theo số lần có mặt: hai ngày đổi chỗ cho nhau thì không báo); chỉ khi một ngày tháng không thể hiểu khác bị đổi («ngày 5 tháng chín», «tháng năm năm 2026», «thứ hai, ngày 5/10», «quý II», «tháng giêng», «tháng chạp») thì câu trả lời mới bị từ chối. Số từ tính trên cả câu trả
   lời, gồm cả lần hỏi lại. Đoạn sai được hỏi lại một lần, vẫn sai thì để nguyên (`left`), các đoạn khác không bị ảnh hưởng.
 - **Câu hỏi kiểm bài** (`AiGateway::checkText`, việc `check`, `AI_CHECK_ENABLED=true`): câu hỏi nào chưa được trả lời,
   đoạn nào lạc, lời kêu gọi có thật không. Câu trả lời chỉ gồm mã đóng và số thứ tự. Miễn phí với khách; giá vốn vẫn ghi
