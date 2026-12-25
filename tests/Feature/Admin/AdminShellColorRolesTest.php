@@ -41,7 +41,7 @@ it('titles every group of the look panel in one text role', function (): void {
     expect($titles[1])->not->toBeEmpty()
         ->each->toMatch('/^cz-h( cz-h-solo)?$/');
     expect((string) file_get_contents(resource_path('css/admin-look.css')))
-        ->toMatch('/(^|\n)\.cz-h \{[^}]*color: var\(--color-text[a-z-]*\);/');
+        ->toMatch('/(^|\n)\.cz-h \{[^}]*color: var\(--color-text(-strong|-muted)?\);/');
 });
 
 it('keeps the look panel\'s header on the plain surface, with the shared focus ring', function (): void {
@@ -52,9 +52,11 @@ it('keeps the look panel\'s header on the plain surface, with the shared focus r
 
     expect($header)->not->toBeEmpty()
         ->and($header[0])->not->toContain('bg-primary')->not->toContain('--color-focus');
-    preg_match('/(?:^|\n)\.cz-head \{[^}]*\}/', (string) file_get_contents(resource_path('css/admin-look.css')), $rule);
-    expect($rule)->not->toBeEmpty()
-        ->and($rule[0])->not->toContain('background');
+    $css = (string) file_get_contents(resource_path('css/admin-look.css'));
+    preg_match_all('/[^{}]*\.cz-head\b[^{}]*\{[^}]*\}/', $css, $rules);
+    expect($rules[0])->not->toBeEmpty()
+        ->each->not->toContain('background');
+    expect($css)->not->toMatch('/outline(-width|-style)?:\s*(none|0)/');
 });
 
 it('heads a list table in the muted role', function (): void {
