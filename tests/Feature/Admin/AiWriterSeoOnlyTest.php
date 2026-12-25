@@ -172,8 +172,6 @@ it('is off with the editor\'s own sentence while the post holds no text, and say
     $short = awsPanel($this->user);
     expect(awsOff($short))->toBeTrue();
     $short->assertSee(AiSeoRun::short(30));
-    // on again in the browser for a press whose answer was lost: its suggestion may be paid for already
-    expect(awsMain($short))->toContain('x-bind:disabled="'.e("seoPress === ''").'"');
 });
 
 it('starts no draft and spends nothing on a press meant for a post', function (string $press): void {
@@ -333,6 +331,8 @@ it('says once that no word is left, beside the suggestion too', function (array 
     $few = awsPanel($this->user, $seo);
     $few->assertDontSeeHtml('data-aw-card="out"');
     expect(strip_tags($few->html()))->toContain(AiSeoRun::short(30));
+    // the button that asks, on its own or beside the suggestion that waits, is on again for a press with a lost answer
+    $few->assertSeeHtml('x-bind:disabled="'.e("seoPress === ''").'"');
 })->with(['no suggestion' => [[]], 'one that waits' => [['pair' => ['title' => 'Thép', 'description' => AWS_DESCRIPTION], 'at' => 'abc', 'saw' => '']]]);
 
 it('refuses both with the reason while the post takes no edit, asking and charging nothing', function (string $case): void {
