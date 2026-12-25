@@ -256,7 +256,7 @@
                 <div class="flex flex-col gap-2">
                     <p class="m-0"><b class="font-semibold">{{ __('admin.adv.cd.tip_lead') }}</b> {!! __('admin.adv.cd.tip', ['place' => '<b class="font-semibold">'.e(__('admin.int.title')).'</b>']) !!}</p>
                     <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-                        <x-bs-admin::button variant="outline" color="secondary" size="sm" :href="route('admin.settings.integrations')">
+                        <x-bs-admin::button variant="outline" color="secondary" size="sm" :href="route('admin.settings.integrations').'#tools-analytics'">
                             {{ __('admin.adv.cd.tip_open') }}<x-bs-admin::icon name="ri-arrow-right" class="{{ $small }}" />
                         </x-bs-admin::button>
                     </div>

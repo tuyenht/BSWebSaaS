@@ -71,7 +71,7 @@ function fctRow(object $test, User $admin): array
     app()->forgetScopedInstances();
     $html = (string) $test->actingAs($admin)->get('http://a.test/admin/settings/floating-contact')->assertOk()->getContent();
     expect(preg_match('~<span id="fc-integ"[^>]*>([^<]*)</span>\s*<a href="([^"]*)"[^>]*>([^<]*)</a>~', $html, $m))->toBe(1)
-        ->and($m[2])->toBe('http://a.test/admin/settings/integrations');
+        ->and($m[2])->toBe('http://a.test/admin/settings/integrations#tools-analytics');
 
     return [html_entity_decode($m[1]), $m[3]];
 }

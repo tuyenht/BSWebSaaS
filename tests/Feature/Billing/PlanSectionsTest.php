@@ -1403,7 +1403,7 @@ describe('the posts screens over a section the plan does not give', function ():
         $keeper = pscMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'taxonomies.manage', 'settings.manage']);
         foreach ([$list, $form, $tree] as $screen) {
             $screen()->assertSeeHtml('data-read-only-strip')->assertDontSee(__('admin.ro_strip.cta'))->assertDontSee('âng gói');
-            $screen($keeper)->assertSee(__('admin.ro_strip.cta'))->assertSeeHtml('href="'.route('admin.settings.plan-usage').'"');
+            $screen($keeper)->assertSee(__('admin.ro_strip.cta'))->assertSeeHtml('href="'.route('admin.settings.plan-usage').'#pu-plans"');
         }
         $list($keeper)->assertSee(__('entries.ro_text_up'))->assertSeeHtml(e(LeaveWebsiteAsk::js('Tin tức', true)));
         $form($keeper)->assertSee(__('entries.ro_text_up'))->assertSeeHtml('this.'.e(LeaveWebsiteAsk::js('Tin tức', true)));

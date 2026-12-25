@@ -24,13 +24,13 @@
     <form x-data x-on:submit.prevent class="flex flex-col gap-3">
         <x-bs-admin::settings-group key="view" id="cs-g-view" :title="__('catalog.g_view')" :count="$selling ? 1 : 2" :bad="count(array_intersect($errors->keys(), ['mode', 'referencePrice']))" :first="true"
                                     class="flex flex-col gap-3">
-            <div role="radiogroup" aria-labelledby="cs-mode-l" aria-describedby="cs-mode-d" class="flex flex-col gap-2">
+            <div role="radiogroup" aria-labelledby="cs-mode-l" aria-describedby="cs-mode-d" class="flex flex-col gap-2" data-jump="selling-mode">
                 <span id="cs-mode-l" class="text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong">{{ __('catalog.mode_label') }}</span>
                 <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-2.5">
                     @foreach ($modes as $m)
                         <label class="group flex min-h-control cursor-pointer flex-col gap-2 rounded-md border border-border-strong bg-surface px-3 py-3 transition-colors hover:border-primary-text has-[:checked]:border-primary-text has-[:checked]:bg-primary-soft/40 has-[:checked]:shadow-[0_0_0_1px_var(--color-primary-text)] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-primary-text"
                                wire:key="cs-mode-{{ $m }}">
-                            <input type="radio" name="cs-mode" value="{{ $m }}" wire:model.live="mode" class="sr-only">
+                            <input type="radio" name="cs-mode" value="{{ $m }}" wire:model.live="mode" class="sr-only" @if ($mode === $m) data-jump-focus @endif>
                             <span class="flex items-center gap-2">
                                 <span class="hidden text-primary-text group-has-[:checked]:inline-flex"><x-bs-admin::icon name="ri-checkbox-circle" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))]" /></span>
                                 <span class="inline-flex text-text-muted group-has-[:checked]:hidden"><x-bs-admin::icon name="ri-checkbox-blank-circle" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))]" /></span>
@@ -117,7 +117,7 @@
 
         @if ($productsTabAvailable)
             <x-bs-admin::settings-group key="site" id="cs-g-site" :title="__('catalog.on_site_title')" :count="1" :bad="$errors->has('drawerProducts') ? 1 : 0">
-                <div class="flex items-start justify-between gap-4" x-data="{ info: false }">
+                <div class="flex items-start justify-between gap-4" x-data="{ info: false }" data-jump="products-tab">
                     <div class="flex min-w-0 flex-col gap-1">
                         <span id="cs-ptab-l" class="text-[calc(0.8125rem+var(--user-text-boost))] font-medium text-text-strong">{{ __('catalog.drawer_products_label') }}</span>
                         <button type="button" class="hit-area-row inline-flex items-center gap-1 self-start text-caption text-text-muted hover:text-primary-text"
@@ -128,7 +128,7 @@
                         <div id="cs-ptab-info" role="note" x-show="info" x-cloak
                              class="rounded-lg border border-border bg-surface px-3 py-2.5 text-caption leading-relaxed text-text [overflow-wrap:break-word]">{{ __('catalog.drawer_products_help') }}</div>
                     </div>
-                    <x-bs-admin::switch :checked="$drawerProducts" aria-labelledby="cs-ptab-l"
+                    <x-bs-admin::switch data-jump-focus :checked="$drawerProducts" aria-labelledby="cs-ptab-l"
                         wire:click="$toggle('drawerProducts')" />
                 </div>
                 @error('drawerProducts')

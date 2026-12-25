@@ -331,9 +331,9 @@
                             </div>
                         </section>
 
-                        <section class="ac-card" aria-labelledby="ac-h-tfa">
+                        <section class="ac-card" aria-labelledby="ac-h-tfa" data-jump="ac-h-tfa">
                             <div class="ac-ch">
-                                <h2 class="ac-h3" id="ac-h-tfa">{{ $t('tfa_title') }}</h2>
+                                <h2 class="ac-h3" id="ac-h-tfa" data-jump-focus>{{ $t('tfa_title') }}</h2>
                                 @if ($twoFactorOn)
                                     <span class="ac-chip" data-t="ok"><x-bs-admin::icon name="ri-shield-check" class="{{ $small }}" />{{ $t('tfa_on') }}</span>
                                 @else
@@ -542,14 +542,14 @@
                         </section>
 
                         {{-- passkeys on this host --}}
-                        <section class="ac-card" aria-labelledby="ac-h-pk">
+                        <section class="ac-card" aria-labelledby="ac-h-pk" data-jump="ac-h-pk">
                             {{-- the browser's side (admin-passkey.js, lazy part bsPasskey) on an empty element of its own, so the card's buttons never wait for its download --}}
                             <div hidden x-ignore wire:ignore.self data-bs-lazy="bsPasskey" x-data="bsPasskey"
                                  x-on:account-passkey-create.window="create($event.detail.options)"
                                  x-on:account-passkey-abort.window="abort()"
                                  x-on:account-passkey-signal.window="signal($event.detail.accepted)"></div>
                             <div class="ac-ch">
-                                <h2 class="ac-h3" id="ac-h-pk">{{ $t('pk_title') }}</h2>
+                                <h2 class="ac-h3" id="ac-h-pk" data-jump-focus>{{ $t('pk_title') }}</h2>
                                 @if ($passkeys !== [])
                                     <span class="ac-chip" data-t="ok"><x-bs-admin::icon name="ri-fingerprint" class="{{ $small }}" />{{ $t('pk_count', ['count' => count($passkeys)]) }}</span>
                                 @else

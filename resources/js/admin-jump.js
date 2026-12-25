@@ -1,0 +1,130 @@
+// A link to another admin screen opens the exact place it names: `/admin/…#google-search-console` leads to
+// the element with `data-jump="google-search-console"` (case is ignored and `_` reads as `-`). The closed
+// containers around it are opened, it is scrolled to the middle and what `data-jump-focus` marks takes the
+// focus, else its first control, else the place itself. An unknown fragment does nothing.
+//
+// Containers: a <details> is opened here; an Alpine fold or tab listens for `bs-jump-open`, which bubbles
+// from the target, and opens itself. A fold is never clicked, as that could close it.
+//
+// RULE for `data-jump-on`: a switch so marked is pressed once on arrival when it is off and enabled. Put it
+// ONLY on a switch that changes an unsaved draft, never on one that saves at once.
+//
+// The person comes first: a click, a key or a scroll of theirs ends the jump, and so does leaving the page.
+// Going back or forward in history never jumps again. `node --test tests/js/admin-jump.test.mjs`.
+import { seek, stopSeeking } from './admin-show-switch.js';
+
+// A screen may draw its place only after a round trip (a lazy part, the fields a switch reveals).
+const TRIES = 100;
+// Looks a pressed switch is given to turn on before what is there is focused instead.
+const SWITCHING = 80;
+const CONTROLS = 'input:not([type="hidden"]), select, textarea, [role="switch"], button';
+const FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex]';
+
+const name = (value) => value.toLowerCase().replaceAll('_', '-');
+const usable = (el) => !el.disabled && el.offsetParent !== null;
+
+function wanted() {
+    try {
+        return name(decodeURIComponent(window.location.hash.slice(1)));
+    } catch {
+        return '';
+    }
+}
+
+function open(target) {
+    for (let fold = target.closest('details'); fold; fold = fold.parentElement?.closest('details')) {
+        fold.open = true;
+    }
+    target.dispatchEvent(new window.CustomEvent('bs-jump-open', { bubbles: true }));
+}
+
+function focusOf(target) {
+    const marked = target.matches('[data-jump-focus]') ? [target] : [...target.querySelectorAll('[data-jump-focus]')];
+    const found = marked.find(usable) ?? [...target.querySelectorAll(CONTROLS)].find(usable) ?? target;
+    if (usable(found) && !found.matches(FOCUSABLE)) {
+        found.setAttribute('tabindex', '-1');
+        found.addEventListener('blur', () => found.removeAttribute('tabindex'), { once: true });
+    }
+
+    return found;
+}
+
+export function jump() {
+    const place = wanted();
+    if (place === '') {
+        return;
+    }
+    let pressed = false;
+    let waited = 0;
+    seek(document.body, () => {
+        const target = [...document.querySelectorAll('[data-jump]')].find((el) => name(el.dataset.jump) === place);
+        if (!target) {
+            return null;
+        }
+        open(target);
+        const toggle = target.matches('[data-jump-on]') ? target : target.querySelector('[data-jump-on]');
+        if (toggle && toggle.getAttribute('aria-checked') === 'false' && !toggle.disabled) {
+            if (!pressed) {
+                if (usable(toggle)) {
+                    pressed = true;
+                    toggle.click();
+                }
+
+                return null;
+            }
+            if (waited++ < SWITCHING) {
+                return null;
+            }
+        }
+
+        return focusOf(target);
+    }, {
+        tries: TRIES,
+        scroll: () => ({
+            block: 'center',
+            behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+        }),
+    });
+}
+
+// Set while the browser is moving through history: the person returns to what they left, so nothing jumps.
+let returning = false;
+let firstLoad = true;
+
+document.addEventListener('livewire:navigate', (event) => {
+    stopSeeking();
+    returning = event.detail?.history === true;
+});
+
+// Livewire fires this on the first load too.
+document.addEventListener('livewire:navigated', () => {
+    const loadedByHistory = firstLoad && window.performance?.getEntriesByType?.('navigation')[0]?.type === 'back_forward';
+    firstLoad = false;
+    if (!returning && !loadedByHistory) {
+        jump();
+    }
+    // after the `hashchange` the same traversal may still fire
+    setTimeout(() => { returning = false; }, 0);
+});
+
+window.addEventListener('hashchange', () => {
+    if (!returning) {
+        jump();
+    }
+});
+
+for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
+    window.addEventListener(type, stopSeeking, { capture: true, passive: true });
+}
+
+// A second press of a link to the place already in the address changes no hash.
+document.addEventListener('click', (event) => {
+    const link = event.target.closest?.('a[href]');
+    if (!link || link.hasAttribute('wire:navigate') || link.target === '_blank' || link.hash === ''
+        || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+        return;
+    }
+    if (link.hash === window.location.hash && link.pathname === window.location.pathname && link.search === window.location.search) {
+        jump();
+    }
+});

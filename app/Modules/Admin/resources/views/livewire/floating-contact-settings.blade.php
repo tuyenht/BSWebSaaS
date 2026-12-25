@@ -738,7 +738,7 @@
                                 default => __('admin.fc.integ_none'),
                             } }}</span>
                             @can('settings.manage')
-                                <a href="{{ route('admin.settings.integrations') }}" wire:navigate aria-describedby="fc-integ" class="hit-area inline-flex min-h-8 shrink-0 items-center rounded-[7px] border border-border-strong bg-surface px-2.5 text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-primary-text">{{ __('admin.fc.'.($sendsTo !== [] ? 'integ_manage' : ($heldTools !== [] ? 'integ_why' : 'integ_connect'))) }}</a>
+                                <a href="{{ route('admin.settings.integrations') }}#tools-analytics" wire:navigate aria-describedby="fc-integ" class="hit-area inline-flex min-h-8 shrink-0 items-center rounded-[7px] border border-border-strong bg-surface px-2.5 text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-primary-text">{{ __('admin.fc.'.($sendsTo !== [] ? 'integ_manage' : ($heldTools !== [] ? 'integ_why' : 'integ_connect'))) }}</a>
                             @endcan
                         </div>
                         <details class="group border-t border-border-soft pt-2" wire:ignore.self>

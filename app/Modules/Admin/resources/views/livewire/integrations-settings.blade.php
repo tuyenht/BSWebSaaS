@@ -29,6 +29,10 @@
         'linkedin' => ['ri-linkedin-box-fill', '#0a66c2'], 'x_ads' => ['ri-twitter-x-fill', 'var(--color-text-strong)'], 'snapchat' => ['ri-snapchat-fill', '#c9a800'],
         'reddit' => ['ri-reddit-fill', '#ff4500'],
     ];
+    // where a link from another screen lands (data-jump, resources/js/admin-jump.js)
+    $jumps = ['google' => 'google-search-console', 'bing' => 'bing-webmaster', 'facebook' => 'facebook-domain'];
+    $groupJumps = ['analytics' => 'tools-analytics', 'ads' => 'tools-ads', 'support' => 'tools-support',
+        'verify' => 'site-verification', 'advanced' => 'tools-advanced', 'intl' => 'tools-intl'];
     // the board's groups, in its order; the ones that start folded open one at a time
     $groups = [
         'analytics' => ['icon' => 'ri-line-chart', 'tone' => 'bg-primary-soft text-primary-text', 'fold' => false],
@@ -149,13 +153,14 @@
                         $title = $group === 'verify' ? __('admin.int.group') : __('admin.int.g.'.$group);
                         $desc = $group === 'verify' ? __('admin.int.group_desc') : __('admin.int.g.'.$group.'_desc');
                     @endphp
-                    <section class="overflow-hidden {{ $card }}" wire:key="int-group-{{ $group }}" @if ($g['fold']) data-int-fold="{{ $group }}" @endif>
+                    <section class="overflow-hidden {{ $card }}" wire:key="int-group-{{ $group }}" data-jump="{{ $groupJumps[$group] }}"
+                             @if ($g['fold']) data-int-fold="{{ $group }}" x-on:bs-jump-open="open = '{{ $group }}'" @endif>
                         @php
                             $head = 'flex w-full flex-wrap items-center gap-2.5 border-b border-border-soft bg-surface-muted px-4 py-3.5 text-left';
                         @endphp
                         @if ($g['fold'])
                             <h2>
-                                <button type="button" class="{{ $head }} cursor-pointer" x-on:click="open = open === '{{ $group }}' ? null : '{{ $group }}'"
+                                <button type="button" data-jump-focus class="{{ $head }} cursor-pointer" x-on:click="open = open === '{{ $group }}' ? null : '{{ $group }}'"
                                         x-bind:aria-expanded="(open === '{{ $group }}').toString()" aria-controls="int-body-{{ $group }}">
                                     @include('admin::livewire.integrations.group-head')
                                     <x-bs-admin::icon name="ri-arrow-down-s" class="ml-auto size-[min(1.5rem,calc(1.25rem+var(--user-text-boost)))] shrink-0 text-text-muted" x-show="open !== '{{ $group }}'" />
@@ -163,7 +168,7 @@
                                 </button>
                             </h2>
                         @else
-                            <div class="{{ $head }}">
+                            <div class="{{ $head }}" data-jump-focus>
                                 @include('admin::livewire.integrations.group-head', ['heading' => true])
                             </div>
                         @endif
@@ -193,7 +198,7 @@
                                             $fieldLabel = __('admin.int.p.'.$key.'.field');
                                             $state = $isOn ? __('admin.int.off') : __('admin.int.on');
                                         @endphp
-                                        <div class="rounded-md border border-border bg-surface px-3.5 py-3" x-data="{ me: 'v-{{ $key }}' }" wire:key="int-{{ $key }}">
+                                        <div class="rounded-md border border-border bg-surface px-3.5 py-3" x-data="{ me: 'v-{{ $key }}' }" wire:key="int-{{ $key }}" data-jump="{{ $jumps[$key] }}">
                                             <div class="flex items-start gap-3">
                                                 <span class="inline-flex size-[2.375rem] shrink-0 items-center justify-center rounded-lg bg-surface-muted" style="color: {{ $p['color'] }}">
                                                     <x-bs-admin::icon :name="$p['icon']" class="size-[min(1.5rem,calc(1.25rem+var(--user-text-boost)))]" />
@@ -216,7 +221,7 @@
                                                         <a href="{{ $p['learn'] }}" target="_blank" rel="noopener" class="ml-1.5 inline-flex items-center gap-1 font-semibold text-primary-text">{{ __('admin.int.learn') }}<x-bs-admin::icon name="ri-external-link" class="{{ $small }}" /></a>
                                                     </div>
                                                 </div>
-                                                <x-bs-admin::switch :checked="$isOn" wire:click="toggle('{{ $key }}')"
+                                                <x-bs-admin::switch :checked="$isOn" wire:click="toggle('{{ $key }}')" data-jump-on :data-jump-focus="! $isOn"
                                                     aria-label="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" title="{{ __('admin.int.switch_aria', ['state' => $state, 'name' => $name]) }}" />
                                             </div>
 
@@ -224,7 +229,7 @@
                                                 <div class="mt-3 flex flex-col gap-2.5 border-t border-dashed border-border pt-3">
                                                     <div class="max-w-xl">
                                                         <label for="int-token-{{ $key }}" class="mb-1.5 block text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text">{{ $fieldLabel }}</label>
-                                                        <x-bs-admin::input id="int-token-{{ $key }}" wire:model.live.blur="tokens.{{ $key }}" autocomplete="off" autocapitalize="off" spellcheck="false"
+                                                        <x-bs-admin::input id="int-token-{{ $key }}" data-jump-focus wire:model.live.blur="tokens.{{ $key }}" autocomplete="off" autocapitalize="off" spellcheck="false"
                                                                            placeholder="{{ __('admin.int.p.'.$key.'.ph') }}" aria-label="{{ __('admin.int.field_aria', ['field' => $fieldLabel, 'name' => $name]) }}" />
                                                     </div>
                                                     <div class="flex flex-wrap items-center gap-2.5">
@@ -299,7 +304,7 @@
             {{-- summary column: under the tools on a narrow frame, beside them (sticky) from 820px --}}
             <aside class="flex min-w-0 flex-col gap-3.5 @min-[51.25rem]/int:sticky @min-[51.25rem]/int:top-[calc(var(--topbar-height)+1rem)] @min-[51.25rem]/int:max-h-[calc(100dvh-var(--topbar-height)-6.5rem)] @min-[51.25rem]/int:w-[19.375rem] @min-[51.25rem]/int:shrink-0 @min-[51.25rem]/int:overflow-y-auto @min-[51.25rem]/int:overscroll-contain @min-[51.25rem]/int:pr-0.5">
                 {{-- consent --}}
-                <div class="{{ $card }} p-4" x-data="{ me: 'cons' }">
+                <div class="{{ $card }} p-4" x-data="{ me: 'cons' }" data-jump="consent-mode">
                     <div class="mb-3 flex items-center gap-1.5">
                         <x-bs-admin::icon name="ri-shield-check" class="{{ $glyph }} text-primary-text" />
                         <h2 class="text-[calc(0.8125rem+var(--user-text-boost))] font-bold text-text-strong">{{ __('admin.int.consent_title') }}</h2>
@@ -405,7 +410,7 @@
                         <x-bs-admin::icon name="ri-arrow-down-s" class="{{ $glyph }} transition-transform group-open/adv:rotate-180" />
                     </summary>
                     <div class="flex flex-col gap-3.5 px-4 pt-3 pb-4">
-                        <div x-data="{ me: 'srv-card' }">
+                        <div x-data="{ me: 'srv-card' }" data-jump="server-side">
                             <div class="flex items-start justify-between gap-2.5">
                                 <div class="min-w-0">
                                     <div class="flex items-center gap-1.5">
@@ -417,7 +422,7 @@
                                     </div>
                                     <p class="mt-1 text-caption leading-normal text-text-muted">{{ __('admin.int.server_desc') }}</p>
                                 </div>
-                                <x-bs-admin::switch :checked="$serverSide" wire:click="toggleServerSide"
+                                <x-bs-admin::switch :checked="$serverSide" wire:click="toggleServerSide" data-jump-focus
                                     aria-label="{{ __('admin.int.server_title') }}" title="{{ __('admin.int.server_title') }}" />
                             </div>
                             <div x-show="info === me" x-cloak class="{{ $callout }} mt-2.5">{{ __('admin.int.server_about') }}</div>

@@ -308,25 +308,37 @@ it('asks for the sitemap switch instead of an address while «Tạo sitemap.xml 
             ->not->toContain('search.google.com')
             ->not->toContain('markGoogleStep');
     }
-    expect(ggSitemapRow($dashboard))->toContain('href="http://a.test/admin/settings/seo?open=sitemap"')
+    expect(ggSitemapRow($dashboard))->toContain('href="http://a.test/admin/settings/seo#sitemap"')
         ->and(ggSitemapRow($settings))->toContain("\$dispatch('seo-show-sitemap')")
         ->and($settings)->toContain('x-on:seo-show-sitemap="showSitemap()"')
         ->toContain('id="seo-sitemap"');
 });
 
-it('opens the settings page at the sitemap switch from «Bật sitemap», without flipping it', function (): void {
+it('leads each task of the list to the field or switch it is about', function (): void {
+    $admin = ggMember();
+    ggOwnDomain();
+
+    $dashboard = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->getContent();
+
+    expect($dashboard)->toContain('href="http://a.test/admin/settings/integrations#google-search-console"')
+        ->toContain('href="http://a.test/admin/settings/integrations#bing-webmaster"');
+
+    $this->actingAs($admin)->get('http://a.test/admin/settings/integrations')->assertOk()
+        ->assertSeeHtml('data-jump="google-search-console"')->assertSeeHtml('data-jump="bing-webmaster"')
+        ->assertSeeHtml('data-jump="site-verification"')->assertSeeHtml('data-jump="ga4"');
+});
+
+it('opens the settings page at its first group, with the sitemap switch marked as a place', function (): void {
     $admin = ggMember();
     ggOwnDomain();
     ggSetting('seo', 'config', ['sitemap' => false]);
 
     $this->actingAs($admin)->get('http://a.test/admin/settings/seo?open=sitemap')->assertOk()
-        ->assertSeeHtml("open: 'advanced'")
-        ->assertSeeHtml('x-init="showSitemap()"')
-        ->assertSeeHtml('id="seo-sitemap" class="switch hit-area" role="switch" aria-checked="false"');
-
-    $this->actingAs($admin)->get('http://a.test/admin/settings/seo')->assertOk()
         ->assertSeeHtml("open: 'google'")
-        ->assertDontSeeHtml('x-init="showSitemap()"');
+        ->assertDontSeeHtml('x-init="showSitemap()"')
+        ->assertSeeHtml('data-jump="sitemap"')
+        ->assertSeeHtml('data-jump="google-indexing"')
+        ->assertSeeHtml('data-jump="share-image"');
 });
 
 it('counts a marked sitemap task as not done while the sitemap is off, and keeps the mark', function (): void {

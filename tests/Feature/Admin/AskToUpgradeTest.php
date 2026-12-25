@@ -411,7 +411,7 @@ it('reads the member and the feature by name, in every language, and leads to th
     expect($summary)->toBe(__('notifications.member.upgrade_requested', ['actor' => 'Chị Lan', 'feature' => $name]))
         ->and($summary)->toContain('Chị Lan')->toContain($name)->not->toContain(ATU_FEATURE)
         ->and(atuAsk($asker)['say'])->toContain($name)
-        ->and($link)->toBe(['url' => '/admin/settings/plan-usage', 'act' => __('admin.bell.act.plan')]);
+        ->and($link)->toBe(['url' => '/admin/settings/plan-usage#pu-plans', 'act' => __('admin.bell.act.plan')]);
 })->with([['vi', 'Trợ lý viết bài'], ['en', 'Writing assistant'], ['zh', '写作助手'], ['ja', 'ライティングアシスタント']]);
 
 it('gives no link to somebody whose roles do not open the plan page', function (): void {

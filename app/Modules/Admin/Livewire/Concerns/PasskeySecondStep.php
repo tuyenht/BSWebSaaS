@@ -556,7 +556,7 @@ trait PasskeySecondStep
         // the first page asked for was used up here: it does not wait for the next sign-in
         session()->forget('url.intended');
 
-        return $this->redirect(AdminPlane::route('account', ['tab' => 'security']), navigate: false);
+        return $this->redirect(AdminPlane::route('account', ['tab' => 'security']).'#ac-h-tfa', navigate: false);
     }
 
     private function continueSignedIn(): mixed

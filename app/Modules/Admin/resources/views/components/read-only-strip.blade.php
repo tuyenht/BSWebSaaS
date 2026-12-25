@@ -11,7 +11,7 @@
 @php
     // The «chỉ xem» strip over a screen the website's plan lets the member read but not write. It draws only
     // what it is told: the plan is the screen's question, and the server refuses the writes on its own.
-    $to = $href ?? (($offer ?? app(\App\Modules\Admin\Support\UpgradeInvitation::class)->asksMember()) ? route('admin.settings.plan-usage') : false);
+    $to = $href ?? (($offer ?? app(\App\Modules\Admin\Support\UpgradeInvitation::class)->asksMember()) ? route('admin.settings.plan-usage').'#pu-plans' : false);
 @endphp
 <div {{ $attributes->class('flex flex-wrap items-start gap-x-3 gap-y-2 rounded-md border border-l-4 border-border border-l-warning-base bg-surface-muted px-3.5 py-2.5 text-[calc(0.875rem+var(--user-text-boost))] leading-normal text-text') }} role="status" data-read-only-strip>
     <x-bs-admin::icon name="ri-eye" class="mt-0.5 size-[calc(1.125rem+var(--user-text-boost))] shrink-0 text-warning-text" />

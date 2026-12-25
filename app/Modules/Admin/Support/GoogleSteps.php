@@ -80,7 +80,7 @@ final class GoogleSteps
             return null;
         }
 
-        return route('admin.settings.domains');
+        return route('admin.settings.domains').'#add-domain';
     }
 
     /**

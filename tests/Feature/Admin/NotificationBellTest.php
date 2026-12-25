@@ -172,7 +172,7 @@ it('reads the move to a new phone as a calm notice leading to the reader\'s own 
     app()->instance('request', Request::create('http://'.config('tenancy.platform_host').'/account'));
     $notice = (new SiteNotification)->forceFill(['kind' => 'security.two_factor_disabled', 'data' => ['sentence' => 'moved', 'at' => '13/11/2026 11:00']]);
     expect(NotificationLink::for($notice))
-        ->toBe(['url' => route('platform.account', ['tab' => 'security'], false), 'act' => 'Mở Bảo mật tài khoản']);
+        ->toBe(['url' => route('platform.account', ['tab' => 'security'], false).'#ac-h-tfa', 'act' => 'Mở Bảo mật tài khoản']);
 });
 
 it('marks one notice read when opened and follows its address', function (): void {

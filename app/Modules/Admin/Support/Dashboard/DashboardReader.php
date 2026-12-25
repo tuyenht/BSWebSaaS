@@ -158,13 +158,13 @@ final class DashboardReader
             $phone = trim(Cast::string($identity['phone'] ?? null)) !== '' || trim(Cast::string($identity['hotline'] ?? null)) !== '';
             $address = trim(Cast::string($identity['address'] ?? null)) !== '';
             $logo = isset(Cast::arr($identity['media_ids'] ?? null)['logo']);
-            $steps[] = ['key' => 'general', 'done' => $phone && $address, 'url' => route('admin.settings.general')];
-            $steps[] = ['key' => 'logo', 'done' => $logo, 'url' => route('admin.settings.seo')];
+            $steps[] = ['key' => 'general', 'done' => $phone && $address, 'url' => route('admin.settings.general').($phone ? '#address' : '#phone')];
+            $steps[] = ['key' => 'logo', 'done' => $logo, 'url' => route('admin.settings.appearance').'#logo'];
             // «Chọn ngôn ngữ», where the website may have a language beside the first one (its limit counts the
             // default and adds the languages bought for it, as the languages screen does): done once the website writes in a second language. On a
             // one-language plan there is nothing to choose, so the step is not offered and the list can finish.
             if (app(Entitlement::class)->localeLimit() > 1) {
-                $steps[] = ['key' => 'langs', 'done' => count(app(SiteLocale::class)->enabled()) > 1, 'url' => route('admin.settings.languages')];
+                $steps[] = ['key' => 'langs', 'done' => count(app(SiteLocale::class)->enabled()) > 1, 'url' => route('admin.settings.languages').'#add-language'];
             }
         }
 
@@ -175,7 +175,7 @@ final class DashboardReader
 
         // «Sắp xếp trình đơn», where the website has menus: done once a menu is put in a place of the website
         if ($user->can('menus.manage') && in_array('menus', app(Entitlement::class)->entitledModuleKeys(), true)) {
-            $steps[] = ['key' => 'menus', 'done' => MenuAssignment::query()->whereNotNull('menu_id')->exists(), 'url' => route('admin.menus.index')];
+            $steps[] = ['key' => 'menus', 'done' => MenuAssignment::query()->whereNotNull('menu_id')->exists(), 'url' => route('admin.menus.index').'#menu-areas'];
         }
 
         if ($groups !== null) {
@@ -183,7 +183,7 @@ final class DashboardReader
             foreach ($groups as $group) {
                 $own = $own || (! $group->platform && in_array($group->state, ['verified', 'issuing', 'https_err', 'active', 'failing', 'expiring'], true));
             }
-            $steps[] = ['key' => 'domain', 'done' => $own, 'url' => route('admin.settings.domains')];
+            $steps[] = ['key' => 'domain', 'done' => $own, 'url' => route('admin.settings.domains').'#add-domain'];
         }
 
         return $steps;

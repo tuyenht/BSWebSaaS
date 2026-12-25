@@ -346,7 +346,7 @@ class AiPostWriter extends Component
             'outlinePrice' => AiPostDrafts::outlineWords(),
             'busy' => $this->queued >= self::BUSY_AFTER,
             'mayBuy' => $mayBuy,
-            'plansUrl' => $mayBuy && Gate::allows('settings.manage') ? route('admin.settings.plan-usage') : null,
+            'plansUrl' => $mayBuy && Gate::allows('settings.manage') ? route('admin.settings.plan-usage').'#pu-plans' : null,
             ...($this->step === 'brief' ? $this->briefData() : []),
             ...($this->step === 'outline' ? $this->outlineData() : []),
             ...($this->step === 'draft' && $draft !== null ? $this->draftData($draft, $state['left']) : []),

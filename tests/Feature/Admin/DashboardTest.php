@@ -297,6 +297,19 @@ it('counts a long queue only up to 99, then reads "99+"', function (): void {
         ->assertSee(__('dash.todo_leads', ['n' => '99+']));
 });
 
+it('leads each first step to the place where it is done', function (): void {
+    $admin = dashMember(['settings.manage', 'entries.view', 'menus.manage']);
+
+    $this->actingAs($admin)->get('http://a.test/admin')->assertOk()
+        ->assertSeeHtml('href="http://a.test/admin/settings/general#phone"')
+        ->assertSeeHtml('href="http://a.test/admin/settings/appearance#logo"')
+        ->assertSeeHtml('href="http://a.test/admin/menus#menu-areas"');
+
+    $this->actingAs($admin)->get('http://a.test/admin/settings/appearance')->assertOk()->assertSeeHtml('data-jump="logo"');
+    $this->actingAs($admin)->get('http://a.test/admin/settings/general')->assertOk()
+        ->assertSeeHtml('data-jump="phone"')->assertSeeHtml('data-jump="address"');
+});
+
 it('puts the first-steps list away for this member only, and brings it back', function (): void {
     $admin = dashMember(['settings.manage', 'entries.view']);
     $other = dashMember(['settings.manage', 'entries.view']);

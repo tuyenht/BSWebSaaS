@@ -53,6 +53,8 @@
         default => true,
     };
     $groupKeys = array_keys(SeoSettings::GROUPS);
+    // where a link from another screen lands (data-jump, resources/js/admin-jump.js)
+    $jumps = ['indexable' => 'google-indexing', 'sitemap' => 'sitemap'];
     $errorCount = count($errors->keys());
     $firstErrorGroup = array_key_first($groupErrors) ?? $groupKeys[0];
     $readOnly = 'bg-surface-muted text-text-muted';
@@ -63,20 +65,19 @@
 @endphp
 <x-bs-admin::settings-shell active="seo" :unsaved="$changes" :invalid="$errorCount" live-errors first-error="seo-first-error" :first-error-detail="['group' => $firstErrorGroup]">
     <x-slot:more><x-bs-admin::settings-restore-more :name="__('admin.seoset.title')" /></x-slot:more>
-    {{-- showSitemap(): «Bật sitemap» (the Google list, here or through `?open=sitemap`) opens «Nâng cao»,
+    {{-- showSitemap(): «Bật sitemap» (the Google list on this page) opens «Nâng cao»,
          brings the switch to the middle and focuses it; it never flips it. On another language the switch
          is read-only, so the page goes back to the source language first (the draft is kept). The
          bringing and focusing is bsShowSwitch (resources/js/admin-show-switch.js). --}}
     <div class="@container/seo flex flex-col gap-4" data-set-form
          x-data="{
-             open: {{ Js::from($openSitemap ? 'advanced' : $groupKeys[0]) }}, info: null,
+             open: {{ Js::from($groupKeys[0]) }}, info: null,
              showSitemap() {
                  this.open = 'advanced';
                  window.bsShowSwitch(this.$root, 'seo-sitemap',
                      document.getElementById('seo-sitemap')?.disabled ? this.$wire.setLang({{ Js::from($defaultLocale) }}) : null);
              },
          }"
-         @if ($openSitemap) x-init="showSitemap()" @endif
          x-on:seo-show-sitemap="showSitemap()"
          x-on:seo-first-error.window="open = $event.detail.group; $nextTick(() => $el.querySelector('[aria-invalid=true]:not([disabled]), [data-ferr-focus]')?.focus())"
          x-on:seo-gg-focus.window="$nextTick(() => document.getElementById($event.detail.id)?.focus())"
@@ -108,7 +109,8 @@
                     $bodyId = 'seo-g-'.$group;
                 @endphp
                 <div class="overflow-hidden rounded-[9px] border bg-surface"
-                     x-bind:class="open === {{ Js::from($group) }} ? 'border-primary-text/25 shadow-card' : 'border-border'">
+                     x-bind:class="open === {{ Js::from($group) }} ? 'border-primary-text/25 shadow-card' : 'border-border'"
+                     x-on:bs-jump-open="open = {{ Js::from($group) }}">
                     <h2>
                         <button type="button" class="flex min-h-control-row w-full items-center gap-2.5 px-4 py-3 text-start hover:bg-surface-hover"
                                 x-bind:class="open === {{ Js::from($group) }} && 'bg-primary-soft/60'"
@@ -234,7 +236,7 @@
                                     $on = $form[$key] && ! $forcedOff;
                                     $lockId = $fid.'-lock';
                                 @endphp
-                                <div class="col-span-full flex items-start justify-between gap-4" wire:key="seo-f-{{ $key }}">
+                                <div class="col-span-full flex items-start justify-between gap-4" wire:key="seo-f-{{ $key }}" @if (isset($jumps[$key])) data-jump="{{ $jumps[$key] }}" @endif>
                                     <div class="flex min-w-0 flex-col gap-1">
                                         <span id="{{ $fid }}-l" class="{{ $label }}">{{ __('admin.seoset.f.'.$key) }}</span>
                                         @if ($forcedOff)
@@ -251,7 +253,7 @@
                                             <div id="{{ $infoId }}" role="note" x-show="info === '{{ $infoId }}'" x-cloak class="{{ $infoBox }}">{{ $hint }}</div>
                                         @endif
                                     </div>
-                                    <x-bs-admin::switch id="{{ $fid }}" :checked="$on" aria-labelledby="{{ $fid }}-l" :disabled="$locked"
+                                    <x-bs-admin::switch id="{{ $fid }}" data-jump-focus :checked="$on" aria-labelledby="{{ $fid }}-l" :disabled="$locked"
                                         :aria-disabled="! $locked && $forcedOff ? 'true' : null" :aria-describedby="! $locked && $forcedOff ? $lockId : null"
                                         :wire:click="match ($key) { 'indexable' => 'toggleIndexable', 'ai_bots' => 'toggleAiBots', default => 'toggleSitemap' }" />
                                 </div>
@@ -262,7 +264,7 @@
                                 {{-- The share image: one picture from the Image library ("Đổi ảnh" / the empty box open it), kept in the
                                      draft until saved; "Gỡ ảnh" empties the slot and the logo is used. Read-only on another language. --}}
                                 @php($imgBad = $errors->has('share_image'))
-                                <div class="col-span-full flex min-w-0 flex-col gap-1.5" wire:key="seo-f-{{ $key }}" data-share-image>
+                                <div class="col-span-full flex min-w-0 flex-col gap-1.5" wire:key="seo-f-{{ $key }}" data-share-image data-jump="share-image">
                                     <span id="{{ $fid }}-l" class="flex flex-wrap items-center gap-x-[7px] gap-y-1 {{ $label }}">
                                         {{ __('admin.seoset.f.'.$key) }}
                                         @if ($locked)
@@ -282,7 +284,7 @@
                                             @unless ($locked)
                                                 <div class="flex shrink-0 items-center gap-[7px]">
                                                     @if ($canPick)
-                                                        <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:island="mediaPicker" wire:click="openImagePicker" data-share-change
+                                                        <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:island="mediaPicker" wire:click="openImagePicker" data-share-change data-jump-focus
                                                                             :data-ferr-focus="$imgBad" :aria-describedby="trim(($imgBad ? $errId.' ' : '').$fid.'-hint')">{{ __('admin.seoset.share_change') }}</x-bs-admin::button>
                                                     @endif
                                                     <x-bs-admin::tooltip :text="__('admin.seoset.share_remove')">
@@ -294,7 +296,7 @@
                                             @endunless
                                         </div>
                                     @elseif ($canPick && ! $locked)
-                                        <button type="button" wire:island="mediaPicker" wire:click="openImagePicker" data-share-change aria-labelledby="{{ $fid }}-l {{ $fid }}-pick"
+                                        <button type="button" wire:island="mediaPicker" wire:click="openImagePicker" data-share-change data-jump-focus aria-labelledby="{{ $fid }}-l {{ $fid }}-pick"
                                                 @if ($imgBad) data-ferr-focus @endif aria-describedby="{{ trim(($imgBad ? $errId.' ' : '').$fid.'-hint') }}"
                                                 class="flex min-h-control w-full items-center gap-3.5 rounded-lg border border-dashed bg-surface p-4 text-start hover:border-primary-text {{ $imgBad ? 'border-danger-text' : 'border-border-strong' }}">
                                             <x-bs-admin::icon name="ri-image-add" class="size-6 shrink-0 text-text-muted" />
