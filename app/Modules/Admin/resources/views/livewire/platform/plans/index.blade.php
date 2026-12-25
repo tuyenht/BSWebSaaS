@@ -136,11 +136,11 @@
                     <span></span><span>{{ __('admin.plans_col_plan') }}</span><span>{{ __('admin.plans_col_sold') }}</span><span>{{ __('admin.plans_col_customers') }}</span><span>{{ __('admin.plans_col_features') }}</span><span class="text-end">{{ __('admin.plans_col_actions') }}</span>
                 </div>
 
-                <div wire:loading.delay wire:target="search,filter,per,page,previousPage,nextPage,clearFilters" class="w-full @min-[52rem]/pl:col-span-full">
+                <div wire:loading.delay wire:target="search,filter,per,page,previousPage,nextPage,clearFilters" aria-busy="true" class="w-full @min-[52rem]/pl:col-span-full">
                     @foreach (range(1, 4) as $i)
                         <div class="flex flex-col gap-2 border-b border-border px-4 py-4" aria-hidden="true">
-                            <div class="h-3.5 w-1/2 animate-pulse rounded bg-surface-muted"></div>
-                            <div class="h-3.5 w-3/4 animate-pulse rounded bg-surface-muted"></div>
+                            <x-bs-admin::skeleton ground="bg-surface-muted" class="h-3.5 w-1/2" />
+                            <x-bs-admin::skeleton ground="bg-surface-muted" class="h-3.5 w-3/4" />
                         </div>
                     @endforeach
                     <p class="sr-only">{{ __('admin.plans_loading') }}</p>

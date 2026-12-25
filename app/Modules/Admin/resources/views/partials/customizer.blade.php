@@ -17,7 +17,7 @@
     <section x-show="$store.adminTheme.open" x-cloak role="dialog" aria-modal="true"
              aria-label="{{ __('admin.customize_theme') }}"
              @keydown.escape.window="$store.adminTheme.open = false"
-             x-trap.noscroll="$store.adminTheme.open"
+             x-trap.noscroll="$drawn($store.adminTheme.open)"
              x-transition:enter="transition-transform duration-200" x-transition:enter-start="translate-x-full" x-transition:enter-end="translate-x-0"
              x-transition:leave="transition-transform duration-150" x-transition:leave-start="translate-x-0" x-transition:leave-end="translate-x-full"
              class="fixed inset-y-0 end-0 z-50 flex w-80 max-w-full flex-col bg-surface shadow-card">

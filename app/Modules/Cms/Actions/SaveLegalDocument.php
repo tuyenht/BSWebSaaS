@@ -113,6 +113,22 @@ final readonly class SaveLegalDocument
         });
     }
 
+    /**
+     * The refusal handle() would answer for a number already taken on another post, or null: for a screen
+     * to say it before the save. $entry: the post the facts are for, null while it is not stored yet. The
+     * save stays the judge (the table's unique key).
+     */
+    public function clashOf(LegalDocumentData $data, ?Entry $entry): ?DuplicateLegalDocumentException
+    {
+        if ($data->docNumber === null || $data->issuer === null || $data->issuedOn === null) {
+            return null;
+        }
+        $year = (int) $data->issuedOn->format('Y');
+        $holder = $this->holderOf($data->docNumber, $data->issuer, $year, $entry->id ?? 0);
+
+        return $holder === null ? null : new DuplicateLegalDocumentException($data->docNumber, $data->issuer, $year, $holder->ulid, $holder->trashed());
+    }
+
     /** @throws LegalDocumentRejectedException not_in_section */
     private function assertInSection(Entry $entry): void
     {
