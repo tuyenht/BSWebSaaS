@@ -176,51 +176,58 @@ final readonly class AiTextPlacing
         }
         unset($results[$key]);
 
-        return [$this->wentOn($next, $news, $results) ? null : $at, false];
+        return [$this->wentOn($next, $news, $change['heading'], $results) ? null : $at, false];
     }
 
     /**
-     * Whether a new passage among $passages is an added text of $lines that a person changed: one line of it stands
-     * there still, one with half of its words, or one that goes on from all of it, two words at least. The other
-     * texts of the run are not taken for it.
+     * Whether a person went on with an added text of $lines: the new passages among $passages hold most of it
+     * between them (half of a heading, which is looked for in headings alone), or one of their lines is made of it
+     * for the most part, or begins with a whole line of it. Told by the words that stand side by side. The other texts of the run are not taken for it.
      *
      * @param  list<Passage>  $passages
      * @param  list<string>  $lines
      * @param  array<int, Change>  $others
      */
-    private function wentOn(array $passages, array $lines, array $others): bool
+    private function wentOn(array $passages, array $lines, bool $heading, array $others): bool
     {
         $known = array_merge(...array_map(static fn (array $other): array => self::linesOf($other['now']), array_values($others)));
-        foreach (array_filter($passages, $this->isNew(...)) as $passage) {
+        $each = array_map(self::pairsOf(...), $lines);
+        $own = array_merge(...$each);
+        $held = [];
+        foreach ($passages as $passage) {
+            if (! $this->isNew($passage) || ($heading && $passage->kind !== PassageKind::Heading)) {
+                continue;
+            }
             foreach (array_diff(self::linesOf($passage->text), $known) as $line) {
-                if (array_any($lines, static fn (string $own): bool => self::isOf($line, $own))) {
+                $pairs = self::pairsOf($line);
+                $of = array_intersect_key($pairs, $own);
+                $goesOn = array_any($each, static fn (array $whole): bool => count($whole) > 1 && array_diff_key($whole, $pairs) === []);
+                if ($goesOn || (count($of) > 1 && 2 * count($of) >= count($pairs))) {
                     return true;
                 }
+                $held += $of;
             }
         }
 
-        return false;
-    }
-
-    /** Whether $line is $own as a person changed it. */
-    private static function isOf(string $line, string $own): bool
-    {
-        [$has, $words] = [self::wordsOf($line), self::wordsOf($own)];
-
-        return $words !== [] && (2 * count(array_intersect($words, $has)) >= max(count($words), count($has))
-            || (count($words) > 1 && str_contains(mb_strtolower($line), mb_strtolower($own))));
+        return $held !== [] && ($heading ? 2 * count($held) >= count($own) : 2 * count($held) > count($own));
     }
 
     /**
-     * The words of a line, each once; a sign of a language written without spaces is a word.
+     * The words of a line by twos, as keys; the first word stands alone too, so that a line of one word has a key. A
+     * sign of a language written without spaces is a word.
      *
-     * @return list<string>
+     * @return array<string, true>
      */
-    private static function wordsOf(string $line): array
+    private static function pairsOf(string $line): array
     {
-        preg_match_all('/[\p{Han}\p{Hiragana}\p{Katakana}]|[\p{L}\p{M}\p{N}]+/u', mb_strtolower($line), $found);
+        $signs = '\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}';
+        preg_match_all("/[{$signs}]|(?:(?![{$signs}])[\\p{L}\\p{M}\\p{N}])+/u", mb_strtolower($line), $found);
+        $pairs = [];
+        foreach ($found[0] as $i => $word) {
+            $pairs[($found[0][$i - 1] ?? '').' '.$word] = true;
+        }
 
-        return array_values(array_unique($found[0]));
+        return $pairs;
     }
 
     /**

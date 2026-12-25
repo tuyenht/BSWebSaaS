@@ -800,7 +800,8 @@ it('offers the jobs, not the closed texts, to a person who went on typing in one
     $new = trim((string) json_decode((string) aubRow()->results, true)[0]['now']);
     $word = strtok($new, " \n");
     expect($word)->toBeString()->not->toBe('')->and($editor->get('bodyHtml'))->not->toBe($was)->toContain($word);
-    aubOn(fn () => $editor->set('bodyHtml', $typed = str_replace($word, $word.' nhé', $editor->get('bodyHtml'))));
+    $typed = str_replace($word, $word.' nhé', $editor->get('bodyHtml'));
+    aubOn(fn () => $editor->set('bodyHtml', $typed));
     expect($editor->get('bodyHtml'))->toContain($word.' nhé')->and(aubReopened($editor, $this->user)->viewData('step'))->toBe('pick');
 
     // the page loaded anew, that text saved: «Xong» puts it in no second time
@@ -813,6 +814,7 @@ it('offers the jobs, not the closed texts, to a person who went on typing in one
 
 it('asks the editor again when the run went on before its answer was read', function (): void {
     [$editor, $box] = aubDone($this->user, aubEntry(), ['polish']);
+    aubReopened($editor, $this->user, $box)->assertNotDispatched('ai-upgrade-landed');
     aubOn(fn () => $box->dispatch('ai-upgrade-answered')->assertNotDispatched('ai-upgrade-landed'));
     DB::connection('pgsql_admin')->table('ai_text_runs')->increment('words_charged');
     aubOn(fn () => $box->dispatch('ai-upgrade-answered')->assertDispatched('ai-upgrade-landed'));

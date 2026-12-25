@@ -89,16 +89,35 @@ it('puts an added text in no second time once a person went on with it, and agai
         expect(atlPut($read, $form = ['mở', 'cuối', 'Phần thêm về bảo hành máy', $own], $changes))->toBe(['texts' => $form, ...$left]);
     }
 
+    // split, cut down, or written on at length; by itself in two paragraphs, so the form holds more than the run put in
+    [$one, $two, $three] = ['Máy được giao trong ngày tại nội thành', 'Thợ đến tận nơi lắp và chạy thử', 'Bảo hành mười hai tháng cho mọi chi tiết'];
+    $changes = [atlChange($read, 1, "{$one}. {$two}. {$three}.", 'outro')];
+    foreach ([[$one, $two, $three], [$one.'.'], ["{$one}. {$two}. ".str_replace('mọi', 'từng', $three).'. '.implode(' ', array_map(static fn (int $n): string => "riêng{$n}", range(1, 60)))]] as $own) {
+        expect(atlPut($read, $form = ['mở', 'cuối', ...$own], $changes))->toBe(['texts' => $form, 'put' => [], 'there' => [], 'left' => [['key' => '0', 'why' => 'changed']]]);
+    }
+    $changes = [atlChange($read, 1, "Liên hệ ngay\nGọi chúng tôi hôm nay để được tư vấn", 'outro'), atlChange($read, 1, 'Phần thêm về bảo hành máy', 'sections')];
+
     // gone, with a text of the person's own in its place, or with another text of the run alone
     expect(atlPut($read, ['mở', 'cuối', 'Phần thêm về bảo hành máy', 'Một câu khác hẳn'], $changes)['put'])->toBe(['0'])
         ->and(atlPut($read, ['mở', 'cuối', 'Phần thêm về bảo hành máy'], $changes)['put'])->toBe(['0']);
 });
 
-it('knows an added text a person went on with in a language without spaces', function (): void {
+it('knows an added text a person went on with in a language without spaces', function (string $text, string $own): void {
     $read = ['開始', '終わり'];
-    $changes = [atlChange($read, 1, '今日お問い合わせください', 'outro')];
 
-    expect(atlPut($read, ['開始', '終わり', '今日ぜひお問い合わせください'], $changes)['left'])->toBe([['key' => '0', 'why' => 'changed']]);
+    expect(atlPut($read, ['開始', '終わり', $own], [atlChange($read, 1, $text, 'outro')])['left'])->toBe([['key' => '0', 'why' => 'changed']]);
+})->with([
+    'ja' => ['今日お問い合わせください', '今日ぜひお問い合わせください'],
+    'ja, a year first' => ['2025年に保証期間が延びました', '2025年に保証期間がさらに延びました'],
+    'zh, Latin letters first' => ['AI帮助您撰写文章', 'AI帮助您快速撰写文章'],
+    'th' => ['บริการซ่อมแอร์ถึงบ้าน', 'บริการซ่อมแอร์ด่วนถึงบ้าน'],
+]);
+
+it('takes no paragraph with the words of a heading for that heading', function (): void {
+    $read = ['mở', 'cuối'];
+    $changes = [['heading' => true, ...array_diff_key(atlChange($read, 0, 'Bảo hành sáu tháng', 'headings'), ['heading' => 0])]];
+
+    expect(atlPut($read, ['mở', 'cuối, với bảo hành sáu tháng cho mọi máy'], $changes))->toMatchArray(['put' => ['0'], 'left' => []]);
 });
 
 it('names a text given back after it was taken, and not one that never went in', function (): void {
