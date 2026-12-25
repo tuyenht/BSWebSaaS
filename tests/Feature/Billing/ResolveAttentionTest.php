@@ -321,6 +321,20 @@ it('refuses a move that cannot pay the order chosen, in plain words, and leaves 
         ->and(ratAttention($old))->toBe(['attention' => 'paid_cancelled', 'by' => null, 'at' => false]);
 });
 
+it('moves a transfer to no order due less than it, chosen or named by its reference', function (): void {
+    $staff = ratStaff();
+    $first = ratPlan($staff);
+    $big = $first->amountVnd + 50_000;
+    $old = ratCancelledWith($staff, ['FTBIG' => $big], $first);
+    $new = ratPlan($staff);
+
+    expect(ratRefusal(fn () => app(ResolveAttentionItem::class)->move($staff, ratItem('FTBIG'), $new->ulid, now()))?->reason)->toBe(CheckoutRefused::REFERENCE_WAITING)
+        ->and(ratRefusal(fn () => app(ConfirmPayment::class)->handle($staff, $new->ulid, $big, 'FTBIG', now()))?->reason)->toBe(CheckoutRefused::REFERENCE_WAITING)
+        ->and((array) DB::table('billing_checkouts')->where('ulid', $new->ulid)->first(['status', 'gateway_ref']))->toBe(['status' => 'open', 'gateway_ref' => null])
+        ->and(ratResolved('FTBIG')['at'])->toBeFalse()
+        ->and(ratAttention($old))->toBe(['attention' => 'paid_cancelled', 'by' => null, 'at' => false]);
+});
+
 it('refuses, writing nothing, a move whose transfer was recorded on an order after the first read; the next click moves it and settles that order', function (): void {
     $staff = ratStaff();
     $old = ratPlan($staff);
