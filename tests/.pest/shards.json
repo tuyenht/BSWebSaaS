@@ -1236,7 +1236,6 @@
         "Tests\\Unit\\Mcp\\ApplicationNameTest": 0.04,
         "Tests\\Unit\\Mcp\\CompareTextsTest": 0.08,
         "Tests\\Unit\\Mcp\\DraftRoundTest": 3.46,
-        "Tests\\Unit\\Mcp\\OldItemTextTest": 0.01,
         "Tests\\Unit\\Mcp\\OldMarkupTest": 1.29,
         "Tests\\Unit\\Mcp\\OldTextTest": 2.28,
         "Tests\\Unit\\Mcp\\OldWebsitesTest": 0.75,
@@ -1307,6 +1306,6 @@
         "Tests\\Unit\\Theme\\SectionTextTest": 0.08,
         "Tests\\Unit\\Theme\\SiteVerificationTest": 0.01
     },
-    "checksum": "756eecdb2c99555ee5a0827adda2a6e2",
+    "checksum": "bb7c21b93e1002d4a1c3f80fc714aa21",
     "updated_at": "2026-12-25T23:36:17+00:00"
 }
