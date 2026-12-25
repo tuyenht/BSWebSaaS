@@ -233,8 +233,8 @@
                                 <x-bs-admin::list.check :checked="in_array($member->ulid, $pickedIds, true)" :label="__('admin.members.sel_one', ['name' => $member->name])" wire:click="togglePick({{ Js::from([$member->ulid]) }})" />
                             </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell col="main">
-                                <div class="flex min-w-0 items-start gap-2.5">
-                                    <x-bs-admin::avatar :name="$member->name" size="md" class="mt-1.5 hidden shrink-0 min-[600px]:inline-flex" />
+                                <div class="list-pw min-w-0 gap-2.5">
+                                    <x-bs-admin::avatar :name="$member->name" size="md" class="list-av hidden shrink-0 min-[600px]:grid" />
                                     <div class="min-w-0 flex-1">
                                         <x-bs-admin::list.name>{{ $member->name }}@if ($you) <x-bs-admin::badge color="primary" soft pill class="ms-1 align-middle">{{ __('admin.members.you') }}</x-bs-admin::badge>@endif</x-bs-admin::list.name>
                                         <p class="list-sub m-0" data-col="email"><span class="list-sub-em">{!! $email($member->email) !!}</span></p>

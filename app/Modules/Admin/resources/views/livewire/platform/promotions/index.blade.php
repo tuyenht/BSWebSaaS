@@ -65,7 +65,7 @@
                             @endif
                         </div>
                     @else
-                        <table class="hidden w-full border-collapse text-body @min-[64em]/km:table [&_td]:border-b [&_td]:border-border [&_td]:p-3 [&_td]:align-top [&_th]:border-b [&_th]:border-border [&_th]:px-3 [&_th]:py-2.5 [&_th]:text-start [&_th]:text-caption [&_th]:font-semibold [&_th]:text-text-muted">
+                        <table class="hidden w-full border-collapse text-body @min-[64em]/km:table [&_td]:border-b [&_td]:border-border [&_td]:p-3 [&_td]:align-middle [&_th]:border-b [&_th]:border-border [&_th]:px-3 [&_th]:py-2.5 [&_th]:text-start [&_th]:text-caption [&_th]:font-semibold [&_th]:text-text-muted">
                             <thead>
                                 <tr>
                                     @foreach (['name', 'offer', 'uses', 'budget', 'period', 'state'] as $col)

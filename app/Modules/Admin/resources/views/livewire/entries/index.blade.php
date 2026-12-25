@@ -644,6 +644,12 @@
                                             <span class="font-mono text-caption" data-guide="row-path" title="{{ $path }}">{{ $path ?? '—' }}</span>
                                         @endif
                                     </span>
+                                    {{-- views on every row, 0 and drafts too: an eye and the number, the words for the tooltip and screen readers --}}
+                                    @php
+                                        $views = \Illuminate\Support\Number::format($entry->view_count, locale: app()->getLocale());
+                                        $viewsText = __('entries.views_count', ['count' => $views]);
+                                    @endphp
+                                    <span class="list-m" data-for="views" data-guide="row-views" x-show="vViews" title="{{ $viewsText }}"><span class="list-vw" aria-hidden="true"><x-bs-admin::icon name="ri-eye" class="size-ic-sm shrink-0" />{{ $views }}</span><span class="sr-only">{{ $viewsText }}</span></span>
                                     @if ($isPost)
                                         <span class="list-m [overflow-wrap:anywhere]" data-for="cat" x-show="vCat">{{ $rowCategory[$entry->ulid] ?? $words('entries.cat_none') }}</span>
                                     @endif
@@ -657,10 +663,6 @@
                                     {{-- a page's «Mẫu trang»: the layout its kind gives (a plain page: «Mặc định»), as board 05 names every row's --}}
                                     @if (! $isPost)
                                         <span class="list-m" data-for="tpl" x-show="vTpl">{{ __('entries.meta_tpl', ['name' => \App\Modules\Admin\Support\Entries\PageKindNames::template(\App\Modules\Admin\Support\Entries\PageKindNames::shown($entry))]) }}</span>
-                                    @endif
-                                    {{-- as in the design, views are named only once there are some --}}
-                                    @if ($isLive && $entry->view_count > 0)
-                                        <span class="list-m" data-for="views" data-guide="row-views" x-show="vViews">{{ __('entries.views_count', ['count' => \Illuminate\Support\Number::format($entry->view_count, locale: app()->getLocale())]) }}</span>
                                     @endif
                                     @if ($creator)
                                         <span class="list-m" data-for="au">{{ $creator }}</span>
