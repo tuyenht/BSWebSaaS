@@ -138,7 +138,8 @@ function connFake(?Closure $count = null, ?Closure $list = null, ?Closure $stop 
 // ── the card ──────────────────────────────────────────────────────────────────────────────────
 
 it('says on the website\'s page how many connections are in use, and counts no other website\'s', function (): void {
-    connPage($this->user)->assertSee('Kết nối Claude Code (MCP)')->assertSee('Chưa có kết nối nào đang dùng')->assertSee('Xem và thu hồi');
+    connPage($this->user)->assertSee('Kết nối Claude Code (MCP)')->assertSee('Chưa có kết nối nào đang dùng')->assertSee('Xem và thu hồi')
+        ->assertSee('Nhân viên nền tảng cho phép Claude Code đọc nội dung');   // nobody else can
 
     connRow($this->user);
     connRow($this->user);
@@ -314,7 +315,7 @@ it('says so when there is none, and when the list cannot be read, and reads it o
     expect(connScripts($dialog))->not->toContain('ws-mc-close');
 
     $fails = false;
-    $dialog->call('open')->assertSet('list', 'ready')->assertSee('Chưa có kết nối nào.')->assertDontSee('Chưa tải được');
+    $dialog->call('open')->assertSet('list', 'ready')->assertSee('Chưa có kết nối nào.')->assertSee('Khi nhân viên nền tảng bấm «Cho phép»')->assertDontSee('Chưa tải được');
     expect(connScripts($dialog))->toContain('ws-mc-close');   // «Thử lại», which held the focus, is gone
 });
 
