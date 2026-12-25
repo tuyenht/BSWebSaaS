@@ -22,18 +22,19 @@
 #     visitors use answered «not found». The checks cover both languages. A text taken off the website earlier still goes back
 #     only by being published itself.
 #   - The list, the dashboard and the editor say what visitors can open: «Chưa đăng», or «Đã đăng: Anh» beside «Chưa đăng:
-#     Việt». «Xem trên website» and «Sao chép đường dẫn» give only addresses visitors can open. No published post or page on
-#     production had an unpublished text on 26/12/2026 (0), so today's rows read as before.
-#   - The panel of the two list blocks has «Lọc», the orders by price and «Bỏ qua mấy sản phẩm đầu». An article block added
-#     from now on starts with «Gồm cả chuyên mục con» on.
+#     Việt». «Xem trên website» and «Sao chép đường dẫn» give only addresses visitors can open. Each of
+#     the 36 published posts and pages on production had its main-language text published on 26/12/2026, so they read as before.
+#   - The panel of the two list blocks has «Lọc» and, for products, «Bỏ qua mấy sản phẩm đầu»; the orders by price only on a
+#     website that shows prices. An article block added from now on starts with «Gồm cả chuyên mục con» on.
 #   - A dialog that closes gives the keyboard focus back to the button that opened it, one that was off meanwhile too.
 #
 # What the platform's staff see:
 #   - «Xác nhận tiền đã về» has a fifth tab, «Hóa đơn»: the invoices to issue, where the number given on Bkav is recorded, one
 #     that failed is asked for again, and a replacement or adjustment is withdrawn. Recording sends the customer the mail with
 #     the invoice, as the server command does. There was no invoice and no order on production on 26/12/2026 (0 and 0).
-#   - A website's page has the card «Kết nối Claude Code (MCP)», which lists the connections and stops one. There was none on
-#     production (0). The «Mở lại» dialog no longer raises a script error.
+#   - A website's page gets the card «Kết nối Claude Code (MCP)», which lists the connections and stops one, once connecting is
+#     switched on or that website has had a connection: on no website today (0 connections on 26/12/2026). The «Mở lại» dialog
+#     no longer raises a script error.
 #
 # Switched off, and it stays off:
 #   - customers opening an order themselves (platform_settings billing/checkout_enabled);
@@ -47,8 +48,8 @@
 #
 # Rollback to 1542f43a (code only), possible at any time: nothing kept is lost, and the two indexes stay, unused. A list block
 #   saved with one of the new choices meanwhile draws as if none was made: without the filter, newest first, from the first
-#   item, and an article block without the posts of the categories below its own. The choice stays stored; do not save
-#   that page on the old code, which may drop it. A text that went up along with its translation stays on the website.
+#   item, and an article block without the posts of the categories below its own (the job look: always with its first ones). The
+#   choice stays stored; a page with an order by price cannot be saved on the old code until another order is picked. A text that went up along with its translation stays on the website.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons. Further back than 4c88075f, texts of two blocks saved
 #   since then do not show either: the file 306e194c-4c88075f.sh says how to count them first. What 2f933eb9 does not show of
 #   the parts of 38dbc401 is in the header of 2f933eb9-38dbc401.sh.
@@ -277,7 +278,8 @@ release_check() { # step 3, after the dump, before migrate
 release_schema() { # step 4, right after the migration (old code serving), and again in the smoke
     local got
     got=$(q "$REL_INDEXES_SQL") || die "không đọc được hai chỉ mục mới của bảng sản phẩm"
-    # the right shape but not usable: the migration may already count as run, so running the step again would not cure it
+    # The right shape but not usable: a finished build never leaves that. In step 4 the engine's own look at the tables stops
+    # first; the cure is the same one
     if [ "$got" != "$REL_INDEXES_WANT" ] && [ "$(sed -E 's/=[01]{3}\|/=111|/g' <<<"$got")" = "$REL_INDEXES_WANT" ]; then
         die "chỉ mục mới của bảng sản phẩm chưa dùng được (dòng có số khác 111): $got. Website vẫn chạy bình thường. Nhắn AI: anh duyệt lệnh REINDEX INDEX CONCURRENTLY public.<tên chỉ mục đó>, xong thì chạy tiếp"
     fi
@@ -369,10 +371,10 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       1. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó. Trên website dùng để thử thì đăng bài đó lên rồi gỡ xuống"
     echo "       2. trang liên hệ của website dùng để thử: gửi một tin, thấy lời cảm ơn, tin có trong trang quản trị"
     echo "       3. trên website dùng để thử có hai ngôn ngữ, một bài mới có cả bản Việt và bản Anh: mở bản Anh, bấm «Đăng»: cả hai bản lên website, danh sách bài ghi «Đã đăng», «Xem trên website» mở được bài; rồi gỡ xuống"
-    echo "       4. trên website dùng để thử, một trang nháp: thêm khối danh sách sản phẩm, chọn sắp «Giá thấp → cao»: bản xem trước xếp đúng giá, sản phẩm chưa có giá ở cuối"
+    echo "       4. trên website dùng để thử, có hiện giá và có vài sản phẩm, một trang nháp: thêm khối «Lưới sản phẩm», chọn sắp «Giá thấp → cao»: bản xem trước xếp đúng giá, sản phẩm chưa có giá ở cuối. Website không hiện giá thì không có lựa chọn này"
     echo "       5. mở một hộp thoại bất kỳ bằng bàn phím rồi bấm Esc: con trỏ về lại nút vừa mở hộp"
     echo "       6. trang quản trị nền tảng, «Xác nhận tiền đã về», tab «Hóa đơn»: mở được; lúc soạn bản này chưa có hóa đơn nào. KHÔNG ghi số hóa đơn để thử: ghi rồi chưa sửa lại được ở màn đó, và khách nhận email"
-    echo "       7. trang quản trị nền tảng, mở trang của một website, «Tổng quan»: thẻ «Kết nối Claude Code (MCP)» ghi chưa có kết nối nào; bấm «Xem và thu hồi» mở được hộp"
+    echo "       7. trang quản trị nền tảng, mở trang của một website, «Tổng quan»: mở được như trước. Chưa có thẻ «Kết nối Claude Code (MCP)» là đúng: thẻ chỉ hiện khi đã bật kết nối"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
     for s in "${REL_LINES[@]}"; do
         echo "       grep -acF '$s' $PROD/storage/logs/laravel.log   (trước khi lên: $(rel_logged_before "$s"), lúc này: $(rel_logged "$s"))"
@@ -385,7 +387,7 @@ release_rollback() { # after the engine has put 1542f43a back
     local forward='"dump", rồi với "5"'
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
     note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; hai chỉ mục mới để nguyên, bản cũ không cần tới."
-    note "Khối danh sách nào được lưu với một lựa chọn mới (gồm cả chuyên mục con, bộ lọc, sắp theo giá hay cũ nhất trước, bỏ qua mấy sản phẩm đầu) thì hiện như chưa chọn; lựa chọn vẫn còn trong trang, nên đừng lưu lại trang đó ở bản cũ."
+    note "Khối danh sách nào được lưu với một lựa chọn mới (gồm cả chuyên mục con, bộ lọc, sắp theo giá hay cũ nhất trước, bỏ qua mấy sản phẩm đầu) thì hiện như chưa chọn; lựa chọn vẫn còn trong trang. Riêng khối sắp theo giá: bản cũ không cho lưu trang đó cho tới khi chọn cách sắp khác."
     note "Ai đang mở sẵn trang quản trị thì tải lại trang đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút. Lùi về trước 38dbc401 thì đọc đầu tệp 2f933eb9-38dbc401.sh trước."
     note "Lên lại: chạy dòng tmux với $forward."
