@@ -46,7 +46,7 @@ final readonly class EntryGridComponent implements Component
     private const int CARD_WIDTH = 640;
 
     /** The widths a card photo offers through srcset. */
-    public const array CARD_SRCSET_WIDTHS = [320, 640, 960, 1280];
+    public const array CARD_SRCSET_WIDTHS = [320, 640, 768, 960, 1280];
 
     /**
      * Server-resolved, like `locale`: the language of `taxonomy_slug` when it is not the page's
