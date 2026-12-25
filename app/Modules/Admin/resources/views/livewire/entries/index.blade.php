@@ -663,8 +663,9 @@
                                     @php
                                         $views = \Illuminate\Support\Number::format($entry->view_count, locale: app()->getLocale());
                                         $viewsText = __('entries.views_count', ['count' => $views]);
+                                        $viewsHint = __('entries.views_hint', ['count' => $views]);
                                     @endphp
-                                    <span class="list-m" data-for="views" data-guide="row-views" x-show="vViews" title="{{ $viewsText }}"><span class="list-vw" aria-hidden="true"><x-bs-admin::icon name="ri-eye" class="size-ic-sm shrink-0" />{{ $views }}</span><span class="sr-only">{{ $viewsText }}</span></span>
+                                    <span class="list-m" data-for="views" data-guide="row-views" x-show="vViews" title="{{ $viewsHint }}"><span class="list-vw" aria-hidden="true"><x-bs-admin::icon name="ri-eye" class="size-ic-sm shrink-0" />{{ $views }}</span><span class="sr-only">{{ $viewsText }}</span></span>
                                     @if ($isPost)
                                         <span class="list-m [overflow-wrap:anywhere]" data-for="cat" x-show="vCat">{{ $rowCategory[$entry->ulid] ?? $words('entries.cat_none') }}</span>
                                     @endif

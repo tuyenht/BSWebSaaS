@@ -86,6 +86,13 @@ test('rows follow the board: screens first, content as «Trang · đã đăng»,
     // a status the page has no word for shows the section alone; a row without an address is dropped
     const odd = quickRows({ groups: [{ key: 'type:news', label: 'Tin tức', hits: [{ title: 'A', url: '/a', status: 'weird' }, { title: 'B', url: '' }] }] }, TEXT, 'vi');
     assert.deepEqual(odd.map((r) => r.kind), ['Tin tức']);
+    // where visitors have something else than the status says, the server's words are shown, a language's name with its capital
+    const own = quickRows({ groups: [{ key: 'type:news', label: 'Tin tức', hits: [
+        { title: 'A', url: '/a', status: 'draft', statusText: 'Chưa đăng' },
+        { title: 'B', url: '/b', status: 'published', statusText: 'Đã đăng: Anh' },
+        { title: 'C', url: '/c', status: 'published', statusText: null },
+    ] }] }, TEXT, 'vi');
+    assert.deepEqual(own.map((r) => r.kind), ['Tin tức · chưa đăng', 'Tin tức · đã đăng: Anh', 'Tin tức · đã đăng']);
     assert.deepEqual(quickRows(null), []);
 });
 
