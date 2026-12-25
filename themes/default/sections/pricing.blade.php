@@ -37,7 +37,7 @@
 </ul>
 @endif
 @if ($href !== null && $label !== '')
-<a class="sf-view-all__link sf-plan__cta{{ $featured ? ' sf-plan__cta--filled' : ' sf-plan__cta--outline' }}" href="{{ $href['href'] }}"@if ($href['blank']) target="_blank" rel="noopener"@elseif ($href['download']) download=""@endif>{{ $label }}@if ($href['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
+<a class="sf-view-all__link sf-plan__cta{{ $featured ? ' sf-plan__cta--filled' : ' sf-plan__cta--outline' }}" href="{{ $href['href'] }}"@if ($href['blank']) target="_blank" rel="noopener"@elseif ($href['download']) download=""@endif>@include('theme::partials.sf-button-words', ['of' => $item, 'button' => 'cta', 'words' => $label])@if ($href['blank'])<span class="sr-only"> {{ __('storefront.new_tab') }}</span>@endif</a>
 @endif
 </li>
 @endforeach
