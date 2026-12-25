@@ -48,7 +48,8 @@ it('wires the phone drawer for keyboard, screen readers and touch', function ():
         ->and($aside->getAttribute(':role'))->toBe("(open && mobile) || column ? 'dialog' : null")
         ->and((string) $aside->getAttribute(':aria-label'))->toContain(__('admin.menu'))
         ->and($aside->getAttribute('x-effect'))->toBe('$el.inert = mobile && ! open')
-        ->and(explode(' ', (string) $aside->getAttribute('class')))->toContain('motion-reduce:transition-none');
+        // closed from the first paint: before Alpine runs, the menu is already off a narrow screen
+        ->and(explode(' ', (string) $aside->getAttribute('class')))->toContain('motion-reduce:transition-none', '-translate-x-full', 'lg:translate-x-0');
 
     $overlay = tenantShellOne($dom, 'div.admin-shell-wrapper > div[x-show="open || column"]');
     expect($overlay->getAttribute('@click'))->toBe('close()')

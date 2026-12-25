@@ -85,6 +85,8 @@
         $menuFolded = ($chrome['data-sidebar-size'] ?? 'lg') === 'sm' || isset($chrome['data-sidebar-fold'])
             || (($chrome['data-layout'] ?? 'vertical') === 'twocolumn' && $chosenGroup === '');
     @endphp
+    {{-- The closed menu is off a narrow screen from the first paint: `-translate-x-full lg:translate-x-0` stand in
+         `class` too, and Alpine takes them away while the menu is open. --}}
     <aside id="admin-sidebar"
         x-data="bsAdminMenu(@js($chosenGroup), @js((object) $groupNames))"
         x-on:bs-nav-place.window="$nextTick(() => placed())"
@@ -98,7 +100,7 @@
         :role="(open && mobile) || column ? 'dialog' : null"
         :aria-label="(open && mobile) || column ? @js(__('admin.menu')) : null"
         x-effect="$el.inert = mobile && ! open"
-        class="admin-sidebar fixed inset-y-0 left-0 z-40 flex w-(--sidebar-width) flex-col bg-sidebar-bg text-sidebar-fg transition-all duration-200 motion-reduce:transition-none"
+        class="admin-sidebar fixed inset-y-0 left-0 z-40 flex w-(--sidebar-width) -translate-x-full flex-col lg:translate-x-0 bg-sidebar-bg text-sidebar-fg transition-all duration-200 motion-reduce:transition-none"
         :class="{
             'translate-x-0': open,
             '-translate-x-full lg:translate-x-0': !open

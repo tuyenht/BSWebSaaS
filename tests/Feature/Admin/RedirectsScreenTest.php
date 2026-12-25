@@ -373,6 +373,18 @@ it('lets the list buttons wrap on a narrow screen instead of pushing the page si
         ->toContain('flex-wrap')->toContain('min-w-0')->not->toContain('flex-nowrap')->not->toContain('shrink-0');
 });
 
+it('keeps its tools on one line by the width of the list, not of the screen, as the settings menu stands beside it', function (): void {
+    $user = blockLibraryUser(1, 'admin');
+
+    $html = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($user)->test(Redirects::class)->html());
+    $buttons = HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('[data-rd-csv-open]')?->parentElement;
+
+    expect(explode(' ', (string) $buttons?->parentElement?->className))
+        ->toContain('flex-wrap', '@min-[56.25rem]/lt:flex-nowrap')->not->toContain('min-[900px]:flex-nowrap')
+        ->and(explode(' ', (string) $buttons?->className))
+        ->toContain('min-[900px]:@max-[56.25rem]/lt:basis-full', '@min-[56.25rem]/lt:flex-1');
+});
+
 it('pages with Trước/Sau through rows of the same time, each once, by the id tie-break', function (): void {
     $admin = blockLibraryUser(1, 'admin');
     foreach (range(1, 25) as $i) {
