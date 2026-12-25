@@ -12,7 +12,9 @@
 # The part to watch: the class of the database connection, which every page and every job uses. A transaction whose connection
 #   drops saves nothing: each later statement in it, and its commit, is refused with «The database connection was lost inside
 #   this transaction», the work that waits for the commit is dropped, and the contact form answers that nothing was sent. No
-#   query is added to a page. Step 8 counts that line, the line of a query outside a transaction and the line of a request that
+#   query is added to a page. Between the change of the files in step 5 and the reload in step 7, about half a minute, a worker
+#   of the old code may read a class of the new one for the first time: publishing a post, an AI translation, a form or a
+#   background job may then answer with an error. Nothing is half saved; done again after the reload, it works. Step 8 counts that line, the line of a query outside a transaction and the line of a request that
 #   ended in a fault, all since the reload, beside the counts of step 0.
 #
 # What visitors see from the reload on (the purge of every website at the end of the reload in step 7 covers kept pages):
@@ -256,7 +258,7 @@ release_guard() { # lines in the plan; then before step 5 while the old code is 
     if [ "$MODE" = plan ]; then
         note "!! $REL_BACK"
         note "Bản này không chạy lệnh nào trên dữ liệu"
-        note "Từ bước 5 tới lúc nạp lại ở bước 7: worker cũ vẽ tiếp giao diện cũ; chỉ còn một hai giây ngay trước lúc nạp lại trang có thể lỗi"
+        note "Từ bước 5 tới lúc nạp lại ở bước 7 (khoảng nửa phút): trang công khai và giao diện như cũ; ai đăng bài, dịch bằng AI hay gửi biểu mẫu đúng lúc đó có thể gặp báo lỗi, và một việc nền có thể lỗi. Không có gì lưu dở: làm lại sau khi nạp xong là được; bước 8 đếm việc nền bị lỗi"
         note "!! Không chạy lúc 03:10–05:50, 06:55–07:15, 09:35–10:55 (giờ Việt Nam)"
         return 0
     fi
@@ -350,10 +352,10 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "       3. menu bên trái: mở một bài để sửa, tạo một trang mới, sửa một sản phẩm: nhóm của màn đó mở sẵn và đúng một mục được tô"
     echo "       4. trang chủ, trang tin tức, trang dự án và trang tuyển dụng của $HOST: các khối danh sách bài có đủ bài như trước. Thiếu một bài thì mở bài đó xem bản tiếng Việt đã «Đã đăng» chưa"
     echo "       5. website có thêm ngôn ngữ thứ hai: ở trang của ngôn ngữ đó, khối danh sách bài chỉ còn bài đã đăng bằng ngôn ngữ đó, bấm vào ra đúng ngôn ngữ. Khối ít bài hơn trước là đúng; khối trống thì báo người viết bài"
-    echo "       6. trình dựng trang, một trang nháp, khối danh sách bài: ở «Khi bấm «Xem tất cả»» chọn một trang rồi lưu, xem thử: nút hiện và mở đúng trang. Khối tiêu đề đầu trang có ảnh: bấm từng nấc của «Độ tối của lớp phủ», ảnh tối dần"
+    echo "       6. trình dựng trang, một trang nháp, khối danh sách bài: điền «Chữ nút «Xem tất cả»», ở «Khi bấm «Xem tất cả»» chọn một trang rồi lưu, xem thử: nút hiện và mở đúng trang. Khối «Băng tiêu đề trang» có ảnh: bấm từng nấc của «Độ tối của lớp phủ», ảnh tối dần"
     echo "       7. các nút «Xem tất cả» đang có trên trang chủ $HOST: vẫn hiện, bấm ra đúng trang"
-    echo "       8. trang nền tảng, nhóm «Gói dịch vụ», «Khuyến mại»: chỉ người được sửa phần thanh toán của nền tảng thấy mục này. Mở được, chưa có chương trình thì ghi là chưa có. Muốn thử thì chỉ bấm «Lưu nháp»; ĐỪNG bấm «Lưu và chạy»: chương trình chạy ngay"
-    echo "       9. đăng nhập bằng khóa truy cập như mọi ngày. Khóa nào được hỏi thêm mật khẩu một lần thì đăng nhập bằng mật khẩu rồi dùng khóa ở bước 2, lần sau khóa đăng nhập thẳng"
+    echo "       8. trang nền tảng, nhóm «Gói dịch vụ», «Khuyến mại»: chỉ người được sửa phần thanh toán của nền tảng thấy mục này. Mở được, chưa có chương trình thì ghi là chưa có. Chỉ cần mở xem: nháp đã lưu thì không xóa được, còn «Lưu và chạy» thì chương trình chạy ngay"
+    echo "       9. đăng nhập bằng khóa truy cập như mọi ngày. Khóa nào được hỏi thêm mật khẩu một lần thì đăng nhập bằng mật khẩu rồi dùng khóa ở bước 2, lần sau khóa đăng nhập thẳng. Khóa không hỏi vân tay, khuôn mặt hay mã PIN thì vẫn chỉ dùng ở bước 2"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
     for s in "${REL_LINES[@]}"; do
         echo "       grep -acF '$s' $PROD/storage/logs/laravel.log   (trước khi lên: $(rel_logged_before "$s"), lúc này: $(rel_logged "$s"))"
