@@ -54,8 +54,8 @@ final class SpokenNumbers
     /** The days of the week and the months in English, with a capital: "may" is no month. */
     public const string EN_NAME = '(?-i:(?=[A-Z]))(?i:(Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)days?|(January|February|March|April|May|June|July|August|September|October|November|December))(?![\p{L}\p{M}])';
 
-    /** One end of «Mon-Fri»; alone, three letters are no day. */
-    public const string EN_SHORT = '(?-i:Sun|Mon|Tue|Wed|Thu|Fri|Sat)';
+    /** One day of «Mon-Fri» or «Mon, Tue and Wed»; alone, three letters are no day. */
+    public const string EN_SHORT = '(?-i:Sun|Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|SUN|MON|TUE|WED|THU|FRI|SAT)';
 
     private const array EN_DAYS = ['Sun' => 0, 'Mon' => 2, 'Tues' => 3, 'Wednes' => 4, 'Thurs' => 5, 'Fri' => 6, 'Satur' => 7];
 
@@ -125,11 +125,13 @@ final class SpokenNumbers
             $name = $month === false ? 'day '.(self::EN_DAYS[ucfirst(strtolower($run[1] ?? ''))] ?? 0) : 'month '.(intdiv($month, 3) + 1);
             $names[] = ['name' => $name, 'words' => $run[0], 'digits' => false, 'number' => false];
         }
-        preg_match_all('/(?<![\p{L}\p{M}])'.self::EN_SHORT.'(?=\s*(?:[\-–—]|to\s)\s*'.self::EN_SHORT.'(?![\p{L}\p{M}]))|(?<=[\-–—]|[\-–—]\s|\sto\s)'.self::EN_SHORT.'(?![\p{L}\p{M}])/u', $text, $runs);
+        $short = self::EN_SHORT.'(?![\p{L}\p{M}])';
+        preg_match_all('/(?<![\p{L}\p{M}])(?:'.$short.'|'.self::EN_NAME.')(?:\s*(?:,(?:\s*(?:and|AND)\s)?|[\-–—&\/]|(?:to|TO|and|AND|through|THROUGH)\s)\s*'.$short.')+/u', $text, $lists);
+        preg_match_all('/(?<![\p{L}\p{M}])'.$short.'/u', implode("\n", $lists[0]), $runs);
         foreach ($runs[0] as $run) {
             $day = 0;
             foreach (self::EN_DAYS as $head => $number) {
-                $day = str_starts_with($head, $run) ? $number : $day;
+                $day = str_starts_with($head, ucfirst(strtolower($run))) ? $number : $day;
             }
             $names[] = ['name' => 'day '.$day, 'words' => $run, 'digits' => false, 'number' => false];
         }

@@ -26,7 +26,8 @@ final class EditFigures
 
     /**
      * The figures of $text that $known does not hold, for a person to read again, and every day, month and
-     * quarter in words that $source, the text it was made from, has less often.
+     * quarter in words that $source, the text it was made from, has less often. A figure that $known holds only by a
+     * date («bảo hành 12 tháng» by «12 tháng 9») is among them.
      *
      * @return list<PostFigure>
      */
@@ -34,7 +35,7 @@ final class EditFigures
     {
         $names = array_map(self::name(...), self::certificates($known));
         $figures = array_values(array_filter(
-            PostFigures::unsupported($known, [$text], counts: true),
+            PostFigures::unsupported($known, [$text], counts: true, sure: true),
             static fn (PostFigure $figure): bool => ! self::isCertificate($figure) || ! in_array(self::name($figure), $names, true),
         ));
         $told = array_map(mb_strtolower(...), array_column(SpokenNumbers::names(implode("\n", array_column($figures, 'words'))), 'words'));
@@ -67,12 +68,16 @@ final class EditFigures
 
     /**
      * Whether what lost() told may be gone: only days, months and quarters in words, and no date among them for
-     * which $text has a new one. What other words mean is for the person who reads what was told.
+     * which $text has a new one, or what $text may still hold by a date. What other words mean is for the person who
+     * reads what was told.
      *
      * @param  list<string>  $lost
      */
     public static function mayLose(array $lost, string $source, string $text): bool
     {
+        $gone = static fn (bool $sure): array => array_column(PostFigures::unsupported($text, [$source], counts: true, sure: $sure), 'words');
+        $lost = array_diff($lost, array_diff($gone(true), $gone(false)));
+
         return $lost === [] || (preg_grep(self::NAME, $lost, PREG_GREP_INVERT) === [] && ! (self::dated($text, $source) && self::dated($source, $text)));
     }
 
