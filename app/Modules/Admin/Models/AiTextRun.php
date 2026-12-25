@@ -143,13 +143,12 @@ final class AiTextRun extends Model
      */
     public function jobsWith(int $step, string $state, ?string $error = null, int $charged = 0): array
     {
-        $jobs = $this->jobs;
-        $at = $this->at($step);
-        if ($at !== null) {
-            $jobs[$at[0]]['parts'][$at[1]] = [...$jobs[$at[0]]['parts'][$at[1]], 'state' => $state, 'error' => $error, 'charged' => $charged];
-        }
+        [$in, $at] = $this->at($step) ?? [-1, -1];
 
-        return array_values($jobs);
+        return array_map(static fn (array $job, int $i): array => $i !== $in ? $job : [...$job, 'parts' => array_map(
+            static fn (array $part, int $n): array => $n !== $at ? $part : [...$part, 'state' => $state, 'error' => $error, 'charged' => $charged],
+            $job['parts'], array_keys($job['parts']),
+        )], $this->jobs, array_keys($this->jobs));
     }
 
     /** No part goes on by itself any more: those that wait are left where they are. */

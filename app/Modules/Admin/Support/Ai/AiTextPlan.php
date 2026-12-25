@@ -120,7 +120,7 @@ final class AiTextPlan
             }
             $sent = self::sent($number, $passage)->kind;
             $fits = $instruction->adds() ? match ($instruction) {
-                EditInstruction::Headings => $sent === SentKind::Text && $i > 0 && self::mayFollow($passages, $i - 1, $shape),
+                EditInstruction::Headings => $sent === SentKind::Text && $i > 0 && $passages[$i - 1]->kind !== PassageKind::Heading && self::mayFollow($passages, $i - 1, $shape),
                 EditInstruction::ShortAnswer => $sent === SentKind::Heading && self::mayFollow($passages, $i, $shape),
                 // a part goes where another ends
                 default => self::mayFollow($passages, $i, $shape) && (! isset($passages[$i + 1]) || $passages[$i + 1]->kind === PassageKind::Heading),

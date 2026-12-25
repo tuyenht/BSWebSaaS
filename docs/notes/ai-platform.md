@@ -194,6 +194,19 @@ Mặc định tắt, chưa có màn hình. Hai việc, hai công tắc riêng, c
 - **Đo trước khi bật**: `php artisan ai:eval rewrite` (10 bài của công ty ví dụ, `tests/Fixtures/ai-eval/rewrite`), in
   token, giá vốn, số từ khách trả và số đoạn bị từ chối theo từng chỉ dẫn; hỏi trước khi chạy như `write_post`.
 
+### 2.7 Lượt sửa và kiểm chạy nền (`Admin\Support\Ai\AiTextRuns`, bảng `ai_text_runs`)
+
+Mặc định tắt cùng hai công tắc của 2.6, chưa có màn hình. Mỗi người, mỗi nội dung (bài, trang hoặc bản nháp của khung
+viết), mỗi ngôn ngữ, mỗi loại (`edit`, `check`) giữ lượt mới nhất; bảy ngày không đổi thì `ai:purge-drafts` xoá.
+
+- Một lượt gồm nhiều việc (`AiTextJob`), mỗi việc cắt thành phần vừa một lần gọi (`AiTextPlan`), mỗi phần là một job
+  `EditTextStep` trên hàng đợi `ai`. Một phần hỏng thì chỉ phần đó hỏng, các phần khác vẫn chạy.
+- **Giá**: báo trước số tối đa; trừ khi chữ mới được lưu, đúng số từ của các đoạn lưu được × 6, trong cùng giao dịch.
+  Chữ mới đã đọc được từ lúc đó, nên trả lại chữ cũ **không hoàn từ**; giữ, trả lại, đưa vào biểu mẫu không trừ thêm.
+- Đoạn biểu mẫu sẽ từ chối thì không lưu, không trừ. Lúc đưa vào biểu mẫu, đoạn đã bị sửa sau đó được để nguyên và nêu tên.
+- Câu hỏi kiểm bài miễn phí, tối đa 4 lần mỗi nội dung mỗi ngày; việc sửa không ra gì tối đa 3 lần mỗi ngày.
+- `supervisor-ai` có ba tiến trình ở production: hai slot viết bài và một slot sửa.
+
 ## 3. Giá vốn — ước tính để chọn hướng (tra 06/12; đo thật sau P1)
 
 | Việc | Model hợp lý | Giá vốn ước tính |

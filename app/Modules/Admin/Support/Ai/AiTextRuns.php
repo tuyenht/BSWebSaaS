@@ -393,10 +393,13 @@ final readonly class AiTextRuns
     {
         return $this->alone($user, function () use ($user, $ulid, $run, $do): array {
             $row = $this->own($user, $ulid)->lockForUpdate()->first();
-            $why = $row === null ? 'changed' : $this->editRefusal($user, $row->subject());
+            if ($row === null) {
+                return self::refuse('changed');
+            }
+            $why = $this->editRefusal($user, $row->subject());
 
             return match (true) {
-                $row === null || $why !== null => self::refuse($why ?? 'changed'),
+                $why !== null => self::refuse($why),
                 $row->run !== $run => self::refuse('changed', $this->view($row)),
                 default => $do($row),
             };
