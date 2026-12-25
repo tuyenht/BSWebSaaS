@@ -1,3 +1,22 @@
+{{-- A number or an address saved with its `tel:` / `mailto:` prints bare, in a link that works; an address's
+     `?subject=…` stays in the link only. A field holding two numbers prints as typed and dials the first. --}}
+@php
+    $sfPhone = is_string($props['phone'] ?? null) ? $props['phone'] : '';
+    if (preg_match('/\A\s*tel:/i', $sfPhone, $sfPrefix) === 1) {
+        $sfPhone = rawurldecode(substr($sfPhone, strlen($sfPrefix[0])));
+    }
+    $sfDial = \App\Modules\Theme\Components\ButtonLink::firstNumber($sfPhone);
+    $sfTel = \App\Modules\Theme\Components\ButtonLink::tel($sfDial) ?? 'tel:'.preg_replace('/[^+\d]/', '', $sfDial);
+    $sfEmail = is_string($props['email'] ?? null) ? $props['email'] : '';
+    $sfMailHref = 'mailto:'.$sfEmail;
+    if (preg_match('/\A\s*mailto:/i', $sfEmail, $sfPrefix) === 1) {
+        $sfMailHref = \App\Modules\Theme\Components\ButtonLink::legacy($sfEmail);
+        $sfEmail = rawurldecode(explode('?', substr($sfEmail, strlen($sfPrefix[0])))[0]);
+        $sfMailHref ??= 'mailto:'.$sfEmail;
+    } else {
+        $sfEmail = explode('?', $sfEmail)[0];
+    }
+@endphp
 @if (\App\Modules\Theme\Components\SectionProps::choice($props, 'variant', \App\Modules\Theme\Components\SectionProps::CONTACT_VARIANTS) === 'cards')
 {{-- The card look (opt-in): one card per contact way, then the map. Card titles are h3, so a
      block without its own heading prints a visually hidden h2 above them. The address card may add
@@ -12,12 +31,12 @@
     <h2 class="sr-only"@if ($sfHid !== null) id="{{ $sfHid }}"@endif>{{ __('storefront.contact_info') }}</h2>
 @endif
     <ul class="sf-contact-cards">
-@if (! empty($props['phone']))
+@if (! empty($sfPhone))
         <li class="sf-contact-card">
             <span class="sf-contact-card__icon">@include('theme::partials.sf-icon', ['name' => 'phone', 'size' => 24])</span>
             <div>
                 <h3 class="sf-contact-card__title">{{ \App\Modules\Theme\Components\SectionProps::text($props, 'phone_label', __('storefront.contact_phone')) }}</h3>
-                <a class="sf-contact-card__value" href="{{ \App\Modules\Theme\Components\ButtonLink::tel($props['phone']) ?? 'tel:'.preg_replace('/[^+\d]/', '', $props['phone']) }}">{{ $props['phone'] }}</a>
+                <a class="sf-contact-card__value" href="{{ $sfTel }}">{{ $sfPhone }}</a>
             </div>
         </li>
 @endif@if ($sfZalo !== null)
@@ -29,12 +48,12 @@
             </div>
         </li>
 @endif
-@if (! empty($props['email']))
+@if (! empty($sfEmail))
         <li class="sf-contact-card">
             <span class="sf-contact-card__icon">@include('theme::partials.sf-icon', ['name' => 'email', 'size' => 24])</span>
             <div>
                 <h3 class="sf-contact-card__title">{{ \App\Modules\Theme\Components\SectionProps::text($props, 'email_label', __('storefront.contact_email')) }}</h3>
-                <a class="sf-contact-card__value" href="{{ 'mailto:'.$props['email'] }}">{{ $props['email'] }}</a>
+                <a class="sf-contact-card__value" href="{{ $sfMailHref }}">{{ $sfEmail }}</a>
             </div>
         </li>
 @endif
@@ -66,16 +85,15 @@
     @if (! empty($props['address']))
         <p class="contact__address">{{ $props['address'] }}</p>
     @endif
-    @if (! empty($props['phone']))
+    @if (! empty($sfPhone))
         {{-- The number shows as the site wrote it ("0915 66 83 83"); the link dials its digits only. tel: is
-             built INSIDE {{ }} so the drift sentinel still sees $props['phone'] (type:url) — a
-             "tel:{{ … }}" prefix outside the braces would evade it. --}}
-        <a class="contact__phone" href="{{ \App\Modules\Theme\Components\ButtonLink::tel($props['phone']) ?? 'tel:'.preg_replace('/[^+\d]/', '', $props['phone']) }}">{{ $props['phone'] }}</a>
+             built INSIDE {{ }} never as a "tel:{{ … }}" prefix outside the braces. --}}
+        <a class="contact__phone" href="{{ $sfTel }}">{{ $sfPhone }}</a>
     @endif@if (is_string($props['zalo'] ?? null) && ($sfZalo = \App\Modules\Theme\Components\ButtonLink::zalo($props['zalo'])) !== null)
         <a class="contact__zalo" href="{{ $sfZalo }}" target="_blank" rel="noopener">{{ \App\Modules\Theme\Components\SectionProps::text($props, 'zalo_label', 'Zalo') }}<span class="sr-only"> {{ __('storefront.new_tab') }}</span></a>
     @endif
-    @if (! empty($props['email']))
-        <a class="contact__email" href="{{ 'mailto:'.$props['email'] }}">{{ $props['email'] }}</a>
+    @if (! empty($sfEmail))
+        <a class="contact__email" href="{{ $sfMailHref }}">{{ $sfEmail }}</a>
     @endif
     @if ($sfMapPlain !== null)
         {{-- Tenant's own map embed URL (scheme-checked at save, host-checked here against cms.map_hosts);

@@ -31,14 +31,28 @@ export function panelParts() {
         sub: null, // the part pressed under a block in «Bố cục»: { i, prop }
 
         // a phone number or an email field: told when what it holds does not look right. While it is typed
-        // the message only goes away; a value that comes from elsewhere («Hoàn tác») is judged at once
+        // the message only goes away; a value that comes from elsewhere («Hoàn tác») is judged at once.
+        // A value saved with `tel:` / `mailto:` is shown bare: only the box changes, so nothing is written
         reach(kind, path) {
+            const prefix = kind === 'email' ? /^\s*mailto:/i : /^\s*tel:/i;
             return {
                 bad: false,
 
                 init() {
                     const field = this.$el.querySelector('input');
                     this.$watch(() => this.$wire.$get(path), (v) => (field === globalThis.document.activeElement ? this.typed(v) : this.told(v)));
+                },
+
+                // run by the field's x-effect. A redraw can set the saved value again with the same text,
+                // which puts it back in the box and which $watch does not report; an effect runs again
+                shown() {
+                    this.$wire.$get(path);
+                    const field = this.$el.querySelector('input');
+                    this.$nextTick(() => {
+                        if (field !== globalThis.document.activeElement && prefix.test(field.value)) {
+                            field.value = field.value.replace(prefix, '');
+                        }
+                    });
                 },
 
                 told(v) {
