@@ -1602,7 +1602,7 @@ async function panelsPart() {
     const panel = (side) => `(()=>{const p=document.querySelector('.pb-${side}'),b=p.getBoundingClientRect(),bad=[];
         for(const e of p.querySelectorAll('*')){
             const r=e.getBoundingClientRect(),s=getComputedStyle(e);
-            if(!e.getClientRects().length||e.closest('.pb-vh,.sr-only,svg,.pb-form .block-look__scheme > .block-look__hint')||s.position==='absolute')continue;
+            if(!e.getClientRects().length||e.closest('.pb-vh,.sr-only,svg')||s.position==='absolute')continue;
             const what=(e.className&&typeof e.className==='string'?'.'+e.className.split(' ')[0]:e.tagName)+' «'+e.textContent.trim().slice(0,30)+'»';
             if(r.left<b.left-1||r.right>b.right+1)bad.push('outside '+what);
             // (the group card's one-line peek at what it holds is cut on the board as well)
@@ -1657,6 +1657,37 @@ async function panelsPart() {
         check(`the ring of a block ends where the figures drawn over it begin (${device})`, ringed.overlap > 0 && ringed.pressed === 'true' && ringed.h >= 44 && ringed.ringEnd <= ringed.nextTop + 1, ringed);
     }
     await setDevice('desktop');
+
+    // a colour set under the mouse, then under the keyboard's focus, shows on the chosen block of the page
+    // and goes again when it is left (board 27); the editor is not asked
+    stage = 'panel-colour-set';
+    await open(1366, 768, { screen: 'editor-builder-panel', blocks: 8 });
+    await pb('sel = 1');
+    await until(`(${shown})(document.querySelector('#pb-itab-look-1'))`, 'the block\'s tabs');
+    await click('#pb-itab-look-1');
+    await sleep(300);
+    const card = (set) => `[data-pb-look="1"][data-pb-set="${set}"]`;
+    const wears = `(()=>{const e=${FRAME}.contentDocument.querySelector('[data-pb-i="1"]');return ['light','soft','brand','dark'].filter(s=>e.classList.contains('sf-s--sch-'+s)).join()})()`;
+    const rest = await evaluate(wears);
+    await evaluate(watchCalls);
+    const over = await center(card('dark'));
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: over.x, y: over.y });
+    await sleep(300);
+    const hovered = await evaluate(wears);
+    await shot('colour-set-hover');
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
+    await sleep(300);
+    const left2 = await evaluate(wears);
+    check('a colour set under the mouse shows on the chosen block, and leaving restores it', hovered === 'dark' && left2 === rest && (await calls()).length === 0, { rest, hovered, left: left2 });
+    await evaluate(`(()=>{document.querySelector(${JSON.stringify(card('soft'))}).focus();return true})()`);
+    await press('Tab');
+    await press('Tab', true);
+    await sleep(300);
+    const focused = await evaluate(wears);
+    await evaluate(`(()=>{document.activeElement.blur();return true})()`);
+    await sleep(300);
+    const blurred = await evaluate(wears);
+    check('the keyboard\'s focus on a colour set shows it, and leaving restores it', focused === 'soft' && blurred === rest && (await calls()).length === 0, { rest, focused, blurred });
 }
 
 async function addingPart() {

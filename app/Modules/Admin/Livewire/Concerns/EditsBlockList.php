@@ -910,9 +910,10 @@ trait EditsBlockList
      * The site's colours for each set, so a "Bộ màu" card shows the band it paints: `light` is the
      * page itself, the others the roles ThemeResolver derives. `readable`: the heading and the body text
      * on the band and the words on the button all reach 4.5:1; null when a colour cannot be measured.
+     * `secondary` is the text and the line of the outlined second button.
      * `light` paints no band: its words stand on the page's own background, and on the surface in cards.
      *
-     * @return array<string, array{bg: string, head: string, body: string, button: string, button_text: string, readable: bool|null}>
+     * @return array<string, array{bg: string, head: string, body: string, button: string, button_text: string, secondary: string, readable: bool|null}>
      */
     private function schemeColours(): array
     {
@@ -920,11 +921,14 @@ trait EditsBlockList
         $colours = ['light' => [
             'bg' => $variables['surface'], 'head' => $variables['ink'], 'body' => $variables['body'],
             'button' => $variables['primary'], 'button_text' => $variables['color-on-primary'],
+            // storefront.css .sf-s--sch-light: the page's strong text colour
+            'secondary' => $variables['color-text-strong'],
         ]];
         foreach (['soft', 'brand', 'dark'] as $set) {
             $colours[$set] = [
                 'bg' => $variables["sch-{$set}-bg"], 'head' => $variables["sch-{$set}-head"], 'body' => $variables["sch-{$set}-body"],
                 'button' => $variables["sch-{$set}-pri-bg"], 'button_text' => $variables["sch-{$set}-pri-fg"],
+                'secondary' => $variables["sch-{$set}-sec-fg"],
             ];
         }
 

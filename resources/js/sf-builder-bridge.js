@@ -90,6 +90,85 @@ if (nonce && window.parent !== window && error) {
         }
     };
 
+    // the editor tries a colour set on block i (`look`, null: as before): the block is drawn as the page
+    // will draw it once the set is chosen (StyleProps::wrapper, the sf-section partial), and put back
+    // exactly. A photo behind the block keeps its own colours, as the page does
+    const SETS = ['light', 'soft', 'brand', 'dark'];
+    let looked = [];
+    let rewrapped = false;
+    const paint = (el, set) => {
+        const add = ['sf-s', `sf-s--sch-${set}`].filter((c) => !el.classList.contains(c));
+        const drop = SETS.map((s) => `sf-s--sch-${s}`).filter((c) => c !== `sf-s--sch-${set}` && el.classList.contains(c));
+        el.classList.remove(...drop);
+        el.classList.add(...add);
+        looked.push(() => {
+            el.classList.remove(...add);
+            el.classList.add(...drop);
+        });
+    };
+    // the older `bg` values a block's view paints itself go once a set is chosen
+    const bare = (root) => {
+        for (const el of [root, ...root.children]) {
+            for (const [name, plain] of [['sf-band--surface', 'sf-band--none'], ['sf-band--tint', 'sf-band--none'], ['sf-band--dark', 'sf-band--none'], ['about-band--surface', null], ['about-band--tint', null]]) {
+                if (el.classList.contains(name)) {
+                    el.classList.remove(name);
+                    if (plain) {
+                        el.classList.add(plain);
+                    }
+                    looked.push(() => {
+                        if (plain) {
+                            el.classList.remove(plain);
+                        }
+                        el.classList.add(name);
+                    });
+                }
+            }
+        }
+    };
+    // a block with no wrapper of its own gets the one the page will print, which takes over its place
+    const wrap = (el, set) => {
+        const box = document.createElement('div');
+        box.className = `sf-s sf-s--sch-${set}`;
+        const marks = ['data-pb-i', 'data-pb-hidden'].filter((a) => el.hasAttribute(a));
+        const move = (from, to) => marks.forEach((a) => {
+            to.setAttribute(a, from.getAttribute(a));
+            from.removeAttribute(a);
+        });
+        el.before(box);
+        move(el, box);
+        box.append(el);
+        rewrapped = true;
+        looked.push(() => {
+            move(box, el);
+            box.replaceWith(el);
+            rewrapped = true;
+        });
+    };
+    const look = (i, set) => {
+        rewrapped = false;
+        while (looked.length > 0) {
+            looked.pop()();
+        }
+        for (const el of set === null ? [] : document.querySelectorAll(`[data-pb-i="${i}"]`)) {
+            if (el.hasAttribute('data-pb-empty') || el.classList.contains('sf-s--image')) {
+                continue;
+            }
+            bare(el);
+            if (el.classList.contains('sf-s')) {
+                paint(el, set);
+            } else if (!el.matches('iframe') && el.querySelector('iframe') === null && !el.contains(document.activeElement)) {
+                wrap(el, set);
+            } else if (el.classList.contains('sf-band')) {
+                // moving it would load its map again; a plain band looks the same with the classes on itself
+                paint(el, set);
+            }
+        }
+        if (rewrapped) {
+            keep(strips);
+            later();
+        }
+    };
+
     const layer = document.createElement('div');
     layer.className = 'pbx';
     // room for «Thêm khối vào cuối trang» under the last block (board 27: the box comes after the
@@ -753,6 +832,8 @@ if (nonce && window.parent !== window && error) {
             // the editor asked: it always hears where the block is seen, nothing included (a new page)
             told = '';
             choose(d.i, d.show === true, Number.isInteger(d.over) && d.over >= 0 ? Math.min(300, d.over) : 0);
+        } else if (d.type === 'look' && whole(d.i) && (d.set === null || SETS.includes(d.set))) {
+            look(d.i, d.set);
         } else if (d.type === 'focus' && Number.isInteger(d.i) && d.i >= 0 && d.i <= count) {
             // back to a block's own button, or to «Chèn khối vào đây» at that place (`ins`)
             const to = layer.querySelector(`.${d.ins === true ? 'pbx-ins' : 'pbx-pick'}[data-i="${d.i}"]`);

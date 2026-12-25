@@ -1620,7 +1620,7 @@ body.sorting .pb-rows__end {
 }
 
 /* the colour sets of «Trình bày» in this panel (27:144-153, .pb3-sch): two a row, the sample then its name
-   centred under it, the chosen one in a double ring; what a set is like is its tip, not a line */
+   and whether it reads well centred under it, the chosen one in a double ring */
 .pb-form .block-look__schemes {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px 10px;
@@ -1647,20 +1647,13 @@ body.sorting .pb-rows__end {
         overflow-wrap: anywhere;
 
         & > b {
+            font-size: calc(0.9375rem + var(--user-text-boost));
             line-height: 1.25;
         }
 
         & > span {
             font-size: var(--text-caption);
             line-height: 1.3;
-        }
-
-        & > span:last-child {
-            align-self: flex-start;
-            margin-top: auto;
-            padding: 3px 10px;
-            border-radius: 5px;
-            font-weight: 600;
         }
     }
 
@@ -1671,14 +1664,8 @@ body.sorting .pb-rows__end {
         color: var(--color-text-muted);
     }
 
-    /* read out with the button's name, shown as its tip (admin-builder.js) */
-    & > .block-look__hint {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
+    & > .block-look__read {
+        justify-content: center;
     }
 
     &[aria-pressed='true'] {

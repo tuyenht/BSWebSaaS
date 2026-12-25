@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, fold, followSort, formsKeeper, freshFrame, history, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, schemeTip, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, fold, followSort, formsKeeper, freshFrame, history, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 
 const ORIGIN = 'https://admin.example.test';
@@ -244,6 +244,65 @@ async function bridge(t, marks, { empty = [], html = null } = {}) {
     return { sent, w, doc: w.document, tell, layer: () => w.document.querySelector('.pbx') };
 }
 const SAY = { pick: 'Chọn khối :name', ins: 'Chèn khối vào đây', pill: 'Chèn khối', end: 'Thêm khối vào cuối trang' };
+
+const BLOCKS = '<main><section data-pb-i="0" class="sf-band sf-band--dark sf-faq">F</section>'
+    + '<div data-pb-i="1" data-pb-hidden class="sf-s sf-s--sch-soft sf-s--pt-l"><section class="hero">H</section></div>'
+    + '<div data-pb-i="2" class="sf-s sf-s--image sf-s--ov-0"><section class="cta">C</section></div>'
+    + '<section data-pb-i="3" data-pb-hidden class="page-band">T</section></main>';
+
+test('a set tried from the editor is drawn as the page will draw it, and put back exactly when it ends', async (t) => {
+    const p = await bridge(t, [], { html: BLOCKS });
+    p.tell({ type: 'init', names: ['a', 'b', 'c', 'd'], say: SAY });
+    await new Promise((r) => setTimeout(r, 30));
+    const main = p.doc.querySelector('main');
+    // every block's attributes and classes, in no order (the strips' own inline styles aside)
+    const shape = () => [...main.querySelectorAll('*')].map((el) => [el.tagName, [...el.classList].sort().join(' '), el.getAttributeNames().filter((n) => n !== 'class' && n !== 'style').sort().map((n) => `${n}=${el.getAttribute(n)}`)]);
+    const before = shape();
+    const at = (i) => p.doc.querySelector(`[data-pb-i="${i}"]`);
+    // a block with no wrapper gets the one the page prints, which takes its place; an older band goes plain
+    const faq = p.doc.querySelector('.sf-faq');
+    p.tell({ type: 'look', i: 0, set: 'brand' });
+    assert.equal(at(0).className, 'sf-s sf-s--sch-brand');
+    assert.equal(at(0).firstElementChild, faq);
+    assert.equal(faq.hasAttribute('data-pb-i'), false);
+    assert.deepEqual([faq.classList.contains('sf-band--dark'), faq.classList.contains('sf-band--none')], [false, true]);
+    // the next set ends the one before
+    p.tell({ type: 'look', i: 1, set: 'dark' });
+    assert.equal(faq.parentElement, main);
+    assert.equal(at(1).className, 'sf-s sf-s--pt-l sf-s--sch-dark');
+    p.tell({ type: 'look', i: 3, set: 'light' });
+    assert.equal(at(3).className, 'sf-s sf-s--sch-light');
+    assert.equal(at(3).hasAttribute('data-pb-hidden'), true);
+    p.tell({ type: 'look', i: 3, set: null });
+    assert.deepEqual(shape(), before);
+});
+
+test('a set leaves a photo block as it is, and only a listed set on a whole block is taken', async (t) => {
+    const p = await bridge(t, [], { html: BLOCKS });
+    p.tell({ type: 'init', names: ['a', 'b', 'c', 'd'], say: SAY });
+    await new Promise((r) => setTimeout(r, 30));
+    const main = p.doc.querySelector('main');
+    const before = main.innerHTML;
+    for (const more of [{ i: 2, set: 'dark' }, { i: 0, set: 'sf-s--x' }, { i: 0 }, { i: 1.5, set: 'dark' }, { i: 4, set: 'dark' }, { i: '0', set: 'dark' }]) {
+        p.tell({ type: 'look', ...more });
+        assert.equal(main.innerHTML, before, JSON.stringify(more));
+    }
+    p.tell({ type: 'look', i: 0, set: 'dark' }, { key: 'c'.repeat(32) });
+    assert.equal(main.innerHTML, before, 'another load’s nonce');
+});
+
+test('a block holding a frame is not moved: a plain band wears the set itself, any other keeps its look', async (t) => {
+    const p = await bridge(t, [], { html: '<main><section data-pb-i="0" class="sf-band sf-band--none"><iframe></iframe></section><div data-pb-i="1" class="richtext"><iframe></iframe></div></main>' });
+    p.tell({ type: 'init', names: ['a', 'b'], say: SAY });
+    await new Promise((r) => setTimeout(r, 30));
+    const band = p.doc.querySelector('[data-pb-i="0"]');
+    p.tell({ type: 'look', i: 0, set: 'soft' });
+    assert.equal(band.className, 'sf-band sf-band--none sf-s sf-s--sch-soft');
+    p.tell({ type: 'look', i: 1, set: 'soft' });
+    assert.equal(band.className, 'sf-band sf-band--none');
+    assert.equal(p.doc.querySelector('[data-pb-i="1"]').className, 'richtext');
+    assert.equal(p.doc.querySelector('.sf-s'), null);
+});
 
 // The editor as formsKeeper sees it: each call waits until the test answers it; an answered open or
 // close redraws data-pb-forms as the server would (when `draws` lets it), before the promise settles.
@@ -3353,13 +3412,58 @@ test('the frame opens at the phone\'s size in a window as narrow as one, unless 
     assert.equal(keptDevice(), 'tablet', 'the member\'s own choice stays');
 });
 
-test('a colour set of the panel tells what it is like as its tip', () => {
-    const { document } = new JSDOM('<div class="pb-form"><button class="block-look__scheme"><b>Mẫu</b><span class="block-look__hint"> Nền trắng, chữ đậm </span></button></div><button class="block-look__scheme" id="row"><span class="block-look__hint">x</span></button>').window;
-    schemeTip(document.querySelector('.pb-form b'));
-    assert.equal(document.querySelector('.pb-form button').title, 'Nền trắng, chữ đậm');
-    schemeTip(document.querySelector('#row span'));
-    assert.equal(document.querySelector('#row').title, '', 'the editor\'s own rows keep their line');
-    schemeTip(null);
+// a colour set card of the right panel as the editor's listeners see it
+const card = (set, { i = 1, keyboard = false } = {}) => {
+    const el = { dataset: { pbLook: String(i), pbSet: set }, matches: () => keyboard };
+    el.closest = () => el;
+    el.contains = (to) => to === el;
+
+    return el;
+};
+const hear = (b, type, target, more = {}) => b.lookHear({ type, target, relatedTarget: null, pointerType: 'mouse', ...more });
+
+test('a colour set under the mouse shows on the chosen block of the page until the pointer leaves or a card is pressed', (t) => {
+    const { b, told } = liveBuilder(t);
+    let asked = 0;
+    b.$wire = new Proxy({}, { get: () => () => { asked++; } });
+    b.sel = 1;
+    const looks = () => told.filter((m) => m.type === 'look').map((m) => [m.i, m.set]);
+    const soft = card('soft');
+    hear(b, 'pointerover', soft);
+    hear(b, 'pointerover', soft, { relatedTarget: soft }); // from one part of the card to another
+    assert.deepEqual(looks(), [[1, 'soft']]);
+    hear(b, 'pointerout', soft);
+    hear(b, 'pointerover', card('dark'));
+    hear(b, 'click', card('dark'));
+    assert.deepEqual(looks().slice(1), [[1, null], [1, 'dark'], [1, null]]);
+    hear(b, 'pointerout', soft); // nothing is shown: nothing to end
+    hear(b, 'pointerover', soft, { pointerType: 'touch' }); // a tap only chooses
+    hear(b, 'pointerover', card('soft', { i: 2 })); // not the chosen block's card
+    hear(b, 'pointerover', { closest: () => null });
+    assert.equal(looks().length, 4);
+    b.rev++; // the page on screen is behind the blocks
+    hear(b, 'pointerover', soft);
+    assert.equal(looks().length, 4);
+    assert.equal(asked, 0, 'the editor is not asked');
+});
+
+test('the keyboard’s focus previews a set as the mouse does; a focus by press does not; Escape and a page drawn anew end it', (t) => {
+    const { b, told, ready } = liveBuilder(t);
+    b.sel = 1;
+    const looks = () => told.filter((m) => m.type === 'look').map((m) => m.set);
+    hear(b, 'focusin', card('brand'));
+    assert.deepEqual(looks(), []);
+    const brand = card('brand', { keyboard: true });
+    hear(b, 'focusin', brand);
+    hear(b, 'focusout', brand);
+    assert.deepEqual(looks(), ['brand', null]);
+    hear(b, 'focusin', brand);
+    b.deselect = () => {};
+    b.escape();
+    assert.deepEqual(looks().slice(2), ['brand', null]);
+    hear(b, 'focusin', brand);
+    ready();
+    assert.equal(b.looking, null, 'the new page shows the blocks as they are');
 });
 
 test('«Nhân bản» pressed in a row gives the focus to the same button of the copy, whose row is the chosen one', async (t) => {

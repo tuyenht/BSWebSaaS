@@ -255,3 +255,29 @@ it('keeps a listed heading choice only on a block that draws a section heading',
             ->assertSet('blocks.1.props', ['heading' => 'Hai']);
     });
 });
+
+it('says on every colour set card whether it reads, shows both buttons and marks the cards the page can preview', function (): void {
+    lookEditor([['type' => 'richtext', 'props' => []], ['type' => 'richtext', 'props' => ['bg' => 'image']]], function (Testable $test): void {
+        $sets = $test->viewData('schemeColours');
+        $cards = [];
+        preg_match_all('~<button type="button" class="block-look__scheme".*?</button>~s', $test->html(), $cards);
+        $first = array_values(array_filter($cards[0], fn (string $card): bool => str_contains($card, 'setLook(0,')));
+        $photo = array_values(array_filter($cards[0], fn (string $card): bool => str_contains($card, 'setLook(1,')));
+
+        expect($first)->toHaveCount(count(StyleProps::SCHEMES));
+        foreach (StyleProps::SCHEMES as $k => $set) {
+            $read = __($sets[$set]['readable'] ? 'entries.look_easy_to_read' : 'entries.look_hard_to_read');
+
+            expect($first[$k])
+                ->toContain('title="'.e(__("entries.look_scheme_{$set}_desc").' · '.$read).'"')
+                ->toContain('data-pb-look="0" data-pb-set="'.$set.'"')
+                ->toContain('class="block-look__read')
+                ->toContain($read)
+                ->toContain(__('entries.look_sample_button'))
+                ->toContain('box-shadow:inset 0 0 0 1.5px '.$sets[$set]['secondary'].'">'.__('entries.look_sample_secondary'))
+                ->not->toContain('block-look__hint')
+                // behind a photo a set changes nothing on the page: no preview
+                ->and($photo[$k])->not->toContain('data-pb-look');
+        }
+    });
+});

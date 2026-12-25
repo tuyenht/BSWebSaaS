@@ -323,14 +323,19 @@ export function markPart(panel, i, prop, still = () => true) {
     }, still);
 }
 
-/** A colour set of the right panel says what it is like as its tip (its words are in the button, drawn hidden there). */
-export function schemeTip(el) {
-    const set = el?.closest?.('.pb-form .block-look__scheme');
-    const words = set?.querySelector('.block-look__hint')?.textContent.trim();
-    if (words && set.title !== words) {
-        set.title = words;
+/** The colour set card (`data-pb-look` block, `data-pb-set` set) an element is in, or null. */
+const lookCard = (el) => el?.closest?.('[data-pb-look][data-pb-set]') ?? null;
+
+// only the keyboard's focus previews a set: a tap or a click focuses a card too
+const byKeyboard = (el) => {
+    try {
+        return el.matches(':focus-visible');
+    } catch {
+        return false;
     }
-}
+};
+
+const LOOK_EVENTS = ['pointerover', 'pointerout', 'focusin', 'focusout', 'click'];
 
 /** The item of a list a card of the right panel is (data-pb-item, «3.slides.1»): { i, list, n }, or null. */
 export function itemOf(value) {
@@ -623,6 +628,8 @@ export function builder(cfg) {
         errCode: 0,
         retryIn: 0,
         scale: 1,
+        // the block whose colour set is being tried on the page, or null
+        looking: null,
         // the part of the chosen block in view, in the frame's pixels ([x, y, w, h], from its page), and a
         // count that goes up when the frame moves on the screen: where the toolbar goes at full size
         box: null,
@@ -720,8 +727,8 @@ export function builder(cfg) {
             window.addEventListener('message', this._msg);
             this._item = (e) => this.panelItem(e);
             window.addEventListener('focusin', this._item);
-            this._tip = (e) => schemeTip(e.target);
-            window.addEventListener('pointerover', this._tip, { passive: true });
+            this._looks = (e) => this.lookHear(e);
+            LOOK_EVENTS.forEach((type) => window.addEventListener(type, this._looks, { passive: true }));
             window.addEventListener('pointerdown', this._item);
             window.addEventListener('popstate', this._pop);
             this._iconShut = (e) => this.iconShut(e.detail?.i);
@@ -734,7 +741,9 @@ export function builder(cfg) {
                 this._clip = new window.BroadcastChannel(CLIP);
                 this._clip.onmessage = () => this.clipMoved();
             }
+            this.$watch('drawer', () => this.lookOff());
             this.$watch('sel', (i) => {
+                this.lookOff();
                 this.itemLeft(i);
                 // nothing chosen: no toolbar is waited for any more
                 if (i === null) {
@@ -800,7 +809,7 @@ export function builder(cfg) {
         destroy() {
             window.removeEventListener('message', this._msg);
             window.removeEventListener('focusin', this._item);
-            window.removeEventListener('pointerover', this._tip);
+            LOOK_EVENTS.forEach((type) => window.removeEventListener(type, this._looks));
             window.removeEventListener('pointerdown', this._item);
             this.barOff?.();
             clearTimeout(this.barWait);
@@ -856,6 +865,43 @@ export function builder(cfg) {
         },
         canHide(i) {
             return Number.isInteger(i) && (this.isHidden(i) || !this.sharedAt.includes(i));
+        },
+
+        // a colour set under the mouse or the keyboard's focus (board 27): the chosen block on the page
+        // shows it until the pointer or the focus leaves or a card is pressed. Only the page is told: nothing
+        // is saved, no step is recorded and the editor is not asked
+        lookHear(e) {
+            const card = lookCard(e.target);
+            if (!card) {
+                return;
+            }
+            if (e.type === 'click') {
+                this.lookOff();
+            } else if (!card.contains(e.relatedTarget)) {
+                // a move between the parts of one card is neither an entry nor a leave
+                if (e.type === 'pointerout' || e.type === 'focusout') {
+                    this.lookOff();
+                } else if (e.type === 'pointerover' ? e.pointerType !== 'touch' : byKeyboard(card)) {
+                    this.lookOn(card);
+                }
+            }
+        },
+
+        lookOn(card) {
+            const i = Number(card.dataset.pbLook);
+            // the page's places are right only while it shows the blocks as they are
+            if (i !== this.sel || !current(this.frames[this.shown], this.rev)) {
+                return;
+            }
+            this.looking = i;
+            this.tell('look', { i, set: card.dataset.pbSet });
+        },
+
+        lookOff() {
+            if (this.looking !== null) {
+                this.tell('look', { i: this.looking, set: null });
+                this.looking = null;
+            }
         },
 
         // a message to the page on screen, which drops anything without its nonce
@@ -1003,6 +1049,7 @@ export function builder(cfg) {
             if (this.typing) {
                 this.typeEnd(null);
             }
+            this.lookOff();
             this.pop = null;
             this.open = false;
             this.disarm(true);
@@ -1349,6 +1396,8 @@ export function builder(cfg) {
                 const inPage = !!was && document.activeElement === was;
                 this.shown = this.loading;
                 this.loading = null;
+                // a page drawn anew shows the blocks as they are
+                this.looking = null;
                 this.slow = false;
                 this.state = 'ready';
                 // the chosen block shown once, by the first page that holds it
@@ -2487,6 +2536,7 @@ export function builder(cfg) {
         // Escape: closes the menu, then the drawer, then lets the chosen block go (from the page itself the
         // focus stays where it is)
         escape(fromPage = false) {
+            this.lookOff();
             this.barWant = false;
             if (this.pop) {
                 this.popOff();
