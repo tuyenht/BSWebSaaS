@@ -13,6 +13,8 @@
     $aiWhy = $aiBar['why'] ?? null;
     // the button that runs (not drawn for a member who may not edit, nor while the plan locks it)
     $aiRuns = $aiBar !== [] && ! ($aiBar['locked'] ?? false);
+    // no word left (never while the plan locks the assistant, whose own band says why)
+    $aiOut = $aiRuns ? ($aiBar['out'] ?? null) : null;
 @endphp
 {{-- A run of «Dịch sang N ngôn ngữ» / «Dịch bản X» (boards 07 and 09, Concerns\TranslatesWithAi): the plan of the whole
      run first, then one part per language, `parts` at once, each version filled in as soon as it is written;
@@ -141,6 +143,11 @@
 {{-- The language bar (boards 07 and 09): the version open and the state of every other; another version
      opens in this editor with its own link, through the unsaved-changes question, its first field focused. --}}
 <x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" :focus="$focus" :ai-lines="$aiMarks[$locale]['lines'] ?? []" :busy="$aiRuns" :source-note="$sourceLine">
+    @if ($aiOut !== null)
+        <x-slot:under>
+            <x-bs-admin::ai-words-out id="lb-ai-out" wire:key="lb-ai-out" :may="$aiOut['may']" :url="$aiOut['url']" />
+        </x-slot:under>
+    @endif
     @if (($aiBar['locked'] ?? false) && $lockUnder)
         {{-- board 15 «Dịch — đang khóa»: the band under the bar says why; pressed, a message that stays until it is closed does --}}
         <x-slot:actions>
@@ -181,7 +188,7 @@
             @endif
             <div class="inline-flex">
                 <x-bs-admin::button variant="soft" color="primary" size="sm" data-ai-translate x-ref="aiBtn"
-                                    aria-label="{{ $aiBar['label'] }}" title="{{ $aiWhy ?? $aiBar['tip'] }}" aria-describedby="lb-ai-why lb-ai-pv"
+                                    aria-label="{{ $aiBar['label'] }}" title="{{ $aiWhy ?? $aiBar['tip'] }}" aria-describedby="{{ $aiOut !== null ? 'lb-ai-out' : 'lb-ai-why' }} lb-ai-pv"
                                     :aria-disabled="$aiWhy !== null ? 'true' : null" x-bind:aria-busy="aiBusy ? 'true' : null"
                                     x-on:click="if ($el.getAttribute('aria-disabled') === 'true') { $dispatch('bs-toast', { text: $el.title }); return } aiStart()">
                     <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph" x-show="! aiBusy" />

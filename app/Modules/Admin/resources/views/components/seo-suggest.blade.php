@@ -31,6 +31,9 @@
     $why = $ai['off'] ?? ($noBody ? $texts['noBody'] : $ai['short']);
     $tip = $ai['off'] ?? ($noBody ? $texts['noBodyTip'] : ($ai['short'] !== null ? $ai['shortTip'] : ($filled ? $ai['again'] : $ai['fill'])));
     $glyph = 'size-(--icon-sm) shrink-0';
+    // no word at all: that line stands in place of the reason, and the button is described by it
+    $out = $ai['out'] ?? null;
+    $whyId = $id.($out !== null ? '-ai-out' : '-ai-why');
 @endphp
 <div data-seo-suggest class="flex flex-col gap-2.5 rounded-lg border border-border bg-surface-muted px-3 py-2.5" x-data="{
          t: {{ Js::from($texts) }},
@@ -68,7 +71,7 @@
         <div class="ms-auto inline-flex min-w-0">
             <x-bs-admin::button size="sm" data-seo-ask x-ref="ask" title="{{ $tip }}" x-bind:title="tip"
                                 aria-disabled="{{ $why !== null ? 'true' : 'false' }}" x-bind:aria-disabled="off ? 'true' : 'false'" x-bind:aria-busy="busy ? 'true' : 'false'"
-                                :aria-describedby="$why !== null ? $id.'-ai-why' : null" x-bind:aria-describedby="off ? '{{ $id }}-ai-why' : null"
+                                :aria-describedby="$why !== null ? $whyId : null" x-bind:aria-describedby="off ? ($wire.seoAi.out ? '{{ $id }}-ai-out' : '{{ $id }}-ai-why') : null"
                                 x-on:click="ask()">
                 <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph" x-show="! busy" />
                 <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" x-show="busy" x-cloak />
@@ -76,7 +79,10 @@
             </x-bs-admin::button>
         </div>
     </div>
-    <span id="{{ $id }}-ai-why" data-seo-why class="flex items-start gap-1.5 text-caption text-text-muted" x-show="off && ! busy" @if ($why === null) x-cloak @endif>
+    @if ($out !== null)
+        <x-bs-admin::ai-words-out id="{{ $id }}-ai-out" wire:key="{{ $id }}-ai-out" class="-mx-3" :may="$out['may']" :url="$out['url']" />
+    @endif
+    <span id="{{ $id }}-ai-why" data-seo-why class="flex items-start gap-1.5 text-caption text-text-muted" x-show="off && ! busy && ! $wire.seoAi.out" @if ($why === null || $out !== null) x-cloak @endif>
         <x-bs-admin::icon name="ri-information" :class="$glyph.' mt-px'" /><span class="min-w-0 [overflow-wrap:anywhere]" x-text="why">{{ $why }}</span>
     </span>
     @if ($failed)
