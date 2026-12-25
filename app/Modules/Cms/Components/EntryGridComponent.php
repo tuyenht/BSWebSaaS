@@ -17,6 +17,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Contracts\Component;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
@@ -30,8 +31,11 @@ use Illuminate\Support\Facades\DB;
 /**
  * A DATA-BOUND grid of published posts in ONE taxonomy (selected by its fixed key, `taxonomy_key`; a
  * block saved before the key existed names it by its localized slug, `taxonomy_slug`), or of posts picked
- * by hand (`source: picked`, `entry_keys`, in that order). A category list can skip its first `offset` posts.
- * rendered as rich cards (image / title / short outcome / sector). Like LatestPostsComponent
+ * by hand (`source: picked`, `entry_keys`, in that order). A category list can take in the posts of the
+ * categories below it (`include_children`), hold only those with a cover (`has_cover`), start from the oldest
+ * (`sort`) and skip its first `offset` posts. No index holds "has a cover": a website above about 50,000 posts
+ * of which few have one is the moment to add a partial index for it.
+ * Rendered as rich cards (image / title / short outcome / sector). Like LatestPostsComponent
  * it pulls from a different object than the page and is auto-scoped to the current site (RLS);
  * unlike it, it filters by taxonomy and carries a richer card. Reusable — drives the An Vinh
  * projects (du-an) grid, but takes any category.
@@ -85,8 +89,13 @@ final readonly class EntryGridComponent implements Component
             // A block saved before the key: its category's slug in the body's language. Kept for old
             // bodies, content packs and seeders; the builder writes the key in its place.
             'taxonomy_slug' => ['type' => 'text', 'translate' => false],
+            // A new block starts with the categories below its own; without the key it draws its own posts only
+            // (the job look: also those of its first sub-categories).
+            'include_children' => ['type' => 'bool', 'default' => true],
+            'has_cover' => ['type' => 'bool'],
+            'sort' => ['type' => 'enum', 'options' => SectionProps::ENTRY_SORTS, 'default' => 'newest'],
             'limit' => ['type' => 'int', 'default' => 6, 'min' => ListDisplay::LIMIT_MIN, 'max' => ListDisplay::LIMIT_MAX],
-            'offset' => ['type' => 'int', 'default' => 0, 'min' => 0, 'max' => SectionProps::ENTRY_OFFSET_MAX],
+            'offset' => ['type' => 'int', 'default' => 0, 'min' => 0, 'max' => SectionProps::LIST_OFFSET_MAX],
             'variant' => ['type' => 'enum', 'options' => SectionProps::ENTRY_GRID_VARIANTS, 'default' => 'list'],
             'tabs' => ['type' => 'enum', 'options' => SectionProps::ENTRY_GRID_TABS, 'default' => 'off'],
             // What a card shows (ListDisplay::cardParts says which look has which part, and what a block
@@ -107,7 +116,7 @@ final readonly class EntryGridComponent implements Component
     }
 
     /**
-     * @param  array<string, mixed>  $props  supports: heading, source, entry_keys, taxonomy_key, taxonomy_slug, limit, offset, locale
+     * @param  array<string, mixed>  $props  supports: heading, source, entry_keys, taxonomy_key, taxonomy_slug, include_children, has_cover, sort, limit, offset, locale
      * @return array<string, mixed>
      */
     public function data(array $props): array
@@ -122,7 +131,7 @@ final readonly class EntryGridComponent implements Component
         if (self::picked($props)) {
             return $this->pickedData($props, $locale, $variant);
         }
-        $offset = self::offset($props);
+        $offset = SectionProps::listOffset($props);
 
         $taxonomyTranslation = $this->category($props, $locale);
         if ($taxonomyTranslation === null) {
@@ -148,10 +157,9 @@ final readonly class EntryGridComponent implements Component
             return ['props' => $props, 'items' => [], 'variant' => $variant, 'display' => null, 'tabs' => $tabs, 'cardParts' => ListDisplay::cardParts('entry_grid', $props)];
         }
 
-        $items = $closed ? new EloquentCollection : $this->posts($taxonomyId, $locale)
+        $items = $closed ? new EloquentCollection : $this->posts($this->branch($taxonomyId, $props), $locale, $props)
             ->with(['translations', 'routes', 'sectors.translations'])
-            // nulls last: a backward walk of the posts list index
-            ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')
+            ->orderByRaw(self::order($props))
             ->when($offset > 0, static fn (Builder $query) => $query->offset($offset))
             // A block with the display group reads one row more than it shows: that row is how "view
             // all" learns there is more, with no COUNT(*).
@@ -259,10 +267,12 @@ final readonly class EntryGridComponent implements Component
     /**
      * How many posts a block's one list draws from this category, $limit at most, for the builder's panel to
      * say what the list is. The ids only, of the same posts as data().
+     *
+     * @param  array<array-key, mixed>  $props  the block's filters
      */
-    public function countIn(int $taxonomyId, string $locale, int $limit, int $offset = 0): int
+    public function countIn(int $taxonomyId, string $locale, int $limit, int $offset = 0, array $props = []): int
     {
-        return count($this->posts($taxonomyId, $locale)->when($offset > 0, static fn (Builder $query) => $query->offset($offset))->limit($limit)->pluck('entries.id')->all());
+        return count($this->posts($this->branch($taxonomyId, $props), $locale, $props)->when($offset > 0, static fn (Builder $query) => $query->offset($offset))->limit($limit)->pluck('entries.id')->all());
     }
 
     /** How many posts a hand-picked block draws: the ids only, of the same posts as data(). */
@@ -347,13 +357,124 @@ final readonly class EntryGridComponent implements Component
     }
 
     /**
-     * How many of its category's first posts the block skips.
+     * Whether the block takes in posts of the categories below its own. Saved without the choice, only the job
+     * look does (its first sub-categories).
      *
      * @param  array<array-key, mixed>  $props
      */
-    public static function offset(array $props): int
+    public static function includesChildren(array $props): bool
     {
-        return SectionProps::clampInt($props, 'offset', 0, SectionProps::ENTRY_OFFSET_MAX, 0);
+        $saved = $props['include_children'] ?? null;
+
+        return is_bool($saved) ? $saved : SectionProps::choice($props, 'variant', SectionProps::ENTRY_GRID_VARIANTS) === 'job';
+    }
+
+    /**
+     * The order of the block's posts, a walk of the posts list index either way: posts without a date are last,
+     * or first from the oldest.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return literal-string
+     */
+    private static function order(array $props): string
+    {
+        return SectionProps::choice($props, 'sort', SectionProps::ENTRY_SORTS) === 'oldest'
+            ? 'entries.published_at ASC NULLS FIRST, entries.id ASC'
+            : 'entries.published_at DESC NULLS LAST, entries.id DESC';
+    }
+
+    /**
+     * Leaves out the posts the block's own filter does not take.
+     *
+     * @param  Builder<Entry>  $posts
+     * @param  array<array-key, mixed>  $props
+     */
+    private static function narrow(Builder $posts, array $props): void
+    {
+        if (($props['has_cover'] ?? null) === true) {
+            $posts->whereRaw(EntryCover::existsSql('entries'));
+        }
+    }
+
+    /**
+     * The category a list reads, with those below it when the block takes them in: every one, or for a job look
+     * saved without the choice its first sub-categories.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return int|list<int>
+     */
+    private function branch(int $taxonomyId, array $props): int|array
+    {
+        $below = $this->taken($taxonomyId, $props);
+
+        return $below === [] ? $taxonomyId : [$taxonomyId, ...array_keys($below)];
+    }
+
+    /**
+     * The categories below its own that a block takes in, each with the direct sub-category it is under.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return array<int, int> category id => the direct sub-category's id
+     */
+    private function taken(int $taxonomyId, array $props): array
+    {
+        return match (true) {
+            ! self::includesChildren($props) => [],
+            ($props['include_children'] ?? null) === true => $this->below($taxonomyId),
+            default => $this->firstBelow($taxonomyId),
+        };
+    }
+
+    /**
+     * The first TAB_CHILDREN_READ (12) sub-categories in their own order, whether or not they have a name in
+     * the page's language: what a job look saved without the choice takes in.
+     *
+     * @return array<int, int> category id => itself
+     */
+    private function firstBelow(int $taxonomyId): array
+    {
+        $ids = array_values(Taxonomy::query()->where('parent_id', $taxonomyId)
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
+            ->orderBy('position')->orderBy('id')->limit(self::TAB_CHILDREN_READ)->pluck('id')->map(static fn (mixed $id): int => Cast::int($id))->all());
+
+        return array_combine($ids, $ids);
+    }
+
+    /**
+     * Every category below this one that visitors may see, in their own order, each with the direct sub-category
+     * it is under. One read. A category the plan hides takes all of its branch with it.
+     *
+     * @return array<int, int> category id => the direct sub-category's id
+     */
+    private function below(int $taxonomyId): array
+    {
+        $rows = Taxonomy::query()
+            // the site is bound, not taken from the row outside: the category's path is read once, not per row
+            ->whereRaw('taxonomies.path <@ (select top.path from taxonomies top where top.site_id = ? and top.id = ?)', [app(CurrentSite::class)->id(), $taxonomyId])
+            ->whereKeyNot($taxonomyId)
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
+            ->orderBy('position')->orderBy('id')
+            ->toBase()->get(['taxonomies.id', 'taxonomies.parent_id']);
+
+        $parents = [];
+        foreach ($rows as $row) {
+            $parents[Cast::int($row->id)] = Cast::int($row->parent_id);
+        }
+        $below = [];
+        foreach (array_keys($parents) as $id) {
+            $child = $id;
+            $steps = count($parents);
+            while (isset($parents[$child]) && $parents[$child] !== $taxonomyId && $steps-- > 0) {
+                $child = $parents[$child];
+            }
+            if (($parents[$child] ?? null) === $taxonomyId) {
+                $below[$id] = $child;
+            }
+        }
+
+        return $below;
     }
 
     /**
@@ -377,11 +498,13 @@ final readonly class EntryGridComponent implements Component
      * The published posts of a category, or of any of several, that visitors may read in this language.
      *
      * @param  int|list<int>  $taxonomyIds
+     * @param  array<array-key, mixed>  $props  the block's filters
      * @return Builder<Entry>
      */
-    private function posts(int|array $taxonomyIds, string $locale): Builder
+    private function posts(int|array $taxonomyIds, string $locale, array $props): Builder
     {
         return $this->published()
+            ->tap(static fn (Builder $query) => self::narrow($query, $props))
             ->tap(static fn (Builder $query) => app(PostsInLanguage::class)->only($query, $locale))
             ->whereHas('taxonomies', fn (Builder $query) => $query->whereKey($taxonomyIds));
     }
@@ -424,13 +547,17 @@ final readonly class EntryGridComponent implements Component
         }
         $category = $this->listCategory($props, $locale);   // hidden by the plan: drawn empty, without tabs
 
-        return $category !== null && $this->tabsIn($category, $locale, self::offset($props));
+        return $category !== null && $this->tabsIn($category, $locale, SectionProps::listOffset($props), $props);
     }
 
-    /** Whether enough sub-categories of this category have a post published in this language for tabs. */
-    public function tabsIn(int $taxonomyId, string $locale, int $offset = 0): bool
+    /**
+     * Whether enough sub-categories of this category have a post published in this language for tabs.
+     *
+     * @param  array<array-key, mixed>  $props  the block's filters
+     */
+    public function tabsIn(int $taxonomyId, string $locale, int $offset = 0, array $props = []): bool
     {
-        return $this->tabGroups($taxonomyId, $locale, 1, $offset) !== null;
+        return $this->tabGroups($taxonomyId, $locale, 1, $offset, $props) !== null;
     }
 
     /**
@@ -514,7 +641,8 @@ final readonly class EntryGridComponent implements Component
     }
 
     /**
-     * The job look: the newest posts of the category and of the sub-categories below it (one level) as
+     * The job look: the posts of the category and of the sub-categories below it (one level; every level or
+     * none when the block says so, a deeper post under its direct sub-category) as
      * cards with their short facts and badge. With `tabs: filter` and at least two sub-categories that
      * hold a shown post, `filter` lists those as buttons (the script hides the cards of the others; without
      * it every card shows). `count` is the whole branch less the posts skipped, never the chosen button: read
@@ -526,21 +654,17 @@ final readonly class EntryGridComponent implements Component
      */
     private function jobs(int $taxonomyId, string $locale, int $limit, int $offset, array $props): array
     {
-        // The branch is the category and its first TAB_CHILDREN_READ (12) sub-categories in their own
-        // order, read without the language join: a post in this language under a sub-category that has no
-        // name in it still counts and shows. Only the chips need a name, so only named ones get a chip.
-        $childIds = array_values(Taxonomy::query()->where('parent_id', $taxonomyId)
-            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
-            ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
-            ->orderBy('position')->orderBy('id')->limit(self::TAB_CHILDREN_READ)->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all());
+        // The branch is read without the language join: a post in this language under a sub-category that has
+        // no name in it still counts and shows. Only the chips need a name, so only named ones get a chip.
+        $below = $this->taken($taxonomyId, $props);
+        $childIds = array_values(array_filter(array_keys($below), static fn (int $id): bool => $below[$id] === $id));
         $names = $childIds === [] ? [] : TaxonomyTranslation::query()->where('locale', $locale)->whereIn('taxonomy_id', $childIds)->pluck('name', 'taxonomy_id')->all();
-        $ids = [$taxonomyId, ...$childIds];
-        $branch = fn (): Builder => $this->posts($ids, $locale);
+        $ids = [$taxonomyId, ...array_keys($below)];
+        $branch = fn (): Builder => $this->posts($ids, $locale, $props);
 
         $entries = $branch()
             ->with(['translations', 'routes', 'taxonomies:id'])
-            // nulls last: a backward walk of the posts list index
-            ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')
+            ->orderByRaw(self::order($props))
             ->when($offset > 0, static fn (Builder $query) => $query->offset($offset))
             ->limit($limit)
             ->get();
@@ -554,7 +678,7 @@ final readonly class EntryGridComponent implements Component
         $groups = [];
         $used = [];
         foreach ($entries as $entry) {
-            $mine = $entry->taxonomies->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->filter(fn (int $id): bool => isset($childIndex[$id]))->sort(fn (int $a, int $b): int => $childIndex[$a] <=> $childIndex[$b])->first();
+            $mine = $entry->taxonomies->pluck('id')->map(fn (mixed $id): int => $below[Cast::int($id)] ?? 0)->filter(fn (int $id): bool => isset($childIndex[$id]))->sort(fn (int $a, int $b): int => $childIndex[$a] <=> $childIndex[$b])->first();
             if ($mine !== null) {
                 $groups[$entry->id] = 'g'.$childIndex[$mine];
                 $used[$childIndex[$mine]] = true;
@@ -568,7 +692,8 @@ final readonly class EntryGridComponent implements Component
         $chips = [];
         if (SectionProps::choice($props, 'tabs', SectionProps::ENTRY_GRID_TABS) === 'filter' && count($used) >= SectionProps::TABS_MIN) {
             foreach ($childIds as $index => $childId) {
-                if (isset($used[$index])) {
+                // a row of buttons is a handful of names; the cards of a later sub-category show under «all»
+                if (isset($used[$index]) && count($chips) < self::TAB_CHILDREN_READ) {
                     $chips[] = ['key' => 'g'.$index, 'name' => Cast::string($names[$childId])];
                 }
             }
@@ -620,7 +745,7 @@ final readonly class EntryGridComponent implements Component
      */
     private function tabs(int $taxonomyId, string $locale, int $limit, int $offset, array $props, string $variant): ?array
     {
-        $groups = $this->tabGroups($taxonomyId, $locale, $limit + 1, $offset);
+        $groups = $this->tabGroups($taxonomyId, $locale, $limit + 1, $offset, $props);
         if ($groups === null) {
             return null;
         }
@@ -651,18 +776,19 @@ final readonly class EntryGridComponent implements Component
 
     /**
      * The sub-categories that get a tab, with the newest $rows post ids of each, or null when fewer than two
-     * have posts.
+     * have posts. A tab holds its own sub-category's posts, whatever lies below it.
      *
+     * @param  array<array-key, mixed>  $props  the block's filters
      * @return array{named: Collection<int, TaxonomyTranslation>, ranked: array<int, list<int>>}|null
      */
-    private function tabGroups(int $taxonomyId, string $locale, int $rows, int $offset): ?array
+    private function tabGroups(int $taxonomyId, string $locale, int $rows, int $offset, array $props): ?array
     {
         $children = $this->children($taxonomyId, $locale);
         if ($children->count() < SectionProps::TABS_MIN) {
             return null;
         }
 
-        $ranked = $this->rankedTabPosts(array_values(array_map(fn (mixed $id): int => Cast::int($id), $children->pluck('taxonomy_id')->all())), $locale, $rows, $offset);
+        $ranked = $this->rankedTabPosts(array_values(array_map(fn (mixed $id): int => Cast::int($id), $children->pluck('taxonomy_id')->all())), $locale, $rows, $offset, $props);
         $named = $children->filter(fn (TaxonomyTranslation $child): bool => isset($ranked[(int) $child->taxonomy_id]))->take(SectionProps::TABS_MAX)->values();
 
         return $named->count() < SectionProps::TABS_MIN ? null : ['named' => $named, 'ranked' => $ranked];
@@ -674,16 +800,18 @@ final readonly class EntryGridComponent implements Component
      * place that decides which posts a tab may show (a later condition, such as "not expired", is added here).
      *
      * @param  list<int>  $taxonomyIds
+     * @param  array<array-key, mixed>  $props  the block's filters and order
      * @return array<int, list<int>>
      */
-    private function rankedTabPosts(array $taxonomyIds, string $locale, int $rows, int $offset): array
+    private function rankedTabPosts(array $taxonomyIds, string $locale, int $rows, int $offset, array $props): array
     {
         $posts = $this->published()
+            ->tap(static fn (Builder $query) => self::narrow($query, $props))
             ->tap(static fn (Builder $query) => app(PostsInLanguage::class)->only($query, $locale))
             ->join('entry_taxonomies', 'entry_taxonomies.entry_id', '=', 'entries.id')
             ->whereIn('entry_taxonomies.taxonomy_id', $taxonomyIds)
             ->select(['entries.id as entry_id', 'entry_taxonomies.taxonomy_id'])
-            ->selectRaw('row_number() over (partition by entry_taxonomies.taxonomy_id order by entries.published_at desc nulls last, entries.id desc) as tab_rank');
+            ->selectRaw('row_number() over (partition by entry_taxonomies.taxonomy_id order by '.self::order($props).') as tab_rank');
 
         $ranked = [];
         foreach (DB::query()->fromSub($posts, 'ranked')->where('tab_rank', '<=', $offset + $rows)->when($offset > 0, static fn (QueryBuilder $query) => $query->where('tab_rank', '>', $offset))->orderBy('taxonomy_id')->orderBy('tab_rank')->get(['entry_id', 'taxonomy_id']) as $row) {

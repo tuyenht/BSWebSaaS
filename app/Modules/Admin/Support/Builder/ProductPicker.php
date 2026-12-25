@@ -61,8 +61,8 @@ final class ProductPicker
 
     /**
      * Whether a product grid's setting does nothing under its present source (board 27 leaves it out): the
-     * category unless the products come from one; the order and the count when they are picked by hand (the
-     * list is both). The saved value stays; a count that cannot be saved is still shown, to be put right.
+     * category unless the products come from one; what narrows, orders or cuts the list when they are picked by hand (the
+     * list is all of them); «on sale» on a website that shows no price, unless it is on (to be turned off). The saved value stays; a count that cannot be saved is still shown, to be put right.
      *
      * @param  array<array-key, mixed>  $props
      */
@@ -75,21 +75,12 @@ final class ProductPicker
 
         return match ($prop) {
             'taxonomy_key' => $source !== 'category',
-            'sort' => $source === 'picked',
-            'limit' => $source === 'picked' && self::savableLimit($props['limit'] ?? null),
+            'sort', 'featured_only' => $source === 'picked',
+            'on_sale_only' => $source === 'picked' || (($props['on_sale_only'] ?? null) !== true && ! app(CatalogMode::class)->showsPrice()),
+            'limit' => $source === 'picked' && EntryPicker::savable($props['limit'] ?? null, ListDisplay::LIMIT_MIN, ListDisplay::LIMIT_MAX),
+            'offset' => $source === 'picked' && EntryPicker::savable($props['offset'] ?? null, 0, SectionProps::LIST_OFFSET_MAX),
             default => false,
         };
-    }
-
-    private static function savableLimit(mixed $limit): bool
-    {
-        if ($limit === null || $limit === '') {
-            return true;
-        }
-
-        // whole numbers only, as the save takes them (ValidPageJson)
-        return (is_int($limit) || (is_string($limit) && preg_match('/\A\d{1,15}\z/', $limit) === 1))
-            && $limit >= ListDisplay::LIMIT_MIN && $limit <= ListDisplay::LIMIT_MAX;
     }
 
     /** Whether the member may be shown products here. */

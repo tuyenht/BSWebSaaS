@@ -260,7 +260,32 @@ final class LookRows
             $rows[] = $row;
         }
 
-        return $count === null ? $rows : self::stated($type, $props, $rows, $count);
+        if ($count === null) {
+            return $rows;
+        }
+        if (! $tabs && self::narrowed($type, $props) && $count() === 0) {
+            return [self::line('state', 'entries.disp_state_empty', Cast::string(__('entries.disp_state_empty_note'))), ...$rows];
+        }
+
+        return self::stated($type, $props, $rows, $count);
+    }
+
+    /**
+     * Whether a list has a source and one of its filters is on: with nothing to draw, the filters are why.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    private static function narrowed(string $type, array $props): bool
+    {
+        $category = ($props['taxonomy_key'] ?? '') !== '' || ($props['taxonomy_slug'] ?? '') !== '';
+
+        return match ($type) {
+            'entry_grid' => $category && ($props['has_cover'] ?? null) === true && ! EntryPicker::idle($type, 'has_cover', $props),
+            'product_grid' => ($category || SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) !== 'category')
+                && ((($props['featured_only'] ?? null) === true && ! ProductPicker::idle($type, 'featured_only', $props))
+                    || (($props['on_sale_only'] ?? null) === true && ! ProductPicker::idle($type, 'on_sale_only', $props))),
+            default => false,
+        };
     }
 
     /**

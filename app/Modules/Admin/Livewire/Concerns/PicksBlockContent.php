@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\Builder\EntryPicker;
+use App\Modules\Admin\Support\Builder\FieldGroups;
 use App\Modules\Admin\Support\Builder\ProductPicker;
 use App\Modules\Admin\Support\Catalog\ProductListQuery;
 use App\Modules\Catalog\Models\Product;
-use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Theme\Components\BlockIcons;
+use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SectionProps;
 use Livewire\Attributes\Locked;
 
@@ -254,23 +255,46 @@ trait PicksBlockContent
         $this->putProp($index, 'source', $source);
     }
 
-    /** − / + on «Bỏ qua mấy bài đầu». At either end the button pressed goes off, so the focus takes the other. */
-    public function stepEntryOffset(int $index, int $step): void
+    /** A switch of «Lọc» or «Gồm cả chuyên mục con»: only one the block has and its present source uses. */
+    public function setListFilter(int $index, string $prop, bool $on): void
     {
         $this->authorizeEditing();
-        if (($this->blocks[$index]['type'] ?? null) !== 'entry_grid' || abs($step) !== 1) {
+        $type = $this->blocks[$index]['type'] ?? null;
+        $registry = app(ComponentRegistry::class);
+        if (! is_string($type) || ! $registry->has($type)) {
             return;
         }
+        $spec = $registry->schemaFor($type)[$prop] ?? null;
         $props = is_array($this->blocks[$index]['props'] ?? null) ? $this->blocks[$index]['props'] : [];
-        $next = max(0, min(SectionProps::ENTRY_OFFSET_MAX, EntryGridComponent::offset($props) + $step));
+        if (! is_array($spec) || ! FieldGroups::filters($prop, $spec) || FieldGroups::idle($type, $prop, $props)) {
+            return;
+        }
         $this->resetErrorBag('blocks');
-        $this->putProp($index, 'offset', $next);
-        if ($next === 0 || $next === SectionProps::ENTRY_OFFSET_MAX) {
-            $this->focusPicked("eo-{$index}-".($next === 0 ? 'more' : 'less'));
+        $this->putProp($index, $prop, $on);
+        // a switch with nothing left to say goes away once it is off: the focus takes the first of the group
+        if (FieldGroups::idle($type, $prop, [$prop => $on] + $props)) {
+            $this->focusPicked("lf-{$index}-featured_only");
         }
     }
 
-    private function putProp(int $index, string $prop, string|int $value): void
+    /** − / + on «Bỏ qua mấy … đầu» of a list block. At either end the button pressed goes off, so the focus takes the other. */
+    public function stepListOffset(int $index, int $step): void
+    {
+        $this->authorizeEditing();
+        $props = is_array($this->blocks[$index]['props'] ?? null) ? $this->blocks[$index]['props'] : [];
+        $type = $this->blocks[$index]['type'] ?? null;
+        if (! in_array($type, ['entry_grid', 'product_grid'], true) || abs($step) !== 1 || FieldGroups::idle($type, 'offset', $props)) {
+            return;
+        }
+        $next = max(0, min(SectionProps::LIST_OFFSET_MAX, SectionProps::listOffset($props) + $step));
+        $this->resetErrorBag('blocks');
+        $this->putProp($index, 'offset', $next);
+        if ($next === 0 || $next === SectionProps::LIST_OFFSET_MAX) {
+            $this->focusPicked("lo-{$index}-".($next === 0 ? 'more' : 'less'));
+        }
+    }
+
+    private function putProp(int $index, string $prop, string|int|bool $value): void
     {
         $blocks = $this->blocks;
         $props = is_array($blocks[$index]['props'] ?? null) ? $blocks[$index]['props'] : [];

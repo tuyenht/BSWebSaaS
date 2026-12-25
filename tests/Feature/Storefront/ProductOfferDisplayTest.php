@@ -305,6 +305,41 @@ it('lets the edge keep a page only until a sale that has not started yet begins'
     expect(offerGet('/khuon-con'))->toContain("990.000\u{00A0}₫");
 });
 
+it('lets the edge keep a block ordered by price only until a sale brings another product in', function (): void {
+    $site = offerSite();
+    offerSettings($site, 'commerce');
+    $this->travelTo(CarbonImmutable::parse('2026-10-20 02:00', 'UTC'));
+    app(Tenancy::class)->enter($site, function (): void {
+        Product::query()->where('sku', 'KH-001')->first()?->update(['sale_price' => 40000, 'sale_starts_at' => now()->addMinutes(2)]);
+        $other = StorefrontCards::category('Phụ kiện', 'phu-kien', null, 'grid-product', 2);
+        StorefrontCards::product('Ốc vít', 'oc-vit', $other, null, CarbonImmutable::parse('2026-10-02 08:00', 'UTC'), 'Mô tả ốc.')->update(['price' => 1000000, 'sku' => 'OC-001']);
+        $one = ['heading' => 'Một', 'limit' => 1];
+        StorefrontCards::page('/moi-nhat', 'Mới', [['type' => 'product_grid', 'props' => $one]]);
+        StorefrontCards::page('/re-nhat', 'Rẻ', [['type' => 'product_grid', 'props' => $one + ['sort' => 'price_asc']]]);
+        StorefrontCards::page('/dang-giam', 'Giảm', [['type' => 'product_grid', 'props' => $one + ['on_sale_only' => true]]]);
+        StorefrontCards::page('/phu-kien-re', 'Phụ', [['type' => 'product_grid', 'props' => $one + ['sort' => 'price_asc', 'source' => 'category', 'taxonomy_key' => $other->refresh()->ulid]]]);
+    });
+    $kept = function (string $path): int {
+        offerFresh();
+        $response = $this->get('http://mau.platform.test'.$path)->assertOk();
+        preg_match('/s-maxage=(\d+)/', (string) $response->headers->get('Cache-Control'), $found);
+        expect((string) $response->getContent())->not->toContain('Khuôn còn hàng');
+
+        return (int) ($found[1] ?? 0);
+    };
+
+    // the product whose sale starts is on none of these pages yet; the last two do not choose by its price
+    expect($kept('/re-nhat'))->toBeGreaterThan(0)->toBeLessThanOrEqual(120)
+        ->and($kept('/dang-giam'))->toBeGreaterThan(0)->toBeLessThanOrEqual(120)
+        ->and($kept('/moi-nhat'))->toBeGreaterThan(120)
+        ->and($kept('/phu-kien-re'))->toBeGreaterThan(120);
+
+    $this->travel(3)->minutes();
+    foreach (['/re-nhat', '/dang-giam'] as $path) {
+        expect(offerGet($path))->toContain('Khuôn còn hàng')->toContain("40.000\u{00A0}₫");
+    }
+});
+
 it('prints the second language\'s own button words on that language\'s page', function (): void {
     $site = offerSite();
     app(Tenancy::class)->enter($site, function (): void {
