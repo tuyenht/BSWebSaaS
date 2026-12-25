@@ -149,7 +149,7 @@ it('reads the two-step notice as turned off or turned on, each with its own link
     expect($html)
         ->toContain('Xác thực 2 lớp của tài khoản đã được tắt lúc 13/11/2026 09:00.')->toContain('Bật lại xác thực 2 lớp')
         ->toContain('Xác thực 2 lớp của tài khoản đã được bật lúc 13/11/2026 10:00.')->toContain('Mở Bảo mật tài khoản')
-        ->toContain('href="/admin/account?tab=security"')
+        ->toContain('href="/admin/account?tab=security#ac-h-tfa"')
         // turned on reads as a check, not as the danger of turned off
         ->toContain('data-t="warn"')->toContain('data-t="danger"');
 });
@@ -165,7 +165,7 @@ it('reads the move to a new phone as a calm notice leading to the reader\'s own 
     expect($html)
         ->toContain('Ứng dụng xác thực 2 lớp của tài khoản đã được chuyển sang điện thoại mới lúc 13/11/2026 11:00.')
         ->toContain('data-t="info"')->not->toContain('data-t="danger"')
-        ->toContain('href="/admin/account?tab=security"')->toContain('Mở Bảo mật tài khoản')
+        ->toContain('href="/admin/account?tab=security#ac-h-tfa"')->toContain('Mở Bảo mật tài khoản')
         ->not->toContain('Bật lại xác thực 2 lớp')->not->toContain('/admin/settings/security');
 
     // on the console it leads to the operator's own account there
