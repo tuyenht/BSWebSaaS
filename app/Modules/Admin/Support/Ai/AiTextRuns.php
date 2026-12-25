@@ -62,7 +62,7 @@ final readonly class AiTextRuns
 {
     /**
      * The codes beside those of AiEntryRights. Of a refusal: one (another run is under way), quota, repeats (asked
-     * as often as a day allows; a job is named), site_repeats (the website used up its free calls of the day),
+     * as often as a day allows; a job is named), site_repeats (the website used up its free calls of that kind for the day),
      * nothing (a job, named, has nothing to do), too_long (what a job, named, is for is longer than one call takes),
      * twice (a job is named twice), refused (the text cannot be stored or asked about), changed (the run went on,
      * there is none, or its draft was started over).
@@ -83,7 +83,7 @@ final readonly class AiTextRuns
     /** What one such go counts; a part of it counts its share, so that a long text and a short one use up the same. */
     private const int GO = 1000;
 
-    /** How many calls a website has a day that charge it nothing, over all its texts and people: questions, and parts that found nothing. */
+    /** How many calls of a kind a website has a day that charge it nothing, over all its texts and people: questions, or parts that found nothing. */
     private const int FREE_A_DAY = 100;
 
     /** What is stored of a run, less the text it was started from: that one is read by its steps alone. */
@@ -314,7 +314,7 @@ final readonly class AiTextRuns
     public function tooOften(AiTextSubject $subject, string $kind, string $job = ''): ?string
     {
         try {
-            if (RateLimiter::tooManyAttempts(self::websiteCounter(), self::FREE_A_DAY)) {
+            if (RateLimiter::tooManyAttempts(self::websiteCounter($kind), self::FREE_A_DAY)) {
                 return 'site_repeats';
             }
 
@@ -330,7 +330,7 @@ final readonly class AiTextRuns
     public function countFree(AiTextSubject $subject, string $kind, string $job = '', int $parts = 1): void
     {
         try {
-            RateLimiter::increment(self::websiteCounter(), 86400);
+            RateLimiter::increment(self::websiteCounter($kind), 86400);
             RateLimiter::increment(self::counter($subject, $kind, $job), 86400, $kind === AiTextRun::CHECK ? 1 : (int) ceil(self::GO / max(1, $parts)));
         } catch (Throwable $e) {
             report($e);
@@ -565,9 +565,9 @@ final readonly class AiTextRuns
         return "ai-text-{$kind}-free:".app(CurrentSite::class)->id().':'.$subject->key().($job === '' ? '' : ':'.$job);
     }
 
-    private static function websiteCounter(): string
+    private static function websiteCounter(string $kind): string
     {
-        return 'ai-text-free:'.app(CurrentSite::class)->id();
+        return "ai-text-{$kind}-free-site:".app(CurrentSite::class)->id();
     }
 
     /** @return Result */

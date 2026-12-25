@@ -816,17 +816,21 @@ it('stores and charges a part once when a second worker has it too and it is sto
         ->and(atxrView($this->user, $this->entry))->toMatchArray(['status' => 'stopped', 'words_charged' => 6]);
 });
 
-it('gives a website so many calls a day that charge nothing, over all its texts', function (): void {
+it('gives a website so many calls of a kind a day that charge nothing, over all its texts', function (): void {
     $other = AiTextSubject::entry(atxrEntry(), 'vi');
-    $check = fn (): array => atxrOn(fn (AiTextRuns $d): array => $d->check($this->user, AiTextSubject::entry($this->entry, 'vi'), AiTextSource::written(ATR_HTML), ['Vì sao?']));
-    atxrOn(function (AiTextRuns $d) use ($other): void {
+    $check = fn (mixed $saw = null): array => atxrOn(fn (AiTextRuns $d): array => $d->check($this->user, AiTextSubject::entry($this->entry, 'vi'), AiTextSource::written(ATR_HTML), [$saw === null ? 'Vì sao?' : 'Khi nào?'], saw: $saw));
+    $use = fn (string $kind, string $job): mixed => atxrOn(function (AiTextRuns $d) use ($other, $kind, $job): void {
         for ($i = 0; $i < 100; $i++) {
-            $d->countFree($other, $i % 2 === 0 ? 'check' : 'edit', $i % 2 === 0 ? '' : 'polish', 50);
+            $d->countFree($other, $kind, $job, 50);
         }
     });
 
-    expect($check())->toMatchArray(['ok' => false, 'code' => 'site_repeats'])
-        ->and(atxrStart($this->user, $this->entry))->toMatchArray(['ok' => false, 'code' => 'site_repeats'])
+    $use('edit', 'polish');
+    expect(atxrStart($this->user, $this->entry))->toMatchArray(['ok' => false, 'code' => 'site_repeats'])
+        ->and($check()['ok'])->toBeTrue();
+    atxrWork();
+    $use('check', '');
+    expect($check(atxrView($this->user, $this->entry, 'check')))->toMatchArray(['ok' => false, 'code' => 'site_repeats'])
         ->and(atxrOn(fn (AiTextRuns $d): ?string => $d->tooOften($other, 'check'), 2))->toBeNull();
 });
 
@@ -839,6 +843,8 @@ it('lets somebody who waits go before the first part of a new run, and of one ru
     atxrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $stopped['run']));
 
     expect(atxrQueued($id)[1]->delay)->toBe(AiTurns::SECONDS);
+    atxrStart(atxrMember(), atxrEntry());
+    expect(Queue::pushed(EditTextStep::class)->last()->delay)->toBe(AiTurns::SECONDS);
 });
 
 it('takes a text that writes out the code of a character, and is over one text always', function (): void {

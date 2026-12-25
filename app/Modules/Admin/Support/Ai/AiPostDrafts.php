@@ -542,18 +542,17 @@ final readonly class AiPostDrafts
     }
 
     /**
-     * Whether PostgreSQL can store the texts: JSONB takes no NUL character.
+     * Whether PostgreSQL can store the texts, keys and values: what JSON can hold (UTF-8, no endless number), and no
+     * NUL character, which JSONB refuses. A backslash the customer wrote is a pair in JSON, so what follows one is
+     * no code of a character.
      *
      * @param  array<array-key, mixed>  $texts
      */
     public static function storable(array $texts): bool
     {
-        $ok = true;
-        array_walk_recursive($texts, static function (mixed $text) use (&$ok): void {
-            $ok = $ok && (! is_string($text) || (! str_contains($text, "\0") && mb_check_encoding($text, 'UTF-8')));
-        });
+        $json = json_encode($texts);
 
-        return $ok;
+        return $json !== false && ! str_contains(str_replace('\\\\', '', $json), '\u0000');
     }
 
     /** @return Result */

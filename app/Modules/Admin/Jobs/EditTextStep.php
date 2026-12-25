@@ -55,8 +55,8 @@ use Throwable;
  *    have this text edited; and a last one that locks the run, charges and stores the texts together. Then the
  *    slot goes and the next part is queued.
  *  - Turns: a part that finds no slot is put back and leaves a mark (AiTurns). While somebody else's stands,
- *    another website's or another person's of this one, the next part is queued later than anybody is put back
- *    for, so the one that waits finds the slot; with nobody waiting it is queued at once.
+ *    another website's or another person's of this one, a part (the first of a run too) is queued later than
+ *    anybody is put back for, so the one that waits finds the slot; with nobody waiting it is queued at once.
  *  - The order of locks: the slot, then the row of the draft the text belongs to, if any, then the run's row, then
  *    the month's row of the word book (settle). The words are held before the rows are locked, never under them.
  *  - Only a text that can be put where it belongs and that a reader can tell from the old one is stored, and only
@@ -82,7 +82,7 @@ final class EditTextStep implements ShouldQueue
     /** The least and the most seconds a part is put back for. */
     private const array PUT_BACK_SECONDS = [8, 13];
 
-    /** How long a next part leaves the slot to somebody who waits: over the most of PUT_BACK_SECONDS, and the queue's own few seconds. */
+    /** How long a queued part leaves the slot to somebody who waits: over the most of PUT_BACK_SECONDS, and the queue's own few seconds. */
     private const int TURN_SECONDS = AiTurns::SECONDS;
 
     public int $tries = 1;

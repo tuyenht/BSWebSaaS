@@ -206,12 +206,13 @@ viết), mỗi ngôn ngữ, mỗi loại (`edit`, `check`) giữ lượt mới n
 - Đoạn biểu mẫu sẽ từ chối, hoặc người đọc thấy y như cũ, thì không lưu, không trừ. Quyền, gói, Thùng rác được hỏi lại
   ngay trước lúc lưu: không còn được sửa thì không lưu, không trừ. Lúc đưa vào biểu mẫu, đoạn đã bị sửa sau đó được để nguyên và nêu tên.
 - Câu hỏi kiểm bài miễn phí, tối đa 4 lần mỗi nội dung mỗi ngày; một việc sửa đi hết
-  nội dung mà không ra gì tối đa 3 lần mỗi ngày (đếm từng phần, theo từng việc).
+  nội dung mà không ra gì tối đa 3 lần mỗi ngày (đếm từng phần, theo từng việc). Mỗi website còn có trần
+  chung mỗi ngày cho lượt gọi AI không trừ từ: 100 lượt câu hỏi và, đếm riêng, 100 lượt sửa không ra gì (`site_repeats`).
 - Đoạn dài quá một lần gọi được nêu tên (`too_long`), không bỏ qua lặng lẽ.
 - Bản nháp của khung viết được làm lại từ đầu là nội dung khác: lượt sửa cũ trả lời `changed`. Bản nháp sống ít nhất
   bằng lượt sửa của nó.
 - **Luân phiên**: phần không có slot để lại dấu ngắn hạn trong cache (`Shared\Ai\AiTurns`); khi có người khác đợi, phần
-  kế tiếp của lượt đang chạy vào hàng đợi chậm 20 giây.
+  vừa gửi (kể cả phần đầu của một lượt mới) vào hàng đợi chậm 20 giây.
 - `supervisor-ai` có ba tiến trình ở production cho bốn slot: hai viết bài, một sửa, một kiểm (kiểm có thể đợi).
 
 ## 3. Giá vốn — ước tính để chọn hướng (tra 06/12; đo thật sau P1)

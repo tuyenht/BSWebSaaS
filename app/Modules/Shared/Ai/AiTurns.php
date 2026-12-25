@@ -9,8 +9,8 @@ use Illuminate\Support\Facades\Cache;
 use Throwable;
 
 /**
- * Turns on the slots of one AI job, for work of many parts: who finds no slot leaves a mark, and whoever just gave
- * one back lets others go first while a mark of somebody else stands.
+ * Turns on the slots of one AI job, for work of many parts: who finds no slot leaves a mark, and whoever queues a
+ * part, a first one or a next one, lets others go first while a mark of somebody else stands.
  *
  *  - A mark says that somebody waits, not who: a digest of the website's and the person's numbers, enough to tell
  *    two of them apart. No tenant's data is in it, and no other website's rows are read for it.
@@ -23,7 +23,7 @@ use Throwable;
  */
 final class AiTurns
 {
-    /** How long a mark lasts, and how long the next part of who had the slot is held back. */
+    /** How long a mark lasts, and how long a part queued meanwhile by somebody else is held back. */
     public const int SECONDS = 20;
 
     private const int KEPT = 2;
