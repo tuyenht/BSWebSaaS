@@ -5,6 +5,7 @@ use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Support\GoogleSteps;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Actions\SetPrimaryDomain;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Database\QueryException;
@@ -16,6 +17,8 @@ use Livewire\Livewire;
  * GoogleSteps + ManagesGoogleSteps). Verifying with Google and adding Bing are done once their codes
  * are saved in «Tích hợp & Theo dõi»; sending the sitemap and seeing the website on Google are marked
  * by hand (seo / google_steps); the list may be put away only once the three main tasks are done.
+ * A website that moved from one domain of its own to another has one main task more, the first: to tell
+ * Google about the new address.
  * Only whoever runs the website's settings sees it or changes it.
  */
 
@@ -133,7 +136,7 @@ it('marks and unmarks the sitemap and see-on-Google tasks, for this website only
             ->assertNotFound();
     });
 
-    expect(ggStored())->toEqual(['marks' => ['s' => false, 'g' => true], 'hidden' => false])
+    expect(ggStored())->toEqual(['marks' => ['s' => false, 'g' => true], 'hidden' => false, 'for' => 'anvinh.test'])
         ->and(app(Tenancy::class)->enter(2, fn () => SiteSetting::query()->where('key', 'google_steps')->exists()))->toBeFalse();
 
     // the settings page reads the same marks
@@ -245,7 +248,7 @@ it('waits while the «Bắt đầu» list shows, then reads in two statements', 
 
     $read = 0;
     DB::listen(function ($query) use (&$read): void {
-        $read += in_array('google_steps', $query->bindings, true) || str_contains($query->sql, 'select "hostname", "kind" from "domains"') ? 1 : 0;
+        $read += in_array('google_steps', $query->bindings, true) || str_contains($query->sql, 'select "hostname", "is_primary", "failing_since" from "domains"') ? 1 : 0;
     });
     $this->actingAs($fresh)->get('http://a.test/admin')->assertOk()
         ->assertSee(__('dash.start_title'))
@@ -258,10 +261,16 @@ it('waits while the «Bắt đầu» list shows, then reads in two statements', 
     $domains = 0;
     DB::listen(function ($query) use (&$settings, &$domains): void {
         $settings += in_array('google_steps', $query->bindings, true) ? 1 : 0;
-        $domains += str_contains($query->sql, 'from "domains"') && str_contains($query->sql, '"failing_since" is null') && str_contains($query->sql, 'select "hostname", "kind" from "domains"') ? 1 : 0;
+        $domains += str_contains($query->sql, '"site_id" = ?') && str_contains($query->sql, 'select "hostname", "is_primary", "failing_since" from "domains"') ? 1 : 0;
     });
     $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->assertSee('Đưa website lên Google');
 
+    expect($settings)->toBe(1)->and($domains)->toBe(1);
+
+    // a website that moved: the old address comes in the same two
+    ggMoved();
+    [$settings, $domains] = [0, 0];
+    $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->assertSee('Báo Google website đã đổi địa chỉ');
     expect($settings)->toBe(1)->and($domains)->toBe(1);
 });
 
@@ -416,7 +425,7 @@ it('purges nothing at the edge when the list is marked, put away or brought back
             ->call('markGoogleStep', 'g', false);
     });
 
-    expect(ggStored())->toEqual(['marks' => ['s' => true, 'g' => false], 'hidden' => false])
+    expect(ggStored())->toEqual(['marks' => ['s' => true, 'g' => false], 'hidden' => false, 'for' => 'anvinh.test'])
         ->and($edge->calls)->toBe([]);
 
     // the recorder does see a write a visitor's page reads
@@ -458,4 +467,375 @@ it('puts the list away from the settings page as its draft shows it, and moves t
             ->call('retryGoogleSteps')
             ->assertDispatched('dash-focus', id: 'tq-h-gg');
     });
+});
+
+/** More verified domains of site 1, HTTPS on, none of them the primary one. */
+function ggAttach(string ...$hosts): void
+{
+    foreach ($hosts as $host) {
+        DB::connection('pgsql_admin')->table('domains')->insert(['site_id' => 1, 'hostname' => $host, 'kind' => 'custom', 'is_primary' => false, 'verified_at' => now(), 'ssl_status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+    }
+}
+
+/** Site 1's primary domain is changed the way every screen and command changes it. */
+function ggMakePrimary(string $host): void
+{
+    app(Tenancy::class)->enter(1, fn () => app(SetPrimaryDomain::class)->handle($host));
+}
+
+/** Site 1, on anvinhgroup.test beside anvinh.test (its primary one), moved from the first to the second. */
+function ggMoved(): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('domains')->where('site_id', 1)->where('kind', 'custom')->delete();
+    ggOwnDomain('anvinhgroup.test');
+    $admin->table('domains')->where('hostname', 'anvinhgroup.test')->update(['ssl_status' => 'active']);
+    ggAttach('anvinh.test');
+    ggMakePrimary('anvinh.test');
+}
+
+/** «Đánh dấu đã xong» on the tell-Google task of site 1. */
+function ggTellGoogle(bool $done = true): void
+{
+    app(Tenancy::class)->enter(1, fn () => app(GoogleSteps::class)->mark('m', $done));
+}
+
+/** The markup of the tell-Google task alone. */
+function ggMoveRow(string $html): string
+{
+    expect(preg_match('~data-google-step="m".*?(?=data-google-step="v")~s', $html, $row))->toBe(1);
+
+    return $row[0];
+}
+
+it('asks first to tell Google about the new address of a website that moved, on both screens', function (): void {
+    $admin = ggMember();
+    ggMoved();
+
+    $dashboard = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->getContent();
+    $settings = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(SeoSettings::class)->html());
+
+    foreach ([$dashboard, $settings] as $html) {
+        expect($html)->toContain('Đã xong 0/4 việc chính.');
+        preg_match_all('~data-google-step="(\w)"~', $html, $tasks);
+        expect($tasks[1])->toBe(['m', 'v', 's', 'g', 'b']);
+
+        $row = ggMoveRow($html);
+        expect($row)->toContain('data-done="false"')
+            ->toContain('Báo Google website đã đổi địa chỉ')
+            ->toContain('Website đã chuyển sang tên miền mới. Báo cho Google để kết quả tìm kiếm trỏ về địa chỉ mới. Google cần khoảng vài tuần để đổi hết kết quả.')
+            ->toContain('Chưa làm')
+            ->toContain('>anvinhgroup.test → anvinh.test</p>')
+            ->toContain('Cả hai địa chỉ phải cùng một tài khoản Google.')
+            ->toContain('Mở Search Console')
+            ->toContain('Đánh dấu đã xong: Báo Google website đã đổi địa chỉ')
+            // the press names the address it was made on
+            ->toMatch("~wire:click=\"markGoogleStep\\('m', true, 'anvinh\\.test'\\)\"~")
+            ->and(preg_match('~<a href="https://search\.google\.com/search-console"[^>]*target="_blank" rel="noopener"~', $row))->toBe(1)
+            ->and(preg_match('~<ol[^>]*>(.*?)</ol>~s', $row, $list))->toBe(1);
+        preg_match_all('~<li>(.*?)</li>~s', $list[1], $steps);
+        expect($steps[1])->toBe([
+            'Trong Search Console, chọn địa chỉ cũ anvinhgroup.test.',
+            'Mở Cài đặt › Thay đổi địa chỉ.',
+            'Chọn địa chỉ mới anvinh.test rồi bấm xác nhận.',
+        ]);
+    }
+});
+
+it('marks the tell-Google task done and undone, and shows its steps only while it is to be done', function (string $screen): void {
+    $admin = ggMember();
+    ggMoved();
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $screen): void {
+        $page = Livewire::actingAs($admin)->test($screen)
+            ->call('markGoogleStep', 'm', true)
+            ->assertSee('Đã xong 1/4 việc chính.')
+            ->assertSee('Bỏ đánh dấu: Báo Google website đã đổi địa chỉ')
+            ->assertSee('anvinhgroup.test → anvinh.test')
+            ->assertDontSee('Mở Cài đặt › Thay đổi địa chỉ.')
+            ->assertDontSee('Cả hai địa chỉ phải cùng một tài khoản Google.');
+        expect(ggMoveRow($page->html()))->toContain('data-done="true"')->toContain('Mở Search Console')->not->toContain('<ol');
+    });
+    expect(ggStored()['moved'])->toMatchArray(['from' => 'anvinhgroup.test', 'told' => 'anvinh.test']);
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $screen): void {
+        Livewire::actingAs($admin)->test($screen)
+            ->call('markGoogleStep', 'm', false)
+            ->assertSee('Đã xong 0/4 việc chính.')
+            ->assertSee('Mở Cài đặt › Thay đổi địa chỉ.');
+    });
+    expect(ggStored()['moved'])->not->toHaveKey('told')
+        ->and(ggStored()['moved']['from'])->toBe('anvinhgroup.test');
+})->with(['dashboard' => Dashboard::class, 'settings' => SeoSettings::class]);
+
+it('lets the list of a website that moved be put away only once the tell-Google task is done too', function (string $screen): void {
+    $admin = ggMember();
+    ggMoved();
+    ggSetting('storefront', 'verification', ['google' => ['on' => true, 'token' => str_repeat('a', 24)]]);
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $screen): void {
+        Livewire::actingAs($admin)->test($screen)
+            ->call('markGoogleStep', 's', true)
+            ->call('markGoogleStep', 'g', true)
+            ->assertSee('Đã xong 3/4 việc chính.')
+            ->assertDontSee('Ẩn danh sách này')
+            ->call('hideGoogleSteps')
+            ->assertSee('Gửi sitemap cho Google')
+            ->call('markGoogleStep', 'm', true)
+            ->assertSee('Đã xong cả 4 việc chính.')
+            ->assertSee('Ẩn danh sách này')
+            ->call('hideGoogleSteps')
+            ->assertDontSee('Gửi sitemap cho Google')
+            ->assertSee('Hiện lại “Đưa website lên Google”');
+    });
+    expect(ggStored()['hidden'])->toBeTrue();
+})->with(['dashboard' => Dashboard::class, 'settings' => SeoSettings::class]);
+
+it('starts the sitemap and see-on-Google tasks again after a move, and brings a list put away back', function (): void {
+    $this->travelTo('2026-12-25 03:04:05');
+    $admin = ggMember();
+    ggOwnDomain('anvinhgroup.test');
+    ggAttach('anvinh.test');
+    ggSetting('storefront', 'verification', ['google' => ['on' => true, 'token' => str_repeat('a', 24)]]);
+    ggSetting('seo', 'google_steps', ['marks' => ['s' => true, 'g' => true], 'hidden' => true]);
+
+    ggMakePrimary('anvinh.test');
+
+    expect(ggStored())->toEqual(['marks' => ['s' => false, 'g' => false], 'hidden' => false, 'moved' => ['from' => 'anvinhgroup.test', 'at' => '2026-12-25T03:04:05Z']])
+        // another website is never touched
+        ->and(app(Tenancy::class)->enter(2, fn () => SiteSetting::query()->where('key', 'google_steps')->exists()))->toBeFalse();
+    $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->assertSee('Đã xong 1/4 việc chính.');
+});
+
+it('keeps the address a move not yet told to Google started from, while it is the website\'s', function (): void {
+    ggMoved();
+    ggAttach('anvinh-moi.test', 'anvinh-nua.test');
+
+    ggMakePrimary('anvinh-moi.test');
+    expect(ggStored()['moved']['from'])->toBe('anvinhgroup.test'); // its results are the ones on Google
+
+    // the first address is gone: the one left just now is the old one
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'anvinhgroup.test')->delete();
+    ggMakePrimary('anvinh-nua.test');
+    expect(ggStored()['moved']['from'])->toBe('anvinh-moi.test');
+});
+
+it('starts from the address just left once the earlier move is marked done', function (): void {
+    ggMoved();
+    ggTellGoogle();
+    ggAttach('anvinh-moi.test');
+
+    ggMakePrimary('anvinh-moi.test');
+    expect(ggStored()['moved']['from'])->toBe('anvinh.test')
+        ->and(ggStored()['moved'])->not->toHaveKey('told');
+
+    // told, then back to where that move started: Google is to be told of that too
+    ggTellGoogle();
+    ggMakePrimary('anvinh.test');
+    expect(ggStored()['moved']['from'])->toBe('anvinh-moi.test');
+});
+
+it('asks again when the website goes on to another domain by way of the platform\'s address', function (): void {
+    $admin = ggMember();
+    ggMoved();
+    ggTellGoogle();
+    ggAttach('anvinh-moi.test');
+    ggMakePrimary('a.test');
+    ggMakePrimary('anvinh-moi.test');
+
+    // Google knows the address it was told of, so that one is the old address now
+    $html = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->getContent();
+    expect(ggMoveRow($html))->toContain('data-done="false"')->toContain('>anvinh.test → anvinh-moi.test</p>');
+
+    ggTellGoogle(false); // nothing marked for this address: what Google was told is kept
+    expect(ggStored()['moved'])->toMatchArray(['from' => 'anvinhgroup.test', 'told' => 'anvinh.test']);
+
+    ggTellGoogle();
+    expect(ggStored()['moved'])->toMatchArray(['from' => 'anvinh.test', 'told' => 'anvinh-moi.test']);
+    $html = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->getContent();
+    expect(ggMoveRow($html))->toContain('data-done="true"')->toContain('>anvinh.test → anvinh-moi.test</p>');
+});
+
+it('starts every hand-marked task again on an address reached by way of the platform\'s address', function (string $screen): void {
+    $admin = ggMember();
+    ggMoved();
+    ggSetting('storefront', 'verification', ['google' => ['on' => true, 'token' => str_repeat('a', 24)]]);
+    app(Tenancy::class)->enter(1, function () use ($admin, $screen): void {
+        Livewire::actingAs($admin)->test($screen)
+            ->call('markGoogleStep', 'm', true, 'anvinh.test')
+            ->call('markGoogleStep', 's', true, 'anvinh.test')
+            ->call('markGoogleStep', 'g', true, 'anvinh.test')
+            ->call('hideGoogleSteps')
+            ->assertDontSee('Gửi sitemap cho Google');
+    });
+    ggAttach('anvinh-moi.test');
+    ggMakePrimary('a.test');
+    ggMakePrimary('anvinh-moi.test');
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $screen): void {
+        Livewire::actingAs($admin)->test($screen)
+            ->assertSee('Đã xong 1/4 việc chính.')
+            ->call('markGoogleStep', 'm', true, 'anvinh-moi.test')
+            ->assertSee('Đã xong 2/4 việc chính.')
+            ->call('markGoogleStep', 's', true, 'anvinh-moi.test')
+            ->call('markGoogleStep', 'g', true, 'anvinh-moi.test')
+            // all done here too, yet it was put away on the earlier address, not on this one
+            ->assertSee('Đã xong cả 4 việc chính.')
+            ->assertSee('Gửi sitemap cho Google');
+    });
+    expect(ggStored()['hidden'])->toBeFalse();
+})->with(['dashboard' => Dashboard::class, 'settings' => SeoSettings::class]);
+
+it('counts the marks again once the website is back on the address they were set for', function (): void {
+    $admin = ggMember();
+    ggMoved();
+    ggSetting('storefront', 'verification', ['google' => ['on' => true, 'token' => str_repeat('a', 24)]]);
+    ggAttach('anvinh-moi.test');
+    $mark = fn (string $step, string $shown) => app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(Dashboard::class)->call('markGoogleStep', $step, true, $shown));
+    $mark('m', 'anvinh.test');
+    $mark('s', 'anvinh.test');
+    $mark('g', 'anvinh.test');
+
+    ggMakePrimary('a.test');
+    ggMakePrimary('anvinh-moi.test');
+    $mark('m', 'anvinh-moi.test'); // nothing else is marked there, so the earlier marks are still kept
+    ggMakePrimary('a.test');
+    ggMakePrimary('anvinh.test');
+
+    $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->assertSee('Đã xong 3/4 việc chính.');
+});
+
+it('marks nothing from a page that still shows the address the website went by before', function (): void {
+    $admin = ggMember();
+    ggMoved();
+    ggAttach('anvinh-moi.test');
+    ggMakePrimary('anvinh-moi.test');
+    $before = ggStored();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $page = Livewire::actingAs($admin)->test(Dashboard::class);
+        foreach (['m', 's', 'g'] as $step) {
+            $page->call('markGoogleStep', $step, true, 'anvinh.test')->assertSee('anvinhgroup.test → anvinh-moi.test')->assertSee('Đã xong 0/4 việc chính.');
+        }
+    });
+    expect(ggStored())->toEqual($before);
+});
+
+it('writes a domain name with diacritics the way people read it', function (): void {
+    $admin = ggMember();
+    ggOwnDomain('xn--bo-sn-xob2903c.vn');
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'xn--bo-sn-xob2903c.vn')->update(['ssl_status' => 'active']);
+    ggAttach('anvinh.test');
+    ggMakePrimary('anvinh.test');
+
+    $html = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->getContent();
+    expect(ggMoveRow($html))->toContain('bảo-sơn.vn → anvinh.test')->not->toContain('xn--');
+
+    ggMakePrimary('xn--bo-sn-xob2903c.vn');
+    $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->assertSee(__('admin.gsteps.g_open_aria', ['domain' => 'bảo-sơn.vn']));
+});
+
+it('keeps the mark when only the spelling of the new address changes', function (): void {
+    $admin = ggMember();
+    ggMoved();
+    ggTellGoogle();
+    ggAttach('www.anvinh.test');
+    ggMakePrimary('www.anvinh.test');
+
+    $html = $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->getContent();
+    expect(ggMoveRow($html))->toContain('data-done="true"')->toContain('>anvinhgroup.test → www.anvinh.test</p>');
+});
+
+it('has nothing to tell Google when the website goes back before the move was marked done', function (string $back): void {
+    $admin = ggMember();
+    ggMoved();
+    if ($back !== 'anvinhgroup.test') {
+        ggAttach($back);
+    }
+    ggSetting('seo', 'google_steps', ['marks' => ['s' => true] + ggStored()['marks']] + ggStored());
+
+    ggMakePrimary($back);
+
+    expect(ggStored())->toEqual(['marks' => ['s' => false, 'g' => false], 'hidden' => false]);
+    $this->actingAs($admin)->get('http://a.test/admin')->assertOk()
+        ->assertSee('Đã xong 0/3 việc chính.')
+        ->assertDontSee('Báo Google website đã đổi địa chỉ');
+})->with(['the same spelling' => 'anvinhgroup.test', 'its www spelling' => 'www.anvinhgroup.test']);
+
+it('notes nothing for a move from or to the platform\'s subdomain, or between the two spellings of a name', function (): void {
+    ggAttach('anvinh.test', 'www.anvinh.test');
+
+    foreach (['anvinh.test', 'www.anvinh.test', 'a.test'] as $host) {
+        ggMakePrimary($host);
+        expect(ggStored())->toBeNull();
+    }
+});
+
+it('shows the list as for any other website, and refuses the mark, while the tell-Google task has no use', function (Closure $change, string $says, string $screen): void {
+    $admin = ggMember();
+    ggMoved();
+    $change();
+    $before = ggStored();
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $says, $screen): void {
+        Livewire::actingAs($admin)->test($screen)
+            ->assertSee($says)
+            ->assertDontSee('Báo Google website đã đổi địa chỉ')
+            ->call('markGoogleStep', 'm', true)
+            ->assertSee($says);
+    });
+    expect(ggStored())->toEqual($before);
+})->with([
+    'the old name was removed' => [fn () => DB::connection('pgsql_admin')->table('domains')->where('hostname', 'anvinhgroup.test')->delete(), 'Đã xong 0/3 việc chính.'],
+    'the old name is no longer verified' => [fn () => DB::connection('pgsql_admin')->table('domains')->where('hostname', 'anvinhgroup.test')->update(['verified_at' => null]), 'Đã xong 0/3 việc chính.'],
+    'the old name is another website\'s now' => [fn () => DB::connection('pgsql_admin')->table('domains')->where('hostname', 'anvinhgroup.test')->update(['site_id' => 2]), 'Đã xong 0/3 việc chính.'],
+    'the primary is the old name in its www spelling' => [function (): void {
+        DB::connection('pgsql_admin')->table('domains')->where('hostname', 'anvinh.test')->update(['hostname' => 'www.anvinhgroup.test']);
+    }, 'Đã xong 0/3 việc chính.'],
+    'the website never moved' => [fn () => ggSetting('seo', 'google_steps', ['marks' => ['s' => false, 'g' => false], 'hidden' => false]), 'Đã xong 0/3 việc chính.'],
+    'the website is back on the platform\'s address' => [fn () => ggMakePrimary('a.test'), 'Cần tên miền riêng trước.'],
+    'the website is hidden from Google' => [fn () => ggSetting('seo', 'config', ['indexable' => false]), 'Website đang ẩn với Google.'],
+])->with(['dashboard' => Dashboard::class, 'settings' => SeoSettings::class]);
+
+it('keeps the tell-Google mark from a member who does not run the settings', function (): void {
+    $member = ggMember(['entries.view']);
+    ggMoved();
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($member)->test(Dashboard::class)->call('markGoogleStep', 'm', true)->assertForbidden());
+    expect(ggStored()['moved'])->not->toHaveKey('told');
+});
+
+it('writes an odd stored address as text', function (): void {
+    $admin = ggMember();
+    ggOwnDomain();
+    ggAttach('<b>x</b>.test');
+    ggSetting('seo', 'google_steps', ['moved' => ['from' => '<b>x</b>.test']]);
+
+    $this->actingAs($admin)->get('http://a.test/admin')->assertOk()
+        ->assertSee('<b>x</b>.test → anvinh.test')
+        ->assertDontSeeHtml('<b>x</b>');
+
+    ggSetting('seo', 'google_steps', ['moved' => ['from' => ['x'], 'told' => 'anvinh.test']]);
+    $this->actingAs($admin)->get('http://a.test/admin')->assertOk()->assertSee('Đã xong 0/3 việc chính.');
+});
+
+it('notes and marks a move without a purge for the note itself, the site\'s row locked before the marks', function (): void {
+    $admin = ggMember();
+    ggOwnDomain('anvinhgroup.test');
+    ggAttach('anvinh.test');
+    $edge = edgeCacheRecorder();
+    ggMakePrimary('anvinh.test');
+    $moved = count($edge->calls); // the change of the primary domain purges, once
+
+    $locks = [];
+    DB::listen(function ($query) use (&$locks): void {
+        if (preg_match('~from "(sites|site_settings)".* for (key share|update)$~', $query->sql, $m) === 1) {
+            $locks[] = $m[1];
+        }
+    });
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(Dashboard::class)->call('markGoogleStep', 'm', true));
+
+    expect($moved)->toBe(1)
+        ->and($edge->calls)->toHaveCount(1)
+        ->and($locks)->toBe(['sites', 'site_settings']);
 });

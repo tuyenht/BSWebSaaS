@@ -38,6 +38,7 @@ use App\Modules\Admin\Listeners\EndOlderSessionsOfNewStaff;
 use App\Modules\Admin\Listeners\EndRemovedStaffSessions;
 use App\Modules\Admin\Listeners\MailPausedSiteOwners;
 use App\Modules\Admin\Listeners\NoteAutomaticPrimaryDomain;
+use App\Modules\Admin\Listeners\NoteMoveForGoogle;
 use App\Modules\Admin\Listeners\RecordTenantMail;
 use App\Modules\Admin\Listeners\ReserveMailQuota;
 use App\Modules\Admin\Listeners\RingStaffForAiTopup;
@@ -63,6 +64,7 @@ use App\Modules\Admin\Livewire\EmailRecentMail;
 use App\Modules\Admin\Livewire\EmailSettings;
 use App\Modules\Admin\Livewire\EmailTemplates;
 use App\Modules\Admin\Livewire\Entries\AiPostWriter;
+use App\Modules\Admin\Livewire\Entries\AiTextUpgrade;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index as EntriesIndex;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
@@ -161,6 +163,7 @@ use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Events\DomainMadePrimary;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
+use App\Modules\Tenancy\Events\PrimaryDomainMoved;
 use App\Modules\Tenancy\Http\Middleware\EnsureSiteActive;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Rendering\LayoutSlots;
@@ -375,6 +378,7 @@ final class AdminServiceProvider extends ServiceProvider
             : null);
         Livewire::component('admin.entries.editor', Editor::class);
         Livewire::component('admin.entries.ai-post-writer', AiPostWriter::class);
+        Livewire::component('admin.entries.ai-text-upgrade', AiTextUpgrade::class);
         Livewire::component('admin.entries.review-changes', ReviewChanges::class);
         Livewire::component('admin.users.index', UsersIndex::class);
         Livewire::component('admin.roles.index', RolesIndex::class);
@@ -485,6 +489,10 @@ final class AdminServiceProvider extends ServiceProvider
         Event::listen(DomainNeedsAttention::class, TellSiteAboutDomain::class);
         // A primary the platform chose on its own goes on the site's trail like one chosen by hand.
         Event::listen(DomainMadePrimary::class, NoteAutomaticPrimaryDomain::class);
+        // A website that moved to another domain of its own is asked to tell Google, in the same transaction.
+        // Made in the running request: one built by the dispatcher comes from the booted application, which knows
+        // no website.
+        Event::listen(static fn (PrimaryDomainMoved $event) => app(NoteMoveForGoogle::class)->handle($event));
         // A visitor's form reached the website: their «Xác nhận đã nhận liên hệ» mail (template `contact`).
         Event::listen(LeadReceived::class, SendLeadAcknowledgement::class);
         Event::listen(IdleSitesPaused::class, MailPausedSiteOwners::class);
