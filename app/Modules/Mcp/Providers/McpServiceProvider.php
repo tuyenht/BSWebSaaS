@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Mcp\Providers;
 
 use App\Modules\Identity\Events\PasswordChanged;
+use App\Modules\Mcp\Actions\EndConnectionsOfPerson;
 use App\Modules\Mcp\Actions\EndTokens;
 use App\Modules\Mcp\Console\PruneApplications;
 use App\Modules\Mcp\Console\RevokeConnection;
@@ -20,6 +21,7 @@ use App\Modules\Mcp\OAuth\ScopeRepository;
 use App\Modules\Mcp\OAuth\TokenResponse;
 use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Events\PlatformStaffRemoved;
+use App\Modules\Shared\Contracts\OutsideConnections;
 use App\Modules\Shared\Support\ClientAddress;
 use DateInterval;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -65,9 +67,12 @@ final class McpServiceProvider extends ServiceProvider
 
     private const string REFRESH_LIFE = 'P365D';
 
-    /** Made per request and only when used: its parts read the current website, and it reads a key file. */
+    /** The servers are made per request and only when used: their parts read the current website, and a key file. */
     public function register(): void
     {
+        // the account screen counts and ends a person's connections through Shared
+        $this->app->bind(OutsideConnections::class, EndConnectionsOfPerson::class);
+
         $this->app->scoped(AuthorizationServer::class, static function (Application $app): AuthorizationServer {
             $server = new AuthorizationServer(
                 $app->make(ClientRepository::class),

@@ -57,8 +57,10 @@
                                 title="{{ __('entries.pb.copy') }}" aria-label="{{ __('entries.pb.copy_label') }}">
                             <x-bs-admin::icon name="ri-file-copy" class="size-[calc(0.875rem+var(--user-text-boost)*0.5)]" />
                         </button>
-                        <button type="button" class="pb-ib pb-ib--sq" x-on:click="deselect()" title="{{ __('entries.pb.deselect_tip') }}" aria-label="{{ __('entries.pb.deselect_label') }}">
-                            <x-bs-admin::icon name="ri-close" class="size-[calc(1.25rem+var(--user-text-boost)*0.5)]" />
+                        {{-- in the drawer of a narrow screen the one ✕ is «Đóng ngăn»: this one goes back, in words --}}
+                        <button type="button" class="pb-ib pb-ib--sq pb-desel" x-on:click="deselect()" title="{{ __('entries.pb.deselect_tip') }}" aria-label="{{ __('entries.pb.deselect_label') }}">
+                            <x-bs-admin::icon name="ri-close" class="pb-desel__x size-[calc(1.25rem+var(--user-text-boost)*0.5)]" />
+                            <span class="pb-desel__t"><x-bs-admin::icon name="ri-arrow-go-back" class="size-[calc(0.875rem+var(--user-text-boost)*0.5)]" />{{ __('entries.pb.deselect') }}</span>
                         </button>
                     </span>
                 </div>

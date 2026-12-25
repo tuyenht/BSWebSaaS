@@ -167,6 +167,11 @@ it('refuses three titles that are not three, and an excerpt a post cannot store'
         ->and(PostAnswerReader::finish($brief, $outline, ['titles' => $titles, 'excerpt' => PAR_TEXT, 'seo' => 'x'])->value)->toBeNull();
 });
 
+it('tells a text over its length its length, whatever else it holds', function (): void {
+    expect(parSection([['kind' => 'paragraph', 'text' => str_repeat('[a ', 700).'https://example.com/x']])->problems)
+        ->toBe(['Block 1 has 2121 characters: write at most 2000.']);
+});
+
 it('passes plain text only', function (string $text, ?string $flaw): void {
     expect(PostText::flaw($text))->toBe($flaw)
         ->and(parSection([['kind' => 'paragraph', 'text' => PAR_TEXT.' '.$text]])->value === null)->toBe($flaw !== null);

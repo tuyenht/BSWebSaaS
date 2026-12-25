@@ -326,16 +326,18 @@ final class PostFigures
     private const string HOURS = 'h';
 
     /**
-     * What a person has to read again in $texts, whose own material is $material: each once per text, in the
+     * What a person has to read again in $texts, whose own material is $material, or what known() read of it for the
+     * same $counts: each once per text, in the
      * order they stand. With $counts the small counts and the dates with words in them as well, for a text
      * made from another; with $sure those too that the material holds by a date alone (SAID).
      *
+     * @param  string|Known  $material
      * @param  list<string>  $texts
      * @return list<PostFigure>
      */
-    public static function unsupported(string $material, array $texts, bool $counts = false, bool $sure = false): array
+    public static function unsupported(string|array $material, array $texts, bool $counts = false, bool $sure = false): array
     {
-        $known = self::known($material, $counts);
+        $known = is_array($material) ? $material : self::known($material, $counts);
         $found = [];
         foreach ($texts as $place => $text) {
             $text = self::composed($text);
@@ -450,7 +452,7 @@ final class PostFigures
      *
      * @return Known
      */
-    private static function known(string $material, bool $named = false): array
+    public static function known(string $material, bool $named = false): array
     {
         $material = self::composed($material);
         $figures = self::figures($material, $named);
@@ -947,7 +949,7 @@ final class PostFigures
             // below that it is a count or an article: kept for the material, never a figure of an answer
             [$own, $also] = $name === 'hour' ? self::hours([self::plain($value)], $written) : [$name ?? ($value < 1_000 ? self::BOUND : self::noUnit($left, $end)), []];
             // the «ten» of «{{ten_khach}}» is no ten
-            $inName = in_array($left[$from - 1] ?? '', ['_', '{'], true) || in_array($left[$end] ?? '', ['_', '}'], true);
+            $inName = ($from > 0 && in_array($left[$from - 1], ['_', '{'], true)) || in_array($left[$end] ?? '', ['_', '}'], true);
             $count = ! $figure && $name === null && $value >= 2 && ! $inName && (preg_match('/\G'.self::COUNTED.'/iu', $left, offset: $end) === 1
                 || ! ($spoken === ['năm'] || $spoken === ['chín'] || ($spoken === ['ba'] && preg_match('/\G'.self::NO_THREE.'/iu', $left, offset: $end) === 1)));
             $add($kind, $from, substr($left, $from, $end - $from), [[self::plain($value), $own]], null, ! $figure, $also, $count);
