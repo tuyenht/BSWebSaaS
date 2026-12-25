@@ -1505,6 +1505,57 @@ test('equal words open nothing when the page draws not all of them, shows the bl
     assert.deepEqual([e.b.typing, e.labels()], [null, ['Xem thêm', 'Xem thêm', 'Xem thêm']]);
 });
 
+// slide 2 and slide 3 trade places, in the block and in the right panel
+function trade(e) {
+    const { slides: all } = e.props;
+    [all[1], all[2]] = [all[2], all[1]];
+    [1, 2].forEach((n) => {
+        e.field(e.paths[n]).value = all[n].cta_label;
+    });
+}
+
+test('slides with equal words that trade places while one is typed in: nothing is written, and that is said', async (t) => {
+    const e = slides(t);
+    const edit = await e.press(1);
+    trade(e);
+    e.from({ type: 'typed', ask: edit.ask, text: 'Đặt lịch' });
+    e.from({ type: 'done', ask: edit.ask, text: 'Đặt lịch', back: false });
+    await wait(20);
+    assert.deepEqual(e.labels(), ['Xem thêm', 'Xem thêm', 'Xem thêm']);
+    assert.equal(e.b.toast.text, e.b.say('ie_lost'));
+});
+
+test('a button that takes another place while its words are sent opens neither its icon nor its link', async (t) => {
+    // what opened: the icon's dialog, and whether the focus went to the link of slide 2
+    const go = async (words, trades, more) => {
+        const e = slides(t);
+        const opened = [];
+        e.w.addEventListener('bs-icon-pick', () => opened.push('icon'));
+        const own = e.field(e.paths[1]);
+        own.value = words;
+        own.dispatchEvent(new e.w.Event('input'));
+        const edit = words === 'Xem thêm' ? await e.press(1) : await e.click(words, { path: e.paths[1] });
+        const commit = e.b.$wire.$commit;
+        e.b.$wire.$commit = async () => {
+            if (trades) {
+                trade(e);
+            }
+            await commit();
+        };
+        e.b.dirty = e.b.typing.dirty = true; // something else waits to be sent as well
+        e.from({ type: 'done', ask: edit.ask, text: words, back: false, ...more });
+        await wait(60);
+
+        return [...opened, ...(e.w.document.activeElement === e.current('slides.1.cta_url') ? ['link'] : [])];
+    };
+    for (const words of ['Xem thêm', 'Xem máy']) {
+        assert.deepEqual(await go(words, false, { icon: true }), ['icon'], words);
+        assert.deepEqual(await go(words, false, { link: true }), ['link'], words);
+        assert.deepEqual(await go(words, true, { icon: true }), [], words);
+        assert.deepEqual(await go(words, true, { link: true }), [], words);
+    }
+});
+
 test('the editor tells the page the words several fields say, with those fields', async (t) => {
     const e = slides(t);
     e.b.typeTell();

@@ -171,6 +171,25 @@ export function emptyKey(path) {
     return Object.hasOwn(known, field) ? known[field] : 'ie_any';
 }
 
+// the box that holds a field of a block, and the field's key there
+function holder(props, path) {
+    const keys = path.split('.');
+    const key = keys.pop();
+
+    return [keys.reduce((box, k) => box?.[k], props), key];
+}
+
+// everything a block says but one field: two that differ are not the same block with other words typed there
+function restOf(props, path) {
+    const copy = JSON.parse(JSON.stringify(props ?? {}));
+    const [box, key] = holder(copy, path);
+    if (box) {
+        delete box[key];
+    }
+
+    return JSON.stringify(copy);
+}
+
 /** One field of one block; a block without an id of its own goes by its place. */
 const fieldKey = (t) => `${t.id ?? `#${t.i}`}|${t.path}`;
 
@@ -302,7 +321,7 @@ export function typeParts({ mark }) {
             const item = /^([a-z_]+)\.(\d+)/.exec(path);
             const link = linkOf(path);
             const button = link !== null && buttonOf(panel, d.i, link) ? link : null;
-            this.typing = { ask: d.ask, i: d.i, id, path, button, pre, was: value, last: el.value, said: value, next: null, dirty: this.dirty, sent: false, late: false, held: null, go: null, timer: null };
+            this.typing = { ask: d.ask, i: d.i, id, path, rest: twin ? restOf(b.props, path) : null, button, pre, was: value, last: el.value, said: value, next: null, dirty: this.dirty, sent: false, late: false, held: null, go: null, timer: null };
             this.tell('edit', {
                 ask: d.ask, value, multi: pre === '' && el.tagName === 'TEXTAREA' && !own, max: el.maxLength > 0 ? el.maxLength - pre.length : null,
                 name: nameOf(el), ph: this.say(emptyKey(path)),
@@ -325,9 +344,15 @@ export function typeParts({ mark }) {
             }
         },
 
+        // the block is still as it was when one of its equal words was opened: an item that takes another place
+        // meanwhile puts the same words under the same name
+        typeSame(t) {
+            return t.rest === null || restOf(this.typeProps(t.i)?.props, t.path) === t.rest;
+        },
+
         // the field being typed in, if it is still there and holds what was typed
         typeField(t) {
-            const el = (this.ids[t.i] ?? null) === t.id ? inputOf(this.typePanel(), t.i, t.path) : null;
+            const el = (this.ids[t.i] ?? null) === t.id && this.typeSame(t) ? inputOf(this.typePanel(), t.i, t.path) : null;
 
             return el && el.value === t.last ? el : null;
         },
@@ -360,7 +385,7 @@ export function typeParts({ mark }) {
             if (d.type === 'typed') {
                 this.typeWrite(t, d.text);
             } else {
-                const to = (d.link || d.icon) && !d.back && t.button !== null ? { i: t.i, id: t.id, path: t.button, label: t.path } : null;
+                const to = (d.link || d.icon) && !d.back && t.button !== null ? { i: t.i, id: t.id, path: t.button, label: t.path, rest: t.rest, words: clean((t.pre ?? '') + d.text) } : null;
                 if (d.x !== undefined) {
                     this.barPressed(d);
                 }
@@ -415,19 +440,24 @@ export function typeParts({ mark }) {
             return { at, still };
         },
 
+        // once what was typed is sent: that button is still the one it was pressed for
+        typeStays({ i, label, rest, words }) {
+            const [box, key] = holder(this.typeProps(i)?.props, label);
+
+            return clean(box?.[key]) === words && this.typeSame({ i, path: label, rest });
+        },
+
         // «Biểu tượng»: once what was typed is sent, the icon dialog for that button, with what it holds now
-        async typeIcon({ i, id, path }) {
+        async typeIcon({ i, id, path, ...of }) {
             const { still } = this.typeHeld(i, id);
             if (!still()) {
                 return;
             }
             await this.flush();
-            if (!still()) {
+            if (!still() || !this.typeStays({ i, ...of })) {
                 return;
             }
-            const keys = path.replace(/_url$/, '').split('.');
-            const name = keys.pop();
-            const props = keys.reduce((box, key) => box?.[key], this.blocksNow()[i]?.props);
+            const [props, name] = holder(this.blocksNow()[i]?.props, path.replace(/_url$/, ''));
             const current = typeof props?.[`${name}_icon`] === 'string' ? props[`${name}_icon`] : '';
             const pos = props?.[`${name}_icon_pos`] === 'before' ? 'before' : 'after';
             window.dispatchEvent(new window.CustomEvent('bs-icon-pick', { detail: { set: 'buttons', button: `${i}.props.${path}`, i, current, pos } }));
@@ -450,14 +480,14 @@ export function typeParts({ mark }) {
         // «Liên kết tới…»: once what was typed is sent and the panel drawn again, the button's control,
         // its group, tab and item opened, scrolled to, the focus on its current kind; in its drawer on a phone.
         // A second button left with no words and no address has no control: its words' own field then
-        async typeLink({ i, id, path, label }) {
+        async typeLink({ i, id, path, label, ...of }) {
             const { at, still } = this.typeHeld(i, id);
             const drawn = () => new Promise((go) => this.$nextTick(() => requestAnimationFrame(go)));
             if (!still()) {
                 return;
             }
             await this.flush();
-            if (!still()) {
+            if (!still() || !this.typeStays({ i, label, ...of })) {
                 return;
             }
             if (at.drawer !== 'right' && window.matchMedia('(max-width: 1023px)').matches) {
