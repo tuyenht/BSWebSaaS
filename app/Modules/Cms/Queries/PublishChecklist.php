@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Queries;
 
+use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
@@ -13,15 +14,20 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Support\AnchorHost;
 use App\Modules\Cms\Support\GridCategoryKey;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\TemplateSamples;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
+use App\Modules\Theme\Components\DrawsPickedList;
 use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Components\SlideButtons;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -39,14 +45,17 @@ use Illuminate\Support\Facades\DB;
  * left in another language's version (owner 01/12: a reminder, not a stop), a picture with no description,
  * a button with nowhere to go, a link to a place (#anchor) the page does not have (PageAnchors), a link to
  * a page the website does not have, a shared block still a draft or without this language, a background
- * video with no picture before it, more than one Hero, a language with no content or with every block hidden.
+ * video with no picture before it, more than one Hero, a hand-picked list of posts or products that draws
+ * nothing, a language with no content or with every block hidden.
  *
  * What the save already refuses (a type the website does not know, an unsafe link, a malformed button,
  * a block only a slot may hold) cannot be in a stored body, so it is not checked again.
  *
- * At most five queries, each only when a block needs it, all inside the site's RLS: picture descriptions,
- * forms, categories, addresses, shared blocks (the errors alone: at most three). A link to a place none of the
- * page's own blocks is asks PageAnchors, which may read the shared blocks' bodies and the layout's slots. The
+ * At most eight queries, each only when a block needs it, all inside the site's RLS: picture descriptions,
+ * forms, categories, addresses, shared blocks and their languages (two), hand-picked posts, hand-picked products
+ * (the errors alone: at most four). The website's settings may add their own read, once per request. A link to a
+ * place none of the page's own blocks is asks PageAnchors, which may read the shared blocks' bodies and the layout's
+ * slots. While the plans decide what a website shows, that is asked too (HiddenSections: at most three more). The
  * platform's name, which the sample texts carry, may add one read when its shared copy (PlatformBrand) has run out.
  *
  * @phpstan-type Item array{level: 'err'|'warn', locale: string, index: int|null, text: string, at?: string}
@@ -192,6 +201,7 @@ final readonly class PublishChecklist
                 $this->links($out, $locale, $index, $name, $type, $props, $refs, $warn);
                 if ($warn) {
                     $this->quality($out, $locale, $index, $name, $type, $props, $refs, $heroes);
+                    $this->pickedList($out, $locale, $index, $name, $type, $props, $refs);
                     foreach ($lost[$index] ?? [] as [$anchor, $label]) {
                         $out[] = self::item('warn', $locale, $index, $label === ''
                             ? __('entries.pf.anchor_gone_bare', ['block' => $name, 'anchor' => $anchor])
@@ -261,7 +271,8 @@ final readonly class PublishChecklist
         if ($type === 'form' && ! isset($refs['forms'][self::formKey($props)])) {
             $out[] = self::item('err', $locale, $index, __('entries.pf.form_gone', ['block' => $name]));
         }
-        if ($type === 'entry_grid') {
+        // a hand-picked list needs no category
+        if ($type === 'entry_grid' && ! EntryGridComponent::picked($props)) {
             $category = self::categoryRef($locale, $props);
             if ($category === null || ! isset($refs['categories'][$category])) {
                 $out[] = self::item('err', $locale, $index, __('entries.pf.category_gone', ['block' => $name]));
@@ -284,6 +295,41 @@ final readonly class PublishChecklist
         if ($map !== '' && ($props['map_source'] ?? 'embed') !== 'branches' && ! self::googleMap($map)) {
             $out[] = self::item('err', $locale, $index, __('entries.pf.map', ['block' => $name]));
         }
+    }
+
+    /**
+     * A hand-picked list none of whose posts or products a visitor would see (none chosen, or all gone).
+     *
+     * @param  list<Item>  $out
+     * @param  array<array-key, mixed>  $props
+     * @param  array{posts: array<string, list<string>>, products: array<string, true>}  $refs
+     */
+    private function pickedList(array &$out, string $locale, int $index, string $name, string $type, array $props, array $refs): void
+    {
+        if ($type === 'entry_grid' && EntryGridComponent::picked($props)
+            && array_filter(EntryGridComponent::pickedKeys($props['entry_keys'] ?? null), static fn (string $key): bool => in_array($locale, $refs['posts'][$key] ?? [], true)) === []) {
+            $out[] = self::item('warn', $locale, $index, __('entries.pf.picked_posts_empty', ['block' => $name]));
+        }
+        $block = $this->pickedProducts($type, $props);
+        if ($block !== null
+            && array_filter($block->pickedKeys($props['product_keys'] ?? null), static fn (string $key): bool => isset($refs['products'][$key])) === []) {
+            $out[] = self::item('warn', $locale, $index, __('entries.pf.picked_products_empty', ['block' => $name]));
+        }
+    }
+
+    /**
+     * The product grid's component when this block is one with its products picked by hand.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    private function pickedProducts(string $type, array $props): ?DrawsPickedList
+    {
+        if ($type !== 'product_grid' || ! $this->components->has($type) || SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) !== 'picked') {
+            return null;
+        }
+        $block = $this->components->get($type);
+
+        return $block instanceof DrawsPickedList ? $block : null;
     }
 
     /**
@@ -452,11 +498,11 @@ final readonly class PublishChecklist
     }
 
     /**
-     * What the rules need from the database, read once for every language and block: at most five
-     * queries (three for the errors alone), each only when a block asks.
+     * What the rules need from the database, read once for every language and block, each only when a
+     * block asks (the class says how many queries at most).
      *
      * @param  array<string, array<int, array<array-key, mixed>>>  $bodies
-     * @return array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>}
+     * @return array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>, posts: array<string, list<string>>, products: array<string, true>}
      */
     private function references(array $bodies, bool $warn): array
     {
@@ -467,13 +513,16 @@ final readonly class PublishChecklist
         $ulids = [];
         $media = [];
         $paths = [];
+        $posts = [];
+        $products = [];
+        $grid = null;
         foreach ($bodies as $locale => $blocks) {
             foreach ($blocks as $block) {
                 $type = Cast::string($block['type'] ?? '');
                 $props = is_array($block['props'] ?? null) ? $block['props'] : [];
                 if ($type === 'form') {
                     $forms[self::formKey($props)] = true;
-                } elseif ($type === 'entry_grid') {
+                } elseif ($type === 'entry_grid' && ! EntryGridComponent::picked($props)) {
                     $key = GridCategoryKey::of($props['taxonomy_key'] ?? null);
                     $slug = GridCategoryKey::legacySlug(['type' => $type, 'props' => $props]);
                     if ($key !== null) {
@@ -486,6 +535,14 @@ final readonly class PublishChecklist
                     }
                 } elseif ($type === 'reusable_ref' && is_string($props['block'] ?? null)) {
                     $ulids[strtoupper($props['block'])] = true;
+                }
+                if ($warn && $type === 'entry_grid' && EntryGridComponent::picked($props)) {
+                    $posts += array_flip(EntryGridComponent::pickedKeys($props['entry_keys'] ?? null));
+                }
+                $picker = $warn ? $this->pickedProducts($type, $props) : null;
+                if ($picker !== null) {
+                    $grid = $picker;
+                    $products += array_flip($picker->pickedKeys($props['product_keys'] ?? null));
                 }
                 if ($warn && $this->components->has($type)) {
                     foreach ($this->pictures($this->components->schemaFor($type), $props) as [$id]) {
@@ -507,6 +564,8 @@ final readonly class PublishChecklist
             'alts' => $media === [] ? [] : Media::query()->whereIn('id', array_keys($media))->get(['id', 'alt'])
                 ->mapWithKeys(static fn (Media $m): array => [$m->id => array_map(Cast::string(...), $m->alt)])->all(),
             'paths' => $paths === [] ? [] : $this->openPaths(array_map(strval(...), array_keys($paths))),
+            'posts' => $posts === [] ? [] : app(EntryGridComponent::class)->publishedLanguages(array_map(strval(...), array_keys($posts))),
+            'products' => $grid === null ? [] : array_fill_keys($grid->drawnKeys(array_map(strval(...), array_keys($products))), true),
         ];
     }
 
@@ -555,17 +614,24 @@ final readonly class PublishChecklist
     }
 
     /**
-     * Which of these addresses the website answers, one query: a post or category of the «Văn bản»
-     * section its plan leaves out is a missing page (RouteResolver).
+     * Which of these addresses the website answers, one query: a post, a category or a product its plan does
+     * not show is a missing page (RouteResolver).
      *
      * @param  list<string>  $paths
      * @return array<string, true>
      */
     private function openPaths(array $paths): array
     {
+        // both by the context at each use: this class may be kept while the website changes
+        $hidden = app(HiddenSections::class);
+        [$shown, $bindings] = $hidden->filedSql('routes.entry_id');
         $open = SiteRoute::query()->whereIn('path', $paths)
             ->whereRaw(...$this->documents->openEntry('routes.entry_id'))
-            ->where(fn ($query) => $query->whereNull('routes.taxonomy_id')->orWhereRaw(...$this->documents->openCategory('routes.taxonomy_id')))
+            ->when($shown !== '', static fn (Builder $query) => $query->whereRaw("(routes.entry_id is null or (true{$shown}))", $bindings))
+            ->where(fn (Builder $query) => $query->whereNull('routes.taxonomy_id')->orWhere(fn (Builder $category) => $category
+                ->whereRaw(...$this->documents->openCategory('routes.taxonomy_id'))
+                ->tap(static fn (Builder $visible) => $hidden->exceptCategories($visible, 'routes.taxonomy_id'))))
+            ->when(! app(PlanWrites::class)->productsShown(), static fn (Builder $query) => $query->whereNull('routes.product_id'))
             ->distinct()->pluck('path')->map(Cast::string(...))->all();
 
         return array_fill_keys($open, true);

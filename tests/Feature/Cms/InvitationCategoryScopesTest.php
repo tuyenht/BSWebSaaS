@@ -15,6 +15,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Actions\AcceptInvitation;
+use App\Modules\Rbac\Actions\InviteMember;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Exceptions\InvitationRejectedException;
 use App\Modules\Rbac\Models\Invitation;
@@ -570,3 +571,26 @@ it('drops the table on rollback and builds it again with its keys and policy', f
             'FOREIGN KEY (taxonomy_id) REFERENCES taxonomies(id) ON DELETE RESTRICT',
         ]);
 })->skip(getenv('CI') !== 'true', 'drops and re-creates a table: runs on CI\'s own database only');
+
+it('locks the category tree before the inviter\'s account and the invitations, for a new invitation and a resend', function (): void {
+    $owner = icsMember(1, 'owner');
+    icsFeatureOn(1);
+    $news = icsCategory(1, 'Tin tức');
+    $locks = [];
+    DB::listen(function (QueryExecuted $query) use (&$locks): void {
+        if (preg_match('/ from "(users|invitations)" where .* for (update|share)$/', $query->sql, $found) === 1) {
+            $locks[] = $found[1].' '.$found[2];
+        } elseif (str_contains($query->sql, 'pg_advisory_xact_lock') && preg_match('/^(taxonomies|invitation):1$/', (string) $query->bindings[0], $found) === 1) {
+            $locks[] = $found[1];
+        }
+    });
+
+    $sent = icsInvite(1, $owner, 'moi@example.test', 'author', [$news]);
+    $new = $locks;
+    $this->travel(InviteMember::RESEND_COOLDOWN_SECONDS + 1)->seconds();
+    $locks = [];
+    icsIn(1, fn (): IssuedInvitation => app(InviteMemberWithCategories::class)->resend($owner->fresh(), $sent->invitation, array_values($sent->invitation->roles()->get()->all())));
+
+    expect($new)->toBe(['taxonomies', 'users share', 'invitation', 'invitations update'])
+        ->and($locks)->toBe($new);
+});

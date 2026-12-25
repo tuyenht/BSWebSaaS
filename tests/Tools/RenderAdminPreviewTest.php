@@ -37,6 +37,7 @@ use App\Modules\Admin\Livewire\LanguageSettings;
 use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Livewire\NotificationBell;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
+use App\Modules\Admin\Livewire\Platform\Payments\Index as PaymentsIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Features as SiteFeaturesTab;
@@ -72,7 +73,10 @@ use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\Staff\PlatformStaffInvitationMail;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Actions\CancelCheckout;
+use App\Modules\Billing\Actions\ConfirmPayment;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
+use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
@@ -931,12 +935,12 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         'pricing-dialog-plan' => ['prices', Livewire::actingAs($top)->withQueryParams(['tab' => 'prices'])->test(PricingIndex::class)->call('openPlanPrice', $planCode)],
         'pricing-dialog-addon' => ['addons', Livewire::actingAs($top)->withQueryParams(['tab' => 'addons'])->test(PricingIndex::class)->call('openAddon', $packCode)],
     ];
-    foreach ($open as $name => [$tab, $component]) {
-        $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/pricing-'.$tab.'.html'), LIBXML_NOERROR);
-        $part = HTMLDocument::createFromString('<!doctype html><body>'.$component->html(), LIBXML_NOERROR);
+    $swapIn = function (string $name, string $base, string $key, string $drawn) use ($dir): void {
+        $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/'.$base.'.html'), LIBXML_NOERROR);
+        $part = HTMLDocument::createFromString('<!doctype html><body>'.$drawn, LIBXML_NOERROR);
         $was = null;
         foreach ($page->getElementsByTagName('div') as $div) {
-            if (str_contains((string) $div->getAttribute('wire:snapshot'), '"name":"admin.platform.pricing.index"')) {
+            if (str_contains((string) $div->getAttribute('wire:snapshot'), '"name":"'.$key.'"')) {
                 $was = $div;
                 break;
             }
@@ -945,6 +949,55 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         expect($was)->not->toBeNull()->and($now)->not->toBeNull();
         $was?->replaceWith($page->importNode($now, true));
         file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
+    };
+    foreach ($open as $name => [$tab, $component]) {
+        $swapIn($name, 'pricing-'.$tab, 'admin.platform.pricing.index', $component->html());
+    }
+
+    // «Xác nhận tiền đã về»: nothing waiting, the queue (due in days, today, late), nothing found, a member who
+    // only reads, then what waits for staff, each dialog with its refusals, and what a recorded payment did
+    $payments = function (string $name, User $who, string $query = '') use ($platform, $dir): void {
+        $this->flushSession();
+        $html = $this->actingAs($who)->get($platform.'/payments'.$query)->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    };
+    $payments('payments-empty', $top);
+    $payments('payments-review-empty', $top, '?tab=review');
+    TransferAccount::tidy('970436', '0123456789', 'Công ty TNHH Bảo Sơn', 'BSW')->save();
+    $service = (int) DB::table('billing_items')->insertGetId(['code' => 'preview.setup', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site']);
+    $orders = [];
+    foreach (['P9ZD3KEV' => 11, 'H4TR8WNA' => 7, 'Q2WN6HTA' => 1, 'M3XF7Q2B' => 1, 'K7M2QX9P' => 0] as $code => $days) {
+        $orders[$code] = (string) Str::ulid();
+        $made = now()->subDays($days)->subMinutes(5);
+        DB::transaction(function () use ($service, $orders, $code): void {
+            $checkout = (int) DB::table('billing_checkouts')->insertGetId([
+                'ulid' => $orders[$code], 'code' => $code, 'tenant_id' => 1, 'site_id' => 1, 'purpose' => 'service', 'net_vnd' => 2_400_000, 'vat_vnd' => 240_000,
+                'amount_vnd' => 2_640_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'self', 'expires_at' => now()->addDays(7),
+            ]);
+            DB::table('billing_checkout_lines')->insert(['checkout_id' => $checkout, 'item_id' => $service, 'label' => 'Dịch vụ', 'quantity' => 1,
+                'unit_price_vnd' => 2_400_000, 'net_vnd' => 2_400_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000]);
+        });
+        backdateCheckout($orders[$code], $made, $made->copy()->addDays(7));
+    }
+    app(CancelCheckout::class)->handle($top, $orders['Q2WN6HTA']);
+    app(ConfirmPayment::class)->handle($top, $orders['Q2WN6HTA'], 299_000, 'FT26357M1B', now());
+    app(ConfirmPayment::class)->handle($top, $orders['M3XF7Q2B'], 2_700_000, 'FT26357M2C', now());
+    $payments('payments', $top);
+    $payments('payments-none-found', $top, '?q=2.650.000');
+    $payments('payments-closed', $top, '?tab=closed');
+    $payments('payments-review', $top, '?tab=review');
+    $payments('payments-read-only', $operator);
+    $desk = fn (): Testable => Livewire::actingAs($top)->test(PaymentsIndex::class);
+    $typed = fn (string $amount, string $reference): Testable => $desk()->call('openRecord', $orders['K7M2QX9P'])
+        ->set('receivedAt', now('Asia/Ho_Chi_Minh')->format('Y-m-d\TH:i'))->set('amount', $amount)->set('reference', $reference)->call('record');
+    foreach ([
+        'payments-record' => $desk()->call('openRecord', $orders['K7M2QX9P']),
+        'payments-record-errors' => $typed('0', 'ghi chú')->assertHasErrors(['amount', 'reference']),
+        'payments-record-less' => $typed('2.520.000', 'FT1')->assertSee(__('admin.payments.result_under', ['amount' => '2.640.000 ₫'])),
+        'payments-settle' => $desk()->call('openSettle', 'item:'.DB::table('billing_attention_items')->where('kind', 'transfer')->value('ulid'))->set('way', 'dismiss')->call('settle')->assertHasErrors('note'),
+        'payments-recorded' => $typed('2.700.000', 'FT2')->assertSet('recording', false),
+    ] as $name => $component) {
+        $swapIn($name, 'payments', 'admin.platform.payments.index', $component->html());
     }
 
     // «Điều phối AI»: no provider yet, then the starting catalog with a month of cost (the shared connection's,
@@ -1230,8 +1283,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $admin = DB::connection('pgsql_admin');
     $mailKept = $admin->table('platform_settings')->where('group_name', 'email')->get()->map(fn (object $row): array => (array) $row)->all();
     $overviewShot = function (string $name) use ($dir, $platform, $top): string {
-        Cache::forget('admin:overview:domains:v1');
-        Cache::forget('admin:overview:near:v1');
+        Cache::forget('admin:overview:domains:v2');
+        Cache::forget('admin:overview:near:v2');
         $this->flushSession();
         $html = (string) $this->actingAs($top)->get($platform.'/')->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
@@ -1247,9 +1300,11 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $admin->table('domains')->insert(['site_id' => $site, 'hostname' => $host, 'kind' => 'custom', 'is_primary' => true, 'created_at' => now()->subDays($made), 'updated_at' => now(),
             'verified_at' => $verified === null ? null : now()->subDays($verified), 'failing_since' => $failing === null ? null : now()->subDays($failing)]);
     }
+    expect($overviewShot('overview-never-measured'))->toContain('data-ov-group="near-never"');
     foreach ([['media.storage_mb', 1650, 2000], ['locales.max', 4, 5], ['custom_domains.max', 2, 2]] as $i => [$key, $used, $limit]) {
         $admin->table('site_near_limits')->insert(['site_id' => $names[$i], 'feature_key' => $key, 'used' => $used, 'limit_value' => $limit]);
     }
+    app(PlatformSettings::class)->put('site_limits', 'measured', ['at' => now()->toIso8601String()]);
     expect($overviewShot('overview'))->toContain('data-ov-group="wait"')->toContain('data-ov-group="broken"')->toContain('data-ov-group="stopped"')->toContain('data-ov-group="near"')->toContain('data-ov-group="mail"');
     // more websites near a limit than one group lists, a very long name among them
     for ($i = 1; $i <= 24; $i++) {
@@ -1258,7 +1313,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $names[] = $site;
         $admin->table('site_near_limits')->insert(['site_id' => $site, 'feature_key' => 'media.storage_mb', 'used' => 1600 + 20 * $i, 'limit_value' => 2000]);
     }
-    expect($overviewShot('overview-near-many'))->toContain('data-ov-group="near"')->toContain('Hoàng Long Miền Trung');
+    expect($overviewShot('overview-near-many'))->toContain('data-ov-group="near"')->toContain('data-ov-meta')->toContain('Hoàng Long Miền Trung');
     $admin->table('sites')->whereIn('id', $names)->delete();
     $ownNames = $admin->table('domains')->where('kind', 'custom')->get()->map(fn (object $row): array => (array) $row)->all();
     $admin->table('domains')->where('kind', 'custom')->delete();
@@ -1267,6 +1322,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $admin->table('domains')->insert($ownNames);
     $admin->table('platform_settings')->where('group_name', 'email')->delete();
     $admin->table('platform_settings')->insert($mailKept);
+    $admin->table('platform_settings')->where('group_name', 'site_limits')->delete();
     Cache::put('admin:customers:base-counts:v1', ['all' => 0, 'active' => 0, 'suspended' => 0], 30);
     expect($overviewShot('overview-empty'))->toContain(__('admin.overview.empty_title'));
     Cache::forget('admin:customers:base-counts:v1');
@@ -1279,8 +1335,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     });
     expect($overviewShot('overview-error'))->toContain(__('admin.overview.error_title'));
     app()->forgetInstance(BoundedRead::class);
-    Cache::forget('admin:overview:domains:v1');
-    Cache::forget('admin:overview:near:v1');
+    Cache::forget('admin:overview:domains:v2');
+    Cache::forget('admin:overview:near:v2');
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/social')->assertOk()->getContent();
     expect($html)->toContain(e(__('admin.sl.providers_site')));
@@ -1420,6 +1476,31 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $awShot('writing', 'data-aw-state="writing"', AiPostDraftStatus::Writing, 2);
     $awShot('done', 'data-aw-main', AiPostDraftStatus::Done, 3);
     $awShot('fault', 'data-aw-state="fault"', AiPostDraftStatus::Failed, 1);
+    // the post editor with the writer's button, and after its draft went into the form: «Hoàn tác bản AI» at each part
+    $awPost = app(Tenancy::class)->enter(1, function (): string {
+        $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Thép nhà xưởng', 'slug' => 'thep-nha-xuong-ai', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        return $entry->ulid;
+    });
+    $awShot('done', 'data-aw-main', AiPostDraftStatus::Done, 3);
+    $awEditor = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$awPost.'/edit')->assertOk()->getContent();
+    expect($awEditor)->toContain('id="entry-ai-write"');
+    file_put_contents($dir.'/post-editor-ai-writer.html', $awEditor);
+    $awFilled = app(Tenancy::class)->enter(1, function () use ($owner, $awPost): string {
+        $entry = Entry::query()->where('ulid', $awPost)->firstOrFail();
+        $draft = AiPostDraft::query()->where('user_id', $owner->id)->firstOrFail();
+        $draft->put(['entry_id' => $entry->id]);
+
+        $editor = Livewire::actingAs($owner)->test(App\Modules\Admin\Livewire\Entries\Editor::class, ['ulid' => $awPost])->call('openWriter');
+
+        return $editor
+            ->dispatch('ai-writer-insert', no: 1, draft: ['ulid' => $draft->ulid, 'run' => 1, 'status' => 'done', 'words_charged' => 2220],
+                parts: ['title' => ['mode' => 'replace', 'at' => 0], 'excerpt' => ['mode' => 'replace'], 'body' => ['mode' => 'replace']], saw: $editor->viewData('aiWriter')['marks'])->html();
+    });
+    expect($awFilled)->toContain('data-ai-undo="title"', 'data-ai-undo="excerpt"', 'data-ai-undo="body"');
+    file_put_contents($dir.'/post-editor-ai-writer-inserted.html', (string) preg_replace('~<main\b([^>]*)>.*</main>~s', '<main$1>'.str_replace(['\\', '$'], ['\\\\', '\\$'], $awFilled).'</main>', $awEditor, 1));
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->where('ulid', $awPost)->firstOrFail()->forceDelete());
     DB::connection('pgsql_admin')->table('ai_post_drafts')->delete();
     DB::connection('pgsql_admin')->table('site_features')->where('feature_key', 'ai.write_post')->delete();
     app()->forgetScopedInstances();

@@ -136,11 +136,11 @@ it('says how many logos each screen shows as the page draws them', function (arr
         ->and(str_ends_with($note, 'Hàng cuối thiếu logo thì căn giữa.'))->toBe($last)
         ->and($note)->not->toMatch('/entries\.|:(tablet|phone|last)|\s$/');
 })->with([
-    'a grid' => [['layout' => 'grid'], '3 logo một hàng', '2 logo trong khung, nhiều hơn thì trượt ngang', true],
+    'a grid' => [['layout' => 'grid'], '3 logo một hàng', '2 logo đủ và một phần logo kế (để khách biết còn vuốt được), trượt ngang khi có từ 3 logo', true],
     'a grid, two columns on a phone' => [['layout' => 'grid', 'mobile' => 'two'], '3 logo một hàng', '2 logo một hàng, không trượt', true],
     'a grid, one column on a phone' => [['layout' => 'grid', 'mobile' => 'one'], '3 logo một hàng', '1 logo một hàng, không trượt', true],
-    'a grid, swiped on a phone' => [['layout' => 'grid', 'mobile' => 'swipe'], '3 logo một hàng', 'thấy 1 logo và một phần logo kế tiếp, vuốt ngang để xem tiếp', true],
-    'a slider' => [['layout' => 'auto'], '3 logo trong khung, nhiều hơn thì trượt ngang', '2 logo trong khung, nhiều hơn thì trượt ngang', false],
+    'a grid, swiped on a phone' => [['layout' => 'grid', 'mobile' => 'swipe'], '3 logo một hàng', '2 logo đủ và một phần logo kế, khách vuốt ngang', true],
+    'a slider' => [['layout' => 'auto'], '3 logo trong khung, nhiều hơn thì trượt ngang', '2 logo đủ và một phần logo kế (để khách biết còn vuốt được), trượt ngang khi có từ 3 logo', false],
     'a slider, two on a phone' => [['layout' => 'slider', 'mobile' => 'two'], '3 logo trong khung, nhiều hơn thì trượt ngang', '2 logo trong khung, nhiều hơn thì trượt ngang', false],
     'a slider, one on a phone' => [['layout' => 'slider', 'mobile' => 'one'], '3 logo trong khung, nhiều hơn thì trượt ngang', '1 logo trong khung, nhiều hơn thì trượt ngang', false],
     'a grid on a computer only' => [['layout' => 'slider_small', 'mobile' => 'two'], '3 logo trong khung, nhiều hơn thì trượt ngang', '2 logo một hàng, không trượt', true],
@@ -252,13 +252,13 @@ it('reads the count only when a row needs it', function (): void {
         ->and(LookRows::display('team', $schema, ['members' => []], false, $never))->not->toBe([]);
 });
 
-it('draws partner logos in the block’s columns, three on a tablet, two on a phone, the last row centred', function (): void {
+it('draws partner logos in the block’s columns, three on a tablet, two and a part of the next on a phone, the last row centred', function (): void {
     $css = (string) file_get_contents(resource_path('css/sf-rail.css'));
 
     expect($css)->not->toContain('grid-template-columns: repeat(5')
         ->not->toContain('grid-template-columns: repeat(4')
         ->toContain('.partners .sf-rail__list { --sf-c: 3; }')
-        ->toContain('.partners .sf-rail__list--m-slider { --sf-c: 2; }')
+        ->toMatch('/\.partners \.sf-rail__list--m-slider,\s*\.partners \.sf-rail__list--m-swipe \{ --sf-c: 2\.3; \}/')
         ->and(preg_match('/\.partners \.sf-rail__list--(grid|slider_small) \{[^}]*display: grid/', $css))->toBe(0);
 });
 
@@ -266,6 +266,17 @@ it('keeps the two messages about typing on the page until they are closed', func
     $html = Blade::render('<x-bs-admin::toast state="toast" dismiss="toastOff" />');
 
     expect($html)->toContain("s.tone !== 'error' && ! s.sticky");
+});
+
+it('gives a warning its own icon, and a warning about errors the error’s, one icon each', function (): void {
+    $kept = Blade::render('<x-bs-admin::toast state="toast" dismiss="toastOff" />');
+    $plain = Blade::render('<x-bs-admin::toast message="Còn 2 mục" tone="warn" dismiss="toastOff" />');
+    $path = fn (string $icon): string => (string) preg_replace('/.*? d="([^"]+)".*/s', '$1', Blade::render('<x-bs-admin::icon name="'.$icon.'" />'));
+
+    expect($kept)->toMatch('/x-show="s\\.tone === \'warn\' && ! s\\.fault">\\s*<svg[^>]*>.*?'.preg_quote($path('ri-alert'), '/').'/s')
+        ->toMatch('/x-show="s\\.tone === \'error\' \\|\\| \\(s\\.tone === \'warn\' && s\\.fault\\)">\\s*<svg[^>]*>.*?'.preg_quote($path('ri-error-warning'), '/').'/s')
+        ->toContain("! ['error', 'info', 'warn'].includes(s.tone)")
+        ->and($plain)->toContain($path('ri-alert'))->not->toContain($path('ri-check'));
 });
 
 it('says on a hidden block’s row that visitors do not get it', function (): void {
@@ -290,7 +301,8 @@ it('tells the source control of a grid what that source puts in it', function ()
         ]);
 
         expect(blsDescribed($html, 'blocks.0.props.source'))->toContain(__('entries.pb.src_hint_latest'))
-            ->and(blsDescribed($html, 'blocks.1.props.taxonomy_key'))->toContain(__('entries.pb.src_hint_posts'))
+            // an article grid says what it shows once, under the two sources
+            ->and(substr_count($html, e(__('entries.pb.src_hint_posts_category'))))->toBe(1)
             // the site's products sorted oldest first are not its newest ones
             ->and(blsDescribed($html, 'blocks.2.props.source'))->toContain('cũ nhất trước')->not->toContain('mới thêm gần nhất')
             ->and(blsDescribed($html, 'blocks.3.props.source'))->toContain('trong danh mục chọn bên dưới, cũ nhất trước')->not->toContain('sẽ tự hiện')

@@ -415,7 +415,7 @@
 .sf-card__shade {
     position: absolute;
     inset: 0;
-    background: linear-gradient(to top, rgb(0 0 0 / 0.8), rgb(0 0 0 / 0.4) 50%, transparent);
+    background: linear-gradient(to top, rgb(9 14 26 / 0.35), rgb(9 14 26 / 0) 60%);
 }
 
 .sf-card--project .sf-card__shade {
@@ -454,7 +454,10 @@
     position: absolute;
     inset: auto 0 0;
     z-index: 1;
-    padding: 1.5rem;
+    padding: 2rem 1.5rem 1.5rem;
+    /* behind every word, however many lines they take: 0.6 at the least, which keeps white 12px words readable
+       on a white photo; it fades in the padding above them */
+    background: linear-gradient(to top, rgb(9 14 26 / 0.86), rgb(9 14 26 / 0.6) calc(100% - 1.25rem), rgb(9 14 26 / 0));
 }
 
 .sf-card--product-overlay .sf-card__label {
@@ -467,7 +470,6 @@
 
 .sf-card--product-overlay .sf-card__title {
     color: #fff;
-    transition: color 0.3s;
 }
 
 /* A product's price and stock, on every product card (partials/sf-offer). */
@@ -835,10 +837,6 @@
 
     .sf-card--product-overlay:hover .sf-card__hover {
         opacity: 1;
-    }
-
-    .sf-card--product-overlay:hover .sf-card__title {
-        color: var(--color-primary);
     }
 
     .sf-band--dark .sf-card--project:hover {

@@ -57,7 +57,7 @@ final class BoundSources
             }
             $props = is_array($block) && is_array($block['props'] ?? null) ? $block['props'] : [];
             $source = match ($type) {
-                GridCategoryKey::TYPE => 'category',
+                GridCategoryKey::TYPE => SectionProps::choice($props, 'source', SectionProps::ENTRY_SOURCES),
                 'product_grid' => SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES),
                 default => 'latest',
             };
@@ -92,6 +92,7 @@ final class BoundSources
             $out[$i] = [
                 'src' => Cast::string(__('entries.pb.bd_text', ['src' => match (true) {
                     $name !== null => __($kind === 'product' ? 'entries.pb.bd_src_pcat' : 'entries.pb.bd_src_cat', ['name' => $name]),
+                    $kind === 'post' && $source === 'picked' => __('entries.pb.bd_src_picked_posts'),
                     $kind === 'post' => __('entries.pb.bd_src_posts'),
                     $source === 'picked' => __('entries.pb.bd_src_picked'),
                     SectionProps::choice($props, 'sort', SectionProps::PRODUCT_SORTS) === 'newest' => __('entries.pb.bd_src_newest'),
@@ -103,7 +104,7 @@ final class BoundSources
                 'note' => Cast::string(__('entries.pb.bd_note', ['name' => $kind === 'product' ? __('entries.pb.bd_note_products') : __('entries.pb.bd_note_posts')])),
                 'url' => $url,
                 'field' => match ($type) {
-                    GridCategoryKey::TYPE => 'taxonomy_key',
+                    GridCategoryKey::TYPE => $source === 'picked' ? 'source' : 'taxonomy_key',
                     'product_grid' => 'source',
                     default => null,
                 },

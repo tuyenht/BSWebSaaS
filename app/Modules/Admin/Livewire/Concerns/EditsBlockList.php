@@ -101,7 +101,7 @@ trait EditsBlockList
             $this->blocks = $blocks;
         }
         if ($name === 'blocks') {
-            $this->closeProductSearch();
+            $this->closePickSearch();
         }
     }
 
@@ -127,7 +127,7 @@ trait EditsBlockList
     {
         $this->authorizeEditing();
         $this->openBlock = $this->openBlock === $index || ! array_key_exists($index, $this->blocks) ? null : $index;
-        $this->closeProductSearch();
+        $this->closePickSearch();
     }
 
     public function moveUp(int $index): void
@@ -141,7 +141,7 @@ trait EditsBlockList
         [$blocks[$index - 1], $blocks[$index]] = [$blocks[$index], $blocks[$index - 1]];
         $this->blocks = $blocks;
         $this->lookSplit = [];
-        $this->closeProductSearch();
+        $this->closePickSearch();
         $this->resetErrorBag('blocks');
         $this->followMove($index, $index - 1);
     }
@@ -157,7 +157,7 @@ trait EditsBlockList
         [$blocks[$index], $blocks[$index + 1]] = [$blocks[$index + 1], $blocks[$index]];
         $this->blocks = $blocks;
         $this->lookSplit = [];
-        $this->closeProductSearch();
+        $this->closePickSearch();
         $this->resetErrorBag('blocks');
         $this->followMove($index, $index + 1);
     }
@@ -188,7 +188,7 @@ trait EditsBlockList
         array_splice($blocks, $position, 0, $moved);
         $this->blocks = $blocks;
         $this->lookSplit = [];
-        $this->closeProductSearch();
+        $this->closePickSearch();
         $this->resetErrorBag('blocks');
         if ($this->openBlock !== null) {
             $open = $this->openBlock;

@@ -11,6 +11,7 @@ use App\Modules\Admin\Livewire\Concerns\EditsPageOrder;
 use App\Modules\Admin\Livewire\Concerns\EditsPendingChange;
 use App\Modules\Admin\Livewire\Concerns\MovesPostToSection;
 use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
+use App\Modules\Admin\Livewire\Concerns\PutsAiDraftIntoForm;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
 use App\Modules\Admin\Livewire\Concerns\SuggestsSeoPair;
@@ -189,6 +190,7 @@ final class Editor extends Component
     use EditsPendingChange;
     use MovesPostToSection;
     use PlacesSharedBlocks;
+    use PutsAiDraftIntoForm;
     use ShowsEntryRevisions;
     use StartsPageFromTemplate;
     use SuggestsSeoPair;
@@ -918,8 +920,9 @@ final class Editor extends Component
         $this->saved = $this->tracked();
         $this->guideDue = true;
         $this->readLangBar($entry);
-        // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder)
-        $this->builderOpen = $this->ulid !== null && request()->query('builder') === '1';
+        // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder);
+        // a post of a section the plan does not give is read in the form, where nothing can be changed
+        $this->builderOpen = $this->ulid !== null && $this->sectionShut === null && request()->query('builder') === '1';
         // a page band led text opens there as its layout, as openBuilder opens it: the band and the text
         // (design 07), so the first draw already holds the builder's forms
         if ($this->builderOpen && $this->prose && $this->proseHead !== null) {
@@ -1677,6 +1680,11 @@ final class Editor extends Component
     public function openBuilder(): ?string
     {
         $this->authorizeEditing();
+        if ($this->sectionShut !== null) {
+            $this->builderOpen = false;
+
+            return null;
+        }
         if ($this->ulid === null) {
             if (trim($this->title) === '') {
                 $this->builderOpen = false;
@@ -1710,7 +1718,7 @@ final class Editor extends Component
      * being edited in this language, every other language as it would go live (its pending change's
      * bodies when one is open).
      *
-     * @return array{state: 'ok'|'err'|'warn', title: string, parts: string, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool, ask: int}|null
+     * @return array{state: 'ok'|'err'|'warn', title: string, parts: string, named: string, what: string, soft: bool, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool, ask: int}|null
      */
     private function preflightPanel(?Entry $row): ?array
     {
@@ -1731,7 +1739,7 @@ final class Editor extends Component
         }
 
         $items = app(PublishChecklist::class)->check($bodies, $this->anchorHost());
-        $panel = PreflightPanel::view($items, $this->locale, $builders);
+        $panel = PreflightPanel::view($items, $this->locale, $builders, PublishChecklist::enforced());
         $this->preflightDrawn = $panel['items'] === [] ? '' : md5((string) json_encode($panel['items']));
 
         return $panel + [
@@ -2093,7 +2101,7 @@ final class Editor extends Component
             $split[$i >= $place ? $i + count($new) : $i] = $on;
         }
         $this->lookSplit = $split;
-        $this->closeProductSearch();
+        $this->closePickSearch();
         $this->openBlock = $place;
 
         return $place;
@@ -2259,7 +2267,7 @@ final class Editor extends Component
             $this->blocks = [];
             $this->openBlock = null;
             $this->lookSplit = [];
-            $this->closeProductSearch();
+            $this->closePickSearch();
             $this->bodyHtml = $text['html'];
             $this->proseLook = $text['look'];
             $this->proseHead = $text['head'];
@@ -2310,7 +2318,7 @@ final class Editor extends Component
             $this->openLayout($layout);
         }
         $this->lookSplit = [];
-        $this->closeProductSearch();
+        $this->closePickSearch();
         $this->resetErrorBag(['blocks', 'bodyHtml']);
         if ($this->prose) {
             // the writing area shows the text put back; it starts if it was not on the page
@@ -2372,7 +2380,7 @@ final class Editor extends Component
         array_splice($blocks, $index, 1);
         $this->blocks = $blocks;
         $this->lookSplit = [];
-        $this->closeProductSearch();
+        $this->closePickSearch();
         // a page that was full has room again: the reason it was refused goes
         $this->resetErrorBag('blocks');
         if ($this->openBlock !== null) {
@@ -3735,6 +3743,8 @@ final class Editor extends Component
             'tagsHeld' => $liveRow !== null,
             'sharedLock' => $this->locale !== app(SiteLocale::class)->default(),
             'sharedWhy' => Cast::string(__('entries.ed.shared_guard', ['lang' => Locales::label(app(SiteLocale::class)->default())])),
+            // «Bắt đầu bài» over an empty new post names what is written, as the hint below does.
+            'startUnit' => mb_strtolower($this->unit()),
             // The writing area's hint: in another language it says that version is still empty.
             'bodyPlaceholder' => $this->locale === app(SiteLocale::class)->default()
                 ? __('entries.ed.body_placeholder', ['unit' => mb_strtolower($this->unit())])
@@ -3757,6 +3767,8 @@ final class Editor extends Component
                 'doc' => $this->docNoun(),
                 'undo' => $this->seoUndo !== null,
             ],
+            // «Trợ lý viết bài» (PutsAiDraftIntoForm)
+            'aiWriter' => $this->writerCard($this->ulid !== null && $actions['secondary'] === null && $actions['primary'] === null),
             'blockImageUrls' => $this->resolveBlockImageUrls($schemas),
             'looks' => $this->looks(),
             'schemeColours' => $this->schemeColours(),
@@ -3823,7 +3835,7 @@ final class Editor extends Component
         $this->saveFailed = false;
         // A language with no saved version yet loads nothing back: start from an empty form.
         $preset = $this->ulid === null ? $this->parentLoaded : null;
-        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'productQuery', 'productOpen', 'openBlock',
+        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'productQuery', 'productOpen', 'entryQuery', 'entryOpen', 'openBlock',
             'transitionNote', 'assignTo', 'showImagePicker', 'blockImagePickerPath', 'coverToast', 'coverUndo', 'stale', 'overwrite',
             'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'kindHome', 'pageKind', 'pageKindLoaded', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
         $this->mount($this->ulid, $this->sectionKey, $this->locale, $preset);
@@ -3867,9 +3879,12 @@ final class Editor extends Component
         if ($this->prose) {
             $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: $this->bodyHtml);
         }
-        $this->dispatch('bs-toast', text: $name !== null
-            ? __('entries.ed.stale_taken', ['name' => $name])
-            : __('entries.ed.stale_taken_anon'));
+        $this->dispatch('bs-toast', text: match (true) {
+            // closed by the plan meanwhile: the form is only read now, and offers no kept text back
+            $this->sectionShut !== null => __('entries.err_plan_section_read_only', ['section' => $this->sectionShut]),
+            $name !== null => __('entries.ed.stale_taken', ['name' => $name]),
+            default => __('entries.ed.stale_taken_anon'),
+        });
     }
 
     /**
@@ -5326,14 +5341,15 @@ final class Editor extends Component
 
     /**
      * The live address visitors can open (no scheme): the live one, unless the language is switched on
-     * for editors only, where it answers 404 to everyone («Xem trước» shows it). The address field and
+     * for editors only or the plan takes the post's section off the website, where it answers 404 to
+     * everyone («Xem trước» shows it). The address field and
      * the band keep the live one: the version is published and routed (a slug change still leaves a 301).
      */
     private function publicUrl(): ?string
     {
         $live = $this->liveUrl();
 
-        return $live !== null && app(SiteLocale::class)->isPublic($this->locale) ? $live : null;
+        return $live !== null && $this->sectionShut === null && app(SiteLocale::class)->isPublic($this->locale) ? $live : null;
     }
 
     /**
@@ -6007,6 +6023,7 @@ final class Editor extends Component
         }
 
         if ($wasNew) {
+            $this->tieAiDraft($entry);
             // The address becomes this entry's edit address, so a reload (or reopening it from the
             // browser's history) keeps editing this entry instead of starting a second one. The
             // form stays as it is: no new page, the focus and the scroll where they were.

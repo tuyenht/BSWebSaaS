@@ -3,7 +3,7 @@
 // preview loads, what an empty written body is, how the right panel's forms follow the builder opening
 // and closing; and what the frame's own script (resources/js/sf-builder-bridge.js) tells it. `node --test tests/js/admin-builder.test.mjs`.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, fold, followSort, formsKeeper, freshFrame, history, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, schemeTip, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
@@ -187,7 +187,8 @@ test('reads a written body with nothing to see as empty', () => {
 });
 
 // The frame's script, run in a page (jsdom) whose marked elements carry `marks` as data-pb-i, in order,
-// each 100px high below the one before (an empty mark is 0 high: `empty` lists their positions). What it
+// each 100px high below the one before (an empty mark is 0 high: `empty` lists their positions), further down
+// by the rooms the frame's script gave the names. What it
 // posts to the editor is collected; `tell` sends it a message as the editor would (or as anyone else
 // would, with its options).
 let runs = 0;
@@ -203,10 +204,16 @@ async function bridge(t, marks, { empty = [], html = null } = {}) {
     const parent = { postMessage: (m, to) => sent.push({ m, to }) };
     Object.defineProperty(w, 'parent', { value: parent, configurable: true });
     w.scrollTo = () => {};
-    Array.from(w.document.querySelectorAll('[data-pb-i]')).forEach((el, k) => {
-        const h = empty.includes(k) ? 0 : 100;
-        const top = k * 100;
-        el.getBoundingClientRect = () => ({ top, left: 0, right: 1000, bottom: top + h, width: 1000, height: h });
+    const marked = Array.from(w.document.querySelectorAll('[data-pb-i]'));
+    const px = (v) => Number.parseFloat(v) || 0;
+    const rooms = (k) => marked.slice(0, k + 1).reduce((sum, el, n) => sum + px(el.style.marginTop) + (n < k ? px(el.style.minHeight) : 0), 0);
+    marked.forEach((el, k) => {
+        el.getBoundingClientRect = () => {
+            const h = empty.includes(k) ? px(el.style.minHeight) : 100;
+            const top = k * 100 + rooms(k);
+
+            return { top, left: 0, right: 1000, bottom: top + h, width: 1000, height: h };
+        };
     });
     for (const name of GLOBALS) {
         globalThis[name] = name === 'window' ? w : name === 'document' ? w.document : w[name];
@@ -222,8 +229,11 @@ async function bridge(t, marks, { empty = [], html = null } = {}) {
     // jsdom lays nothing out: the room under the last block sits where the blocks above end
     const room = w.document.querySelector('.pbx-gap');
     if (room) {
-        const top = w.document.querySelectorAll('[data-pb-i]').length * 100;
-        room.getBoundingClientRect = () => ({ top, left: 0, right: 1000, bottom: top + 74, width: 1000, height: 74 });
+        room.getBoundingClientRect = () => {
+            const top = marked.length * 100 + rooms(marked.length);
+
+            return { top, left: 0, right: 1000, bottom: top + 74, width: 1000, height: 74 };
+        };
     }
     const tell = (data, { origin = ORIGIN, source = parent, key = nonce } = {}) => {
         const e = new w.MessageEvent('message', { data: { ...data, nonce: key }, origin });
@@ -469,10 +479,10 @@ test('the frame draws the builder’s buttons in the order of the blocks, with t
     assert.equal(buttons[0].getAttribute('aria-label'), 'Chèn khối vào đây');
     assert.equal(buttons[5].textContent, 'Thêm khối vào cuối trang');
     assert.equal(layer().style.getPropertyValue('--pbx-b'), '2px');
-    // the shared block's button covers its two elements together (100px each, from 100px)
-    assert.equal(buttons[3].style.top, '100px');
-    assert.equal(buttons[3].style.height, '200px');
-    assert.equal(buttons[5].style.top, '400px', 'the end goes after the last block');
+    // the shared block's button covers the strip of its name (36px) and its two elements together (100px each)
+    assert.equal(buttons[3].style.top, '136px');
+    assert.equal(buttons[3].style.height, '236px');
+    assert.equal(buttons[5].style.top, '472px', 'the end goes after the last block');
 
     tell({ type: 'init', names: ['<img src=x onerror=alert(1)>'], say: SAY });
     assert.equal(layer().querySelector('img'), null, 'a name is text, never markup');
@@ -510,7 +520,7 @@ test('a block’s button chooses it, saying whether the keyboard pressed it; an 
     tell({ type: 'select', i: 1 });
     assert.equal(layer().querySelector('.pbx-pick[data-i="1"]').getAttribute('aria-pressed'), 'true');
     // where the chosen block is seen goes back (its toolbar sits at its top right), once per change
-    assert.deepEqual(sentOf('rects').at(-1).rects, [[0, 100, 1000, 100]]);
+    assert.deepEqual(sentOf('rects').at(-1).rects, [[0, 136, 1000, 136]], 'its name included');
     const many = sentOf('rects').length;
     tell({ type: 'select', i: 1 });
     assert.equal(sentOf('rects').length, many + 1, 'the editor asked: it is answered, the same box too');
@@ -875,11 +885,11 @@ test('the insert pill says «Chèn khối», its tip where; the box sent is the 
 
     const boxes = () => sent.filter((s) => s.m.type === 'rects').map((s) => s.m.rects);
     tell({ type: 'select', i: 1 });
-    // scrolled 150px down: the top half of block 1 (100–200) is above the page's view
+    // scrolled 150px down: the top of block 1 (136–272, its name included) is above the page's view
     Object.defineProperty(w, 'scrollY', { value: 150, configurable: true });
     w.dispatchEvent(new w.Event('scroll'));
     await new Promise((done) => w.requestAnimationFrame(() => done()));
-    assert.deepEqual(boxes().at(-1), [[0, 0, 1000, 50]]);
+    assert.deepEqual(boxes().at(-1), [[0, 0, 1000, 122]]);
     // scrolled past it: no box, the toolbar goes with the block
     Object.defineProperty(w, 'scrollY', { value: 400, configurable: true });
     w.dispatchEvent(new w.Event('scroll'));
@@ -974,7 +984,7 @@ test('a new page says no box until it is told the chosen block; a box is cut to 
     Object.defineProperty(w, 'scrollX', { value: 300, configurable: true });
     tell({ type: 'select', i: 2 });
     // block 2 is 1000 wide from x 0; the page is scrolled 300 sideways: only what is in view
-    assert.deepEqual(boxes().at(-1), [[0, 200, Math.min(700, w.innerWidth), 100]]);
+    assert.deepEqual(boxes().at(-1), [[0, 272, Math.min(700, w.innerWidth), 136]]);
 });
 
 test('the block toolbar: at the block, held inside the frame, kept while it has the focus', (t) => {
@@ -997,6 +1007,12 @@ test('the block toolbar: at the block, held inside the frame, kept while it has 
     assert.deepEqual(b.barAt(), { top: '664px', right: '6px' }, 'held at the frame\'s bottom, never under it');
     b.box = [0, 100, 120, 200];
     assert.deepEqual(b.barAt(), { top: '126px', right: '214px' }, 'a narrow block at the left: held at the frame\'s left');
+    b.box = [0, 100, 390, 230];
+    b.foot = 36;
+    assert.deepEqual(b.barAt(), { top: '258px', right: '6px' }, 'a block lying over the one above: at its bottom right, above the strip of its name');
+    b.foot = 0;
+    b.box = [0, 100, 120, 200];
+
     b.scale = 0.5;
     assert.deepEqual(b.barAt(), {}, 'drawn smaller: over the frame\'s top right (its own place)');
 
@@ -2508,6 +2524,32 @@ test('typing in a writing area of «Soạn thảo» sends nothing and marks noth
     assert.equal(asks.length, 1);
 });
 
+test('a page that cannot be shown says so, and leaves «Mã trang» closed', (t) => {
+    const { b } = liveBuilder(t);
+    b.say = (key) => key;
+    b.startOff = () => {};
+    assert.equal(b.code, false);
+    b.failed(422, 0);
+    assert.deepEqual([b.state, b.code, b.errText()], ['error', false, 'err_422']);
+    b.openCode();
+    assert.deepEqual([b.code, b.errText()], [true, 'err_422'], 'the drawer opened by hand keeps the message');
+    b.failed(0, 0);
+    assert.deepEqual([b.code, b.errText()], [true, 'err_time'], 'a later error does not close it');
+});
+
+test('no script gives an object the same name twice: the last one would win silently', () => {
+    const dir = new URL('../../resources/js/', import.meta.url);
+    let read = 0;
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.js'))) {
+        for (const [, body] of readFileSync(new URL(file, dir), 'utf8').matchAll(/\n    return \{\n([\s\S]*?)\n    \};/g)) {
+            const names = [...body.matchAll(/^        (?:async )?((?:[gs]et )?[\w$]+)(?:,$|: |\()/gm)].map((m) => m[1]);
+            read += names.length;
+            assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), [], file);
+        }
+    }
+    assert.ok(read > 500, `names read: ${read}`);
+});
+
 test('Escape in «Soạn thảo» steps back to the page', async (t) => {
     const { b, log } = proseRig(t);
     await b.openProse(0);
@@ -3108,14 +3150,65 @@ test('forms refused because the website stopped being open say nothing, and are 
     assert.deepEqual(told, [null, 403], 'another refusal keeps its words');
 });
 
-// blocks of the frame's page laid out by `at` ([top, height] each, the page scrolled to its top)
+// blocks of the frame's page laid out by `at` ([top, height] each, the strip of its name included; the page
+// scrolled to its top)
 const layOut = (f, at) => {
     Array.from(f.doc.querySelectorAll('[data-pb-i]')).forEach((el, k) => {
         const [top, h] = at[k];
-        el.getBoundingClientRect = () => ({ top, left: 0, right: 1000, bottom: top + h, width: 1000, height: h });
+        el.getBoundingClientRect = () => {
+            const strip = Number.parseFloat(el.style.marginTop) || 0;
+
+            return { top: top + strip, left: 0, right: 1000, bottom: top + h, width: 1000, height: h - strip };
+        };
     });
 };
 const pickOf = (f, i) => f.layer().querySelector(`.pbx-pick[data-i="${i}"]`).style;
+
+test('each named block has a room for its name above it, on its own margin, as tall as the name is drawn', async (t) => {
+    const f = await bridge(t, [], { html: '<header class="site-header"></header><main><section data-pb-i="0" style="margin-top: -40px">a</section><section data-pb-i="1" style="margin-top: 10px">b</section><section data-pb-i="1">b2</section><section data-pb-i="2">c</section><div data-pb-i="3" data-pb-empty="draft"></div></main>' });
+    const els = Array.from(f.doc.querySelectorAll('[data-pb-i]'));
+    const margins = () => els.map((el) => el.style.marginTop);
+    // before the editor's first word every place has one, so the page is not moved once more under its reader;
+    // the first block is not pulled up over the page's title here
+    assert.deepEqual(margins(), ['36px', '46px', '', '36px', '']);
+    const init = { type: 'init', names: ['A', 'B', null, 'D'], say: SAY };
+    f.tell(init);
+    assert.deepEqual(margins(), ['36px', '46px', '', '', ''], 'written text has no name, a shared block one for all its blocks');
+    assert.equal(els[4].style.minHeight, '44px', 'a block that shows nothing is a line of its own, its name in it');
+    assert.equal(f.doc.querySelectorAll('main > *').length, 6, 'nothing is put between two blocks (the room after the last is the one of «Thêm khối»)');
+    f.tell({ type: 'scale', s: 0.5 });
+    assert.deepEqual(margins(), ['72px', '82px', '', '', '']);
+    assert.equal(els[4].style.minHeight, '88px');
+    f.tell({ ...init, boost: 16 });
+    assert.equal(margins()[1], `${10 + 1.4 * 28 * 2}px`, 'larger words, a taller strip');
+});
+
+test('a first block pulled up over the header keeps its name below the header; what is read stays in place as the rooms change', async (t) => {
+    const f = await bridge(t, [0, 1]);
+    const head = f.doc.createElement('header');
+    head.className = 'site-header';
+    f.doc.body.prepend(head);
+    head.getBoundingClientRect = () => ({ top: 0, bottom: 80, height: 80, width: 1000, left: 0, right: 1000 });
+    const [a, b] = f.doc.querySelectorAll('[data-pb-i]');
+    const px = (el) => Number.parseFloat(el.style.marginTop) || 0;
+    a.style.marginTop = '';
+    // the website draws the first block 40px up over the header
+    a.getBoundingClientRect = () => ({ top: 40 + px(a), bottom: 340 + px(a), height: 300, width: 1000, left: 0, right: 1000 });
+    f.tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    assert.equal(a.getBoundingClientRect().top - 36, 80, 'the name begins where the header ends');
+
+    // read from the middle of the page: the rooms above grow, the page follows
+    const to = [];
+    f.w.scrollTo = (o) => to.push(o.top);
+    Object.defineProperty(f.w, 'scrollY', { value: 500, configurable: true });
+    a.getBoundingClientRect = () => ({ top: -500 + px(a), bottom: -200 + px(a), height: 300, width: 1000, left: 0, right: 1000 });
+    b.getBoundingClientRect = () => ({ top: -200 + px(a) + px(b), bottom: 400 + px(a) + px(b), height: 600, width: 1000, left: 0, right: 1000 });
+    const was = b.getBoundingClientRect().top;
+    f.tell({ type: 'scale', s: 0.5 });
+    const by = b.getBoundingClientRect().top - was;
+    assert.ok(by >= 36);
+    assert.deepEqual(to, [500 + by]);
+});
 
 test('a block the next one is drawn over ends where that one begins, with 44 real pixels left to press', async (t) => {
     const f = await bridge(t, [0, 1, 2]);
@@ -3127,15 +3220,15 @@ test('a block the next one is drawn over ends where that one begins, with 44 rea
 
     layOut(f, [[0, 300], [10, 200], [220, 30]]);
     f.tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
-    assert.equal(pickOf(f, 0).height, '44px', 'never less than 44');
-    layOut(f, [[0, 30], [10, 200], [220, 30]]);
+    assert.equal(pickOf(f, 0).height, '80px', 'never less than its name and 44');
+    layOut(f, [[0, 60], [10, 200], [220, 30]]);
     f.tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
-    assert.equal(pickOf(f, 0).height, '30px', 'nor taller than it is');
+    assert.equal(pickOf(f, 0).height, '60px', 'nor taller than it is');
 
     f.tell({ type: 'scale', s: 0.5 });
     layOut(f, [[0, 300], [10, 200], [220, 30]]);
     f.tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
-    assert.equal(pickOf(f, 0).height, '88px', 'at half size, 44 on the screen');
+    assert.equal(pickOf(f, 0).height, '160px', 'at half size, the same on the screen');
 });
 
 test('a block ends at the first of the later blocks drawn over it, also past a shared block that shows nothing', async (t) => {
@@ -3158,12 +3251,12 @@ test('«Chèn khối» shows at the line the mouse is near and at the chosen blo
         f.w.dispatchEvent(e);
     };
     assert.deepEqual(lines('is-near'), []);
-    at(110, 'mouse');
+    at(146, 'mouse');
     assert.deepEqual(lines('is-near'), [1]);
-    at(150, 'mouse');
+    at(186, 'mouse');
     assert.deepEqual(lines('is-near'), [], 'the middle of a block');
-    at(110, 'mouse');
-    at(100, 'touch');
+    at(146, 'mouse');
+    at(136, 'touch');
     assert.deepEqual(lines('is-near'), [], 'a finger shows none');
 
     // the page moves under a still mouse
@@ -3173,10 +3266,10 @@ test('«Chèn khối» shows at the line the mouse is near and at the chosen blo
         f.w.dispatchEvent(new f.w.Event('scroll'));
         await frame();
     };
-    at(110, 'mouse');
+    at(146, 'mouse');
     await scrollTo(40);
     assert.deepEqual(lines('is-near'), [], 'now over the middle of a block');
-    await scrollTo(100);
+    await scrollTo(136);
     assert.deepEqual(lines('is-near'), [2], 'the line that came under it');
     at(100, 'touch');
     await scrollTo(0);
@@ -3308,4 +3401,82 @@ test('how far the toolbar reaches is not measured while no block is chosen, nor 
     assert.equal(reads, 0);
     b.hello(true);
     assert.equal(over(), 40);
+});
+
+test('the floating figures: the name at the block\'s bottom edge with what it lies over, no strip above, and the toolbar told', async (t) => {
+    const html = '<section data-pb-i="0"><a href="/x">x</a></section><section data-pb-i="1" class="sf-band sf-stats--floating"><a href="/y">y</a></section>';
+    const b = await bridge(t, [0, 1], { html });
+    b.tell({ type: 'init', names: ['Banner', 'Số liệu nổi bật'], say: { ...SAY, floatOver: 'nổi lên khối trên' } });
+    const [first, floating] = b.doc.querySelectorAll('[data-pb-i]');
+    assert.notEqual(first.style.marginTop, '', 'another block keeps the strip of its name');
+    assert.equal(floating.style.marginTop, '', 'the floating one stays where the website draws it');
+    const pick = b.layer().querySelector('.pbx-pick[data-i="1"]');
+    assert.ok(pick.classList.contains('pbx-pick--foot'));
+    assert.equal(pick.querySelector('.pbx-tag').textContent, 'Số liệu nổi bật· nổi lên khối trên');
+    assert.equal(b.layer().querySelector('.pbx-pick[data-i="0"] .pbx-float'), null);
+    b.sent.length = 0;
+    b.tell({ type: 'select', i: 1 });
+    assert.equal(b.sent.filter((s) => s.m.type === 'rects').at(-1).m.foot, 36, 'how tall the strip of its name is there');
+    b.tell({ type: 'select', i: 0 });
+    assert.equal(b.sent.filter((s) => s.m.type === 'rects').at(-1).m.foot, 0);
+});
+
+test('«Lưu & thu nhỏ» says it is saving while its save is on the way, and a second press sends nothing', async (t) => {
+    globalThis.window = { location: { origin: ORIGIN } };
+    globalThis.document = { querySelector: () => null };
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.document;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    let sent = 0;
+    let answer;
+    b.$refs = { live: { dataset: { pbSave: 'save' } }, status: null };
+    b.$wire = { save: () => {
+        sent++;
+
+        return new Promise((r) => {
+            answer = r;
+        });
+    } };
+    b.changes = () => 1;
+    b.disarm = () => {};
+    b.justStopped = () => false;
+    b.unkeptStops = () => false;
+    b.toBad = async () => {};
+    const first = b.saveShrink();
+    assert.equal(b.saving, true);
+    await b.saveShrink();
+    assert.equal(sent, 1);
+    answer();
+    await first;
+    assert.equal(b.saving, false);
+    assert.equal(b.busy, false);
+});
+
+test('the save state is read from the editor’s own pill: its state, the whole line and the phone’s short words', (t) => {
+    const dom = new JSDOM(`<div data-entry-editor><div class="ped-bar">
+        <span class="bs-save-state" data-s="saved"><span class="bs-save-state-l">Đã lưu lúc 09:40</span><span class="bs-save-state-s">Đã lưu 09:40</span></span>
+        <span class="bs-save-state" data-s="dirty" style="display: none"><span class="bs-save-state-l"> 3 thay đổi chưa lưu </span><span class="bs-save-state-s">Chưa lưu</span></span>
+    </div></div>`);
+    let redrawn;
+    globalThis.document = dom.window.document;
+    globalThis.MutationObserver = class {
+        constructor(f) {
+            redrawn = f;
+        }
+
+        observe() {}
+    };
+    t.after(() => {
+        delete globalThis.document;
+        delete globalThis.MutationObserver;
+        dom.window.close();
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.watchSave();
+    assert.deepEqual([b.st, b.stText, b.stShort], ['saved', 'Đã lưu lúc 09:40', 'Đã lưu 09:40']);
+    dom.window.document.querySelector('[data-s="dirty"]').style.display = '';
+    redrawn();
+    assert.deepEqual([b.st, b.stText, b.stShort], ['dirty', '3 thay đổi chưa lưu', 'Chưa lưu']);
 });

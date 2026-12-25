@@ -58,19 +58,26 @@ final class ListCount
         }
         $category = $this->category($props, $locale);
 
-        return $category !== null && ($this->tabs[$this->key($category, $locale)] ??= $this->posts->tabsIn($category, $locale));
+        $offset = EntryGridComponent::offset($props);
+
+        return $category !== null && ($this->tabs[$this->key($category, $locale, $offset)] ??= $this->posts->tabsIn($category, $locale, $offset));
     }
 
     /** @param  array<string, mixed>  $props */
     private function posts(array $props, string $locale): int
     {
+        if (EntryGridComponent::picked($props)) {
+            return $this->counts[$this->key('picked', $locale, $props['entry_keys'] ?? null)] ??= $this->posts->countPicked($props['entry_keys'] ?? null, $locale);
+        }
         $category = $this->category($props, $locale);
         if ($category === null) {
             return 0;
         }
         $limit = SectionProps::clampInt($props, 'limit', ListDisplay::LIMIT_MIN, ListDisplay::LIMIT_MAX, 6);
 
-        return $this->counts[$this->key('posts', $category, $limit)] ??= $this->posts->countIn($category, $limit);
+        $offset = EntryGridComponent::offset($props);
+
+        return $this->counts[$this->key('posts', $category, $limit, $offset)] ??= $this->posts->countIn($category, $limit, $offset);
     }
 
     /** @param  array<string, mixed>  $props */
