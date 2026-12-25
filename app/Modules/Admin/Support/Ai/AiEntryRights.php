@@ -10,13 +10,16 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryCap;
+use App\Modules\Cms\Support\EntryReviewReach;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Tenancy\Entitlement\TrialRules;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Support\Facades\Gate;
@@ -42,6 +45,18 @@ final readonly class AiEntryRights
         private SaveEntryDraft $saves,
         private CategoryScopes $scopes,
     ) {}
+
+    /**
+     * Drop what this request or job remembers of the website's plan, sections, languages and people, so that the
+     * next AiEntryRights the container makes reads it again: a job asks once more after a call of some minutes.
+     */
+    public static function forgetWhatIsRemembered(): void
+    {
+        app(PlatformAccess::class)->forgetMemo();
+        foreach ([Entitlement::class, PlanWrites::class, SiteLocale::class, SectionResolver::class, CategoryScopes::class, EntryReviewReach::class] as $remembers) {
+            app()->forgetInstance($remembers);
+        }
+    }
 
     /**
      * Why $user may not have AI do $task on the entry (null $entryId: a post not saved yet) in $locale.

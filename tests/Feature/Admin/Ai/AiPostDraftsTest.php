@@ -1008,13 +1008,17 @@ it('fails closed on the table, keeps one draft per post and language, and goes a
     $shape = fn (): array => DB::connection('pgsql_admin')->select("select indexdef as d from pg_indexes where tablename = 'ai_post_drafts' union all select policyname || qual || with_check from pg_policies where tablename = 'ai_post_drafts' union all select relrowsecurity::text || relforcerowsecurity::text from pg_class where relname = 'ai_post_drafts' order by 1");
     $before = $shape();
     $migration = require base_path('database/migrations/2168_01_01_000000_create_ai_post_drafts_table.php');
+    // the runs over a draft point at it: that table goes first and comes back last
+    $runs = require base_path('database/migrations/2191_01_01_000000_create_ai_text_runs_table.php');
     $default = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_admin');
     try {
+        DB::transaction(fn () => $runs->down());
         DB::transaction(fn () => $migration->down());
         expect(DB::scalar("select to_regclass('public.ai_post_drafts') is null"))->toBeTrue();
     } finally {
         DB::transaction(fn () => $migration->up());
+        DB::transaction(fn () => $runs->up());
         DB::setDefaultConnection($default);
     }
     expect($shape())->toEqual($before)->and($before)->toHaveCount(8);

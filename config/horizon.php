@@ -263,7 +263,9 @@ return [
         // (Admin\Jobs\EditTextStep), each one long call to the provider.
         // On a connection of its own (`redis-ai`, config/queue.php), whose retry_after is longer than this
         // timeout, which is longer than a step's slot lasts (AiGateway::lockSeconds). Three processes in
-        // production, as many as the platform's slots of those jobs (bs-ai: two that write, one that edits).
+        // production for the platform's four slots of those jobs (bs-ai: two that write, one that edits, one that
+        // checks): as many as the long ones. A check, the short one, waits for a worker while all three are
+        // under way; a fourth process would hold memory for that alone.
         'supervisor-ai' => [
             'connection' => 'redis-ai',
             'queue' => ['ai'],

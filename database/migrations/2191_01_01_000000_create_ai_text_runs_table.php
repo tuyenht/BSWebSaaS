@@ -10,7 +10,9 @@ use Illuminate\Support\Facades\DB;
  * (`ai:purge-drafts`).
  *
  *  - ulid: its only name outside. The text is a saved post or page (entry_id) or a draft of the writing panel
- *    (draft_id), never both; a start names one of the two.
+ *    (draft_id), never both; a start names one of the two. draft_ulid: which text of that draft, since a draft
+ *    started over keeps its row and takes another ulid; a run whose draft has another one is over a text that is
+ *    gone. It stands exactly when draft_id does.
  *  - run: raised whenever the person starts, stops or runs it again; a step made for an older run stores nothing.
  *    step: the part waiting or running, counted from 0 over all jobs. step_started_at: since when, so a step
  *    that died shows.
@@ -41,6 +43,7 @@ return new class extends Migration
                 user_id         bigint NOT NULL REFERENCES users (id) ON DELETE CASCADE,
                 entry_id        bigint REFERENCES entries (id) ON DELETE CASCADE,
                 draft_id        bigint REFERENCES ai_post_drafts (id) ON DELETE CASCADE,
+                draft_ulid      char(26),
                 locale          varchar(12) NOT NULL,
                 kind            varchar(8) NOT NULL,
                 status          varchar(8) NOT NULL,
@@ -58,6 +61,7 @@ return new class extends Migration
                 CONSTRAINT ai_text_runs_ulid_unique UNIQUE (ulid),
                 CONSTRAINT ai_text_runs_one_per_text_unique UNIQUE NULLS NOT DISTINCT (site_id, user_id, entry_id, draft_id, locale, kind),
                 CONSTRAINT ai_text_runs_one_text_check CHECK (entry_id IS NULL OR draft_id IS NULL),
+                CONSTRAINT ai_text_runs_draft_check CHECK ((draft_id IS NULL) = (draft_ulid IS NULL)),
                 CONSTRAINT ai_text_runs_kind_check CHECK (kind IN ('check', 'edit')),
                 CONSTRAINT ai_text_runs_status_check CHECK (status IN ('queued', 'running', 'done', 'stopped', 'failed')),
                 CONSTRAINT ai_text_runs_run_check CHECK (run > 0),

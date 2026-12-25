@@ -8,7 +8,10 @@ use App\Modules\Admin\Support\Ai\AiTextRuns;
 use App\Modules\Admin\Support\Ai\AiTextSource;
 use App\Modules\Admin\Support\Ai\AiTextSubject;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\EntryProseBody;
+use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\AiGateway;
@@ -25,9 +28,12 @@ use App\Modules\Shared\Ai\Editing\PassageKind;
 use App\Modules\Shared\Ai\Editing\TextEditorException;
 use App\Modules\Shared\Ai\Editing\TextEditorFailure;
 use App\Modules\Shared\Ai\Editing\TextVerdict;
+use App\Modules\Shared\Ai\Writing\PostBlock;
+use App\Modules\Shared\Ai\Writing\PostBlockKind;
 use App\Modules\Shared\Contracts\TextEditor;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -109,13 +115,54 @@ function atxrOn(Closure $do, int $site = 1): mixed
     }
 }
 
-function atxrSwitch(bool $on, int $site = 1, string $key = 'ai.write_post'): void
+/** Give or take a feature, seen by whoever reads it anew: for use while a job runs. */
+function atxrFeature(bool $on, int $site = 1, string $key = 'ai.write_post'): void
 {
     DB::connection('pgsql_admin')->table('site_features')->upsert(
         [['site_id' => $site, 'feature_key' => $key, 'value' => json_encode($on), 'created_at' => now(), 'updated_at' => now()]],
         ['site_id', 'feature_key'], ['value', 'updated_at'],
     );
+}
+
+function atxrSwitch(bool $on, int $site = 1, string $key = 'ai.write_post'): void
+{
+    atxrFeature($on, $site, $key);
     app()->forgetScopedInstances();
+}
+
+/** File the post in a new category that the section $key is made of. */
+function atxrFile(int $entry, string $key): void
+{
+    app(Tenancy::class)->enter(1, function () use ($entry, $key): void {
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        ContentSection::query()->create(['key' => $key, 'label' => 'Mục', 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 1]);
+        Entry::query()->findOrFail($entry)->assignCategories([$category->id]);
+    });
+}
+
+/** A draft of the panel of the person, for the post, with one paragraph under one heading. */
+function atxrDraft(User $user, int $entry): AiPostDraft
+{
+    return app(Tenancy::class)->enter(1, function () use ($user, $entry): AiPostDraft {
+        $draft = new AiPostDraft(['ulid' => (string) Str::ulid(), 'site_id' => 1, 'user_id' => $user->id, 'entry_id' => $entry, 'locale' => 'vi']);
+        $draft->put(['status' => 'done', 'step' => 'finish', 'brief' => []]);
+
+        return $draft;
+    });
+}
+
+/** Start an edit of the whole text of the draft, as its panel holds it. */
+function atxrStartDraft(User $user, AiPostDraft $draft, mixed $saw = null): array
+{
+    $rows = [['heading' => 'Mục một', 'blocks' => [new PostBlock(PostBlockKind::Paragraph, text: 'đoạn hai cũ')]]];
+
+    return atxrOn(fn (AiTextRuns $d): array => $d->start($user, AiTextSubject::draft($draft->id, $draft->ulid, 'vi'), AiTextSource::draft($rows), [new AiTextJob(EditInstruction::Polish)], $saw));
+}
+
+/** The jobs queued for the run $id, the newest last. @return list<EditTextStep> */
+function atxrQueued(int $id): array
+{
+    return Queue::pushed(EditTextStep::class)->filter(static fn (EditTextStep $job): bool => $job->runId === $id)->values()->all();
 }
 
 function atxrEntry(int $site = 1, string $type = 'post'): int
@@ -148,11 +195,11 @@ function atxrWork(int $most = 50): int
 }
 
 /** Start the jobs of $what over the text; the answer of the door. */
-function atxrStart(User $user, int $entry, array $what = [EditInstruction::Intro, EditInstruction::Polish], mixed $saw = null, string $html = ATR_HTML): array
+function atxrStart(User $user, int $entry, array $what = [EditInstruction::Intro, EditInstruction::Polish], mixed $saw = null, string $html = ATR_HTML, int $site = 1): array
 {
     $jobs = array_map(static fn (EditInstruction $one): AiTextJob => new AiTextJob($one, words: $one->needsWords() ? 40 : 0), $what);
 
-    return atxrOn(fn (AiTextRuns $d): array => $d->start($user, AiTextSubject::entry($entry, 'vi'), AiTextSource::written($html), $jobs, $saw));
+    return atxrOn(fn (AiTextRuns $d): array => $d->start($user, AiTextSubject::entry($entry, 'vi'), AiTextSource::written($html), $jobs, $saw), $site);
 }
 
 function atxrView(User $user, int $entry, string $kind = 'edit'): ?array
@@ -203,7 +250,7 @@ it('runs its jobs part by part, charges what it stores, and asks with no transac
     $price = atxrOn(fn (AiTextRuns $d): array => $d->price(AiTextSource::written(ATR_HTML), [new AiTextJob(EditInstruction::Intro), new AiTextJob(EditInstruction::Polish)], 'vi'));
     $view = atxrStart($this->user, $this->entry)['run'];
     // 4 words of opening, then 2 + 3 + 3, six AI words each
-    expect($price)->toBe(['most' => 72, 'jobs' => ['intro' => 24, 'polish' => 48]])
+    expect($price)->toBe(['most' => 72, 'jobs' => ['intro' => 24, 'polish' => 48], 'why' => [], 'too_long' => []])
         ->and($view)->toMatchArray(['status' => 'queued', 'most' => 72, 'words_charged' => 0, 'changes' => []]);
     atxrWork();
     $view = atxrView($this->user, $this->entry);
@@ -362,14 +409,23 @@ it('asks again before every part who may and whether the website has it', functi
         'trash' => $admin->table('entries')->where('id', $this->entry)->update(['deleted_at' => now()]),
         'suspended' => $admin->table('sites')->where('id', 1)->update(['status' => $change]),
         'schedule' => $admin->table('entries')->where('id', $this->entry)->update(['status' => 'scheduled', 'published_at' => now()->addDay()]),
-        'section' => app(Tenancy::class)->enter(1, function (): void {
+        'section' => (function (): void {
             config(['tenancy.writes_by_plan' => true]);
             atxrSwitch(true, key: 'sections.news');
-            $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
-            ContentSection::query()->create(['key' => 'news', 'label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 1]);
-            Entry::query()->findOrFail($this->entry)->assignCategories([$category->id]);
+            atxrFile($this->entry, 'news');
             atxrSwitch(false, key: 'sections.news');
-        }),
+        })(),
+        'legal' => atxrFile($this->entry, LegalDocumentSection::KEY),
+        'waiting' => (function () use ($admin): void {
+            atxrFile($this->entry, 'posts');
+            $admin->table('entries')->where('id', $this->entry)->update(['status' => 'published', 'published_at' => now()->subHour()]);
+            app(Tenancy::class)->enter(1, function (): void {
+                app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+                EntryDraft::query()->create(['entry_id' => $this->entry, 'workflow_state' => 'pending', 'content' => ['v' => 1, 'locales' => ['vi' => ['title' => 'Bản sửa']]]]);
+            });
+        })(),
+        'category' => $admin->table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $this->user->id, 'taxonomy_id' => app(Tenancy::class)->enter(1,
+            fn (): int => Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0])->id)]),
     };
     app(TeamContext::class)->forget();
     atxrWork();
@@ -378,7 +434,7 @@ it('asks again before every part who may and whether the website has it', functi
         ->and(atxrUsed())->toBe(6)
         // the take asks the same
         ->and(atxrOn(fn (AiTextRuns $d): array => $d->take($this->user->fresh(), $view['ulid'], atxrRow()->run, AiTextSource::written(ATR_HTML))))->toMatchArray(['ok' => false, 'code' => $code]);
-})->with([['feature', 'plan'], ['service', 'off'], ['role', 'right'], ['trash', 'right'], ['suspended', 'site'], ['schedule', 'scheduled_later'], ['section', 'section']]);
+})->with([['feature', 'plan'], ['service', 'off'], ['role', 'right'], ['trash', 'right'], ['suspended', 'site'], ['schedule', 'scheduled_later'], ['section', 'section'], ['legal', 'legal'], ['waiting', 'change_locked'], ['category', 'right']]);
 
 it('starts nothing without the plan, the right or enough words, and takes a page as well as a post', function (): void {
     aiWordsPlan(71);
@@ -446,7 +502,7 @@ it('asks the question of a check free of charge, once for a text, and four times
     expect($this->editor->asked)->toHaveCount(4);
 });
 
-it('runs a job that finds nothing free of charge, three times a day', function (): void {
+it('runs a short job that finds nothing free of charge, three times a day', function (): void {
     $this->editor->answer = fn (EditRequest $r): EditedText => new EditedText([], array_keys($r->asked()));
     for ($i = 0; $i < 3; $i++) {
         expect(atxrStart($this->user, $this->entry, [EditInstruction::Polish], atxrView($this->user, $this->entry))['ok'])->toBeTrue();
@@ -477,13 +533,8 @@ it('is settled when nobody comes back, readable for seven days, then deleted; an
 });
 
 it('runs over a draft of the panel by the rights of the post it is for, and only its person\'s', function (): void {
-    $draft = app(Tenancy::class)->enter(1, function (): int {
-        $draft = new AiPostDraft(['ulid' => (string) Str::ulid(), 'site_id' => 1, 'user_id' => $this->user->id, 'entry_id' => $this->entry, 'locale' => 'vi']);
-        $draft->put(['status' => 'done', 'step' => 'finish', 'brief' => []]);
-
-        return $draft->id;
-    });
-    $why = fn (User $who): ?string => atxrOn(fn (AiTextRuns $d): ?string => $d->refusal($who, AiTextSubject::draft($draft, 'vi')));
+    $draft = atxrDraft($this->user, $this->entry);
+    $why = fn (User $who): ?string => atxrOn(fn (AiTextRuns $d): ?string => $d->refusal($who, AiTextSubject::draft($draft->id, $draft->ulid, 'vi')));
     expect($why($this->user))->toBeNull()->and($why(atxrMember()))->toBe('right');
     DB::connection('pgsql_admin')->table('entries')->where('id', $this->entry)->update(['deleted_at' => now()]);
     expect($why($this->user))->toBe('right');
@@ -511,4 +562,218 @@ it('ends within the time its queue waits for it, longer than its slot lasts', fu
         ->and($job->timeout)->toBeGreaterThan(max(AiGateway::lockSeconds(AiTask::Rewrite), AiGateway::lockSeconds(AiTask::Check)))
         ->and(config('horizon.environments.production.supervisor-ai.maxProcesses'))->toBe(AiGateway::platform(AiTask::WritePost) + AiGateway::platform(AiTask::Rewrite))
         ->and(serialize($job))->not->toContain('mới');
+});
+
+it('neither stores nor charges a text a reader cannot tell from the old one', function (): void {
+    $this->editor->answer = fn (EditRequest $r): EditedText => new EditedText([
+        new EditedPassage(1, EditPlace::Instead, PassageKind::Text, 'Công ty An & Bình bán sơn nước'),
+        new EditedPassage(2, EditPlace::Instead, PassageKind::Text, 'Giá "tốt" cho <b>bạn</b>'),
+    ]);
+    atxrStart($this->user, $this->entry, [EditInstruction::Polish], html: '<p>Công ty An &amp; Bình bán sơn nước</p><p>Giá&nbsp;&quot;tốt&quot; cho <b>bạn</b></p>');
+    atxrWork();
+
+    expect(atxrView($this->user, $this->entry))->toMatchArray(['status' => 'done', 'words_charged' => 0, 'changes' => []])
+        ->and(atxrView($this->user, $this->entry)['jobs'][0]['state'])->toBe('nothing')
+        ->and(atxrUsed())->toBe(0)->and(atxrEvents())->toBe(['rewrite ok 0']);
+});
+
+it('counts every part that finds nothing when it happens, for its own job, and lets a long text be gone over three times', function (string $end): void {
+    config(['bs-ai.rewrite.limits.words' => 4]);   // four parts, one passage each
+    $this->editor->answer = fn (EditRequest $r): EditedText => new EditedText([], array_keys($r->asked()));
+    for ($round = 0; $round < 4; $round++) {
+        $run = atxrStart($this->user, $this->entry, [EditInstruction::Polish], atxrView($this->user, $this->entry));
+        expect($run['ok'])->toBeTrue();
+        // three of the four find nothing: the last is stopped before its turn, or the first fails at the provider
+        $this->editor->during = $end === 'stop' ? null : function (): void {
+            $this->editor->during = null;
+            throw new TextEditorException(TextEditorFailure::Unusable);
+        };
+        atxrWork($end === 'stop' ? 3 : 4);
+        if ($end === 'stop') {
+            atxrOn(fn (AiTextRuns $d): array => $d->stop($this->user, $run['run']['ulid'], $run['run']['run']));
+            atxrWork();   // the job of the part stopped before its turn does nothing
+        }
+    }
+    $view = atxrView($this->user, $this->entry);
+
+    expect(atxrStart($this->user, $this->entry, [EditInstruction::Polish], $view))->toMatchArray(['ok' => false, 'code' => 'repeats', 'job' => 'polish'])
+        // what is left of the run is no repetition
+        ->and(atxrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $view['run']))['ok'])->toBeTrue()
+        ->and(atxrUsed())->toBe(0);
+    atxrWork();
+    // another job over the same text has a count of its own
+    expect(atxrStart($this->user, $this->entry, [EditInstruction::Rewrite], atxrView($this->user, $this->entry))['ok'])->toBeTrue();
+})->with(['stop', 'fail']);
+
+it('leaves the slot to somebody who waits, on another website or on this one, and goes on at once when nobody does', function (int $site): void {
+    config(['bs-ai.rewrite.limits.words' => 4]);
+    atxrSwitch(true, $site);
+    atxrStart($this->user, $this->entry, [EditInstruction::Polish]);
+    $mine = (int) atxrRow()->id;
+    expect(atxrStart(atxrMember($site), atxrEntry($site), [EditInstruction::Intro], site: $site)['ok'])->toBeTrue();
+    $theirs = Queue::pushed(EditTextStep::class)->last();
+    $this->editor->during = function () use ($theirs): void {
+        $this->editor->during = null;
+        app()->call([$theirs, 'handle']);   // their turn comes while mine runs: no slot
+    };
+    atxrJob(atxrQueued($mine)[0]);
+    $back = atxrQueued($theirs->runId);
+    expect($back)->toHaveCount(2)->and($back[1]->delay)->toBeGreaterThanOrEqual(8)->toBeLessThanOrEqual(13)
+        ->and(atxrQueued($mine)[1]->step)->toBe(1)->and(atxrQueued($mine)[1]->delay)->toBeGreaterThan(13);
+
+    atxrJob($back[1]);                       // they have the slot, and wait no more
+    atxrJob(atxrQueued($mine)[1]);
+    expect(atxrQueued($mine)[2]->step)->toBe(2)->and(atxrQueued($mine)[2]->delay)->toBeNull()
+        ->and($this->editor->asked)->toBe(['polish', 'intro', 'polish']);
+})->with(['another website' => 2, 'another person of this one' => 1]);
+
+it('asks once more after the call who may, and then neither stores nor charges', function (string $change, string $code): void {
+    if ($change === 'section') {
+        config(['tenancy.writes_by_plan' => true]);
+        atxrSwitch(true, key: 'sections.news');
+        atxrFile($this->entry, 'news');
+    }
+    atxrStart($this->user, $this->entry);
+    $admin = DB::connection('pgsql_admin');
+    // while the AI writes: the job asked all of this before its call and may remember it
+    $this->editor->during = fn () => match ($change) {
+        'plan' => atxrFeature(false),
+        'section' => atxrFeature(false, key: 'sections.news'),
+        'trash' => $admin->table('entries')->where('id', $this->entry)->update(['deleted_at' => now()]),
+        'role' => $admin->table('model_has_roles')->where('model_id', $this->user->id)->delete(),
+    };
+    atxrWork();
+
+    expect($this->editor->asked)->toBe(['intro'])->and(atxrUsed())->toBe(0)
+        ->and(atxrRow())->status->toBe('failed')->error_code->toBe($code)->results->toBe('[]')->words_charged->toBe(0)
+        ->and(atxrEvents())->toBe(['rewrite skipped 0 '.$code])
+        ->and(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
+})->with([['plan', 'plan'], ['section', 'section'], ['trash', 'right'], ['role', 'right']]);
+
+it('edits a draft of the panel and keeps it as long as its run', function (): void {
+    $draft = atxrDraft($this->user, $this->entry);
+    $soon = fn () => DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)->update(['expires_at' => now()->addHour()]);
+    $left = fn (): bool => DB::connection('pgsql_admin')->selectOne('select d.expires_at >= r.expires_at - interval \'1 second\' as kept from ai_text_runs r join ai_post_drafts d on d.id = r.draft_id')->kept;
+    $soon();
+    expect(atxrStartDraft($this->user, $draft)['ok'])->toBeTrue()->and($left())->toBeTrue();
+    $soon();
+    atxrWork();
+    $view = atxrOn(fn (AiTextRuns $d): ?array => $d->open($this->user, AiTextSubject::draft($draft->id, $draft->ulid, 'vi')));
+
+    expect($left())->toBeTrue()->and($view)->toMatchArray(['status' => 'done', 'words_charged' => 12])
+        ->and(array_column($view['changes'], 'now'))->toBe(['mới1', 'mới2']);
+});
+
+it('answers changed for a run whose draft was started over: before a part, before a charge, when shown and when taken', function (string $when): void {
+    $draft = atxrDraft($this->user, $this->entry);
+    $view = atxrStartDraft($this->user, $draft)['run'];
+    $new = (string) Str::ulid();
+    $over = fn () => DB::connection('pgsql_admin')->table('ai_post_drafts')->where('id', $draft->id)->update(['ulid' => $new]);
+    if ($when === 'during') {
+        $this->editor->during = $over;
+    } elseif ($when === 'waiting') {
+        $over();
+    }
+    atxrWork();
+    if ($when === 'landed') {
+        $over();
+    } else {
+        expect(atxrRow())->status->toBe('failed')->error_code->toBe('changed')->results->toBe('[]');
+    }
+    $shown = atxrOn(fn (AiTextRuns $d): ?array => $d->open($this->user, AiTextSubject::draft($draft->id, $new, 'vi')));
+
+    expect($this->editor->asked)->toHaveCount($when === 'waiting' ? 0 : 1)->and(atxrUsed())->toBe($when === 'landed' ? 12 : 0)
+        ->and($shown)->toMatchArray(['status' => 'failed', 'error' => 'changed', 'changes' => []])
+        ->and(atxrOn(fn (AiTextRuns $d): array => $d->take($this->user, $view['ulid'], $view['run'], AiTextSource::draft([])))['code'])->toBe('changed')
+        ->and(atxrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $view['run']))['code'])->toBe('changed')
+        ->and(atxrStartDraft($this->user, $draft)['code'])->toBe('changed');
+    // the new text starts over what was shown of the old one
+    $draft->ulid = $new;
+    $this->editor->during = null;
+    expect(atxrStartDraft($this->user, $draft, AiTextRuns::state($shown))['ok'])->toBeTrue();
+})->with(['waiting', 'during', 'landed']);
+
+it('puts a paid ending behind the text it put in itself, and names a text given back since', function (): void {
+    atxrStart($this->user, $this->entry, [EditInstruction::Polish, EditInstruction::Outro]);
+    atxrWork();
+    $view = atxrView($this->user, $this->entry);
+    $keep = fn (string $what, bool $kept): array => atxrOn(fn (AiTextRuns $d): array => $d->keep($this->user, $view['ulid'], $view['run'], $what, $kept));
+    $keep('outro', false);
+    $form = atxrTake($this->user, $view, ATR_HTML)['source']->html;
+    expect($form)->toBe('<p>mới1</p><h2>mới2</h2><p>mới3</p><p>mới4</p>');
+
+    $keep('outro', true);
+    $keep('0', false);
+    $again = atxrTake($this->user, $view, $form);
+    expect($again['source']->html)->toBe($form.'<p>mới4</p>')
+        ->and($again)->toMatchArray(['put' => ['4'], 'there' => ['0', '1', '2', '3'], 'left' => []]);
+});
+
+it('starts what fits, names the passage too long for a call, and has a code for a job of such passages alone', function (): void {
+    config(['bs-ai.rewrite.limits.words' => 4]);
+    $long = '<p>một hai ba bốn năm</p>';
+    expect(atxrStart($this->user, $this->entry, [EditInstruction::Polish], html: $long))->toMatchArray(['ok' => false, 'code' => 'too_long', 'job' => 'polish'])
+        ->and(atxrOn(fn (AiTextRuns $d): array => $d->price(AiTextSource::written($long), [new AiTextJob(EditInstruction::Polish)], 'vi')))
+        ->toBe(['most' => 0, 'jobs' => ['polish' => 0], 'why' => ['polish' => 'too_long'], 'too_long' => ['polish' => ['0']]]);
+    expect(atxrStart($this->user, $this->entry, [EditInstruction::Polish], html: $long.'<p>sáu bảy</p>')['run']['jobs'][0])->toMatchArray(['most' => 12, 'too_long' => ['0']]);
+});
+
+it('sees a worker lost during a call once its slot has ended, and runs the part again', function (): void {
+    $view = atxrStart($this->user, $this->entry, [EditInstruction::Intro])['run'];
+    $since = fn (int $seconds) => DB::connection('pgsql_admin')->table('ai_text_runs')->update(['status' => 'running', 'step_started_at' => now()->subSeconds($seconds)]);
+    $again = fn (): array => atxrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $view['run']));
+    $since(AiGateway::lockSeconds(AiTask::Rewrite) - 30);
+    expect(atxrView($this->user, $this->entry)['status'])->toBe('running')->and($again()['code'])->toBe('one');
+    $since(AiGateway::lockSeconds(AiTask::Rewrite) + 5);
+    expect(atxrView($this->user, $this->entry))->toMatchArray(['status' => 'failed', 'error' => 'fault'])
+        ->and(atxrView($this->user, $this->entry)['jobs'][0]['state'])->toBe('left')->and($again()['ok'])->toBeTrue();
+    atxrWork();
+    expect(atxrView($this->user, $this->entry)['status'])->toBe('done')->and(atxrUsed())->toBe(6);
+});
+
+it('stores and charges nothing when the words it held are about to run out of time', function (): void {
+    atxrStart($this->user, $this->entry, [EditInstruction::Intro]);
+    $this->editor->during = fn () => DB::connection('pgsql_admin')->table('ai_usage_holds')->update(['expires_at' => now()->addSeconds(30)]);
+    atxrWork();
+    expect(atxrRow())->status->toBe('failed')->error_code->toBe('expired')->results->toBe('[]')
+        ->and(atxrUsed())->toBe(0);
+});
+
+it('asks nothing while the website is paused, and gives up after half an hour without a turn', function (): void {
+    $view = atxrStart($this->user, $this->entry, [EditInstruction::Intro])['run'];
+    $slot = app(AiGateway::class)->acquire(AiTask::Rewrite, 2, 'other');
+    expect($slot)->not->toBeNull();
+    $id = (int) atxrRow()->id;
+    atxrJob(new EditTextStep(1, $id, 1, 0, now()->subSeconds(EditTextStep::WAIT_SECONDS - 60)->getTimestamp()));
+    expect(atxrRow()->status)->toBe('queued');
+    atxrJob(new EditTextStep(1, $id, 1, 0, now()->subSeconds(EditTextStep::WAIT_SECONDS + 1)->getTimestamp()));
+    expect(atxrRow())->status->toBe('failed')->error_code->toBe('busy');
+    $slot->release();
+
+    for ($i = 0; $i < 5; $i++) {
+        app(AiGateway::class)->failed(AiTask::Rewrite, 1);
+    }
+    atxrOn(fn (AiTextRuns $d): array => $d->again($this->user, $view['ulid'], $view['run']));
+    atxrJob(Queue::pushed(EditTextStep::class)->last());
+    expect(atxrRow())->status->toBe('failed')->error_code->toBe('paused')
+        ->and($this->editor->asked)->toBe([])->and(atxrUsed())->toBe(0);
+});
+
+it('edits the text of a layout in its block', function (): void {
+    $page = atxrEntry(type: 'page');
+    $blocks = [['id' => 'abcdefgh', 'type' => EntryProseBody::TYPE, 'props' => ['html' => '<p>một hai ba</p>']]];
+    $subject = AiTextSubject::entry($page, 'vi');
+    $this->editor->answer = fn (EditRequest $r): EditedText => new EditedText([new EditedPassage(array_key_first($r->asked()), EditPlace::Instead, PassageKind::Text, '<p>bốn năm</p>')]);
+    expect(atxrOn(fn (AiTextRuns $d): array => $d->start($this->user, $subject, AiTextSource::layout($blocks), [new AiTextJob(EditInstruction::Polish)]))['ok'])->toBeTrue();
+    atxrWork();
+    $view = atxrView($this->user, $page);
+    $taken = atxrOn(fn (AiTextRuns $d): array => $d->take($this->user, $view['ulid'], $view['run'], AiTextSource::layout($blocks)));
+
+    expect($view)->toMatchArray(['status' => 'done', 'words_charged' => 12])->and($view['changes'][0])->toMatchArray(['was' => 'một hai ba', 'now' => 'bốn năm'])
+        ->and($taken['put'])->toBe(['0'])->and($taken['source']->blocks[0]['props']['html'])->toBe('<p>bốn năm</p>');
+});
+
+it('starts nothing in a language the website has off', function (): void {
+    expect(atxrOn(fn (AiTextRuns $d): array => $d->start($this->user, AiTextSubject::entry($this->entry, 'fr'), AiTextSource::written(ATR_HTML), [new AiTextJob(EditInstruction::Intro)]))['code'])->toBe('language')
+        ->and(atxrRow())->toBeNull();
 });

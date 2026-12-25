@@ -11,11 +11,11 @@ use App\Modules\Cms\Support\EntryPassages;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\Checks\Passage;
-use App\Modules\Shared\Ai\Checks\PassageChange;
 use App\Modules\Shared\Ai\Editing\CheckRequest;
 use App\Modules\Shared\Ai\Editing\EditInstruction;
 use App\Modules\Shared\Ai\Editing\EditLimits;
 use App\Modules\Shared\Ai\Editing\EditText;
+use App\Modules\Shared\Ai\Writing\PostStorageException;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -38,9 +38,12 @@ use Throwable;
  *    website's is answered as one that is not there. Starting, going on, every part and taking ask refusal():
  *    AI is on, the website is open, its plan has the feature, the person may edit that entry, and the entry takes
  *    a text now. Reading, stopping, keeping and giving back ask only that the person may still edit it.
+ *  - Of a draft of the panel: a run is over the text it was started from. A draft started over is another text (it
+ *    has another ulid), and the run of the one before answers `changed`: nothing goes on, is charged or is taken,
+ *    and its view says so without its texts. The draft is kept as long as its run (AiPostDraft::keepOn).
  *  - One run of a kind is under way per person and website. One text keeps its newest run of a kind.
  *  - Every change is one transaction under two locks, in the order of AiPostDrafts: one per person and website,
- *    then the run's row. It names the run the person was looking at; when that went on, nothing is done.
+ *    then the run's row (before it the draft's, of a run over one). It names the run the person was looking at; when that went on, nothing is done.
  *  - Answers are codes, never sentences: those of AiEntryRights, and CODES. A View holds raw strings of the
  *    customer and of the AI: whoever prints them escapes them. It holds no number of the database.
  *
@@ -49,7 +52,7 @@ use Throwable;
  * @phpstan-import-type Job from AiTextRun
  * @phpstan-import-type Change from AiTextRun
  *
- * @phpstan-type JobView array{key: string, state: string, error: string, most: int, charged: int}
+ * @phpstan-type JobView array{key: string, state: string, error: string, most: int, charged: int, too_long: list<string>}
  * @phpstan-type ChangeView array{key: string, job: string, added: bool, heading: bool, was: string, now: string, words: int, to_read: list<string>, lost: list<string>, kept: bool}
  * @phpstan-type View array{ulid: string, run: int, kind: string, status: string, error: string, most: int, words_charged: int, jobs: list<JobView>, changes: list<ChangeView>, verdict: array<string, mixed>|null, expires_at: string}
  * @phpstan-type Result array{ok: bool, code: string, job: string|null, run: View|null}
@@ -59,12 +62,13 @@ final readonly class AiTextRuns
 {
     /**
      * The codes beside those of AiEntryRights. Of a refusal: one (another run is under way), quota, repeats (asked
-     * as often as a day allows), nothing (a job, named, has nothing to do or does not fit), twice (a job is named
-     * twice), refused (the text cannot be stored or asked about), changed (the run went on, or there is none).
-     * Of a run that rests: quota, paused, busy (no turn in time), fault, expired, unreadable, repeats, off. Of a
-     * failed job: answer (no usable answer), refused.
+     * as often as a day allows; a job is named), nothing (a job, named, has nothing to do), too_long (what a job,
+     * named, is for is longer than one call takes), twice (a job is named twice), refused (the text cannot be
+     * stored or asked about), changed (the run went on, there is none, or its draft was started over).
+     * Of a run that rests: quota, paused, busy (no turn in time), fault, expired, unreadable, repeats, off, changed
+     * (its draft was started over). Of a failed job: answer (no usable answer), refused.
      */
-    public const array CODES = ['one', 'quota', 'repeats', 'nothing', 'twice', 'refused', 'changed', 'paused', 'busy', 'fault', 'expired', 'unreadable', 'answer'];
+    public const array CODES = ['one', 'quota', 'repeats', 'nothing', 'too_long', 'twice', 'refused', 'changed', 'paused', 'busy', 'fault', 'expired', 'unreadable', 'answer'];
 
     /** The entry types whose text may be edited. */
     private const array TYPES = ['post', 'page'];
@@ -72,11 +76,11 @@ final readonly class AiTextRuns
     /** Questions about one text a day: the first and three more. */
     private const int CHECKS_A_DAY = 4;
 
-    /** Jobs over one text a day that came back with nothing: free to the customer, not to the platform. */
+    /** How often a day a job may go over the whole of one text and find nothing: free to the customer, not to the platform. */
     private const int EMPTY_A_DAY = 3;
 
     /** What is stored of a run, less the text it was started from: that one is read by its steps alone. */
-    private const array SHOWN = ['id', 'ulid', 'site_id', 'user_id', 'entry_id', 'draft_id', 'locale', 'kind', 'status', 'run', 'step', 'step_started_at', 'error_code', 'words_charged', 'jobs', 'results', 'expires_at'];
+    private const array SHOWN = ['id', 'ulid', 'site_id', 'user_id', 'entry_id', 'draft_id', 'draft_ulid', 'locale', 'kind', 'status', 'run', 'step', 'step_started_at', 'error_code', 'words_charged', 'jobs', 'results', 'expires_at'];
 
     public function __construct(private AiEntryRights $rights, private AiWordQuota $quota, private EntryPassages $passages) {}
 
@@ -87,19 +91,24 @@ final readonly class AiTextRuns
     }
 
     /**
-     * The most each job costs in AI words, by its key; 0 for one with nothing to do. No query.
+     * The most each job costs in AI words, by its key; 0 for one that cannot start, with why (`nothing`,
+     * `too_long`). `too_long`: the places of the passages a job leaves out, by its key. No query.
      *
      * @param  list<AiTextJob>  $jobs
-     * @return array{most: int, jobs: array<string, int>}
+     * @return array{most: int, jobs: array<string, int>, why: array<string, string>, too_long: array<string, list<string>>}
      */
     public function price(AiTextSource $source, array $jobs, string $locale): array
     {
-        $most = [];
-        foreach (AiTextPlan::of($jobs, $source->passages($this->passages), $source->shape, $locale, EditLimits::configured(AiTask::Rewrite)) as $i => $parts) {
-            $most[$jobs[$i]->key()] = array_sum(array_column($parts, 'held'));
+        $passages = $source->passages($this->passages);
+        $most = $why = $tooLong = [];
+        foreach (AiTextPlan::of($jobs, $passages, $source->shape, $locale, EditLimits::configured(AiTask::Rewrite)) as $i => $plan) {
+            $key = $jobs[$i]->key();
+            $most[$key] = array_sum(array_column($plan['parts'], 'held'));
+            $why[$key] = $plan['why'];
+            $tooLong[$key] = self::placesOf($passages, $plan['too_long']);
         }
 
-        return ['most' => array_sum($most), 'jobs' => $most];
+        return ['most' => array_sum($most), 'jobs' => $most, 'why' => array_filter($why, static fn (string $code): bool => $code !== ''), 'too_long' => array_filter($tooLong, static fn (array $places): bool => $places !== [])];
     }
 
     /**
@@ -117,13 +126,14 @@ final readonly class AiTextRuns
         if ($why !== null) {
             return self::refuse($why);
         }
+        $passages = $source->passages($this->passages);
         $stored = [];
-        foreach (AiTextPlan::of($jobs, $source->passages($this->passages), $source->shape, $subject->locale, EditLimits::configured(AiTask::Rewrite)) as $i => $parts) {
+        foreach (AiTextPlan::of($jobs, $passages, $source->shape, $subject->locale, EditLimits::configured(AiTask::Rewrite)) as $i => $plan) {
             $key = $jobs[$i]->key();
-            if ($parts === [] || in_array($key, array_column($stored, 'key'), true)) {
-                return self::refuse($parts === [] ? 'nothing' : 'twice', job: $key);
+            if ($plan['parts'] === [] || in_array($key, array_column($stored, 'key'), true)) {
+                return self::refuse($plan['parts'] === [] ? $plan['why'] : 'twice', job: $key);
             }
-            $stored[] = ['key' => $key, 'ask' => $jobs[$i]->toStorage(), 'parts' => array_map(self::waiting(...), $parts)];
+            $stored[] = ['key' => $key, 'ask' => $jobs[$i]->toStorage(), 'parts' => array_map(self::waiting(...), $plan['parts']), 'too_long' => self::placesOf($passages, $plan['too_long'])];
         }
 
         return $stored === [] ? self::refuse('nothing') : $this->begin($user, $subject, AiTextRun::EDIT, $source, $stored, $saw);
@@ -150,20 +160,21 @@ final readonly class AiTextRuns
         }
         $part = self::waiting(['read' => [], 'change' => [], 'words' => 0, 'held' => 0]);
 
-        return $this->begin($user, $subject, AiTextRun::CHECK, $source, [['key' => AiTextRun::CHECK, 'ask' => $ask, 'parts' => [$part]]], $saw);
+        return $this->begin($user, $subject, AiTextRun::CHECK, $source, [['key' => AiTextRun::CHECK, 'ask' => $ask, 'parts' => [$part], 'too_long' => []]], $saw);
     }
 
     /**
      * The person's run over the text, as the screen shows it: one read of the run beside the rights. Null: there
-     * is none, or the text is no longer theirs to edit.
+     * is none, or the text is no longer theirs to edit. One over a draft started over since says `changed`.
      *
      * @return View|null
      */
     public function open(User $user, AiTextSubject $subject, string $kind = AiTextRun::EDIT): ?array
     {
-        $run = $this->editRefusal($user, $subject) === null ? $this->find($user, $subject, $kind) : null;
+        $why = $this->editRefusal($user, $subject);
+        $run = $why === null || $why === 'changed' ? $this->find($user, $subject, $kind) : null;
 
-        return $run === null ? null : $this->view($run);
+        return $run === null ? null : $this->view($run, gone: $why !== null || $run->draft_ulid !== $subject->draftUlid);
     }
 
     /**
@@ -185,14 +196,15 @@ final readonly class AiTextRuns
     }
 
     /**
-     * Run what failed or was left again: of the job $key, or of every job. What came in stands.
+     * Run what failed or was left again: of the job $key, or of every job. What came in stands, a part that found
+     * nothing too, so the day's limit of those is not asked here; that of the questions is.
      *
      * @return Result
      */
     public function again(User $user, string $ulid, int $run, ?string $key = null): array
     {
         return $this->change($user, $ulid, $run, function (AiTextRun $row) use ($user, $key): array {
-            $why = $this->refusal($user, $row->subject(), $row->task()) ?? ($row->isBusy() || $this->anotherRuns($user, $row->kind, $row) ? 'one' : null) ?? $this->tooOften($row->subject(), $row->kind);
+            $why = $this->refusal($user, $row->subject(), $row->task()) ?? ($row->isBusy() || $this->anotherRuns($user, $row->kind, $row) ? 'one' : null) ?? ($row->kind === AiTextRun::CHECK ? $this->tooOften($row->subject(), $row->kind) : null);
             if ($why !== null) {
                 return self::refuse($why, $this->view($row));
             }
@@ -247,16 +259,17 @@ final readonly class AiTextRuns
 
     /**
      * $form, the text as the form holds it now, with every kept text of the run put in: `put`, what went in;
-     * `there`, what it holds already, so taking twice changes nothing; `left`, what was not touched and why
-     * (`changed`: its passage was changed since, else a PassageRefusal). A passage that only moved is found by
-     * its mark. Nothing is stored, and the run stays, so a form closed without saving loses no text.
+     * `there`, what it holds already, so taking twice changes nothing (a text given back after it was taken is
+     * named here: the form still has it, and only the person takes it out); `left`, what was not touched and why
+     * (`changed`: its passage was changed since, else a PassageRefusal). How a passage is found: AiTextPlacing.
+     * Nothing is stored, and the run stays, so a form closed without saving loses no text.
      *
      * @return Taken
      */
     public function take(User $user, string $ulid, int $run, AiTextSource $form): array
     {
         $no = static fn (string $code): array => ['ok' => false, 'code' => $code, 'source' => $form, 'put' => [], 'there' => [], 'left' => []];
-        $row = $this->own($user, $ulid)->where('kind', AiTextRun::EDIT)->first(self::SHOWN);
+        $row = $this->own($user, $ulid)->where('kind', AiTextRun::EDIT)->first([...self::SHOWN, 'source']);
         if ($row?->run !== $run) {
             return $no('changed');
         }
@@ -264,32 +277,15 @@ final readonly class AiTextRuns
         if ($why !== null) {
             return $no($why);
         }
-        $now = $form->passages($this->passages);
-        $lines = self::lines($now);
-        $changes = $keys = $there = $left = [];
-        foreach (self::inOrder($row->results) as $key => $change) {
-            $at = self::whereIs($now, $change['place'], $change['mark']);
-            $news = self::linesOf($change['now']);
-            $adds = $change['action'] !== 'replace';
-            $behind = $at === null ? $lines : ($adds ? self::lines(array_slice($now, $at + 1, 2 * count($row->results) + count($news))) : []);
-            if (array_diff($news, $behind) === []) {
-                $there[] = (string) $key;
-            } elseif ($at === null) {
-                $left[] = ['key' => (string) $key, 'why' => 'changed'];
-            } else {
-                $changes[] = $adds
-                    ? PassageChange::insertAfter($now[$at]->place, $change['mark'], $change['text'], $change['markup'])
-                    : PassageChange::replace($now[$at]->place, $change['mark'], $change['text'], $change['markup']);
-                $keys[] = (string) $key;
-            }
-        }
-        [$source, $result] = $form->change($this->passages, $changes);
-        foreach ($result->refused as $refused) {
-            $left[] = ['key' => $keys[$refused['change']], 'why' => $refused['why']->value];
-            unset($keys[$refused['change']]);
+        try {
+            $source = AiTextSource::fromStorage($row->source);
+        } catch (PostStorageException $e) {
+            report($e);
+
+            return $no('unreadable');
         }
 
-        return ['ok' => true, 'code' => '', 'source' => $source, 'put' => array_values($keys), 'there' => $there, 'left' => $left];
+        return ['ok' => true, 'code' => '', ...AiTextPlacing::of($this->passages, $source, $form)->put($row->results)];
     }
 
     /**
@@ -303,11 +299,14 @@ final readonly class AiTextRuns
         return AiPostDrafts::state($view);
     }
 
-    /** Whether a day's free calls about the text are used up, as a code; `busy` when the count cannot be read. */
-    public function tooOften(AiTextSubject $subject, string $kind): ?string
+    /**
+     * Whether a day's free calls about the text are used up, as a code; `busy` when the count cannot be read. Of a
+     * job: as many of its parts came back with nothing as the text cut in $parts has in EMPTY_A_DAY goes.
+     */
+    public function tooOften(AiTextSubject $subject, string $kind, string $job = '', int $parts = 1): ?string
     {
         try {
-            return RateLimiter::tooManyAttempts(self::counter($subject, $kind), $kind === AiTextRun::CHECK ? self::CHECKS_A_DAY : self::EMPTY_A_DAY) ? 'repeats' : null;
+            return RateLimiter::tooManyAttempts(self::counter($subject, $kind, $job), $kind === AiTextRun::CHECK ? self::CHECKS_A_DAY : self::EMPTY_A_DAY * max(1, $parts)) ? 'repeats' : null;
         } catch (Throwable $e) {
             report($e);
 
@@ -315,11 +314,11 @@ final readonly class AiTextRuns
         }
     }
 
-    /** One more free call about the text today: a question, or a job that came back with nothing. */
-    public function countFree(AiTextSubject $subject, string $kind): void
+    /** One more free call about the text today: a question, or a part of the job $job that came back with nothing. */
+    public function countFree(AiTextSubject $subject, string $kind, string $job = ''): void
     {
         try {
-            RateLimiter::hit(self::counter($subject, $kind), 86400);
+            RateLimiter::hit(self::counter($subject, $kind, $job), 86400);
         } catch (Throwable $e) {
             report($e);
         }
@@ -354,8 +353,12 @@ final readonly class AiTextRuns
         }
 
         return $this->alone($user, function () use ($user, $subject, $kind, $text, $jobs, $saw): array {
+            if (! self::keepsDraft($subject)) {
+                return self::refuse('changed');
+            }
             $row = $this->find($user, $subject, $kind, lock: true);
-            $view = $row === null ? null : $this->view($row);
+            $gone = $row !== null && $row->draft_ulid !== $subject->draftUlid;
+            $view = $row === null ? null : $this->view($row, $gone);
             if ($row?->isBusy() === true || $this->anotherRuns($user, $kind, $row)) {
                 return self::refuse('one', $view);
             }
@@ -363,18 +366,23 @@ final readonly class AiTextRuns
                 return self::refuse('changed', $view);
             }
             // compared as stored: JSONB keeps no order of keys
-            if ($row !== null && $kind === AiTextRun::CHECK && $row->status === AiTextStatus::Done && $row->source == $text && $row->jobs[0]['ask'] == $jobs[0]['ask']) {
+            if ($row !== null && ! $gone && $kind === AiTextRun::CHECK && $row->status === AiTextStatus::Done && $row->source == $text && $row->jobs[0]['ask'] == $jobs[0]['ask']) {
                 return $this->ok($row);
             }
-            $why = $this->tooOften($subject, $kind)
-                ?? ($this->quota->state()['left'] < array_sum(array_map(static fn (array $job): int => array_sum(array_column($job['parts'], 'held')), $jobs)) ? 'quota' : null);
-            if ($why !== null) {
-                return self::refuse($why, $view);
+            foreach ($jobs as $job) {
+                $why = $this->tooOften($subject, $kind, $kind === AiTextRun::EDIT ? $job['key'] : '', count($job['parts']));
+                if ($why !== null) {
+                    return self::refuse($why, $view, $job['key']);
+                }
+            }
+            $short = $this->quota->state()['left'] < array_sum(array_map(static fn (array $job): int => array_sum(array_column($job['parts'], 'held')), $jobs));
+            if ($short) {
+                return self::refuse('quota', $view);
             }
             $next = ($row->run ?? 0) + 1;
             $row ??= new AiTextRun(['site_id' => app(CurrentSite::class)->id(), 'user_id' => $user->id, 'entry_id' => $subject->entryId, 'draft_id' => $subject->draftId, 'locale' => $subject->locale, 'kind' => $kind]);
             $row->put([
-                'ulid' => Str::ulid()->toString(), 'status' => AiTextStatus::Queued, 'run' => $next, 'step' => 0, 'step_started_at' => CarbonImmutable::now(),
+                'ulid' => Str::ulid()->toString(), 'draft_ulid' => $subject->draftUlid, 'status' => AiTextStatus::Queued, 'run' => $next, 'step' => 0, 'step_started_at' => CarbonImmutable::now(),
                 'error_code' => null, 'words_charged' => 0, 'source' => $text, 'jobs' => $jobs, 'results' => [],
             ]);
             EditTextStep::send($row);
@@ -392,17 +400,17 @@ final readonly class AiTextRuns
     private function change(User $user, string $ulid, int $run, callable $do): array
     {
         return $this->alone($user, function () use ($user, $ulid, $run, $do): array {
-            $row = $this->own($user, $ulid)->lockForUpdate()->first();
-            if ($row === null) {
+            $subject = $this->own($user, $ulid)->first(['id', 'entry_id', 'draft_id', 'draft_ulid', 'locale'])?->subject();
+            if ($subject === null) {
                 return self::refuse('changed');
             }
-            $why = $this->editRefusal($user, $row->subject());
+            $why = $this->editRefusal($user, $subject) ?? (self::keepsDraft($subject) ? null : 'changed');
+            if ($why !== null) {
+                return self::refuse($why);
+            }
+            $row = $this->own($user, $ulid)->lockForUpdate()->first();
 
-            return match (true) {
-                $why !== null => self::refuse($why),
-                $row->run !== $run => self::refuse('changed', $this->view($row)),
-                default => $do($row),
-            };
+            return $row?->run === $run ? $do($row) : self::refuse('changed', $row === null ? null : $this->view($row));
         });
     }
 
@@ -421,6 +429,12 @@ final readonly class AiTextRuns
 
             return $do();
         });
+    }
+
+    /** Whether the text is one that may still have a run: any entry's, or a draft not started over, kept as long as its run and locked before the run's row. */
+    private static function keepsDraft(AiTextSubject $subject): bool
+    {
+        return $subject->draftId === null || AiPostDraft::keepOn($subject->draftId, (string) $subject->draftUlid);
     }
 
     /** @return Builder<AiTextRun> */
@@ -453,7 +467,8 @@ final readonly class AiTextRuns
     }
 
     /**
-     * $ask about the entry the text belongs to: of a draft, the post it is for, which may not be saved yet.
+     * $ask about the entry the text belongs to: of a draft, the post it is for, which may not be saved yet;
+     * `changed` when that is a yes and the draft was started over.
      *
      * @param  callable(int|null, list<string>): ?string  $ask
      */
@@ -462,15 +477,18 @@ final readonly class AiTextRuns
         if ($subject->draftId === null) {
             return $ask($subject->entryId, self::TYPES);
         }
-        $draft = AiPostDraft::query()->whereKey($subject->draftId)->where('user_id', $user->id)->where('locale', $subject->locale)->first(['id', 'entry_id']);
+        $draft = AiPostDraft::query()->whereKey($subject->draftId)->where('user_id', $user->id)->where('locale', $subject->locale)->first(['id', 'ulid', 'entry_id']);
 
-        return $draft === null ? 'right' : $ask($draft->entry_id, ['post']);
+        return $draft === null ? 'right' : $ask($draft->entry_id, ['post']) ?? ($draft->ulid === $subject->draftUlid ? null : 'changed');
     }
 
-    /** @return View */
-    private function view(AiTextRun $row): array
+    /**
+     * @param  bool  $gone  the draft it was over was started over: it says so, without the texts of that one
+     * @return View
+     */
+    private function view(AiTextRun $row, bool $gone = false): array
     {
-        $stalled = $row->isStalled();
+        $dead = $gone || $row->isStalled();
         $isEdit = $row->kind === AiTextRun::EDIT;
         $results = $row->results;
         $jobs = [];
@@ -482,7 +500,7 @@ final readonly class AiTextRuns
                 'key' => $job['key'],
                 // what the job is as a whole: what is still to come first, then what went wrong
                 'state' => match (true) {
-                    in_array(AiTextRun::WAITS, $states, true) => $stalled ? AiTextRun::LEFT : AiTextRun::WAITS,
+                    in_array(AiTextRun::WAITS, $states, true) => $dead ? AiTextRun::LEFT : AiTextRun::WAITS,
                     in_array(AiTextRun::LEFT, $states, true) => AiTextRun::LEFT,
                     in_array(AiTextRun::FAILED, $states, true) => AiTextRun::FAILED,
                     $isEdit && ! $has => 'nothing',
@@ -491,10 +509,11 @@ final readonly class AiTextRuns
                 'error' => $errors[0] ?? '',
                 'most' => array_sum(array_column($job['parts'], 'held')),
                 'charged' => array_sum(array_column($job['parts'], 'charged')),
+                'too_long' => $job['too_long'],
             ];
         }
         $changes = [];
-        foreach ($isEdit ? $results : [] as $key => $change) {
+        foreach ($isEdit && ! $gone ? $results : [] as $key => $change) {
             $changes[] = [
                 'key' => (string) $key, 'job' => $change['job'], 'added' => $change['action'] !== 'replace', 'heading' => $change['heading'],
                 'was' => $change['was'], 'now' => $change['now'], 'words' => $change['words'], 'to_read' => $change['to_read'], 'lost' => $change['lost'], 'kept' => $change['kept'],
@@ -503,58 +522,20 @@ final readonly class AiTextRuns
 
         return [
             'ulid' => $row->ulid, 'run' => $row->run, 'kind' => $row->kind,
-            'status' => ($stalled ? AiTextStatus::Failed : $row->status)->value, 'error' => $stalled ? 'fault' : (string) $row->error_code,
+            'status' => ($dead ? AiTextStatus::Failed : $row->status)->value, 'error' => $gone ? 'changed' : ($dead ? 'fault' : (string) $row->error_code),
             'most' => array_sum(array_column($jobs, 'most')), 'words_charged' => $row->words_charged,
-            'jobs' => $jobs, 'changes' => $changes, 'verdict' => $isEdit ? null : ($results[0] ?? null), 'expires_at' => $row->expires_at->toIso8601String(),
+            'jobs' => $jobs, 'changes' => $changes, 'verdict' => $isEdit || $gone ? null : ($results[0] ?? null), 'expires_at' => $row->expires_at->toIso8601String(),
         ];
     }
 
     /**
-     * The kept changes, those behind one passage in the order they are read: an answer, a part, the ending, and
-     * last the heading of what follows.
-     *
-     * @param  list<Change>  $results
-     * @return array<int, Change>
-     */
-    private static function inOrder(array $results): array
-    {
-        $kept = array_filter($results, static fn (array $change): bool => $change['kept']);
-        $order = [EditInstruction::Sections->value => 1, EditInstruction::Outro->value => 2, EditInstruction::Headings->value => 3];
-        uksort($kept, static fn (int $a, int $b): int => [$order[$kept[$a]['job']] ?? 0, $a] <=> [$order[$kept[$b]['job']] ?? 0, $b]);
-
-        return $kept;
-    }
-
-    /**
-     * Where the passage read as $place and $mark stands now: there, or the only place with that mark.
-     *
-     * @param  list<Passage>  $now
-     */
-    private static function whereIs(array $now, string $place, string $mark): ?int
-    {
-        $found = array_keys(array_filter($now, static fn (Passage $passage): bool => $passage->mark === $mark));
-        foreach ($found as $at) {
-            if ($now[$at]->place === $place) {
-                return $at;
-            }
-        }
-
-        return count($found) === 1 ? $found[0] : null;
-    }
-
-    /**
-     * @param  array<array-key, Passage>  $passages
+     * @param  list<Passage>  $passages
+     * @param  list<int>  $numbers
      * @return list<string>
      */
-    private static function lines(array $passages): array
+    private static function placesOf(array $passages, array $numbers): array
     {
-        return array_merge([], ...array_map(static fn (Passage $passage): array => self::linesOf($passage->text), array_values($passages)));
-    }
-
-    /** @return list<string> */
-    private static function linesOf(string $text): array
-    {
-        return array_values(array_filter(array_map(static fn (string $line): string => EditText::tidy($line, false), explode("\n", $text)), static fn (string $line): bool => $line !== ''));
+        return array_map(static fn (int $number): string => $passages[$number - 1]->place, $numbers);
     }
 
     /**
@@ -566,9 +547,9 @@ final readonly class AiTextRuns
         return [...$part, 'state' => AiTextRun::WAITS, 'error' => null, 'charged' => 0];
     }
 
-    private static function counter(AiTextSubject $subject, string $kind): string
+    private static function counter(AiTextSubject $subject, string $kind, string $job): string
     {
-        return "ai-text-{$kind}-free:".app(CurrentSite::class)->id().':'.$subject->key();
+        return "ai-text-{$kind}-free:".app(CurrentSite::class)->id().':'.$subject->key().($job === '' ? '' : ':'.$job);
     }
 
     /** Whether PostgreSQL can store the texts: JSONB takes no NUL character, and only UTF-8. */

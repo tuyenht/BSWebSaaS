@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Jobs;
 
+use App\Modules\Admin\Models\AiPostDraft;
 use App\Modules\Admin\Models\AiTextRun;
+use App\Modules\Admin\Support\Ai\AiEntryRights;
 use App\Modules\Admin\Support\Ai\AiTextJob;
+use App\Modules\Admin\Support\Ai\AiTextPlacing;
 use App\Modules\Admin\Support\Ai\AiTextPlan;
 use App\Modules\Admin\Support\Ai\AiTextRuns;
 use App\Modules\Admin\Support\Ai\AiTextSource;
@@ -18,6 +21,7 @@ use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiReserve;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\AiTurns;
 use App\Modules\Shared\Ai\AiWords;
 use App\Modules\Shared\Ai\Checks\Passage;
 use App\Modules\Shared\Ai\Checks\PassageChange;
@@ -47,13 +51,21 @@ use Throwable;
  *    a job handed out twice stores and charges once.
  *  - Its parts: a short transaction that checks everything again and reads the words left; the slot
  *    (AiGateway::acquire); a second one that holds the words, then marks the run as running; the AI call, with
- *    no transaction open; and a last one that locks the run, charges and stores the texts together. Then the
- *    slot goes, and the next part is queued behind whatever other websites have waiting.
- *  - The order of locks: the slot, then the run's row, then the month's row of the word book (settle). The words
- *    are held before the run's row is locked, never under it.
- *  - Only a text that can be put where it belongs is stored, and only what is stored is charged. A call that
- *    gives nothing to use fails its own part alone: the parts before stand and the next one goes on. It is
- *    recorded with its cost and counts toward the website's pause (AiGateway::failed).
+ *    no transaction open; a short one that asks once more, with nothing remembered, whether the person may still
+ *    have this text edited; and a last one that locks the run, charges and stores the texts together. Then the
+ *    slot goes and the next part is queued.
+ *  - Turns: a part that finds no slot is put back and leaves a mark (AiTurns). While somebody else's stands,
+ *    another website's or another person's of this one, the next part is queued later than anybody is put back
+ *    for, so the one that waits finds the slot; with nobody waiting it is queued at once.
+ *  - The order of locks: the slot, then the row of the draft the text belongs to, if any, then the run's row, then
+ *    the month's row of the word book (settle). The words are held before the rows are locked, never under them.
+ *  - Only a text that can be put where it belongs and that a reader can tell from the old one is stored, and only
+ *    what is stored is charged. A call that gives nothing to use fails its own part alone: the parts before stand
+ *    and the next one goes on. It is recorded with its cost and counts toward the website's pause
+ *    (AiGateway::failed). A part that comes back with nothing to store counts at once toward the day's limit of
+ *    its job over the text (AiTextRuns::tooOften), whatever becomes of the run.
+ *  - A right taken away, a plan closed, an entry in the Trash or a draft started over during the call: its texts
+ *    are neither stored nor charged, and the run rests with that code.
  *  - What came in after the person's «stop» still lands, where it is shown. After anything else (started anew,
  *    run again) it is dropped and nothing is charged.
  *  - No free slot, or words held elsewhere for a moment: put back for some ten seconds, WAIT_SECONDS at most.
@@ -69,6 +81,9 @@ final class EditTextStep implements ShouldQueue
 
     /** The least and the most seconds a part is put back for. */
     private const array PUT_BACK_SECONDS = [8, 13];
+
+    /** How long a next part leaves the slot to somebody who waits: over the most of PUT_BACK_SECONDS, and the queue's own few seconds. */
+    private const int TURN_SECONDS = AiTurns::SECONDS;
 
     public int $tries = 1;
 
@@ -90,10 +105,10 @@ final class EditTextStep implements ShouldQueue
         $this->afterCommit();
     }
 
-    /** Queue the part $run stands at, once the caller's transaction commits. */
-    public static function send(AiTextRun $run): void
+    /** Queue the part $run stands at, once the caller's transaction commits; no worker takes it for $delay seconds. */
+    public static function send(AiTextRun $run, ?int $delay = null): void
     {
-        self::dispatch($run->site_id, $run->id, $run->run, $run->step, CarbonImmutable::now()->getTimestamp());
+        self::dispatch($run->site_id, $run->id, $run->run, $run->step, CarbonImmutable::now()->getTimestamp())->delay($delay);
     }
 
     public function handle(Tenancy $tenancy, AiGateway $ai, AiWordQuota $quota, AiTextRuns $runs, EntryPassages $passages): void
@@ -115,12 +130,15 @@ final class EditTextStep implements ShouldQueue
             return;
         }
         $slot = $paused === null ? null : $ai->acquire($task, $this->siteId, 'run:'.$this->runId);
+        $who = AiTurns::who($this->siteId, $work['user']);
         if ($slot === null) {
+            AiTurns::waits($task, $who);
             $this->putBack($tenancy);
 
             return;
         }
         try {
+            AiTurns::came($task, $who);
             $outcome = $this->work($tenancy, $ai, $slot, $runs, $passages, $work);
         } finally {
             $slot->release();
@@ -155,7 +173,7 @@ final class EditTextStep implements ShouldQueue
         // a right taken away stops the next part, also in a worker that lives on: the platform roles it
         // remembers are forgotten here, and the person is read anew below, with no role loaded yet
         app(PlatformAccess::class)->forgetMemo();
-        $run = AiTextRun::query()->whereKey($this->runId)->first();
+        $run = $this->read();
         if ($run === null || ! $this->isCurrent($run)) {
             return null;
         }
@@ -221,7 +239,9 @@ final class EditTextStep implements ShouldQueue
             return $this->failPart($tenancy, 'answer');
         }
         try {
-            $landed = $tenancy->enter($this->siteId, fn (): string => $this->land($ai, $slot, $runs, $results, $used));
+            // asked before the transaction that charges, which then waits for none of these reads
+            $landed = $tenancy->enter($this->siteId, $this->refusalNow(...))
+                ?? $tenancy->enter($this->siteId, fn (): string => $this->land($ai, $slot, $runs, $results, $used));
         } catch (Throwable $e) {
             // the transaction that charged was rolled back: the hold is back, and goes with the record
             report($e);
@@ -230,11 +250,24 @@ final class EditTextStep implements ShouldQueue
 
             return 'fault';
         }
-        if ($landed === 'gone' || $landed === 'expired') {
+        if ($landed !== 'next' && $landed !== 'rests') {
             $this->unkept($tenancy, $ai, $slot, 'skipped', $landed);
         }
 
         return $landed;
+    }
+
+    /** Why the person may not have the text edited any more, as a code, with nothing remembered from before the call; null: they may. */
+    private function refusalNow(): ?string
+    {
+        AiEntryRights::forgetWhatIsRemembered();
+        $run = $this->read();
+        if ($run === null) {
+            return 'gone';
+        }
+        $user = User::query()->whereKey($run->user_id)->first();
+
+        return $user === null ? 'right' : app(AiTextRuns::class)->refusal($user, $run->subject(), $run->task());
     }
 
     /**
@@ -262,7 +295,8 @@ final class EditTextStep implements ShouldQueue
     }
 
     /**
-     * Of an answer, the texts that can be put where they belong: as they are stored, and as they are charged.
+     * Of an answer, the texts that can be put where they belong and are not the old ones over again: as they are
+     * stored, and as they are charged.
      *
      * @param  array{key: string, source: AiTextSource, passages: list<Passage>, ...}  $work
      * @return array{list<array<string, mixed>>, list<EditedPassage>}
@@ -282,6 +316,9 @@ final class EditTextStep implements ShouldQueue
             $heading = $adds && $edit->kind === PassageKind::Heading;
             $markup = $heading || (! $adds && AiTextPlan::isFormatted($at));
             $text = $heading ? '<h2>'.e($edit->text).'</h2>' : $edit->text;
+            if (! $adds && AiTextPlacing::linesOf($markup ? EditText::plain($edit->text) : $edit->text) === AiTextPlacing::linesOf($markup ? EditText::plain($at->markup) : $at->text)) {
+                continue;   // unchanged to a reader: its tags are the old ones already (EditText::keepTags)
+            }
             $changes[] = $adds ? PassageChange::insertAfter($at->place, $at->mark, $text, $markup) : PassageChange::replace($at->place, $at->mark, $text, $markup);
             $edits[] = $edit;
             $results[] = [
@@ -317,7 +354,8 @@ final class EditTextStep implements ShouldQueue
     }
 
     /**
-     * Charge and store in the caller's transaction, both or neither: `next`, `rests`, `gone` or `expired`.
+     * Charge and store in the caller's transaction, both or neither: `next`, `rests`, `gone`, `expired`, or
+     * `changed` when the draft the text belongs to was started over.
      *
      * @param  list<array<string, mixed>>  $results
      * @param  list<EditedPassage>  $used
@@ -328,6 +366,9 @@ final class EditTextStep implements ShouldQueue
         if ($run === null || ! $this->takes($run)) {
             return 'gone';
         }
+        if ($run->draft_id !== null && AiPostDraft::query()->whereKey($run->draft_id)->where('ulid', $run->draft_ulid)->doesntExist()) {
+            return 'changed';
+        }
         $words = $used === [] ? 0 : AiGateway::editCharge($slot, $used);
         if ($ai->settle($slot, 'ok', $words) === null) {
             return 'expired';
@@ -335,15 +376,11 @@ final class EditTextStep implements ShouldQueue
         $at = $run->at($this->step);
         $stopped = $run->status === AiTextStatus::Stopped;
         $run->forceFill(['results' => [...$run->results, ...$results], 'words_charged' => $run->words_charged + $words]);
-        $answer = $this->moveOn($run, $run->jobsWith($this->step, AiTextRun::DONE, charged: $words), $stopped);
-        $job = $at === null ? null : $run->jobs[$at[0]];
-        if ($run->kind === AiTextRun::EDIT && $job !== null
-            && array_all($job['parts'], static fn (array $part): bool => $part['state'] === AiTextRun::DONE)
-            && ! in_array($job['key'], array_column($run->results, 'job'), true)) {
-            $runs->countFree($run->subject(), $run->kind);
+        if ($run->kind === AiTextRun::EDIT && $results === [] && $at !== null) {
+            $runs->countFree($run->subject(), $run->kind, $run->jobs[$at[0]]['key']);
         }
 
-        return $answer;
+        return $this->moveOn($run, $run->jobsWith($this->step, AiTextRun::DONE, charged: $words), $stopped);
     }
 
     /** The part gave nothing to use: it says so, and the next one goes on. */
@@ -376,12 +413,12 @@ final class EditTextStep implements ShouldQueue
         return $next === null ? 'rests' : 'next';
     }
 
-    /** Queue the part after this one once this one is stored, unless the person did something since. */
+    /** Queue the part after this one once this one is stored, unless the person did something since; later while somebody else waits. */
     private function queueNext(): void
     {
-        $run = AiTextRun::query()->whereKey($this->runId)->first(['id', 'site_id', 'run', 'step', 'status']);
+        $run = AiTextRun::query()->whereKey($this->runId)->first(['id', 'site_id', 'user_id', 'kind', 'run', 'step', 'status']);
         if ($run !== null && $run->run === $this->run && $run->step !== $this->step && $run->status === AiTextStatus::Queued) {
-            self::send($run);
+            self::send($run, AiTurns::othersWait($run->task(), AiTurns::who($run->site_id, $run->user_id)) ? self::TURN_SECONDS : null);
         }
     }
 
@@ -432,8 +469,19 @@ final class EditTextStep implements ShouldQueue
         self::dispatch($this->siteId, $this->runId, $this->run, $this->step, $this->since)->delay(random_int(...self::PUT_BACK_SECONDS));
     }
 
+    private function read(): ?AiTextRun
+    {
+        return AiTextRun::query()->whereKey($this->runId)->first();
+    }
+
+    /** The run, its row locked. The draft it is over, if any, is locked first and kept as long as the run (AiPostDraft::keepOn). */
     private function locked(): ?AiTextRun
     {
+        $draft = AiTextRun::query()->whereKey($this->runId)->first(['id', 'draft_id', 'draft_ulid']);
+        if ($draft?->draft_id !== null) {
+            AiPostDraft::keepOn($draft->draft_id, (string) $draft->draft_ulid);
+        }
+
         return AiTextRun::query()->whereKey($this->runId)->lockForUpdate()->first();
     }
 

@@ -37,11 +37,19 @@ function atpPassages(array $texts, string $block = ''): array
 
 /**
  * @param  list<AiTextJob>  $jobs
- * @return list<list<array<string, mixed>>>
+ * @return list<list<array<string, mixed>>> the parts of each job
  */
 function atpPlan(array $jobs, array $passages, string $shape = AiTextSource::WRITTEN, ?EditLimits $limits = null): array
 {
-    return AiTextPlan::of($jobs, $passages, $shape, 'vi', $limits ?? new EditLimits);
+    return array_column(AiTextPlan::of($jobs, $passages, $shape, 'vi', $limits ?? new EditLimits), 'parts');
+}
+
+/** @return array{string, list<int>} why the job has no part, and the passages it names as too long */
+function atpWhy(AiTextJob $job, array $passages, ?EditLimits $limits = null): array
+{
+    $plan = AiTextPlan::of([$job], $passages, AiTextSource::WRITTEN, 'vi', $limits ?? new EditLimits)[0];
+
+    return [$plan['why'], $plan['too_long']];
 }
 
 /** @return list<list<int>> */
@@ -91,4 +99,37 @@ it('adds a text only where it can stand', function (EditInstruction $what, strin
 it('has nothing to do for a job about named passages when none is named, or a whole text too long to read', function (): void {
     expect(atpPlan([new AiTextJob(EditInstruction::Rhythm)], atpPassages(['một', 'hai']))[0])->toBe([])
         ->and(atpPlan([new AiTextJob(EditInstruction::Sections, words: 5)], atpPassages(['một hai', 'ba']), limits: new EditLimits(characters: 5))[0])->toBe([]);
+});
+
+it('says of a job with no part whether it has nothing to do or is too long, and names what it leaves out', function (): void {
+    [$long, $short] = [trim(str_repeat('từ ', 11)), 'từ'];
+    $ten = new EditLimits(words: 10);
+
+    expect(atpWhy(new AiTextJob(EditInstruction::Polish), atpPassages([$long]), $ten))->toBe(['too_long', [1]])
+        ->and(atpWhy(new AiTextJob(EditInstruction::Polish), atpPassages([$short, $long, $short]), $ten))->toBe(['', [2]])
+        ->and(atpWhy(new AiTextJob(EditInstruction::Rhythm), atpPassages([$short]), $ten))->toBe(['nothing', []])
+        // one that reads the whole text at once: no single passage is at fault
+        ->and(atpWhy(new AiTextJob(EditInstruction::Sections, words: 5), atpPassages(['một hai', 'ba']), new EditLimits(characters: 5)))->toBe(['too_long', []])
+        // not a matter of length: the keyword the job is about is missing
+        ->and(atpWhy(new AiTextJob(EditInstruction::Keyword, places: ['0']), atpPassages([$short])))->toBe(['nothing', []]);
+});
+
+it('cuts where adding passages one by one would stop, whatever their lengths', function (): void {
+    mt_srand(11);
+    for ($round = 0; $round < 40; $round++) {
+        $lengths = array_map(static fn (): int => mt_rand(1, 14), range(1, mt_rand(1, 60)));
+        [$parts, $open, $sum] = [[], [], 0];
+        foreach ($lengths as $i => $words) {
+            if ($open !== [] && ($sum + $words > 12 || $words > 12)) {
+                $parts[] = $open;
+                [$open, $sum] = [[], 0];
+            }
+            if ($words <= 12) {
+                $open[] = $i + 1;
+                $sum += $words;
+            }
+        }
+        $text = atpPassages(array_map(static fn (int $words): string => trim(str_repeat('từ ', $words)), $lengths));
+        expect(atpChange(atpPlan([new AiTextJob(EditInstruction::Polish)], $text, limits: new EditLimits(words: 12))[0]))->toBe($open === [] ? $parts : [...$parts, $open]);
+    }
 });

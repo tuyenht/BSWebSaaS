@@ -21,7 +21,7 @@ use RuntimeException;
  * done, failed, or is left (the run rested before its turn).
  *
  * @phpstan-type Part array{read: list<int>, change: list<int>, words: int, held: int, state: string, error: string|null, charged: int}
- * @phpstan-type Job array{key: string, ask: array<string, mixed>, parts: list<Part>}
+ * @phpstan-type Job array{key: string, ask: array<string, mixed>, parts: list<Part>, too_long: list<string>}
  * @phpstan-type Change array{job: string, action: string, place: string, mark: string, text: string, markup: bool, heading: bool, was: string, now: string, words: int, to_read: list<string>, lost: list<string>, kept: bool}
  *
  * @property int $id
@@ -30,6 +30,7 @@ use RuntimeException;
  * @property int $user_id
  * @property int|null $entry_id
  * @property int|null $draft_id
+ * @property string|null $draft_ulid the draft's when the run was started: another one now, and the text is gone
  * @property string $locale
  * @property string $kind
  * @property AiTextStatus $status
@@ -108,7 +109,7 @@ final class AiTextRun extends Model
 
     public function subject(): AiTextSubject
     {
-        return $this->entry_id !== null ? AiTextSubject::entry($this->entry_id, $this->locale) : AiTextSubject::draft((int) $this->draft_id, $this->locale);
+        return $this->entry_id !== null ? AiTextSubject::entry($this->entry_id, $this->locale) : AiTextSubject::draft((int) $this->draft_id, (string) $this->draft_ulid, $this->locale);
     }
 
     /**
