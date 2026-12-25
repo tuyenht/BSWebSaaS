@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\EditHolds;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Support\EditTargetKind;
+use App\Modules\Cms\Support\HiddenSections;
 use Closure;
 
 /**
@@ -31,8 +32,9 @@ trait SaysWhoHasEntriesOpen
     private ?array $rowLocks = null;
 
     /**
-     * Who has these rows open, by row id (one query). Nobody in a section the plan does not give: a form left
-     * open there can never be saved, so nothing waits for it.
+     * Who has these rows open, by row id (one query; a second only where the plan closes a section and a row is
+     * held). Nobody in a section the plan does not give, the list's own or, in a list of every post, the one a
+     * post is filed in: a form left open there can never be saved, so nothing waits for it.
      *
      * @param  list<int>  $ids
      * @return array<int, array{label: string, why: string, said: string, unsaved: string, tip: string}>
@@ -43,8 +45,16 @@ trait SaysWhoHasEntriesOpen
             return [];
         }
 
-        return app(EditHolds::class)->on(EditTargetKind::Entry, $ids, $this->actingUser(), 'entries.held_why',
+        $holds = app(EditHolds::class)->on(EditTargetKind::Entry, $ids, $this->actingUser(), 'entries.held_why',
             ['noun' => $this->words('entries.noun_'.$this->entryType)]);
+        $hidden = app(HiddenSections::class);
+        if ($holds === [] || $this->entryType !== 'post' || $hidden->postsSql()[0] === '') {
+            return $holds;
+        }
+        $given = Entry::query()->whereKey(array_keys($holds));
+        $hidden->exceptPosts($given);
+
+        return array_intersect_key($holds, array_flip($given->pluck('id')->all()));
     }
 
     /**
