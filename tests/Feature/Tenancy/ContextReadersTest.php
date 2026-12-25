@@ -142,7 +142,7 @@ it('gives the stored name of the current site, untrimmed', function (): void {
 });
 
 it('names a website\'s own primary domain only while the website is served on it', function (): void {
-    $own = fn (): ?string => app(SiteDirectory::class)->ownPrimaryOf(1);
+    $own = fn (): ?string => app(SiteDirectory::class)->ownDomainsOf(1)['primary'];
     $domains = DB::connection('pgsql_admin')->table('domains');
     expect($own())->toBeNull(); // the platform subdomain is the primary one
 
@@ -151,7 +151,7 @@ it('names a website\'s own primary domain only while the website is served on it
 
     (clone $domains)->insert(['site_id' => 1, 'hostname' => 'own.test', 'kind' => 'custom', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
     expect($own())->toBe('own.test')
-        ->and(app(SiteDirectory::class)->ownPrimaryOf(2))->toBeNull();
+        ->and(app(SiteDirectory::class)->ownDomainsOf(2)['primary'])->toBeNull();
 
     $row = (clone $domains)->where('hostname', 'own.test');
     (clone $row)->update(['failing_since' => now()]);
@@ -162,4 +162,25 @@ it('names a website\'s own primary domain only while the website is served on it
 
     (clone $row)->update(['verified_at' => now(), 'is_primary' => false]);
     expect($own())->toBeNull();
+});
+
+it('names the website\'s other own domains beside the primary, only the verified ones', function (): void {
+    $domains = DB::connection('pgsql_admin')->table('domains');
+    $row = ['kind' => 'custom', 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()];
+    (clone $domains)->where('site_id', 1)->update(['is_primary' => false]);
+    (clone $domains)->insert([
+        $row + ['site_id' => 1, 'hostname' => 'own.test', 'is_primary' => true],
+        $row + ['site_id' => 1, 'hostname' => 'earlier.test', 'is_primary' => false],
+        $row + ['site_id' => 2, 'hostname' => 'theirs.test', 'is_primary' => false],
+    ]);
+    $read = fn (): array => app(SiteDirectory::class)->ownDomainsOf(1);
+
+    // neither another website's name nor the platform's subdomain
+    expect($read())->toBe(['primary' => 'own.test', 'others' => ['earlier.test']]);
+
+    (clone $domains)->where('hostname', 'own.test')->update(['failing_since' => now()]);
+    expect($read())->toBe(['primary' => null, 'others' => ['earlier.test']]);
+
+    (clone $domains)->where('hostname', 'earlier.test')->update(['verified_at' => null]);
+    expect($read())->toBe(['primary' => null, 'others' => []]);
 });
