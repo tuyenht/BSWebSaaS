@@ -48,9 +48,10 @@ use Illuminate\Support\Str;
  *    cap and the people limit are counted and then written, so two invites for different addresses
  *    at the same moment cannot both pass them — and the pending-invitation unique index is never hit
  *    by a race. Accepting an invitation takes the same lock (AcceptInvitation).
- *  - An invitation goes out only while the inviter's account still has the password this request was
+ *  - An invitation is made only while the inviter's account still has the password this request was
  *    signed in with: from an account taken back meanwhile (Admin\Support\EmailChangeReversals) none is
- *    sent any more. One sent just before is waited for, and is then among those its owner may withdraw.
+ *    made any more. One made just before is waited for, and is then among those its owner may withdraw;
+ *    its mail, queued by then, may still leave, and its link opens nothing once it is withdrawn.
  *
  * Lock order: the category tree (InviteMemberWithCategories only), the inviter's users row (shared), the
  * website's invitation lock, the roles given, the invitation row. Whoever changes an account (taking it
