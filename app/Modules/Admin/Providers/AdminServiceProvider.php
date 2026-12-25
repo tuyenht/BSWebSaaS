@@ -101,6 +101,7 @@ use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Admin\Livewire\Users\Index as UsersIndex;
 use App\Modules\Admin\Models\PlatformSetting;
 use App\Modules\Admin\Navigation\AdminNav;
+use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Navigation\PlatformNav;
 use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\AdminPlane;
@@ -226,6 +227,8 @@ final class AdminServiceProvider extends ServiceProvider
         $this->app->scoped(FormPicker::class);
         // How many items the page draws in each list block, read once for the panel that says it.
         $this->app->scoped(ListCount::class);
+        // Where the open screen sits in the side menu, said by the screen and read by the layout.
+        $this->app->scoped(MenuPlace::class);
         // Feature modules record a mail that failed in the website's mail log through Shared.
         $this->app->bind(MailFailureRecorder::class, MailLogWriter::class);
         // The storefront asks whether a signed-in session still holds by the admin's rules, through Shared.

@@ -18,6 +18,7 @@ use App\Modules\Workflow\Services\ReviewQueue;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 
 /**
  * The tenant admin menu (design.md §15.2) as a NESTED tree. Content sections become
@@ -146,7 +147,7 @@ final class AdminNav
      * The page's trail under ⌂, read from the menu the sidebar already built (no query of its
      * own): the active entry, then its active child, the entry linking to its list when that is
      * not the page itself. A page outside the menu, the member's account among them, is named
-     * by its title.
+     * by its title; so is a category's band editor, which leads with its own way back.
      *
      * @param  iterable<NavItem>  $items
      * @return list<array{label: string, url: ?string}>
@@ -158,7 +159,7 @@ final class AdminNav
             return [];
         }
 
-        if (! $request->routeIs('admin.account', 'platform.account')) {
+        if (! $request->routeIs('admin.account', 'platform.account', 'admin.taxonomies.band')) {
             foreach ($items as $item) {
                 if (! $item->active) {
                     continue;
@@ -231,10 +232,10 @@ final class AdminNav
         // per-section by its OWN permission_prefix (defaults to 'entries'). A section that owns a
         // taxonomy also gets a Categories child scoped to that section (?section=…), so each type's
         // categories never mix — and Pages, which has no taxonomy, gets none. Parent is a toggle.
-        $onEntries = $request->routeIs('admin.entries.*');
-        $onTaxonomies = $request->routeIs('admin.taxonomies.*');
+        $sections = ContentSection::query()->orderBy('sort_order')->orderBy('id')->get();
+        $pages = $sections->firstWhere('entry_type', 'page');
 
-        foreach (ContentSection::query()->orderBy('sort_order')->orderBy('id')->get() as $section) {
+        foreach ($sections as $section) {
             // Products now live in the Catalog feature module (leaf below), so the legacy 'products'
             // content_section is filtered here to avoid a double surface until P3 ETL removes the data.
             if ($section->key === 'products') {
@@ -252,8 +253,7 @@ final class AdminNav
                 continue; // user cannot view this section
             }
 
-            $inSection = $onEntries && $request->query('section') === $section->key;
-            $inTaxonomy = $onTaxonomies && $request->query('section') === $section->key;
+            $here = $this->markedIn($section->key, $section === $pages);
 
             // Order: Add new · List · Categories (action-forward — owner preference). Add new shows
             // only when the user can create, so a view-only member simply sees List first.
@@ -264,7 +264,7 @@ final class AdminNav
                     key: "{$section->key}.create",
                     label: __('admin.add_new'),
                     url: route('admin.entries.create', ['section' => $section->key]),
-                    active: $inSection && $request->routeIs('admin.entries.create'),
+                    active: $here === MenuPlace::CREATE,
                     permission: "{$prefix}.create",
                 );
             }
@@ -273,8 +273,9 @@ final class AdminNav
                 key: "{$section->key}.list",
                 label: __('admin.list'),
                 url: route('admin.entries.index', ['section' => $section->key]),
-                active: $inSection && $request->routeIs('admin.entries.index'),
+                active: $here === MenuPlace::LISTING,
                 permission: "{$prefix}.view",
+                isPage: $request->routeIs('admin.entries.index'),
             );
 
             // Categories belong UNDER their content type (never a shared top-level list). Only for
@@ -285,8 +286,9 @@ final class AdminNav
                     key: "{$section->key}.taxonomy",
                     label: SectionWords::text($section->key, 'admin.categories'),
                     url: route('admin.taxonomies.index', ['section' => $section->key]),
-                    active: $inTaxonomy,
+                    active: $here === MenuPlace::TAXONOMY,
                     permission: 'taxonomies.manage',
+                    isPage: $request->routeIs('admin.taxonomies.index'),
                 );
             }
 
@@ -294,7 +296,7 @@ final class AdminNav
                 key: $section->key,
                 label: $section->localizedLabel(),
                 icon: self::sectionIcon($section),
-                active: $inSection || $inTaxonomy,
+                active: $here !== null,
                 children: $children,
                 permission: "{$prefix}.view",
             );
@@ -307,7 +309,7 @@ final class AdminNav
         // taxonomies placeholder scoped ?section=catalog — when the real taxonomy UI ships it
         // maps that scope to the product_cat vocabulary.
         if (in_array('catalog', $entitled, true) && $can('catalog.view')) {
-            $inCatalogTaxonomy = $onTaxonomies && $request->query('section') === 'catalog';
+            $inCatalogTaxonomy = $this->markedIn('catalog') === MenuPlace::TAXONOMY;
 
             $children = [];
             if ($can('catalog.manage')) {
@@ -323,8 +325,9 @@ final class AdminNav
                 key: 'catalog.list',
                 label: __('admin.list'),
                 url: route('admin.catalog.index'),
-                active: $request->routeIs('admin.catalog.index'),
+                active: $request->routeIs('admin.catalog.index', 'admin.catalog.edit'),
                 permission: 'catalog.view',
+                isPage: $request->routeIs('admin.catalog.index'),
             );
             if ($can('taxonomies.manage')) {
                 $children[] = new NavItem(
@@ -333,6 +336,7 @@ final class AdminNav
                     url: route('admin.taxonomies.index', ['section' => 'catalog']),
                     active: $inCatalogTaxonomy,
                     permission: 'taxonomies.manage',
+                    isPage: $request->routeIs('admin.taxonomies.index'),
                 );
             }
 
@@ -396,6 +400,7 @@ final class AdminNav
                 icon: $icon,
                 active: $request->routeIs(str_replace('.index', '', $routeName).'*'),
                 permission: is_array($permission) ? $key.'.manage' : $permission,
+                isPage: $request->routeIs($routeName),
             );
         }
 
@@ -404,20 +409,43 @@ final class AdminNav
         // always does). Security is every-member, so a plain member's «Cài đặt» opens their own
         // «Bảo mật»; a holder of settings.manage lands on the first section (the list on phones).
         if (in_array('settings', $entitled, true)) {
+            $url = SettingsMenu::entryUrl(
+                $can('settings.manage'),
+                in_array('domains', $entitled, true) && $can('domains.view'),
+            );
             $items[] = new NavItem(
                 key: 'settings',
                 label: __('admin.settings'),
-                url: SettingsMenu::entryUrl(
-                    $can('settings.manage'),
-                    in_array('domains', $entitled, true) && $can('domains.view'),
-                ),
+                url: $url,
                 icon: 'ri-settings-4',
                 // The member's own account page (opened from the user-name menu) belongs to no menu entry.
                 active: $request->routeIs('admin.settings*'),
+                isPage: Str::before($url, '#') === $request->url(),
             );
         }
 
         return $items;
+    }
+
+    /**
+     * The entry of the group with $key the open screen belongs to (a MenuPlace child), or null when it is not
+     * this group's: what the screen said, else the section its address names (?section=).
+     */
+    private function markedIn(string $key, bool $pages = false): ?string
+    {
+        $place = app(MenuPlace::class);
+        if ($place->said()) {
+            return $place->in($key, $pages);
+        }
+
+        $request = request();
+
+        return $request->query('section') !== $key ? null : match (true) {
+            $request->routeIs('admin.entries.create') => MenuPlace::CREATE,
+            $request->routeIs('admin.entries.index') => MenuPlace::LISTING,
+            $request->routeIs('admin.taxonomies.*') => MenuPlace::TAXONOMY,
+            default => null,
+        };
     }
 
     /**

@@ -129,6 +129,7 @@ final readonly class PlatformNav
                             url: route($routeName),
                             icon: $icon,
                             active: $currentRoute !== null && Str::is($activePattern, $currentRoute),
+                            isPage: $currentRoute === $routeName,
                         );
                     }
                 }
