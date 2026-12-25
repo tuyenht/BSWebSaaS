@@ -27,7 +27,8 @@
 #     a block with a background picture does not try the sets on (#2432).
 #   - The search, the menu editor and the page and post editor say what visitors can open, as the list does since the last
 #     release; a form's «Trang cảm ơn» offers only pages visitors can open; the tip of the
-#     view count in the list says it is written every five minutes (#2425).
+#     view count in the list says it is written every five minutes. A content pack that puts a text on the website keeps that
+#     version as published (#2425).
 #   - The import's sentence about an old address that starts with a language code is reworded (#2424).
 #
 # Switched off, and it stays off:
@@ -380,9 +381,14 @@ release_smoke() { # after the engine asked every address of PAGES again
 }
 
 release_rollback() { # after the engine has put 06d7757e back
-    local forward='"dump", rồi với "5"'
+    local s forward='"dump", rồi với "5"'
     [ -s "$STATE/s4-ok" ] || forward='"0"'   # step 5 asks for a finished step 4
-    note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; chỉ mục mới để nguyên, bản cũ cũng dùng nó."
+    if [ -s "$STATE/s4-ok" ]; then
+        note "Bản cũ chạy đủ trên cơ sở dữ liệu hiện tại; chỉ mục mới để nguyên, bản cũ cũng dùng nó."
+    else   # the way back needs only steps 0 and 1: step 4 may not have begun, or was cut off
+        s=$(q "$REL_INDEXES_SQL") || s='không đọc được'
+        note "Bước 4 chưa chạy xong, chỉ mục của bảng tên sản phẩm lúc này: $s. Bản cũ vẫn chạy đủ, dù một dòng có số khác 111; lên lại thì bước 4 làm nốt."
+    fi
     note "Khối danh sách nào được lưu với một lựa chọn mới (sắp theo tên, nổi bật trước, xếp cuối hay ẩn sản phẩm hết hàng) thì hiện như chưa chọn; lựa chọn vẫn còn trong trang. Riêng khối sắp theo tên hay nổi bật trước: bản cũ không cho lưu trang đó cho tới khi chọn cách sắp khác."
     note "Ai đang mở sẵn trang quản trị thì tải lại trang đó."
     note "Dừng ở đây; KHÔNG lùi quá da4a5c36: băng chuyển ảnh sẽ mất nút. Lùi xa hơn 06d7757e thì đọc đầu các tệp khai báo của những bản đó trước."
