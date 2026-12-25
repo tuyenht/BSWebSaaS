@@ -72,12 +72,15 @@ function linkedPlaces(string $route): array
     foreach (LINKED_SCREENS[$route] as $view) {
         $blade .= file_get_contents(linkedRoot()."/Admin/resources/views/livewire/{$view}.blade.php");
     }
-    preg_match_all('~(?:data-jump|(?<![\w-])id)="([a-z][a-z0-9-]*)"~', $blade, $written);
+    preg_match_all('~data-jump="([a-z][a-z0-9-]*)"~', $blade, $written);
     $places = $written[1];
 
-    // `$jumps = ['key' => 'place', …]`
-    preg_match_all('~\$\w*[jJ]umps = \[(.*?)\];~s', $blade, $maps);
-    foreach ($maps[1] as $map) {
+    // `$jumps = ['key' => 'place', …]`, once a `data-jump` prints what it holds
+    preg_match_all('~(\$\w*[jJ]umps) = \[(.*?)\];~s', $blade, $maps, PREG_SET_ORDER);
+    foreach ($maps as [, $list, $map]) {
+        if (! str_contains($blade, 'data-jump="{{ '.$list.'[')) {
+            continue;
+        }
         preg_match_all('~=>\s*\'([a-z0-9-]+)\'~', $map, $named);
         $places = [...$places, ...$named[1]];
     }
@@ -101,7 +104,7 @@ it('finds the links that name a place', function (): void {
         'settings.seo#google-indexing', 'settings.seo#sitemap', 'settings.seo#share-image', 'settings.appearance#logo',
         'settings.general#phone', 'settings.general#address', 'settings.languages#add-language', 'menus.index#menu-areas',
         'settings.domains#add-domain', 'settings.catalog#selling-mode', 'settings.catalog#products-tab',
-        'settings.plan-usage#pu-plans', 'settings.plan-usage#pu-words', 'account#ac-h-tfa', 'account#ac-h-pk',
+        'settings.plan-usage#pu-plans', 'settings.plan-usage#pu-words', 'account#ac-h-tfa', 'account#ac-h-pk', 'account#ac-h-ntf',
     );
 });
 
@@ -118,4 +121,19 @@ it('leads every fragment to a place its screen marks', function (): void {
     }
 
     expect($lost)->toBe([]);
+});
+
+it('writes the tabindex of a heading that takes the focus', function (): void {
+    // one set by the script would go with the screen's next answer, and the focus with it
+    $bare = [];
+    foreach (array_unique(array_merge(...array_values(LINKED_SCREENS))) as $view) {
+        preg_match_all('~<(?:h[1-6]|div|section|p|span)\b[^>]*\sdata-jump-focus\b[^>]*>~', (string) file_get_contents(linkedRoot()."/Admin/resources/views/livewire/{$view}.blade.php"), $tags);
+        foreach ($tags[0] as $tag) {
+            if (! str_contains($tag, 'tabindex="-1"')) {
+                $bare[] = "{$view}: {$tag}";
+            }
+        }
+    }
+
+    expect($bare)->toBe([]);
 });

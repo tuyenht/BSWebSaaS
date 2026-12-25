@@ -168,7 +168,7 @@
                                 </button>
                             </h2>
                         @else
-                            <div class="{{ $head }}" data-jump-focus>
+                            <div class="{{ $head }}" data-jump-focus tabindex="-1">
                                 @include('admin::livewire.integrations.group-head', ['heading' => true])
                             </div>
                         @endif

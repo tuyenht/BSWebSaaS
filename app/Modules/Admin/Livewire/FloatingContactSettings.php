@@ -146,6 +146,10 @@ final class FloatingContactSettings extends Component
     #[Locked]
     public array $heldTools = [];
 
+    /** The tool «Tích hợp» opens at for more about them, read with $sendsTo; null when none, or when the plan holds them. */
+    #[Locked]
+    public ?string $lookAt = null;
+
     /** The language whose hover labels are being edited. */
     public string $lang = '';
 
@@ -166,7 +170,7 @@ final class FloatingContactSettings extends Component
         $this->rememberSaved();
         $taps = app(ContactClickStats::class)->lastDays(30);
         $this->stats = ['total' => $taps['total'], 'channels' => $taps['channels']];
-        ['runs' => $this->sendsTo, 'held' => $this->heldTools] = app(ContactEvents::class)->tools();
+        ['runs' => $this->sendsTo, 'held' => $this->heldTools, 'look' => $this->lookAt] = app(ContactEvents::class)->tools();
     }
 
     public function toggleEnabled(): void

@@ -30,11 +30,16 @@ const looks = (t, n = 1) => {
 };
 const settle = () => new Promise((ok) => setImmediate(ok));
 
-async function arrive(t, hash, html) {
+/** The page is open at `hash`, with nothing jumped to yet. */
+function open(t, hash, html) {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     window.history.replaceState(null, '', `/admin/settings${hash}`);
     doc.body.innerHTML = html;
     scrolls.length = 0;
+}
+
+async function arrive(t, hash, html) {
+    open(t, hash, html);
     jump();
     await settle();
 }
@@ -71,6 +76,21 @@ test('a switch without the mark, one already on and a disabled one are not press
         assert.equal(presses, 0, attributes);
         assert.notEqual(doc.activeElement, doc.body, attributes);
     }
+});
+
+test('the field is focused before a button that stands in front of it', async (t) => {
+    await arrive(t, '#address', '<div data-jump="address"><label for="a">Địa chỉ</label><button id="info">i</button><textarea id="a"></textarea></div>');
+    looks(t, 3);
+    assert.equal(doc.activeElement.id, 'a');
+});
+
+test('the switch of a smaller place inside the one asked for is left alone', async (t) => {
+    await arrive(t, '#site-verification', `<section data-jump="site-verification"><button id="head" data-jump-focus>Nhóm</button>${PROVIDER}</section>`);
+    let presses = 0;
+    doc.getElementById('sw').addEventListener('click', () => presses++);
+    looks(t, 4);
+    assert.equal(presses, 0);
+    assert.equal(doc.activeElement.id, 'head');
 });
 
 test('closed details are opened and an Alpine fold is told to open, not clicked', async (t) => {
@@ -132,6 +152,39 @@ test('leaving the page ends the jump, and going back does not jump again', async
     await settle();
     looks(t, 10);
     assert.equal(doc.activeElement, doc.body);
+});
+
+test('coming back to a place already jumped to does not jump again, whoever fires the change', async (t) => {
+    await arrive(t, '#google-search-console', PROVIDER);
+    looks(t, 1);
+    window.dispatchEvent(new window.Event('pointerdown')); // the person takes over
+    const kept = window.history.state;
+    window.history.pushState(null, '', '/admin/settings#settings-menu');
+    window.dispatchEvent(new window.Event('hashchange'));
+    window.history.pushState(kept, '', '/admin/settings#google-search-console'); // what «Back» restores
+    let presses = 0;
+    doc.getElementById('sw').addEventListener('click', () => presses++);
+    window.dispatchEvent(new window.Event('hashchange'));
+    await settle();
+    looks(t, 10);
+    assert.equal(presses, 0);
+    assert.equal(doc.activeElement, doc.body);
+    // the same place opened anew is a new entry
+    window.history.pushState(null, '', '/admin/settings#google-search-console');
+    window.dispatchEvent(new window.Event('hashchange'));
+    await settle();
+    looks(t, 2);
+    assert.equal(presses, 1);
+});
+
+test('the state other scripts keep in the history entry stays', async (t) => {
+    window.history.replaceState({ alpine: { url: 'x' } }, '');
+    const before = window.history.state;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    window.history.replaceState(before, '', '/admin/settings#place');
+    doc.body.innerHTML = '<div data-jump="place"><input></div>';
+    jump();
+    assert.deepEqual(window.history.state, { alpine: { url: 'x' }, bsJumped: '/admin/settings#place' });
 });
 
 test('arriving by a link jumps', async (t) => {

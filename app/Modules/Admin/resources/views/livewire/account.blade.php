@@ -333,7 +333,7 @@
 
                         <section class="ac-card" aria-labelledby="ac-h-tfa" data-jump="ac-h-tfa">
                             <div class="ac-ch">
-                                <h2 class="ac-h3" id="ac-h-tfa" data-jump-focus>{{ $t('tfa_title') }}</h2>
+                                <h2 class="ac-h3" id="ac-h-tfa" data-jump-focus tabindex="-1">{{ $t('tfa_title') }}</h2>
                                 @if ($twoFactorOn)
                                     <span class="ac-chip" data-t="ok"><x-bs-admin::icon name="ri-shield-check" class="{{ $small }}" />{{ $t('tfa_on') }}</span>
                                 @else
@@ -549,7 +549,7 @@
                                  x-on:account-passkey-abort.window="abort()"
                                  x-on:account-passkey-signal.window="signal($event.detail.accepted)"></div>
                             <div class="ac-ch">
-                                <h2 class="ac-h3" id="ac-h-pk" data-jump-focus>{{ $t('pk_title') }}</h2>
+                                <h2 class="ac-h3" id="ac-h-pk" data-jump-focus tabindex="-1">{{ $t('pk_title') }}</h2>
                                 @if ($passkeys !== [])
                                     <span class="ac-chip" data-t="ok"><x-bs-admin::icon name="ri-fingerprint" class="{{ $small }}" />{{ $t('pk_count', ['count' => count($passkeys)]) }}</span>
                                 @else
@@ -819,9 +819,9 @@
                             </div>
                         </section>
 
-                        <section class="ac-card" aria-labelledby="ac-h-ntf">
+                        <section class="ac-card" aria-labelledby="ac-h-ntf" data-jump="ac-h-ntf">
                             <div class="ac-ch">
-                                <h2 class="ac-h3" id="ac-h-ntf">{{ $t('ntf_title') }}</h2>
+                                <h2 class="ac-h3" id="ac-h-ntf" data-jump-focus tabindex="-1">{{ $t('ntf_title') }}</h2>
                                 <x-bs-admin::saved-note wire:loading.class="invisible" wire:target="setNotification">{{ $savedNote === 'ntf' ? $t('applied') : '' }}</x-bs-admin::saved-note>
                             </div>
                             <div class="ac-cb">
