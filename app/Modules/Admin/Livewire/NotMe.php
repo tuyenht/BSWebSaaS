@@ -7,10 +7,13 @@ namespace App\Modules\Admin\Livewire;
 use App\Modules\Admin\Errors\SupportChannels;
 use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
+use App\Modules\Admin\Livewire\Concerns\WithdrawsSentInvitations;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\EmailReversalOutcome;
+use App\Modules\Admin\Support\SentInvitations;
 use App\Modules\Admin\Support\SignedInDevices;
+use App\Modules\Admin\Support\SignInPages;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -35,17 +38,26 @@ use Throwable;
  * reset page with the reset token that step made, and sets a new password there like after any reset
  * link; someone who is no longer a member of this website is told to do that on one they belong to, as
  * the reset page here would refuse them. When the address could not go back, the page sends them to
- * support. A wrong, used or late link, on opening or on the press, is one and the same answer.
+ * support. A wrong, used or late link, on opening or on the press, is one and the same answer: the account
+ * may be back already, so «Quên mật khẩu» with the earlier address comes first and support second. Where
+ * this website's sign-in pages do not open (SignInPages), it says why and what to do instead, and no link leads there.
  *
  * Whatever sign-in the browser still holds, stale or good, stops neither the page nor its updates
  * (AccountRecoveryPages). It ends with the press that takes the account back, whoever is signed in, so the
  * password is set in a clean browser; opening the page, «Đúng là tôi đổi» and a dead link leave it alone.
+ *
+ * That press also lets this browser withdraw the invitations the account sent around the change, for a
+ * short while (SentInvitations): below the new password on the reset page, or here where the page stays
+ * (the address could not go back, or the person is no longer a member of this website; the account's other
+ * websites are listed either way). For that while, and in that browser alone, reloading the page shows the
+ * same again with what still waits, though the link is used: the list may be longer than one page holds.
  */
 #[Layout('admin::layouts.auth')]
 final class NotMe extends Component
 {
     use FocusesAuthField;
     use SwitchesLocale;
+    use WithdrawsSentInvitations;
 
     /** Session key: the SHA-256 of the reset token made as the account was taken back, whose page says so. */
     public const string TAKEN_BACK = 'account-taken-back';
@@ -81,9 +93,23 @@ final class NotMe extends Component
             $this->oldAddress = ResetPassword::masked($change->old_email);
             $this->newAddress = ResetPassword::masked($change->new_email);
             $this->changedAt = app(SiteTime::class)->forDisplay($change->changed_at)?->format('H:i d/m/Y') ?? '';
+        } else {
+            $this->showAgain($token);
         }
         // a screen reader hears what this page is before anything else
         $this->focusField('rp-h');
+    }
+
+    /** The page the press on this very link left in this browser, while it may still withdraw invitations. */
+    private function showAgain(string $token): void
+    {
+        $page = app(SentInvitations::class)->page();
+        if (! hash_equals(Cast::string($page['link'] ?? null), hash('sha256', $token))) {
+            return;
+        }
+        $this->state = Cast::string($page['state'] ?? null);
+        $this->oldAddress = Cast::string($page['old'] ?? null);
+        $this->listInvitations();
     }
 
     /** «Chặn và lấy lại tài khoản». */
@@ -102,6 +128,7 @@ final class NotMe extends Component
 
         // the reset page opens on the host account links are built on; without one the link stays unused
         $result = AdminPlane::hasAccountHost() ? app(EmailChangeReversals::class)->use($this->token) : null;
+        $link = hash('sha256', $this->token);
         $this->token = '';
         if ($result !== null) {
             $this->endSignInHere();
@@ -109,6 +136,7 @@ final class NotMe extends Component
         $restored = $result !== null && $result->outcome === EmailReversalOutcome::Restored;
         if ($restored && ResetPassword::serves($result->user)) {
             session()->put(self::TAKEN_BACK, hash('sha256', (string) $result->resetToken));
+            app(SentInvitations::class)->open($result);
 
             return $this->redirect(AdminPlane::accountRoute('password.reset', [
                 'token' => $result->resetToken,
@@ -121,6 +149,10 @@ final class NotMe extends Component
             $restored => 'set_elsewhere',
             default => $result->outcome->value,
         };
+        if ($result !== null) {
+            app(SentInvitations::class)->open($result, ['link' => $link, 'state' => $this->state, 'old' => $this->oldAddress]);
+            $this->listInvitations();
+        }
         $this->focusField('rp-h');
 
         return null;
@@ -177,6 +209,7 @@ final class NotMe extends Component
             'hours' => EmailChangeReversals::TTL_HOURS,
             'lookback' => EmailChangeReversals::LOOKBACK_HOURS,
             'support' => SupportChannels::links(),
+            'closed' => in_array($this->state, ['ask', 'kept', 'set_elsewhere'], true) ? null : app(SignInPages::class)->closedBy(),
         ]);
         $view->title($title);
 

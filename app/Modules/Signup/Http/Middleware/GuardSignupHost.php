@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Signup\Http\Middleware;
 
+use App\Modules\Tenancy\Support\AbuseReportPage;
 use App\Modules\Tenancy\Support\SignupHost;
 use Closure;
 use Illuminate\Contracts\Debug\ExceptionHandler;
@@ -20,10 +21,14 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  * every request on that host before one starts; every other host is left as it was.
  *
  * - While sign-up is switched off (config signup.enabled), every address on the host answers "not
- *   found", with no session and no cookie.
+ *   found", with no session and no cookie, except the page that reports a free-trial website
+ *   (REPORT_PAGE): those websites go on running, so it stays open, sessions and cookies as ever.
+ *   That page has a condition of its own, sign-up open or closed (Tenancy\Support\AbuseReportPage):
+ *   while no report could be sent from it, it is "not found" in the same way.
  * - The host serves only the sign-up routes (named `signup.…`). Everything else answers "not
- *   found", so nothing on it resolves a website or reads a tenant table (no tenant context here,
- *   as on the console host).
+ *   found". No request here has a tenant context, as on the console host; the one place that
+ *   resolves a website and reads its plan and state is the same report page, inside
+ *   Tenancy::enter() (Signup\Support\AbuseReports::website()).
  * - That "not found" is answered here, before the rest of the group; AddSecurityHeaders runs around
  *   this middleware, so it carries the same security headers as any other response of its address.
  * - Its session and XSRF cookies carry the __Host- prefix: Secure, path "/", no Domain attribute,
@@ -51,6 +56,9 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  */
 final readonly class GuardSignupHost
 {
+    /** @var list<string> the routes that do not depend on sign-up being open: named one by one, never by a prefix */
+    private const array REPORT_PAGE = ['signup.report', 'signup.report.send'];
+
     /**
      * On the request: the origins the page's own form may lead to besides this host (list<string>), for a
      * page with «Tiếp tục với Google» and for «Mở trang quản trị», which ends on the new website. Browsers
@@ -58,7 +66,7 @@ final readonly class GuardSignupHost
      */
     public const string FORM_TARGETS = 'signup.form_targets';
 
-    public function __construct(private SessionManager $sessions) {}
+    public function __construct(private SessionManager $sessions, private AbuseReportPage $reportPage) {}
 
     /** @param  Closure(Request): Response  $next */
     public function handle(Request $request, Closure $next): Response
@@ -67,7 +75,11 @@ final readonly class GuardSignupHost
             return $next($request);
         }
 
-        if (config('signup.enabled') !== true || ! str_starts_with((string) $request->route()?->getName(), 'signup.')) {
+        $route = (string) $request->route()?->getName();
+        $served = in_array($route, self::REPORT_PAGE, true)
+            ? $this->reportPage->host() !== null
+            : config('signup.enabled') === true && str_starts_with($route, 'signup.');
+        if (! $served) {
             return $this->notFound($request);
         }
 

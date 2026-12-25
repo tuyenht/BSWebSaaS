@@ -75,6 +75,14 @@ final readonly class EntryGridComponent implements Component
             'limit' => ['type' => 'int', 'default' => 6, 'min' => ListDisplay::LIMIT_MIN, 'max' => ListDisplay::LIMIT_MAX],
             'variant' => ['type' => 'enum', 'options' => SectionProps::ENTRY_GRID_VARIANTS, 'default' => 'list'],
             'tabs' => ['type' => 'enum', 'options' => SectionProps::ENTRY_GRID_TABS, 'default' => 'off'],
+            // What a card shows (ListDisplay::cardParts says which look has which part, and what a block
+            // without them draws). A new block starts with category and excerpt on; the others are saved only
+            // when ticked.
+            'show_image' => ['type' => 'bool'],
+            'show_category' => ['type' => 'bool', 'default' => true],
+            'show_date' => ['type' => 'bool'],
+            'show_excerpt' => ['type' => 'bool', 'default' => true],
+            'show_more' => ['type' => 'bool'],
             'description' => ['type' => 'textarea'],
             'link_label' => ['type' => 'text'],
             'view_all_label' => ['type' => 'text'],
@@ -95,29 +103,9 @@ final readonly class EntryGridComponent implements Component
         $rawLimit = $props['limit'] ?? 6;
         $limit = is_numeric($rawLimit) ? min(ListDisplay::LIMIT_MAX, max(ListDisplay::LIMIT_MIN, (int) $rawLimit)) : 6;
         $locale = is_string($props['locale'] ?? null) ? $props['locale'] : 'vi';
-        $slug = is_string($props['taxonomy_slug'] ?? null) ? $props['taxonomy_slug'] : '';
         $variant = SectionProps::choice($props, 'variant', SectionProps::ENTRY_GRID_VARIANTS);
 
-        $key = GridCategoryKey::of($props['taxonomy_key'] ?? null);
-
-        // By key (RLS-scoped, one query): the category's name in this language, so a category with no
-        // name here shows an empty grid, as by slug. Another site's key, or an unknown one → empty.
-        // Without a valid key, by its localized slug (an old block). Unknown/empty slug → empty grid.
-        // Slugs are stored lower case; read as text the column compares with a leakproof operator,
-        // which RLS lets the (site_id, locale, (slug::text)) index serve (a citext `=` it does not).
-        // A category of the «Văn bản» section the website's plan leaves out reads as an unknown one.
-        $open = app(LegalDocumentSection::class)->openCategory('taxonomy_translations.taxonomy_id');
-        $taxonomyTranslation = match (true) {
-            $key !== null => TaxonomyTranslation::query()
-                ->join('taxonomies', 'taxonomies.id', '=', 'taxonomy_translations.taxonomy_id')
-                ->where('taxonomies.ulid', $key)
-                ->where('taxonomy_translations.locale', $locale)
-                ->whereRaw(...$open)
-                ->first(['taxonomy_translations.*']),
-            $slug !== '' => TaxonomyTranslation::query()->where('locale', $locale)->whereRaw('slug::text = ?', [mb_strtolower($slug)])->whereRaw(...$open)->first(),
-            default => null,
-        };
-
+        $taxonomyTranslation = $this->category($props, $locale);
         if ($taxonomyTranslation === null) {
             return ['props' => $props, 'items' => [], 'variant' => $variant, 'display' => null];
         }
@@ -134,11 +122,11 @@ final readonly class EntryGridComponent implements Component
         }
 
         // Tabs: one per published sub-category, drawn only on the card looks and only from two up.
-        $tabs = ! $closed && SectionProps::choice($props, 'tabs', SectionProps::ENTRY_GRID_TABS) !== 'off' && in_array($variant, SectionProps::TAB_VARIANTS, true)
+        $tabs = ! $closed && self::asksForTabs($props)
             ? $this->tabs($taxonomyId, $locale, $limit, $props, $variant)
             : null;
         if ($tabs !== null) {
-            return ['props' => $props, 'items' => [], 'variant' => $variant, 'display' => null, 'tabs' => $tabs];
+            return ['props' => $props, 'items' => [], 'variant' => $variant, 'display' => null, 'tabs' => $tabs, 'cardParts' => ListDisplay::cardParts('entry_grid', $props)];
         }
 
         $items = $closed ? new EloquentCollection : Entry::query()
@@ -155,7 +143,7 @@ final readonly class EntryGridComponent implements Component
             ->limit($limit + (ListDisplay::applies($props) ? 1 : 0))
             ->get();
 
-        $kind = ['icon-cards' => 'icon', 'project-cards' => 'project', 'news-cards' => 'news'][$variant] ?? null;
+        $kind = ListDisplay::ENTRY_KINDS[$variant] ?? null;
         // The alternating rows are always one column of rows, so only the "view all" part of the group counts.
         $display = match (true) {
             $kind !== null => ListDisplay::plan($kind, $props, $items->count(), $limit),
@@ -169,7 +157,7 @@ final readonly class EntryGridComponent implements Component
         }
 
         if ($variant !== 'list') {
-            return ['props' => $props, 'items' => $this->cards($items, $locale, $variant), 'variant' => $variant, 'display' => $display];
+            return ['props' => $props, 'items' => $this->cards($items, $locale, $variant), 'variant' => $variant, 'display' => $display, 'cardParts' => ListDisplay::cardParts('entry_grid', $props)];
         }
 
         $refs = EntryCover::refs($items);
@@ -194,7 +182,62 @@ final readonly class EntryGridComponent implements Component
             })
             ->all();
 
-        return ['props' => $props, 'items' => $items, 'variant' => $variant, 'display' => null];
+        return ['props' => $props, 'items' => $items, 'variant' => $variant, 'display' => null, 'cardParts' => ListDisplay::cardParts('entry_grid', $props)];
+    }
+
+    /**
+     * Whether the page draws the block's tabs: they are asked for on a look that has them, and at least two
+     * sub-categories have a published post. At most three small reads, none when no tabs are asked for.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public function drawsTabs(array $props, string $locale): bool
+    {
+        if (! self::asksForTabs($props)) {
+            return false;
+        }
+        $category = $this->category($props, $locale);
+
+        return $category !== null
+            && ! app(HiddenSections::class)->hidesCategory($category->taxonomy_id)   // drawn empty, without tabs
+            && $this->tabGroups($category->taxonomy_id, $locale, 1) !== null;
+    }
+
+    /** @param  array<array-key, mixed>  $props */
+    private static function asksForTabs(array $props): bool
+    {
+        return SectionProps::choice($props, 'tabs', SectionProps::ENTRY_GRID_TABS) !== 'off'
+            && in_array(SectionProps::choice($props, 'variant', SectionProps::ENTRY_GRID_VARIANTS), SectionProps::TAB_VARIANTS, true);
+    }
+
+    /**
+     * The block's category in this language, or null when it has none here.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    private function category(array $props, string $locale): ?TaxonomyTranslation
+    {
+        $slug = is_string($props['taxonomy_slug'] ?? null) ? $props['taxonomy_slug'] : '';
+        $key = GridCategoryKey::of($props['taxonomy_key'] ?? null);
+
+        // By key (RLS-scoped, one query): the category's name in this language, so a category with no
+        // name here shows an empty grid, as by slug. Another site's key, or an unknown one → empty.
+        // Without a valid key, by its localized slug (an old block). Unknown/empty slug → empty grid.
+        // Slugs are stored lower case; read as text the column compares with a leakproof operator,
+        // which RLS lets the (site_id, locale, (slug::text)) index serve (a citext `=` it does not).
+        // A category of the «Văn bản» section the website's plan leaves out reads as an unknown one.
+        $open = app(LegalDocumentSection::class)->openCategory('taxonomy_translations.taxonomy_id');
+
+        return match (true) {
+            $key !== null => TaxonomyTranslation::query()
+                ->join('taxonomies', 'taxonomies.id', '=', 'taxonomy_translations.taxonomy_id')
+                ->where('taxonomies.ulid', $key)
+                ->where('taxonomy_translations.locale', $locale)
+                ->whereRaw(...$open)
+                ->first(['taxonomy_translations.*']),
+            $slug !== '' => TaxonomyTranslation::query()->where('locale', $locale)->whereRaw('slug::text = ?', [mb_strtolower($slug)])->whereRaw(...$open)->first(),
+            default => null,
+        };
     }
 
     /**
@@ -311,16 +354,11 @@ final readonly class EntryGridComponent implements Component
      */
     private function tabs(int $taxonomyId, string $locale, int $limit, array $props, string $variant): ?array
     {
-        $children = $this->children($taxonomyId, $locale);
-        if ($children->count() < SectionProps::TABS_MIN) {
+        $groups = $this->tabGroups($taxonomyId, $locale, $limit + 1);
+        if ($groups === null) {
             return null;
         }
-
-        $ranked = $this->rankedTabPosts(array_values(array_map(fn (mixed $id): int => Cast::int($id), $children->pluck('taxonomy_id')->all())), $limit + 1);
-        $named = $children->filter(fn (TaxonomyTranslation $child): bool => isset($ranked[(int) $child->taxonomy_id]))->take(SectionProps::TABS_MAX)->values();
-        if ($named->count() < SectionProps::TABS_MIN) {
-            return null;
-        }
+        ['named' => $named, 'ranked' => $ranked] = $groups;
 
         $entries = Entry::query()
             ->whereIn('id', array_values(array_unique(array_merge(...$named->map(fn (TaxonomyTranslation $child): array => $ranked[(int) $child->taxonomy_id])->all()))))
@@ -328,7 +366,7 @@ final readonly class EntryGridComponent implements Component
             ->get()
             ->keyBy('id');
 
-        $kind = ['icon-cards' => 'icon', 'project-cards' => 'project', 'news-cards' => 'news'][$variant];
+        $kind = ListDisplay::ENTRY_KINDS[$variant];
         $tabs = [];
         foreach ($named as $child) {
             $ids = $ranked[(int) $child->taxonomy_id];
@@ -343,6 +381,25 @@ final readonly class EntryGridComponent implements Component
         }
 
         return $tabs;
+    }
+
+    /**
+     * The sub-categories that get a tab, with the newest $rows post ids of each, or null when fewer than two
+     * have posts.
+     *
+     * @return array{named: Collection<int, TaxonomyTranslation>, ranked: array<int, list<int>>}|null
+     */
+    private function tabGroups(int $taxonomyId, string $locale, int $rows): ?array
+    {
+        $children = $this->children($taxonomyId, $locale);
+        if ($children->count() < SectionProps::TABS_MIN) {
+            return null;
+        }
+
+        $ranked = $this->rankedTabPosts(array_values(array_map(fn (mixed $id): int => Cast::int($id), $children->pluck('taxonomy_id')->all())), $rows);
+        $named = $children->filter(fn (TaxonomyTranslation $child): bool => isset($ranked[(int) $child->taxonomy_id]))->take(SectionProps::TABS_MAX)->values();
+
+        return $named->count() < SectionProps::TABS_MIN ? null : ['named' => $named, 'ranked' => $ranked];
     }
 
     /**
