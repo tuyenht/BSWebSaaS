@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Builder;
 use App\Modules\Admin\Support\Catalog\ProductListQuery;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\CatalogMode;
+use App\Modules\Catalog\Support\ProductsInLanguage;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
@@ -37,7 +38,7 @@ final class ProductPicker
     /** Characters of a typed search that are read. */
     private const int QUERY_MAX = 100;
 
-    /** @var array<string, array<string, array{name: string|null, gone: bool, out: bool}>> per site, language and keys */
+    /** @var array<string, array<string, array{name: string|null, gone: bool, out: bool, untranslated: bool}>> per site, language and keys */
     private array $chosen = [];
 
     /** @var array<string, list<array{ulid: string, name: string, meta: string}>> */
@@ -49,6 +50,7 @@ final class ProductPicker
         private readonly Entitlement $entitlement,
         private readonly CategoryScopes $scopes,
         private readonly CatalogMode $mode,
+        private readonly ProductsInLanguage $language,
     ) {}
 
     /** Whether this block type's prop is a list of hand-picked products. */
@@ -110,10 +112,11 @@ final class ProductPicker
      * What each chosen product of the hand-picked grids in $blocks is to the member, by upper-case ulid:
      * its name when they may see it (else null), and whether it is gone from the website (deleted, not
      * published, or unknown here), or `out`: published, but out of stock on a website that hides those (said
-     * only of a product the member may see). One query over all the keys, without a cut.
+     * only of a product the member may see), or has no version in $locale with a name and an address (the page
+     * in that language leaves it out). One query over all the keys, without a cut.
      *
      * @param  array<array-key, mixed>  $blocks
-     * @return array<string, array{name: string|null, gone: bool, out: bool}>
+     * @return array<string, array{name: string|null, gone: bool, out: bool, untranslated: bool}>
      */
     public function chosen(array $blocks, string $locale): array
     {
@@ -142,6 +145,13 @@ final class ProductPicker
         $query = Product::query()->whereIn('products.ulid', array_keys($keys));
         $query = $allowed ? $this->named($query, $locale) : $query->select(['products.ulid']);
         $query = $this->mode->markUnlisted($query->addSelect('products.status'));
+        $version = $this->language->version($locale);
+        $address = $this->language->address($locale);
+        /** @var literal-string $named fixed text with placeholders: the query builder binds every value */
+        $named = $version->toSql();
+        /** @var literal-string $addressed the same */
+        $addressed = $address->toSql();
+        $query->selectRaw('exists ('.$named.') and exists ('.$addressed.') as translated', [...$version->getBindings(), ...$address->getBindings()]);
         if ($within !== null) {
             $query->selectRaw(
                 'exists (select 1 from product_taxonomies main where main.site_id = ? and main.product_id = products.id and main.position = 0 and main.taxonomy_id = any(?::bigint[])) as mine',
@@ -149,7 +159,7 @@ final class ProductPicker
             );
         }
 
-        $chosen = array_fill_keys(array_keys($keys), ['name' => null, 'gone' => true, 'out' => false]);
+        $chosen = array_fill_keys(array_keys($keys), ['name' => null, 'gone' => true, 'out' => false, 'untranslated' => false]);
         foreach ($query->toBase()->get() as $row) {
             $mine = $allowed && ($within === null || (bool) ($row->mine ?? false));
             $gone = ($row->status ?? null) !== 'published';
@@ -158,6 +168,7 @@ final class ProductPicker
                 'gone' => $gone,
                 // nothing is said about stock where the plan shows no product at all
                 'out' => $mine && ! $gone && (bool) ($row->unlisted ?? false) && $this->shown(),
+                'untranslated' => ! (bool) ($row->translated ?? false),
             ];
         }
 

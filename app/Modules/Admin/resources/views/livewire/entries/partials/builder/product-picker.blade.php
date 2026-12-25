@@ -14,6 +14,7 @@
     $plTyped = isset($this) && is_string($this->productQuery[$i] ?? null) ? $this->productQuery[$i] : '';
     $plSearch = $plMay && isset($this) && ($this->productOpen ?? null) === $i;
     $plResults = $plSearch ? $plPicker->results($plTyped, $plUpper, $plLocale) : [];
-    $plText = ['none' => __('entries.pick_products_none'), 'add' => __('entries.pick_products_add'), 'removed' => __('entries.pick_products_removed'), 'hidden' => __('entries.pick_products_hidden'), 'gone' => __('entries.product_pick_gone')];
+    $plText = ['none' => __('entries.pick_products_none'), 'add' => __('entries.pick_products_add'), 'removed' => __('entries.pick_products_removed'), 'hidden' => __('entries.pick_products_hidden'), 'gone' => __('entries.product_pick_gone'),
+        'untranslated' => __('entries.product_pick_untranslated', ['lang' => \App\Modules\Admin\Support\Builder\CategoryPicker::languageName($plLocale)])];
 @endphp
 @include('admin::livewire.entries.partials.builder.pick-list')

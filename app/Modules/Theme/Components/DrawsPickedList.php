@@ -12,7 +12,8 @@ interface DrawsPickedList
 
     /**
      * @param  list<string>  $keys  of any number of lists
-     * @return list<string> those the block would draw, read at once
+     * @return array<string, list<string>> key → the languages the block would draw it in (a key it would
+     *                                     draw in none is absent), read at once
      */
-    public function drawnKeys(array $keys): array;
+    public function drawnLanguages(array $keys): array;
 }
