@@ -99,7 +99,7 @@ it('opens the second column on a page whose entry has a list, with that entry ch
 });
 
 it('closes a second column over the page by a second press where the menu button was, never by going to the dashboard', function (): void {
-    $dom = amlPage((string) $this->actingAs(amlOwner('twocolumn'))->get('http://demo.platform.test/admin/pages')->assertOk()->getContent());
+    $dom = amlPage((string) $this->actingAs(amlOwner('twocolumn'))->get('http://demo.platform.test/admin')->assertOk()->getContent());
     $column = $dom->querySelector('#admin-sidebar .nav-column');
 
     // the logo and the name fill what lies over the top bar, with or without a band above it; the list is outside
