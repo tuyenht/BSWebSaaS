@@ -20,9 +20,16 @@
 
 .fs-box .fs-four > button {
     min-width: 0;
+    min-height: var(--spacing-control);
     padding-inline: 0.25rem;
     font-size: calc(0.875rem + var(--user-text-boost));
     overflow-wrap: anywhere;
+}
+
+@media (any-pointer: coarse) {
+    .fs-box .fs-four > button {
+        min-height: var(--spacing-hit);
+    }
 }
 
 @container (max-width: 20em) {
@@ -82,8 +89,6 @@
     display: grid;
     flex-shrink: 0;
     place-items: center;
-    width: 32px;
-    height: 32px;
     border-radius: 7px;
     background: var(--color-surface-hover);
     color: var(--color-text-muted);
@@ -107,6 +112,23 @@
     border-radius: 6px;
     background: color-mix(in srgb, var(--color-primary) 7%, var(--color-surface));
     color: var(--color-text);
+}
+
+/* icons grow with the text, up to 24px, and are never squeezed */
+.cz-ic {
+    width: min(24px, calc(1rem + var(--user-text-boost)));
+    height: min(24px, calc(1rem + var(--user-text-boost)));
+    flex-shrink: 0;
+}
+
+.cz-ic-lg {
+    width: min(24px, calc(1.25rem + var(--user-text-boost)));
+    height: min(24px, calc(1.25rem + var(--user-text-boost)));
+}
+
+/* the note's icon sits in the middle of its first line */
+.cz-note .cz-ic {
+    margin-top: calc((1.5em - min(24px, 1rem + var(--user-text-boost))) / 2);
 }
 
 .cz-h {
@@ -142,14 +164,17 @@
     gap: 6px;
     width: 108px;
     padding: 5px;
-    border: 1.5px solid var(--color-border);
+    border: 1px solid var(--color-border-input);
     border-radius: 10px;
     cursor: pointer;
     transition: border-color 0.15s, background-color 0.15s;
 }
 
+/* the chosen card: a 2px edge in the brand ink (the second pixel is a shadow, so nothing moves), a fill
+   and the tick */
 .cz-card:has(:checked) {
     border-color: var(--color-primary-text);
+    box-shadow: 0 0 0 1px var(--color-primary-text);
     background: color-mix(in srgb, var(--color-primary) 6%, transparent);
 }
 
@@ -164,8 +189,8 @@
     right: 6px;
     display: none;
     place-items: center;
-    width: 20px;
-    height: 20px;
+    width: min(24px, calc(1.25rem + var(--user-text-boost)));
+    height: min(24px, calc(1.25rem + var(--user-text-boost)));
     border: 2px solid var(--color-on-primary);
     border-radius: 50%;
     background: var(--color-primary);
@@ -175,6 +200,11 @@
 
 .cz-card:has(:checked) .cz-tick {
     display: grid;
+}
+
+.cz-ic-tick {
+    width: min(18px, calc(0.75rem + var(--user-text-boost)));
+    height: min(18px, calc(0.75rem + var(--user-text-boost)));
 }
 
 .cz-l {
@@ -199,6 +229,8 @@
     --w: 30%;
     --h: 18px;
     display: block;
+    /* the pictures are the choice: forced colours must not blank them */
+    forced-color-adjust: none;
     height: 68px;
     border: 1px solid var(--color-border);
     border-radius: 6px;
@@ -227,9 +259,9 @@
     --bar: linear-gradient(#dfe3ea, #dfe3ea);
     background:
         var(--side) left top / var(--w) 100% no-repeat,
-        var(--bar) 62% 10px / 58% 4px no-repeat,
-        var(--bar) 56% 19px / 50% 4px no-repeat,
-        var(--bar) 60% 28px / 55% 4px no-repeat,
+        var(--bar) 32px 10px / 50px 4px no-repeat,
+        var(--bar) 32px 19px / 42px 4px no-repeat,
+        var(--bar) 32px 28px / 47px 4px no-repeat,
         #fff;
 }
 
@@ -239,8 +271,8 @@
         linear-gradient(#e6e8ef, #e6e8ef) left / 15px 100% no-repeat,
         linear-gradient(#e6e8ef, #e6e8ef) right / 15px 100% no-repeat,
         var(--side) 15px top / 22px 100% no-repeat,
-        var(--bar) 66% 10px / 40% 4px no-repeat,
-        var(--bar) 62% 19px / 33% 4px no-repeat,
+        var(--bar) 45px 10px / 30px 4px no-repeat,
+        var(--bar) 45px 19px / 24px 4px no-repeat,
         #fff;
 }
 
@@ -314,7 +346,6 @@
 }
 
 .cz-th[data-look^='sidebar_image:img-'] {
-    --side: linear-gradient(rgb(11 29 69 / 0.5), rgb(11 29 69 / 0.5)), var(--img);
     background:
         linear-gradient(rgb(11 29 69 / 0.5), rgb(11 29 69 / 0.5)) left / var(--w) 100% no-repeat,
         var(--img) left / var(--w) 100% no-repeat,
@@ -339,6 +370,12 @@
 /* auto: the brand fill on a phone, the light bar on a computer — half of each */
 .cz-th[data-look='topbar:auto'] {
     --top: linear-gradient(90deg, var(--color-primary) 50%, #fff 50%);
+    /* with the light bar's line under it, so the white half does not fade into the page */
+    background:
+        linear-gradient(#e9ebec, #e9ebec) 0 calc(var(--h) - 1px) / 100% 1px no-repeat,
+        var(--top) top / 100% var(--h) no-repeat,
+        var(--side) left top / var(--w) 100% no-repeat,
+        #f4f5fa;
 }
 
 .cz-btn {
@@ -367,6 +404,11 @@
     background: var(--color-primary);
     font-weight: 600;
     color: var(--color-on-primary);
+}
+
+/* a minimum, not a fixed height: beside a label that wraps, the two stay the same height */
+.cz-foot > .cz-btn-main {
+    height: auto;
 }
 
 @media (any-pointer: coarse) {

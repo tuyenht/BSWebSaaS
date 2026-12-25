@@ -780,7 +780,7 @@
                                         {{-- only while the size in use is not the website's; pressed, it leaves and the size now chosen takes focus --}}
                                         @if ($prefs['textSize'] !== $prefs['siteTextSize'])
                                             <div>
-                                                <x-bs-admin::button variant="ghost" :disabled="$readOnly"
+                                                <x-bs-admin::button variant="ghost" :disabled="$readOnly" aria-describedby="ac-l-fs"
                                                                     x-on:click="const box = $el.closest('.fs-box'); $wire.resetTextSize().then(() => $nextTick(() => box.querySelector('[aria-pressed=true]')?.focus()))">
                                                     <x-bs-admin::icon name="ri-arrow-go-back" class="{{ $small }}" />{{ $t('fs_reset') }}
                                                 </x-bs-admin::button>

@@ -288,13 +288,17 @@ it('draws the four text sizes and the looks as cards in the panel, telling it th
             ['light', __('admin.theme_light')], ['dark', __('admin.theme_dark')], ['auto', __('admin.account.scheme_auto')],
         ]))
         ->toContain('name="ct-layout_width"', 'name="ct-position"', 'name="ct-sidebar_size"', 'name="ct-sidebar"', 'name="ct-sidebar_image"', 'name="ct-topbar"')
-        ->toContain(e(__('admin.look_note')), e(__('admin.look_done')), 'ownTextSize: false', "siteTextSize: 'lg'", 'textSizeDiffers', 'data-look-meta');
+        ->toContain(e(__('admin.look_note')), e(__('admin.look_done')), 'ownTextSize: false', "siteTextSize: 'lg'", 'data-look-meta')
+        // only the size in use differing from the website's shows the button, not merely having one's own
+        ->toContain('x-show="$store.adminTheme.textSizeDiffers"', '<meta name="bs-text-size" data-site="lg" data-own="0">')
+        // two buttons read «Về mặc định»: the one under the size is described by its heading, the footer's says more
+        ->toContain('aria-describedby="ct-fs-h"', 'aria-label="'.e(__('admin.look_reset_all')).'"', e(__('admin.theme_text_size_desc')));
 
     // a size of their own does not move the website's
     $user->preferences = ['theme' => ['text_size' => 'xl']];
     $user->save();
 
-    expect((string) $this->actingAs($user->fresh())->get('http://a.test/admin')->getContent())->toContain('ownTextSize: true', "siteTextSize: 'lg'");
+    expect((string) $this->actingAs($user->fresh())->get('http://a.test/admin')->getContent())->toContain('ownTextSize: true', "siteTextSize: 'lg'", '<meta name="bs-text-size" data-site="lg" data-own="1">');
 });
 
 it('offers "back to the default" in My account only while the size in use is not the website\'s', function (): void {
@@ -328,7 +332,9 @@ it('shows only the text size and the scheme in the console\'s panel', function (
     $html = (string) $this->actingAs($operator->fresh())->get("http://{$host}/tenants")->assertOk()->getContent();
 
     expect($html)->toContain('data-look-text-size', 'name="ct-scheme"', "siteTextSize: 'md'")
-        ->not->toContain('name="ct-topbar"')->not->toContain('name="ct-sidebar"')->not->toContain(e(__('admin.look_note')));
+        ->not->toContain('name="ct-topbar"')->not->toContain('name="ct-sidebar"')->not->toContain(e(__('admin.look_note')))
+        // no website here: the line under «Cỡ chữ» does not speak of one
+        ->toContain(e(__('admin.theme_text_size_desc_platform')))->not->toContain(e(__('admin.theme_text_size_desc')));
 
     $this->actingAs($operator->fresh())->postJson("http://{$host}/theme-preference", ['text_size' => 'xl', 'scheme' => 'auto'])
         ->assertOk()->assertJsonPath('attributes.data-text-size', 'xl')->assertJsonPath('attributes.data-scheme-auto', 'true');

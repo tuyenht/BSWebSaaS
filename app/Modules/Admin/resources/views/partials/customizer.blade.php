@@ -41,19 +41,19 @@
                 @endunless
             </div>
             <button type="button" @click="$store.adminTheme.open = false" aria-label="{{ __('admin.close') }}" title="{{ __('admin.close') }}"
-                    class="cz-x hit-area">
-                <x-bs-admin::icon name="x" class="size-5" />
+                    class="cz-x hit-area size-control">
+                <x-bs-admin::icon name="x" class="cz-ic cz-ic-lg" />
             </button>
         </header>
 
         <div class="cz-body">
             @unless ($planeIsPlatform)
-                <p class="cz-note"><x-bs-admin::icon name="ri-information" class="size-4 shrink-0 text-primary-text" /><span>{{ __('admin.look_note') }}</span></p>
+                <p class="cz-note"><x-bs-admin::icon name="ri-information" class="cz-ic text-primary-text" /><span>{{ __('admin.look_note') }}</span></p>
             @endunless
 
             <div data-look-text-size class="fs-box">
                 <h3 id="ct-fs-h" class="cz-h">{{ __('admin.account.text_size') }}</h3>
-                <p id="ct-fs-d" class="cz-d">{{ __('admin.theme_text_size_desc') }}</p>
+                <p id="ct-fs-d" class="cz-d">{{ __($planeIsPlatform ? 'admin.theme_text_size_desc_platform' : 'admin.theme_text_size_desc') }}</p>
                 <div class="seg fs-four" role="radiogroup" aria-labelledby="ct-fs-h" aria-describedby="ct-fs-d"
                      x-on:keydown="const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[$event.key]; if (! step) return; const all = [...$el.querySelectorAll('[role=radio]')], next = all[(all.indexOf($event.target) + step + all.length) % all.length]; $event.preventDefault(); next.focus(); next.click()">
                     <template x-for="opt in @js([['md', __('admin.account.fs_md')], ['lg', __('admin.account.fs_lg')], ['xl', __('admin.account.fs_xl')], ['xxl', __('admin.account.fs_xxl')]])" :key="opt[0]">
@@ -67,8 +67,8 @@
                 {{-- Shown only while the size in use is not the website's. It leaves under the finger: focus goes to the size now chosen. --}}
                 <div x-show="$store.adminTheme.textSizeDiffers" x-cloak class="mt-2"
                      x-init="$watch('$store.adminTheme.textSizeDiffers', (differs) => { if (! differs && $el.contains(document.activeElement)) $nextTick(() => $el.parentElement.querySelector('[aria-checked=true]')?.focus()) })">
-                    <x-bs-admin::button variant="ghost" x-on:click="$store.adminTheme.resetTextSize()">
-                        <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" />{{ __('admin.account.fs_reset') }}
+                    <x-bs-admin::button variant="ghost" aria-describedby="ct-fs-h" x-on:click="$store.adminTheme.resetTextSize()">
+                        <x-bs-admin::icon name="ri-arrow-go-back" class="cz-ic" />{{ __('admin.account.fs_reset') }}
                     </x-bs-admin::button>
                 </div>
             </div>
@@ -124,10 +124,10 @@
         </div>
 
         <footer class="cz-foot">
-            <button type="button" @click="$store.adminTheme.reset()" class="cz-btn">
-                <x-bs-admin::icon name="ri-refresh" class="size-4" />{{ __('admin.account.fs_reset') }}
+            <button type="button" @click="$store.adminTheme.reset()" aria-label="{{ __('admin.look_reset_all') }}" class="cz-btn">
+                <x-bs-admin::icon name="ri-refresh" class="cz-ic" />{{ __('admin.account.fs_reset') }}
             </button>
-            <button type="button" @click="$store.adminTheme.open = false" class="cz-btn cz-btn-main">{{ __('admin.look_done') }}</button>
+            <button type="button" @click="$store.adminTheme.open = false" class="cz-btn cz-btn-main hit-area size-control">{{ __('admin.look_done') }}</button>
         </footer>
     </section>
 </div>

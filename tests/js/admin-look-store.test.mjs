@@ -168,6 +168,33 @@ test('it follows the size picked, and a website size changed later', async () =>
     assert.equal(saved.text_size, 'lg', 'the stored choice stays');
 });
 
+/** The next page of the menu, with the two text size facts its head carries. */
+function nextPageSaying(site, own) {
+    document.head.innerHTML = `<meta name="bs-text-size" data-site="${site}" data-own="${own ? '1' : '0'}">`;
+    nextPage();
+    document.head.innerHTML = '';
+}
+
+test('a website size changed on another page shows or hides "back to the default" without a reload', () => {
+    const store = page({ own: { text_size: 'xl' } });
+    nextPageSaying('xl', true);
+    assert.equal(store.textSizeDiffers, false, 'the website now has the size in use');
+
+    nextPageSaying('md', true);
+    assert.equal(store.textSizeDiffers, true, 'the website left it again');
+
+    nextPageSaying('md', false);
+    assert.equal(store.textSizeDiffers, false, 'their own size was given back elsewhere');
+});
+
+test('a size still being saved stays their own on a page that does not know it yet', async () => {
+    const store = page();
+    store.set('text_size', 'xl');
+    nextPageSaying('lg', false); // before the save is answered
+    assert.equal(store.textSizeDiffers, true);
+    await done(store);
+});
+
 test('a reset tells the panel the website size of now', async () => {
     const store = page({ own: { text_size: 'xl' } });
     store.siteTextSize = 'md'; // read before the website changed it

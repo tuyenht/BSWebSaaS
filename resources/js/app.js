@@ -586,6 +586,12 @@ document.addEventListener('livewire:navigated', () => {
         return;
     }
     theme._read();
+    // the website's text size and whether the member has their own, as the new page knows them
+    const textSize = document.querySelector('meta[name="bs-text-size"]')?.dataset;
+    if (textSize) {
+        theme.siteTextSize = textSize.site;
+        theme.ownTextSize = textSize.own === '1' || readPendingTheme().text_size !== undefined;
+    }
     theme.onSettings = document.querySelector('[data-set-shell]') !== null;
     if (!theme.onSettings) {
         theme.unfolded = false;

@@ -24,7 +24,7 @@
             <input type="radio" name="ct-{{ $axis }}" :value="o[0]" class="sr-only" :checked="{{ $current }} === o[0]"
                    @change="$store.adminTheme.set('{{ $axis }}', o[0])">
             <span class="cz-th" :data-look="'{{ $axis }}:' + o[0]" aria-hidden="true"></span>
-            <span class="cz-tick" aria-hidden="true"><x-bs-admin::icon name="ri-check" class="size-3" /></span>
+            <span class="cz-tick" aria-hidden="true"><x-bs-admin::icon name="ri-check" class="cz-ic-tick" /></span>
             <span class="cz-l" x-text="o[1]"></span>
         </label>
     </template>

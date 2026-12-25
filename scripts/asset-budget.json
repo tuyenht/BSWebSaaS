@@ -2,7 +2,7 @@
   "entries": {
     "resources/css/app.css": {
       "js": 0,
-      "css": 69330
+      "css": 70900
     },
     "resources/css/admin-account.css": {
       "js": 0,
@@ -105,7 +105,7 @@
       "css": 3067
     },
     "resources/js/app.js": {
-      "js": 37368,
+      "js": 36629,
       "css": 0
     },
     "resources/js/sections.js": {

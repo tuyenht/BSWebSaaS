@@ -31,6 +31,9 @@
         ];
     }
 @endphp
+{{-- The two facts "back to the default" compares, read again by app.js after wire:navigate: a meta tag is
+     replaced with the page, while a script the head already holds is not run a second time. --}}
+<meta name="bs-text-size" data-site="{{ $siteTextSize }}" data-own="{{ $ownTextSize ? '1' : '0' }}">
 <script>
     window.__adminTheme = {
         axes: @js($axes),
