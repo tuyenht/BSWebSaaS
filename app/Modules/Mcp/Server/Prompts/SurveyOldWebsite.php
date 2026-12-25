@@ -110,6 +110,6 @@ final class SurveyOldWebsite extends Prompt
         | Page (the 5 pages) | Phone score | Largest picture or text shown (LCP) | Layout shift (CLS) | Desktop score |
         |---|---|---|---|---|
 
-        End with three short lists: what can be copied as it is, what a person must do by hand, what the person has to decide. Then stop: import nothing unless the person asks.
+        End with three short lists: what can be copied as it is, what a person must do by hand, what the person has to decide. Then stop: import nothing unless the person asks. If they do, the order is import_images, import_drafts, a person publishes the drafts, and last import_redirects, so that the old addresses lead to the new ones.
         TEXT;
 }
