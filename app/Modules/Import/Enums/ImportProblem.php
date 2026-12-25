@@ -44,6 +44,9 @@ enum ImportProblem: string
     /** The post's category is missing or is not one of this website's. */
     case CategoryInvalid = 'category_invalid';
 
+    /** Pictures of its text, or its cover, are not in the library here yet. */
+    case PicturesMissing = 'pictures_missing';
+
     /** Something in the item itself is not right; the sentence says what. */
     case FieldsInvalid = 'fields_invalid';
 
