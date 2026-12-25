@@ -2093,7 +2093,7 @@ final class Editor extends Component
             $split[$i >= $place ? $i + count($new) : $i] = $on;
         }
         $this->lookSplit = $split;
-        $this->closeProductSearch();
+        $this->closePickSearch();
         $this->openBlock = $place;
 
         return $place;
@@ -2259,7 +2259,7 @@ final class Editor extends Component
             $this->blocks = [];
             $this->openBlock = null;
             $this->lookSplit = [];
-            $this->closeProductSearch();
+            $this->closePickSearch();
             $this->bodyHtml = $text['html'];
             $this->proseLook = $text['look'];
             $this->proseHead = $text['head'];
@@ -2310,7 +2310,7 @@ final class Editor extends Component
             $this->openLayout($layout);
         }
         $this->lookSplit = [];
-        $this->closeProductSearch();
+        $this->closePickSearch();
         $this->resetErrorBag(['blocks', 'bodyHtml']);
         if ($this->prose) {
             // the writing area shows the text put back; it starts if it was not on the page
@@ -2372,7 +2372,7 @@ final class Editor extends Component
         array_splice($blocks, $index, 1);
         $this->blocks = $blocks;
         $this->lookSplit = [];
-        $this->closeProductSearch();
+        $this->closePickSearch();
         // a page that was full has room again: the reason it was refused goes
         $this->resetErrorBag('blocks');
         if ($this->openBlock !== null) {
@@ -3823,7 +3823,7 @@ final class Editor extends Component
         $this->saveFailed = false;
         // A language with no saved version yet loads nothing back: start from an empty form.
         $preset = $this->ulid === null ? $this->parentLoaded : null;
-        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'productQuery', 'productOpen', 'openBlock',
+        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'productQuery', 'productOpen', 'entryQuery', 'entryOpen', 'openBlock',
             'transitionNote', 'assignTo', 'showImagePicker', 'blockImagePickerPath', 'coverToast', 'coverUndo', 'stale', 'overwrite',
             'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'kindHome', 'pageKind', 'pageKindLoaded', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
         $this->mount($this->ulid, $this->sectionKey, $this->locale, $preset);

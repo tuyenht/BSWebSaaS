@@ -1,0 +1,288 @@
+<?php
+
+use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\Builder\EntryPicker;
+use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
+use App\Modules\Cms\Data\TaxonomyData;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Theme\Components\SectionProps;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+use Spatie\Permission\Models\Role;
+use Spatie\Permission\PermissionRegistrar;
+
+/*
+ * «Trình dựng»'s hand-picked posts of an article grid (board 27): picked by title, numbered in the order
+ * shown, and the posts a category list skips. The saved value is the list of ulids.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+});
+
+function epkMember(array $permissions = ['entries.create', 'entries.edit.any', 'entries.view']): User
+{
+    $user = User::factory()->create();
+    grantRole($user, 'epk-'.md5(implode(',', $permissions)), $permissions);
+
+    return $user->fresh();
+}
+
+function epkBuilder(?User $user = null): Testable
+{
+    return Livewire::actingAs($user ?? epkMember())->test(Editor::class)
+        ->set('title', 'Trang chọn bài '.Str::lower(Str::random(8)))
+        ->call('openBuilder')
+        ->assertSet('builderOpen', true);
+}
+
+function epkPost(string $title, string $status = 'published', ?int $author = null, ?int $category = null): Entry
+{
+    $entry = Entry::query()->create(['type' => 'post', 'status' => $status, 'author_id' => $author, 'published_at' => $status === 'published' ? now() : null]);
+    $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => Str::slug($title).'-'.Str::lower(Str::random(4)), 'status' => 'published', 'body' => ['blocks' => []]]);
+    if ($category !== null) {
+        $entry->assignCategories([$category]);
+    }
+
+    return $entry;
+}
+
+/** @param  list<mixed>  $keys */
+function epkGrid(array $keys = []): array
+{
+    return [['type' => 'entry_grid', 'props' => ['source' => 'picked', 'entry_keys' => $keys]]];
+}
+
+function epkJs(Testable $c): string
+{
+    return implode("\n", array_map(static fn (mixed $x): string => is_array($x) ? (string) ($x['expression'] ?? '') : (string) $x, $c->effects['xjs'] ?? []));
+}
+
+it('searches posts without accents, adds, orders and removes them, the focus staying on the list', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $a = epkPost('Trục vít chính xác');
+        $b = epkPost('Bánh răng côn');
+        $draft = epkPost('Trục nháp', 'draft');
+
+        $c = epkBuilder()->set('blocks', epkGrid())
+            ->assertSee('Chưa chọn bài nào')
+            ->call('openEntrySearch', 0)
+            ->set('entryQuery', ['truc vit'])
+            ->assertSet('entryOpen', 0)
+            ->assertSee('Trục vít chính xác')
+            ->assertDontSee('Bánh răng côn')
+            ->assertDontSee('Trục nháp')
+            ->set('entryQuery.0', 'khong co gi het')
+            ->assertSee('Không tìm thấy')
+            ->call('addPickedEntry', 0, $a->ulid)
+            ->call('addPickedEntry', 0, $b->ulid)
+            ->call('addPickedEntry', 0, $b->ulid)
+            ->call('addPickedEntry', 0, $draft->ulid)
+            ->call('addPickedEntry', 0, 'not-a-key');
+        $keys = [strtoupper($a->ulid), strtoupper($b->ulid)];
+        expect($c->get('blocks.0.props.entry_keys'))->toBe($keys);
+
+        $c->call('movePickedEntry', 0, 1, -1)->assertSet('blocks.0.props.entry_keys', [$keys[1], $keys[0]]);
+        expect(epkJs($c))->toContain('pb-ep-0-0-down')
+            ->and($c->html())->toContain('aria-label="Bỏ khỏi danh sách: Bánh răng côn"');
+        $c->call('removePickedEntry', 0, 0)->assertSet('blocks.0.props.entry_keys', [$keys[0]]);
+        expect(epkJs($c))->toContain('pb-ep-0-0-del');
+        $c->call('removePickedEntry', 0, 0)->assertSet('blocks.0.props.entry_keys', []);
+        expect(epkJs($c))->toContain('"pb-ep-0"');
+    });
+});
+
+it('stops at the most a grid holds', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $keys = [];
+        for ($n = 0; $n < SectionProps::ENTRY_PICK_MAX; $n++) {
+            $keys[] = strtoupper(epkPost("Bài số {$n}")->ulid);
+        }
+        $more = epkPost('Bài thêm');
+        epkBuilder()->set('blocks', epkGrid($keys))
+            ->assertSee('Đã đủ '.SectionProps::ENTRY_PICK_MAX)
+            ->call('addPickedEntry', 0, $more->ulid)
+            ->assertSet('blocks.0.props.entry_keys', $keys);
+    });
+});
+
+it('leaves out the settings a picked list has no use for, and keeps what they saved', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = epkBuilder()->set('blocks', [['type' => 'entry_grid', 'props' => ['limit' => 4, 'offset' => 2]]])
+            ->assertSee('Theo chuyên mục')
+            ->assertSee('Tự hiện bài mới trong chuyên mục chọn bên dưới.')
+            ->assertSee('Bỏ qua 2 bài đầu')
+            ->assertDontSee('Đã chọn (hiện đúng thứ tự này)')
+            ->assertSeeHtml('blocks.0.props.taxonomy_key')
+            ->assertSeeHtml('wire:model="blocks.0.props.limit"')
+            ->call('setEntrySource', 0, 'picked')
+            ->assertSee('Đã chọn (hiện đúng thứ tự này)')
+            ->assertSee('Bài mới không tự thêm vào.')
+            ->assertDontSee('Bỏ qua 2 bài đầu')
+            ->assertDontSeeHtml('blocks.0.props.taxonomy_key')
+            ->assertDontSeeHtml('blocks.0.props.limit')
+            ->call('setEntrySource', 0, 'latest')
+            ->assertSet('blocks.0.props.source', 'picked');
+
+        expect($c->get('blocks.0.props.limit'))->toBe(4)->and($c->get('blocks.0.props.offset'))->toBe(2);
+    });
+});
+
+it('steps the posts skipped between none and twenty', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = epkBuilder()->set('blocks', [['type' => 'entry_grid', 'props' => []]])
+            ->assertSee('Không bỏ qua')
+            ->call('stepEntryOffset', 0, -1)
+            ->assertSet('blocks.0.props.offset', 0)
+            ->call('stepEntryOffset', 0, 1)
+            ->assertSet('blocks.0.props.offset', 1)
+            ->assertSee('Bỏ qua 1 bài đầu')
+            ->call('stepEntryOffset', 0, 5)
+            ->assertSet('blocks.0.props.offset', 1)
+            ->set('blocks.0.props.offset', 19)
+            ->call('stepEntryOffset', 0, 1)
+            ->assertSet('blocks.0.props.offset', 20);
+        expect(epkJs($c))->toContain('pb-eo-0-less');
+    });
+});
+
+it('never names or adds another website\'s post', function (): void {
+    $foreign = app(Tenancy::class)->enter(2, fn (): string => (string) epkPost('Bài của website khác')->ulid);
+    app()->forgetScopedInstances();
+    app(Tenancy::class)->enter(1, function () use ($foreign): void {
+        epkBuilder()->set('blocks', epkGrid([$foreign]))
+            ->assertSee('Bài viết không còn')
+            ->assertDontSee('Bài của website khác')
+            ->call('openEntrySearch', 0)
+            ->set('entryQuery.0', 'Bai cua website')
+            ->assertDontSee('Bài của website khác')
+            ->set('blocks', epkGrid())
+            ->call('addPickedEntry', 0, $foreign)
+            ->assertSet('blocks.0.props.entry_keys', []);
+    });
+});
+
+it('marks a chosen post the page no longer draws', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $live = epkPost('Đang đăng');
+        $draft = epkPost('Đã thôi đăng', 'draft');
+        $keys = [$live->ulid, $draft->ulid];
+        epkBuilder();
+
+        expect(array_column(app(EntryPicker::class)->chosen(epkGrid($keys), 'vi'), 'gone', 'name'))
+            ->toEqual(['Đang đăng' => false, 'Đã thôi đăng' => true]);
+    });
+});
+
+it('shows a member without the posts list only their own posts, within their categories', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $news = app(CreateTaxonomy::class)->handle('post_cat', null, new TaxonomyData(names: ['vi' => 'Tin tức']));
+        $other = app(CreateTaxonomy::class)->handle('post_cat', null, new TaxonomyData(names: ['vi' => 'Khác']));
+        $user = epkMember(['entries.create', 'entries.edit.own']);
+        $mine = epkPost('Của tôi trong mục', author: $user->id, category: $news->id);
+        $outside = epkPost('Của tôi ngoài mục', author: $user->id, category: $other->id);
+        $theirs = epkPost('Của người khác', category: $news->id);
+        DB::table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $user->id, 'taxonomy_id' => $news->id]);
+        app(CategoryScopes::class)->forget();
+        $keys = [$mine->ulid, $outside->ulid, $theirs->ulid];
+
+        Auth::login($user);
+        $picker = app(EntryPicker::class);
+        expect(array_column($picker->chosen(epkGrid($keys), 'vi'), 'name'))->toEqualCanonicalizing(['Của tôi trong mục', null, null])
+            ->and(array_column($picker->results('', [], 'vi'), 'name'))->toBe(['Của tôi trong mục'])
+            ->and(array_map($picker->mayPick(...), $keys))->toBe([true, false, false]);
+
+        // the posts list shows every post to a member who may view it, category limits or not
+        $viewer = epkMember();
+        DB::table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $viewer->id, 'taxonomy_id' => $news->id]);
+        app(CategoryScopes::class)->forget();
+        app()->forgetInstance(EntryPicker::class);
+        Auth::login($viewer);
+        expect(array_map(app(EntryPicker::class)->mayPick(...), $keys))->toBe([true, true, true]);
+    });
+});
+
+it('names no post on the screen that the member may not see', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $theirs = epkPost('Của người khác');
+
+        epkBuilder(epkMember(['entries.create', 'entries.edit.own']))->set('blocks', epkGrid([$theirs->ulid]))
+            ->assertSee('Bài viết bạn không có quyền xem')
+            ->assertDontSee('Của người khác')
+            ->call('openEntrySearch', 0)
+            ->assertDontSee('Của người khác');
+    });
+});
+
+it('lets no member without the right to edit change a picked list', function (string $method, array $args): void {
+    app(Tenancy::class)->enter(1, function () use ($method, $args): void {
+        $post = epkPost('Một bài');
+        $member = epkMember();
+        $c = epkBuilder($member)->set('blocks', epkGrid([$post->ulid, epkPost('Hai bài')->ulid]));
+        Role::findByName('epk-'.md5('entries.create,entries.edit.any,entries.view'))->syncPermissions(['entries.view']);
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $c->call($method, ...$args)->assertForbidden();
+    });
+})->with([
+    'open the search' => ['openEntrySearch', [0]],
+    'add' => ['addPickedEntry', [0, '01HZX3Q9K7M2N4P6R8S0T2V4W6']],
+    'move' => ['movePickedEntry', [0, 0, 1]],
+    'remove' => ['removePickedEntry', [0, 0]],
+    'source' => ['setEntrySource', [0, 'category']],
+    'skip' => ['stepEntryOffset', [0, 1]],
+]);
+
+it('reads the names in one query and searches only for the grid whose search is open', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $keys = [epkPost('Một')->ulid, epkPost('Hai')->ulid, epkPost('Ba')->ulid];
+        $reads = static function (Closure $draw): array {
+            app()->forgetInstance(EntryPicker::class);
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $draw();
+            $log = array_column(DB::getQueryLog(), 'query');
+            DB::disableQueryLog();
+
+            return [
+                count(array_filter($log, static fn (string $q): bool => str_contains($q, '"name_here"') && ! str_contains($q, 'as "category"'))),
+                array_values(array_filter($log, static fn (string $q): bool => str_contains($q, 'as "category"'))),
+            ];
+        };
+        $c = epkBuilder();
+        $blocks = [...epkGrid([$keys[0]]), ...epkGrid([$keys[1]]), ...epkGrid([$keys[2]])];
+
+        [$names, $search] = $reads(fn () => $c->set('blocks', $blocks));
+        expect($names)->toBe(1)->and($search)->toBe([]);
+
+        [, $search] = $reads(fn () => $c->call('openEntrySearch', 1));
+        expect($search)->toHaveCount(1)->and($search[0])->toContain('entries.published_at DESC NULLS LAST, entries.id DESC');
+    });
+});
+
+it('pastes a picked list without the posts that are not this website\'s', function (): void {
+    $foreign = app(Tenancy::class)->enter(2, fn (): string => (string) epkPost('Bài nơi khác')->ulid);
+    app()->forgetScopedInstances();
+    app(Tenancy::class)->enter(1, function () use ($foreign): void {
+        $here = epkPost('Bài ở đây');
+        $trashed = epkPost('Bài đã bỏ');
+        $trashed->delete();
+        $member = epkMember();
+        $c = epkBuilder($member)->set('blocks', epkGrid([$here->ulid, $trashed->ulid, $foreign]))
+            ->call('copyBlock', 0)
+            ->call('pasteBlock');
+
+        expect($c->get('blocks.1.props.entry_keys'))->toBe([strtoupper($here->ulid)]);
+    });
+});

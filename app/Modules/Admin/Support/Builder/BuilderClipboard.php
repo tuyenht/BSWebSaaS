@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Builder;
 use App\Modules\Admin\Support\Catalog\ProductListQuery;
 use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
@@ -52,7 +53,7 @@ final readonly class BuilderClipboard
     /** The most things the paste's message names; the rest are counted. */
     private const int NAMED = 3;
 
-    public function __construct(private CurrentSite $site, private ComponentRegistry $registry, private ProductPicker $products) {}
+    public function __construct(private CurrentSite $site, private ComponentRegistry $registry, private ProductPicker $products, private EntryPicker $entries) {}
 
     /** The cache key for the member signed in on the current website, or null without either. */
     public function key(): ?string
@@ -255,6 +256,18 @@ final readonly class BuilderClipboard
             }
             self::add($count, 'product', count($missing) - count($trashed));
             $props['product_keys'] = $kept;
+        }
+
+        $posts = $type === 'entry_grid' ? Cast::arr($props['entry_keys'] ?? null) : [];
+        if ($posts !== []) {
+            $kept = EntryGridComponent::ownKeys($posts);
+            $missing = array_values(array_diff(self::keys($posts), self::keys($kept)));
+            $trashed = $missing === [] ? [] : $this->entries->trashed($missing);
+            foreach ($trashed as $post) {
+                $this->gone('post', ($post->translationFor(app()->getLocale()) ?? $post->translations->first())->title ?? '', $count, $named);
+            }
+            self::add($count, 'post', count($missing) - count($trashed));
+            $props['entry_keys'] = $kept;
         }
 
         $form = $type === 'form' ? ($props['form_key'] ?? null) : null;

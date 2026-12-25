@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Builder;
 
+use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
@@ -121,8 +122,10 @@ final class LookRows
         foreach (self::LOOKS[$type] ?? [] as $prop) {
             $spec = $schema[$prop] ?? null;
             // the second button's colour: only the card layout draws it, and only with a second button
-            $idle = $prop === 'button2_tone'
-                && (($props['variant'] ?? null) !== 'card' || trim(Cast::string($props['button2_label'] ?? '')) === '');
+            // a hand-picked list of posts draws no tabs
+            $idle = ($prop === 'button2_tone'
+                && (($props['variant'] ?? null) !== 'card' || trim(Cast::string($props['button2_label'] ?? '')) === ''))
+                || ($type === 'entry_grid' && $prop === 'tabs' && EntryGridComponent::picked($props));
             if (is_array($spec) && (! $idle || self::unlisted($prop, $spec, $props))) {
                 $rows[] = self::row($prop, $spec, $props);
             }

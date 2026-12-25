@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Queries;
 
+use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
@@ -261,7 +262,8 @@ final readonly class PublishChecklist
         if ($type === 'form' && ! isset($refs['forms'][self::formKey($props)])) {
             $out[] = self::item('err', $locale, $index, __('entries.pf.form_gone', ['block' => $name]));
         }
-        if ($type === 'entry_grid') {
+        // a hand-picked list needs no category
+        if ($type === 'entry_grid' && ! EntryGridComponent::picked($props)) {
             $category = self::categoryRef($locale, $props);
             if ($category === null || ! isset($refs['categories'][$category])) {
                 $out[] = self::item('err', $locale, $index, __('entries.pf.category_gone', ['block' => $name]));
@@ -473,7 +475,7 @@ final readonly class PublishChecklist
                 $props = is_array($block['props'] ?? null) ? $block['props'] : [];
                 if ($type === 'form') {
                     $forms[self::formKey($props)] = true;
-                } elseif ($type === 'entry_grid') {
+                } elseif ($type === 'entry_grid' && ! EntryGridComponent::picked($props)) {
                     $key = GridCategoryKey::of($props['taxonomy_key'] ?? null);
                     $slug = GridCategoryKey::legacySlug(['type' => $type, 'props' => $props]);
                     if ($key !== null) {

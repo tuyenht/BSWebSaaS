@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Builder;
 
+use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ListDisplay;
@@ -39,7 +40,7 @@ final class FieldGroups
     ];
 
     /** The props that say where a block's content comes from. */
-    private const array SOURCE = ['taxonomy_key', 'taxonomy_slug', 'limit', 'sort', 'form_key', 'source', 'product_keys', 'entry_keys'];
+    private const array SOURCE = ['taxonomy_key', 'taxonomy_slug', 'limit', 'sort', 'form_key', 'source', 'product_keys', 'entry_keys', 'offset'];
 
     /** The props of a place to reach someone. */
     private const array CONTACT = ['address', 'phone', 'email', 'map_embed'];
@@ -206,6 +207,11 @@ final class FieldGroups
     {
         $products = $type !== GridCategoryKey::TYPE;
         $unit = $products ? 'entries.grp.n_products' : 'entries.grp.n_posts';
+        if (! $products && EntryGridComponent::picked($props)) {
+            $picked = is_array($props['entry_keys'] ?? null) ? count($props['entry_keys']) : 0;
+
+            return Cast::string(__('entries.opt_entry_source_picked')).' · '.Cast::string(__($unit, ['n' => $picked]));
+        }
         $from = $products && in_array($props['source'] ?? null, SectionProps::PRODUCT_SOURCES, true) ? $props['source'] : 'latest';
         if ($products && $from === 'picked') {
             $picked = is_array($props['product_keys'] ?? null) ? count($props['product_keys']) : 0;
