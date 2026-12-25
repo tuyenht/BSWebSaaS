@@ -83,7 +83,8 @@
                 </x-bs-admin::button>
             @endif
         </div>
-        @if (! empty($value) && ! str_contains(\Illuminate\Support\Str::after($imagePath, '.props.'), '.'))
+        {{-- an about block says this in its picture's box, under the field --}}
+        @if (! empty($value) && ($block['type'] ?? null) !== 'about' && ! str_contains(\Illuminate\Support\Str::after($imagePath, '.props.'), '.'))
             <p class="m-0 text-caption text-text-muted">{{ __('entries.pb.pic_alt') }}</p>
         @endif
     </div>
