@@ -69,7 +69,7 @@ final readonly class SiteNearLimits
         $row = SiteUsage::query($site->id)->first();
         $own = SiteUsage::own($row);
         $used = [
-            'custom_domains.max' => SiteUsage::domainNames($site->domains()->where('kind', 'custom')->pluck('hostname')->all()),
+            'custom_domains.max' => SiteUsage::domainNames($site->domains()->where('kind', 'custom')->pluck('is_primary', 'hostname')->all()),
             ...SiteUsage::used($row, $this->media->usage()['used']),
         ];
 

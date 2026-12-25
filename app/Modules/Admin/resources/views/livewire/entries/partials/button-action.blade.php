@@ -32,7 +32,7 @@
         default => false,
     };
 @endphp
-<div class="btn-act" id="{{ $id }}" wire:key="btn-act-{{ $b['fid'] }}" role="group" aria-labelledby="{{ $id }}-t"
+<div class="btn-act" id="{{ $id }}" data-pb-btn="{{ $p }}" wire:key="btn-act-{{ $b['fid'] }}" role="group" aria-labelledby="{{ $id }}-t"
      x-data="{ get open() { return this.$wire.buttonOpen === {{ \Illuminate\Support\Js::from($p) }}; } }">
     <span class="btn-act__title" id="{{ $id }}-t">{{ $title }}</span>
     <button type="button" class="btn-act__cur" id="{{ $id }}-cur" x-on:click="open ? $wire.$set('buttonOpen', null, false) : $wire.toggleButtonKinds({{ \Illuminate\Support\Js::from($p) }})"

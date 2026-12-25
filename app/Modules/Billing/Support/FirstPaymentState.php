@@ -11,7 +11,7 @@ namespace App\Modules\Billing\Support;
  */
 enum FirstPaymentState: string
 {
-    /** Nothing to say: no order, an order cancelled by staff, a plan in a later period, or a read that failed. */
+    /** Nothing to say: no order, an order cancelled by staff or whose money came once it was over, a plan in a later period, or a read that failed. */
     case None = 'none';
 
     /** Waiting for the transfer; in figures(), due the day after tomorrow or later. */
@@ -26,7 +26,7 @@ enum FirstPaymentState: string
     /** The time to pay is over, and a transfer sent now still starts the plan. */
     case Late = 'late';
 
-    /** Paid, and the plan is in the period that payment started. */
+    /** Paid, and the plan is in the period that payment started or changed, or part of the money is still to be given back. */
     case Received = 'received';
 
     /** Never paid and given up: the website is open on the free plan. */

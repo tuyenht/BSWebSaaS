@@ -10,7 +10,7 @@ use App\Modules\Billing\Support\PaidSitePlans;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
-use App\Modules\Tenancy\Domains\DomainName;
+use App\Modules\Tenancy\Domains\DomainAllowance;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Entitlement\SiteLimit;
 use Illuminate\Database\Query\Builder;
@@ -124,17 +124,18 @@ final readonly class PlanImpact
     }
 
     /**
-     * The websites on the plan with more domain names of their own than $limit and no value of their own
-     * for it; null when more than $maxWebsites are over, as their own values cannot all be read.
+     * The websites on the plan whose own domain names count for more than $limit (DomainAllowance) and that
+     * have no value of their own for it; null when more than $maxWebsites are over, as their own values
+     * cannot all be read.
      *
      * @return Found|null
      */
     private function domainsOver(int $planId, int $limit): ?array
     {
-        $names = DB::table('domains as d')->whereColumn('d.site_id', 'w.id')->where('d.kind', 'custom')
-            ->selectRaw('count(distinct '.DomainName::pairKeySql('d.hostname').') as names');
-        $sites = $this->websites($planId)->joinLateral($names, 'n')->where('n.names', '>', $limit)
-            ->addSelect('n.names')->limit($this->maxWebsites + 1)->get();
+        $counted = DB::table('domains as d')->whereColumn('d.site_id', 'w.id')->where('d.kind', 'custom')
+            ->selectRaw(DomainAllowance::usedSql('d.hostname', 'd.is_primary').' as used');
+        $sites = $this->websites($planId)->joinLateral($counted, 'n')->where('n.used', '>', $limit)
+            ->addSelect('n.used')->limit($this->maxWebsites + 1)->get();
         if ($sites->count() > $this->maxWebsites) {
             return null;
         }
@@ -143,7 +144,7 @@ final readonly class PlanImpact
         $hits = [];
         foreach ($sites as $site) {
             if (! in_array('custom_domains.max', $readings[Cast::int($site->id)]['own'], true)) {
-                $hits[] = ['customer' => Cast::int($site->customer_id), 'name' => Cast::string($site->name), 'used' => Cast::int($site->names)];
+                $hits[] = ['customer' => Cast::int($site->customer_id), 'name' => Cast::string($site->name), 'used' => Cast::int($site->used)];
             }
         }
 
