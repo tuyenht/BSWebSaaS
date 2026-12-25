@@ -367,7 +367,7 @@ it('shows the Trash on a flat query budget (no N+1 across rows)', function (): v
     // statement holding every group and the Trash
     // +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day)
     // +1: «Khách đến từ đâu» of the open contact (one read of its source row, lead_attributions).
-    expect($cold)->toBeLessThanOrEqual(27) // +1: the account menu's security reminder (one passkey lookup on this address)
+    expect($cold)->toBeLessThanOrEqual(28) // +1: the account menu's security reminder (one passkey lookup on this address); +1: the payment band under the top bar, one read
         ->and($many)->toBe($few)->toBeLessThanOrEqual(15);
 });
 

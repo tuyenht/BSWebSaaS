@@ -371,7 +371,8 @@ it('tells a member who may not pay only that the website waits, and nothing of t
 
     $band = pbandBand($admin, 'http://a.test/admin');
     expect($band)->toBe($told ? ['state', 'Website đang chờ thanh toán. Chủ website hoặc người có quyền thanh toán xử lý việc này. Bạn vẫn soạn nội dung bình thường.', ''] : null);
-    $page = $this->actingAs($admin)->get('http://a.test/admin')->assertOk();
+    // a page that prints no date of its own (the dashboard's page views name today)
+    $page = $this->actingAs($admin)->get('http://a.test/admin/blocks')->assertOk()->assertSee('data-payment-band', false);
     foreach ([$code, '548.900', '548900', '10/03/2027', '2027-03-10', '51.100'] as $secret) {
         $page->assertDontSee($secret, false);
     }

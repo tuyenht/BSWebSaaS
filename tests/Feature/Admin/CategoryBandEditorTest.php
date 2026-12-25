@@ -305,7 +305,7 @@ it('opens the builder on a flat query budget, whatever the number of blocks in t
     $open(1); // the first request of the run also fills the per-process caches (permissions, settings)
     $few = $open(1);
     $many = $open(8);
-    expect(count($many))->toBe(count($few), implode("\n", $many))->and(count($few))->toBeLessThanOrEqual(14, implode("\n", $few)); // +1: the account menu's security reminder (one passkey lookup on this address)
+    expect(count($many))->toBe(count($few), implode("\n", $many))->and(count($few))->toBeLessThanOrEqual(15, implode("\n", $few)); // +1: the account menu's security reminder (one passkey lookup on this address); +1: the payment band under the top bar, one read
 });
 
 it('never overwrites a change made meanwhile, and refuses a block the band does not take', function (): void {
