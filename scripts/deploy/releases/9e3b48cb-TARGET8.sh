@@ -53,12 +53,14 @@
 #     is drawn with the same parts as before.
 #   - A website whose «Văn bản» section is off: the search no longer finds the section's categories, and its documents, whose
 #     pages answer 404 already, no longer count views.
+#   - A form that carries a file keeps its button off for longer while it is sent, 18 seconds more for each whole megabyte.
 #   Kept public pages: the purge of every website at the end of the reload in step 7 covers all of it.
 #
 # What the people of a website see: the page builder (choose what each card shows; add a button, a plan line or a picture on
 #   the page itself), page views per day on «Tổng quan», the wording of the passkey page, the product editor asking before it
 #   writes over somebody's newer save, invitations that can be withdrawn after an account is taken back (those the account
-#   sent to the platform's staff since the doubtful moment are withdrawn by themselves, on record). A save that is
+#   sent to the platform's staff since the doubtful moment are withdrawn by themselves, on record). An invitation is made only
+#   while its sender's password is the one they signed in with; after a change they are asked to sign in again. A save that is
 #   refused stores nothing at all. Notices, author filters, histories and the invitation mail name people by one rule: the
 #   platform's staff read «Nhân viên hỗ trợ», without a name. The notice and the mail about a support sign-in still give the
 #   staff member's name, as before.
