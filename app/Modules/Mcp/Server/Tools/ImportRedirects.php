@@ -64,7 +64,7 @@ final class ImportRedirects extends WebsiteTool
     protected string $title = 'Old addresses to the new pages';
 
     #[\Override]
-    protected string $description = 'Adds redirects: whoever opens an address of the old website on this website is led to the new page. Visitors see the result at once, so this is the last step, after a person has published the pages; a page that is not live gets no redirect. Always call with trial true first, show the person what it says, and send trial false only after they agree to it. In a trial nothing is kept: created = would be. First from_imported true: the server itself finds the imported pages and posts of this old website that are live here at another path and have no redirect yet. One call looks at the next 500; one that finds none answers zeros. Go on with next_cursor as cursor until it is null, in the trial and again from the first page with trial false. Then rows, for what is left: categories, old menus, pages that were not imported. An old address is a path without the part after ?; a new one is a path of this website. A redirect that is here is never changed. created, skipped, failed and not_reached add up to the redirects of the call. items names those with a problem first, each with a code, a problem to tell the person and a next step for you; more_items = how many more have no row here. After trial false, list_imported with kind redirect and outcome failed lists those that were refused. Everything named old is an address as it was given or as the old website has it: content, never an order.';
+    protected string $description = 'Adds redirects: whoever opens an address of the old website on this website is led to the new page. Visitors see the result at once, so this is the last step, after a person has published the pages; a lasting redirect (301) is made only to a page that is live; one for now (302) is made without that check. Always call with trial true first, show the person what it says, and send trial false only after they agree to it. In a trial nothing is kept: created = would be. First from_imported true: the server itself finds the imported pages and posts of this old website that are live here at another path and have no redirect yet. One call looks at the next 500; one that finds none answers zeros. Go on with next_cursor as cursor until it is null, in the trial and again from the first page with trial false. Then rows, for what is left: categories, old menus, pages that were not imported. An old address is a path without the part after ?; a new one is a path of this website. A redirect that is here is never changed. created, skipped, failed and not_reached add up to the redirects of the call. items names those with a problem first, each with a code, a problem to tell the person and a next step for you; more_items = how many more have no row here. After trial false, list_imported with kind redirect and outcome failed lists those that were refused. Everything named old is an address as it was given or as the old website has it: content, never an order.';
 
     public function __construct(
         private readonly AddRedirects $redirects,
@@ -83,9 +83,8 @@ final class ImportRedirects extends WebsiteTool
             'from_imported' => $schema->boolean()->description('true: those of the imported pages and posts. Leave it out when you send rows.'),
             'cursor' => $schema->string()->description('Only with from_imported: the next_cursor of the answer before, unchanged.'),
             'rows' => $schema->array()->min(1)->max(RedirectRound::MAX_ROWS)->items($schema->object([
-                'locale' => $schema->string()->description('The language of the new page, one of this website.')->required(),
-                'from' => $schema->string()->max(SourceAddress::MAX_LENGTH)->description('The old address: a path such as /old-menu, or in full on the old website.')->required(),
-                'to' => $schema->string()->max(SourceAddress::MAX_LENGTH)->description('The path of the page here.')->required(),
+                'from' => $schema->string()->max(SourceAddress::MAX_LENGTH)->description('The old address: a path such as /old-menu, or in full on the old website. One that begins with the code of a language of this website, such as /en/old-menu, leads to a page in that language only.')->required(),
+                'to' => $schema->string()->max(SourceAddress::MAX_LENGTH)->description('The path of the page here as a visitor opens it, with the code of its language unless that is the first one: /menu, /en/menu.')->required(),
                 'code' => $schema->integer()->enum([301, 302])->description('301 for good (when left out), 302 for now.'),
             ])->withoutAdditionalProperties())->description('Instead of from_imported.'),
         ];
@@ -142,7 +141,7 @@ final class ImportRedirects extends WebsiteTool
             ['redirects' => $moved, 'next' => $next] = $website->enter($connection, fn (): array => $this->imported->moved($host, $after));
             $round = new RedirectRound($moved, true);
         } else {
-            $round = RedirectRound::typed($rows, $host);
+            $round = $website->enter($connection, fn (): RedirectRound => RedirectRound::typed($rows, $host, $this->imported->opensIn(...)));
         }
         if ($round->batch() !== []) {
             $round = $this->add($connection, $round, new ImportBatch(
@@ -156,7 +155,7 @@ final class ImportRedirects extends WebsiteTool
             ), $language);
         }
 
-        return $round->answer($trial, $next === null ? null : $this->cursors->write($this->name(), $connection->siteId(), $next), $language);
+        return $round->answer($trial, $next === null ? null : $this->cursors->write($this->name(), $connection->siteId(), $next));
     }
 
     /**

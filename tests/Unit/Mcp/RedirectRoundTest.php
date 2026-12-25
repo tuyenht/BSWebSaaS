@@ -32,7 +32,7 @@ afterEach(function (): void {
 /** @return array<string, mixed> */
 function mcpRdrRow(array $change = []): array
 {
-    return array_filter($change + ['locale' => 'vi', 'from' => '/cu', 'to' => '/moi'], static fn (mixed $value): bool => $value !== 'none');
+    return array_filter($change + ['from' => '/cu', 'to' => '/moi'], static fn (mixed $value): bool => $value !== 'none');
 }
 
 /**
@@ -47,13 +47,13 @@ function mcpRdrAnswer(array $results, bool $trial = false, bool $found = true, s
     $round = new RedirectRound(array_map(static fn (int $place): ImportedRedirect => new ImportedRedirect('vi', $from.$place, '/moi-'.$place, '301'), $places), $found);
     $items = array_map(static fn (int $place): ImportItemResult => new ImportItemResult($place + 1, 'x', $results[$place][0], $results[$place][2] ?? null, code: $results[$place][1] ?? null), $places);
 
-    return $round->reported(new ImportReport($trial, $trial ? null : 'RUN', $items))->answer($trial, str_repeat('c', 250), 'vi');
+    return $round->reported(new ImportReport($trial, $trial ? null : 'RUN', $items))->answer($trial, str_repeat('c', 250));
 }
 
 it('takes rows of the right form, 301 when they do not say', function (): void {
-    $rows = RedirectRound::rows([mcpRdrRow(), mcpRdrRow(['code' => 302, 'locale' => 'zh-Hant']), mcpRdrRow(['from' => str_repeat('a', 2048), 'to' => ''])]);
+    $rows = RedirectRound::rows([mcpRdrRow(), mcpRdrRow(['code' => 302]), mcpRdrRow(['from' => str_repeat('a', 2048), 'to' => ''])]);
 
-    expect(array_column((array) $rows, 'code'))->toBe(['301', '302', '301'])->and(array_column((array) $rows, 'locale'))->toBe(['vi', 'zh-Hant', 'vi'])
+    expect(array_column((array) $rows, 'code'))->toBe(['301', '302', '301'])
         ->and(RedirectRound::rows(array_fill(0, 100, mcpRdrRow())))->toHaveCount(100);
 });
 
@@ -66,9 +66,7 @@ it('refuses rows that are not right', function (mixed $rows): void {
     'more than a hundred' => [array_fill(0, 101, mcpRdrRow())],
     'a row that is a text' => [['/cu']],
     'a field it does not have' => [[mcpRdrRow(['external' => true])]],
-    'no language' => [[mcpRdrRow(['locale' => 'none'])]],
-    'an empty language' => [[mcpRdrRow(['locale' => ''])]],
-    'a language in capitals' => [[mcpRdrRow(['locale' => 'VI'])]],
+    'a language' => [[mcpRdrRow(['locale' => 'vi'])]],
     'no old address' => [[mcpRdrRow(['from' => 'none'])]],
     'a new address that is a number' => [[mcpRdrRow(['to' => 7])]],
     'an old address that is too long' => [[mcpRdrRow(['from' => str_repeat('a', 2049)])]],
@@ -77,8 +75,10 @@ it('refuses rows that are not right', function (mixed $rows): void {
     'a kind as text' => [[mcpRdrRow(['code' => '301'])]],
 ]);
 
-it('takes the path of an old address written in full, on the old website only', function (string $from, string $given): void {
-    expect(RedirectRound::typed((array) RedirectRound::rows([mcpRdrRow(['from' => $from])]), 'www.cu.example')->batch()[0]->from)->toBe($given);
+it('takes the path of an old address written in full, on the old website only, and its language', function (string $from, string $given): void {
+    $row = RedirectRound::typed((array) RedirectRound::rows([mcpRdrRow(['from' => $from])]), 'www.cu.example', static fn (string $path): string => 'opens:'.$path)->batch()[0];
+
+    expect([$row->from, $row->locale])->toBe([$given, 'opens:'.$given]);
 })->with([
     'in full' => ['https://cu.example/gioi-thieu/?p=1', '/gioi-thieu/?p=1'],
     'with www' => ['http://www.cu.example', '/'],
@@ -88,7 +88,7 @@ it('takes the path of an old address written in full, on the old website only', 
 ]);
 
 it('answers a call that found none with zeros and where to go on', function (): void {
-    expect((new RedirectRound([], true))->answer(true, 'tiep', 'vi'))->toBe([
+    expect((new RedirectRound([], true))->answer(true, 'tiep'))->toBe([
         'trial' => true, 'run' => null, 'created' => 0, 'skipped' => 0, 'failed' => 0, 'not_reached' => 0, 'items' => [], 'more_items' => 0, 'next_cursor' => 'tiep',
     ])->and(mcpRdrAnswer([[ImportOutcome::Created]], found: false))->not->toHaveKey('next_cursor');
 });
@@ -140,9 +140,8 @@ it('names as many short rows as there is room for', function (): void {
 it('gives addresses only under old, without an e-mail address, and cleans every sentence', function (): void {
     $row = mcpRdrAnswer([[ImportOutcome::Failed, ImportProblem::FieldsInvalid, "Vòng: /a\u{202E} → thu@cu.example"]], from: '/cu?email=thu@cu.example&n=')['items'][0];
 
-    expect(array_keys($row))->toBe(['position', 'locale', 'outcome', 'code', 'problem', 'next', 'old'])->and($row['old'])->toBe(['from' => '/cu?email=[…]&n=0', 'to' => '/moi-0'])
-        ->and($row['problem'])->toBe('Vòng: /a → […]')
-        ->and(mcpRdrAnswer([[ImportOutcome::Failed, ImportProblem::LanguageOff, 'Bật lại để lưu thay đổi.']])['items'][0]['problem'])->toBe(__('import.language_not_here', [], 'vi'));
+    expect(array_keys($row))->toBe(['position', 'outcome', 'code', 'problem', 'next', 'old'])->and($row['old'])->toBe(['from' => '/cu?email=[…]&n=0', 'to' => '/moi-0'])
+        ->and($row['problem'])->toBe('Vòng: /a → […]');
 });
 
 it('counts as tried what was added or refused', function (): void {
@@ -150,6 +149,9 @@ it('counts as tried what was added or refused', function (): void {
     $items = array_map(static fn (ImportOutcome $outcome): ImportItemResult => new ImportItemResult(1, 'x', $outcome), ImportOutcome::cases());
 
     expect($round->tried())->toBe(0)->and($round->reported(new ImportReport(false, 'RUN', $items))->tried())->toBe(2);
+    foreach ([ImportProblem::Fault, ImportProblem::ConnectionLost] as $lost) {
+        expect($round->reported(new ImportReport(false, 'RUN', [new ImportItemResult(1, 'x', ImportOutcome::Failed, 'y', code: $lost)]))->tried())->toBe(0);
+    }
 });
 
 it('has a next step for every problem a redirect can have, and its own where a draft\'s would not work', function (): void {

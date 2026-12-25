@@ -10,7 +10,7 @@ use App\Modules\Import\Data\ImportReport;
 use App\Modules\Import\Enums\ImportOutcome;
 use App\Modules\Import\Enums\ImportProblem;
 use App\Modules\Import\Support\SourceAddress;
-use App\Modules\Shared\Support\Cast;
+use Closure;
 
 /**
  * One call of import_redirects: the redirects that were given to the import, typed by the application or looked up
@@ -29,9 +29,7 @@ final readonly class RedirectRound
     /** No row is shorter than this in an answer, so no more than MOST / SHORTEST of them are made ready for one. */
     private const int SHORTEST = 100;
 
-    private const array FIELDS = ['locale' => 0, 'from' => 0, 'to' => 0, 'code' => 0];
-
-    private const string LOCALE = '/\A(?=.{2,12}\z)[a-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*\z/';
+    private const array FIELDS = ['from' => 0, 'to' => 0, 'code' => 0];
 
     /** @param  list<ImportedRedirect>  $redirects */
     public function __construct(private array $redirects, private bool $found, private ?ImportReport $report = null) {}
@@ -53,30 +51,34 @@ final readonly class RedirectRound
                 return null;
             }
             $code = $row['code'] ?? 301;
-            foreach (['locale', 'from', 'to'] as $field) {
+            foreach (['from', 'to'] as $field) {
                 if (! is_string($row[$field] ?? null) || strlen($row[$field]) > SourceAddress::MAX_LENGTH) {
                     return null;
                 }
             }
-            if (! in_array($code, [301, 302], true) || preg_match(self::LOCALE, $row['locale']) !== 1) {
+            if (! in_array($code, [301, 302], true)) {
                 return null;
             }
-            $redirects[] = new ImportedRedirect($row['locale'], $row['from'], $row['to'], (string) $code);
+            $redirects[] = new ImportedRedirect('', $row['from'], $row['to'], (string) $code);
         }
 
         return $redirects;
     }
 
     /**
-     * Typed rows whose old address is written in full, as list_old_items gives it: the import takes its path only.
+     * Typed rows as the import takes them: of an old address in full, as list_old_items gives it, the path; and with
+     * the language that address is opened in here, for under another one no visitor would ever meet the redirect.
      *
      * @param  non-empty-list<ImportedRedirect>  $rows
+     * @param  Closure(string): string  $opensIn
      */
-    public static function typed(array $rows, string $host): self
+    public static function typed(array $rows, string $host, Closure $opensIn): self
     {
-        return new self(array_map(static fn (ImportedRedirect $row): ImportedRedirect => new ImportedRedirect(
-            $row->locale, SourceAddress::pathOn(trim($row->from), [$host]) ?? $row->from, $row->to, $row->code,
-        ), $rows), false);
+        return new self(array_map(static function (ImportedRedirect $row) use ($host, $opensIn): ImportedRedirect {
+            $from = SourceAddress::pathOn(trim($row->from), [$host]) ?? $row->from;
+
+            return new ImportedRedirect($opensIn($from), $from, $row->to, $row->code);
+        }, $rows), false);
     }
 
     /** @return list<ImportedRedirect> */
@@ -90,10 +92,11 @@ final readonly class RedirectRound
         return new self($this->redirects, $this->found, $report);
     }
 
-    /** How many redirects the import tried to add: neither those it found here nor those it did not come to. */
+    /** How many redirects were added or refused, each for itself: not those of a list of which nothing was kept. */
     public function tried(): int
     {
-        return $this->report === null ? 0 : $this->report->count(ImportOutcome::Created) + $this->report->count(ImportOutcome::Failed);
+        return count(array_filter($this->report->items ?? [], static fn (ImportItemResult $result): bool => $result->outcome === ImportOutcome::Created
+            || ($result->outcome === ImportOutcome::Failed && ! in_array($result->code, [ImportProblem::Fault, ImportProblem::ConnectionLost], true))));
     }
 
     /**
@@ -102,7 +105,7 @@ final readonly class RedirectRound
      * @param  string|null  $cursor  where to go on, for a call that looked them up
      * @return non-empty-array<string, mixed>
      */
-    public function answer(bool $trial, ?string $cursor, string $language): array
+    public function answer(bool $trial, ?string $cursor): array
     {
         $results = $this->ranked($trial);
         $answer = [
@@ -116,10 +119,7 @@ final readonly class RedirectRound
             'more_items' => count($results),
             ...($this->found ? ['next_cursor' => $cursor] : []),
         ];
-        $rows = array_map(
-            fn (ImportItemResult $result): array => $this->row($result, $language),
-            array_slice($results, 0, intdiv(AnswerLength::MOST, self::SHORTEST)),
-        );
+        $rows = array_map($this->row(...), array_slice($results, 0, intdiv(AnswerLength::MOST, self::SHORTEST)));
         $answer['items'] = AnswerLength::fitting($rows, $answer);
         $answer['more_items'] -= count($answer['items']);
         usort($answer['items'], static fn (array $one, array $other): int => $one['position'] <=> $other['position']);
@@ -151,18 +151,16 @@ final readonly class RedirectRound
         return array_map(static fn (array $rank): ImportItemResult => $results[$rank[2]], $ranks);
     }
 
-    /** @return array{position: int, locale: string, outcome: string, code: string|null, problem: string|null, next: string|null, old: array{from: string|null, to: string|null}} */
-    private function row(ImportItemResult $result, string $language): array
+    /** @return array{position: int, outcome: string, code: string|null, problem: string|null, next: string|null, old: array{from: string|null, to: string|null}} */
+    private function row(ImportItemResult $result): array
     {
         $redirect = $this->redirects[$result->position - 1];
 
         return [
             'position' => $result->position,
-            'locale' => $redirect->locale,
             'outcome' => $result->outcome->value,
             'code' => $result->code?->value,
-            // the core's own sentence about a language speaks of a file, or of the change a person makes in the editor
-            'problem' => $result->code === ImportProblem::LanguageOff ? Cast::string(__('import.language_not_here', [], $language)) : OldText::clean($result->problem, OldText::PROBLEM),
+            'problem' => OldText::clean($result->problem, OldText::PROBLEM),
             'next' => $result->code === null ? null : self::next($result->code),
             'old' => ['from' => OldText::clean($redirect->from, self::ADDRESS), 'to' => OldText::clean($redirect->to, self::ADDRESS)],
         ];

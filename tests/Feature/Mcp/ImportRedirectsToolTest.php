@@ -84,7 +84,7 @@ it('leads the old addresses of what moved to where it is live, and leaves the re
 
     $answer = mcpRdtCall($this->token);
     expect($answer['items'])->toBe($trial['items'])->and($answer['next_cursor'])->toBeNull()->and($answer['run'])->toBeString()
-        ->and($answer['items'][0])->toBe(['position' => 1, 'locale' => 'vi', 'outcome' => 'created', 'code' => null, 'problem' => null, 'next' => null, 'old' => ['from' => '/gioi-thieu-cu/', 'to' => '/gioi-thieu']])
+        ->and($answer['items'][0])->toBe(['position' => 1, 'outcome' => 'created', 'code' => null, 'problem' => null, 'next' => null, 'old' => ['from' => '/gioi-thieu-cu/', 'to' => '/gioi-thieu']])
         ->and(array_slice(mcpRdtHeld(), 1))->toBe(['vi /gioi-thieu-cu /gioi-thieu 301', 'vi /about-us /en/about 301', 'en /team-old /team 301']);
 
     $this->get('http://a.test/gioi-thieu-cu/')->assertStatus(301)->assertRedirect('http://a.test/gioi-thieu');
@@ -138,26 +138,38 @@ it('refuses a cursor of another tool or website', function (): void {
     }
 });
 
+it('keeps a typed redirect in the language its old address is opened in', function (): void {
+    DB::connection('pgsql_admin')->table('site_locales')->insert(['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true, 'created_at' => now(), 'updated_at' => now()]);
+    mcpPage(1, '/about', locale: 'en');
+    mcpPage(1, '/ve');
+    $answer = mcpRdtCall($this->token, ['rows' => [['from' => '/about-us', 'to' => '/en/about'], ['from' => 'https://cu.example/en/team-old', 'to' => '/en/about'], ['from' => '/en/ve-cu', 'to' => '/ve']]]);
+
+    expect(mcpRdtSaid($answer))->toBe(['created', 'created', 'failed fields_invalid'])
+        ->and(mcpRdtHeld())->toBe(['vi /about-us /en/about 301', 'en /team-old /about 301']);
+    $this->get('http://a.test/about-us')->assertStatus(301)->assertRedirect('http://a.test/en/about');
+    $this->get('http://a.test/en/team-old')->assertStatus(301)->assertRedirect('http://a.test/en/about');
+});
+
 it('says of typed rows what each came to, adds the good ones, and skips them the next time', function (): void {
     mcpPage(1, '/moi');
     mcpPage(1, '/song');
     mcpPage(1, '/nhap', 'draft');
     $rows = [
-        ['locale' => 'vi', 'from' => 'https://cu.example/cu', 'to' => '/moi'], ['locale' => 'vi', 'from' => '/tam', 'to' => '/nhap', 'code' => 302],
-        ['locale' => 'vi', 'from' => '/ra-ngoai', 'to' => 'https://evil.example/x'], ['locale' => 'vi', 'from' => '/a?p=12', 'to' => '/moi'],
-        ['locale' => 'vi', 'from' => '/cu/', 'to' => '/moi'], ['locale' => 'vi', 'from' => '/chua-dang', 'to' => '/nhap'], ['locale' => 'vi', 'from' => '/song', 'to' => '/moi'],
-        ['locale' => 'fr', 'from' => '/fr-cu', 'to' => '/moi'], ['locale' => 'vi', 'from' => 'https://khac.example/cu', 'to' => '/moi'],
+        ['from' => 'https://cu.example/cu', 'to' => '/moi'], ['from' => '/tam', 'to' => '/nhap', 'code' => 302],
+        ['from' => '/ra-ngoai', 'to' => 'https://evil.example/x'], ['from' => '/a?p=12', 'to' => '/moi'],
+        ['from' => '/cu/', 'to' => '/moi'], ['from' => '/chua-dang', 'to' => '/nhap'], ['from' => '/song', 'to' => '/moi'],
+        ['from' => 'https://khac.example/cu', 'to' => '/moi'],
     ];
-    $said = ['created', 'created', 'failed fields_invalid', 'failed fields_invalid', 'skipped already_here', 'failed fields_invalid', 'skipped already_here', 'failed language_off', 'failed fields_invalid'];
+    $said = ['created', 'created', 'failed fields_invalid', 'failed fields_invalid', 'skipped already_here', 'failed fields_invalid', 'skipped already_here', 'failed fields_invalid'];
     $trial = mcpRdtCall($this->token, ['rows' => $rows], trial: true);
     expect(mcpRdtSaid($trial))->toBe($said)->and(mcpRdtHeld())->toBe([]);
 
     $answer = mcpRdtCall($this->token, ['rows' => $rows]);
     expect(mcpRdtSaid($answer))->toBe($said)->and($answer['items'])->toBe($trial['items'])->and($answer)->not->toHaveKey('next_cursor')
-        ->and([$answer['created'], $answer['skipped'], $answer['failed'], $answer['not_reached'], $answer['more_items']])->toBe([2, 2, 5, 0, 0])
+        ->and([$answer['created'], $answer['skipped'], $answer['failed'], $answer['not_reached'], $answer['more_items']])->toBe([2, 2, 4, 0, 0])
         ->and(mcpRdtHeld())->toBe(['vi /cu /moi 301', 'vi /tam /nhap 302'])
         // tried are those added and those refused
-        ->and((int) RateLimiter::attempts('mcp-redirects-website:1'))->toBe(7)
+        ->and((int) RateLimiter::attempts('mcp-redirects-website:1'))->toBe(6)
         ->and(DB::connection('pgsql_admin')->table('import_runs')->where('ulid', $answer['run'])->value('source_kind'))->toBe('manual');
     foreach ($answer['items'] as $row) {
         expect(($row['next'] === null) === ($row['code'] === null))->toBeTrue();
@@ -173,7 +185,7 @@ it('never finds or changes anything of another website', function (): void {
 
     expect(mcpRdtCall($this->token)['items'])->toBe([])
         // a page of the other website is no page to lead to
-        ->and(mcpRdtSaid(mcpRdtCall($this->token, ['rows' => [['locale' => 'vi', 'from' => '/cua-b-cu', 'to' => '/cua-b']]])))->toBe(['failed fields_invalid'])
+        ->and(mcpRdtSaid(mcpRdtCall($this->token, ['rows' => [['from' => '/cua-b-cu', 'to' => '/cua-b']]])))->toBe(['failed fields_invalid'])
         ->and(mcpRdtHeld())->toBe([])->and(mcpRdtHeld(2))->toBe([]);
 });
 
@@ -185,10 +197,10 @@ it('refuses wrong fields by name', function (array $change, string $named): void
     'no trial' => [['trial' => 'none'], 'trial'],
     'a trial as text' => [['trial' => 'true'], 'trial'],
     'neither of the two' => [['from_imported' => 'none'], 'from_imported, rows'],
-    'both' => [['rows' => [['locale' => 'vi', 'from' => '/a', 'to' => '/b']]], 'from_imported, rows'],
+    'both' => [['rows' => [['from' => '/a', 'to' => '/b']]], 'from_imported, rows'],
     'from_imported false' => [['from_imported' => false], 'from_imported'],
     'an empty list' => [['from_imported' => 'none', 'rows' => []], 'rows'],
-    'a cursor with rows' => [['from_imported' => 'none', 'rows' => [['locale' => 'vi', 'from' => '/a', 'to' => '/b']], 'cursor' => 'abc'], 'cursor'],
+    'a cursor with rows' => [['from_imported' => 'none', 'rows' => [['from' => '/a', 'to' => '/b']], 'cursor' => 'abc'], 'cursor'],
     'a field it does not have' => [['external' => true], 'external'],
 ]);
 
@@ -200,7 +212,7 @@ it('leads the old addresses on when the old domain is this website\'s own by now
     mcpRdtMoved('https://a.test/gioi-thieu-cu', '/gioi-thieu');
 
     expect(mcpRdtSaid(mcpRdtCall($this->token, ['source_host' => $host])))->toBe(['created'])
-        ->and(mcpRdtSaid(mcpRdtCall($this->token, ['source_host' => $host, 'rows' => [['locale' => 'vi', 'from' => 'https://a.test/menu-cu', 'to' => '/gioi-thieu']]])))->toBe(['created'])
+        ->and(mcpRdtSaid(mcpRdtCall($this->token, ['source_host' => $host, 'rows' => [['from' => 'https://a.test/menu-cu', 'to' => '/gioi-thieu']]])))->toBe(['created'])
         ->and(mcpRdtHeld())->toBe(['vi /gioi-thieu-cu /gioi-thieu 301', 'vi /menu-cu /gioi-thieu 301']);
 })->with(['a.test', 'www.a.test']);
 
@@ -242,7 +254,7 @@ it('limits the redirects a website tries in a day, and looks again before it wri
     mcpToolRefused(mcpTool($this->token, 'import_redirects', $ask), 'busy');
     expect($filled)->toBeTrue()->and(mcpRdtHeld())->toBe([])->and((int) RateLimiter::attempts($key))->toBe(CallLimits::REDIRECTS_A_DAY);
 
-    mcpToolRefused(mcpTool($this->token, 'import_redirects', ['source_host' => 'cu.example', 'trial' => false, 'rows' => [['locale' => 'vi', 'from' => '/cu', 'to' => '/moi']]]), 'busy');
+    mcpToolRefused(mcpTool($this->token, 'import_redirects', ['source_host' => 'cu.example', 'trial' => false, 'rows' => [['from' => '/cu', 'to' => '/moi']]]), 'busy');
     expect(mcpRdtCall($this->token, trial: true)['created'])->toBe(1);
 });
 
@@ -266,7 +278,7 @@ it('logs counts only, and names the connection in the audit, never an address', 
     mcpPage(1, '/bi-mat-moi');
     $lines = new ArrayObject;
     Event::listen(MessageLogged::class, static fn (MessageLogged $line) => $lines->append([$line->message, $line->context]));
-    mcpRdtCall($this->token, ['rows' => [['locale' => 'vi', 'from' => '/bi-mat-cu', 'to' => '/bi-mat-moi'], ['locale' => 'vi', 'from' => '/bi-mat?a=1', 'to' => '/bi-mat-moi']]]);
+    mcpRdtCall($this->token, ['rows' => [['from' => '/bi-mat-cu', 'to' => '/bi-mat-moi'], ['from' => '/bi-mat?a=1', 'to' => '/bi-mat-moi']]]);
     $line = array_values(array_filter($lines->getArrayCopy(), static fn (array $one): bool => $one[0] === 'mcp.tool'))[0][1];
     $audit = DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'import.run.finished')->orderByDesc('id')->value('meta');
 

@@ -112,11 +112,19 @@ final readonly class ImportedItems
                 continue;
             }
             $old = self::oldAddress($row);
-            $opened = $this->addresses->place($default, (string) $this->book->oldPath($old, $default, []))[0];
+            $opened = $this->opensIn($old);
             $redirects[] = new ImportedRedirect($opened === $row->locale ? $opened : $default, $old, $this->opened($row->locale, (string) ($here[$row->id]['path'] ?? null)), '301');
         }
 
         return ['redirects' => $redirects, 'next' => $found->count() > self::MOVED ? $looked->last()?->id : null];
+    }
+
+    /** The language $from, an address without a host, is looked for in when a visitor opens it on this website. */
+    public function opensIn(string $from): string
+    {
+        $default = $this->locales->default();
+
+        return $this->addresses->place($default, (string) $this->book->oldPath($from, $default, []))[0];
     }
 
     /**
