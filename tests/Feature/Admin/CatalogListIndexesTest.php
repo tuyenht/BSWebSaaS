@@ -176,7 +176,7 @@ it('plans the nightly purge of the Trash on the Trash index', function (): void 
 
 it('plans the lists of a product block that follow the price on the two price indexes', function (): void {
     $admin = DB::connection('pgsql_admin');
-    $admin->statement("update products set published_at = created_at, sale_price = case when id % 100 = 0 then price / 2 end, sale_ends_at = case when id % 200 = 0 then timestamptz '2027-06-01 00:00:00+00' end");
+    $admin->statement("update products set published_at = created_at, sale_price = case when id % 99 = 0 then price / 2 end, sale_ends_at = case when id % 198 = 0 then timestamptz '2027-06-01 00:00:00+00' end");
     // the block lists products that have a name and an address in the page's language
     $admin->statement("insert into product_translations (site_id, product_id, locale, name, slug, created_at, updated_at) select site_id, id, 'vi', 'SP ' || id, 'sp-' || id, now(), now() from products");
     $admin->statement("insert into routes (site_id, locale, path, product_id, created_at, updated_at) select site_id, 'vi', '/sp-' || id, id, now(), now() from products");
@@ -185,6 +185,7 @@ it('plans the lists of a product block that follow the price on the two price in
 
     app(Tenancy::class)->enter(1, function (): void {
         SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'mode'], ['value' => ['value' => 'commerce']]); // with prices shown
+        // how many times the statement reads each index
         $plans = static function (array $props): array {
             $sent = null;
             DB::listen(function (QueryExecuted $query) use (&$sent): void {
@@ -195,10 +196,11 @@ it('plans the lists of a product block that follow the price on the two price in
             app(ProductGridComponent::class)->data($props + ['limit' => 6, 'locale' => 'vi']);
             expect($sent)->not->toBeNull('The block sent no list query.');
 
-            return productPlannedIndexes($sent['sql'], $sent['bindings']);
+            return array_count_values(array_column(productPlannedScans($sent['sql'], $sent['bindings']), 0));
         };
 
-        expect($plans(['sort' => 'price_asc']))->toContain('products_live_price_idx')->toContain('products_live_sale_price_idx')
-            ->and($plans(['sort' => 'price_asc', 'on_sale_only' => true]))->toContain('products_live_sale_price_idx');
+        // by price: the products at their own price and those without one; by sale price: those on sale and the next change
+        expect($plans(['sort' => 'price_asc']))->toMatchArray(['products_live_price_idx' => 2, 'products_live_sale_price_idx' => 2])
+            ->and($plans(['sort' => 'price_asc', 'on_sale_only' => true]))->toMatchArray(['products_live_sale_price_idx' => 2]);
     });
 });

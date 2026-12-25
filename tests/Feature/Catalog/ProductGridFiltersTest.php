@@ -8,9 +8,11 @@ use App\Modules\Catalog\Support\NextPriceChange;
 use App\Modules\Catalog\Support\ProductsInLanguage;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 
 /*
@@ -286,6 +288,29 @@ it('reads no more statements with the filters on, and says when a sale next chan
         expect(app(NextPriceChange::class)->at()?->equalTo(now()->addDays(3)))->toBeTrue();
     });
 });
+
+it('keeps the page no longer when a sale starts while the list is being read', function (array $props): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        pgfSeed();
+        pgfMode('commerce');
+    });
+    app()->forgetScopedInstances();
+    app(Tenancy::class)->enter(1, function () use ($props): void {
+        $starts = CarbonImmutable::now()->addDay();
+        $this->travelTo($starts->subMillisecond());
+        // the clock passes the start of product 6's sale as soon as the list is read
+        DB::listen(function (QueryExecuted $query) use ($starts): void {
+            if (str_contains($query->sql, 'sale_price')) {
+                $this->travelTo($starts->addMillisecond());
+            }
+        });
+        $items = app(ProductGridComponent::class)->data($props + ['on_sale_only' => true, 'limit' => 6, 'locale' => 'vi'])['items'];
+
+        expect(array_column($items, 'title'))->not->toContain('SP 6')
+            ->and(app(NextPriceChange::class)->at()?->equalTo($starts))->toBeTrue()
+            ->and(app(PageEndTime::class)->secondsLeft())->toBe(1);
+    });
+})->with(['a list with products' => [[]], 'an empty one' => [['offset' => 20]], 'in the order of the price' => [['sort' => 'price_asc']]]);
 
 it('counts two blocks with different filters apart', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
