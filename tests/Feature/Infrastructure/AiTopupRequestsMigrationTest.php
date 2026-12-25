@@ -114,11 +114,12 @@ it('keeps a request when the people on it are gone, and lets it go with its webs
 });
 
 it('rolls back and comes again, and refuses to roll back while a notice of its kinds exists', function (): void {
-    $migration = require database_path('migrations/2200_01_01_000000_create_ai_topup_requests.php');
+    $requests = require database_path('migrations/2200_01_01_000000_create_ai_topup_requests.php');
+    $kinds = require database_path('migrations/2200_01_01_000100_add_ai_topup_notification_kinds.php');
     $user = User::factory()->create();
     $site = ['ulid' => (string) Str::ulid(), 'site_id' => 1, 'user_id' => $user->id, 'kind' => 'system.ai_topup_done', 'data' => '{}'];
     $staff = ['ulid' => (string) Str::ulid(), 'user_id' => $user->id, 'kind' => 'ai.topup_requested', 'data' => '{}'];
-    $lists = fn (): string => (string) DB::scalar("select string_agg(pg_get_constraintdef(oid), ' ') from pg_constraint where conname in ('site_notifications_kind_check', 'platform_notifications_kind_check')");
+    $lists = fn (): string => (string) DB::scalar("select string_agg(pg_get_constraintdef(oid), ' ' order by conname) from pg_constraint where conname in ('site_notifications_kind_check', 'platform_notifications_kind_check')");
     $refusals = [];
 
     $default = DB::getDefaultConnection();
@@ -128,15 +129,19 @@ it('rolls back and comes again, and refuses to roll back while a notice of its k
         foreach (['site_notifications' => $site, 'platform_notifications' => $staff] as $table => $row) {
             DB::table($table)->insert($row);
             try {
-                $migration->down();
+                $kinds->down();
             } catch (RuntimeException $e) {
                 $refusals[] = $e->getMessage();
             }
             DB::table($table)->delete();
         }
-        $migration->down();
+        $kinds->down();
+        $requests->down();
         $gone = [Schema::hasTable('ai_topup_requests'), $lists()];
-        $migration->up();
+        $requests->up();
+        $made = [Schema::hasTable('ai_topup_requests'), $lists()];
+        $kinds->up();
+        $kinds->up(); // re-runnable after a mid-run failure
         $back = [Schema::hasTable('ai_topup_requests'), $lists()];
     } finally {
         DB::rollBack(); // the table itself stays as it was
@@ -146,6 +151,7 @@ it('rolls back and comes again, and refuses to roll back while a notice of its k
     expect($refusals)->toHaveCount(2)->each->toContain('1 notices of the kind')
         ->and($gone[0])->toBeFalse()
         ->and($gone[1])->not->toContain('topup')->toContain('member.upgrade_requested')->toContain('promotion.rejected')
+        ->and($made)->toBe([true, $gone[1]]) // the table's migration leaves both notice tables alone
         ->and($back[0])->toBeTrue()
         ->and($back[1])->toContain('system.ai_topup_done')->toContain('ai.topup_requested')->toContain('member.upgrade_requested');
 });

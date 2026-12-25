@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Admin\Notifications\AiTopupDoneNotification;
 use App\Modules\Admin\Support\Ai\AskForMoreAi;
+use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
 use App\Modules\Admin\Support\NotificationLink;
 use App\Modules\Billing\Actions\CloseAiTopupRequest;
 use App\Modules\Billing\Actions\RequestAiTopup;
@@ -14,6 +15,7 @@ use App\Modules\Billing\Support\AiTopupKind;
 use App\Modules\Billing\Support\AiTopupRequests;
 use App\Modules\Billing\Support\AiTopupStatus;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Notifications\Models\PlatformNotification;
 use App\Modules\Notifications\Models\SiteNotification;
 use App\Modules\Rbac\Context\TeamContext;
@@ -124,6 +126,46 @@ it('is asked only by whoever may open the plan page of this website', function (
         ->and(DB::table('ai_topup_requests')->count())->toBe(0);
 });
 
+it('is not asked by platform staff without a role on the website, whatever the gate lets them do', function (): void {
+    $chief = atStaff('super_admin');
+    $direct = fn (): array => app(Tenancy::class)->enter(1, fn (): array => app(RequestAiTopup::class)->handle($chief, AiTopupKind::Words, null, 0));
+
+    expect(fn () => atAsk($chief))->toThrow(AuthorizationException::class)
+        ->and($direct)->toThrow(AuthorizationException::class)
+        ->and(DB::table('ai_topup_requests')->count())->toBe(0)
+        ->and(atBells('platform_notifications'))->toBe([]);
+
+    app(Tenancy::class)->enter(1, fn () => grantRole($chief, 'manager', ['settings.manage']));
+    app(TeamContext::class)->forget();
+    expect(atAsk($chief->fresh() ?? $chief)['sent'])->toBeTrue(); // a member there asks as one
+});
+
+it('is not asked with roles read for another website', function (): void {
+    $other = atMember(2); // may ask on website 2, has no role on website 1
+
+    expect(fn () => app(Tenancy::class)->enter(1, function () use ($other): array {
+        setPermissionsTeamId(2);
+
+        return app(AskForMoreAi::class)->ask($other, AiTopupKind::Words);
+    }))->toThrow(AuthorizationException::class)
+        ->and(DB::table('ai_topup_requests')->count())->toBe(0);
+});
+
+it('lets nobody ask, take or close while support staff are signed in as the member', function (): void {
+    $staff = atStaff('support');
+    $member = atMember();
+    $ulid = atAsk($member)['request']['ulid'];
+    request()->setLaravelSession(app('session')->driver());
+    auth()->login($member);
+    app(SupportSession::class)->start($staff, $member, 1, 'Hỗ trợ kiểm tra lỗi', now()->addMinutes(30));
+    $locked = __('admin.support.locked');
+
+    expect(fn () => atAsk($member, kind: AiTopupKind::Images))->toThrow(AuthorizationException::class, $locked)
+        ->and(fn () => app(TakeAiTopupRequest::class)->handle($staff, $ulid))->toThrow(AuthorizationException::class, $locked)
+        ->and(fn () => app(CloseAiTopupRequest::class)->handle($staff, $ulid, 'Xong'))->toThrow(AuthorizationException::class, $locked)
+        ->and(DB::table('ai_topup_requests')->pluck('status')->all())->toBe(['new']);
+});
+
 it('cuts a long message and keeps none for a blank one', function (): void {
     atAsk(atMember(), message: str_repeat('ặ', 700));
     atAsk(atMember(2), 2, message: " \n ");
@@ -229,12 +271,12 @@ it('tells an asker only while they are a member, and nobody once the account is 
         ->and(atBells('site_notifications'))->toBe([])->and(atMails())->toBe(0);
 })->with(['left', 'gone']);
 
-it('sends each channel as the asker chose', function (): void {
-    $asker = atMember(1, ['settings.manage'], ['preferences' => ['notifications' => ['system.ai_topup_done' => ['in_app' => false, 'mail' => false]]]]);
+it('sends each channel as the asker chose', function (bool $bell, bool $mail): void {
+    $asker = atMember(1, ['settings.manage'], ['preferences' => ['notifications' => ['system.ai_topup_done' => ['in_app' => $bell, 'mail' => $mail]]]]);
     app(CloseAiTopupRequest::class)->handle(atStaff(), atAsk($asker)['request']['ulid'], 'Xong');
 
-    expect(atBells('site_notifications'))->toBe([])->and(atMails())->toBe(0);
-});
+    expect(atBells('site_notifications'))->toHaveCount((int) $bell)->and(atMails())->toBe((int) $mail);
+})->with(['the bell alone' => [true, false], 'the mail alone' => [false, true], 'neither' => [false, false]]);
 
 it('tells nobody of a request or a closing that is rolled back', function (): void {
     $staff = atStaff();
@@ -264,7 +306,8 @@ it('writes the result in the mail as plain text, in each language', function (st
 
     expect($mail->subject)->toBe($subject)
         ->and($html)->toContain('MT-7KQ2XM')->toContain('[bấm]')->toContain('**đậm**')
-        ->and($html)->not->toContain('href="https://evil.test')->not->toContain('<strong>đậm');
+        // the bare address is there as text: only a real link has its tag
+        ->and($html)->not->toContain('<a href="https://evil.test')->not->toContain('<strong>đậm');
 })->with([
     ['vi', 'Yêu cầu mua thêm ảnh AI của bạn đã xong'], ['en', 'Your request for more AI images is done'],
     ['ja', 'AI画像の追加購入の依頼が完了しました'], ['zh', '您的 AI 图片加购请求已处理完毕'],
@@ -320,10 +363,31 @@ it('lists the requests newest first in pages, in as many statements for twenty r
         ->and($desk->page($staff, AiTopupFilter::All, 'nothing')['rows'])->toBe([]);
 });
 
-it('leads the staff\'s bell to the requests of the AI screen', function (): void {
-    $ulid = (string) Str::ulid();
-    $link = NotificationLink::for((new PlatformNotification)->forceFill(['kind' => 'ai.topup_requested', 'data' => ['request' => $ulid]]));
+it('leads the staff\'s bell nowhere while the AI screen has no list of requests', function (string $role): void {
+    $notice = (new PlatformNotification)->forceFill(['kind' => 'ai.topup_requested', 'data' => ['request' => (string) Str::ulid()]]);
+    $this->actingAs(atStaff($role));
 
-    expect($link['url'] ?? '')->toBe(route('platform.ai.index', ['tab' => 'requests', 'yeu-cau' => $ulid], false))
-        ->and($link['act'] ?? '')->toBe('Xem yêu cầu');
+    expect(NotificationLink::for($notice))->toBeNull();
+})->with(['super_admin', 'billing', 'support']);
+
+it('leads the staff\'s bell to the request once the screen has the list, only for those who may open it', function (): void {
+    [$opens, $cannot] = [atStaff('support'), atStaff('billing')];
+    // the screen's own answer to «which tabs», with the list open to one of the two
+    app()->bind(AiConsoleAccess::class, fn (): object => new class($opens->id)
+    {
+        public function __construct(private int $opens) {}
+
+        /** @return list<string> */
+        public function tabs(User $user): array
+        {
+            return $user->id === $this->opens ? [AiConsoleAccess::REQUESTS] : [AiConsoleAccess::OVERVIEW];
+        }
+    });
+    $ulid = (string) Str::ulid();
+    $notice = (new PlatformNotification)->forceFill(['kind' => 'ai.topup_requested', 'data' => ['request' => $ulid]]);
+
+    $this->actingAs($opens);
+    expect(NotificationLink::for($notice))->toBe(['url' => route('platform.ai.index', ['tab' => 'requests', 'yeu-cau' => $ulid], false), 'act' => 'Xem yêu cầu']);
+    $this->actingAs($cannot);
+    expect(NotificationLink::for($notice))->toBeNull();
 });

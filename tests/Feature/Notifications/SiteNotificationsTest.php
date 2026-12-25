@@ -202,9 +202,9 @@ it('adds the kind of a member asking for a larger plan, and refuses to roll back
  */
 function latestNotificationKinds(): void
 {
-    // the newest list comes with a table, which up() makes only once: the kinds are put back alone
-    $latest = require database_path('migrations/2200_01_01_000000_create_ai_topup_requests.php');
-    $latest->listNoticeKinds();
+    /** @var Migration $latest */
+    $latest = require database_path('migrations/2200_01_01_000100_add_ai_topup_notification_kinds.php');
+    $latest->up();
 }
 
 it('keeps a notice on its own site', function (): void {

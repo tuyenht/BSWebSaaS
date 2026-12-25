@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\NotificationLink;
 use App\Modules\Identity\Models\User;
 use App\Modules\Notifications\Models\PlatformNotification;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\Blade;
@@ -245,9 +246,24 @@ it('costs a console page one count, and nothing for staff no kind is for', funct
         expect($read($super, $path))->toBe(1, $path);
     }
     foreach (['/tenants', '/account'] as $path) {
-        expect($read($support, $path))->toBe(0, $path);
+        expect($read($support, $path))->toBe(1, $path);
+    }
+    // the one kind for support goes with its right
+    app(PlatformAccess::class)->onPlatform(fn () => Role::findByName('support')->revokePermissionTo('platform.ai.requests'));
+    $none = cntStaff('support');
+    foreach (['/tenants', '/account'] as $path) {
+        expect($read($none, $path))->toBe(0, $path);
     }
 });
+
+it('finds a customer\'s request for more AI by the customer and by its code', function (string $typed): void {
+    $support = cntStaff('support');
+    cntNotice($support, 'ai.topup_requested', ['request' => (string) Str::ulid(), 'code' => 'MT-7KQ2XM', 'customer' => 'Cơ khí Phú Thịnh']);
+    cntNotice($support, 'ai.topup_requested', ['request' => (string) Str::ulid(), 'code' => 'MT-ABCDEF', 'customer' => 'Hoa Sen']);
+
+    Livewire::actingAs($support)->test(Notifications::class)->assertSee('Cơ khí Phú Thịnh')->assertSee('Hoa Sen')
+        ->set('q', $typed)->assertSee('Cơ khí Phú Thịnh')->assertDontSee('Hoa Sen');
+})->with(['the customer' => ['phu thinh'], 'the code' => ['mt-7kq2xm']]);
 
 it('says what the console tells about, never a website\'s posts and contacts', function (): void {
     $me = cntStaff();

@@ -11,6 +11,7 @@ use App\Modules\Billing\Support\AiTopupRequests;
 use App\Modules\Billing\Support\BillingRefusal;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Rbac\Support\MembershipLock;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -23,8 +24,9 @@ use Spatie\Permission\PermissionRegistrar;
 
 /**
  * «Liên hệ để mua thêm»: a member asks the platform for more AI words or images for the CURRENT website.
- * Allowed to whoever may open «Gói & mức dùng» there (settings.manage), never in a support session: nobody
- * asks in a member's name.
+ * Allowed to the website's own people who may open «Gói & mức dùng» there (settings.manage). Never in a support
+ * session, nor to platform staff without a role on the website, whom the gate may let through (a super admin
+ * passes every one): nobody asks in a customer's name.
  *
  * One request per website and kind is open at a time: asking again while it is open gives that one back,
  * writes nothing and tells nobody. Two presses at once are settled by the partial UNIQUE index: the insert
@@ -58,6 +60,7 @@ final readonly class RequestAiTopup
         private AiTopupRequests $requests,
         private SupportSession $support,
         private PermissionRegistrar $registrar,
+        private MembershipLock $lock,
     ) {}
 
     /**
@@ -73,6 +76,9 @@ final readonly class RequestAiTopup
         $this->support->forbid();
         // roles are read for the permission team, which must be this website
         if ($this->registrar->getPermissionsTeamId() !== $this->site->id()) {
+            throw new AuthorizationException;
+        }
+        if ($this->lock->outsideStaff($asker, $this->site->id())) {
             throw new AuthorizationException;
         }
         Gate::forUser($asker)->authorize(self::PERMISSION);

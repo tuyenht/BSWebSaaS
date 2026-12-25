@@ -30,30 +30,14 @@ use Illuminate\Support\Facades\DB;
  *
  * app_user: SELECT, INSERT, and UPDATE of what taking and closing write; no DELETE.
  *
- * The kinds of the two notices are added here too. The kind CHECKs (D13) are dropped and added again with
- * the new kind in the list, in this migration's one transaction; the scan reads the 90 days of rows each
- * table keeps, and the 5 s limit is on the wait for the lock. A LATER MIGRATION THAT LISTS THE KINDS OF
- * site_notifications OR platform_notifications MUST CARRY THESE TWO AS WELL (system.ai_topup_done,
- * ai.topup_requested): each such migration writes the whole list, so a kind it leaves out is refused.
+ * Its foreign keys hold SHARE ROW EXCLUSIVE on sites, tenants and users until this migration commits: writes to
+ * them wait. Nothing slow, and no lock on a second busy table, belongs in this file: the kinds of the two
+ * notices are the next migration's.
  *
- * down() refuses while notices of these kinds exist (it says how many): they are deleted on purpose first.
- * It then drops the table, and the requests with it.
+ * down() drops the table, and the requests with it.
  */
 return new class extends Migration
 {
-    private const array SITE_KINDS = [
-        'workflow.assigned', 'workflow.returned', 'workflow.published', 'workflow.pending_review',
-        'lead.new', 'security.new_device_login', 'security.two_factor_disabled', 'system.storage_near_limit',
-        'security.support_sign_in', 'security.domain_taken_over', 'system.domain_problem',
-        'member.access_requested', 'member.role_changed', 'workflow.scheduled', 'member.upgrade_requested',
-    ];
-
-    private const string SITE_ADDED = 'system.ai_topup_done';
-
-    private const array PLATFORM_KINDS = ['promotion.submitted', 'promotion.approved', 'promotion.rejected'];
-
-    private const string PLATFORM_ADDED = 'ai.topup_requested';
-
     public function up(): void
     {
         if (DB::getDriverName() !== 'pgsql') {
@@ -114,8 +98,6 @@ return new class extends Migration
             END
             $do$;
             SQL);
-
-        $this->listNoticeKinds();
     }
 
     public function down(): void
@@ -125,31 +107,6 @@ return new class extends Migration
         }
 
         DB::statement("SET LOCAL lock_timeout = '5s'");
-        foreach (['site_notifications' => self::SITE_ADDED, 'platform_notifications' => self::PLATFORM_ADDED] as $table => $kind) {
-            $left = DB::table($table)->where('kind', $kind)->count();
-            if ($left > 0) {
-                throw new RuntimeException("{$left} notices of the kind {$kind} still exist: delete them on purpose first, then roll back.");
-            }
-        }
-        $this->listKinds('site_notifications', self::SITE_KINDS);
-        $this->listKinds('platform_notifications', self::PLATFORM_KINDS);
         DB::statement('DROP TABLE IF EXISTS public.ai_topup_requests');
-    }
-
-    /** Both kind CHECKs with the two new kinds. Apart from up(), so that a test which ran an older list can put the newest back. */
-    public function listNoticeKinds(): void
-    {
-        $this->listKinds('site_notifications', [...self::SITE_KINDS, self::SITE_ADDED]);
-        $this->listKinds('platform_notifications', [...self::PLATFORM_KINDS, self::PLATFORM_ADDED]);
-    }
-
-    /** @param list<string> $kinds */
-    private function listKinds(string $table, array $kinds): void
-    {
-        $list = implode(', ', array_map(static fn (string $kind): string => "'{$kind}'", $kinds));
-
-        DB::statement("ALTER TABLE {$table} DROP CONSTRAINT IF EXISTS {$table}_kind_check");
-        DB::statement("ALTER TABLE {$table} ADD CONSTRAINT {$table}_kind_check CHECK (kind IN ({$list})) NOT VALID");
-        DB::statement("ALTER TABLE {$table} VALIDATE CONSTRAINT {$table}_kind_check");
     }
 };
