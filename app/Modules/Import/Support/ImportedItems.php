@@ -6,12 +6,15 @@ namespace App\Modules\Import\Support;
 
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Redirects\RedirectBook;
+use App\Modules\Identity\Models\User;
 use App\Modules\Import\Models\ImportItem;
+use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Facades\Gate;
 
 /**
  * What was imported into the current website, a page of it at a time in the order it was first imported,
@@ -89,6 +92,45 @@ final readonly class ImportedItems
         }
 
         return $outcomes;
+    }
+
+    /**
+     * What became of the pictures at these old addresses, for a member, the one written longest ago first: `here`
+     * in the library, `trash` in its Trash, or `failed` at the last try. One never tried, one that came in from another
+     * address and one deleted for good since are left out: they are to be brought in. Judged as
+     * ImportImages judges them, so whoever may not see the library learns only that a picture was brought in.
+     * One read, whatever their number.
+     *
+     * @param  list<string>  $keys  SourceAddress keys
+     * @return array<string, 'here'|'trash'|'failed'> by key
+     */
+    public function pictures(User $person, array $keys): array
+    {
+        if ($keys === []) {
+            return [];
+        }
+        $sees = Gate::forUser($person)->allows('viewAny', Media::class);
+        $rows = ImportItem::query()
+            ->leftJoin('media', static fn (JoinClause $join): JoinClause => $join->on('media.site_id', '=', 'import_items.site_id')->on('media.id', '=', 'import_items.media_id'))
+            ->where('import_items.item_kind', 'media')->where('import_items.locale', '')
+            ->whereIn('import_items.source_key', array_map(ImportLedger::bytes(...), $keys))->whereIn('import_items.status', ['created', 'failed'])
+            ->orderBy('import_items.updated_at')->orderBy('import_items.id')
+            ->select(['import_items.status', 'import_items.problem', 'media.ulid as file', 'media.deleted_at'])
+            ->selectRaw("encode(import_items.source_key, 'hex') as key_hex")->toBase()->get();
+        $found = [];
+        foreach ($rows as $row) {
+            $state = match (true) {
+                $row->status === 'failed' => 'failed',
+                ! $sees => 'here',
+                $row->file === null => $row->problem === null ? null : 'failed',
+                default => $row->deleted_at === null ? 'here' : 'trash',
+            };
+            if ($state !== null) {
+                $found[Cast::string($row->key_hex)] = $state;
+            }
+        }
+
+        return $found;
     }
 
     /**

@@ -34,7 +34,7 @@ use Throwable;
 abstract class WebsiteTool extends Tool
 {
     /** The language of a sentence for a person who chose none. */
-    private const string LANGUAGE = 'vi';
+    protected const string LANGUAGE = 'vi';
 
     /**
      * The rules of every field the tool takes; a field that is not here is refused, and so is an empty text

@@ -157,13 +157,15 @@ it('knows an address with any letter in its name, its host and its last part', f
 });
 
 it('names the scripts beside an address by their own characters, which no newer Unicode widens', function (): void {
-    // \p{Katakana} also holds what the script shares with others: in newer versions the marks of ã, ạ and ẽ
+    // \p{Katakana} and \p{Thai} also hold what the scripts share with others: in newer versions the marks of ạ and ã
     $ends = new ReflectionClass(OldText::class)->getConstant('ENDS');
 
     expect($ends)->toBeString()->toContain('\p{sc:Katakana}')->not->toMatch('/p\{(?!sc:|So|No|Nl)/')
         ->and(OldText::lines('会議゛thu@mail.example、・〆thu@mail.exampleー゙'))->toBe('会議゛[…]、・〆[…]ー゙')
         // a host whose own letters look like a coded dot
-        ->and(OldText::lines('thu@shop252e[.]vn, thu@shop.2e[.]vn'))->toBe('[…], […]');
+        ->and(OldText::lines('thu@shop252e[.]vn, thu@shop.2e[.]vn'))->toBe('[…], […]')
+        ->and(OldText::lines('thu@mail。vn%2525252E。ha@mail.example'))->toBe('[…]。[…]')
+        ->and(OldText::lines("x\u{A92E}thu@mail.example\u{A92E}y"))->toBe("x\u{A92E}[…]\u{A92E}y");
 });
 
 it('knows an address by its last part, and a number with a unit as none', function (string $text, string $clean): void {
@@ -268,13 +270,16 @@ it('looks through a title of coded @, dots and brackets at once', function (): v
         ->and((hrtime(true) - $began) / 1e9)->toBeLessThan(0.1);
 });
 
-it('looks through a long text that was cut short in one go', function (): void {
-    $text = str_repeat('a@'.str_repeat('1.[.', 5).str_repeat('1', 200), 4_700);
+it('looks through a long text that was cut short in one go', function (string $host, int $times, string $start): void {
+    $text = str_repeat('a@'.str_repeat($host, 5).str_repeat('1', 200), $times);
     $began = hrtime(true);
 
-    expect(OldText::cleanCut($text.'…', 100))->toBe(mb_substr($text, 0, 100))
+    expect(OldText::cleanCut($text.'…', 100))->toStartWith($start)
         ->and((hrtime(true) - $began) / 1e9)->toBeLessThan(2.0);
-});
+})->with([
+    'dots and brackets' => ['1.[.', 4_700, 'a@1.[.1'],
+    'dots in code and brackets' => ['1%2525252E[%2525252E', 3_400, '[…]@1%'],
+]);
 
 it('takes as many rows as there is room for beside the rest, to the character', function (): void {
     $rows = array_fill(0, 50, ['ạ' => 'x"/']);

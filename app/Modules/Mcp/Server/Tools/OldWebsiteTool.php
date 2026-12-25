@@ -49,6 +49,29 @@ abstract class OldWebsiteTool extends WebsiteTool
     abstract protected function read(WpRest $old, array $input): mixed;
 
     /**
+     * Refuses what can be refused before the old website is looked for. Outside any context.
+     *
+     * @throws ToolRefused
+     */
+    protected function admit(Connection $connection, OpenWebsite $website): void {}
+
+    /**
+     * What else has to be fetched because of what was read, for a tool that brings files in: the place on the
+     * platform (OldWebsites) is still held, and the time counts for the rest of the website. Outside any context
+     * whenever something is waited for from outside. $old is not asked again here.
+     *
+     * @param  TRead  $read
+     * @param  int  $until  nothing is begun after this (hrtime)
+     * @return TRead
+     *
+     * @throws ToolRefused
+     */
+    protected function follow(Connection $connection, OpenWebsite $website, SourceHost $host, mixed $read, int $until): mixed
+    {
+        return $read;
+    }
+
+    /**
      * The answer from what was read. Outside any context too, but for what it looks up through $website.
      *
      * @param  array<string, mixed>  $input
@@ -64,10 +87,11 @@ abstract class OldWebsiteTool extends WebsiteTool
     final protected function run(Connection $connection, array $input, OpenWebsite $website, CallNotes $notes): array
     {
         $until = hrtime(true) + OldWebsites::SECONDS * 1_000_000_000;
+        $this->admit($connection, $website);
         $websites = app(OldWebsites::class);
         $host = $websites->host($connection, Cast::string($input['source_host'] ?? null));
         $notes->oldHost = $host->name;
-        $read = $websites->read($connection->siteId(), $host, $notes, fn (WpRest $old): mixed => $this->read($old, $input));
+        $read = $websites->read($connection->siteId(), $host, $notes, fn (WpRest $old): mixed => $this->follow($connection, $website, $host, $this->read($old, $input), $until));
 
         return $this->tell($connection, $website, $host, $input, $read, $until);
     }

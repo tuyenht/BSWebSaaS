@@ -9,7 +9,8 @@ use DateTimeImmutable;
 /**
  * One item of a WordPress website as it was read, whatever it was read from. `html` is the text as visitors
  * read it, `parentId` 0 for none, the dates are UTC. `language` and `translations` (language => item id)
- * come from a multilingual plugin and are empty without one. Every text here is the old website's own.
+ * come from a multilingual plugin and are empty without one. `coverUrl` is as the old website wrote it, and may
+ * leave its host out (WpPicture::whole). Every text here is the old website's own.
  */
 final readonly class WpItem
 {
