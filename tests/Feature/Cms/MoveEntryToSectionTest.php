@@ -620,9 +620,10 @@ it('sends the one language a post has published whichever language the move is m
         app(InstantiateWorkflow::class)->handle('admin_approval', 'tuyen-dung', active: true);
         $publisher = mtsPublisher();
         $live = mtsPublish(mtsPost([$news], $publisher, ['vi', 'en']), $publisher, ['vi']);
-        // English published, then the post taken back to a draft: its English version keeps its status
+        // both published, then the post taken back to a draft and its Vietnamese text rewritten: English keeps its status
         $drafted = mtsPublish(mtsPost([$news], $publisher, ['vi', 'en']), $publisher, ['en']);
         app(TransitionEntryStatus::class)->handle($drafted, EntryStatus::Draft, $publisher);
+        $drafted->translations()->where('locale', 'vi')->update(['status' => 'draft']);
         $move = app(MoveEntryToSection::class);
 
         expect($move->sectionsFor($live, $publisher, 'en')['open'])->toBe(['tin-tuc', 'tuyen-dung'])

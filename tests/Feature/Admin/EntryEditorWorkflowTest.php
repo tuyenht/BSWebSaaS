@@ -12,6 +12,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use App\Modules\Workflow\Models\Workflow;
@@ -679,5 +680,31 @@ it('sums up a mixed bulk publish in one toast — governed posts counted, not pu
 
         expect($page->fresh()->status)->toBe('published')
             ->and($governedPost->fresh()->status)->toBe('draft');
+    });
+});
+
+it('says that the default version went up with the one approved', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.edit.any', 'entries.submit', 'entries.review', 'entries.approve']);
+        SiteLocale::query()->updateOrCreate(['locale' => 'vi'], ['is_default' => true, 'enabled' => true, 'is_public' => true]);
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        $post = wfEditorPost(wfEditorCollection(), $editor);
+        $post->translations()->create(['locale' => 'en', 'title' => 'News', 'slug' => 'news', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        $also = __('entries.ed.toast_main_up', ['main' => __('entries.lang_inline', ['name' => __('entries.lang_short_vi')])]);
+        $open = fn () => Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $post->ulid, 'locale' => 'en']);
+
+        $open()->call('applyTransition', 'submit')->assertHasNoErrors()
+            ->assertDispatched('bs-toast', fn (string $event, array $params): bool => ! str_contains($params['text'], $also));
+        $open()->call('applyTransition', 'approve')->assertHasNoErrors()->assertSet('status', 'published')
+            ->assertDispatched('bs-toast', fn (string $event, array $params): bool => str_contains($params['text'], $also));
+
+        // off the website and approved again from English: the default version is back too, and said
+        $post->fresh()->update(['status' => 'pending', 'workflow_state' => 'pending']);
+        expect($post->translations()->where('locale', 'vi')->value('status'))->toBe('published');
+        $open()->call('applyTransition', 'approve')->assertHasNoErrors()->assertSet('status', 'published')
+            ->assertDispatched('bs-toast', fn (string $event, array $params): bool => str_contains($params['text'], $also));
     });
 });
