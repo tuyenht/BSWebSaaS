@@ -306,6 +306,15 @@ it('says what ended the call, whatever another size of the same picture failed w
     expect(array_column($answer['failed'], 'code'))->toBe(['storage_full'])->and([$answer['more_failed'], $answer['goes_on']])->toBe([1, false]);
 });
 
+it('names what ended the call first, for a full answer is cut at its end', function (): void {
+    $names = array_map(static fn (int $n): string => "{$n}.jpg", range(1, 20));
+    $round = mcpRoundOf($names)->choose([], 20);
+    $answer = mcpRoundReport($round, [...array_fill(0, 19, ImportProblem::FetchFailed), ImportProblem::StorageFull])->answer(range(1, 25), [], '');
+
+    expect($answer['failed'][0]['code'])->toBe('storage_full')
+        ->and(array_column(array_column($answer['failed'], 'old'), 'address'))->toBe(array_map(static fn (int $n): string => "https://cu.example/{$n}.jpg", [20, ...range(1, 19)]));
+});
+
 it('goes on after first tries, also when files were deleted for good meanwhile', function (): void {
     $names = array_map(static fn (int $n): string => "{$n}.jpg", range(1, 50));
     $keys = array_map(mcpRoundKey(...), $names);

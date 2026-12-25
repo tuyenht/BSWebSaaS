@@ -185,12 +185,14 @@ final readonly class PictureRound
             $key = $one === null ? null : self::standing($one['picture'], $states)['key'];
             // a picture is named once; what ended the call is never lost behind another size of it
             if ($one !== null && $result->outcome === ImportOutcome::Failed && ($end || ! isset($known[$key]))) {
-                $rows[$known[$key] ??= count($rows)] = [$key, self::failed($one, $result->code->value ?? ImportProblem::Fault->value, $result->problem)];
+                $rows[$known[$key] ??= count($rows)] = [$key, self::failed($one, $result->code->value ?? ImportProblem::Fault->value, $result->problem), $end];
             }
         }
         foreach (array_slice($this->pictures->unreadable, 0, self::MAX_FAILED) as $one) {
-            $rows[] = [null, self::failed($one, ImportProblem::FieldsInvalid->value, $unreadable)];
+            $rows[] = [null, self::failed($one, ImportProblem::FieldsInvalid->value, $unreadable), false];
         }
+        // an answer that is full is cut at its end: what ended the call stands first
+        usort($rows, static fn (array $a, array $b): int => $b[2] <=> $a[2]);
 
         $failing = count($by['failed']) + count($this->pictures->unreadable);
         $answer = [
