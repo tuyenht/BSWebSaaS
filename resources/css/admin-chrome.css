@@ -866,7 +866,7 @@
        sidebar itself (nav and its rows are not positioned), so the rail scrolls without cutting it. */
     :root[data-layout='twocolumn'] .admin-sidebar {
         --nav-column-bg: color-mix(in srgb, var(--color-primary) 82%, #000);
-        --nav-column-title-h: calc(2.75rem + var(--user-text-boost));
+        --nav-column-title-h: calc(1.8125rem + var(--user-text-boost) * 1.5);
     }
     :root[data-layout='twocolumn'][data-sidebar='light'] .admin-sidebar { --nav-column-bg: #ffffff; }
     :root[data-layout='twocolumn'][data-sidebar='dark'][data-bs-theme='dark'] .admin-sidebar { --nav-column-bg: color-mix(in srgb, var(--color-sidebar-bg) 96%, #fff); } /* legacy-token-ok: AdminChromeResolver still writes this attribute */
@@ -933,11 +933,13 @@
         display: flex;
         align-items: center;
         height: var(--nav-column-title-h);
-        padding-inline: 24px;
+        padding: 2px 24px 8px;
         overflow: hidden;
+        border-bottom: 1px solid var(--color-sidebar-hover);
         color: var(--color-sidebar-title);
-        font-size: calc(0.8125rem + var(--user-text-boost));
+        font-size: calc(0.75rem + var(--user-text-boost));
         font-weight: 600;
+        letter-spacing: 0.02em;
         white-space: nowrap;
     }
     :root[data-layout='twocolumn'] .admin-sidebar nav > ul > li > div > ul { display: none !important; }
@@ -947,7 +949,7 @@
         z-index: 1;
         width: 234px;
         margin: 0;
-        padding: 0 12px 14px;
+        padding: 14px 12px;
         overflow-y: auto;
     }
     :root[data-layout='twocolumn'] .admin-sidebar nav ul ul a { border-radius: 6px; }
