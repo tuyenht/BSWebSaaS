@@ -15400,6 +15400,7 @@
     "mcp.tool.answer_too_big": "Nội dung website cũ gửi về quá lớn, không đọc được.",
     "mcp.tool.out_of_time": "Website cũ trả lời quá chậm nên chưa làm xong.",
     "mcp.tool.old_item_gone": "Website cũ không hiển thị trang hoặc bài viết này, hoặc đã đặt mật khẩu cho nó.",
+    "mcp.tool.no_old_text": "Website cũ không gửi chữ hay ảnh nào của trang hoặc bài viết này.",
     "mcp.done.allowed.title": "Đã kết nối",
     "mcp.done.allowed.done": "Đã cho phép",
     "mcp.done.allowed.line": "Quay lại Claude Code để tiếp tục. Bạn có thể đóng trang này.",

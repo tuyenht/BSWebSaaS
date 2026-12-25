@@ -15400,6 +15400,7 @@
     "mcp.tool.answer_too_big": "旧ウェブサイトから届いた内容が大きすぎて読み取れません。",
     "mcp.tool.out_of_time": "旧ウェブサイトの応答が遅いため、完了できませんでした。",
     "mcp.tool.old_item_gone": "旧ウェブサイトでは、このページまたは投稿が表示されないか、パスワードで保護されています。",
+    "mcp.tool.no_old_text": "旧ウェブサイトからは、このページまたは投稿の文章も画像も届きませんでした。",
     "mcp.done.allowed.title": "接続しました",
     "mcp.done.allowed.done": "許可しました",
     "mcp.done.allowed.line": "Claude Code に戻って続けてください。このページは閉じてかまいません。",

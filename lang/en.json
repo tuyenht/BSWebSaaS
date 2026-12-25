@@ -15400,6 +15400,7 @@
     "mcp.tool.answer_too_big": "What the old website sent back is too large to read.",
     "mcp.tool.out_of_time": "The old website answers too slowly, so this could not be finished.",
     "mcp.tool.old_item_gone": "The old website does not show this page or post, or keeps it behind a password.",
+    "mcp.tool.no_old_text": "The old website sends no words and no pictures of this page or post.",
     "mcp.done.allowed.title": "Connected",
     "mcp.done.allowed.done": "Allowed",
     "mcp.done.allowed.line": "Go back to Claude Code to continue. You can close this page.",

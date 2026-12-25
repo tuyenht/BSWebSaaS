@@ -47,6 +47,9 @@ final class ListOldItems extends OldWebsiteTool
     /** The most translations named of one item. */
     private const int MAX_TRANSLATIONS = 20;
 
+    /** The most types counted in one call: a request each. */
+    private const int MAX_COUNTED = 3;
+
     private const array NO_TEXT = ['words' => null, 'pictures' => null, 'forms' => null, 'leftover_codes' => null];
 
     #[\Override]
@@ -104,8 +107,8 @@ final class ListOldItems extends OldWebsiteTool
     }
 
     /**
-     * The types in the old website's order, counted as far as the requests of one call go: those whose items
-     * can be read first.
+     * The types in the old website's order, MAX_COUNTED of them counted, as far as the requests of the call go:
+     * those whose items can be read first.
      *
      * @return list<Type>
      */
@@ -116,7 +119,7 @@ final class ListOldItems extends OldWebsiteTool
         try {
             foreach ([true, false] as $readable) {
                 foreach ($types as $place => $type) {
-                    if ($type['readable'] === $readable) {
+                    if ($type['readable'] === $readable && count($counts) < self::MAX_COUNTED) {
                         $counts[$place] = $old->total($type['base']);
                     }
                 }

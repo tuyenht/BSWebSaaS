@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use App\Modules\Cms\Support\EntryPassages;
+use App\Modules\Cms\Support\EntryProseBody;
+use App\Modules\Cms\Validation\EntryContentRules;
+use App\Modules\Import\Actions\ImportEntryDrafts;
 use App\Modules\Import\Data\ImportedEntry;
 use App\Modules\Import\Data\ImportItemResult;
 use App\Modules\Import\Data\ImportReport;
@@ -11,6 +14,7 @@ use App\Modules\Import\Enums\ImportProblem;
 use App\Modules\Import\Support\ImportedTexts;
 use App\Modules\Import\Support\SourceAddress;
 use App\Modules\Import\WordPress\SourceHost;
+use App\Modules\Import\WordPress\WpHtml;
 use App\Modules\Import\WordPress\WpItem;
 use App\Modules\Import\WordPress\WpItems;
 use App\Modules\Mcp\Enums\ToolProblem;
@@ -19,11 +23,18 @@ use App\Modules\Mcp\Server\Tools\ImportDrafts;
 use App\Modules\Mcp\Support\AnswerLength;
 use App\Modules\Mcp\Support\DraftRequest;
 use App\Modules\Mcp\Support\DraftRound;
+use App\Modules\Mcp\Support\TextPictures;
+use App\Modules\Shared\Support\PlainText;
 use Illuminate\Config\Repository;
 use Illuminate\Container\Container;
 use Illuminate\Filesystem\Filesystem;
+use Illuminate\Support\Carbon;
 use Illuminate\Translation\FileLoader;
 use Illuminate\Translation\Translator;
+
+use function App\Modules\Mcp\Server\Tools\mcpWorkerTimes;
+
+require_once __DIR__.'/worker-time.php';
 
 /*
  * What import_drafts makes of its items before and after the import itself: the form of the list, the page or post
@@ -109,6 +120,7 @@ it('refuses a list that is not right', function (mixed $items): void {
     'typed as a product' => [[['old_url' => 'https://cu.example/a', 'kind' => 'product', 'locale' => 'vi', 'title' => 'A', 'html' => 'x']]],
     'typed without a scheme' => [[['old_url' => '//cu.example/a', 'kind' => 'page', 'locale' => 'vi', 'title' => 'A', 'html' => 'x']]],
     'typed with a user name' => [[['old_url' => 'https://cu.example@khac.example/a', 'kind' => 'page', 'locale' => 'vi', 'title' => 'A', 'html' => 'x']]],
+    'typed as its own parent' => [[['old_url' => 'https://cu.example/a', 'kind' => 'page', 'locale' => 'vi', 'title' => 'A', 'html' => 'x', 'parent_url' => 'http://www.cu.example/a/']]],
     'typed twice in two spellings' => [[['old_url' => 'https://cu.example/a', 'kind' => 'page', 'locale' => 'vi', 'title' => 'A', 'html' => 'x'], ['old_url' => 'http://www.cu.example/a/', 'kind' => 'page', 'locale' => 'vi', 'title' => 'A', 'html' => 'x']]],
     'a text too long' => [[['old_id' => 7, 'locale' => 'vi', 'html' => str_repeat('ă', 100_001)]]],
     'texts too long together' => [[...array_map(static fn (int $id): array => ['old_id' => $id, 'locale' => 'vi', 'html' => str_repeat('a', 100_000)], [1, 2, 3]), ['old_id' => 4, 'locale' => 'vi', 'html' => 'a']]],
@@ -275,9 +287,129 @@ it('tells of two items the old website pairs, unless one is sent as the language
     expect($next([]))->toContain('old_id 2')->and($next(['translation_of' => 1]))->toBeNull();
 });
 
+it('tells a trial that ran out of time not to come again with the same items', function (): void {
+    $next = static fn (bool $trial): string => mcpDraftRound([['old_id' => 7]], [mcpDraftOld(7)])->reported(new ImportReport($trial, null, [new ImportItemResult(1, 'x', ImportOutcome::NotReached, 'Chưa tới', code: ImportProblem::NotReached)]))->answer($trial, 'vi')['items'][0]['next'];
+    $said = (new ReflectionProperty(ImportDrafts::class, 'description'))->getDefaultValue();
+
+    expect($next(false))->toBe('send the same call again.')
+        ->and($next(true))->toContain('send only the items not reached')->toContain('parent page or first language')->not->toContain('send the same call')
+        ->and($said)->toContain('A trial keeps nothing: after one, send only the items not reached, each together with its parent page or first language.')
+        ->toContain('in a trial again with their parent page or first language');
+});
+
+it('refuses an old item without a word or a picture until its text is sent, an empty one on purpose too', function (string $html): void {
+    $old = mcpDraftOld(7, ['html' => $html]);
+    $row = mcpDraftRound([['old_id' => 7]], [$old])->answer(true, 'vi')['items'][0];
+
+    expect([$row['outcome'], $row['code'], $row['problem']])->toBe(['failed', 'no_old_text', 'Website cũ không gửi chữ hay ảnh nào của trang hoặc bài viết này.'])
+        ->and($row['next'])->toContain('send it as html for the same old_id')->toContain('html ""')
+        ->and(array_map(static fn (string $sent): array => mcpDraftRound([['old_id' => 7, 'html' => $sent]], [$old])->batch(), ['', '<p>Lời</p>']))->each->toHaveCount(1)
+        ->and(mcpDraftRound([['old_id' => 7]], [$old], outcomes: ['page' => [(string) SourceAddress::of('https://cu.example/trang-7')?->key => ['vi' => 'created']]])->batch())->toHaveCount(1);
+})->with(['nothing' => '', 'spaces' => "<p>&nbsp;\u{200B} </p>\n<br>", 'a comment' => '<!-- <img src="/a.png">Lời -->', 'a script' => '<script>x</script><style>y</style>', 'a picture without an address' => '<p><img alt="Bếp"></p>', 'a frame' => '<iframe src="https://khac.example/">Trình duyệt cũ</iframe>']);
+
+it('takes an old item with a word or a picture for one with a text', function (string $html): void {
+    expect(mcpDraftRound([['old_id' => 7]], [mcpDraftOld(7, ['html' => $html])], leaveOut: true)->batch())->toHaveCount(1);
+})->with(['a word' => '<p>ạ</p>', 'a sign' => '😀', 'a picture' => '<img src="/a.png">', 'a picture that loads late' => '<img src="data:image/gif;base64,x" data-src="/a.png">']);
+
+it('has a next step of its own for pages that are each other\'s parent', function (): void {
+    $read = mcpDraftRound([['old_id' => 1], ['old_id' => 2], ['old_id' => 3], ['old_id' => 4]], [mcpDraftOld(1, ['parentId' => 2]), mcpDraftOld(2, ['parentId' => 1]), mcpDraftOld(3, ['parentId' => 3]), mcpDraftOld(4, ['parentId' => 9])])->answer(true, 'vi')['items'];
+    $typed = static fn (string $name, ?string $parent, string $locale = 'vi'): array => ['old_url' => "https://cu.example/{$name}", 'kind' => 'page', 'locale' => $locale, 'title' => 'A', 'html' => 'x'] + ($parent === null ? [] : ['parent_url' => "https://cu.example/{$parent}/"]);
+    $round = mcpDraftRound([$typed('a', 'b'), $typed('b', 'a'), $typed('c', 'a'), $typed('b', null, 'en'), $typed('a', 'b', 'en')], []);
+    $rows = $round->answer(true, 'vi')['items'];
+
+    expect(array_column($read, 'code'))->toBe(array_fill(0, 4, 'parent_missing'))
+        ->and(array_map(static fn (array $row): bool => str_contains($row['next'], 'ask the person which page is on top'), $read))->toBe([true, true, true, false])
+        ->and($read[0]['next'])->toContain('typed out')->toContain('without parent_url')->not->toContain('import its parent page first')
+        ->and(array_column($rows, 'code'))->toBe(['parent_missing', 'parent_missing', 'not_reached', 'not_reached', 'not_reached'])
+        ->and($rows[0]['next'])->toContain('ask the person which page is on top')->toContain('send that one without parent_url')
+        ->and($round->batch())->toHaveCount(3);
+});
+
+it('keeps no parsed text from one step to the next', function (): void {
+    $round = DraftRound::of(mcpDraftAsk([['old_id' => 7, 'locale' => 'vi'], ['old_id' => 8, 'locale' => 'vi']]) ?? [], 'page', new WpItems([mcpDraftOld(7, ['html' => '<img src="/a.png">']), mcpDraftOld(8)]))->mapped(mcpDraftHost(), 'vi')->known([], 'vi');
+
+    expect((new ReflectionProperty(DraftRound::class, 'pictures'))->getValue($round))->toBe([['written' => ['/a.png'], 'untouched' => false], ['written' => [], 'untouched' => true]]);
+});
+
+/** @return list<string> every picture the editor would find in a text: its own pattern, after its own cleaning */
+function mcpDraftSeen(string $html): array
+{
+    preg_match_all((new ReflectionClassConstant(EntryProseBody::class, 'IMG'))->getValue(), PlainText::lines($html, trim: false), $found);
+
+    return $found[1];
+}
+
+it('leaves the editor no picture that was not listed', function (string $html): void {
+    foreach ([$html, '<p>Lời</p>'.$html.'<p>Sau <img src="/that.png" alt="a > b"></p>'] as $given) {
+        foreach ([$given, WpHtml::of($given, ['cu.example'])->html] as $text) {
+            $found = TextPictures::of($text);
+            assert($found instanceof TextPictures);
+            $addresses = array_map(static fn (int $n): string => "https://anh.example/{$n}", array_keys($found->written()));
+            $seen = mcpDraftSeen($found->with($addresses));
+
+            expect($seen)->toHaveCount(count($addresses))->and(implode($seen))->not->toContain('data-media-id');
+            foreach ($addresses as $n => $address) {
+                expect($seen[$n])->toContain('src="'.$address.'"');
+            }
+            expect(mcpDraftSeen(TextPictures::of($text)->with([])))->toBe([]);
+        }
+    }
+})->with([
+    ...array_combine($names = ['iframe', 'noembed', 'noframes', 'xmp', 'textarea', 'template', 'noscript', 'script', 'style', 'title', 'select', 'object'], array_map(static fn (string $name): string => "<{$name}><img src=\"/a.png\" data-media-id=\"5\"></{$name}>", $names)),
+    'a value' => '<a href="/x" title="<img data-media-id=&quot;5&quot; src=/a.png>">x</a>',
+    'a value with coded signs' => '<p data-caption="&lt;IMG src=/a.png data-media-id=5&gt;">x</p><img src="/b.png">',
+    'a value with a control character' => "<p title='<\x01img src=/a.png data-media-id=\"5\">'>x</p>", 'one written as a number' => '<p title="<&#x81;img src=/a.png data-media-id=5>">x</p>', 'one with zeros before' => '<p title="<&#0001img src=/a.png data-media-id=5>">x</p>', 'a sign written as a number' => '<p title="&#0060img src=/a.png data-media-id=5>">x</p>',
+    'the words of a picture' => '<img src="/b.png" alt="<img data-media-id=\'5\'>">',
+    'a name' => '<p <img src="/a.png" data-media-id="5">x</p>',
+    'a name with a quote' => '<img x"y="1" src="/b.png">',
+    'the name of an element' => '<p<img src="/a.png" data-media-id="5">x</p>',
+    'an element named alike' => '<img-slider data-media-id="5"><img src="/a.png"></img-slider>',
+    'an end tag' => '</p <img src="/a.png" data-media-id="5">>',
+    'a comment' => '<!-- <img data-media-id="5"> -->', 'an instruction' => '<?x <img data-media-id="5"> ?>', 'no comment' => '</ <img data-media-id="5">>',
+    'a drawing' => '<svg><g title="<img src=/a.png data-media-id=5>"></g></svg>', 'an old name' => '<image src="/a.png" data-media-id="5">', 'in capitals' => '<IMG SRC="/a.png" DATA-MEDIA-ID=5>',
+]);
+
+it('gives a text without pictures back as it was, coded signs too', function (string $html): void {
+    expect(TextPictures::of($html)?->isUntouched())->toBeTrue()->and(TextPictures::of($html)->with([]))->toBe($html);
+})->with(['<p>A &#038; B &#8217;s &#x2019; &#39; &amp; &#160;<br/></p>', '<a href="/x?a=1&#038;b=2">x</a>']);
+
+it('keeps the frame of a video, and the words around what it empties', function (): void {
+    $text = '<p>Trước</p><iframe src="https://www.youtube.com/embed/x">cũ</iframe><img-slider>Giữa<img src="/a.png"></img-slider><p title="<img src=x>">Sau</p>';
+
+    expect(TextPictures::of($text)->with(['https://anh.example/a']))->toBe('<p>Trước</p><iframe src="https://www.youtube.com/embed/x"></iframe>Giữa<img src="https://anh.example/a"><p>Sau</p>');
+});
+
+it('shortens an excerpt WordPress cut itself at a word, and says so when words were lost', function (string $old, string $kept, bool $shortened): void {
+    $round = mcpDraftRound([['old_id' => 7]], [$item = mcpDraftOld(7, ['excerpt' => $old])]);
+    [$entry] = $round->batch();
+    $row = $round->reported(new ImportReport(true, null, [new ImportItemResult(1, 'x', ImportOutcome::Created)]))->answer(true, 'vi')['items'][0];
+
+    expect($entry->excerpt)->toBe($kept)->and(mb_strlen($kept))->toBeLessThanOrEqual(EntryContentRules::EXCERPT_MAX)
+        ->and($row['excerpt_shortened'] ?? false)->toBe($shortened)
+        ->and($entry->sourceHash)->toBe(ImportEntryDrafts::hashOf($item->title, $item->html, $old, ''));
+})->with([
+    'Vietnamese' => [str_repeat('nghiêng ', 40).'[…]', str_repeat('nghiêng ', 30).'nghiêng…', true],
+    'Vietnamese, cut at a comma' => [str_repeat('nghiêng, ', 40).'[...]', str_repeat('nghiêng, ', 27).'nghiêng…', true],
+    'Japanese' => [str_repeat('日本語の文章', 60).' [&hellip;]', mb_substr(str_repeat('日本語の文章', 60), 0, 254).'…', true],
+    'Japanese with one space' => ['見出し '.str_repeat('日本語、', 90).'[…]', '見出し '.mb_substr(str_repeat('日本語、', 90), 0, 250).'…', true],
+    'Japanese with a word in other letters at the cut' => [str_repeat('語', 250).'WordPressの文章'.str_repeat('字', 20).' […]', str_repeat('語', 250).'…', true],
+    'one word without an end' => [str_repeat('a', 400).' […]', str_repeat('a', 254).'…', true],
+    'accents that stand apart' => [str_repeat("กำ\u{0E49}", 120).'[…]', str_repeat("กำ\u{0E49}", 84).'…', true],
+    'a short one' => ['Một hai ba, […]', 'Một hai ba…', false],
+    'the longest that fits' => [str_repeat('a', 254).' […]', str_repeat('a', 254).'…', false],
+    'the mark alone' => ['[…]', '', false],
+]);
+
+it('leaves an excerpt a person wrote, or that is sent, as it is', function (?string $sent, string $old): void {
+    $round = mcpDraftRound([['old_id' => 7, ...($sent === null ? [] : ['excerpt' => $sent])]], [mcpDraftOld(7, ['excerpt' => $old])]);
+    $row = $round->reported(new ImportReport(true, null, [new ImportItemResult(1, 'x', ImportOutcome::Created)]))->answer(true, 'vi')['items'][0];
+
+    expect($round->batch()[0]->excerpt)->toBe($sent ?? $old)->and($row)->not->toHaveKey('excerpt_shortened');
+})->with(['written' => [null, str_repeat('nghiêng ', 40).'hết…'], 'sent' => [str_repeat('nghiêng ', 40).'[…]', str_repeat('khác ', 80).'[…]'], 'sent empty' => ['', str_repeat('khác ', 80).'[…]']]);
+
 it('has a next step for every problem a page or post can have', function (): void {
     $files = [ImportProblem::FileInTrash, ImportProblem::TypeRefused, ImportProblem::TooLarge, ImportProblem::NotFound, ImportProblem::FetchFailed, ImportProblem::StorageFull];
-    foreach ([...ImportProblem::cases(), ToolProblem::OldItemGone, ToolProblem::AnswerUnreadable] as $code) {
+    foreach ([...ImportProblem::cases(), ToolProblem::OldItemGone, ToolProblem::NoOldText, ToolProblem::AnswerUnreadable] as $code) {
         expect(DraftRound::next($code) === null)->toBe(in_array($code, $files, true), $code->value);
     }
 });
@@ -299,8 +431,18 @@ it('keeps what was written and what ended the call when the rows do not fit, and
         ->and(collect([...$places, ...$answer['rows_cut']])->sort()->values()->all())->toBe(range(1, 25));
 });
 
-it('leaves the last item and the answer as long as the others together', function (): void {
+it('starts the worker\'s own limit afresh, and begins no item later than half of it', function (): void {
     preg_match("/'max_execution_time' => (\\d+)/", (string) file_get_contents(dirname(__DIR__, 3).'/config/octane.php'), $limit);
+    $limit = (int) ($limit[1] ?? 0);
+    set_time_limit($limit);
+    Carbon::setTestNow('2030-01-01 00:00:00');
+    mcpWorkerTimes()->exchangeArray([]);
+    try {
+        $stopAt = (new ReflectionMethod(ImportDrafts::class, 'startClock'))->invoke(null);
+    } finally {
+        set_time_limit(0);
+        Carbon::setTestNow();
+    }
 
-    expect((int) ($limit[1] ?? 0) - ImportDrafts::SECONDS)->toBe(15);
+    expect(mcpWorkerTimes()->getArrayCopy())->toBe([$limit])->and($limit)->toBe(30)->and($stopAt->format('Y-m-d H:i:s'))->toBe('2030-01-01 00:00:15');
 });

@@ -7,13 +7,16 @@ use App\Modules\Mcp\Support\CallLimits;
 use App\Modules\Mcp\Support\OldWebsites;
 use App\Modules\Media\Jobs\DropFreedObjects;
 use App\Modules\Media\Services\ExternalImageFetcher;
+use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -23,7 +26,10 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
 
+use function App\Modules\Mcp\Server\Tools\mcpWorkerTimes;
+
 require_once __DIR__.'/helpers.php';
+require_once __DIR__.'/../../Unit/Mcp/worker-time.php';
 
 /*
  * import_drafts: items of an old website as drafts of the connection's website, tried out and made, read and typed;
@@ -78,7 +84,7 @@ function mcpDrfFake(array $items, ?Closure $reading = null): ArrayObject
             ? array_map(static fn (int $id): array => ['id' => $id, 'source_url' => $items[$id - 1000]['cover']], $ids)
             : array_map(static fn (int $id): array => [
                 'id' => $id, 'type' => str_contains($url, '/posts') ? 'post' : 'page', 'link' => "https://cu.example/muc-{$id}/", 'slug' => "muc-{$id}", 'title' => ['rendered' => "Mục {$id}"],
-                'parent' => $items[$id]['parent'] ?? 0, 'content' => ['rendered' => $items[$id]['html'] ?? "<p>Lời riêng {$id}</p>", 'protected' => false], 'featured_media' => isset($items[$id]['cover']) ? 1000 + $id : 0,
+                'parent' => $items[$id]['parent'] ?? 0, 'content' => ['rendered' => $items[$id]['html'] ?? "<p>Lời riêng {$id}</p>", 'protected' => false], 'excerpt' => ['rendered' => $items[$id]['excerpt'] ?? ''], 'featured_media' => isset($items[$id]['cover']) ? 1000 + $id : 0,
             ], array_values(array_filter($ids, static fn (int $id): bool => isset($items[$id]))));
 
         return Http::response((string) json_encode($body), 200, ['Content-Type' => 'application/json']);
@@ -196,6 +202,69 @@ it('takes no picture and no category of another website', function (): void {
         ->and(mcpDrfSaid(mcpAnswer(mcpTool($this->token, 'import_drafts', mcpDrfAsk([['old_id' => 8, 'category' => $category(1)]], ['type' => 'post'])))))->toBe(['created']);
 });
 
+it('answers for a picture of another website\'s library as for one that is nowhere', function (): void {
+    mcpDrfFake([7 => ['html' => '<img src="/f/a.png">'], 8 => []]);
+    $tokenB = mcpToken($this->user, mcpRegistered(), MCP_SITE_B);
+    mcpAnswer(mcpTool($tokenB, 'import_images', ['source_host' => 'cu.example', 'type' => 'page', 'old_ids' => [7]], MCP_SITE_B));
+    $theirs = app(MediaUrlResolver::class)->fileUrl((string) DB::connection('pgsql_admin')->table('media')->where('site_id', 2)->value('storage_key'));
+    $nowhere = (string) preg_replace('/[0-9a-f]{12}/', '000000000000', $theirs);
+    $ask = static fn (string $address, bool $leaveOut): array => mcpDrfAsk([['old_id' => 8, 'html' => '<p>Lời</p><img src="'.$address.'">']], ['trial' => true, 'leave_out_pictures' => $leaveOut]);
+    [$one, $other] = array_map(fn (string $address): array => mcpAnswer(mcpTool($this->token, 'import_drafts', $ask($address, false)))['items'][0], [$theirs, $nowhere]);
+
+    expect($nowhere)->not->toBe($theirs)->and([$one['code'], $one['old']])->toBe(['pictures_missing', ['pictures' => [$theirs]]])
+        ->and(array_diff_key($one, ['old' => 0]))->toBe(array_diff_key($other, ['old' => 0]));
+    foreach ([$theirs, $nowhere] as $address) {
+        expect(mcpAnswer(mcpTool($this->token, 'import_drafts', $ask($address, true)))['items'][0])->toMatchArray(['outcome' => 'created', 'pictures_left_out' => 1]);
+    }
+    $own = mcpAnswer(mcpTool($tokenB, 'import_drafts', $ask($theirs, true), MCP_SITE_B))['items'][0];
+    expect($own['outcome'])->toBe('created')->and($own)->not->toHaveKey('pictures_left_out');
+});
+
+it('writes nothing for an old page without a text until its text is sent, and compare_texts has nothing to compare', function (): void {
+    mcpDrfFake([7 => ['html' => '<p>&nbsp;</p>'], 8 => ['excerpt' => str_repeat('nghiêng ', 55).'[&hellip;]']]);
+    $before = mcpDrfRows();
+    expect(mcpDrfSaid(mcpAnswer(mcpTool($this->token, 'import_drafts', mcpDrfAsk([['old_id' => 7]])))))->toBe(['failed no_old_text'])->and(mcpDrfRows())->toBe($before);
+
+    $answer = mcpAnswer(mcpTool($this->token, 'import_drafts', mcpDrfAsk([['old_id' => 7, 'html' => '<p>Lời đã gõ</p>'], ['old_id' => 8]])));
+    $compared = mcpAnswer(mcpTool($this->token, 'compare_texts', ['source_host' => 'cu.example', 'type' => 'page', 'items' => [['old_id' => 7, 'locale' => 'vi']]]));
+    expect(mcpDrfSaid($answer))->toBe(['created', 'created'])->and($answer['items'][0])->not->toHaveKey('excerpt_shortened')->and($answer['items'][1]['excerpt_shortened'])->toBeTrue()
+        ->and($compared['items'])->toBe([['old_id' => 7, 'locale' => 'vi', 'entry' => $answer['items'][0]['entry'], 'code' => 'no_old_text']]);
+});
+
+it('begins no item once its time is over, and says how to go on', function (bool $trial): void {
+    $began = null;
+    $written = 0;
+    mcpDrfFake([7 => [], 8 => [], 9 => []], static function () use (&$began, &$written): void {
+        $written = 0;
+        Carbon::setTestNow($began = Carbon::now()->addSecond()->startOfSecond());
+    });
+    // the second item is begun in the last second of the time, the third would be begun when it is over
+    DB::listen(static function (QueryExecuted $query) use (&$began, &$written): void {
+        if (str_starts_with($query->sql, 'insert into "entries"')) {
+            Carbon::setTestNow($began->copy()->addSeconds(++$written === 1 ? 14 : 15));
+        }
+    });
+    $before = mcpDrfRows();
+    $ask = static fn (array $ids): array => mcpDrfAsk(array_map(static fn (int $id): array => ['old_id' => $id], $ids), ['trial' => $trial]);
+    set_time_limit(90);
+    mcpWorkerTimes()->exchangeArray([]);
+    try {
+        $answer = mcpAnswer(mcpTool($this->token, 'import_drafts', $ask([7, 8, 9])));
+    } finally {
+        set_time_limit(0);
+    }
+    expect(mcpDrfSaid($answer))->toBe(['created', 'created', 'not_reached not_reached'])->and([$answer['created'], $answer['not_reached'], $answer['ended']])->toBe([2, 1, 'not_reached'])
+        ->and(mcpWorkerTimes()->getArrayCopy())->toBe([90]);
+
+    if ($trial) {
+        expect($answer['items'][2]['next'])->toContain('send only the items not reached')->and(mcpDrfSaid(mcpAnswer(mcpTool($this->token, 'import_drafts', $ask([9])))))->toBe(['created'])
+            ->and(mcpDrfRows())->toBe($before);
+    } else {
+        expect($answer['items'][2]['next'])->toBe('send the same call again.')->and((int) RateLimiter::attempts('mcp-drafts-website:1'))->toBe(2)
+            ->and(mcpDrfSaid(mcpAnswer(mcpTool($this->token, 'import_drafts', $ask([7, 8, 9])))))->toBe(['skipped already_here', 'skipped already_here', 'created']);
+    }
+})->with(['a trial' => true, 'the import' => false]);
+
 it('makes typed items without asking the old website, though another call reads one', function (): void {
     $seen = mcpDrfFake([]);
     $lock = Cache::lock(OldWebsites::LOCK, 60);
@@ -227,7 +296,8 @@ it('refuses wrong fields by name before it reads', function (array $change, stri
 it('looks for no old website for a person who may not write, or a website that takes nothing', function (): void {
     $seen = mcpDrfFake([7 => []]);
     $status = static fn (string $status): int => DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => $status]);
-    foreach (['provisioning', 'suspended'] as $closed) {
+    // a suspended or archived one is refused before any tool runs: ToolsTest
+    foreach (['provisioning', 'paused'] as $closed) {
         $status($closed);
         mcpToolRefused(mcpTool($this->token, 'import_drafts', mcpDrfAsk([['old_id' => 7]])), 'website_closed');
     }

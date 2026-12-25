@@ -28,6 +28,9 @@ final readonly class CallLimits
 
     private const int DAY = 86_400;
 
+    /** Seconds until a call past a day's limit is to come again when the timer of its counter says nothing. */
+    private const int LATER = 3_600;
+
     /** @throws ToolRefused */
     public function take(Connection $connection): void
     {
@@ -90,10 +93,17 @@ final readonly class CallLimits
         }
     }
 
-    /** @throws ToolRefused */
+    /**
+     * A counter whose drafts were all given back begins its day anew with the next one, but its timer does not: it
+     * may have ended while the counter still stands, and «a second» would be wrong then.
+     *
+     * @throws ToolRefused
+     */
     private function draftsOver(Connection $connection): never
     {
-        throw new ToolRefused(ToolProblem::Busy, ['seconds' => max(1, RateLimiter::availableIn(self::draftKey($connection)))]);
+        $left = RateLimiter::availableIn(self::draftKey($connection));
+
+        throw new ToolRefused(ToolProblem::Busy, ['seconds' => $left > 0 ? $left : self::LATER]);
     }
 
     private static function draftKey(Connection $connection): string

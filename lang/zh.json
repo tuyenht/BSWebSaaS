@@ -15400,6 +15400,7 @@
     "mcp.tool.answer_too_big": "旧网站返回的内容过大，无法读取。",
     "mcp.tool.out_of_time": "旧网站响应太慢，操作未能完成。",
     "mcp.tool.old_item_gone": "旧网站未显示该页面或文章，或已为其设置密码。",
+    "mcp.tool.no_old_text": "旧网站没有返回该页面或文章的任何文字或图片。",
     "mcp.done.allowed.title": "已连接",
     "mcp.done.allowed.done": "已允许",
     "mcp.done.allowed.line": "请返回 Claude Code 继续。您可以关闭此页面。",

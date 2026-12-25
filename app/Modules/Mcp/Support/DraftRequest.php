@@ -107,7 +107,8 @@ final readonly class DraftRequest
     }
 
     /**
-     * That the addresses are on the old website is asked by areOn(), once its name is judged.
+     * That the addresses are on the old website is asked by areOn(), once its name is judged. No item is its own
+     * parent or another language of itself.
      *
      * @param  array<string, string>  $texts
      * @param  list<string>  $kinds
@@ -118,7 +119,7 @@ final readonly class DraftRequest
         $own = SourceAddress::of($texts['old_url'] ?? '');
 
         return $own !== null && isset($texts['title'], $texts['html']) && in_array($texts['kind'] ?? null, $kinds, true)
-            && (! isset($texts['parent_url']) || SourceAddress::of($texts['parent_url']) !== null)
+            && (! isset($texts['parent_url']) || ! in_array(SourceAddress::of($texts['parent_url'])?->key, [null, $own->key], true))
             && ($of === null || ! in_array(SourceAddress::of($of)?->key, [null, $own->key], true));
     }
 

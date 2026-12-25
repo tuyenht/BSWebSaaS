@@ -30,11 +30,16 @@ use Illuminate\Support\Str;
  *
  *  - An item is refused here when the old website does not give it, or gives it in another language, or gives no
  *    text to copy; and, unless it was imported before, when what it stands under, is another language of, or shows
- *    is not to be had. One imported before goes to the import as it is, which leaves it alone and says why.
+ *    is not to be had, or when its old text is empty and none was sent. One imported before goes to the import as
+ *    it is, which leaves it alone and says why.
  *  - The hash an item is known by is that of the old text as it was read, or of a typed text as it was sent: never
  *    of the text with this library's addresses in it, which would differ from one call to the next.
+ *  - One text is parsed at a time, and let go before the next: the parser's memory is counted by nobody, and a few
+ *    texts written for it would take all of the machine's. So a text with pictures is parsed once to list them and
+ *    once more to change them.
  *
- * @phpstan-type Refusal array{code: ImportProblem|ToolProblem, problem: string, pictures?: list<string>}
+ * @phpstan-type Refusal array{code: ImportProblem|ToolProblem, problem: string, pictures?: list<string>, next?: string}
+ * @phpstan-type Pictures array{written: list<string>, untouched: bool}
  */
 final readonly class DraftRound
 {
@@ -42,6 +47,13 @@ final readonly class DraftRound
     public const int MAX_PICTURES = 10;
 
     private const int ADDRESS = 300;
+
+    /** What to do about pages that are each other's parent; an item by number has no field for its parent. */
+    private const string RING = 'on the old website this page stands under itself, or under a page that stands under it: ask the person which page is on top, ';
+
+    private const string RING_READ = self::RING.'send that one typed out (old_url, kind page, title, html, without parent_url) in a call of its own, then the others by old_id without it.';
+
+    private const string RING_TYPED = self::RING.'and send that one without parent_url, the others as they are.';
 
     /** Why the import stops before the end of its items, the plainest reason first. */
     private const array ENDS = [ImportProblem::WebsiteClosed, ImportProblem::ConnectionLost, ImportProblem::NotReached];
@@ -53,7 +65,7 @@ final readonly class DraftRound
      * @param  array<int, Refusal>  $refused  by place, whatever became of the item before
      * @param  array<int, Refusal>  $held  by place, only for one that was not imported before
      * @param  array<int, int>  $leftOut  by place: pictures dropped
-     * @param  array<int, TextPictures>  $pictures  by place
+     * @param  array<int, Pictures>  $pictures  by place
      * @param  list<int>  $sent  the places in the order the import was given them
      */
     private function __construct(
@@ -123,10 +135,14 @@ final readonly class DraftRound
         $problems = array_column($this->items->problems, 'field', 'id');
         $alone = array_filter($this->requests, static fn (DraftRequest $one): bool => $one->translationOf === null);
         $ring = array_flip($this->type === 'page' ? PageOrder::of(array_values(array_intersect_key($read, array_column($alone, null, 'oldId'))))->loops : []);
+        $typedRing = $this->isTyped() ? self::typedRing($this->requests) : [];
         $entries = $refused = $held = [];
         foreach ($this->requests as $place => $request) {
             if ($request->isTyped()) {
                 $entries[$place] = self::typed($request);
+                if (isset($typedRing[$place])) {
+                    $held[$place] = [...self::import(ImportProblem::ParentMissing, 'parent_missing', $language), 'next' => self::RING_TYPED];
+                }
             } else {
                 $old = $read[$request->oldId] ?? null;
                 if ($old === null) {
@@ -149,10 +165,12 @@ final readonly class DraftRound
                 $of = $request->translationOf === null ? null : ($read[$request->translationOf]->link ?? $this->links[$request->translationOf] ?? null);
                 $under = $request->translationOf === null && $old->type === 'page' && $old->parentId > 0 && ! isset($ring[$old->id])
                     ? ($read[$old->parentId]->link ?? $this->links[$old->parentId] ?? null) : null;
-                if ($request->translationOf !== null && $of === null) {
+                if ($text->isEmpty && $request->html === null) {
+                    $held[$place] = self::tool(ToolProblem::NoOldText, $language);
+                } elseif ($request->translationOf !== null && $of === null) {
                     $held[$place] = self::import(ImportProblem::TranslationMissing, 'translation_missing', $language);
                 } elseif ($request->translationOf === null && $old->type === 'page' && $old->parentId > 0 && $under === null) {
-                    $held[$place] = self::import(ImportProblem::ParentMissing, 'parent_missing', $language);
+                    $held[$place] = [...self::import(ImportProblem::ParentMissing, 'parent_missing', $language), ...(isset($ring[$old->id]) ? ['next' => self::RING_READ] : [])];
                 }
                 $entries[$place] = self::copied($request, $old, $text, $of, $under);
             }
@@ -162,6 +180,25 @@ final readonly class DraftRound
         }
 
         return $this->copy(['entries' => $entries, 'refused' => $refused, 'held' => $held]);
+    }
+
+    /**
+     * The places of typed pages that are each other's parent, in one language.
+     *
+     * @param  non-empty-list<DraftRequest>  $requests
+     * @return array<int, int> place => any number
+     */
+    private static function typedRing(array $requests): array
+    {
+        $key = static fn (DraftRequest $one, ?string $url): string => $one->locale.' '.(SourceAddress::of((string) $url)->key ?? '');
+        $pages = array_filter($requests, static fn (DraftRequest $one): bool => $one->kind === 'page' && $one->translationOfUrl === null);
+        // numbers from 1 on, for 0 is no parent
+        $numbers = array_map(static fn (int $place): int => $place + 1, array_flip(array_map(static fn (DraftRequest $one): string => $key($one, $one->oldUrl), $pages)));
+        $loops = PageOrder::of(array_map(static fn (int $place, DraftRequest $one): WpItem => new WpItem(
+            id: $place + 1, type: 'page', link: $one->oldUrl, parentId: $one->parentUrl === null ? 0 : $numbers[$key($one, $one->parentUrl)] ?? 0,
+        ), array_keys($pages), $pages))->loops;
+
+        return array_flip(array_map(static fn (int $number): int => $number - 1, $loops));
     }
 
     private static function typed(DraftRequest $request): ImportedEntry
@@ -196,7 +233,7 @@ final readonly class DraftRound
             title: $title,
             html: $request->html ?? $text->html,
             slug: self::link($request->slug, $old->slug, $title),
-            excerpt: $request->excerpt ?? $old->excerpt,
+            excerpt: $request->excerpt ?? OldExcerpt::of($old->excerpt)->text,
             seoDescription: $request->seoDescription ?? $old->seoDescription,
             categoryUlid: $request->category,
             parentSourceUrl: $under,
@@ -263,15 +300,21 @@ final readonly class DraftRound
             }
             $found = TextPictures::of($entry->html);
             if ($found instanceof TextPictures) {
-                $pictures[$place] = $found;
-            } elseif ($found instanceof OldHtmlLimit && $this->requests[$place]->html === null) {
-                $refused[$place] = self::tool(ToolProblem::AnswerUnreadable, $language);
+                $pictures[$place] = ['written' => $found->written(), 'untouched' => $found->isUntouched()];
             } else {
-                $refused[$place] = self::import(ImportProblem::FieldsInvalid, 'text_unreadable', $language);
+                $refused[$place] = $this->unreadable($place, $found, $language);
             }
         }
 
         return $this->copy(['refused' => $refused, 'pictures' => $pictures]);
+    }
+
+    /** @return Refusal of a text TextPictures does not take */
+    private function unreadable(int $place, ?OldHtmlLimit $limit, string $language): array
+    {
+        return $limit !== null && $this->requests[$place]->html === null
+            ? self::tool(ToolProblem::AnswerUnreadable, $language)
+            : self::import(ImportProblem::FieldsInvalid, 'text_unreadable', $language);
     }
 
     /** @return array<string, string> place in the call and in its text => address made whole; the cover's is «cover» */
@@ -280,7 +323,7 @@ final readonly class DraftRound
         $wanted = [];
         foreach ($this->pictures as $place => $pictures) {
             $link = $this->entries[$place]->sourceUrl;
-            foreach ($pictures->written() as $at => $written) {
+            foreach ($pictures['written'] as $at => $written) {
                 $wanted[$place.'.'.$at] = WpPicture::whole($written, $link, $host);
             }
             if ($this->entries[$place]->coverUrl !== '') {
@@ -302,7 +345,7 @@ final readonly class DraftRound
         [$entries, $refused, $leftOut] = [$this->entries, $this->refused, []];
         foreach ($this->pictures as $place => $pictures) {
             $addresses = $missing = [];
-            foreach ($pictures->written() as $at => $written) {
+            foreach ($pictures['written'] as $at => $written) {
                 $addresses[$at] = $here[$place.'.'.$at] ?? null;
                 if ($addresses[$at] === null) {
                     $missing[] = $written;
@@ -318,8 +361,15 @@ final readonly class DraftRound
 
                 continue;
             }
+            // the same text as in known(), read again
+            $text = $pictures['untouched'] ? null : TextPictures::of($entry->html);
+            if (! $pictures['untouched'] && ! $text instanceof TextPictures) {
+                $refused[$place] = $this->unreadable($place, $text, $language);
+
+                continue;
+            }
             $leftOut[$place] = count($missing);
-            $entries[$place] = $entry->withPictures($pictures->with($addresses), $cover);
+            $entries[$place] = $entry->withPictures($text instanceof TextPictures ? $text->with($addresses) : $entry->html, $cover);
         }
 
         return $this->copy(['entries' => $entries, 'refused' => $refused, 'leftOut' => $leftOut, 'pictures' => []]);
@@ -370,7 +420,7 @@ final readonly class DraftRound
      */
     public function answer(bool $trial, string $language): array
     {
-        $rows = $this->rows($language);
+        $rows = $this->rows($trial, $language);
         $counts = array_count_values(array_column($rows, 'outcome'));
         $codes = array_column($rows, 'code');
         $ended = array_find(self::ENDS, static fn (ImportProblem $end): bool => in_array($end->value, $codes, true));
@@ -401,8 +451,9 @@ final readonly class DraftRound
     }
 
     /** @return list<array{position: int, outcome: string, code: string|null, ...}> one for each item of the call, in its order */
-    private function rows(string $language): array
+    private function rows(bool $trial, string $language): array
     {
+        $read = array_column($this->items->items, null, 'id');
         $results = $this->report === null ? [] : array_combine($this->sent, $this->report->items);
         $rows = [];
         foreach ($this->requests as $place => $request) {
@@ -427,10 +478,11 @@ final readonly class DraftRound
                 'outcome' => $outcome->value,
                 'code' => $code?->value,
                 'problem' => $problem === null ? null : OldText::clean($problem, OldText::PROBLEM),
-                'next' => $code === null ? $this->pair($request) : self::next($code),
+                'next' => $code === null ? $this->pair($request) : ($result === null ? $refusal['next'] ?? null : null) ?? self::next($code, $trial),
                 'entry' => $result?->entryUlid,
                 ...($made && ($this->leftOut[$place] ?? 0) > 0 ? ['pictures_left_out' => $this->leftOut[$place]] : []),
                 ...($made && $request->translationOf === null && in_array($request->oldId, $this->items->withoutCover, true) ? ['cover_not_read' => true] : []),
+                ...($made && $request->excerpt === null && isset($read[$request->oldId]) && OldExcerpt::of($read[$request->oldId]->excerpt)->isShortened ? ['excerpt_shortened' => true] : []),
                 ...($old === [] ? [] : ['old' => $old]),
             ];
         }
@@ -454,8 +506,11 @@ final readonly class DraftRound
         return null;
     }
 
-    /** What the application is to do about an item, in English; null for a problem no page or post can have. */
-    public static function next(ImportProblem|ToolProblem $code): ?string
+    /**
+     * What the application is to do about an item, in English; null for a problem no page or post can have. A trial
+     * keeps nothing, so the same trial sent again would stop at the same place.
+     */
+    public static function next(ImportProblem|ToolProblem $code, bool $trial = false): ?string
     {
         return match ($code) {
             ImportProblem::AlreadyHere => 'nothing: it is here.',
@@ -471,9 +526,12 @@ final readonly class DraftRound
             ImportProblem::PicturesMissing => 'call import_images for this item, then send it again; for pictures it cannot bring in, ask the person before you send leave_out_pictures.',
             ImportProblem::FieldsInvalid => 'correct what the problem names: send that field yourself (an empty excerpt or description is allowed), after the person agrees to a changed text.',
             ImportProblem::PlanFull, ImportProblem::Forbidden, ImportProblem::WebsiteClosed => 'stop and tell the person.',
-            ImportProblem::NotReached => 'send the same call again.',
+            ImportProblem::NotReached => $trial
+                ? 'a trial keeps nothing, so do not send the same one again: send only the items not reached, fewer in a call, each together with its parent page or first language.'
+                : 'send the same call again.',
             ImportProblem::ConnectionLost, ImportProblem::Fault => 'send the same call again later; after three times, stop and tell the person.',
             ToolProblem::OldItemGone => 'check old_id and type with list_old_items; if they are right, tell the person.',
+            ToolProblem::NoOldText => $code->next(),
             ToolProblem::AnswerUnreadable => 'go on with other items and tell the person about this one; its text can only come in as html they agree to.',
             default => null,
         };

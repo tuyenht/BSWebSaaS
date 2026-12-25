@@ -11,15 +11,20 @@ use App\Modules\Import\WordPress\WpItems;
 use App\Modules\Import\WordPress\WpRest;
 use App\Modules\Mcp\Enums\ToolProblem;
 use App\Modules\Mcp\Exceptions\ToolRefused;
+use App\Modules\Mcp\Models\McpGrant;
 use App\Modules\Mcp\Server\Prompts\SurveyOldWebsite;
 use App\Modules\Mcp\Server\Tools\ListOldItems;
 use App\Modules\Mcp\Support\CallLimits;
 use App\Modules\Mcp\Support\CallNotes;
+use App\Modules\Mcp\Support\Connection as McpConnection;
 use App\Modules\Mcp\Support\OldWebsites;
 use App\Modules\Mcp\Support\OpenWebsite;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\RateLimiter as Limiter;
 use Illuminate\Cache\Repository as Store;
@@ -30,6 +35,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionResolver;
 use Illuminate\Database\ConnectionResolverInterface;
 use Illuminate\Http\Client\Factory;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Facade;
@@ -219,9 +225,9 @@ it('sends an old website no more than its requests a minute, counted as they wer
         }
     };
     mcpOldRead($ask, $notes);
-    expect($notes->requests)->toBe(4)->and((int) RateLimiter::attempts('mcp-old-host:cu.example'))->toBe(4);
+    expect($notes->requests)->toBe(5)->and((int) RateLimiter::attempts('mcp-old-host:cu.example'))->toBe(5);
 
-    RateLimiter::increment('mcp-old-host:cu.example', amount: 52);
+    RateLimiter::increment('mcp-old-host:cu.example', amount: 50);
     mcpOldRead($ask, host: 'www.cu.example');
     expect((int) RateLimiter::attempts('mcp-old-host:cu.example'))->toBe(OldWebsites::PER_OLD_HOST);
 
@@ -229,9 +235,62 @@ it('sends an old website no more than its requests a minute, counted as they wer
         expect(mcpOldProblem(static fn () => mcpOldRead($ask, host: $host)))->toBe(ToolProblem::Busy);
     }
     expect(mcpOldFree())->toBeTrue();
-    Http::assertSentCount(8);
+    Http::assertSentCount(10);
     mcpOldRead($ask, host: 'khac.example');
-    Http::assertSentCount(12);
+    Http::assertSentCount(15);
+});
+
+it('has requests enough for texts, covers and parents of an old website without https and permalinks', function (): void {
+    Http::fake(['*' => static function (Request $request): PromiseInterface {
+        $url = $request->url();
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+
+        return match (true) {
+            str_starts_with($url, 'https:') => Create::rejectionFor(new ConnectException('closed', $request->toPsrRequest(), null, ['errno' => CURLE_COULDNT_CONNECT, 'connect_time' => 0.0])),
+            ! isset($query['rest_route']) => Http::response('<html>', 404, ['Content-Type' => 'text/html']),
+            $query['rest_route'] === '/wp/v2/media' => Http::response('[{"id":5,"source_url":"http://cu.example/f/a.png"}]', 200, ['Content-Type' => 'application/json']),
+            default => Http::response((string) json_encode([['id' => (int) $query['include'], 'type' => 'page', 'link' => "http://cu.example/{$query['include']}/", 'content' => ['rendered' => 'x'], 'parent' => 9, 'featured_media' => 5]]), 200, ['Content-Type' => 'application/json']),
+        };
+    }]);
+    $notes = new CallNotes;
+    [$items, $parents] = mcpOldRead(static fn (WpRest $old): array => [$old->items('page', [7]), $old->addresses('page', [9])], $notes);
+
+    expect($items->items[0]->coverUrl)->toBe('http://cu.example/f/a.png')->and($parents)->toBe([9 => 'http://cu.example/9/'])->and($notes->requests)->toBe(5);
+});
+
+it('counts three types at most, those it can read first', function (): void {
+    Http::fake(['*' => static fn (Request $request) => Http::response(str_contains($request->url(), '/types') ? '{"a":{"rest_base":"a"},"b":{"rest_base":"b"},"c":{"rest_base":"c"},"page":{"rest_base":"pages"}}' : '[]', 200, ['Content-Type' => 'application/json', 'X-WP-Total' => '3'])]);
+    $tool = new ListOldItems((new ReflectionClass(ImportedItems::class))->newInstanceWithoutConstructor());
+
+    expect(array_column(mcpOldRead(static fn (WpRest $old): array => (new ReflectionMethod($tool, 'read'))->invoke($tool, $old, []))['types'], 'count'))->toBe([3, 3, null, 3]);
+});
+
+it('says an hour when the day\'s counter of drafts outlives its timer, and else what the timer says', function (): void {
+    Carbon::setTestNow('2030-01-01 00:00:00');
+    $grant = (new ReflectionClass(McpGrant::class))->newInstanceWithoutConstructor();
+    $grant->forceFill(['site_id' => 1]);
+    $connection = (new ReflectionClass(McpConnection::class))->newInstanceWithoutConstructor();
+    (new ReflectionProperty(McpConnection::class, 'grant'))->setValue($connection, $grant);
+    $limits = new CallLimits;
+    $wait = static function () use ($limits, $connection): ?int {
+        try {
+            $limits->drafts($connection, 1);
+        } catch (ToolRefused $refused) {
+            return (new ReflectionProperty(ToolRefused::class, 'words'))->getValue($refused)['seconds'];
+        }
+
+        return null;
+    };
+    $limits->takeDrafts($connection, 1);
+    $limits->giveBackDrafts($connection, 1);
+    Carbon::setTestNow('2030-01-01 12:00:00');
+    $limits->takeDrafts($connection, CallLimits::DRAFTS_A_DAY);
+
+    expect($wait())->toBe(43_200);
+    Carbon::setTestNow('2030-01-01 23:59:50');
+    expect($wait())->toBe(10);
+    Carbon::setTestNow('2030-01-02 00:00:01');
+    expect($wait())->toBe(3_600);
 });
 
 it('begins no reading that could pass the limit', function (): void {

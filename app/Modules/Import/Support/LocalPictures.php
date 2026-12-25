@@ -6,6 +6,7 @@ namespace App\Modules\Import\Support;
 
 use App\Modules\Import\Models\ImportItem;
 use App\Modules\Import\WordPress\WpPicture;
+use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Database\Query\JoinClause;
@@ -19,10 +20,24 @@ final readonly class LocalPictures
 {
     public function __construct(private MediaUrlResolver $urls) {}
 
-    /** Whether an address already names a file the way this library does; whose file it is, is not asked. */
-    public function names(string $address): bool
+    /**
+     * Those that name a file of the current website's library already, one in the Trash too, as the editor takes
+     * them. An address of that form whose file is not here (another website's, or deleted) is left out like any other.
+     *
+     * @template TKey of array-key
+     *
+     * @param  array<TKey, string>  $addresses
+     * @return array<TKey, string>
+     */
+    public function own(array $addresses): array
     {
-        return $this->urls->keyFromUrl($address) !== null;
+        $keys = array_filter(array_map($this->urls->keyFromUrl(...), $addresses), static fn (?string $key): bool => $key !== null);
+        if ($keys === []) {
+            return [];
+        }
+        $here = array_flip(Media::withTrashed()->whereIn('storage_key', array_values(array_unique($keys)))->pluck('storage_key')->map(Cast::string(...))->all());
+
+        return array_intersect_key($addresses, array_filter($keys, static fn (string $key): bool => isset($here[$key])));
     }
 
     /**
