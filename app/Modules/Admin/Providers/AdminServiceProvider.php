@@ -136,6 +136,7 @@ use App\Modules\Billing\Events\IdleSitesPaused;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
+use App\Modules\Import\Support\ImportedPublicationDate;
 use App\Modules\Notifications\Contracts\NoticeWording;
 use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Events\PlatformStaffRemoved;
@@ -144,6 +145,7 @@ use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Contracts\AdminAddressRule;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
+use App\Modules\Shared\Contracts\OriginalPublicationDate;
 use App\Modules\Shared\Contracts\PriceFloor;
 use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Shared\Contracts\SignedInSession;
@@ -236,6 +238,8 @@ final class AdminServiceProvider extends ServiceProvider
         // Billing's SchedulePrice refuses a price under the floor; the costs behind it are read here.
         $this->app->bind(PriceFloor::class, CatalogPriceFloor::class);
         $this->app->bind(NoticeWording::class, NoticeWords::class);
+        // Cms asks when an imported entry was first published through Shared; the imported rows stay in Import.
+        $this->app->bind(OriginalPublicationDate::class, ImportedPublicationDate::class);
     }
 
     public function boot(): void
