@@ -17,7 +17,7 @@ use App\Modules\Shared\Support\Cast;
  * @phpstan-import-type Item from PublishChecklist
  *
  * @phpstan-type PanelItem array{err: bool, tag: string, text: string, pick: int|null, at: string|null, href: string|null}
- * @phpstan-type Panel array{state: 'ok'|'err'|'warn', title: string, parts: string, badge: array{n: int, label: string, err: bool}|null, items: list<PanelItem>}
+ * @phpstan-type Panel array{state: 'ok'|'err'|'warn', title: string, parts: string, named: string, what: string, soft: bool, badge: array{n: int, label: string, err: bool}|null, items: list<PanelItem>}
  */
 final class PreflightPanel
 {
@@ -27,9 +27,10 @@ final class PreflightPanel
     /**
      * @param  list<Item>  $items  PublishChecklist::check()
      * @param  array<string, string>  $builders  locale → that language's builder address
+     * @param  bool  $enforced  whether an error of this language stops the publication (PublishChecklist::enforced())
      * @return Panel
      */
-    public static function view(array $items, string $locale, array $builders): array
+    public static function view(array $items, string $locale, array $builders, bool $enforced = true): array
     {
         $errors = count(array_filter($items, static fn (array $item): bool => $item['level'] === 'err'));
         $looks = count($items) - $errors;
@@ -39,7 +40,18 @@ final class PreflightPanel
             $looks > 0 ? Cast::string(__('entries.pf.n_warn', ['n' => $looks])) : '',
         ]);
 
+        // what the second press («Vẫn đăng») is about: `named` in its message, `what` in the line that explains it
+        $named = array_filter([
+            $errors > 0 ? Cast::string(__('entries.pb.arm_n_err', ['n' => $errors])) : '',
+            $looks > 0 ? Cast::string(__('entries.pf.n_warn', ['n' => $looks])) : '',
+        ]);
+        $here = array_filter($items, static fn (array $item): bool => $item['level'] === 'err' && $item['locale'] === $locale);
+
         return [
+            'named' => implode(' · ', $named),
+            'what' => Cast::string(__('entries.pb.arm_what_'.($errors === 0 ? 'warn' : ($looks === 0 ? 'err' : 'both')))),
+            // errors that would stop this publication, on a website that does not stop at them
+            'soft' => ! $enforced && $here !== [],
             'parts' => implode(' · ', $parts),
             'state' => $items === [] ? 'ok' : ($errors > 0 ? 'err' : 'warn'),
             'title' => Cast::string($items === [] ? __('entries.pf.ready') : __('entries.pf.title', ['parts' => implode(' · ', $parts)])),
