@@ -73,6 +73,14 @@ function payStaff(string $role = 'billing'): User
     return $user->fresh() ?? $user;
 }
 
+/** The days left the page counts for an order made an hour ago: it is due in seven days, one fewer by date in the first hour after midnight. */
+function payDaysLeft(): int
+{
+    $now = CarbonImmutable::now(Index::ZONE);
+
+    return (int) $now->startOfDay()->diffInDays($now->subHour()->addDays(7)->startOfDay());
+}
+
 /** An order of services of customer 1 (website 1, 110.000 ₫) made $daysOld days ago, to be paid within 7 days of it. */
 function payOrder(string $code, int $daysOld = 0): string
 {
@@ -224,7 +232,7 @@ it('shows the queue on the console to staff who may view payments, by code, neve
     $host = (string) config('tenancy.platform_host');
 
     $html = (string) $this->actingAs(payStaff())->get("http://{$host}/payments")->assertOk()
-        ->assertSee(['K7M2QX9P', '110.000 ₫', __('admin.payments.record'), __('admin.payments.due_left', ['n' => 7])])
+        ->assertSee(['K7M2QX9P', '110.000 ₫', __('admin.payments.record'), __('admin.payments.due_left', ['n' => payDaysLeft()])])
         ->assertDontSee(__('admin.payments.read_only'))->getContent();
     expect($html)->toContain($ulid)->not->toContain("openRecord('{$id}')");
 
