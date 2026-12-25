@@ -898,6 +898,7 @@ it('answers a draft stored in an older shape as one to start again', function ()
 });
 
 it('deletes a draft seven days after its last change, and with its person or its post', function (): void {
+    $this->freezeSecond(); // «seven days later» is counted from the draft's own second
     $post = apdPost();
     apdOutlined($this->user, $post);
     $this->travel(7)->days();
