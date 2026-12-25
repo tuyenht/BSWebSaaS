@@ -27,13 +27,18 @@ final readonly class SiteNearLimits
     /** «Gần chạm hạn mức»: from this share of the limit, in percent. */
     public const int NEAR_PERCENT = 80;
 
+    /** The platform_settings row that keeps when the websites were last measured: `{"at": ISO 8601}`. */
+    public const string MEASURED_GROUP = 'site_limits';
+
+    public const string MEASURED_KEY = 'measured';
+
     public function __construct(private PlanChangePreview $plans, private MediaStorage $media) {}
 
     /**
      * Measure the current website and keep what it found; how many limits it is near to. A website that is
-     * not open, or in the Trash, is near none.
+     * not open, or in the Trash, is not measured (null) and is kept as near none.
      */
-    public function refresh(int $siteId): int
+    public function refresh(int $siteId): ?int
     {
         // the Trash is left out by the model's soft-delete scope
         $site = Site::query()->whereKey($siteId)->where('status', 'active')
@@ -51,7 +56,7 @@ final readonly class SiteNearLimits
             SiteNearLimit::query()->upsert($rows, ['site_id', 'feature_key'], ['used', 'limit_value', 'measured_at']);
         }
 
-        return count($near);
+        return $site === null ? null : count($near);
     }
 
     /** @return array<string, array{used: int, limit: int}> by feature key */

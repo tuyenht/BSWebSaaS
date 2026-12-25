@@ -1283,8 +1283,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $admin = DB::connection('pgsql_admin');
     $mailKept = $admin->table('platform_settings')->where('group_name', 'email')->get()->map(fn (object $row): array => (array) $row)->all();
     $overviewShot = function (string $name) use ($dir, $platform, $top): string {
-        Cache::forget('admin:overview:domains:v1');
-        Cache::forget('admin:overview:near:v1');
+        Cache::forget('admin:overview:domains:v2');
+        Cache::forget('admin:overview:near:v2');
         $this->flushSession();
         $html = (string) $this->actingAs($top)->get($platform.'/')->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
@@ -1300,9 +1300,11 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $admin->table('domains')->insert(['site_id' => $site, 'hostname' => $host, 'kind' => 'custom', 'is_primary' => true, 'created_at' => now()->subDays($made), 'updated_at' => now(),
             'verified_at' => $verified === null ? null : now()->subDays($verified), 'failing_since' => $failing === null ? null : now()->subDays($failing)]);
     }
+    expect($overviewShot('overview-never-measured'))->toContain('data-ov-group="near-never"');
     foreach ([['media.storage_mb', 1650, 2000], ['locales.max', 4, 5], ['custom_domains.max', 2, 2]] as $i => [$key, $used, $limit]) {
         $admin->table('site_near_limits')->insert(['site_id' => $names[$i], 'feature_key' => $key, 'used' => $used, 'limit_value' => $limit]);
     }
+    app(PlatformSettings::class)->put('site_limits', 'measured', ['at' => now()->toIso8601String()]);
     expect($overviewShot('overview'))->toContain('data-ov-group="wait"')->toContain('data-ov-group="broken"')->toContain('data-ov-group="stopped"')->toContain('data-ov-group="near"')->toContain('data-ov-group="mail"');
     // more websites near a limit than one group lists, a very long name among them
     for ($i = 1; $i <= 24; $i++) {
@@ -1311,7 +1313,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $names[] = $site;
         $admin->table('site_near_limits')->insert(['site_id' => $site, 'feature_key' => 'media.storage_mb', 'used' => 1600 + 20 * $i, 'limit_value' => 2000]);
     }
-    expect($overviewShot('overview-near-many'))->toContain('data-ov-group="near"')->toContain('Hoàng Long Miền Trung');
+    expect($overviewShot('overview-near-many'))->toContain('data-ov-group="near"')->toContain('data-ov-meta')->toContain('Hoàng Long Miền Trung');
     $admin->table('sites')->whereIn('id', $names)->delete();
     $ownNames = $admin->table('domains')->where('kind', 'custom')->get()->map(fn (object $row): array => (array) $row)->all();
     $admin->table('domains')->where('kind', 'custom')->delete();
@@ -1320,6 +1322,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $admin->table('domains')->insert($ownNames);
     $admin->table('platform_settings')->where('group_name', 'email')->delete();
     $admin->table('platform_settings')->insert($mailKept);
+    $admin->table('platform_settings')->where('group_name', 'site_limits')->delete();
     Cache::put('admin:customers:base-counts:v1', ['all' => 0, 'active' => 0, 'suspended' => 0], 30);
     expect($overviewShot('overview-empty'))->toContain(__('admin.overview.empty_title'));
     Cache::forget('admin:customers:base-counts:v1');
@@ -1332,8 +1335,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     });
     expect($overviewShot('overview-error'))->toContain(__('admin.overview.error_title'));
     app()->forgetInstance(BoundedRead::class);
-    Cache::forget('admin:overview:domains:v1');
-    Cache::forget('admin:overview:near:v1');
+    Cache::forget('admin:overview:domains:v2');
+    Cache::forget('admin:overview:near:v2');
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/social')->assertOk()->getContent();
     expect($html)->toContain(e(__('admin.sl.providers_site')));
@@ -1473,6 +1476,31 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $awShot('writing', 'data-aw-state="writing"', AiPostDraftStatus::Writing, 2);
     $awShot('done', 'data-aw-main', AiPostDraftStatus::Done, 3);
     $awShot('fault', 'data-aw-state="fault"', AiPostDraftStatus::Failed, 1);
+    // the post editor with the writer's button, and after its draft went into the form: «Hoàn tác bản AI» at each part
+    $awPost = app(Tenancy::class)->enter(1, function (): string {
+        $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => []]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Thép nhà xưởng', 'slug' => 'thep-nha-xuong-ai', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        return $entry->ulid;
+    });
+    $awShot('done', 'data-aw-main', AiPostDraftStatus::Done, 3);
+    $awEditor = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$awPost.'/edit')->assertOk()->getContent();
+    expect($awEditor)->toContain('id="entry-ai-write"');
+    file_put_contents($dir.'/post-editor-ai-writer.html', $awEditor);
+    $awFilled = app(Tenancy::class)->enter(1, function () use ($owner, $awPost): string {
+        $entry = Entry::query()->where('ulid', $awPost)->firstOrFail();
+        $draft = AiPostDraft::query()->where('user_id', $owner->id)->firstOrFail();
+        $draft->put(['entry_id' => $entry->id]);
+
+        $editor = Livewire::actingAs($owner)->test(App\Modules\Admin\Livewire\Entries\Editor::class, ['ulid' => $awPost])->call('openWriter');
+
+        return $editor
+            ->dispatch('ai-writer-insert', no: 1, draft: ['ulid' => $draft->ulid, 'run' => 1, 'status' => 'done', 'words_charged' => 2220],
+                parts: ['title' => ['mode' => 'replace', 'at' => 0], 'excerpt' => ['mode' => 'replace'], 'body' => ['mode' => 'replace']], saw: $editor->viewData('aiWriter')['marks'])->html();
+    });
+    expect($awFilled)->toContain('data-ai-undo="title"', 'data-ai-undo="excerpt"', 'data-ai-undo="body"');
+    file_put_contents($dir.'/post-editor-ai-writer-inserted.html', (string) preg_replace('~<main\b([^>]*)>.*</main>~s', '<main$1>'.str_replace(['\\', '$'], ['\\\\', '\\$'], $awFilled).'</main>', $awEditor, 1));
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->where('ulid', $awPost)->firstOrFail()->forceDelete());
     DB::connection('pgsql_admin')->table('ai_post_drafts')->delete();
     DB::connection('pgsql_admin')->table('site_features')->where('feature_key', 'ai.write_post')->delete();
     app()->forgetScopedInstances();
@@ -1775,13 +1803,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         file_put_contents($dir.'/'.$name.'.html', $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/search'.$query)->assertOk()->getContent());
     }
 
-    // The same page on the console: a customer and a website (found by its domain, with its status), and its start.
+    // The same page on the console: a customer, a website (found by its domain, with its status) and the
+    // staff whose address holds the word, and its start.
     foreach (['search-platform' => '?q=preview', 'search-platform-start' => ''] as $name => $query) {
         $this->flushSession();
         $html = (string) $this->actingAs($top)->get($platform.'/search'.$query)->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
         if ($query !== '') {
-            expect($html)->toContain('ksg-customers-', 'ksg-sites-', __('admin.search_page.site_active'));
+            expect($html)->toContain('ksg-customers-', 'ksg-sites-', 'ksg-staff-', __('admin.search_page.site_active'));
         }
     }
 

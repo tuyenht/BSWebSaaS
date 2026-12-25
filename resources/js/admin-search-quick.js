@@ -41,6 +41,7 @@ const TILES = {
     settings: ['settings', 'info'],
     customers: ['customer', 'primary'],
     sites: ['site', 'success'],
+    staff: ['staff', 'info'],
 };
 
 /**

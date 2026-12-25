@@ -498,20 +498,23 @@
                         if ($heldText !== null) {
                             $whenText = null;
                         }
-                        // visitors see only a published record, so only its views are named
-                        $isLive = $status === 'published' && ! $trashed;
+                        // visitors see only a published record, so only its views are named; none of a post the plan
+                        // takes off the website
+                        $isLive = $status === 'published' && ! $trashed && ! $rowCan[$entry->ulid]['off'];
                         $slugLeaf = $t?->slug;
                         $slugPrefix = ($path !== null && $slugLeaf) ? \Illuminate\Support\Str::beforeLast($path, $slugLeaf) : '/';
-                        $quickEdit = $closed === null && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
+                        // the plan gives neither the list's section nor, in a list of every post, the one this post is filed in
+                        $rowShut = $closed !== null || $rowCan[$entry->ulid]['off'];
+                        $quickEdit = ! $rowShut && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
                         // in a section the plan does not give, the name still opens the editor (read only): it is where a
                         // post is read in full, moved to another section or taken off its schedule
-                        $readOnlyEdit = $closed !== null && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
+                        $readOnlyEdit = $rowShut && ($rowEditable[$entry->ulid] ?? false) && ! $trashed;
                         $may = $rowCan[$entry->ulid];
                         // outside the member's limits: «🔒 Xem» and the reason instead of «Sửa», its items locked
                         $out = $trashed ? null : $may['out'];
                         $outWhy = $out !== null ? (preg_replace('/[.。]$/u', '', $out) ?? $out) : null;
                         // «Xem trước» of a row visitors cannot see yet opens the admin's preview (for who may open it);
-                        // a published one opens on the website
+                        // a published one opens on the website, or in the preview too in a section the plan takes off it
                         $viewHref = $isLive ? $path : $may['preview'];
                         // Thùng rác shown locked with its reason: the Home page (for who may remove the row otherwise), or a
                         // colleague's record for a member who may remove only their own
@@ -572,7 +575,7 @@
                                     }
                                 @endphp
                                 <div x-show="! editing">
-                                    <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit || $readOnlyEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed ? null : $path)" :external="! $quickEdit && ! $readOnlyEdit" :tip="$readOnlyEdit ? __('entries.ro_open_title') : null"
+                                    <x-bs-admin::list.name :data-guide="$quickEdit ? 'row-title-qe' : 'row-title'" :href="$quickEdit || $readOnlyEdit ? route('admin.entries.edit', ['ulid' => $entry->ulid]) : ($trashed || $may['off'] ? null : $path)" :external="! $quickEdit && ! $readOnlyEdit" :tip="$readOnlyEdit ? __('entries.ro_open_title') : null"
                                         :quick-edit="$quickEdit ? __('entries.quick_edit_named', ['title' => $title]) : null" :grip="$grip">{!! $nameHtml !!}<x-slot:tag>@if ($homeChip)<span class="list-home"><x-bs-admin::icon name="ri-home-4" class="list-home-i" />{{ __('entries.kind_home') }}</span>@endif</x-slot:tag></x-bs-admin::list.name>
                                 </div>
                                 @if ($quickEdit)
@@ -727,7 +730,9 @@
                                             </button>
                                         </div>
                                     </div>
-                                @elseif ($may['publish'] && ! $trashed && ($closed === null || $status === 'published'))
+                                {{-- none on a post of a closed section in a list of every post: its own section's list and its form ask the
+                                     plan's question first --}}
+                                @elseif ($may['publish'] && ! $trashed && ($closed !== null ? $status === 'published' : ! $rowShut))
                                     {{-- the status menu as board 05 draws it: «Đổi trạng thái» over the statuses in one order, Đã đăng ·
                                          Hẹn giờ đăng · Bản nháp · Gỡ khỏi website (a live row only, what it does on a small second line),
                                          each with its colour dot; the row's own status is not listed. The live Home page stays published:
@@ -871,7 +876,7 @@
                         <x-bs-admin::list.cell col="act">
                             <x-bs-admin::list.actions-kit :name="$title" :kit="$rowMenu">
                                 @if ($trashed)
-                                    @if ($may['delete'] && ($closed === null || \App\Modules\Tenancy\Entitlement\PlanWrites::justTrashed($entry->deleted_at)))
+                                    @if ($may['delete'] && (! $rowShut || \App\Modules\Tenancy\Entitlement\PlanWrites::justTrashed($entry->deleted_at)))
                                         <x-bs-admin::button size="sm" variant="soft" color="primary" wire:click="restore('{{ $entry->ulid }}')">
                                             <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('entries.action_restore') }}
                                         </x-bs-admin::button>

@@ -334,7 +334,10 @@
                                                 <x-bs-admin::list.menu-item icon="ri-file-list-3" :href="$listUrl">{{ $u('see_items', ['n' => $n['items'], 'noun' => $noun]) }}</x-bs-admin::list.menu-item>
                                             @endif
                                             <x-bs-admin::list.menu-sep />
-                                            <x-bs-admin::list.menu-item icon="ri-external-link" x-on:click="visit({{ $j($n['key']) }})">{{ $u('visit') }}</x-bs-admin::list.menu-item>
+                                            {{-- the plan takes a closed section's categories off the website: no page of theirs to open --}}
+                                            @unless ($closed)
+                                                <x-bs-admin::list.menu-item icon="ri-external-link" x-on:click="visit({{ $j($n['key']) }})">{{ $u('visit') }}</x-bs-admin::list.menu-item>
+                                            @endunless
                                             <x-bs-admin::list.menu-item icon="ri-links" x-on:click="copyLink({{ $j($n['key']) }})">{{ $u('copy') }}</x-bs-admin::list.menu-item>
                                             <x-bs-admin::list.menu-sep />
                                             @if ($isRoot)
