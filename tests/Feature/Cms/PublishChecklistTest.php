@@ -432,6 +432,8 @@ it('has no reminder for a place the page gets when it is published, and one for 
         pubCheckCta('Sai', ['anchor_id' => 'Sai Neo']),
         $to('Sai Neo'),
         ['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'tin-tuc', 'view_all_label' => 'Tất cả', 'view_all_url' => '#tat-ca']],
+        // a link field that is no button has no words to quote
+        ['type' => 'contact', 'props' => ['map_embed' => '#ban-do']],
     ]);
 
     app(Tenancy::class)->enter($siteId, function () use ($post): void {
@@ -439,11 +441,12 @@ it('has no reminder for a place the page gets when it is published, and one for 
         $host = AnchorHost::post(fn (): ?Taxonomy => $post->fresh()->primaryCategory());
         $told = fn (?AnchorHost $in): array => collect(app(PublishChecklist::class)->check(['vi' => $blocks], $in))->pluck('text')->filter(fn (string $t): bool => str_contains($t, '(#'))->values()->all();
         $gone = fn (string $anchor): string => __('entries.pf.anchor_gone', ['block' => __('entries.block.cta'), 'label' => 'Xem', 'anchor' => $anchor]);
-        $bare = __('entries.pf.anchor_gone_bare', ['block' => __('entries.block.entry_grid'), 'anchor' => 'tat-ca']);
+        $all = __('entries.pf.anchor_gone', ['block' => __('entries.block.entry_grid'), 'label' => 'Tất cả', 'anchor' => 'tat-ca']);
+        $bare = __('entries.pf.anchor_gone_bare', ['block' => __('entries.block.contact'), 'anchor' => 'ban-do']);
 
-        expect($told($host))->toBe([$gone('khoi-chung-draft'), $gone('Sai Neo'), $bare])
+        expect($told($host))->toBe([$gone('khoi-chung-draft'), $gone('Sai Neo'), $all, $bare])
             // a plain page has none of a post's own places
-            ->and($told(null))->toBe([$gone('khoi-chung-draft'), $gone('duoi-bai'), $gone('bai-viet-lien-quan'), $gone('du-an-khac'), $gone('muc-gioi-thieu'), $gone('Sai Neo'), $bare])
+            ->and($told(null))->toBe([$gone('khoi-chung-draft'), $gone('duoi-bai'), $gone('bai-viet-lien-quan'), $gone('du-an-khac'), $gone('muc-gioi-thieu'), $gone('Sai Neo'), $all, $bare])
             // a legal page numbers its headings too
             ->and($told(AnchorHost::page(PageKind::Legal)))->not->toContain($gone('muc-gioi-thieu'));
 
@@ -1122,3 +1125,30 @@ it('judges a workflow move of a live page by what it puts up: nothing when it st
     'stays live' => ['pending', 'approve', false],
     'leaves the website for review' => ['draft', 'submit', true],
 ]);
+
+it('reminds of a "view all" button that has its words and no link, as of every other button', function (): void {
+    $siteId = StorefrontCards::site();
+
+    app(Tenancy::class)->enter($siteId, function (): void {
+        $told = static fn (array $link): array => array_column(app(PublishChecklist::class)->check(['vi' => [['type' => 'entry_grid', 'props' => ['view_all_label' => 'Tất cả'] + $link]]]), 'text');
+        $reminder = __('entries.pf.button', ['block' => __('entries.block.entry_grid'), 'label' => 'Tất cả']);
+
+        expect($told([]))->toContain($reminder)
+            ->and($told(['view_all_url' => '/tin-tuc']))->not->toContain($reminder)
+            ->and($told(['view_all_url_do' => ['k' => 'tel', 'phone' => '0915668383']]))->not->toContain($reminder);
+
+        foreach (['https://example.com/a', '#bao-gia', 'tel:0915668383', 'mailto:a@b.vn'] as $drawn) {
+            expect($told(['view_all_url' => $drawn]))->not->toContain($reminder);
+        }
+        // an address the page draws no button for
+        foreach (['www.example.com', 'lien-he', 'sms:0915668383', 'zalo:0915668383', 'mailto:', 'javascript:alert(1)', '//evil.example', '#'] as $undrawn) {
+            expect($told(['view_all_url' => $undrawn]))->toContain($reminder);
+        }
+
+        // the other buttons draw such an older address, so nothing is said of them
+        foreach (['www.example.com', 'lien-he', 'sms:0915668383'] as $older) {
+            $texts = array_column(app(PublishChecklist::class)->check(['vi' => [pubCheckCta('Xưởng', ['button_label' => 'Xem', 'button_url' => $older])]]), 'text');
+            expect($texts)->not->toContain(__('entries.pf.button', ['block' => __('entries.block.cta'), 'label' => 'Xem']));
+        }
+    });
+});
