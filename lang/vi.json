@@ -623,6 +623,7 @@
     "entries.pb.needs_title": "Nhập tiêu đề trước khi mở trình dựng toàn màn hình.",
     "entries.pb.h1": "Trình dựng trang · :site",
     "entries.pb.editing": "Đang sửa: :name",
+    "entries.pb.overlay_note": "Dùng khi băng có ảnh.",
     "entries.pb.sub": "Sửa bố cục & nội dung trang",
     "entries.pb.ctx": "Đang sửa :unit · “:name”",
     "entries.pb.note_live": " — lưu sẽ cập nhật :unit trên website.",
