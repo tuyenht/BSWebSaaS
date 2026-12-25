@@ -14,7 +14,6 @@
     $foot = 'flex shrink-0 flex-wrap items-center gap-2.5 border-t border-border bg-surface-muted min-[600px]:rounded-b-md px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-[599.98px]:*:data-act:flex-auto';
     $groups = ['add' => ['ri-add-circle', ['headings', 'sections', 'outro']], 'edit' => ['ri-edit-2', ['intro', 'polish']], 'heavy' => ['ri-alert', ['rewrite']]];
     $changes = collect($view['changes'] ?? [])->groupBy('job');
-    $clash = $answer['clash'];
     $coming = $step === 'done' && $polls;   // of a stopped run, the part under way may still come in and be charged
     $jobs = $view['jobs'] ?? [];
     $good = count(array_filter($jobs, static fn (array $job): bool => in_array($job['state'], ['done', 'nothing'], true)));
@@ -215,17 +214,20 @@
                                         default => $t('state_nothing'),
                                     } }}</span>
                                 </div>
-                                @if ($broke || $job['state'] === 'left')
-                                    @php
-                                        $some = $job['charged'] > 0 || $rows->isNotEmpty();
-                                    @endphp
+                                @php
+                                    $some = $job['charged'] > 0 || $rows->isNotEmpty();
+                                @endphp
+                                {{-- no «Chạy lại» while a part comes in: it would drop that part --}}
+                                @if ($broke || $job['coming'] || ($job['state'] === 'left' && ($some || ! $coming)))
                                     <div @class(['flex flex-wrap items-center gap-2 text-caption', 'text-danger-text' => $broke, 'text-text-muted' => ! $broke])>
                                         <span class="min-w-0 flex-[1_1_12rem]">{{ match (true) {
                                             $broke => $t($some ? 'failed_part' : 'failed'),
                                             $job['coming'] => $t('stopped_coming'),
                                             default => $some ? $t('stopped_part') : '',
                                         } }}</span>
-                                        <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="again('{{ $job['key'] }}')" wire:loading.attr="disabled" wire:target="again">{{ $t('again', ['most' => $n($job['rest'])]) }}<span class="sr-only">: {{ $name($job['key']) }}</span></x-bs-admin::button>
+                                        @if (! $coming)
+                                            <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="again('{{ $job['key'] }}')" wire:loading.attr="disabled" wire:target="again">{{ $t('again', ['most' => $n($job['rest'])]) }}<span class="sr-only">: {{ $name($job['key']) }}</span></x-bs-admin::button>
+                                        @endif
                                     </div>
                                 @endif
                                 @foreach ($rows as $row)
@@ -238,7 +240,7 @@
                                             <div class="min-w-0 rounded bg-surface-muted px-2.5 py-2 text-small whitespace-pre-line text-text-muted [overflow-wrap:anywhere]"><span class="mb-0.5 block text-caption font-bold">{{ $t('old') }}</span>{{ $row['added'] ? $t('old_none') : $row['was'] }}</div>
                                             <div class="min-w-0 rounded bg-primary-soft px-2.5 py-2 text-small whitespace-pre-line text-text-strong [overflow-wrap:anywhere]"><span class="mb-0.5 block text-caption font-bold text-primary-text">{{ $t('new') }}</span>{{ $row['now'] }}</div>
                                         </div>
-                                        @if ($new && in_array($row['key'], $answer['there'], true))
+                                        @if ($new && in_array($row['key'], $there, true))
                                             <p data-up-there class="m-0 flex items-start gap-1.5 text-caption text-text-muted"><x-bs-admin::icon name="ri-check" :class="$icon" /><span>{{ $t('in_form') }}</span></p>
                                         @endif
                                         @if ($other)

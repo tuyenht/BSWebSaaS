@@ -1482,15 +1482,16 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $upFeature($state !== 'plan');
         $this->flushSession();
         $box = app(Tenancy::class)->enter(1, function () use ($owner, $upPost, $upHtml, $state, $status, $jobs, $changes, $answer): string {
-            if ($status !== null) {
+            $at = $status === null ? null : ['ulid' => (string) Str::ulid(), 'run' => 1, 'status' => $status, 'words_charged' => array_sum(array_map(static fn (array $job): int => $job['parts'][0]['charged'], $jobs))];
+            if ($at !== null) {
                 (new AiTextRun(['site_id' => 1, 'user_id' => $owner->id, 'entry_id' => Entry::query()->where('ulid', $upPost)->value('id'), 'draft_id' => null, 'locale' => 'vi', 'kind' => 'edit']))->put([
-                    'ulid' => (string) Str::ulid(), 'draft_ulid' => null, 'status' => $status, 'run' => 1, 'step' => $state === 'stopping' ? 1 : 0, 'step_started_at' => $status === 'stopped' && $state !== 'stopping' ? null : now()->toImmutable(), 'error_code' => null,
-                    'words_charged' => array_sum(array_map(static fn (array $job): int => $job['parts'][0]['charged'], $jobs)), 'source' => ['shape' => 'written', 'content' => $upHtml], 'jobs' => $jobs, 'results' => $changes,
+                    ...$at, 'draft_ulid' => null, 'step' => $state === 'stopping' ? 1 : 0, 'step_started_at' => $status === 'stopped' && $state !== 'stopping' ? null : now()->toImmutable(), 'error_code' => null,
+                    'source' => ['shape' => 'written', 'content' => $upHtml], 'jobs' => $jobs, 'results' => $changes,
                 ]);
             }
             $offer = AiTextOffer::of(AiTextSource::written($upHtml), 'vi', 'post');
             $screen = Livewire::actingAs($owner)->test(AiTextUpgrade::class, ['ulid' => $upPost, 'locale' => 'vi', 'type' => 'post',
-                'answer' => ['on' => true, 'no' => 1, 'code' => '', 'said' => '', 'offer' => $offer, 'clash' => [], 'there' => [], 'state' => null, 'settled' => false, 'passed' => null, ...$answer]])->call('open');
+                'answer' => ['on' => true, 'no' => 1, 'code' => '', 'said' => '', 'offer' => $offer, 'clash' => [], 'there' => [], 'state' => $at, 'settled' => false, 'passed' => null, 'in' => [], ...$answer]])->call('open');
             // seen while it ran, a run that ends says nothing of a closed box
             $screen = $status === 'done' && $state !== 'back' ? $screen->call('answered') : $screen;
             $snapshot = (fn () => $this->lastState->getSnapshot())->call($screen);

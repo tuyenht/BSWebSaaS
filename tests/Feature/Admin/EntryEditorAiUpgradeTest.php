@@ -9,6 +9,8 @@ use App\Modules\Admin\Support\Ai\AiTextJob;
 use App\Modules\Admin\Support\Ai\AiTextOffer;
 use App\Modules\Admin\Support\Ai\AiTextRuns;
 use App\Modules\Admin\Support\Ai\AiTextSource;
+use App\Modules\Admin\Support\Builder\PageTemplateLibrary;
+use App\Modules\Admin\Support\Builder\TemplateMedia;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\EntryProseBody;
@@ -255,6 +257,12 @@ function aubStopped(User $user, string $ulid): array
     aubOn(fn () => $box->call('stop')->assertSet('notice', ''));
 
     return [$editor, $box];
+}
+
+/** A layout of one block of text, none of whose words a run was about. */
+function aubLayout(): string
+{
+    return (string) json_encode([['type' => EntryProseBody::TYPE, 'props' => ['html' => '<p>chữ khác hẳn</p>']]], JSON_UNESCAPED_UNICODE);
 }
 
 /** The button pressed again, and the box as it opens on that; the box stays mounted when it is given. */
@@ -761,7 +769,62 @@ it('shows the texts again once they are out of the form', function (Closure $out
     'the saved text loaded' => [fn (Testable $editor) => aubOn(fn () => $editor->call('resetChanges'))],
     'the copy of this device put back' => [fn (Testable $editor) => aubOn(fn () => $editor->call('restoreKept', ['bodyHtml' => aubText()]))],
     'a text of the writer in its place' => [fn (Testable $editor, User $user, string $post) => aubWritten($editor, $user, $post)],
+    'the whole text deleted, another typed' => [fn (Testable $editor) => aubOn(fn () => $editor->call('clearProse')->set('bodyHtml', '<p>chữ khác</p>'))],
+    'the builder\'s way back' => [fn (Testable $editor) => aubOn(fn () => $editor->call('restoreLayout', aubLayout(), $editor->get('layoutVersion'))->assertReturned(fn (mixed $version): bool => is_int($version)))],
+    'its own text taken back in the writing area' => [fn (Testable $editor) => aubOn(fn () => $editor->set('bodyHtml', '<p>'.aubWords('riêng', 30).'</p><p>'.aubWords('khác', 25).'</p>'))],
 ]);
+
+it('shows the texts of a page again once a pasted page code or a template stands in their place', function (Closure $out): void {
+    $page = aubEntry('page', [aubText(), ['type' => 'cta', 'props' => ['heading' => 'Gọi ngay']]]);
+    [$editor, $box] = aubDone($this->user, $page, ['polish']);
+    aubPut($editor, $box)->assertDispatched('ai-upgrade-put');
+    expect(aubReopened($editor, $this->user)->viewData('step'))->toBe('pick');
+
+    $out($editor);
+    expect((string) json_encode($editor->get('blocks'), JSON_UNESCAPED_UNICODE))->not->toContain('mới1');
+    expect(aubReopened($editor, $this->user)->viewData('step'))->toBe('done');
+})->with([
+    'page code' => [fn (Testable $editor) => aubOn(fn () => $editor->call('applyPageCode', str_replace('mới1', 'chữ khác', (string) $editor->call('pageCode')->effects['returns'][0]['text']))->assertReturned(fn (array $done): bool => $done['ok']))],
+    'a template' => [function (Testable $editor): void {
+        $library = app(PageTemplateLibrary::class);
+        $plain = array_find(array_column($library->templates(), 'key'), fn (string $key): bool => TemplateMedia::slotsIn($library->template($key)['blocks']) === []);
+        aubOn(fn () => $editor->call('applyPageTemplate', $plain, 'replace', $editor->get('layoutVersion')));
+        expect($editor->effects['returns'][0] ?? null)->toBe(['at' => 0]);
+    }],
+]);
+
+it('offers the jobs, not the closed texts, to a person who went on typing in one of them', function (): void {
+    [$editor, $box] = aubDone($this->user, aubEntry(), ['polish']);
+    aubPut($editor, $box)->assertDispatched('ai-upgrade-put');
+    aubOn(fn () => $editor->set('bodyHtml', str_replace('mới1', 'mới1 và chữ của tôi', $editor->get('bodyHtml'))));
+    expect($editor->get('bodyHtml'))->toContain('chữ của tôi')->and(aubReopened($editor, $this->user)->viewData('step'))->toBe('pick');
+});
+
+it('runs nothing again while the part under way at the stop may still come in', function (): void {
+    [, $box] = aubStopped($this->user, aubEntry());
+    $row = aubRow();
+    expect($box->html())->not->toContain('wire:click="again(');
+    aubOn(fn () => $box->call('again', 'polish')->assertSet('notice', ''));
+    expect(aubRow())->toEqual($row);
+
+    $this->travel(AiGateway::lockSeconds(AiTask::Rewrite) + 1)->seconds();
+    aubOn(fn () => $box->call('poll'));
+    expect($box->html())->toContain("again('intro')", "again('polish')");
+});
+
+it('says of no text of another run that it is in the form', function (): void {
+    [$editor, $box] = aubDone($this->user, $post = aubEntry(), ['polish']);
+    aubPut($editor, $box);
+    $box = aubReopened($editor, $this->user);
+    $in = e(__('entries.upgrade_ai.in_form', ['noun' => 'bài']));
+    expect($editor->get('upgrade')['there'])->toContain('0');
+    // the same person, another tab: the next run, begun and ended there
+    $other = aubPressed($this->user, $post);
+    aubStart($other, ['intro'], aubSeen(aubBox($other, $this->user)))->assertSet('upgrade.code', '');
+    aubWork();
+    aubOn(fn () => $box->call('keep', '0', false)->assertDispatched('ai-upgrade-landed'));
+    expect($box->viewData('view')['changes'][0]['job'])->toBe('intro')->and($box->html())->not->toContain($in);
+});
 
 it('says that a run ended while the box was closed only to somebody who had not seen its end, with its day when that is not today', function (): void {
     // yesterday's: a ulid made for a later moment than now leaves that moment on every ulid this process makes next

@@ -36,12 +36,12 @@ use Livewire\Attributes\On;
  *    An AI text of the writer that stood there keeps its own way back under it.
  *  - After «Xong» the box offers the jobs again, for exactly the state of the run that was closed (`passed`): a part
  *    that lands and is charged later is shown first, and so is the run when its texts leave the form as a whole
- *    (showUpgradeAgain).
+ *    (showUpgradeAgain) or when one was taken back in the writing area, so that the text before it stands there again.
  *
  * @phpstan-import-type Offer from AiTextOffer
  *
  * @phpstan-type RunState array{ulid: string, run: int, status: string, words_charged: int}
- * @phpstan-type Upgrade array{on: bool, no: int, code: string, said: string, offer: Offer, clash: list<string>, there: list<string>, state: RunState|null, settled: bool, passed: RunState|null}
+ * @phpstan-type Upgrade array{on: bool, no: int, code: string, said: string, offer: Offer, clash: list<string>, there: list<string>, state: RunState|null, settled: bool, passed: RunState|null, in: list<string>}
  */
 trait UpgradesTextWithAi
 {
@@ -49,7 +49,8 @@ trait UpgradesTextWithAi
      * Null until the first press. no: how often it was answered; code, said: why the last start or insert was not
      * done, and its sentence ('' when it was); clash: the changes whose passage is another one in the form now; there: those the form
      * holds; settled: nothing of the run waits for the person, while it is still at state (AiTextRuns::state);
-     * passed: the state the person closed with «Xong» here, null once its texts may be out of the form.
+     * passed: the state the person closed with «Xong» here, null once its texts may be out of the form; in: those
+     * the form held at that moment.
      *
      * @var Upgrade|null
      */
@@ -172,7 +173,9 @@ trait UpgradesTextWithAi
             $this->dispatch('bs-toast', text: Cast::string(__('entries.write_ai.toast_in', ['parts' => self::aiPartNames(['body'])])));
         }
         $new = array_diff($clash, $known) !== [];
-        $this->upgrade = [...$this->upgrade, 'no' => $this->upgrade['no'] + 1, 'code' => '', 'said' => '', 'clash' => $clash, 'there' => [...$taken['there'], ...($full === null ? $taken['put'] : [])], 'passed' => $full === null && ! $new ? AiTextRuns::state($view) : null];
+        $there = [...$taken['there'], ...($full === null ? $taken['put'] : [])];
+        $state = AiTextRuns::state($view);
+        $this->upgrade = [...$this->upgrade, 'no' => $this->upgrade['no'] + 1, 'code' => '', 'said' => '', 'clash' => $clash, 'there' => $there, 'state' => $state, 'settled' => false, 'passed' => $full === null && ! $new ? $state : null, 'in' => $there];
         $this->dispatch($full === null && ! $new ? 'ai-upgrade-put' : 'ai-upgrade-answered');
     }
 
@@ -251,7 +254,7 @@ trait UpgradesTextWithAi
     private function answerUpgrade(string $code, string $said = '', bool $look = false): void
     {
         $was = $this->upgrade;
-        $next = ['on' => true, 'no' => ($was['no'] ?? 0) + 1, 'code' => $code, 'said' => $said, 'offer' => $this->upgradeOffer(), 'clash' => [], 'there' => [], 'state' => null, 'settled' => false, 'passed' => $was['passed'] ?? null];
+        $next = ['on' => true, 'no' => ($was['no'] ?? 0) + 1, 'code' => $code, 'said' => $said, 'offer' => $this->upgradeOffer(), 'clash' => [], 'there' => [], 'state' => null, 'settled' => false, 'passed' => $was['passed'] ?? null, 'in' => $was['in'] ?? []];
         $runs = app(AiTextRuns::class);
         $view = $look ? $runs->open($this->user(), $this->upgradeSubject()) : null;
         if ($view !== null && $view['changes'] !== []) {
@@ -259,6 +262,9 @@ trait UpgradesTextWithAi
             if ($taken['ok']) {
                 $next['clash'] = array_column($taken['left'], 'key');
                 $next['there'] = $taken['there'];
+                if (array_intersect($taken['put'], $next['in']) !== []) {
+                    $next['passed'] = null;   // it was in the form, and what it replaced stands there again
+                }
                 $next['settled'] = array_all($view['changes'], static fn (array $change): bool => ! $change['kept'] || in_array($change['key'], $taken['there'], true));
             }
         }

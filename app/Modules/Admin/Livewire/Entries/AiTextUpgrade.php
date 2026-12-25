@@ -154,10 +154,10 @@ class AiTextUpgrade extends Component
         $this->landed();
     }
 
-    /** «Chạy lại»: what failed or was left of one job. */
+    /** «Chạy lại»: what failed or was left of one job. Not while a part of the stopped run comes in: it would be dropped. */
     public function again(mixed $job): void
     {
-        if (is_string($job)) {
+        if (is_string($job) && ! $this->coming) {
             $this->settle(fn (array $seen): array => $this->runs()->again($this->user(), $seen['ulid'], $seen['run'], $job), $job);
         }
     }
@@ -187,11 +187,15 @@ class AiTextUpgrade extends Component
             session()->put(self::SHOWN, array_slice([...array_diff(self::shownEnds(), [self::mark($view)]), self::mark($view)], -self::SHOWN_ENDS));
         }
         $mayBuy = $quota !== null && AiWordsShort::mayBuy();
+        // the editor's word is about the run it looked at: a place in the list is another text in the next run
+        $told = $view !== null && AiPostDrafts::isAt($this->answer['state'], $view);
 
         return view('admin::livewire.entries.ai-text-upgrade', [
             'step' => $step,
             'view' => $view,
             'noun' => AiTextOffer::noun($this->type),
+            'clash' => $told ? $this->answer['clash'] : [],
+            'there' => $told ? $this->answer['there'] : [],
             'left' => $quota['left'] ?? 0,
             'quota' => $quota === null ? null : AiWordQuota::labels($quota),
             'mayBuy' => $mayBuy,
@@ -218,6 +222,9 @@ class AiTextUpgrade extends Component
             $this->look();
         } else {
             $this->stand($result['run']);
+        }
+        if ($result['code'] === 'changed') {
+            $this->landed();   // another run than the one the editor looked at
         }
     }
 
