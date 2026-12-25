@@ -82,10 +82,10 @@ it('keeps the post editor within its page weight', function (): void {
         // 331.1 KB before «… đang sửa bài này» (board 07) on a saved post: its strip and the sentences its script says (1.7 KB)
         // 333.6 KB before the cards of «Văn bản» (board 07): not drawn here, but the form carries their empty fields (1.3 KB)
         // 334.9 KB before the AI writer's place in the text tab, empty where it is off (0.4 KB)
+        // 335.6 KB before the side menu opens the group of the post being edited and marks its list (0.4 KB)
         // then «Website đang tạm ngưng» (board 25) on every page of a website: the box and its strip, in the words
-        // of four readers (10.9 KB, 1.6 KB as sent; kept in <template>s, so not drawn until it is needed): 346.6 KB
-        // measured together with the page builder's changes of the same day, and 0.2 KB for the rounding of the sums
-        ->and($weight['kb'])->toBeLessThanOrEqual(346.8)
+        // of four readers (10.9 KB, 1.6 KB as sent; kept in <template>s, so not drawn until it is needed)
+        ->and($weight['kb'])->toBeLessThanOrEqual(347.3)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
         // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>;

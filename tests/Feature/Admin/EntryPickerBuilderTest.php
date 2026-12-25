@@ -64,10 +64,15 @@ function epkPost(string $title, string $status = 'published', ?int $author = nul
     return $entry;
 }
 
-/** @param  list<mixed>  $keys */
+/**
+ * The «view all» button has its address, so its own list of published pages and posts stays shut: a title on
+ * the screen comes from the post picker alone.
+ *
+ * @param  list<mixed>  $keys
+ */
 function epkGrid(array $keys = []): array
 {
-    return [['type' => 'entry_grid', 'props' => ['source' => 'picked', 'entry_keys' => $keys]]];
+    return [['type' => 'entry_grid', 'props' => ['source' => 'picked', 'entry_keys' => $keys, 'view_all_url' => 'https://a.test/tat-ca']]];
 }
 
 function epkJs(Testable $c): string
@@ -456,5 +461,82 @@ it('finds a post by a common word behind any number of newer documents the plan 
         Auth::login(epkMember());
 
         expect(array_column(app(EntryPicker::class)->results('truc', [], 'vi'), 'name'))->toBe(['Trục vẫn thấy']);
+    });
+});
+
+it('looks for a common word among the newest published posts only', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = epkMember(['entries.create', 'entries.edit.any']);
+        $news = app(CreateTaxonomy::class)->handle('post_cat', null, new TaxonomyData(names: ['vi' => 'Tin riêng']));
+        $mine = epkPost('Trục rất cũ', category: $news->id);
+        $mine->forceFill(['published_at' => now()->subMonth()])->save();
+        epkCommonWord($mine);
+        DB::table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $user->id, 'taxonomy_id' => $news->id]);
+        app(CategoryScopes::class)->forget();
+        // newer posts the member may not see: they fill the newest ones looked at, not the ones tested by title
+        DB::statement("insert into entries (ulid, site_id, type, status, created_at, updated_at, published_at)
+            select 'H' || lpad(g::text, 25, '0'), 1, 'post', 'published', now(), now(), now() - g * interval '1 second' from generate_series(1, ?) as g", [SearchContext::SCAN - 1]);
+        Auth::login($user);
+        $found = static function (): array {
+            app()->forgetInstance(EntryPicker::class);
+
+            return array_column(app(EntryPicker::class)->results('truc', [], 'vi'), 'name');
+        };
+
+        expect($found())->toBe(['Trục rất cũ']);
+
+        DB::statement("insert into entries (ulid, site_id, type, status, created_at, updated_at, published_at)
+            values ('H' || repeat('9', 25), 1, 'post', 'published', now(), now(), now())");
+
+        expect($found())->toBe([]);
+    });
+});
+
+it('tells a published post the website leaves out for now from one that is gone', function (): void {
+    $keys = app(Tenancy::class)->enter(1, function (): array {
+        $section = static function (string $key, string $name): int {
+            $category = app(CreateTaxonomy::class)->handle('post_cat', null, new TaxonomyData(names: ['vi' => $name]));
+            ContentSection::query()->create(['key' => $key, 'label' => $name, 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 1]);
+
+            return $category->id;
+        };
+        $trashed = epkPost('Bài đã xóa');
+        $trashed->delete();
+
+        return array_map(static fn (Entry $entry): string => strtoupper($entry->ulid), [
+            'plan' => epkPost('Bài ngoài gói', category: $section('posts', 'Tin tức')),
+            'switch' => epkPost('Văn bản đã tắt', category: $section(LegalDocumentSection::KEY, 'Văn bản')),
+            'draft' => epkPost('Bài đã thôi đăng', 'draft'),
+            'trash' => $trashed,
+        ]);
+    });
+    config(['tenancy.writes_by_plan' => true]);
+    DB::connection('pgsql_admin')->table('site_features')->upsert(
+        array_map(static fn (string $feature): array => ['site_id' => 1, 'feature_key' => $feature, 'value' => 'false', 'created_at' => now(), 'updated_at' => now()], ['sections.news', LegalDocumentSection::FEATURE]),
+        ['site_id', 'feature_key'],
+        ['value', 'updated_at'],
+    );
+    app()->forgetScopedInstances();
+
+    app(Tenancy::class)->enter(1, function () use ($keys): void {
+        $c = epkBuilder();
+        $chosen = app(EntryPicker::class)->chosen(epkGrid(array_values($keys)), 'vi');
+        $state = static fn (string $which): array => [$chosen[$keys[$which]]['gone'], $chosen[$keys[$which]]['off']];
+
+        expect($state('plan'))->toBe([true, true])
+            ->and($state('switch'))->toBe([true, true])
+            ->and($state('draft'))->toBe([true, false])
+            ->and($state('trash'))->toBe([true, false]);
+
+        foreach (['plan', 'switch'] as $which) {
+            $c->set('blocks', epkGrid([$keys[$which]]))
+                ->assertSee(__('entries.post_pick_off'))
+                ->assertDontSee(__('entries.post_pick_gone'));
+        }
+        foreach (['draft', 'trash'] as $which) {
+            $c->set('blocks', epkGrid([$keys[$which]]))
+                ->assertSee(__('entries.post_pick_gone'))
+                ->assertDontSee(__('entries.post_pick_off'));
+        }
     });
 });

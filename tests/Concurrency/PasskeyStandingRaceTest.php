@@ -51,15 +51,18 @@ afterEach(function (): void {
     forgetMonitoringKeys('signed_in_device');
 });
 
-/** @return array{0: User, 1: SoftPasskey} platform staff with a passkey of the console that may replace the password */
-function psrStaff(): array
+/**
+ * @param  bool  $asked  whether the device checked the person when the passkey was made
+ * @return array{0: User, 1: SoftPasskey} platform staff with a passkey of the console that may replace the password if $asked
+ */
+function psrStaff(bool $asked = true): array
 {
     $user = User::factory()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
     $key = new SoftPasskey(PSR_HOST);
     $options = app(AccountPasskeys::class)->options($user, 'password');
-    expect(app(AccountPasskeys::class)->add($user, $key->create((string) $options))?->is_first_factor)->toBeTrue();
+    expect(app(AccountPasskeys::class)->add($user, $key->create((string) $options, userVerified: $asked))?->is_first_factor)->toBeTrue();
     Auth::logout();
 
     return [$user, $key];
@@ -132,7 +135,7 @@ it('makes a new password wait for a step two already past its check, then takes 
     try {
         DB::setDefaultConnection('pgsql_admin');
         // read here, not with fresh(): that keeps the connection the member was made on, and so its lock
-        $check = $passkeys->verify(User::query()->findOrFail($user->id), PSR_HOST, $answer);
+        $step = $passkeys->verify(User::query()->findOrFail($user->id), PSR_HOST, $answer, mayGain: true);
         DB::setDefaultConnection($default);
         $waits = psrWaitsIn(fn () => psrNewPassword($user));
         $elsewhere->commit();
@@ -141,11 +144,29 @@ it('makes a new password wait for a step two already past its check, then takes 
         $elsewhere->transactionLevel() > 0 && $elsewhere->rollBack();
     }
 
-    expect($check)->toBe(PasskeyCheck::Passed)
+    expect($step->check)->toBe(PasskeyCheck::Passed)
         ->and($waits)->toMatch('/^select \* from "users" where .* for update$/')
         ->and(psrMark($user))->toBeTrue();
     psrNewPassword($user);
     expect(psrMark($user))->toBeFalse();
+});
+
+it('names a passkey made without a check of the person as raised for one of two steps two only', function (): void {
+    [$user, $key] = psrStaff(asked: false);
+    $passkeys = app(PasskeyService::class);
+    $answer = fn (int $counter): string => $key->get((string) $passkeys->assertionOptions($user, PSR_HOST), counter: $counter);
+    $late = $answer(9);
+    $first = null;
+    // the other one comes and is over between this one's challenge and its lock
+    $came = justBeforeMemberLock(function () use ($user, $passkeys, $answer, &$first): void {
+        // read here: a member keeps the connection it was made on, and so its lock
+        $first = $passkeys->verify(User::query()->findOrFail($user->id), PSR_HOST, $answer(5), mayGain: true);
+    });
+    $second = $passkeys->verify($user, PSR_HOST, $late, mayGain: true);
+
+    expect($came())->toBeTrue()
+        ->and($first?->check)->toBe(PasskeyCheck::Passed)->and($first?->raised)->not->toBeNull()
+        ->and($second->check)->toBe(PasskeyCheck::Passed)->and($second->raised)->toBeNull();
 });
 
 it('reads the mark under a lock that a new password needs too', function (): void {

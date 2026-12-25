@@ -12,6 +12,7 @@ use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Support\PostsInLanguage;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Contracts\Component;
@@ -47,6 +48,12 @@ final readonly class EntryGridComponent implements Component
     /** The widths a card photo offers through srcset. */
     public const array CARD_SRCSET_WIDTHS = [320, 640, 960, 1280];
 
+    /**
+     * Server-resolved, like `locale`: the language of `taxonomy_slug` when it is not the page's
+     * (a shared block with no body in the page's language, ReusableBlockExpander).
+     */
+    public const string SLUG_LANGUAGE = 'slug_language';
+
     /** The most the job count shows exactly; more reads "100+". */
     private const int COUNT_CAP = 100;
 
@@ -65,7 +72,7 @@ final readonly class EntryGridComponent implements Component
      */
     public function schema(): array
     {
-        // `locale` is server-resolved (site default), not author-set → not in the schema.
+        // `locale` is server-resolved (the page's language), not author-set → not in the schema.
         return [
             'heading' => ['type' => 'text'],
             // The category's posts, or posts picked by hand (by ulid, in the order shown).
@@ -93,7 +100,7 @@ final readonly class EntryGridComponent implements Component
             'description' => ['type' => 'textarea'],
             'link_label' => ['type' => 'text'],
             'view_all_label' => ['type' => 'text'],
-            'view_all_url' => ['type' => 'url'],
+            'view_all_url' => ['type' => 'url', 'action' => 'view_all_label'],
             'count_label' => ['type' => 'text'],
             'empty_text' => ['type' => 'text'],
         ] + SectionProps::LIST_DISPLAY;
@@ -109,7 +116,7 @@ final readonly class EntryGridComponent implements Component
         // 1..50 so a careless/forged limit can't issue an unbounded query.
         $rawLimit = $props['limit'] ?? 6;
         $limit = is_numeric($rawLimit) ? min(ListDisplay::LIMIT_MAX, max(ListDisplay::LIMIT_MIN, (int) $rawLimit)) : 6;
-        $locale = is_string($props['locale'] ?? null) ? $props['locale'] : 'vi';
+        $locale = app(PostsInLanguage::class)->ofPage($props);
         $variant = SectionProps::choice($props, 'variant', SectionProps::ENTRY_GRID_VARIANTS);
 
         if (self::picked($props)) {
@@ -141,7 +148,7 @@ final readonly class EntryGridComponent implements Component
             return ['props' => $props, 'items' => [], 'variant' => $variant, 'display' => null, 'tabs' => $tabs, 'cardParts' => ListDisplay::cardParts('entry_grid', $props)];
         }
 
-        $items = $closed ? new EloquentCollection : $this->posts($taxonomyId)
+        $items = $closed ? new EloquentCollection : $this->posts($taxonomyId, $locale)
             ->with(['translations', 'routes', 'sectors.translations'])
             // nulls last: a backward walk of the posts list index
             ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')
@@ -219,7 +226,7 @@ final readonly class EntryGridComponent implements Component
 
                 return [
                     'title' => $translation instanceof EntryTranslation ? $translation->title : '',
-                    'url' => $route !== null ? $route->path : '',
+                    'url' => app(PostsInLanguage::class)->url($route?->path, $locale),
                     'image' => $this->resolveImage($image),
                     // A stored key offers smaller widths, so a phone fetches a phone-sized photo.
                     'srcset' => MediaRefs::looksLikeKey($image) ? $this->media->srcset($image, self::CARD_SRCSET_WIDTHS, $refs->byKey($image)?->width) : null,
@@ -253,9 +260,9 @@ final readonly class EntryGridComponent implements Component
      * How many posts a block's one list draws from this category, $limit at most, for the builder's panel to
      * say what the list is. The ids only, of the same posts as data().
      */
-    public function countIn(int $taxonomyId, int $limit, int $offset = 0): int
+    public function countIn(int $taxonomyId, string $locale, int $limit, int $offset = 0): int
     {
-        return count($this->posts($taxonomyId)->when($offset > 0, static fn (Builder $query) => $query->offset($offset))->limit($limit)->pluck('entries.id')->all());
+        return count($this->posts($taxonomyId, $locale)->when($offset > 0, static fn (Builder $query) => $query->offset($offset))->limit($limit)->pluck('entries.id')->all());
     }
 
     /** How many posts a hand-picked block draws: the ids only, of the same posts as data(). */
@@ -367,17 +374,21 @@ final readonly class EntryGridComponent implements Component
     }
 
     /**
-     * The published posts of a category that visitors may read.
+     * The published posts of a category, or of any of several, that visitors may read in this language.
      *
+     * @param  int|list<int>  $taxonomyIds
      * @return Builder<Entry>
      */
-    private function posts(int $taxonomyId): Builder
+    private function posts(int|array $taxonomyIds, string $locale): Builder
     {
-        return $this->published()->whereHas('taxonomies', fn (Builder $query) => $query->whereKey($taxonomyId));
+        return $this->published()
+            ->tap(static fn (Builder $query) => app(PostsInLanguage::class)->only($query, $locale))
+            ->whereHas('taxonomies', fn (Builder $query) => $query->whereKey($taxonomyIds));
     }
 
     /**
-     * The published posts that visitors may read and that have a published version in this language.
+     * The published posts that visitors may read and that have a published version in this language, for a
+     * read that names its few posts itself (posts() otherwise).
      *
      * @return Builder<Entry>
      */
@@ -394,15 +405,15 @@ final readonly class EntryGridComponent implements Component
     private function published(): Builder
     {
         return Entry::query()
-            ->where('type', 'post')
-            ->where('status', 'published')
+            ->where('entries.type', 'post')
+            ->where('entries.status', 'published')
             ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
             ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'));
     }
 
     /**
      * Whether the page draws the block's tabs: they are asked for on a look that has them, and at least two
-     * sub-categories have a published post. At most three small reads, none when no tabs are asked for.
+     * sub-categories have a post published in this language. At most three small reads, none when no tabs are asked for.
      *
      * @param  array<array-key, mixed>  $props
      */
@@ -416,7 +427,7 @@ final readonly class EntryGridComponent implements Component
         return $category !== null && $this->tabsIn($category, $locale, self::offset($props));
     }
 
-    /** Whether enough sub-categories of this category have a published post for tabs. */
+    /** Whether enough sub-categories of this category have a post published in this language for tabs. */
     public function tabsIn(int $taxonomyId, string $locale, int $offset = 0): bool
     {
         return $this->tabGroups($taxonomyId, $locale, 1, $offset) !== null;
@@ -446,22 +457,40 @@ final readonly class EntryGridComponent implements Component
 
         // By key (RLS-scoped, one query): the category's name in this language, so a category with no
         // name here shows an empty grid, as by slug. Another site's key, or an unknown one → empty.
-        // Without a valid key, by its localized slug (an old block). Unknown/empty slug → empty grid.
+        // Without a valid key, by its localized slug (an old block), read in the language the block's words
+        // are in; the category's name in this language is still what is shown. Unknown/empty slug → empty grid.
         // Slugs are stored lower case; read as text the column compares with a leakproof operator,
         // which RLS lets the (site_id, locale, (slug::text)) index serve (a citext `=` it does not).
         // A category of the «Văn bản» section the website's plan leaves out reads as an unknown one.
         $open = app(LegalDocumentSection::class)->openCategory('taxonomy_translations.taxonomy_id');
+        // the same read tells how to find the language's posts, once per request
+        $language = app(PostsInLanguage::class);
+        $asks = $language->unknown($locale);
+        $slugIn = is_string($props[self::SLUG_LANGUAGE] ?? null) ? $props[self::SLUG_LANGUAGE] : $locale;
+        $named = static fn (Builder $query) => $query->where('locale', $slugIn)->whereRaw('slug::text = ?', [mb_strtolower($slug)]);
+        $read = TaxonomyTranslation::query()->select('taxonomy_translations.*')
+            ->when($asks, static fn (Builder $query) => $query->selectRaw(...$language->column($locale)));
 
-        return match (true) {
-            $key !== null => TaxonomyTranslation::query()
+        $category = match (true) {
+            $key !== null => $read
                 ->join('taxonomies', 'taxonomies.id', '=', 'taxonomy_translations.taxonomy_id')
                 ->where('taxonomies.ulid', $key)
                 ->where('taxonomy_translations.locale', $locale)
                 ->whereRaw(...$open)
-                ->first(['taxonomy_translations.*']),
-            $slug !== '' => TaxonomyTranslation::query()->where('locale', $locale)->whereRaw('slug::text = ?', [mb_strtolower($slug)])->whereRaw(...$open)->first(),
+                ->first(),
+            $slug !== '' => $read
+                ->tap(static fn (Builder $query) => $slugIn === $locale
+                    ? $named($query)
+                    : $query->where('locale', $locale)->whereIn('taxonomy_id', $named(TaxonomyTranslation::query())->select('taxonomy_id')))
+                ->whereRaw(...$open)
+                ->first(),
             default => null,
         };
+        if ($asks && $category !== null) {
+            $language->learn($locale, $category->getAttribute(PostsInLanguage::FEW));
+        }
+
+        return $category;
     }
 
     /**
@@ -498,20 +527,15 @@ final readonly class EntryGridComponent implements Component
     private function jobs(int $taxonomyId, string $locale, int $limit, int $offset, array $props): array
     {
         // The branch is the category and its first TAB_CHILDREN_READ (12) sub-categories in their own
-        // order, read without the language join: a post under a sub-category that has no name in this
-        // language still counts and shows. Only the chips need a name, so only named ones get a chip.
-        $childIds = Taxonomy::query()->where('parent_id', $taxonomyId)
+        // order, read without the language join: a post in this language under a sub-category that has no
+        // name in it still counts and shows. Only the chips need a name, so only named ones get a chip.
+        $childIds = array_values(Taxonomy::query()->where('parent_id', $taxonomyId)
             ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptCategories($query))
             ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))
-            ->orderBy('position')->orderBy('id')->limit(self::TAB_CHILDREN_READ)->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all();
+            ->orderBy('position')->orderBy('id')->limit(self::TAB_CHILDREN_READ)->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all());
         $names = $childIds === [] ? [] : TaxonomyTranslation::query()->where('locale', $locale)->whereIn('taxonomy_id', $childIds)->pluck('name', 'taxonomy_id')->all();
         $ids = [$taxonomyId, ...$childIds];
-        $branch = fn (): Builder => Entry::query()
-            ->where('type', 'post')
-            ->where('status', 'published')
-            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
-            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
-            ->whereHas('taxonomies', fn (Builder $query) => $query->whereIn('taxonomies.id', $ids));
+        $branch = fn (): Builder => $this->posts($ids, $locale);
 
         $entries = $branch()
             ->with(['translations', 'routes', 'taxonomies:id'])
@@ -638,28 +662,25 @@ final readonly class EntryGridComponent implements Component
             return null;
         }
 
-        $ranked = $this->rankedTabPosts(array_values(array_map(fn (mixed $id): int => Cast::int($id), $children->pluck('taxonomy_id')->all())), $rows, $offset);
+        $ranked = $this->rankedTabPosts(array_values(array_map(fn (mixed $id): int => Cast::int($id), $children->pluck('taxonomy_id')->all())), $locale, $rows, $offset);
         $named = $children->filter(fn (TaxonomyTranslation $child): bool => isset($ranked[(int) $child->taxonomy_id]))->take(SectionProps::TABS_MAX)->values();
 
         return $named->count() < SectionProps::TABS_MIN ? null : ['named' => $named, 'ranked' => $ranked];
     }
 
     /**
-     * The newest published posts of each sub-category after its first $offset, at most $rows per sub-category: category id →
+     * The newest posts of each sub-category published in this language after its first $offset, at most $rows per sub-category: category id →
      * post ids, newest first. One query. A post in two sub-categories is in both lists. The single
      * place that decides which posts a tab may show (a later condition, such as "not expired", is added here).
      *
      * @param  list<int>  $taxonomyIds
      * @return array<int, list<int>>
      */
-    private function rankedTabPosts(array $taxonomyIds, int $rows, int $offset): array
+    private function rankedTabPosts(array $taxonomyIds, string $locale, int $rows, int $offset): array
     {
-        $posts = Entry::query()
+        $posts = $this->published()
+            ->tap(static fn (Builder $query) => app(PostsInLanguage::class)->only($query, $locale))
             ->join('entry_taxonomies', 'entry_taxonomies.entry_id', '=', 'entries.id')
-            ->where('entries.type', 'post')
-            ->where('entries.status', 'published')
-            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
-            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
             ->whereIn('entry_taxonomies.taxonomy_id', $taxonomyIds)
             ->select(['entries.id as entry_id', 'entry_taxonomies.taxonomy_id'])
             ->selectRaw('row_number() over (partition by entry_taxonomies.taxonomy_id order by entries.published_at desc nulls last, entries.id desc) as tab_rank');
@@ -702,7 +723,7 @@ final readonly class EntryGridComponent implements Component
 
             $cards[] = [
                 'title' => $translation instanceof EntryTranslation ? $translation->title : '',
-                'url' => $route !== null ? $route->path : '',
+                'url' => app(PostsInLanguage::class)->url($route?->path, $locale),
                 'image' => $isGlyph ? '' : $this->resolveImage($image),
                 'srcset' => $isKey ? $this->media->srcset($image, self::CARD_SRCSET_WIDTHS, $refs->byKey($image)?->width) : null,
                 'icon' => $isGlyph ? $image : '',

@@ -70,11 +70,57 @@ it('serves the site on its primary domain, which the canonical link, sitemap and
     $this->get('http://shop.example/robots.txt')->assertOk()->assertSee('Sitemap: http://shop.example/sitemap.xml');
 });
 
-it('redirects the sitemap and robots.txt of a secondary host too', function (string $path): void {
+it('keeps the old addresses\' own list readable after a move, and each address on it answers 301', function (): void {
+    giveSiteOneItsOwnDomain();
+
+    $this->get('http://a.test/robots.txt')->assertOk()->assertSee('Sitemap: http://a.test/sitemap.xml');
+
+    $xml = $this->get('http://a.test/sitemap.xml')->assertOk()->getContent();
+    preg_match_all('~<loc>(http://[^<]+)</loc>~', $xml, $found);
+    expect($found[1])->not->toBe([])
+        ->and($xml)->not->toContain('<loc>http://shop.example')
+        // another website's address never enters the list
+        ->and($xml)->not->toContain('b.test');
+
+    foreach ($found[1] as $old) {
+        expect($old)->toStartWith('http://a.test');
+        $this->get($old)->assertStatus(301)->assertHeader('Location', str_replace('http://a.test', 'http://shop.example', $old));
+    }
+});
+
+it('keeps the numbered files of a long list readable on the old address too', function (): void {
+    config(['cms.sitemap.max_urls' => 1]);
+    seedHomepage(1, 'Giới thiệu', '/gioi-thieu');
+    giveSiteOneItsOwnDomain();
+
+    $this->get('http://a.test/sitemap.xml')->assertOk()->assertSee('<loc>http://a.test/sitemap-2.xml</loc>', false);
+    $this->get('http://a.test/sitemap-2.xml')->assertOk()->assertSee('<loc>http://a.test', false)->assertDontSee('shop.example');
+});
+
+it('keeps the list of an own domain the site moved away from', function (): void {
+    giveSiteOneItsOwnDomain();
+    DB::connection('pgsql_admin')->table('domains')->insert([
+        'site_id' => 1, 'hostname' => 'old-shop.example', 'kind' => 'custom', 'is_primary' => false,
+        'verified_at' => now(), 'ssl_status' => 'active', 'pointing_method' => 'alias',
+        'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $this->get('http://old-shop.example/sitemap.xml')->assertOk()->assertSee('<loc>http://old-shop.example', false)->assertDontSee('//shop.example');
+    $this->get('http://old-shop.example/robots.txt')->assertOk()->assertSee('Sitemap: http://old-shop.example/sitemap.xml');
+    $this->get('http://old-shop.example/gioi-thieu')->assertStatus(301)->assertHeader('Location', 'http://shop.example/gioi-thieu');
+});
+
+it('redirects the sitemap and robots.txt of the primary\'s www spelling, which is no move', function (string $path): void {
+    giveSiteOneItsOwnDomain();
+
+    $this->get('http://www.shop.example'.$path)->assertStatus(301)->assertHeader('Location', 'http://shop.example'.$path);
+})->with(['/sitemap.xml', '/robots.txt']);
+
+it('redirects any other file of an address the site has moved away from', function (string $path): void {
     giveSiteOneItsOwnDomain();
 
     $this->get('http://a.test'.$path)->assertStatus(301)->assertHeader('Location', 'http://shop.example'.$path);
-})->with(['/sitemap.xml', '/robots.txt']);
+})->with(['/llms.txt', '/sitemap-0.xml', '/sitemap-x.xml', '/tin-tuc/sitemap.xml']);
 
 it('leaves a site alone while its platform subdomain is its primary', function (): void {
     giveSiteOneItsOwnDomain();

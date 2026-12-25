@@ -25,24 +25,59 @@ final class SpokenNumbers
 
     private const array EN_SCALES = ['thousand' => 1_000, 'million' => 1_000_000, 'billion' => 1_000_000_000];
 
+    /** What only names a day, a rank, a month or a quarter; Sunday has no number. */
+    private const array NAMING = ['giêng' => 1, 'chạp' => 12, 'nhất' => 1, 'nhì' => 2, 'i' => 1, 'ii' => 2, 'iii' => 3, 'iv' => 4, 'chủ nhật' => 0, 'chúa nhật' => 0, 'cn' => 0];
+
+    /**
+     * The number behind «thứ», «tháng» or «quý», when it does not say how much or how often («tháng hai mươi
+     * triệu», «tháng hai lần»): of a month or quarter in words, of a day or rank in words, and in digits.
+     */
+    public const string MONTH = '(?:(?:mười\s+một|mười\s+hai|mười|giêng|chạp|một|hai|ba|bốn|tư|năm|sáu|bảy|bẩy|tám|chín|i{1,3}|iv)'.self::ENDS.')';
+
+    public const string DAY = '(?:(?:'.self::BELOW_HUNDRED.'|nhất|nhì)'.self::ENDS.'|'.self::MONTH.')';
+
+    public const string DIGITS = '\d{1,2}(?![\d%]|[.,]\d)';
+
+    private const string ENDS = '(?![\p{L}\p{M}]|\s+(?:mươi|chục|trăm|rưỡi|nghìn|ngàn|triệu|tỷ|tỉ|lần(?!\s+(?:đầu|thứ))|(?:linh|lẻ|phần)\s+(?:trăm|mười|một|hai|ba|bốn|tư|năm|sáu|bảy|bẩy|tám|chín))(?![\p{L}\p{M}]))';
+
+    /** What stands between the days of «thứ hai, tư và sáu», and what follows one that is surely such a day. */
+    public const string DAYS_BETWEEN = '\s*(?:[,&\-–—\/\~〜]|(?:đến|tới|và|hoặc|hay)(?![\p{L}\p{M}]))\s*';
+
+    /** The same between days of a month, where a slash has the month behind it. */
+    private const string DATES_BETWEEN = '(?!\s*\/)'.self::DAYS_BETWEEN;
+
+    public const string DAYS_END = '(?=\s*(?:\z|[\r\n;!?)&\-–—\/\~〜\x01]|[.,:](?!\d)|(?:đến|tới|và|hoặc|hay|hằng|hàng|mỗi|trong|từ|lúc)(?![\p{L}\p{M}])))';
+
+    /** The numbers of a name in words, where they count nothing: «đủ thứ hai năm nay», «mỗi tháng hai bên họp» and «thứ bảy, ba người thợ» may. */
+    public const string SPOKEN = '/(?<![\p{L}\p{M}\d])(?:(?<!đủ\s)thứ\s+\K'.self::DAY.'(?:'.self::DAYS_BETWEEN.self::DAY.self::DAYS_END.')*|(?<!mỗi\s|hàng\s|hằng\s)(?:tháng|quý)\s+\K'.self::MONTH.'(?:'.self::DAYS_BETWEEN.self::MONTH.self::DAYS_END.')*|(?:mùng|mồng)\s+\K'.self::DAY.'(?:'.self::DATES_BETWEEN.self::DAY.self::DAYS_END.')*|(?<!mỗi\s|một\s|hàng\s|hằng\s)ngày\s+\K(?!một'.self::DAYS_END.')'.self::DAY.self::DAYS_END.'(?:'.self::DATES_BETWEEN.self::DAY.self::DAYS_END.')*)/iu';
+
+    /** The days of the week and the months in English, with a capital: "may" is no month. */
+    public const string EN_NAME = '(?-i:(?=[A-Z]))(?i:(Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)days?|(January|February|March|April|May|June|July|August|September|October|November|December))(?![\p{L}\p{M}])';
+
+    /** One day of «Mon-Fri» or «Mon, Tue and Wed»; alone, three letters are no day. */
+    public const string EN_SHORT = '(?-i:Sun|Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|SUN|MON|TUE|WED|THU|FRI|SAT)';
+
+    private const array EN_DAYS = ['Sun' => 0, 'Mon' => 2, 'Tues' => 3, 'Wednes' => 4, 'Thurs' => 5, 'Fri' => 6, 'Satur' => 7];
+
     /** Half of what was said last more, as «rưỡi» is. */
     private const string EN_HALF = '\s+and\s+a\s+half(?![\p{L}\p{M}])';
 
     /**
      * Every run of number words in a text, with its place in bytes; `years` when the word «năm» behind it is
-     * the year. A run may hold no number («hàng trăm»): value() tells.
+     * the year. A run may hold no number («hàng trăm»): value() tells. What stands behind «thứ», «tháng» and
+     * «quý» is passed over, unless $named: SPOKEN was taken out of the text before.
      *
      * @return list<array{words: list<string>, start: int, end: int, years: bool}>
      *
      * @throws RuntimeException when the text cannot be read
      */
-    public static function in(string $text): array
+    public static function in(string $text, bool $named = false): array
     {
         $vi = implode('|', [...array_keys(self::VI_DIGITS), 'mười', 'mươi', 'chục', 'trăm', 'linh', 'lẻ', 'rưỡi', ...array_keys(self::VI_SCALES)]);
         $large = implode('|', ['hundred', ...array_keys(self::EN_SCALES)]);
         $en = implode('|', [...array_keys(self::EN_DIGITS), $large]);
         // «thứ ba», «tháng hai» name a day and a month; the «trăm» of «phần trăm» is the unit's
-        $runs = '/(?<![\p{L}\d])(?<!thứ )(?<!tháng )(?<!quý )(?<!phần )(?:(?:'.$vi.')(?![\p{L}\p{M}])(?:\s+(?:'.$vi.')(?![\p{L}\p{M}]))*+|(?:(?:half\s+)?an?\s+(?=(?:'.$large.')(?![\p{L}\p{M}])))?(?:'.$en.')(?![\p{L}\p{M}])(?:'.self::EN_HALF.'|(?:\s+and\s+|[\s\-]+)(?:'.$en.')(?![\p{L}\p{M}]))*+)/iu';
+        $runs = '/'.($named ? '' : '(?<!thứ )(?<!tháng )(?<!quý )').'(?<![\p{L}\d])(?<!phần )(?:(?:'.$vi.')(?![\p{L}\p{M}])(?:\s+(?:'.$vi.')(?![\p{L}\p{M}]))*+|(?:(?:half\s+)?an?\s+(?=(?:'.$large.')(?![\p{L}\p{M}])))?(?:'.$en.')(?![\p{L}\p{M}])(?:'.self::EN_HALF.'|(?:\s+and\s+|[\s\-]+)(?:'.$en.')(?![\p{L}\p{M}]))*+)/iu';
         if (preg_match_all($runs, $text, $matches, PREG_OFFSET_CAPTURE) === false) {
             throw new RuntimeException(preg_last_error_msg());
         }
@@ -57,6 +92,63 @@ final class SpokenNumbers
         }
 
         return $found;
+    }
+
+    /**
+     * Every place where a text may name a day of the week or a rank («thứ ba»), a day of the month («mùng ba»), a
+     * month or a quarter, in words or digits, alone or in a list («thứ hai, tư, sáu»). Which of them it is, or whether it is one at all
+     * («mọi thứ hai bên cần»), is not judged: names() is for telling a person.
+     *
+     * @return list<array{name: string, words: string, digits: bool, number: bool}> «month 9», the words with its whole list, and whether they hold its number in words
+     */
+    public static function names(string $text): array
+    {
+        $sunday = '(?:(?:chủ|chúa)\s+nhật|(?-i:CN))(?![\p{L}\p{M}\d])';
+        $list = static fn (string $number, string $between): string => $number.'(?:'.$between.$number.')*';
+        $names = [];
+        // «ngày một đông» and «những ngày năm mới» name no day
+        $date = '(?:mùng|mồng|ngày(?!\s+(?:một\s+(?!tháng|hằng|hàng|đến|tới|và|âm|dương)|năm\s+(?:mới|học|nay|hết|cũ|\d))\p{L}?))';
+        foreach (['day' => ['thứ', self::DAY], 'date' => [$date, self::DAY], 'month' => ['tháng', self::MONTH], 'quarter' => ['quý', self::MONTH]] as $kind => [$head, $words]) {
+            $or = $kind === 'day' ? '|'.$sunday : '';
+            // unsupported() lists the whole of a text that a pattern gives up on
+            preg_match_all('/(?<![\p{L}\p{M}\d])(?:'.$head.'\s+(?:'.$list($words, $kind === 'date' ? self::DATES_BETWEEN : self::DAYS_BETWEEN).'|'.$list(self::DIGITS, $kind === 'day' ? self::DAYS_BETWEEN : self::DATES_BETWEEN).')'.$or.')/iu', $text, $runs);
+            foreach ($runs[0] as $run) {
+                preg_match_all('/(?<![\p{L}\p{M}\d])(?:'.$words.'|'.self::DIGITS.$or.')/iu', $run, $numbers);
+                foreach ($numbers[0] as $number) {
+                    $names[] = ['name' => $kind.' '.self::number($number), 'words' => $run, 'digits' => ctype_digit($number), 'number' => $kind !== 'month' && ! ctype_digit($number)];
+                }
+            }
+        }
+        preg_match_all('/(?<![\p{L}\p{M}])'.self::EN_NAME.'/u', $text, $runs, PREG_SET_ORDER);
+        foreach ($runs as $run) {
+            $month = strpos('JanFebMarAprMayJunJulAugSepOctNovDec', ucfirst(strtolower(substr($run[2] ?? '-', 0, 3))));
+            $name = $month === false ? 'day '.(self::EN_DAYS[ucfirst(strtolower($run[1] ?? ''))] ?? 0) : 'month '.(intdiv($month, 3) + 1);
+            $names[] = ['name' => $name, 'words' => $run[0], 'digits' => false, 'number' => false];
+        }
+        $short = self::EN_SHORT.'(?![\p{L}\p{M}])';
+        preg_match_all('/(?<![\p{L}\p{M}])(?:'.$short.'|'.self::EN_NAME.')(?:\s*(?:,(?:\s*(?:and|AND)\s)?|[\-–—&\/]|(?:to|TO|and|AND|through|THROUGH)\s)\s*'.$short.')+/u', $text, $lists);
+        preg_match_all('/(?<![\p{L}\p{M}])'.$short.'/u', implode("\n", $lists[0]), $runs);
+        foreach ($runs[0] as $run) {
+            $day = 0;
+            foreach (self::EN_DAYS as $head => $number) {
+                $day = str_starts_with($head, ucfirst(strtolower($run))) ? $number : $day;
+            }
+            $names[] = ['name' => 'day '.$day, 'words' => $run, 'digits' => false, 'number' => false];
+        }
+        preg_match_all('/(?<![\p{L}\p{M}])rằm(?![\p{L}\p{M}])/iu', $text, $runs);
+        foreach ($runs[0] as $run) {
+            $names[] = ['name' => 'date 15', 'words' => $run, 'digits' => false, 'number' => false];
+        }
+
+        return $names;
+    }
+
+    /** The number of a day, month or quarter in words or digits: «9», «chín», «giêng», «IV». */
+    public static function number(string $words): int
+    {
+        $words = mb_strtolower((string) preg_replace('/\s+/u', ' ', $words));
+
+        return ctype_digit($words) ? (int) $words : (self::NAMING[$words] ?? (int) self::value(explode(' ', $words)));
     }
 
     /**

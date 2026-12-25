@@ -8,6 +8,7 @@ use Illuminate\Container\Container;
 use Illuminate\Contracts\Database\ConcurrencyErrorDetector as ConcurrencyErrorDetectorContract;
 use Illuminate\Database\ConcurrencyErrorDetector;
 use Illuminate\Database\DeadlockException;
+use Illuminate\Database\LostConnectionException;
 use PDOException;
 use Throwable;
 
@@ -15,7 +16,8 @@ use Throwable;
  * Tells whether a failure is for whoever owns the transaction, so that best-effort code and per-row
  * loops hand it on instead of counting it as one failed item: a lock conflict, which is momentary and
  * no fault of the item, or a statement refused because an earlier failure of any kind aborted the
- * transaction, in which nothing more can run.
+ * transaction or the connection took it away (Tenancy\Database\TrackedPostgresConnection), in which
+ * nothing more can run.
  *
  * Every tenant request and per-site sweep runs in one transaction (Tenancy::enter), and work inside
  * it runs in savepoints (DB::transaction at level > 1). On a deadlock or serialization failure
@@ -38,7 +40,8 @@ final class ConcurrencyError
     {
         for ($current = $e; $current !== null; $current = $current->getPrevious()) {
             // Laravel builds DeadlockException with code 0, dropping the SQLSTATE: matched by class.
-            if ($current instanceof DeadlockException) {
+            // LostConnectionException is no PDOException either.
+            if ($current instanceof DeadlockException || $current instanceof LostConnectionException) {
                 return true;
             }
 

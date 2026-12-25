@@ -64,13 +64,16 @@ final class ImportFault extends RuntimeException
         return '';
     }
 
-    /** The first place in our own code the failure passed through, else where it was thrown. */
+    /**
+     * The first place in our own code the failure passed through, the connection class every statement
+     * passes left out, else where it was thrown.
+     */
     private static function place(Throwable $cause): string
     {
         foreach ([['file' => $cause->getFile(), 'line' => $cause->getLine()], ...$cause->getTrace()] as $frame) {
             $file = $frame['file'] ?? '';
             $at = strpos($file, '/app/Modules/');
-            if ($at !== false) {
+            if ($at !== false && ! str_contains($file, '/Tenancy/Database/')) {
                 return substr($file, $at + 1).':'.($frame['line'] ?? 0);
             }
         }

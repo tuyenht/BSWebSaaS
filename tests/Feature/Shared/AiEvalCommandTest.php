@@ -1,7 +1,13 @@
 <?php
 
+use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\Console\RewriteEval;
 use App\Modules\Shared\Ai\Console\WritePostEval;
+use App\Modules\Shared\Ai\Editing\EditInstruction;
+use App\Modules\Shared\Ai\Editing\EditLimits;
+use App\Modules\Shared\Ai\Editing\EditRequest;
 use App\Modules\Shared\Ai\PostWriterAgent;
+use App\Modules\Shared\Ai\TextEditorAgent;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Shared\Ai\Writing\PostAudience;
 use App\Modules\Shared\Ai\Writing\PostBrief;
@@ -20,7 +26,8 @@ use Symfony\Component\Console\Output\BufferedOutput;
 /*
  * `php artisan ai:eval translate` (AI P0): the An Vinh samples (tests/Fixtures/ai-eval/translate,
  * vi → en/ja/zh) through each model, with the score, cost and latency printed per model and language.
- * `ai:eval write_post` writes a post for each brief of made-up companies. The agent is faked: never a real call.
+ * `ai:eval write_post` writes a post for each brief of made-up companies;
+ * `ai:eval rewrite` carries out the edits of texts of made-up companies. The agent is faked: never a real call.
  */
 
 beforeEach(function (): void {
@@ -271,4 +278,63 @@ it('holds ten briefs the writer would take, of several kinds, one of them in Eng
         ->and(array_map(static fn ($brief): ?object => $brief === null ? new stdClass : $limits->problem($brief), $briefs))->each->toBeNull()
         ->and(array_unique(array_map(static fn ($brief): string => $brief->kind->value, array_values($briefs))))->toHaveCount(8)
         ->and(array_count_values(array_map(static fn ($brief): string => $brief->language, array_values($briefs))))->toBe(['vi' => 9, 'en' => 1]);
+});
+
+/** @return array{int, string} */
+function aieRewrite(array $options = ['--force' => true], ?callable $run = null): array
+{
+    $dir = sys_get_temp_dir().'/ai-eval-rewrite-'.getmypid();
+    $text = 'Good bread is made with flour, water and salt in our shop every day.';
+    File::ensureDirectoryExists($dir);
+    File::put($dir.'/bread.json', (string) json_encode(['language' => 'en', 'passages' => [['kind' => 'text', 'text' => $text], ['kind' => 'text', 'text' => $text]], 'edits' => [['instruction' => 'polish'], ['instruction' => 'rhythm', 'change' => [2]]]]));
+    File::put($dir.'/broken.json', '{"passages": []}');
+    try {
+        $options = ['task' => 'rewrite', '--fixtures' => $dir, '--model' => ['claude-sonnet-5-5'], ...$options];
+
+        return $run === null ? [Artisan::call('ai:eval', $options), Artisan::output()] : [$run($options), ''];
+    } finally {
+        File::deleteDirectory($dir);
+    }
+}
+
+it('carries out each edit and prints its tokens, cost, words and refusals, and the sums for each instruction, before the job is switched on', function (): void {
+    TextEditorAgent::fake(function (string $prompt, $attachments, $provider, string $model) {
+        $answer = ['passages' => array_map(static fn (int $n): array => ['number' => $n, 'unchanged' => false, 'text' => $n === 2 ? 'So **good**' : 'Every day our shop makes good bread from flour, water and salt.'], json_decode($prompt, true)['change'])];
+
+        return new StructuredTextResponse($answer, (string) json_encode($answer), new TextUsage(1_000, 100), new Meta('anthropic', $model));
+    });
+    [$code, $out] = aieRewrite();
+
+    // a passage of 12 words for 72; the other is refused, repaired once and left; two calls at 2 and 10 USD per million
+    expect(config('bs-ai.rewrite.enabled'))->toBeFalse()
+        ->and($code)->toBe(0)
+        ->and($out)->toContain('2 edit(s) × 1 model(s) × 1 run(s) = 2, at most 4 paid provider calls. Models: claude-sonnet-5-5.')
+        ->and($out)->toContain('broken: no edit in the file, skipped.')
+        ->and($out)->toContain('| claude-sonnet-5-5 | bread | polish | 1 / 0 / 1 | 2 | 2000 | 200 | 0.0060 | 72 | 0 |  |')
+        ->and($out)->toContain('| claude-sonnet-5-5 | bread | rhythm | 0 / 0 / 1 | 2 | 2000 | 200 | 0.0060 | 0 | 0 | unusable |')
+        ->and($out)->toMatch('/\|\s*all 1\s*\|\s*rhythm\s*\|\s*0 \/ 0 \/ 1\s*\|[^\n]*\|\s*1\s*\|/')
+        ->and($out)->not->toContain('flour');
+});
+
+it('asks before it pays for edits, and calls nothing on a no, where nobody can answer or without a key', function (): void {
+    TextEditorAgent::fake();
+    [$code, $out] = aieRewrite(['--no-interaction' => true]);
+    expect($code)->toBe(1)->and($out)->toContain('Nothing was edited and nothing paid for.')->toContain('--force');
+    aieRewrite(['--repeat' => 3, '--no-repair' => true], fn (array $options): int => $this->artisan('ai:eval', $options)
+        ->expectsOutputToContain('= 6, at most 6 paid')->expectsConfirmation('Start?', 'no')->assertExitCode(1)->run());
+
+    config(['ai.providers.anthropic.key' => '']);
+    expect(aieRewrite()[0])->toBe(1);
+    TextEditorAgent::assertNeverPrompted();
+});
+
+it('holds ten texts to edit in three languages, with every instruction, none of them over a limit', function (): void {
+    $samples = RewriteEval::samples(base_path('tests/Fixtures/ai-eval/rewrite'));
+    $edits = array_merge(...array_values($samples));
+    $limits = EditLimits::configured(AiTask::Rewrite);
+
+    expect($samples)->toHaveCount(10)
+        ->and(array_map(static fn (EditRequest $edit): ?string => $edit->fault($limits)?->value, $edits))->each->toBeNull()
+        ->and(array_diff(array_column(EditInstruction::cases(), 'value'), array_map(static fn (EditRequest $edit): string => $edit->instruction->value, $edits)))->toBe([])
+        ->and(array_count_values(array_map(static fn (array $of): string => $of[0]->language, array_values($samples))))->toBe(['vi' => 7, 'en' => 2, 'ja' => 1]);
 });
