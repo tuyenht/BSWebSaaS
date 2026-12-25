@@ -32,7 +32,7 @@ trait SaysWhoHasEntriesOpen
     private ?array $rowLocks = null;
 
     /**
-     * Who has these rows open, by row id (one query; a second only where the plan closes a section and a row is
+     * Who has these rows open, by row id (one query; more only where the plan closes a section and a row is
      * held). Nobody in a section the plan does not give, the list's own or, in a list of every post, the one a
      * post is filed in: a form left open there can never be saved, so nothing waits for it.
      *
@@ -51,10 +51,10 @@ trait SaysWhoHasEntriesOpen
         if ($holds === [] || $this->entryType !== 'post' || $hidden->postsSql()[0] === '') {
             return $holds;
         }
-        $given = Entry::query()->whereKey(array_keys($holds));
+        $given = Entry::query()->select('id')->whereKey(array_keys($holds));
         $hidden->exceptPosts($given);
 
-        return array_intersect_key($holds, array_flip($given->pluck('id')->all()));
+        return array_intersect_key($holds, $given->get()->keyBy('id')->all());
     }
 
     /**
