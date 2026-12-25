@@ -18,6 +18,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\QueryException;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -450,3 +451,38 @@ it('ends the whole list, as a session that is over, when the sender\'s password 
     'at the first address' => 1,
     'after an address that was refused' => 2,
 ]);
+
+it('makes a new password wait until the list is through, once an address of it was invited', function (): void {
+    Notification::fake();
+    $owner = screensMember('owner');
+    screensMember('viewer');
+    $asked = 0;
+    $waited = null;
+
+    app(Tenancy::class)->enter(1, function () use ($owner, &$asked, &$waited): void {
+        $page = Livewire::actingAs($owner->fresh())
+            ->test(Index::class)
+            ->set('inviteEmail', 'mot@example.test, hai@example.test')
+            ->set('inviteRoles', ['viewer']);
+        DB::connection('pgsql')->beforeExecuting(function (string $sql) use ($owner, &$asked, &$waited): void {
+            if (preg_match('/ from "users" where .* for share$/', $sql) !== 1 || ++$asked !== 2) {
+                return;
+            }
+            $elsewhere = DB::connection('pgsql_admin');
+            $elsewhere->statement("set lock_timeout = '300ms'");
+            try {
+                $elsewhere->table('users')->where('id', $owner->id)->update(['password' => Hash::make('mat-khau-khac-13579')]);
+            } catch (QueryException $e) {
+                $waited = $e->getCode();
+            } finally {
+                $elsewhere->statement('reset lock_timeout');
+            }
+        });
+
+        $page->call('sendInvites')->assertHasNoErrors();
+        expect(Invitation::query()->orderBy('id')->pluck('email')->all())->toBe(['mot@example.test', 'hai@example.test']);
+    });
+
+    expect([$asked, $waited])->toBe([2, '55P03']);
+    Notification::assertSentOnDemandTimes(MemberInvitationNotification::class, 2);
+});

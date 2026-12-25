@@ -56,6 +56,9 @@ use Illuminate\Support\Str;
  * website's invitation lock, the roles given, the invitation row. Whoever changes an account (taking it
  * back, a new password) holds its users row and waits for none of the others; an accept holds the
  * invitation lock and waits for no users row an inviter shares.
+ * One request that also saves the member list's own choices writes that users row before the call
+ * (Users\Index::updated): beside another invitation of the same account PostgreSQL may end one of the two,
+ * which is then rolled back whole and mails nothing.
  *
  * Returns the plain token for the caller that owns mail delivery; only its hash is stored.
  */
