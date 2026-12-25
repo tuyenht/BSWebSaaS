@@ -181,7 +181,14 @@ it('saves the new values and refuses forged ones', function (string $type, array
 })->with([
     ['product_grid', ['featured_only' => true, 'on_sale_only' => false, 'sort' => 'price_desc', 'offset' => 20], true],
     ['entry_grid', ['include_children' => true, 'has_cover' => true, 'sort' => 'oldest'], true],
+    ['product_grid', ['sort' => 'featured', 'out_of_stock' => 'last'], true],
+    ['product_grid', ['sort' => 'title', 'out_of_stock' => 'hide'], true],
+    ['entry_grid', ['sort' => 'title'], true],
     ['product_grid', ['featured_only' => 'yes'], false],
+    ['product_grid', ['out_of_stock' => 'gone'], false],
+    ['product_grid', ['sort' => 'position'], false],
+    ['entry_grid', ['sort' => 'position'], false],
+    ['entry_grid', ['sort' => 'featured'], false],
     ['product_grid', ['offset' => 21], false],
     ['entry_grid', ['sort' => 'price_asc'], false],
     ['entry_grid', ['include_children' => 1], false],
@@ -192,7 +199,81 @@ it('keeps the source fields of both blocks in the order the panel asks them', fu
         $registry = app(ComponentRegistry::class);
         $src = static fn (string $type): array => array_column(FieldGroups::build(['type' => $type, 'props' => []], $registry->schemaFor($type), 'vi'), 'places', 'key')['src'];
 
-        expect($src('product_grid'))->toBe(['source', 'taxonomy_key', 'product_keys', 'featured_only', 'on_sale_only', 'sort', 'limit', 'offset'])
+        expect($src('product_grid'))->toBe(['source', 'taxonomy_key', 'product_keys', 'featured_only', 'on_sale_only', 'out_of_stock', 'sort', 'limit', 'offset'])
             ->and($src('entry_grid'))->toBe(['source', 'entry_keys', 'taxonomy_key', 'include_children', 'has_cover', 'sort', 'limit', 'offset']);
     });
 });
+
+/**
+ * The three choices about products that are out of stock: value => chosen. Empty when the panel draws none.
+ *
+ * @return array<string, bool>
+ */
+function blfStock(Testable $c): array
+{
+    preg_match_all('/<input type="radio"[^>]*name="pb-ls-0"[^>]*>/', $c->html(), $found);
+    $choices = [];
+    foreach ($found[0] as $input) {
+        preg_match('/value="([a-z]+)"/', $input, $value);
+        $choices[$value[1] ?? ''] = preg_match('/\schecked[\s=>]/', $input) === 1;
+    }
+
+    return $choices;
+}
+
+it('asks what to do with products that are out of stock where the website lists them', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        blfCommerce();
+        $c = blfBuilder('product_grid', []);
+        $html = $c->html();
+        expect(blfStock($c))->toBe(['show' => true, 'last' => false, 'hide' => false])
+            // one group of radios with a name: a single stop of the Tab key, the arrows move in it
+            ->and($html)->toMatch('/<fieldset[^>]*role="radiogroup"[^>]*aria-labelledby="pb-ls-0-label"/')
+            ->and($html)->toContain('Sản phẩm đã hết hàng')->toContain('Vẫn hiện')->toContain('Xếp cuối')->toContain('Ẩn đi')
+            ->and(strpos($html, 'id="pb-lf-0-on_sale_only"'))->toBeLessThan((int) strpos($html, 'id="pb-ls-0-label"'))
+            ->and(strpos($html, 'id="pb-ls-0-label"'))->toBeLessThan((int) strpos($html, 'id="pb-lo-0-label"'));
+
+        $c->set('blocks.0.props.out_of_stock', 'last')->assertHasNoErrors();
+        expect(blfStock($c))->toBe(['show' => false, 'last' => true, 'hide' => false]);
+        $c->set('blocks.0.props.source', 'picked');
+        expect(blfStock($c))->toBe([])->and($c->get('blocks.0.props'))->toHaveKey('out_of_stock', 'last');
+
+        // nothing left once they are hidden: the choice is why
+        blfBuilder('product_grid', ['out_of_stock' => 'hide'])->assertSee(__('entries.disp_state_empty_note'));
+        blfBuilder('product_grid', ['out_of_stock' => 'last'])->assertDontSee(__('entries.disp_state_empty_note'));
+    });
+});
+
+it('asks nothing about stock where the website has decided: one line when it hides them, none when it shows no stock', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $line = __('entries.pb.out_of_stock_site');
+        $c = blfBuilder('product_grid', ['out_of_stock' => 'hide'])->assertDontSee($line)->assertDontSee(__('entries.disp_state_empty_note'));
+        expect(blfStock($c))->toBe([]);
+
+        blfCommerce();
+        SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'display'], ['value' => ['out_of_stock' => 'hide']]);
+    });
+    app()->forgetScopedInstances();
+    app(Tenancy::class)->enter(1, function (): void {
+        $line = __('entries.pb.out_of_stock_site');
+        $c = blfBuilder('product_grid', ['out_of_stock' => 'last'])->assertSee($line);
+        expect(blfStock($c))->toBe([]);
+        blfBuilder('product_grid', ['source' => 'picked'])->assertDontSee($line);
+    });
+});
+
+it('says the order of the list in its source\'s sentence and in the closed group', function (string $type, array $props, string $hint, string $order): void {
+    app(Tenancy::class)->enter(1, function () use ($type, $props, $hint, $order): void {
+        $props += ['taxonomy_key' => blfCategory()];
+        blfBuilder($type, $props)->assertSee(__($hint));
+        $groups = FieldGroups::build(['type' => $type, 'props' => $props], app(ComponentRegistry::class)->schemaFor($type), 'vi');
+
+        expect(__($hint))->not->toBe($hint)->and(array_column($groups, 'summary', 'key')['src'])->toEndWith(' · '.$order);
+    });
+})->with([
+    'featured first' => ['product_grid', ['sort' => 'featured'], 'entries.pb.src_hint_latest_featured', 'nổi bật trước'],
+    'products by name' => ['product_grid', ['sort' => 'title'], 'entries.pb.src_hint_latest_title', 'A→Z'],
+    'a category, featured first' => ['product_grid', ['sort' => 'featured', 'source' => 'category'], 'entries.pb.src_hint_category_featured', 'nổi bật trước'],
+    'a category by name' => ['product_grid', ['sort' => 'title', 'source' => 'category'], 'entries.pb.src_hint_category_title', 'A→Z'],
+    'articles by title' => ['entry_grid', ['sort' => 'title'], 'entries.pb.src_hint_posts_category_title', 'A→Z'],
+]);

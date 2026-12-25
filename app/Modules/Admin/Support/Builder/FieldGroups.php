@@ -43,13 +43,13 @@ final class FieldGroups
     ];
 
     /** The props that say where a block's content comes from. */
-    private const array SOURCE = ['taxonomy_key', 'taxonomy_slug', 'limit', 'sort', 'form_key', 'source', 'product_keys', 'entry_keys', 'offset', 'include_children', 'has_cover', 'featured_only', 'on_sale_only'];
+    private const array SOURCE = ['taxonomy_key', 'taxonomy_slug', 'limit', 'sort', 'form_key', 'source', 'product_keys', 'entry_keys', 'offset', 'include_children', 'has_cover', 'featured_only', 'on_sale_only', 'out_of_stock'];
 
     /** Wording the page has a default for (or does without): board 27's «more» fields. */
     private const array EXTRA = ['address_label', 'phone_label', 'email_label', 'zalo_label', 'link_label', 'count_label', 'empty_text'];
 
     /** The order a product grid asks its source in, as an article grid does. */
-    private const array PRODUCT_SOURCE_ORDER = ['source', 'taxonomy_key', 'product_keys', 'featured_only', 'on_sale_only', 'sort', 'limit', 'offset'];
+    private const array PRODUCT_SOURCE_ORDER = ['source', 'taxonomy_key', 'product_keys', 'featured_only', 'on_sale_only', 'out_of_stock', 'sort', 'limit', 'offset'];
 
     /** The props of a place to reach someone. */
     private const array CONTACT = ['address', 'phone', 'email', 'map_embed'];

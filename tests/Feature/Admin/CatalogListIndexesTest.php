@@ -117,6 +117,13 @@ it('defines each index of the products list as measured', function (string $inde
     'the Trash by deletion time' => ['products_trash_idx', '(site_id, deleted_at NULLS FIRST, id) WHERE (deleted_at IS NOT NULL)'],
 ]);
 
+it('defines the index on the names of products as measured', function (): void {
+    $row = DB::selectOne("select pg_get_indexdef(indexrelid) as def, indisvalid as valid from pg_index where indexrelid = to_regclass('product_translations_name_icu_idx')");
+
+    expect($row?->valid)->toBeTrue()
+        ->and($row->def)->toBe('CREATE INDEX product_translations_name_icu_idx ON public.product_translations USING btree (site_id, locale, name COLLATE "vi-VN-x-icu", product_id)');
+});
+
 it('plans the first page of each group on its index', function (array $params, string $index): void {
     app(Tenancy::class)->enter(1, function () use ($params, $index): void {
         ['sql' => $sql, 'bindings' => $bindings] = productPageQuery($params);
@@ -174,9 +181,9 @@ it('plans the nightly purge of the Trash on the Trash index', function (): void 
     });
 });
 
-it('plans the lists of a product block that follow the price on the two price indexes', function (): void {
+it('plans the lists of a product block on the index of their order, one walk for each part', function (): void {
     $admin = DB::connection('pgsql_admin');
-    $admin->statement("update products set published_at = created_at, sale_price = case when id % 99 = 0 then price / 2 end, sale_ends_at = case when id % 198 = 0 then timestamptz '2027-06-01 00:00:00+00' end");
+    $admin->statement("update products set published_at = created_at, is_featured = id % 4 < 2, stock = case when id % 2 = 0 then 0 end, sale_price = case when id % 99 = 0 then price / 2 end, sale_ends_at = case when id % 198 = 0 then timestamptz '2027-06-01 00:00:00+00' end");
     // the block lists products that have a name and an address in the page's language
     $admin->statement("insert into product_translations (site_id, product_id, locale, name, slug, created_at, updated_at) select site_id, id, 'vi', 'SP ' || id, 'sp-' || id, now(), now() from products");
     $admin->statement("insert into routes (site_id, locale, path, product_id, created_at, updated_at) select site_id, 'vi', '/sp-' || id, id, now(), now() from products");
@@ -201,6 +208,12 @@ it('plans the lists of a product block that follow the price on the two price in
 
         // by price: the products at their own price and those without one; by sale price: those on sale and the next change
         expect($plans(['sort' => 'price_asc']))->toMatchArray(['products_live_price_idx' => 2, 'products_live_sale_price_idx' => 2])
-            ->and($plans(['sort' => 'price_asc', 'on_sale_only' => true]))->toMatchArray(['products_live_sale_price_idx' => 2]);
+            ->and($plans(['sort' => 'price_asc', 'on_sale_only' => true]))->toMatchArray(['products_live_sale_price_idx' => 2])
+            // by name: one walk of the names, and one more for the products out of stock
+            ->and($plans(['sort' => 'title']))->toMatchArray(['product_translations_name_icu_idx' => 1])
+            ->and($plans(['sort' => 'title', 'out_of_stock' => 'last']))->toMatchArray(['product_translations_name_icu_idx' => 2])
+            // by date: the featured and the others; each of those in stock and out of it
+            ->and($plans(['sort' => 'featured']))->toMatchArray(['products_site_id_status_published_at_id_index' => 2])
+            ->and($plans(['sort' => 'featured', 'out_of_stock' => 'last']))->toMatchArray(['products_site_id_status_published_at_id_index' => 4]);
     });
 });

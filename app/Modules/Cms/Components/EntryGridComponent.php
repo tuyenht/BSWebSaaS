@@ -33,7 +33,7 @@ use Illuminate\Support\Facades\DB;
  * block saved before the key existed names it by its localized slug, `taxonomy_slug`), or of posts picked
  * by hand (`source: picked`, `entry_keys`, in that order). A category list can take in the posts of the
  * categories below it (`include_children`), hold only those with a cover (`has_cover`), start from the oldest
- * (`sort`) and skip its first `offset` posts. No index holds "has a cover": a website above about 50,000 posts
+ * or go by title (`sort`) and skip its first `offset` posts. No index holds "has a cover": a website above about 50,000 posts
  * of which few have one is the moment to add a partial index for it.
  * Rendered as rich cards (image / title / short outcome / sector). Like LatestPostsComponent
  * it pulls from a different object than the page and is auto-scoped to the current site (RLS);
@@ -157,9 +157,8 @@ final readonly class EntryGridComponent implements Component
             return ['props' => $props, 'items' => [], 'variant' => $variant, 'display' => null, 'tabs' => $tabs, 'cardParts' => ListDisplay::cardParts('entry_grid', $props)];
         }
 
-        $items = $closed ? new EloquentCollection : $this->posts($this->branch($taxonomyId, $props), $locale, $props)
+        $items = $closed ? new EloquentCollection : $this->ordered($this->branch($taxonomyId, $props), $locale, $props)
             ->with(['translations', 'routes', 'sectors.translations'])
-            ->orderByRaw(self::order($props))
             ->when($offset > 0, static fn (Builder $query) => $query->offset($offset))
             // A block with the display group reads one row more than it shows: that row is how "view
             // all" learns there is more, with no COUNT(*).
@@ -370,17 +369,50 @@ final readonly class EntryGridComponent implements Component
     }
 
     /**
-     * The order of the block's posts, a walk of the posts list index either way: posts without a date are last,
-     * or first from the oldest.
+     * The order of the block's posts, a walk of an index each: by date, posts without one last, or first from the
+     * oldest; by title in the page's language (inLanguage()), in the order of the Vietnamese alphabet.
      *
      * @param  array<array-key, mixed>  $props
      * @return literal-string
      */
     private static function order(array $props): string
     {
-        return SectionProps::choice($props, 'sort', SectionProps::ENTRY_SORTS) === 'oldest'
-            ? 'entries.published_at ASC NULLS FIRST, entries.id ASC'
-            : 'entries.published_at DESC NULLS LAST, entries.id DESC';
+        return match (SectionProps::choice($props, 'sort', SectionProps::ENTRY_SORTS)) {
+            'oldest' => 'entries.published_at ASC NULLS FIRST, entries.id ASC',
+            'title' => 'version.title COLLATE "vi-VN-x-icu" ASC, entries.id ASC',
+            default => 'entries.published_at DESC NULLS LAST, entries.id DESC',
+        };
+    }
+
+    /**
+     * Keeps the posts published in this language. An order by title joins the version it reads (`version`, at most
+     * one a post), which asks the same thing.
+     *
+     * @param  Builder<Entry>  $posts
+     * @param  array<array-key, mixed>  $props
+     */
+    private static function inLanguage(Builder $posts, string $locale, array $props): void
+    {
+        if (SectionProps::choice($props, 'sort', SectionProps::ENTRY_SORTS) !== 'title') {
+            app(PostsInLanguage::class)->only($posts, $locale);
+
+            return;
+        }
+        $versions = self::publishedVersion(EntryTranslation::query())->where('entry_translations.locale', $locale)
+            ->select(['entry_translations.entry_id', 'entry_translations.title']);
+        $posts->joinSub($versions, 'version', 'version.entry_id', '=', 'entries.id');
+    }
+
+    /**
+     * The posts of a list in the block's order.
+     *
+     * @param  int|list<int>  $taxonomyIds
+     * @param  array<array-key, mixed>  $props
+     * @return Builder<Entry>
+     */
+    private function ordered(int|array $taxonomyIds, string $locale, array $props): Builder
+    {
+        return $this->posts($taxonomyIds, $locale, $props)->select('entries.*')->orderByRaw(self::order($props));
     }
 
     /**
@@ -505,7 +537,7 @@ final readonly class EntryGridComponent implements Component
     {
         return $this->published()
             ->tap(static fn (Builder $query) => self::narrow($query, $props))
-            ->tap(static fn (Builder $query) => app(PostsInLanguage::class)->only($query, $locale))
+            ->tap(static fn (Builder $query) => self::inLanguage($query, $locale, $props))
             ->whereHas('taxonomies', fn (Builder $query) => $query->whereKey($taxonomyIds));
     }
 
@@ -662,9 +694,8 @@ final readonly class EntryGridComponent implements Component
         $ids = [$taxonomyId, ...array_keys($below)];
         $branch = fn (): Builder => $this->posts($ids, $locale, $props);
 
-        $entries = $branch()
+        $entries = $this->ordered($ids, $locale, $props)
             ->with(['translations', 'routes', 'taxonomies:id'])
-            ->orderByRaw(self::order($props))
             ->when($offset > 0, static fn (Builder $query) => $query->offset($offset))
             ->limit($limit)
             ->get();
@@ -731,7 +762,7 @@ final readonly class EntryGridComponent implements Component
 
     /**
      * The tabs of the block: the published sub-categories of the block's category, in their own order,
-     * each with its newest posts as cards. Three reads for the whole block, never one per tab: the
+     * each with its first posts as cards. Three reads for the whole block, never one per tab: the
      * sub-categories (with their names in the page language), the ranked posts of all of them
      * (ROW_NUMBER per sub-category, one row more than shown so a tab learns it has more without a
      * COUNT), and the posts themselves with their eager loads. "Has posts" is read from the ranked
@@ -795,8 +826,8 @@ final readonly class EntryGridComponent implements Component
     }
 
     /**
-     * The newest posts of each sub-category published in this language after its first $offset, at most $rows per sub-category: category id →
-     * post ids, newest first. One query. A post in two sub-categories is in both lists. The single
+     * The first posts, in the block's order, of each sub-category published in this language after its first $offset, at most $rows per sub-category: category id →
+     * post ids, in that order. One query. A post in two sub-categories is in both lists. The single
      * place that decides which posts a tab may show (a later condition, such as "not expired", is added here).
      *
      * @param  list<int>  $taxonomyIds
@@ -807,7 +838,7 @@ final readonly class EntryGridComponent implements Component
     {
         $posts = $this->published()
             ->tap(static fn (Builder $query) => self::narrow($query, $props))
-            ->tap(static fn (Builder $query) => app(PostsInLanguage::class)->only($query, $locale))
+            ->tap(static fn (Builder $query) => self::inLanguage($query, $locale, $props))
             ->join('entry_taxonomies', 'entry_taxonomies.entry_id', '=', 'entries.id')
             ->whereIn('entry_taxonomies.taxonomy_id', $taxonomyIds)
             ->select(['entries.id as entry_id', 'entry_taxonomies.taxonomy_id'])

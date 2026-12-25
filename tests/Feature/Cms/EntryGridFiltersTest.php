@@ -3,6 +3,7 @@
 use App\Modules\Admin\Support\Builder\ListCount;
 use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\EntryCover;
@@ -266,5 +267,48 @@ it('reads the categories below in one statement and nothing more', function (): 
 
         expect($count(['has_cover' => false, 'sort' => 'oldest', 'offset' => 1]))->toBe($plain)
             ->and($count(['include_children' => true]))->toBe($plain + 1);
+    });
+});
+
+it('goes by title in the page\'s language and the Vietnamese alphabet, one after the other for the same title', function (): void {
+    $category = app(Tenancy::class)->enter(1, function (): Taxonomy {
+        ['root' => $root] = egfTree();
+        $titles = [1 => 'Đa 1', 2 => 'Da 2', 3 => 'Ưng 3', 5 => 'Ân 5', 6 => 'Ăn 6'];
+        foreach ($titles as $n => $title) {
+            EntryTranslation::query()->where('slug', "egf-{$n}")->update(['title' => $title]);
+        }
+        egfPost(7, $root)->translations()->update(['title' => 'Da']);
+        egfPost(8, $root)->translations()->update(['title' => 'Da']);
+        egfPost(9, $root, locale: 'en');
+        egfPost(10, $root)->translations()->update(['title' => 'A', 'status' => 'draft']);
+
+        return $root;
+    });
+    app(Tenancy::class)->enter(1, function () use ($category): void {
+        $all = ['taxonomy_key' => $category->ulid, 'include_children' => true, 'sort' => 'title'];
+        $slugs = static fn (array $props, string $variant): array => array_map(
+            static fn (array $item): int => (int) Str::afterLast($item['url'], '-'),
+            app(EntryGridComponent::class)->data($props + ['variant' => $variant, 'limit' => 10, 'locale' => 'vi'])['items'],
+        );
+        foreach (['list', 'news-cards', 'job'] as $variant) {
+            expect($slugs($all, $variant))->toBe([6, 5, 7, 8, 2, 1, 3])
+                ->and($slugs(['offset' => 2, 'limit' => 3] + $all, $variant))->toBe([7, 8, 2]);
+        }
+        expect(app(ListCount::class)->of('entry_grid', $all + ['limit' => 10], 'vi'))->toBe(7);
+    });
+});
+
+it('orders the posts of each tab by title', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $root = egfCategory('goc');
+        foreach (['mot' => [1 => 'Đa', 2 => 'Da', 3 => 'Ăn'], 'hai' => [4 => 'B', 5 => 'A']] as $slug => $posts) {
+            $child = egfCategory($slug, $root, $slug === 'mot' ? 0 : 1);
+            foreach ($posts as $n => $title) {
+                egfPost($n, $child)->translations()->update(['title' => $title]);
+            }
+        }
+        $tabs = app(EntryGridComponent::class)->data(['taxonomy_key' => $root->ulid, 'variant' => 'news-cards', 'tabs' => 'auto', 'sort' => 'title', 'limit' => 2, 'locale' => 'vi'])['tabs'];
+
+        expect(array_map(static fn (array $tab): array => array_column($tab['items'], 'title'), $tabs))->toBe([['Ăn', 'Da'], ['A', 'B']]);
     });
 });

@@ -37,8 +37,9 @@ use Illuminate\Database\Query\JoinClause;
  * What a card shows of price and stock, and whether a product out of stock is listed, is CatalogMode's
  * answer, resolved per render (this object is registered once and outlives the request).
  *
- * The newest products and a category's can be narrowed (featured, on sale), ordered by price and started
- * after the first `offset`. "On sale" and "price" are what offer() shows a visitor: on a website that
+ * The newest products and a category's can be narrowed (featured, on sale), put in order (by date, by price,
+ * the featured ones first, by name in the page's language), have those out of stock last or left out
+ * (`out_of_stock`), and started after the first `offset`. "On sale" and "price" are what offer() shows a visitor: on a website that
  * shows no price nothing is on sale, and an order by price is the newest first.
  */
 final readonly class ProductGridComponent implements Component, DrawsPickedList
@@ -48,6 +49,9 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
 
     /** The widths a card photo offers through srcset. */
     private const array CARD_SRCSET_WIDTHS = [320, 640, 768, 960, 1280];
+
+    /** Names in the order of the Vietnamese alphabet, as the index on them holds it. */
+    private const string NAME_ORDER = 'collate "vi-VN-x-icu"';
 
     public function __construct(private MediaUrlResolver $media) {}
 
@@ -75,6 +79,7 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
             'offset' => ['type' => 'int', 'default' => 0, 'min' => 0, 'max' => SectionProps::LIST_OFFSET_MAX],
             'featured_only' => ['type' => 'bool'],
             'on_sale_only' => ['type' => 'bool'],
+            'out_of_stock' => ['type' => 'enum', 'options' => SectionProps::PRODUCT_OUT_OF_STOCK, 'default' => 'show'],
             // What a card shows (ListDisplay::cardParts). No starter value: saved only when ticked.
             'show_image' => ['type' => 'bool'],
             'show_price' => ['type' => 'bool'],
@@ -140,15 +145,15 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
 
         $parts = ListDisplay::cardParts('product_grid', $props);
         if ($variant === 'overlay') {
-            return ['props' => $props, 'items' => $this->cards($products, $locale, $parts), 'variant' => $variant, 'display' => $display, 'cardParts' => $parts];
+            return ['props' => $props, 'items' => $this->cards($products, $locale, $parts, $now), 'variant' => $variant, 'display' => $display, 'cardParts' => $parts];
         }
 
         $mode = app(CatalogMode::class);
-        $items = $products->map(function (Product $product) use ($locale, $mode, $parts): array {
+        $items = $products->map(function (Product $product) use ($locale, $mode, $parts, $now): array {
             $translation = $product->translationFor($locale);
             $media = $product->images->first()?->media;
             $image = $media?->storage_key;
-            $offer = self::narrowed($mode->offer($product), $product->price, $parts);
+            $offer = self::narrowed($mode->offer($product, $now), $product->price, $parts);
 
             return [
                 'title' => $translation !== null ? $translation->name : '',
@@ -279,7 +284,7 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
      */
     private function published(): Builder
     {
-        $query = app(CatalogMode::class)->listed(Product::query())->where('status', 'published');
+        $query = app(CatalogMode::class)->listed(Product::query())->where('products.status', 'published');
 
         // as with none published
         return app(PlanWrites::class)->productsShown() ? $query : $query->whereRaw('false');
@@ -311,22 +316,55 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
             $query->where('products.is_featured', true);
         }
 
+        $soldOut = self::soldOut($props);
+        if ($soldOut === 'hide') {
+            $query->whereRaw(CatalogMode::IN_SIGHT);
+        }
+
         $offset = SectionProps::listOffset($props);
         $sort = SectionProps::choice($props, 'sort', SectionProps::PRODUCT_SORTS);
         $onSale = ($props['on_sale_only'] ?? null) === true;
         $prices = app(CatalogMode::class)->showsPrice();
-        if ($prices && in_array($sort, SectionProps::PRICE_SORTS, true)) {
-            return $this->byPrice($query, $sort === 'price_asc' ? 'asc' : 'desc', $onSale, $offset, $rows, $now);
+        if (! $prices && in_array($sort, SectionProps::PRICE_SORTS, true)) {
+            $sort = 'newest';
         }
         if ($onSale) {
             $prices ? $query->whereRaw(...ProductPrice::onSaleSql($now)) : $query->whereRaw('false');
         }
 
-        return ($sort === 'oldest'
-            ? $query->orderBy('published_at')->orderBy('id')
-            : $query->orderByDesc('published_at')->orderByDesc('id'))
-            ->when($offset > 0, static fn (Builder $query) => $query->offset($offset))
-            ->limit($rows);
+        // what comes one after the other, each in the block's order
+        $parts = [$query];
+        if ($soldOut === 'last') {
+            $parts = self::split($parts, CatalogMode::IN_SIGHT);
+        }
+        if ($sort === 'featured') {
+            $parts = self::split($parts, 'products.is_featured');
+        }
+
+        if (count($parts) === 1 && in_array($sort, ['newest', 'oldest'], true)) {
+            return self::walked($query, 'products.published_at', $sort === 'oldest' ? 'asc' : 'desc')
+                ->when($offset > 0, static fn (Builder $query) => $query->offset($offset))
+                ->limit($rows);
+        }
+
+        return $this->inParts($parts, $sort, $locale, $onSale, $offset, $rows, $now);
+    }
+
+    /**
+     * What the block does with products that are out of stock: `show`, `last` or `hide`. Its own choice says nothing
+     * for a hand-picked list, on a website that shows no stock, and on one that leaves them out everywhere.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function soldOut(array $props): string
+    {
+        $choice = SectionProps::choice($props, 'out_of_stock', SectionProps::PRODUCT_OUT_OF_STOCK);
+        if ($choice === 'show' || SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) === 'picked') {
+            return 'show';
+        }
+        $mode = app(CatalogMode::class);
+
+        return $mode->isBrochure() || $mode->hidesOutOfStock() ? 'show' : $choice;
     }
 
     /**
@@ -362,31 +400,94 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
     }
 
     /**
-     * The products of $query by the price a visitor sees, those without a price last. That price depends on the
-     * time, so no index holds it: the products at their own price, those without one and those on sale now are each
-     * read in the order of an index (by price, by sale price), and the first rows of the three are put together.
+     * Each part in two: its products $first holds for, then the others.
      *
-     * @param  Builder<Product>  $query
-     * @param  'asc'|'desc'  $direction
-     * @return Builder<Product>
+     * @param  list<Builder<Product>>  $parts
+     * @param  literal-string  $first  never null
+     * @return list<Builder<Product>>
      */
-    private function byPrice(Builder $query, string $direction, bool $onSale, int $offset, int $rows, CarbonImmutable $now): Builder
+    private static function split(array $parts, string $first): array
     {
-        [$sale, $bindings] = ProductPrice::onSaleSql($now);
-        $first = static fn (Builder $part, string $price): QueryBuilder => $part->select(['products.id', "products.{$price} as shown"])
-            ->orderBy("products.{$price}", $direction)->orderBy('products.id', $direction)->limit($offset + $rows)->toBase();
-
-        $priced = $first((clone $query)->whereRaw($sale, $bindings), 'sale_price');
-        if (! $onSale) {
-            $priced->unionAll($first((clone $query)->whereNotNull('products.price')->whereRaw("not {$sale}", $bindings), 'price'))
-                ->unionAll($first((clone $query)->whereNull('products.price'), 'price'));
+        $split = [];
+        foreach ($parts as $part) {
+            array_push($split, (clone $part)->whereRaw($first), (clone $part)->whereRaw("not {$first}"));
         }
 
-        return Product::query()->joinSub($priced, 'priced', 'priced.id', '=', 'products.id')
-            ->orderByRaw($direction === 'asc' ? 'priced.shown asc nulls last' : 'priced.shown desc nulls last')
+        return $split;
+    }
+
+    /**
+     * The first rows of the parts put one after the other, each in the order of $sort. Every part, cut to the rows
+     * the list can reach, is one read that an index can walk; the parts are then ordered by their place, the value
+     * and the id, so the rows skipped are counted over the whole list.
+     *
+     * @param  list<Builder<Product>>  $parts
+     * @return Builder<Product>
+     */
+    private function inParts(array $parts, string $sort, string $locale, bool $onSale, int $offset, int $rows, CarbonImmutable $now): Builder
+    {
+        $byPrice = in_array($sort, SectionProps::PRICE_SORTS, true);
+        $direction = in_array($sort, ['oldest', 'price_asc', 'title'], true) ? 'asc' : 'desc';
+
+        /** @var QueryBuilder|null $placed */
+        $placed = null;
+        foreach ($parts as $place => $part) {
+            foreach ($byPrice ? self::byPrice($part, $onSale, $now) : [[$part, $sort === 'title' ? 'version.name' : 'products.published_at']] as [$read, $value]) {
+                if ($sort === 'title') {
+                    $read->join('product_translations as version', static fn (JoinClause $join) => $join->on('version.product_id', '=', 'products.id')
+                        ->on('version.site_id', '=', 'products.site_id')->where('version.locale', '=', $locale));
+                }
+                $read = self::walked($read->select(['products.id', "{$value} as sorted_by"])->selectRaw('?::int as place', [$place]), $value, $direction)
+                    ->limit($offset + $rows)->toBase();
+                $placed = $placed === null ? $read : $placed->unionAll($read);
+            }
+        }
+
+        $value = $sort === 'title' ? 'placed.sorted_by '.self::NAME_ORDER : 'placed.sorted_by';
+
+        return Product::query()->joinSub($placed ?? Product::query()->toBase(), 'placed', 'placed.id', '=', 'products.id')
+            ->orderBy('placed.place')
+            // products without a price are last either way
+            ->orderByRaw($value.($direction === 'asc' ? ' asc' : ' desc').($byPrice ? ' nulls last' : ''))
             ->orderBy('products.id', $direction)
             ->when($offset > 0, static fn (Builder $query) => $query->offset($offset))
             ->limit($rows);
+    }
+
+    /**
+     * The products of $query in three reads, each with the column that holds the price a visitor sees: those on sale
+     * now, those at their own price and those without one (only the first when the list holds only what is on sale).
+     * That price depends on the time, so no index holds it, but one holds each column.
+     *
+     * @param  Builder<Product>  $query
+     * @return list<array{0: Builder<Product>, 1: literal-string}>
+     */
+    private static function byPrice(Builder $query, bool $onSale, CarbonImmutable $now): array
+    {
+        if ($onSale) {
+            return [[$query, 'products.sale_price']];
+        }
+        [$sale, $bindings] = ProductPrice::onSaleSql($now);
+
+        return [
+            [(clone $query)->whereRaw($sale, $bindings), 'products.sale_price'],
+            [(clone $query)->whereNotNull('products.price')->whereRaw("not {$sale}", $bindings), 'products.price'],
+            [(clone $query)->whereNull('products.price'), 'products.price'],
+        ];
+    }
+
+    /**
+     * A read in the order of one column, ties by id in the same direction: a walk of an index.
+     *
+     * @param  Builder<Product>  $query
+     * @param  literal-string  $column
+     * @param  'asc'|'desc'  $direction
+     * @return Builder<Product>
+     */
+    private static function walked(Builder $query, string $column, string $direction): Builder
+    {
+        return ($column === 'version.name' ? $query->orderByRaw($column.' '.self::NAME_ORDER) : $query->orderBy($column, $direction))
+            ->orderBy('products.id', $direction);
     }
 
     /**
@@ -401,8 +502,9 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
     }
 
     /**
-     * The next moment after $now a sale of the published products the block chooses from (its category's, else the website's)
-     * starts or ends (`next_change`, null for none). Reads only products that have a sale price, by their index.
+     * The next moment a sale of the published products the block chooses from (its category's, else the website's)
+     * starts (after $now) or ends (at $now or after: a sale holds up to and with its last moment), as `next_change`,
+     * null for none. Reads only products that have a sale price, by their index.
      *
      * @return Builder<Product>
      */
@@ -414,8 +516,8 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
             ->tap(static fn (Builder $query) => self::inCategory($query, $source, $category))
             ->whereNotNull('products.sale_price')
             ->whereColumn('products.sale_price', '<', 'products.price')
-            ->where(static fn (Builder $query) => $query->whereRaw('products.sale_starts_at > ?::timestamptz', [$after])->orWhereRaw('products.sale_ends_at > ?::timestamptz', [$after]))
-            ->selectRaw('min(least(case when products.sale_starts_at > ?::timestamptz then products.sale_starts_at end, case when products.sale_ends_at > ?::timestamptz then products.sale_ends_at end)) as next_change', [$after, $after]);
+            ->where(static fn (Builder $query) => $query->whereRaw('products.sale_starts_at > ?::timestamptz', [$after])->orWhereRaw('products.sale_ends_at >= ?::timestamptz', [$after]))
+            ->selectRaw('min(least(case when products.sale_starts_at > ?::timestamptz then products.sale_starts_at end, case when products.sale_ends_at >= ?::timestamptz then products.sale_ends_at end)) as next_change', [$after, $after]);
     }
 
     /** The public address of the product read with its `version_path`. */
@@ -431,7 +533,7 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
      * @param  array<string, bool>  $parts
      * @return list<array{title: string, url: string, image: string, srcset: string|null, icon: string, excerpt: string, date: string, datetime: string, label: string, offer?: array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string, off?: int}}>
      */
-    private function cards(iterable $products, string $locale, array $parts): array
+    private function cards(iterable $products, string $locale, array $parts, CarbonImmutable $now): array
     {
         $mode = app(CatalogMode::class);
         $cards = [];
@@ -440,7 +542,7 @@ final readonly class ProductGridComponent implements Component, DrawsPickedList
             $media = $product->images->first()?->media;
             $key = $media?->storage_key;
             $category = $product->primaryCategory();
-            $offer = self::narrowed($mode->offer($product), $product->price, $parts);
+            $offer = self::narrowed($mode->offer($product, $now), $product->price, $parts);
 
             $cards[] = [
                 'title' => $translation !== null ? $translation->name : '',
