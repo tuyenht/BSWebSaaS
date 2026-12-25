@@ -175,9 +175,10 @@ it('keeps the logo and a way home in the topbar at every width when the member h
     $operator = User::factory()->create();
     app(PlatformAccess::class)->onPlatform(function () use ($operator): void {
         $operator->assignRole('billing');
-        // billing's two screens are Khách hàng and Gói & tính năng: take both away
+        // billing's screens are Khách hàng, Gói & tính năng with its price board, and Điều phối AI: take them away
         $operator->roles()->firstOrFail()->revokePermissionTo('platform.tenants.view');
         $operator->roles()->firstOrFail()->revokePermissionTo('platform.billing.manage');
+        $operator->roles()->firstOrFail()->revokePermissionTo('platform.ai.view');
     });
     app(PermissionRegistrar::class)->forgetCachedPermissions();
     app(PlatformAccess::class)->forgetMemo();
