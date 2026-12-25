@@ -1,6 +1,8 @@
 @props([
     // The form's field names (Livewire properties). `excerpt` null = this form has no short description.
     'excerpt' => null,
+    // whether the short description holds a text of «Trợ lý viết bài» that can be taken back (PutsAiDraftIntoForm)
+    'aiUndo' => false,
     'titleModel' => 'seoTitle',
     'descriptionModel' => 'seoDescription',
     // The page's own title: the preview shows it while the Google title is empty.
@@ -78,6 +80,9 @@
                     <span x-text="excerptMeter.text"></span>
                 </span>
             </div>
+            @if ($aiUndo)
+                <x-bs-admin::ai-undo part="excerpt" :to="$id.'-excerpt'" class="mb-1.5" />
+            @endif
             <textarea id="{{ $id }}-excerpt" wire:model="{{ $excerpt }}" @readonly($readonly) rows="3" maxlength="{{ SeoFields::hardCap('excerpt') }}" lang="{{ $locale }}"
                       placeholder="{{ __($kind === 'post' ? 'admin.seo.excerpt_placeholder_post' : 'admin.seo.excerpt_placeholder_page') }}"
                       aria-describedby="{{ $id }}-excerpt-c {{ $id }}-excerpt-h @error($excerpt) {{ $id }}-excerpt-e @enderror" @error($excerpt) aria-invalid="true" @enderror
