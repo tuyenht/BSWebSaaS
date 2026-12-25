@@ -652,7 +652,7 @@ describe('products in a plan without them', function (): void {
         };
 
         $list()->assertSeeHtml($preview)->assertDontSee(__('catalog.view_on_site'));
-        $form()->assertViewHas('publicUrl', null)->assertDontSee(__('catalog.view_on_site'))->assertSeeHtml('data-opens="0"');
+        $form()->assertViewHas('publicUrl', fn (mixed $value): bool => $value === null)->assertDontSee(__('catalog.view_on_site'))->assertSeeHtml('data-opens="0"');
         expect($linked($form()->html()))->toBeFalse();
 
         config(['tenancy.writes_by_plan' => false]);
