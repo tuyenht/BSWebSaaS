@@ -14,10 +14,12 @@ use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
 use App\Modules\Admin\Livewire\Concerns\PutsAiDraftIntoForm;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
+use App\Modules\Admin\Livewire\Concerns\SuggestsSeoInWriter;
 use App\Modules\Admin\Livewire\Concerns\SuggestsSeoPair;
 use App\Modules\Admin\Livewire\Concerns\TranslatesPageCode;
 use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Support\Ai\AiTranslatable;
 use App\Modules\Admin\Support\Builder\ClientLayout;
 use App\Modules\Admin\Support\Builder\PreflightPanel;
@@ -193,6 +195,7 @@ final class Editor extends Component
     use PutsAiDraftIntoForm;
     use ShowsEntryRevisions;
     use StartsPageFromTemplate;
+    use SuggestsSeoInWriter;
     use SuggestsSeoPair;
     use TranslatesPageCode;
     use TranslatesWithAi;
@@ -793,7 +796,10 @@ final class Editor extends Component
 
             // New entry: take the type (and a default category for posts) from the
             // content_section the admin came from (?section=…); default to a page.
-            $contentSection = $this->resolveSection($section ?? request()->query('section'));
+            $asked = $section ?? request()->query('section');
+            $asked = is_string($asked) && $asked !== '' ? $asked : null;
+            $contentSection = $this->resolveSection($asked);
+            app(MenuPlace::class)->put($asked, MenuPlace::CREATE);
             $this->type = $contentSection instanceof ContentSection ? ($contentSection->entry_type ?? 'page') : 'page';
             $this->categoryId = $this->type === 'post' && $contentSection instanceof ContentSection && $contentSection->taxonomy_id !== null
                 ? $this->defaultCategory($contentSection)
@@ -884,6 +890,7 @@ final class Editor extends Component
         }
         $this->address = $this->previewAddress($entry, $category);
         $this->placeInList($this->type === 'post' ? $this->sectionOf($category) : null);
+        app(MenuPlace::class)->put($this->type === 'post' ? (string) $this->sectionKey : null, MenuPlace::LISTING);
         $this->looseHome = $this->type === 'post' && $liveCategories !== [] && $this->sectionKeyOf($this->choices(), $liveCategories[0]) === null;
         // A save that changes no shared field leaves the entry row alone: this language's own row
         // carries when it was last saved.
@@ -2101,7 +2108,7 @@ final class Editor extends Component
             $split[$i >= $place ? $i + count($new) : $i] = $on;
         }
         $this->lookSplit = $split;
-        $this->closeProductSearch();
+        $this->closePickSearch();
         $this->openBlock = $place;
 
         return $place;
@@ -2267,7 +2274,7 @@ final class Editor extends Component
             $this->blocks = [];
             $this->openBlock = null;
             $this->lookSplit = [];
-            $this->closeProductSearch();
+            $this->closePickSearch();
             $this->bodyHtml = $text['html'];
             $this->proseLook = $text['look'];
             $this->proseHead = $text['head'];
@@ -2318,7 +2325,7 @@ final class Editor extends Component
             $this->openLayout($layout);
         }
         $this->lookSplit = [];
-        $this->closeProductSearch();
+        $this->closePickSearch();
         $this->resetErrorBag(['blocks', 'bodyHtml']);
         if ($this->prose) {
             // the writing area shows the text put back; it starts if it was not on the page
@@ -2380,7 +2387,7 @@ final class Editor extends Component
         array_splice($blocks, $index, 1);
         $this->blocks = $blocks;
         $this->lookSplit = [];
-        $this->closeProductSearch();
+        $this->closePickSearch();
         // a page that was full has room again: the reason it was refused goes
         $this->resetErrorBag('blocks');
         if ($this->openBlock !== null) {
@@ -3835,7 +3842,7 @@ final class Editor extends Component
         $this->saveFailed = false;
         // A language with no saved version yet loads nothing back: start from an empty form.
         $preset = $this->ulid === null ? $this->parentLoaded : null;
-        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'productQuery', 'productOpen', 'openBlock',
+        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'productQuery', 'productOpen', 'entryQuery', 'entryOpen', 'openBlock',
             'transitionNote', 'assignTo', 'showImagePicker', 'blockImagePickerPath', 'coverToast', 'coverUndo', 'stale', 'overwrite',
             'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'kindHome', 'pageKind', 'pageKindLoaded', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
         $this->mount($this->ulid, $this->sectionKey, $this->locale, $preset);
@@ -4374,12 +4381,25 @@ final class Editor extends Component
     /** The list this entry belongs to: a post's content section, the pages list for a page. */
     private function placeInList(?ContentSection $section): void
     {
+        // no list named yet: the form is only opening, and the page draws its own menu
+        $moved = $this->listLabel !== '' && $this->sectionKey !== $section?->key;
         $this->sectionKey = $section?->key;
+        if ($moved) {
+            $this->markList();
+        }
         $this->listLabel = match (true) {
             $section instanceof ContentSection => $section->localizedLabel(),
             $this->type === 'post' => (string) __('section.posts'),
             default => (string) __('section.pages'),
         };
+    }
+
+    /** The page stays while the entry's place in the side menu changes: the menu marks its list now (a page's is the first pages section, as AdminNav reads it). */
+    private function markList(): void
+    {
+        $section = $this->type === 'post' ? $this->sectionKey
+            : ContentSection::query()->where('entry_type', 'page')->orderBy('sort_order')->orderBy('id')->value('key');
+        $this->dispatch(MenuPlace::MOVED, section: Cast::string($section), child: MenuPlace::LISTING);
     }
 
     /**
@@ -6028,6 +6048,7 @@ final class Editor extends Component
             // browser's history) keeps editing this entry instead of starting a second one. The
             // form stays as it is: no new page, the focus and the scroll where they were.
             $this->js('history.replaceState(history.state, "", '.json_encode($this->editUrl($entry)).')');
+            $this->markList();
         }
 
         return $entry;

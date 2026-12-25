@@ -879,13 +879,14 @@ it('keeps the builder preview of the blocks that list the website’s posts and 
     $vFew = $visitor('/mot-lan', $data(3));
     $vTwice = $visitor('/hai-lan', [...$data(3), ...$data(3)]);
 
-    // measured 29/11: the frame 11 / 24 / 24 / 37 (a static block; one of each kind at 3 rows; at 12
-    // rows; two of each), a visitor's page 10 / 23 / 36. Flat in the rows; each of these blocks reads
-    // its own rows (13 for one of each kind), on a visitor's page just the same, so the frame adds
-    // its one read and nothing per block.
-    expect($few)->toBeLessThanOrEqual(24)
+    // measured 25/12: the frame 11 / 23 / 23 / 34 (a static block; one of each kind at 3 rows; at 12
+    // rows; two of each), a visitor's page 10 / 22 / 33. Flat in the rows; each of these blocks reads
+    // its own rows (11 for one of each kind), on a visitor's page just the same, so the frame adds
+    // its one read and nothing per block. How many versions the page's language has is asked once a
+    // request, by the first list of posts, so the second set of blocks costs one read less.
+    expect($few)->toBeLessThanOrEqual(23)
         ->and($many)->toBe($few)
-        ->and($twice - $few)->toBe($few - $static)
+        ->and($twice - $few)->toBe($few - $static - 1)
         ->and($few - $vFew)->toBe($static - $vStatic)
         ->and($twice - $vTwice)->toBe($static - $vStatic);
 });

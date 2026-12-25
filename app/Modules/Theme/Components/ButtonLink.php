@@ -132,6 +132,24 @@ final class ButtonLink
     }
 
     /**
+     * A list block's plain "view all" address that SafeLink::href refuses and the button still opens: a
+     * part of the page, a phone or a mail, drawn as legacy() draws it for every button. Null for any other, and
+     * for a bare `#`, which leads nowhere.
+     */
+    public static function viewAllDirect(mixed $raw): ?string
+    {
+        $value = is_string($raw) ? trim($raw) : '';
+
+        // a part of the page is never an address of one of the site's hostnames: no need to look them up
+        return match (true) {
+            $value === '#' => null,
+            str_starts_with($value, '#') => SafeLink::plain($value),
+            preg_match('/\A(tel|mailto):/i', $value) === 1 => self::legacy($value),
+            default => null,
+        };
+    }
+
+    /**
      * @param  array<array-key, mixed>  $do
      * @return array{href: string, blank: bool, download: bool}|null
      */
@@ -341,6 +359,38 @@ final class ButtonLink
     public static function anchor(string $anchor): ?string
     {
         return preg_match(StyleProps::ANCHOR_PATTERN, $anchor) === 1 ? '#'.$anchor : null;
+    }
+
+    /**
+     * The first phone number of a typed text, which may hold two, a label, a name, an extension or opening
+     * hours. A number of Vietnam is known by its length: a mobile 0 and nine digits, a landline 02 and nine,
+     * 1800/1900 and six or four; its digits may stand apart. A text that begins with a number of another
+     * country gives that one, and any other number ends at «/ , ; |». Nothing known: the text as it is.
+     */
+    public static function firstNumber(string $text): string
+    {
+        if (strlen($text) > 400) {
+            return $text; // no phone field is this long
+        }
+        $apart = '[\s.,/()\-–—]*';
+        $close = '[\s.()\-–—]*';
+        $rest = "(?:2(?:{$apart}\\d){9}|[3-9](?:{$apart}\\d){8})(?!\\d)";
+        $known = "(?:(?:\\+|00){$apart})?8{$apart}4{$apart}(?:0{$apart})?{$rest}|0{$apart}{$rest}"
+            // six digits by themselves, not two of them from the hours after an eight-digit number
+            .'|1[89]00(?:(?:\s*[-–—]\s*\d\d){3}|(?:(?:[\s.]*|[-–—])\d){6})(?!\d|\s*(?:/\s*7(?!\d)|:\d|h(?!\p{L})))'
+            ."|1[89]00(?:{$close}\\d){4}(?!\\d)";
+
+        foreach ([
+            "\\A[^+\\d]*((?:\\+|00)(?!{$apart}8{$apart}4)\\d(?:{$close}\\d){7,14})(?!\\d)",
+            "(?<![\\d+])(?<!\\d\\d[\s.])({$known})",
+            "\\A[^\\d]*(\\d(?:{$close}\\d){7,}(?=[^\\d/,;|]*[/,;|]))",
+        ] as $number) {
+            if (preg_match("~{$number}~u", $text, $found) === 1) {
+                return $found[1];
+            }
+        }
+
+        return $text;
     }
 
     public static function tel(string $phone): ?string

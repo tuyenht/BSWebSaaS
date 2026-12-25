@@ -252,7 +252,9 @@ it('saves one language of a block in the block editor with the version it read, 
     $block = libraryBlock(1, 'footer', 'Chân trang');
 
     $this->actingAs($editor)->get('http://a.test/admin/blocks/'.$block->ulid.'/edit')->assertOk()
-        ->assertSeeText('Đang sửa khối dùng chung · Chân trang')->assertSeeText('Lưu & quay lại');
+        ->assertSeeText('Đang sửa khối dùng chung · Chân trang')->assertSeeText('Lưu & quay lại')
+        // a screen of its own, without the builder's phone menu: its save stays in the band
+        ->assertDontSee('data-pb-menu-save', false);
 
     app(Tenancy::class)->enter(1, function () use ($editor, $block): void {
         $page = Livewire::actingAs($editor)->test(BlockEditor::class, ['ulid' => $block->ulid])->assertSet('blocks', []);

@@ -3,8 +3,12 @@
     // per step, one row of actions. Closed, the dialog stays in the page empty, so the way back to the button
     // that opened it is kept. The quality dialog stands beside it, not in it: Escape closes the top one only.
     $icon = 'size-(--icon-sm) shrink-0';
-    $steps = ['brief', 'outline', 'draft'];
-    $stepAt = array_search($step, $steps, true);
+    // the kind «Chỉ tiêu đề & mô tả SEO» has no outline: its second step is the suggestion itself
+    $seoKind = $open && $seoOnly && ! $asks; // the question about a draft stands under a post's own steps
+    $steps = $seoKind ? ['brief', 'draft'] : ['brief', 'outline', 'draft'];
+    $now = $seoKind && $onPair ? 'draft' : $step;
+    $stepAt = array_search($now, $steps, true);
+    $seoTip = $seoKind ? __('entries.write_ai.seo_tip', ['least' => $least, 'most' => $most, 'left' => \App\Modules\Admin\Support\Ai\AiSeoRun::number(max(0, $left - $most))]) : '';
     $isDraft = $open && $refusal === '' && ! $asks && $step === 'draft' && $draft !== null;
     $isBrief = $open && $refusal === '' && ! $asks && $step === 'brief';
     $isOutline = $open && $refusal === '' && ! $asks && $step === 'outline' && $order !== [];
@@ -28,10 +32,16 @@
      from, said by every sign of a key or pointer and only for a while after it, as its click follows at once: a click
      with no press of its own (a screen reader's) names the state of the moment. claim(): the draft a new post takes
      along at its first save; none once the person chose to start another one, until that one is there.
-     toSuggestion(): the panel closes and the focus goes to the editor's own suggestion for Google. --}}
+     toSuggestion(): the panel closes and the focus goes to the editor's own suggestion for Google, or to the field named.
+     askSeo() and useSeo(): the kind that writes only the title and description for Google asks the editor for its own
+     suggestion, and puts it in; both name what was shown. One at a time; what the editor answers is said here
+     (hearSeo), or on the page once the panel is closed. An answer that never came is said too, and askSeo() names its
+     press until it hears of a suggestion, so the next press shows one already charged for. What was said goes with the
+     kind and the step it was said at. landSeo(): a suggestion that came in takes the focus. --}}
 <div x-data="{
          wide: false, rules: false, opening: false,
          aimed: {}, by: '', since: null,
+         seoBusy: false, seoSaid: '', seoLand: null, seoPress: '',
          state() { return JSON.parse(JSON.stringify($wire.seen ?? null)); },
          from(by) {
              this.by = by;
@@ -57,13 +67,56 @@
          claim() {
              if ($wire.$parent && ($wire.ulid ?? null) === null) $wire.$parent.writerDraft = $wire.asks || $wire.fresh ? null : ($wire.seen?.ulid ?? null);
          },
-         toSuggestion() {
+         async askSeo() {
+             if (this.seoBusy) return;
+             const at = $wire.seo?.at ?? null;
+             this.seoPress = this.seoPress || Date.now().toString(36) + Math.random().toString(36).slice(2);
+             const answer = await this.seoAnswer(() => $wire.$parent.suggestSeoInWriter(at, this.seoPress));
+             if (! answer?.ok) return;
+             this.seoPress = '';
+             if (! $wire.shown) return;
+             this.seoLand = at ?? '';
+             if ($wire.seoBack) await $wire.$set('seoBack', false);
+             setTimeout(() => this.landSeo());
+         },
+         async useSeo() {
+             if (this.seoBusy) return;
+             const saw = $wire.seo?.saw ?? '';
+             const answer = await this.seoAnswer(() => $wire.$parent.acceptSeoInWriter(saw));
+             if (answer?.ok && $wire.shown) this.toSuggestion('entry-seo-title');
+         },
+         async seoAnswer(ask) {
+             this.seoBusy = true;
+             this.seoSaid = '';
+             let answer = null;
+             try {
+                 answer = await ask();
+             } catch (e) {
+                 if (! e?.status || e.status >= 500) answer = { ok: false, said: this.$root.dataset.lost };
+             }
+             this.seoBusy = false;
+             this.hearSeo(answer?.said ?? '');
+             return answer;
+         },
+         hearSeo(said) {
+             if (said === '') return;
+             if ($wire.shown && $wire.seoOnly) this.seoSaid = said;
+             else window.dispatchEvent(new CustomEvent('bs-toast', { detail: { text: said, icon: 'error', stay: true, close: this.$root.dataset.close } }));
+         },
+         landSeo() {
+             const pair = this.seoLand === null ? null : this.$root.querySelector('[data-aw-seo-pair]');
+             if (! pair || pair.dataset.awSeoPair === this.seoLand) return;
+             this.seoLand = null;
+             pair.focus();
+         },
+         toSuggestion(field = '') {
              $wire.shown = false;
              $wire.shut().then(() => setTimeout(() => {
                  const ask = document.querySelector('[data-seo-ask]');
                  const head = document.getElementById(ask?.closest('[role=region]')?.getAttribute('aria-labelledby') ?? '');
                  if (head?.getAttribute('aria-expanded') === 'false') head.click();
-                 setTimeout(() => { ask?.focus(); ask?.scrollIntoView({ block: 'center' }); });
+                 const to = document.getElementById(field) ?? ask;
+                 setTimeout(() => { to?.focus(); to?.scrollIntoView({ block: 'center' }); });
              }));
          },
          land() {
@@ -82,13 +135,13 @@
              const near = now?.closest('[data-aw-row]')?.querySelector('button:enabled');
              (near ?? this.$root.querySelector('[aria-current=step]'))?.focus({ preventScroll: true });
          },
-     }" data-ai-writer
-     x-init="$wire.$hook('morphed', () => $nextTick(() => { refocus(); land(); }));@if ($atOnce) $nextTick(() => { opening = true; $wire.open(); });@endif"
+     }" data-ai-writer data-close="{{ __('admin.close') }}" data-lost="{{ __('entries.write_ai.seo_lost') }}"
+     x-init="$wire.$hook('morphed', () => $nextTick(() => { refocus(); land(); landSeo(); })); ['seoOnly', 'seoBack'].forEach((at) => $wire.$watch(at, () => { seoSaid = ''; }));@if ($atOnce) $nextTick(() => { opening = true; $wire.open(); });@endif"
      x-effect="claim()"
-     x-on:ai-writer-open.window="opening = true" x-on:focusin="land()"
+     x-on:ai-writer-open.window="opening = true; seoSaid = ''" x-on:focusin="land()"
      x-on:pointerdown.window.capture="aim($event)" x-on:keydown.window.capture="aim($event)" x-on:pointercancel.window.capture="delete aimed.pointer"
      x-on:pointerup.window.capture="release('pointer')" x-on:keyup.window.capture="release($event.key)"
-     x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules && $wire.ask === '') { $event.preventDefault(); $wire.runStep(drawn()); }">
+     x-on:keydown.window="if ($event.key === 'Enter' && ($event.ctrlKey || $event.metaKey) && ! $event.isComposing && ! $event.repeat && $wire.shown && ! rules && $wire.ask === '') { $event.preventDefault(); $wire.seoOnly ? $root.querySelector('[data-aw-seo-main]')?.click() : $wire.runStep(drawn()); }">
     <x-bs-admin::modal work model="shown" dismiss="shut" hold="leaving()" :title="__('entries.write_ai.title')"
                        :subtitle="__('entries.write_ai.context', ['title' => trim($title) !== '' ? $title : __('entries.write_ai.new_post')])"
                        :close-label="__('entries.write_ai.close_label')">
@@ -116,12 +169,12 @@
                 <nav aria-label="{{ __('entries.write_ai.steps') }}" class="shrink-0 overflow-x-auto border-b border-border bg-surface-muted px-3 py-2 min-[600px]:px-4">
                     <ol class="m-0 flex list-none items-center gap-1 p-0">
                         @foreach ($steps as $i => $name)
-                            @php($can = $name !== $step && in_array($name, $reachable, true))
+                            @php($can = $name !== $now && in_array($name, $reachable, true))
                             <li class="flex items-center gap-1">
-                                <button type="button" wire:click="goTo('{{ $name }}')" @disabled(! $can && $name !== $step) @if ($name === $step) aria-current="step" @endif
-                                        title="{{ __('entries.write_ai.step_'.$name.'_tip') }}"
-                                        @class(['hit-area inline-flex min-h-control-row items-center gap-1.5 whitespace-nowrap rounded px-2 text-caption', 'bg-primary-soft font-semibold text-primary-text' => $name === $step, 'font-medium text-text hover:bg-surface-hover' => $can, 'font-medium text-text-muted' => ! $can && $name !== $step])>
-                                    <span aria-hidden="true" @class(['flex size-[calc(1.125rem+var(--user-text-boost))] items-center justify-center rounded-full font-bold', 'bg-primary text-white' => $name === $step, 'bg-success-soft text-success-text' => $i < $stepAt, 'bg-surface-hover text-text-muted' => $i > $stepAt])>{{ $i + 1 }}</span>{{ __('entries.write_ai.step_'.$name) }}
+                                <button type="button" wire:click="goTo('{{ $name }}')" @disabled(! $can && $name !== $now) @if ($name === $now) aria-current="step" @endif
+                                        title="{{ __($seoKind && $name === 'draft' ? 'entries.write_ai.seo_part' : 'entries.write_ai.step_'.$name.'_tip') }}"
+                                        @class(['hit-area inline-flex min-h-control-row items-center gap-1.5 whitespace-nowrap rounded px-2 text-caption', 'bg-primary-soft font-semibold text-primary-text' => $name === $now, 'font-medium text-text hover:bg-surface-hover' => $can, 'font-medium text-text-muted' => ! $can && $name !== $now])>
+                                    <span aria-hidden="true" @class(['flex size-[calc(1.125rem+var(--user-text-boost))] items-center justify-center rounded-full font-bold', 'bg-primary text-white' => $name === $now, 'bg-success-soft text-success-text' => $i < $stepAt, 'bg-surface-hover text-text-muted' => $i > $stepAt])>{{ $i + 1 }}</span>{{ __('entries.write_ai.step_'.$name) }}
                                 </button>
                                 @if (! $loop->last)<x-bs-admin::icon name="ri-arrow-right-s" class="size-(--icon-sm) shrink-0 text-text-muted" />@endif
                             </li>
@@ -134,14 +187,19 @@
                 @endif
             </x-slot:bar>
             <x-slot:footer>
-                @includeWhen($refusal === '' && ! $asks, 'admin::livewire.entries.partials.ai-writer.foot')
+                @includeWhen($refusal === '' && ! $asks, 'admin::livewire.entries.partials.ai-writer.'.($seoKind ? 'seo-foot' : 'foot'))
             </x-slot:footer>
 
             @if ($notice !== '' && ! $atField)
                 <x-bs-admin::alert color="warning" icon="ri-error-warning" data-aw-notice>{{ $problem !== null && $problem['row'] === null ? $problem['text'] : $notice }}</x-bs-admin::alert>
             @endif
             @include('admin::livewire.entries.partials.ai-writer.card')
-            @if ($isBrief)
+            @if ($isBrief && $seoKind)
+                <x-bs-admin::alert color="warning" icon="ri-error-warning" x-show="seoSaid !== ''" x-cloak data-aw-seo-said wire:key="aw-seo-said"><span x-text="seoSaid"></span></x-bs-admin::alert>
+            @endif
+            @if ($isBrief && $seoKind && $onPair)
+                @include('admin::livewire.entries.partials.ai-writer.seo')
+            @elseif ($isBrief)
                 @include('admin::livewire.entries.partials.ai-writer.brief')
             @elseif ($isOutline)
                 @include('admin::livewire.entries.partials.ai-writer.outline')

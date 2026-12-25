@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Categories;
 use App\Modules\Admin\Livewire\Concerns\EditsBlockList;
 use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Support\Categories\CategoryBands;
 use App\Modules\Admin\Support\Categories\CategorySections;
 use App\Modules\Admin\Support\Locales;
@@ -131,6 +132,7 @@ final class BandEditor extends Component
         $this->slotName = $slot;
         $category = $this->category();
         Gate::authorize('update', $category);
+        app(MenuPlace::class)->put($this->sectionKey, MenuPlace::TAXONOMY);
         // the language is fixed as the screen opens: one turned off meanwhile never takes this layout
         $locales = app(SiteLocale::class);
         if (! in_array($this->locale, $locales->enabled(), true)) {
@@ -163,7 +165,7 @@ final class BandEditor extends Component
         array_splice($blocks, $index, 1);
         $this->blocks = $blocks;
         $this->lookSplit = [];
-        $this->closeProductSearch();
+        $this->closePickSearch();
         if ($this->openBlock !== null) {
             $this->openBlock = match (true) {
                 $this->openBlock === $index => null,
@@ -416,7 +418,7 @@ final class BandEditor extends Component
         $this->blocks = $this->layoutForEditor($this->normalizeBlocks($shown));
         $this->openBlock = null;
         $this->lookSplit = [];
-        $this->closeProductSearch();
+        $this->closePickSearch();
         $main = app(SiteLocale::class)->default();
         $names = TaxonomyTranslation::query()->where('taxonomy_id', $category->id)->pluck('name', 'locale')->all();
         $this->categoryName = Cast::string($names[$main] ?? (reset($names) ?: ''));

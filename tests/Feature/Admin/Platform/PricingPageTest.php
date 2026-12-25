@@ -237,6 +237,27 @@ it('changes a plan\'s price from today through the dialog', function (): void {
     expect(prPrices($c['plan']))->toBe([39000, 45000]);
 });
 
+it('takes a day and a field name only when nothing follows them', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+    $today = now('Asia/Ho_Chi_Minh')->toDateString();
+    $before = prPrices($c['plan']);
+
+    Livewire::actingAs($staff)->test(Index::class)
+        ->call('openPlanPrice', $c['plan'])
+        ->set('dlgPrice', '45000')
+        ->set('dlgFrom', $today."\n")
+        ->call('saveDialog')
+        ->assertSet('dlgOpen', true);
+    expect(prPrices($c['plan']))->toBe($before);
+
+    $page = Livewire::actingAs($staff)->test(Index::class);
+    $typed = new ReflectionMethod(Index::class, 'typedField');
+    $field = 'featPrice.'.Index::k($c['feature']);
+    expect($typed->invoke($page->instance(), $field, '1'))->toBeTrue()
+        ->and($typed->invoke($page->instance(), $field."\n", '1'))->toBeFalse();
+});
+
 it('keeps the dialog open with the board\'s words when the price is below the floor, writing nothing', function (): void {
     $staff = prStaff();
     $c = prCatalog($staff);

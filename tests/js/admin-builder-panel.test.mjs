@@ -337,7 +337,7 @@ test('a phone or email message follows the value: it goes while typing, and a va
     w.document.body.append(root);
     let path = null;
     let changed = null;
-    const f = { ...p.reach('phone', 'blocks.0.props.phone'), $el: root, $wire: { $get: (v) => { path = v; } }, $watch: (get, fn) => { get(); changed = fn; } };
+    const f = { ...p.reach('phone', 'blocks.0.props.phone'), $nextTick: (fn) => fn(), $el: root, $wire: { $get: (v) => { path = v; } }, $watch: (get, fn) => { get(); changed = fn; } };
     f.init();
     assert.equal(path, 'blocks.0.props.phone');
     f.told('chưa có');
@@ -401,6 +401,72 @@ test('a phone-only choice shows the page at a phone’s width once, and says so'
     p.toast = null;
     p.showPhone('Đã chuyển');
     assert.equal(p.toast, null);
+});
+
+test('a number and an address saved with their scheme show bare, also when the same value is set again', (t) => {
+    const { p, w } = panel(t, 0);
+    for (const [kind, saved, shown] of [['phone', 'tel:0900000000', '0900000000'], ['email', 'mailto:info@example.com', 'info@example.com']]) {
+        const root = w.document.createElement('div');
+        const input = w.document.createElement('input');
+        root.append(input);
+        w.document.body.append(root);
+        let sent = 0;
+        input.addEventListener('input', () => sent++);
+
+        // as Alpine does it: an effect runs again, once the change is over, on every trigger of what it read;
+        // a watcher reports only a value that differs
+        const read = new Set();
+        const due = new Set();
+        let running = null;
+        const effect = (fn) => { running = fn; fn(); running = null; };
+        const trigger = () => read.forEach((fn) => due.add(fn));
+        const props = new Proxy({ x: saved }, {
+            get(to, key) { if (running) { read.add(running); } return to[key]; },
+            set(to, key, v) { const same = to[key] === v; to[key] = v; if (!same) { trigger(); } return true; },
+            deleteProperty(to, key) { delete to[key]; trigger(); return true; },
+        });
+        let ticks = [];
+        const tick = () => {
+            const again = [...due];
+            due.clear();
+            again.forEach(effect);
+            ticks.splice(0).forEach((fn) => fn());
+        };
+        const f = {
+            ...p.reach(kind, 'x'), $el: root, $nextTick: (fn) => ticks.push(fn), $wire: { $get: () => props.x },
+            $watch: (get, fn) => {
+                let last;
+                let first = true;
+                effect(() => {
+                    const v = get();
+                    if (!first && v !== last) { fn(v); }
+                    first = false;
+                    last = v;
+                });
+            },
+        };
+        input.value = saved;
+        f.init();
+        effect(() => f.shown?.()); // the field's x-effect
+        tick();
+        assert.equal(input.value, shown);
+
+        // another setting of the block is dropped: its values are deleted and set again, the box with them
+        delete props.x;
+        props.x = saved;
+        input.value = saved;
+        tick();
+        assert.equal(input.value, shown);
+
+        input.focus();
+        delete props.x;
+        props.x = saved;
+        input.value = saved;
+        tick();
+        assert.equal(input.value, saved, 'the box being typed in is left alone');
+        input.blur();
+        assert.equal(sent, 0);
+    }
 });
 
 test('a phone number and an email are told apart from what is not one', () => {

@@ -23,7 +23,7 @@
     $hasNav = ! empty($platformNav);
     // The current page's row: white ink, the active fill and an inset bar on the left — told
     // apart by shape, not only by colour (same marking as the tenant sidebar). Links also carry
-    // aria-current="page".
+    // aria-current ("page" on the page itself, "true" on a screen below it).
     $currentRow = 'font-semibold text-sidebar-fg-active bg-sidebar-active shadow-[inset_3px_0_0_var(--color-sidebar-fg-active)]';
     // The page's trail (⌂ › menu entry), as on a website's admin: none on an error page inside the
     // frame. Below 600px (and on a short landscape screen) a top-level screen sits 12px under the bar
@@ -130,7 +130,7 @@
                     <ul @if ($section->label !== null) aria-labelledby="platform-nav-{{ $section->key }}" @endif>
                         @foreach ($section->items as $item)
                             <li>
-                                <a href="{{ $item->url }}" wire:navigate @unless ($item->active) data-nav-warm @endunless @if ($item->active) aria-current="page" @endif
+                                <a href="{{ $item->url }}" wire:navigate @unless ($item->active) data-nav-warm @endunless @if ($item->active) aria-current="{{ $item->ariaCurrent() }}" @endif
                                    @class([
                                        'sidebar-link flex min-h-control w-full items-center gap-3 px-5 py-2 text-body font-medium transition-colors hover:bg-sidebar-hover hover:text-sidebar-fg-hover any-pointer-coarse:min-h-hit',
                                        $currentRow => $item->active,

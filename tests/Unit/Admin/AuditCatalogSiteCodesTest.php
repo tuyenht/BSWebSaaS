@@ -15,7 +15,7 @@ use Tests\Fixtures\AuditCodesWritten;
 const CODES_FROM_PARTS = [
     'app/Modules/Admin/Notifications/TwoFactorDisabledNotification.php: \'auth.2fa.\' . $this->event() . \'_notice_failed\'' => [
         'auth.2fa.disabled_notice_failed', 'auth.2fa.enabled_notice_failed', 'auth.2fa.moved_notice_failed',
-        'auth.2fa.passkey_added_notice_failed', 'auth.2fa.passkey_removed_notice_failed',
+        'auth.2fa.passkey_added_notice_failed', 'auth.2fa.passkey_removed_notice_failed', 'auth.2fa.passkey_alone_notice_failed',
     ],
     'app/Modules/Provisioning/Console/RecheckDomainsCommand.php: \'tenancy.domain.\' . $event[\'event\']' => [
         'tenancy.domain.failing', 'tenancy.domain.expiring', 'tenancy.domain.recovered', 'tenancy.domain.lost', 'tenancy.domain.wait_expired',
