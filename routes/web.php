@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Http\Controllers\AccessRequestController;
+use App\Modules\Admin\Http\Controllers\AiCallExportController;
 use App\Modules\Admin\Http\Controllers\AuditExportController;
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Http\Controllers\EditPresenceController;
@@ -18,6 +19,7 @@ use App\Modules\Admin\Http\Controllers\SupportBackController;
 use App\Modules\Admin\Http\Controllers\SupportSignInController;
 use App\Modules\Admin\Http\Controllers\ThemePreferenceController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
+use App\Modules\Admin\Http\Middleware\ConsoleFrontPage;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
 use App\Modules\Admin\Http\Middleware\KeepFlashOnNavWarm;
 use App\Modules\Admin\Http\Middleware\OwnSpeculationRules;
@@ -64,6 +66,7 @@ use App\Modules\Admin\Livewire\NotMe;
 use App\Modules\Admin\Livewire\Platform\Ai\Index as AiConsoleIndex;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as AuditIndex;
 use App\Modules\Admin\Livewire\Platform\Notifications as PlatformNotifications;
+use App\Modules\Admin\Livewire\Platform\Overview as PlatformOverview;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
@@ -98,6 +101,7 @@ use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Mcp\Http\AuthenticatorFirst;
 use App\Modules\Mcp\Http\Controllers\AuthorizeController;
 use App\Modules\Mcp\Http\Middleware\ConsentHeaders;
 use App\Modules\Mcp\Http\Middleware\RequireConnectionsOn;
@@ -200,21 +204,17 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/locale', LocaleSwitchController::class)
             ->middleware(['auth.session', TrackSignedInDevice::class])->name('platform.locale');
 
-        // The console host's front page: a signed-in member goes on to the console; a visitor (and the
-        // Google/Facebook app reviews, which need a public page saying what the app is) gets the intro.
-        Route::get('/', function () {
-            if (Auth::check()) {
-                return redirect()->route('platform.tenants.index');
-            }
-
-            return view('admin::platform-intro');
-        })->name('platform.dashboard');
-
         // A website's admin address typed on the console host. This host carries no website, so the
         // tenant admin routes would answer "not found": «/admin» means the console's first page (a
-        // guest signs in on the way and lands there after).
-        Route::get('/'.config('admin.prefix', 'admin'), fn () => redirect()->route('platform.tenants.index'))
-            ->name('platform.admin-address');
+        // guest signs in on the way and lands there after; the front page itself would show them the intro).
+        Route::get('/'.config('admin.prefix', 'admin'), function () {
+            if (Auth::check()) {
+                return redirect()->route('platform.dashboard');
+            }
+            redirect()->setIntendedUrl(route('platform.dashboard'));
+
+            return redirect()->route('platform.login');
+        })->name('platform.admin-address');
     });
 
 // The platform's public price page, one address per language: read by anyone, so no session and no cookie;
@@ -246,17 +246,23 @@ $consoleSignedIn = [AddServerTiming::class, OwnSpeculationRules::class, 'web', K
 
 // A signed-in operator allows an outside application (Claude Code) to work in one website; the other MCP
 // addresses, which the application itself calls, are in App\Modules\Mcp\routes.php. "Not found" while
-// connections are off, before anybody is sent to sign in.
+// connections are off, before anybody is sent to sign in. Without the authenticator app the screen says so
+// itself: the way to the account page would lose the request.
 Route::domain((string) config('tenancy.platform_host'))
     ->middleware([ConsentHeaders::class, RequireConnectionsOn::class, ...$consoleSignedIn])
     ->group(function (): void {
-        Route::get('/mcp/oauth/authorize', [AuthorizeController::class, 'show'])->name('mcp.oauth.authorize');
+        Route::get('/mcp/oauth/authorize', ['uses' => AuthorizeController::class.'@show', RequireConsoleAuthenticator::NOTICE => AuthenticatorFirst::class])->name('mcp.oauth.authorize');
         Route::post('/mcp/oauth/authorize', [AuthorizeController::class, 'decide'])->name('mcp.oauth.decide');
     });
 
 Route::domain((string) config('tenancy.platform_host'))
     ->middleware($consoleSignedIn)
     ->group(function (): void {
+        // The console host's front page: «Tổng quan» for the platform's staff; a visitor (and the
+        // Google/Facebook app reviews, which need a public page saying what the app is) gets the intro
+        // from ConsoleFrontPage, which answers before `auth` does.
+        Route::get('/', PlatformOverview::class)->middleware(ConsoleFrontPage::class)->name('platform.dashboard');
+
         // Operator tenant management (read-only). `tenants` is GLOBAL (D6) — queried with no
         // tenant context; addressed by ulid (D2, never the raw id).
         Route::get('/tenants', Index::class)->name('platform.tenants.index');
@@ -284,6 +290,9 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/staff', StaffIndex::class)->name('platform.staff.index');
         // «Điều phối AI», read only; which tabs a staff group opens is checked by the component on every request.
         Route::get('/ai', AiConsoleIndex::class)->name('platform.ai.index');
+        // «Xuất CSV» of its log: the calls the tab's search and result select; the controller asks who may read
+        // them, and "not a support session", itself.
+        Route::get('/ai/export', AiCallExportController::class)->middleware('throttle:10,1')->name('platform.ai.export');
         // "Đăng nhập hỗ trợ": every support session, read out of the audit trail; needs
         // platform.sites.impersonate (checked by the component on every request, actions included).
         Route::get('/support', SupportSessionsIndex::class)->name('platform.support.index');

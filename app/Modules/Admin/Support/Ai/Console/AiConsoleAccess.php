@@ -10,8 +10,8 @@ use App\Modules\Rbac\Support\PlatformAccess;
 /**
  * Who sees what on the console's «Điều phối AI» screen. The platform administrators
  * (platform.ai.manage) open every tab. platform.ai.view alone opens the overview only for the staff who
- * also run billing (platform.billing.manage), because every figure there is what the AI costs us;
- * anyone else who holds it may read calls without their cost, never a cost.
+ * also run billing (platform.billing.manage), because its figures are what the AI costs us. The log of
+ * the calls is for all of them; whoever may not see a cost reads it without.
  *
  * The AI catalog and rollups are platform-wide tables with no row-level security: every reader asks
  * here first. A permission the database does not hold yet (a release that has not synced its
@@ -27,6 +27,9 @@ final readonly class AiConsoleAccess
 
     public const string ROUTES = 'routes';
 
+    /** «Nhật ký»: the calls of every website. */
+    public const string LOG = 'logs';
+
     public function __construct(private PlatformAccess $platform) {}
 
     public function mayManage(User $user): bool
@@ -41,12 +44,19 @@ final readonly class AiConsoleAccess
             || ($this->has($user, 'platform.ai.view') && $this->has($user, 'platform.billing.manage'));
     }
 
+    /** Whether $user may read the calls of every website; what they cost is maySeeCost(). */
+    public function maySeeLog(User $user): bool
+    {
+        return $this->mayManage($user) || $this->has($user, 'platform.ai.view');
+    }
+
     /** @return list<string> the tabs $user may open, in the screen's order; empty: no access */
     public function tabs(User $user): array
     {
         return match (true) {
-            $this->mayManage($user) => [self::OVERVIEW, self::PROVIDERS, self::MODELS, self::ROUTES],
-            $this->maySeeCost($user) => [self::OVERVIEW],
+            $this->mayManage($user) => [self::OVERVIEW, self::PROVIDERS, self::MODELS, self::ROUTES, self::LOG],
+            $this->maySeeCost($user) => [self::OVERVIEW, self::LOG],
+            $this->maySeeLog($user) => [self::LOG],
             default => [],
         };
     }
