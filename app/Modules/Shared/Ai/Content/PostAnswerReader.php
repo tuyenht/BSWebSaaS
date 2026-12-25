@@ -23,6 +23,9 @@ use App\Modules\Shared\Support\PlainText;
  * alone. Anything else makes the whole answer a refused one, with what to fix. An answer in order comes
  * back typed, with the figures the customer's texts do not hold (PostFigures) beside it. Deterministic,
  * no AI. Pure and stateless.
+ *
+ * The notes on a manner of writing are the one part that never refuses an answer (VoiceNotes): they are read only
+ * when posts to learn from were sent, and an answer with none is as good.
  */
 final class PostAnswerReader
 {
@@ -64,6 +67,11 @@ final class PostAnswerReader
      */
     public static function outline(PostBrief $brief, array $answer): PostReading
     {
+        $voice = [];
+        if (($brief->voice->samples ?? []) !== []) {
+            $voice = VoiceNotes::read($answer['voice'] ?? null, $brief->brand);
+            unset($answer['voice']);
+        }
         $list = self::fields($answer, ['rows'])['rows'] ?? null;
         if (! is_array($list) || ! array_is_list($list)) {
             return PostReading::refused(['Answer with `rows`, a list, and nothing else.']);
@@ -105,7 +113,7 @@ final class PostAnswerReader
         array_push($problems, ...self::said($brief, $texts, $texts, $material));
 
         return $problems === []
-            ? new PostReading(new WrittenOutline($outline, $figures = PostFigures::unsupported($material, $texts)), [], $figures)
+            ? new PostReading(new WrittenOutline($outline, $figures = PostFigures::unsupported($material, $texts), $voice), [], $figures)
             : PostReading::refused($problems);
     }
 

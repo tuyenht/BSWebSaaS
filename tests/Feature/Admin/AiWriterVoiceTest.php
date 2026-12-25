@@ -1,0 +1,450 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Admin\Jobs\WritePostStep;
+use App\Modules\Admin\Livewire\Entries\AiPostWriter;
+use App\Modules\Admin\Support\Ai\AiSiteVoice;
+use App\Modules\Admin\Support\Ai\AiVoiceSamples;
+use App\Modules\Admin\Support\Settings\DeleteWebsiteVoice;
+use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
+use App\Modules\Admin\Support\Settings\SetWebsiteVoice;
+use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Ai\AiUsageMeter;
+use App\Modules\Shared\Ai\Content\PostText;
+use App\Modules\Shared\Ai\Writing\PostBlock;
+use App\Modules\Shared\Ai\Writing\PostBlockKind;
+use App\Modules\Shared\Ai\Writing\PostBrief;
+use App\Modules\Shared\Ai\Writing\PostOutline;
+use App\Modules\Shared\Ai\Writing\PostOutlineRow;
+use App\Modules\Shared\Ai\Writing\PostVoice;
+use App\Modules\Shared\Ai\Writing\WrittenFinish;
+use App\Modules\Shared\Ai\Writing\WrittenOutline;
+use App\Modules\Shared\Ai\Writing\WrittenSection;
+use App\Modules\Shared\Contracts\PostWriter;
+use App\Modules\Tenancy\Context\SiteSettings;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteSetting;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+
+/*
+ * The manner of writing the post writer learns: from the website's own posts a person ticks for one post, and from
+ * the notes the website keeps for all of them. What is learned from is asked of the server at every step, whatever
+ * the browser names; the notes are the staff's, and no public page reads them.
+ */
+
+/** A writer that keeps what each step was told of the manner. */
+final class AwvWriter implements PostWriter
+{
+    /** @var list<array{string, PostVoice|null}> */
+    public array $told = [];
+
+    /** @param  list<string>  $notes  what the outline answers of the manner */
+    public function __construct(private readonly array $notes = ['Câu ngắn, rõ ý.']) {}
+
+    public function outline(PostBrief $brief, ?AiUsageMeter $meter = null): WrittenOutline
+    {
+        $this->told[] = ['outline', $brief->voice];
+        $meter?->add(1000, 500);
+
+        return new WrittenOutline(new PostOutline([new PostOutlineRow('Vì sao', 'Vì sao?', [], 30), new PostOutlineRow('Cách chọn', 'Thế nào?', [], 30)]), [], $this->notes);
+    }
+
+    public function section(PostBrief $brief, PostOutline $outline, int $index, string $endOfPrevious = '', string $digest = '', string $replaced = '', ?AiUsageMeter $meter = null): WrittenSection
+    {
+        $this->told[] = ['section', $brief->voice];
+        $meter?->add(1000, 500);
+
+        return new WrittenSection([new PostBlock(PostBlockKind::Paragraph, 'Nội dung dòng '.$index)], []);
+    }
+
+    public function finish(PostBrief $brief, PostOutline $outline, string $digest, ?AiUsageMeter $meter = null): WrittenFinish
+    {
+        $this->told[] = ['finish', $brief->voice];
+
+        return new WrittenFinish(['Một', 'Hai', 'Ba'], 'Mô tả ngắn');
+    }
+}
+
+/** @param  list<string>  $can */
+function awvMember(array $can = ['entries.view', 'entries.create', 'entries.edit.any'], string $role = 'editor-awv', int $site = 1): User
+{
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter($site, fn () => grantRole($user, $role, $can));
+    app(TeamContext::class)->forget();
+
+    return $user;
+}
+
+/** One request: $do in website $site, nothing kept after it. */
+function awvOn(Closure $do, int $site = 1): mixed
+{
+    try {
+        return app(Tenancy::class)->enter($site, $do);
+    } finally {
+        app(TeamContext::class)->forget();
+        app()->forgetScopedInstances();
+    }
+}
+
+/** A post on website $site; the later one made is the newer. @param  array<string, mixed>  $entry  @param  array<string, mixed>  $text */
+function awvPost(string $title, array $entry = [], array $text = [], ?int $category = null, int $site = 1, string $body = 'Chúng tôi viết câu ngắn.'): string
+{
+    static $at = 0;
+    $at++;
+
+    return awvOn(function () use ($title, $entry, $text, $category, $body, $at): string {
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'published_at' => now()->subYear()->addMinutes($at), 'meta' => [], ...$entry]);
+        $post->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => 'bai-'.Str::lower((string) Str::ulid()), 'status' => 'published',
+            'body' => ['blocks' => [['type' => 'richtext', 'props' => ['paragraphs' => [$body]]]]], ...$text]);
+        if ($category !== null) {
+            $post->assignCategories([$category]);
+        }
+
+        return $post->ulid;
+    }, $site);
+}
+
+function awvCategory(?string $section = null, string $prefix = 'entries'): int
+{
+    return awvOn(function () use ($section, $prefix): int {
+        $category = Taxonomy::query()->create(['ulid' => (string) Str::ulid(), 'vocabulary' => 'post_cat', 'position' => 0]);
+        if ($section !== null) {
+            ContentSection::query()->create(['key' => $section, 'label' => $section, 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => $prefix, 'sort_order' => 2]);
+        }
+
+        return $category->id;
+    });
+}
+
+/** @return list<string> the titles offered, in order */
+function awvNear(User $user, string $topic = '', array $ticked = [], int $site = 1): array
+{
+    return awvOn(fn (): array => array_column(app(AiVoiceSamples::class)->near($user, 'vi', $topic, $ticked), 'title'), $site);
+}
+
+/** The panel with the brief on screen. */
+function awvPanel(User $user, string $title = 'Chọn thép làm nhà xưởng'): Testable
+{
+    return awvOn(fn (): Testable => Livewire::actingAs($user)
+        ->test(AiPostWriter::class, ['ulid' => null, 'locale' => 'vi', 'title' => $title, 'category' => null, 'filled' => []])
+        ->call('open'));
+}
+
+/** Run the steps queued and not run yet. */
+function awvWork(): void
+{
+    static $done = null;
+    $done ??= new WeakMap;
+    for ($ran = 0; $ran < 20; $ran++) {
+        $next = Queue::pushed(WritePostStep::class)->first(fn (WritePostStep $job): bool => ! isset($done[$job]));
+        if ($next === null) {
+            return;
+        }
+        $done[$next] = true;
+        app()->forgetScopedInstances();
+        app()->call([$next, 'handle']);
+        app()->forgetScopedInstances();
+    }
+}
+
+/** @return array<string, mixed> a column of the stored draft */
+function awvStored(string $column): array
+{
+    return (array) json_decode((string) DB::connection('pgsql_admin')->table('ai_post_drafts')->orderBy('id')->value($column), true);
+}
+
+/** @param  list<string>  $notes */
+function awvSiteVoice(array $notes, bool $on = true, int $site = 1): void
+{
+    awvOn(fn () => SiteSetting::query()->updateOrCreate(['group_name' => AiSiteVoice::GROUP, 'key' => AiSiteVoice::KEY], ['value' => ['on' => $on, 'notes' => $notes, 'from' => [], 'made_at' => null, 'made_by' => null]]), $site);
+}
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    resetAiLedger();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    cache()->flush();
+    app()->setLocale('vi');
+    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key', 'bs-ai.write_post.enabled' => true]);
+    aiWordsPlan(10_000);
+    DB::connection('pgsql_admin')->table('site_features')->upsert(
+        [['site_id' => 1, 'feature_key' => 'ai.write_post', 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]],
+        ['site_id', 'feature_key'], ['value', 'updated_at'],
+    );
+    app()->forgetScopedInstances();
+    Queue::fake();
+    $this->writer = new AwvWriter;
+    app()->instance(PostWriter::class, $this->writer);
+    $this->user = awvMember();
+});
+
+it('offers only posts on the website now, in the language of the text', function (): void {
+    awvPost('Bài đang đăng');
+    awvPost('Bài nháp', ['status' => 'draft']);
+    awvPost('Bài hẹn giờ', ['status' => 'scheduled']);
+    awvPost('Bài hết hạn', ['expires_at' => now()->subMinute()]);
+    awvPost('Bài trong thùng rác', ['deleted_at' => now()]);
+    awvPost('Bản dịch nháp', text: ['status' => 'draft']);
+    awvPost('English post', text: ['locale' => 'en']);
+    awvPost('Một trang', ['type' => 'page']);
+
+    expect(awvNear($this->user))->toBe(['Bài đang đăng'])
+        ->and(awvNear(awvMember(['entries.create'], 'writer-awv')))->toBe([]);
+});
+
+it('offers no legal document and no post of a section the member may not view', function (): void {
+    awvPost('Bài thường');
+    awvPost('Nghị định', category: awvCategory(LegalDocumentSection::KEY));
+    $hidden = awvCategory('awv-hidden', 'users');
+    awvPost('Bài mục khác', category: $hidden);
+    $below = awvOn(fn (): int => Taxonomy::query()->create(['ulid' => (string) Str::ulid(), 'vocabulary' => 'post_cat', 'position' => 0, 'parent_id' => $hidden])->id);
+    awvPost('Bài mục con', category: $below);
+
+    expect(awvNear($this->user))->toBe(['Bài thường'])
+        ->and(awvNear(awvMember(['entries.view', 'users.view'], 'reader-awv')))->toEqualCanonicalizing(['Bài thường', 'Bài mục khác', 'Bài mục con']);
+});
+
+it('offers no post of a section the plan closes, and learns from none ticked before it closed', function (): void {
+    config(['tenancy.writes_by_plan' => true]);
+    $plan = static function (bool $open): void {
+        DB::connection('pgsql_admin')->table('site_features')->upsert(
+            [['site_id' => 1, 'feature_key' => 'sections.news', 'value' => json_encode($open), 'created_at' => now(), 'updated_at' => now()]],
+            ['site_id', 'feature_key'], ['value', 'updated_at'],
+        );
+        cache()->flush();
+        app()->forgetScopedInstances();
+    };
+    $plan(true);
+    $news = awvPost('Tin mới', category: awvCategory('news'));
+    expect(awvNear($this->user))->toBe(['Tin mới']);
+    $plan(false);
+
+    expect(awvNear($this->user, ticked: [$news]))->toBe([])
+        ->and(awvOn(fn (): array => app(AiVoiceSamples::class)->texts($this->user, 'vi', [$news])))->toBe([]);
+});
+
+it('offers a member limited to some categories only the posts in them, and reads no other for them', function (): void {
+    [$mine, $other] = [awvCategory(), awvCategory()];
+    $in = awvPost('Bài của tôi', category: $mine);
+    $out = awvPost('Bài mục khác', category: $other);
+    DB::connection('pgsql_admin')->table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $this->user->id, 'taxonomy_id' => $mine]);
+
+    expect(awvNear($this->user, ticked: [$out]))->toBe(['Bài của tôi'])
+        ->and(awvOn(fn (): array => app(AiVoiceSamples::class)->still($this->user, 'vi', [$out, $in])))->toBe([$in])
+        ->and(awvOn(fn (): array => app(AiVoiceSamples::class)->texts($this->user, 'vi', [$out])))->toBe([]);
+});
+
+it('finds nothing under the ulid of another website\'s post', function (): void {
+    $foreign = awvPost('Bài website khác', site: 2);
+    $own = awvPost('Bài của mình');
+
+    expect(awvNear($this->user, 'Bài website khác', [$foreign]))->toBe(['Bài của mình'])
+        ->and(awvOn(fn (): array => app(AiVoiceSamples::class)->still($this->user, 'vi', [$foreign, $own])))->toBe([$own])
+        ->and(awvOn(fn (): array => app(AiVoiceSamples::class)->texts($this->user, 'vi', [$foreign])))->toBe([]);
+
+    // ticked by hand in the browser: the draft names it nowhere and the writer is given nothing of it
+    $panel = awvPanel($this->user);
+    awvOn(fn () => $panel->set('form.samples', [$foreign])->call('start', null)->assertSet('step', 'outline'));
+    awvWork();
+    expect(awvStored('brief'))->not->toHaveKey('samples')
+        ->and($this->writer->told[0][1]?->samples)->toBe([]);
+});
+
+it('puts the nearest to the topic first and marks only that one, three at most, a ticked one always among them', function (): void {
+    $old = awvPost('Tuyển thợ hàn');
+    awvPost('Cách chọn thép tấm cho nhà xưởng');
+    awvPost('Chọn sơn');
+    awvPost('Khai trương');
+    awvPost('Lịch nghỉ lễ');
+    $near = awvOn(fn (): array => app(AiVoiceSamples::class)->near($this->user, 'vi', 'Chọn thép làm nhà xưởng'));
+
+    expect($near)->toHaveCount(3)
+        ->and($near[0]['title'])->toBe('Cách chọn thép tấm cho nhà xưởng')
+        ->and(array_column($near, 'near'))->toBe([true, false, false])
+        ->and(awvNear($this->user, 'Chọn thép làm nhà xưởng', [$old]))->toHaveCount(3)->toContain('Tuyển thợ hàn')->toContain('Cách chọn thép tấm cho nhà xưởng')
+        // one word in common is no nearness
+        ->and(awvOn(fn (): bool => app(AiVoiceSamples::class)->near($this->user, 'vi', 'Chọn máy lọc nước')[0]['near']))->toBeFalse();
+});
+
+it('reads the posts in one statement without their bodies, and only while the part that shows them is open', function (): void {
+    foreach (range(1, 6) as $i) {
+        awvPost("Bài số {$i}");
+    }
+    $asked = static function (Closure $do): array {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $do();
+        DB::disableQueryLog();
+
+        return array_values(array_filter(array_column(DB::getQueryLog(), 'query'), static fn (string $sql): bool => str_contains($sql, 'entry_search_words')));
+    };
+    $panel = null;
+    expect($asked(function () use (&$panel): void {
+        $panel = awvPanel($this->user);
+    }))->toBe([]);
+    $panel->assertDontSeeHtml('id="aw-voice"');
+
+    $open = $asked(fn () => awvOn(fn () => $panel->set('more', true)->assertSeeHtml('id="aw-voice"')));
+    expect($open)->toHaveCount(1)->and($open[0])->not->toContain('body');
+    expect($asked(fn () => awvOn(fn () => $panel->call('choose', 'kind', 'seo')->assertDontSeeHtml('id="aw-voice"'))))->toBe([])
+        // another kind brings them back; the panel shut, or its step past, asks for none
+        ->and($asked(fn () => awvOn(fn () => $panel->call('choose', 'kind', 'blog')->assertSeeHtml('id="aw-voice"'))))->toHaveCount(1)
+        ->and($asked(fn () => awvOn(fn () => $panel->call('shut'))))->toBe([]);
+});
+
+it('ticks the nearest by itself, and learns from what is ticked on screen alone', function (): void {
+    $near = awvPost('Chọn thép tấm cho nhà xưởng <b>x</b>');
+    $other = awvPost('Khai trương');
+    $panel = awvPanel($this->user);
+    awvOn(fn () => $panel->set('more', true)
+        ->assertSet('nearest', $near)->assertSee(__('entries.write_ai.voice_near'))->assertDontSeeHtml('<b>x</b>')
+        ->call('toggleSample', $other)->assertSet('form.samples', [$near, $other])
+        ->call('toggleSample', $near)->assertSet('form.samples', [$other])
+        ->call('start', null)->assertSet('step', 'outline'));
+
+    expect(awvStored('brief')['samples'])->toBe([$other]);
+});
+
+it('learns from nothing the person was never shown', function (): void {
+    awvPost('Chọn thép tấm cho nhà xưởng');
+    $panel = awvPanel($this->user);
+    awvOn(fn () => $panel->call('start', null)->assertSet('step', 'outline'));
+
+    expect(awvStored('brief'))->not->toHaveKey('samples');
+});
+
+it('sends the posts with the outline alone, 400 words of each, and its notes with the text, for the same price', function (): void {
+    $post = awvPost('Chọn thép tấm cho nhà xưởng', body: str_repeat('chữ ', 900));
+    $panel = awvPanel($this->user);
+    awvOn(fn () => $panel->call('toggleSample', $post)->call('start', null)->assertSet('step', 'outline'));
+    awvWork();
+    expect($this->writer->told)->toHaveCount(1)
+        ->and(PostText::words($this->writer->told[0][1]->samples[0]))->toBe(PostVoice::SAMPLE_WORDS)
+        ->and($this->writer->told[0][1]->notes)->toBe([])
+        ->and(awvStored('outline_written')['voice'])->toBe(['Câu ngắn, rõ ý.'])
+        ->and((int) DB::connection('pgsql_admin')->table('ai_post_drafts')->value('words_charged'))->toBe(120);
+
+    awvOn(fn () => $panel->call('poll')->call('write', $panel->get('seen')));
+    awvWork();
+    $after = array_slice($this->writer->told, 1);
+    expect(array_column($after, 0))->toBe(['section', 'section', 'finish']);
+    foreach ($after as [, $voice]) {
+        expect($voice->samples)->toBe([])->and($voice->notes)->toBe(['Câu ngắn, rõ ý.']);
+    }
+});
+
+it('leaves out a post that left the website between the start and the step, and writes the outline all the same', function (): void {
+    [$gone, $stays] = [awvPost('Bài gỡ xuống', body: 'Bài này đã gỡ.'), awvPost('Bài còn lại')];
+    $panel = awvPanel($this->user);
+    awvOn(fn () => $panel->call('toggleSample', $gone)->call('toggleSample', $stays)->call('start', null)->assertSet('step', 'outline'));
+    expect(awvStored('brief')['samples'])->toBe([$gone, $stays]);
+    awvOn(fn () => Entry::query()->where('ulid', $gone)->firstOrFail()->update(['status' => 'draft']));
+    awvWork();
+
+    expect($this->writer->told[0][1]->samples)->toBe(['Chúng tôi viết câu ngắn.'])
+        ->and(awvStored('outline')['rows'])->toHaveCount(2);
+});
+
+it('uses the website\'s notes while they are on, unless the person leaves them out for this post', function (bool $on, bool $pressed, array $told): void {
+    awvSiteVoice(['Xưng «chúng tôi».'], $on);
+    awvSiteVoice(['Ghi chú của website khác.'], true, 2);
+    $panel = awvPanel($this->user);
+    awvOn(fn () => $panel->set('more', true)->assertSee('Văn phong của website')
+        ->assertSee(__($on ? 'entries.write_ai.voice_site_on' : 'entries.write_ai.voice_site_off')));
+    if ($pressed) {
+        awvOn(fn () => $panel->call('toggleSiteVoice'));
+    }
+    awvOn(fn () => $panel->call('start', null)->assertSet('step', 'outline'));
+    awvWork();
+
+    expect($this->writer->told[0][1]->siteNotes)->toBe($told);
+})->with([
+    'on' => [true, false, ['Xưng «chúng tôi».']],
+    'on, left out here' => [true, true, []],
+    'off' => [false, false, []],
+    'off, used here' => [false, true, ['Xưng «chúng tôi».']],
+]);
+
+it('draws no chip for a website without notes, and forgets deleted ones at the next step', function (): void {
+    $panel = awvPanel($this->user);
+    awvOn(fn () => $panel->set('more', true)->assertDontSee('Văn phong của website')->assertDontSeeHtml('id="aw-voice"'));
+    awvSiteVoice(['Xưng «chúng tôi».']);
+    awvOn(fn () => $panel->call('start', null)->assertSet('step', 'outline'));
+    awvOn(fn () => SiteSetting::query()->where('group_name', AiSiteVoice::GROUP)->delete());
+    awvWork();
+
+    expect(awvStored('brief')['site_voice'])->toBeTrue()
+        ->and($this->writer->told[0][1]->siteNotes)->toBe([]);
+});
+
+it('saves and deletes the website\'s notes for who may manage the settings alone, and leaves a line without their words', function (): void {
+    $lines = static fn (): array => awvOn(fn (): array => AuditLog::query()->where('action', 'like', 'settings.ai_voice.%')->orderBy('id')->get()
+        ->map(static fn (AuditLog $line): array => [$line->action, json_encode($line->getAttributes(), JSON_UNESCAPED_UNICODE)])->all());
+    $as = function (User $user, Closure $do): void {
+        awvOn(function () use ($user, $do): void {
+            $this->actingAs($user);
+            $do();
+        });
+    };
+    expect(fn () => $as($this->user, fn () => app(SetWebsiteVoice::class)->handle(true, ['Câu ngắn.'])))->toThrow(AuthorizationException::class)
+        ->and(fn () => $as($this->user, fn () => app(DeleteWebsiteVoice::class)->handle()))->toThrow(AuthorizationException::class);
+
+    $manager = awvMember(['settings.manage'], 'manager-awv');
+    $as($manager, fn () => app(SetWebsiteVoice::class)->handle(true, [' Câu  ngắn. ', '', 'Câu ngắn.']));
+    expect(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBe(['on' => true, 'notes' => ['Câu ngắn.']])
+        ->and(awvOn(fn (): ?array => app(AiSiteVoice::class)->current(), 2))->toBeNull();
+    $made = awvOn(fn (): array => SiteSetting::query()->where('group_name', 'ai')->firstOrFail()->value);
+
+    $as($manager, fn () => app(SetWebsiteVoice::class)->handle(true, ['Câu ngắn.']));   // the same again
+    $as($manager, fn () => app(SetWebsiteVoice::class)->handle(false, ['Câu ngắn.']));
+    $off = awvOn(fn (): array => SiteSetting::query()->where('group_name', 'ai')->firstOrFail()->value);
+    expect($off['on'])->toBeFalse()->and($off['made_at'])->toBe($made['made_at'])->and($off['made_by'])->toBe($manager->id);
+
+    $as($manager, fn () => app(DeleteWebsiteVoice::class)->handle());
+    $as($manager, fn () => app(DeleteWebsiteVoice::class)->handle());   // nothing left to delete
+    expect(awvOn(fn (): bool => SiteSetting::query()->where('group_name', 'ai')->exists()))->toBeFalse()
+        ->and(array_column($lines(), 0))->toBe(['settings.ai_voice.changed', 'settings.ai_voice.changed', 'settings.ai_voice.deleted'])
+        ->and(implode('', array_column($lines(), 1)))->not->toContain('Câu ngắn');
+});
+
+it('refuses the whole save for a note over the limit, too many of them or one that is no plain text', function (array $notes, string $reason): void {
+    $manager = awvMember(['settings.manage'], 'manager-awv');
+    $caught = null;
+    awvOn(function () use ($manager, $notes, &$caught): void {
+        $this->actingAs($manager);
+        try {
+            app(SetWebsiteVoice::class)->handle(true, $notes);
+        } catch (SettingsChangeRejected $e) {
+            $caught = $e->reason;
+        }
+    });
+
+    expect($caught)->toBe($reason)
+        ->and(awvOn(fn (): ?array => app(AiSiteVoice::class)->current()))->toBeNull();
+})->with([
+    'too long' => [[str_repeat('a', 121)], 'note_too_long'],
+    'too many' => [array_map(static fn (int $i): string => "ghi chú {$i}", range(1, 11)), 'notes_too_many'],
+    'HTML' => [['<b>Câu ngắn</b>'], 'note_invalid'],
+    'no text' => [[['a']], 'note_invalid'],
+]);
+
+it('keeps the website\'s notes out of what the public website reads its settings through', function (): void {
+    awvSiteVoice(['Xưng «chúng tôi».']);
+
+    expect(SiteSettings::READABLE_GROUPS)->not->toContain(AiSiteVoice::GROUP)
+        ->and(fn () => awvOn(fn () => app(SiteSettings::class)->value(AiSiteVoice::GROUP, AiSiteVoice::KEY)))->toThrow(LogicException::class);
+});

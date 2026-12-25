@@ -7,6 +7,8 @@ namespace App\Modules\Admin\Jobs;
 use App\Modules\Admin\Models\AiPostDraft;
 use App\Modules\Admin\Support\Ai\AiPostDrafts;
 use App\Modules\Admin\Support\Ai\AiPostDraftStatus;
+use App\Modules\Admin\Support\Ai\AiSiteVoice;
+use App\Modules\Admin\Support\Ai\AiVoiceSamples;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -21,6 +23,7 @@ use App\Modules\Shared\Ai\Writing\PostDigest;
 use App\Modules\Shared\Ai\Writing\PostOutline;
 use App\Modules\Shared\Ai\Writing\PostSteps;
 use App\Modules\Shared\Ai\Writing\PostStorageException;
+use App\Modules\Shared\Ai\Writing\PostVoice;
 use App\Modules\Shared\Ai\Writing\PostWriterException;
 use App\Modules\Shared\Ai\Writing\PostWriterFailure;
 use App\Modules\Shared\Ai\Writing\WrittenFinish;
@@ -164,7 +167,10 @@ final class WritePostStep implements ShouldQueue
             return null;
         }
         $user = User::query()->whereKey($draft->user_id)->first();
-        $why = $user === null ? 'right' : $drafts->refusal($user, $draft->entry_id, $draft->locale);
+        if ($user === null) {
+            return 'right';
+        }
+        $why = $drafts->refusal($user, $draft->entry_id, $draft->locale);
         if ($why !== null) {
             return $why;
         }
@@ -172,6 +178,7 @@ final class WritePostStep implements ShouldQueue
             $brief = $draft->postBrief();
             $outline = $draft->postOutline();
             $sections = $draft->writtenSections();
+            $notes = $draft->answeredOutline()->voice ?? [];
         } catch (PostStorageException $e) {
             report($e);
 
@@ -192,7 +199,16 @@ final class WritePostStep implements ShouldQueue
             return 'quota';
         }
 
-        return ['user' => $draft->user_id, 'units' => $units, 'limit' => $state['limit'], 'brief' => $brief, 'outline' => $outline, 'sections' => $sections];
+        // read again now: a post gone, off the website or closed to the person since the start is left out, and so are
+        // the website's notes once they are deleted. The posts go with the outline alone, the notes made from them after it.
+        $learns = $this->step === 'outline';
+        $voice = new PostVoice(
+            samples: $learns && $brief->samples !== [] ? app(AiVoiceSamples::class)->texts($user, $brief->language, $brief->samples) : [],
+            notes: $learns ? [] : $notes,
+            siteNotes: $brief->siteVoice ? (app(AiSiteVoice::class)->current()['notes'] ?? []) : [],
+        );
+
+        return ['user' => $draft->user_id, 'units' => $units, 'limit' => $state['limit'], 'brief' => $brief->withVoice($voice), 'outline' => $outline, 'sections' => $sections];
     }
 
     /**
@@ -304,7 +320,7 @@ final class WritePostStep implements ShouldQueue
         $stopped = $draft->status === AiPostDraftStatus::Stopped;
         $draft->forceFill(match (true) {
             $answer instanceof WrittenOutline => [
-                'outline_written' => ['outline' => $answer->outline->toStorage(), 'to_read' => array_map(static fn (PostFigure $figure): array => $figure->toStorage(), $answer->toRead)],
+                'outline_written' => ['outline' => $answer->outline->toStorage(), 'to_read' => array_map(static fn (PostFigure $figure): array => $figure->toStorage(), $answer->toRead), ...($answer->voice === [] ? [] : ['voice' => $answer->voice])],
                 'outline' => $answer->outline->toStorage(),
             ],
             $answer instanceof WrittenSection => ['sections' => array_replace($draft->sections, [(int) $this->row() => $answer->toStorage()])],

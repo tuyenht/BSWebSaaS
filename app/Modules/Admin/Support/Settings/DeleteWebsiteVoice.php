@@ -1,0 +1,34 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Support\Settings;
+
+use App\Modules\Admin\Support\Ai\AiSiteVoice;
+use App\Modules\Audit\Facades\Audit;
+use App\Modules\Tenancy\Models\SiteSetting;
+use Illuminate\Support\Facades\Gate;
+
+/**
+ * Deletes the website's manner of writing (AiSiteVoice): the row goes, the notes and the names of their source posts
+ * with it. The posts written so far stay as they are; a draft still being written goes on without the notes. Leaves
+ * an audit row, none when there was nothing to delete.
+ */
+final class DeleteWebsiteVoice
+{
+    /** @throws SettingsChangeRejected */
+    public function handle(): void
+    {
+        Gate::authorize('settings.manage');
+
+        $gone = SettingsWrite::run(AiSiteVoice::KEY, static function (): bool {
+            $row = SiteSetting::query()->where('group_name', AiSiteVoice::GROUP)->where('key', AiSiteVoice::KEY)->lockForUpdate()->first();
+
+            return $row !== null && $row->delete() === true;
+        });
+
+        if ($gone) {
+            Audit::record('settings.ai_voice.deleted');
+        }
+    }
+}

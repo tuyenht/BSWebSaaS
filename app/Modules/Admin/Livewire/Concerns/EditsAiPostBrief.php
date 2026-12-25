@@ -7,6 +7,8 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\Ai\AiPostBriefForm;
 use App\Modules\Admin\Support\Ai\AiPostDrafts;
 use App\Modules\Admin\Support\Ai\AiSeoRun;
+use App\Modules\Admin\Support\Ai\AiSiteVoice;
+use App\Modules\Admin\Support\Ai\AiVoiceSamples;
 use App\Modules\Admin\Support\Ai\SiteTranslationBrief;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Shared\Ai\Writing\PostBrief;
@@ -18,6 +20,8 @@ use Livewire\Attributes\Locked;
 /**
  * The brief step of the writing panel. Its fields are the browser's until start(): every read of them goes
  * through AiPostBriefForm, and AiPostDrafts::start() refuses what is over a limit, with the text left as typed.
+ *
+ * @phpstan-import-type Form from AiPostBriefForm
  */
 trait EditsAiPostBrief
 {
@@ -46,6 +50,13 @@ trait EditsAiPostBrief
      * the suggestion, which is paid for, before the button that asks for another. Only what is drawn turns on it.
      */
     public bool $seoBack = false;
+
+    /**
+     * The post drawn as ticked by itself, the nearest to the topic, for as long as the person ticked and unticked none.
+     * Set when the chips are drawn, and only then: a post nobody was shown is never learned from.
+     */
+    #[Locked]
+    public ?string $nearest = null;
 
     /** One choice of the brief; a value that is not on its list leaves the kind's own. */
     public function choose(string $field, string $value): void
@@ -77,6 +88,22 @@ trait EditsAiPostBrief
         $form = AiPostBriefForm::read($this->form);
         $has = in_array($value, $form[$list], true);
         $this->form = AiPostBriefForm::read([...$form, $list => $has ? array_values(array_diff($form[$list], [$value])) : [...$form[$list], $value]]);
+    }
+
+    /** Tick or untick a post to learn the manner of writing from. Whether it may be learned from is asked when it is read. */
+    public function toggleSample(string $ulid): void
+    {
+        $form = AiPostBriefForm::read($this->form);
+        $ticked = $this->ticked($form);
+        $this->form = AiPostBriefForm::read([...$form, 'samples' => in_array($ulid, $ticked, true) ? array_values(array_diff($ticked, [$ulid])) : [...$ticked, $ulid]]);
+    }
+
+    /** Use the website's own notes on its manner for this post, or leave them; the website's setting stays as it is. */
+    public function toggleSiteVoice(): void
+    {
+        $form = AiPostBriefForm::read($this->form);
+        $on = self::siteVoice($form);
+        $this->form = $on === null ? $form : [...$form, 'site_voice' => ! $on];
     }
 
     public function addKeyword(): void
@@ -121,7 +148,64 @@ trait EditsAiPostBrief
             static fn (string $line): bool => $line !== '',
         ));
 
-        return AiPostBriefForm::brief($this->form, $this->locale, $site['brand'], $about);
+        $form = AiPostBriefForm::read($this->form);
+        $ticked = $this->ticked($form);
+
+        return AiPostBriefForm::brief(
+            $form, $this->locale, $site['brand'], $about,
+            $ticked === [] ? [] : app(AiVoiceSamples::class)->still($this->user(), $this->locale, $ticked),
+            self::siteVoice($form) === true,
+        );
+    }
+
+    /**
+     * The posts ticked: the person's choice, or the one drawn as ticked by itself.
+     *
+     * @param  Form  $form
+     * @return list<string>
+     */
+    private function ticked(array $form): array
+    {
+        return $form['samples'] ?? ($this->nearest === null ? [] : [$this->nearest]);
+    }
+
+    /**
+     * Whether the website's notes count for this post: the person's choice, or the website's switch; null when it has none.
+     *
+     * @param  Form  $form
+     */
+    private static function siteVoice(array $form): ?bool
+    {
+        $voice = app(AiSiteVoice::class)->current();
+
+        return $voice === null ? null : ($form['site_voice'] ?? $voice['on']);
+    }
+
+    /**
+     * What may be learned from, read only while the part that shows it is open. A post ticked that is not there any
+     * more is no longer ticked: it would take the place of one the person sees.
+     *
+     * @param  Form  $form
+     * @return array{site: bool|null, samples: list<array{ulid: string, title: string, near: bool, on: bool}>}
+     */
+    private function voiceData(array &$form): array
+    {
+        if (! $this->more || $this->seoOnly || $this->asks || $this->refusal !== '') {
+            return ['site' => null, 'samples' => []];
+        }
+        $choices = app(AiVoiceSamples::class)->near($this->user(), $this->locale, $form['topic'], $form['samples'] ?? [], $this->ulid);
+        if ($form['samples'] === null) {
+            $this->nearest = ($choices[0]['near'] ?? false) ? $choices[0]['ulid'] : null;
+        } else {
+            $form['samples'] = array_values(array_intersect($form['samples'], array_column($choices, 'ulid')));
+            $this->form = $form;
+        }
+        $ticked = $this->ticked($form);
+
+        return [
+            'site' => self::siteVoice($form),
+            'samples' => array_map(static fn (array $post): array => [...$post, 'on' => in_array($post['ulid'], $ticked, true)], $choices),
+        ];
     }
 
     /**
@@ -133,9 +217,11 @@ trait EditsAiPostBrief
     {
         $form = AiPostBriefForm::read($this->form);
         $brief = AiPostBriefForm::brief($form, $this->locale);
+        $voice = $this->voiceData($form);
 
         return [
             'form' => $form,
+            'voice' => $voice,
             'kind' => $brief->kind,
             'brand' => app(SiteTranslationBrief::class)->site($this->locale, $this->locale)['brand'],
             'languageName' => Locales::label($this->locale),

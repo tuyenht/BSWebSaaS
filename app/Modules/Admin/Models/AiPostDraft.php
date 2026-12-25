@@ -111,9 +111,11 @@ final class AiPostDraft extends Model
         if ($this->outline_written === null) {
             return null;
         }
-        $fields = StoredValue::fields($this->outline_written, 'the answered outline', ['outline', 'to_read']);
+        // written only when there are notes: an outline without them keeps the shape it always had
+        $voice = $this->outline_written['voice'] ?? [];
+        $fields = StoredValue::fields(array_diff_key($this->outline_written, ['voice' => true]), 'the answered outline', ['outline', 'to_read']);
 
-        return new WrittenOutline(PostOutline::fromStorage($fields['outline']), StoredValue::list($fields['to_read'], 'the figures to read', PostFigure::fromStorage(...)));
+        return new WrittenOutline(PostOutline::fromStorage($fields['outline']), StoredValue::list($fields['to_read'], 'the figures to read', PostFigure::fromStorage(...)), StoredValue::texts($voice, 'the notes on the manner'));
     }
 
     /**

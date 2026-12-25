@@ -18,6 +18,7 @@ use App\Modules\Shared\Ai\Writing\PostOutline;
 use App\Modules\Shared\Ai\Writing\PostOutlineRow;
 use App\Modules\Shared\Ai\Writing\PostStep;
 use App\Modules\Shared\Ai\Writing\PostTone;
+use App\Modules\Shared\Ai\Writing\PostVoice;
 use App\Modules\Shared\Ai\Writing\PostWriterException;
 use App\Modules\Shared\Ai\Writing\PostWriterFailure;
 use App\Modules\Shared\Ai\Writing\StyleRule;
@@ -355,6 +356,25 @@ it('records the calls of a step on its slot, whose locks outlast the step and wh
 
     pwtFake(['titles' => ['Chọn thép cho máy', 'Thép nào hợp với bạn', 'Cách chọn thép tốt'], 'excerpt' => PWT_TEXT]);
     expect($ai->finishPost(pwtBrief(), pwtOutline(), 'Tóm lại', $slot)->excerpt)->toBe(PWT_TEXT)->and($slot->usage->calls())->toBe(5);
+});
+
+it('sends the posts to learn from with the outline alone, and the notes on a manner beside the customer\'s texts', function (): void {
+    Log::spy();
+    $brief = pwtBrief()->withVoice(new PostVoice(['MAU-BAI-VIET'], ['GHI-CHU-BAI'], ['GHI-CHU-WEBSITE']));
+    $sent = pwtFake([...pwtRows(), 'voice' => ['Câu ngắn, rõ ý.', 'Gọi 0912 345 678.']], pwtBlocks(), ['titles' => ['Chọn thép cho chi tiết', 'Cách xem một loại thép', 'Loại thép nào bền hơn'], 'excerpt' => 'Bài viết nói cách chọn loại thép cho chi tiết máy trong xưởng.']);
+    $outline = app(PostWriter::class)->outline($brief);
+    app(PostWriter::class)->section($brief, pwtOutline(), 0);
+    app(PostWriter::class)->finish($brief, pwtOutline(), 'Bài nói về cách chọn thép.');
+
+    expect($sent)->toHaveCount(3)
+        ->and($outline->voice)->toBe(['Câu ngắn, rõ ý.'])
+        ->and($sent[0]['voice_samples'])->toBe(['MAU-BAI-VIET'])
+        ->and($sent[1])->not->toHaveKey('voice_samples')->and($sent[2])->not->toHaveKey('voice_samples');
+    foreach ($sent as $call) {
+        expect($call['voice_notes'])->toBe(['GHI-CHU-BAI'])->and($call['website_voice'])->toBe(['GHI-CHU-WEBSITE'])
+            ->and((string) json_encode($call['customer']))->not->toContain('GHI-CHU');
+    }
+    Log::shouldNotHaveReceived('info', static fn (string $message, array $context): bool => preg_match('/MAU-BAI|GHI-CHU|Câu ngắn/u', (string) json_encode($context, JSON_UNESCAPED_UNICODE)) === 1);
 });
 
 it('logs counts, never a text of the customer or of the post', function (): void {

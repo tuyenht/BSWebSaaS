@@ -31,10 +31,13 @@ final readonly class EntrySeoSource
 
     public function __construct(private BlockLayoutTranslation $layout, private EntryBodyLines $lines) {}
 
-    /** @param  array<array-key, mixed>  $blocks */
-    public function read(string $type, string $title, string $excerpt, array $blocks): SeoSource
+    /**
+     * @param  array<array-key, mixed>  $blocks
+     * @param  positive-int|null  $words  the most words of the body; null: as many as a suggestion reads
+     */
+    public function read(string $type, string $title, string $excerpt, array $blocks, ?int $words = null): SeoSource
     {
-        $room = max(1, Cast::int(config('bs-ai.seo_pair.source_words'), 400));
+        $room = $words ?? max(1, Cast::int(config('bs-ai.seo_pair.source_words'), 400));
         $headings = [];
         $body = [];
         foreach ($this->layout->segments(['blocks' => HiddenBlocks::visible($blocks)]) as $segment) {
@@ -42,9 +45,9 @@ final readonly class EntrySeoSource
                 if ($isHeading) {
                     $headings[] = mb_substr($line, 0, self::HEADING_CHARS);
                 } elseif ($room > 0) {
-                    $words = AiWordQuota::words([$line]);
-                    $body[] = $words > $room ? self::cut($line, $room) : $line;
-                    $room -= $words;
+                    $count = AiWordQuota::words([$line]);
+                    $body[] = $count > $room ? self::cut($line, $room) : $line;
+                    $room -= $count;
                 }
             }
         }
