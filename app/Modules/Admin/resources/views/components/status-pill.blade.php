@@ -30,6 +30,7 @@
         'domain-lost' => ['[--c:var(--color-danger-text)]', 'ri-close-circle'],
         'domain-primary' => ['[--c:var(--color-primary-text)]', 'ri-star-fill'],
         'domain-platform' => ['[--c:var(--color-text)]', 'ri-home-4'],
+        'domain-kept' => ['[--c:var(--color-info-text)]', 'ri-corner-down-right'],
         'domain-recovered' => ['[--c:var(--color-success-text)]', 'ri-refresh'],
         'domain-locked' => ['[--c:var(--color-warning-text)]', 'ri-lock-2'],
         'published' => ['[--c:var(--color-success-text)]', 'ri-global'],

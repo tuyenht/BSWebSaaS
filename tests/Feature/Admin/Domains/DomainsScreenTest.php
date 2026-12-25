@@ -390,7 +390,7 @@ it('counts a stopped name against the plan, and says how to free a place', funct
     $screen = dsScreen(dsMember(1, 'owner'))
         ->assertSee('Đã dùng 1 / 1 tên miền riêng')
         ->assertSee('Khóa theo gói')
-        ->assertSee('Gói hiện tại cho 1 tên miền riêng (có và không www tính là 1) — đã dùng 1. Muốn thêm tên khác, hãy gỡ bớt tên không phải tên miền chính. Gỡ tên miền đã ngừng để thêm tên mới. Cần thêm? Liên hệ hỗ trợ.');
+        ->assertSee('Gói hiện tại cho 1 tên miền riêng (có và không www tính là 1) — đã dùng 1. Gỡ bớt tên không dùng để thêm tên mới. Nên giữ tên cũ ít nhất 180 ngày sau khi đổi, để người bấm kết quả Google cũ vẫn tới được website. Gỡ tên miền đã ngừng để thêm tên mới. Cần thêm? Liên hệ hỗ trợ.');
 
     dsIn(1, fn () => $screen->call('openAdd'))->assertSet('addOpen', false)->assertSet('toastTone', 'error');
     dsIn(1, fn () => $screen->set('addName', 'moi.vn')->call('submitAdd'))->assertHasErrors('addName');
@@ -404,11 +404,11 @@ it('advises removing a stopped name only when that makes room for another', func
     $advice = 'Gỡ tên miền đã ngừng để thêm tên mới.';
 
     // the main name stopped, so the website is back on its subdomain and the name kept beside it counts
-    dsScreen(dsMember(1, 'owner'))->assertSee('Đã dùng 2 / 1 tên miền riêng')->assertSee('hãy gỡ bớt tên không phải tên miền chính')->assertDontSee($advice);
+    dsScreen(dsMember(1, 'owner'))->assertSee('Đã dùng 2 / 1 tên miền riêng')->assertSee('Gỡ bớt tên không dùng để thêm tên mới.')->assertDontSee($advice);
 
-    // the kept name made the main one: the stopped one is the only thing in the way
+    // the kept name made the main one: the stopped one is the only thing in the way, which the general advice covers
     DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->update(['is_primary' => DB::raw("hostname = 'cu.vn'")]);
-    dsScreen(dsMember(1, 'owner'))->assertSee('Đã dùng 1 / 1 tên miền riêng')->assertSee($advice);
+    dsScreen(dsMember(1, 'owner'))->assertSee('Đã dùng 1 / 1 tên miền riêng')->assertSee('Gỡ bớt tên không dùng để thêm tên mới.')->assertDontSee($advice);
     dsIn(1, fn () => DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->where('hostname', 'like', '%moi.vn')->delete());
     expect(dsIn(1, fn () => app(AttachDomain::class)->handle('khac.vn')))->not->toBeNull();
 });
@@ -449,13 +449,49 @@ it('offers another name exactly when one may be added, on the website\'s own pag
     expect($refused)->toBe($offered ? null : 'limit_reached');
 })->with([
     'no name yet' => [[], null, 1, true, 'Đã dùng 0 / 1 tên miền riêng'],
-    'one name, the website still on its subdomain' => [['mot.vn'], null, 1, false, 'Đã dùng 1 / 1 tên miền riêng'],
-    'the website runs on its one name' => [['mot.vn'], 'mot.vn', 1, true, 'Đã dùng 1 / 1 tên miền riêng'],
+    'one name, the website still on its subdomain' => [['mot.vn'], null, 1, false, 'Đặt mot.vn làm tên miền chính để thêm được một tên nữa. Cần thêm? Liên hệ hỗ trợ.'],
+    'the website runs on its one name' => [['mot.vn'], 'mot.vn', 1, true, 'Đang dùng 1/1 tên miền · thêm được 1 tên nữa để đổi tên miền'],
     'the old name kept beside the new one' => [['mot.vn', 'hai.vn'], 'hai.vn', 1, false, 'Đã dùng 1 / 1 tên miền riêng'],
     'a plan of two with the old name kept' => [['mot.vn', 'hai.vn'], 'hai.vn', 2, true, 'Đã dùng 1 / 2 tên miền riêng'],
     'a plan of two, all used' => [['mot.vn', 'hai.vn', 'ba.vn'], 'hai.vn', 2, false, 'Đã dùng 2 / 2 tên miền riêng'],
     'a plan without names, one left from an earlier plan' => [['mot.vn'], 'mot.vn', 0, false, null],
 ]);
+
+it('marks the one name kept beside the main one, and no other', function (array $names, ?string $main, ?string $marked, int $limit = 1): void {
+    $this->artisan('site:feature', ['host' => 'a.test', 'feature' => 'custom_domains.max', 'value' => (string) $limit])->assertSuccessful();
+    foreach ($names as $name => $with) {
+        $with === [] || $name === $main ? dsLive(1, $name, primary: $name === $main) : dsPair(1, $name, $with);
+        if ($with !== [] && $name === $main) {
+            DB::connection('pgsql_admin')->table('domains')->where('hostname', $name)->update($with);
+        }
+    }
+
+    $marks = [];
+    foreach (HTMLDocument::createFromString('<!doctype html>'.dsScreen(dsMember(1, 'owner'))->html(), LIBXML_NOERROR)->querySelectorAll('[wire\\:key^="dg-"]') as $row) {
+        if (str_contains((string) $row->textContent, 'Chỉ chuyển hướng về tên chính, không tính vào gói')) {
+            $marks[] = substr((string) $row->getAttribute('wire:key'), 3);
+        }
+    }
+
+    expect($marks)->toBe($marked === null ? [] : [$marked]);
+})->with([
+    'the old name beside the new one' => [['cu.vn' => [], 'moi.vn' => []], 'moi.vn', 'cu.vn'],
+    'the latest of two others' => [['cu.vn' => [], 'moi.vn' => [], 'ba.vn' => []], 'moi.vn', 'ba.vn'],
+    'the other one still waits to point here' => [['cu.vn' => [], 'moi.vn' => ['failing_since' => null]], 'cu.vn', null],
+    'the website runs on its subdomain' => [['cu.vn' => [], 'moi.vn' => []], null, null],
+    'the main name alone' => [['cu.vn' => []], 'cu.vn', null],
+    'the main name does not point here, so the other one serves the website' => [['cu.vn' => [], 'moi.vn' => ['failing_since' => now()->subDays(2), 'failure_reason' => 'not_pointing']], 'moi.vn', null],
+    'a plan with no names of its own' => [['cu.vn' => [], 'moi.vn' => []], 'moi.vn', null, 0],
+]);
+
+it('advises removing the stopped names when a website on its own name is over its plan by them', function (): void {
+    dsLive(1, 'chinh.vn', primary: true);
+    foreach (['mot.vn', 'hai.vn'] as $name) {
+        dsPair(1, $name, ['failing_since' => now()->subDays(40), 'failure_reason' => 'not_pointing']);
+    }
+
+    dsScreen(dsMember(1, 'owner'))->assertSee('Đã dùng 2 / 1 tên miền riêng')->assertSee('Gỡ bớt tên không dùng để thêm tên mới.')->assertSee('Gỡ tên miền đã ngừng để thêm tên mới.');
+});
 
 it('shows the ownership proof right away for a name another site serves', function (): void {
     dsLive(2, 'tranh-chap.vn', primary: true);
