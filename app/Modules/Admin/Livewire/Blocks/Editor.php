@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Blocks;
 use App\Modules\Admin\Livewire\Blocks\Concerns\GatesBlockScreens;
 use App\Modules\Admin\Livewire\Concerns\EditsBlockList;
 use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
+use App\Modules\Admin\Livewire\Concerns\LeavesAfterSaving;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Support\Builder\FormBlockIds;
 use App\Modules\Admin\Support\Locales;
@@ -53,6 +54,7 @@ final class Editor extends Component
     use GatesBlockScreens {
         GatesBlockScreens::boot as private bootLibrary;
     }
+    use LeavesAfterSaving;
     use WithMediaLibraryPicker;
 
     #[Locked]
@@ -238,10 +240,10 @@ final class Editor extends Component
         $this->isDraft = false;
         $block = $this->block();
         $places = app(ContentBlockUsages::class)->countsFor([$block->id])[$block->id] ?? 0;
-        session()->flash(Library::FLASH, $places > 0
+        session()->put(Library::FLASH, $places > 0
             ? __('blocks.toast_published', ['name' => $this->blockName, 'places' => trans_choice('blocks.n_places', $places, ['n' => $places])])
             : __('blocks.toast_published_none', ['name' => $this->blockName]));
-        $this->redirectRoute('admin.blocks.index', navigate: true);
+        $this->leaveSaved(route('admin.blocks.index'));
     }
 
     /** «Lưu & quay lại»: save, then the library says it was saved. */
@@ -250,8 +252,8 @@ final class Editor extends Component
         if (! $this->save()) {
             return;
         }
-        session()->flash(Library::FLASH, __('blocks.toast_saved_back', ['name' => $this->blockName]));
-        $this->redirectRoute('admin.blocks.index', navigate: true);
+        session()->put(Library::FLASH, __('blocks.toast_saved_back', ['name' => $this->blockName]));
+        $this->leaveSaved(route('admin.blocks.index'));
     }
 
     /** The unsaved question's «Thoát không lưu»: this language's layout as last saved. */
