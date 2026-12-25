@@ -34,7 +34,7 @@ beforeEach(function (): void {
 function lwEntry(User $author, string $title, string $type = 'post', array $extra = []): Entry
 {
     $entry = Entry::query()->create($extra + ['type' => $type, 'status' => 'draft', 'author_id' => $author->id]);
-    $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => 'lw-'.$entry->id, 'status' => 'draft', 'body' => ['blocks' => []]]);
+    $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => 'lw-'.$entry->id, 'status' => $entry->status === 'published' ? 'published' : 'draft', 'body' => ['blocks' => []]]);
     if ($type === 'post') {
         $entry->assignCategories([(int) ContentSection::query()->where('key', 'tin-tuc')->value('taxonomy_id')]);
     }

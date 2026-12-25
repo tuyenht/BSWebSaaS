@@ -31,6 +31,7 @@ final readonly class OldHtmlScan
     /** Different names in the whole text: of tags, and as many of attributes. */
     public const int MAX_NAMES = 2_000;
 
+    /** Bytes of formatting opened again in later blocks, counted as they are written out. */
     public const int MAX_COPIED = 40_000_000;
 
     /** What the parser takes for one more copy of an element and of an attribute, beside their letters. */
@@ -223,7 +224,7 @@ final readonly class OldHtmlScan
                     // inside a drawing it is an element like any other
                     self::start($open, $name, false, 0);
                 }
-            } elseif (self::start($open, $name, str_ends_with($m[1], '/'), self::ELEMENT_BYTES + self::ATTRIBUTE_BYTES * $attributes + $at - $from)) {
+            } elseif (self::start($open, $name, str_ends_with($m[1], '/'), self::ELEMENT_BYTES + self::ATTRIBUTE_BYTES * $attributes + self::written(substr($html, $from, $at - $from)))) {
                 $end = preg_match('~</'.$name.'(?=[ \t\n\r\f/>])~i', $html, $m, PREG_OFFSET_CAPTURE, $at) === 1 ? $m[0][1] : null;
                 $raw = substr($html, $at, ($end ?? strlen($html)) - $at);
                 if (self::isUnclear($open, $name, $raw)) {
@@ -245,6 +246,13 @@ final readonly class OldHtmlScan
         }
 
         return null;
+    }
+
+    /** The most bytes these letters take when they are written out again: a lone `&` becomes `&amp;`, a quote `&quot;`. */
+    private static function written(string $letters): int
+    {
+        return strlen($letters) + 5 * (substr_count($letters, '&') + substr_count($letters, '<') + substr_count($letters, '>')
+            + substr_count($letters, '"') + substr_count($letters, "\u{A0}"));
     }
 
     /** The place after a comment, a doctype or the like that starts at $at; null when the text ends inside it. */
