@@ -156,7 +156,7 @@ it('says that errors do not stop the publication where the website does not stop
     app(Tenancy::class)->enter(1, function () use ($publisher): void {
         // a placeholder left in is an error, the ready-made hours an item to look at
         $draft = bmbPage($publisher, [['type' => 'cta', 'props' => ['heading' => '10:30 – 14:00', 'text' => 'Gọi [Mã số doanh nghiệp]']]]);
-        bmbOpen($publisher, $draft)->assertSeeHtml('data-pb-soft="1"')
+        bmbOpen($publisher, $draft)->assertSeeHtml('data-pb-soft="1"')->assertSeeHtml('data-pb-fault="1"')
             ->assertSeeHtml('data-pb-parts="1 lỗi · 1 mục nên xem"')
             ->assertSee(__('entries.pb.arm_note_err', ['what' => 'còn lỗi và mục nên xem', 'button' => __('entries.publish')]));
     });
@@ -187,7 +187,7 @@ it('names the items to look at before it publishes, and none where the press pub
             ->assertSeeHtml("x-on:pointerleave=\"hold('pointer', false)\"")
             ->assertSeeHtml("x-on:focus=\"hold('focus', \$el.matches(':focus-visible'))\"")
             ->assertSeeHtml("x-on:blur=\"hold('focus', false)\"")
-            ->assertSeeHtml('data-pb-soft="0"')
+            ->assertSeeHtml('data-pb-soft="0"')->assertSeeHtml('data-pb-fault="0"')
             ->assertSee(__('entries.pb.arm_note', ['what' => 'còn mục nên xem', 'button' => __('entries.publish')]))
             ->assertSee(__('entries.pb.arm_held', ['what' => 'còn mục nên xem']))
             ->assertDontSee('Website chưa bật chặn đăng khi có lỗi. Giờ');

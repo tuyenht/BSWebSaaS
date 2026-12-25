@@ -234,10 +234,17 @@ test('standing still does not keep a question whose page, findings or builder ar
 
 test('where the website does not stop at errors, the message says so', async (t) => {
     const { b } = open(t, { ask: 2 });
-    b.$refs.live.dataset.pbSoft = '1';
+    Object.assign(b.$refs.live.dataset, { pbSoft: '1', pbFault: '1' });
     await b.runMain();
     assert.deepEqual([b.toast.tone, b.toast.fault], ['warn', true]);
     assert.equal(b.toast.text, 'Còn 2 mục, chưa bật chặn');
+});
+
+test('an error in another language only: the usual words, with the error’s icon', async (t) => {
+    const { b } = open(t, { ask: 1 });
+    Object.assign(b.$refs.live.dataset, { pbSoft: '0', pbFault: '1' });
+    await b.runMain();
+    assert.deepEqual([b.toast.text, b.toast.tone, b.toast.fault], ['Còn 1 mục', 'warn', true]);
 });
 
 test('«Bỏ chọn» in the drawer of a narrow screen leaves the focus on the drawer’s close button', async (t) => {

@@ -274,7 +274,7 @@ it('gives a warning its own icon, and a warning about errors the error’s, one 
     $path = fn (string $icon): string => (string) preg_replace('/.*? d="([^"]+)".*/s', '$1', Blade::render('<x-bs-admin::icon name="'.$icon.'" />'));
 
     expect($kept)->toMatch('/x-show="s\\.tone === \'warn\' && ! s\\.fault">\\s*<svg[^>]*>.*?'.preg_quote($path('ri-alert'), '/').'/s')
-        ->toMatch('/x-show="s\\.tone === \'error\' \\|\\| s\\.fault">\\s*<svg[^>]*>.*?'.preg_quote($path('ri-error-warning'), '/').'/s')
+        ->toMatch('/x-show="s\\.tone === \'error\' \\|\\| \\(s\\.tone === \'warn\' && s\\.fault\\)">\\s*<svg[^>]*>.*?'.preg_quote($path('ri-error-warning'), '/').'/s')
         ->toContain("! ['error', 'info', 'warn'].includes(s.tone)")
         ->and($plain)->toContain($path('ri-alert'))->not->toContain($path('ri-check'));
 });
