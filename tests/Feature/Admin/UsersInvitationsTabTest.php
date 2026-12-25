@@ -16,8 +16,10 @@ use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
@@ -416,4 +418,22 @@ it('mails no new link for an invitation, and keeps the old one, while the site h
 
     Notification::assertNothingSent();
     expect(invTabRow('nohost@example.test')?->token_hash)->toBe($row->token_hash);
+});
+
+it('mails nothing again, as a session that is over, when the sender\'s password is another by now', function (): void {
+    $owner = invTabMember('owner');
+    invTabMember('viewer');
+    $link = invTabInvite($owner, 'tam@example.test');
+    $sent = invTabRow('tam@example.test');
+    $this->travel(InviteMember::RESEND_COOLDOWN_SECONDS + 1)->seconds();
+
+    invTabPage($owner, function (Testable $page) use ($owner, $link, $sent): void {
+        $came = justBeforeMemberLock(fn () => DB::table('users')->where('id', $owner->id)->update(['password' => Hash::make('mat-khau-khac-13579')]));
+
+        expect(fn () => $page->call('resendInvitation', $sent->ulid))->toThrow(AuthenticationException::class)
+            ->and($came())->toBeTrue()
+            ->and($sent->fresh()->token_hash)->toBe(Invitation::hashToken($link))   // the link mailed before still works
+            ->and($sent->fresh()->sent_at->equalTo($sent->sent_at))->toBeTrue();
+    });
+    Notification::assertNothingSent();
 });
