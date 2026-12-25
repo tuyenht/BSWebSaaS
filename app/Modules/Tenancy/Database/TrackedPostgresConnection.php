@@ -29,8 +29,9 @@ use WeakReference;
  * savepoint makes Laravel count no transaction at all, connect again at the next statement, save that one
  * on its own, and answer the outermost transaction() as if everything were saved. So from that moment until
  * the outermost transaction() ends, every statement, savepoint and commit is refused, whoever caught the
- * failure, and that call throws. A transaction begun by hand (beginTransaction() with no transaction()
- * around it) is not watched: nothing says where its work ends.
+ * failure, and that call throws. Work left for after the commit is dropped with it, and work left for a
+ * rollback runs. A transaction begun by hand (beginTransaction() with no transaction() around it) is not
+ * watched: nothing says where its work ends.
  */
 final class TrackedPostgresConnection extends PostgresConnection implements CountsFailedStatements
 {
@@ -45,6 +46,9 @@ final class TrackedPostgresConnection extends PostgresConnection implements Coun
     private ?Throwable $lost = null;
 
     private bool $lossAnswered = false;
+
+    /** The rollback callbacks of a lost transaction are running. */
+    private bool $endingLost = false;
 
     public function failedStatements(): int
     {
@@ -130,8 +134,12 @@ final class TrackedPostgresConnection extends PostgresConnection implements Coun
                 return $result;
             } finally {
                 $this->running = $before;
+                $lost = $this->lost !== null;
                 $this->lost = null;
                 $this->lossAnswered = false;
+                if ($lost) {
+                    $this->endLost(fn () => $this->transactionsManager?->rollback((string) $this->getName(), 0));
+                }
             }
         }, $attempts);
     }
@@ -154,12 +162,43 @@ final class TrackedPostgresConnection extends PostgresConnection implements Coun
     protected function handleRollBackException(Throwable $e): void
     {
         try {
-            parent::handleRollBackException($e);   // always throws; counts no transaction once the connection is gone
+            // always throws; counts no transaction once the connection is gone
+            $this->endLost(fn () => parent::handleRollBackException($e));
         } finally {
-            if ($this->running && $this->transactionLevel() === 0) {
-                $this->lost ??= $e;
+            if ($this->running && $this->lost === null && $this->transactionLevel() === 0) {
+                $this->lost = $e;
+                // Laravel runs after-commit work at once when it knows of no transaction. This one gathers
+                // what is still registered, and is rolled back when transaction() ends.
+                $this->transactionsManager?->begin((string) $this->getName(), 1);
             }
         }
+    }
+
+    private function endLost(Closure $end): void
+    {
+        $before = $this->endingLost;
+        $this->endingLost = true;
+        try {
+            $end();
+        } finally {
+            $this->endingLost = $before;
+        }
+    }
+
+    /**
+     * A rollback callback of a lost transaction that asks the database something connects again, and
+     * disconnecting first would run all those callbacks a second time.
+     */
+    #[\Override]
+    public function disconnect(): void
+    {
+        if (! $this->endingLost) {
+            parent::disconnect();
+
+            return;
+        }
+
+        $this->setPdo(null)->setReadPdo(null)->setDirectPdo(null);
     }
 
     /**

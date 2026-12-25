@@ -157,8 +157,8 @@ final class AuditService
         $kept = false;
 
         $connection->afterRollBack(function () use ($values, $connection, &$kept): void {
-            // Once: after a lost connection the insert below connects again, and Laravel ends the lost
-            // transaction a second time while doing so, which runs these callbacks again.
+            // Once: when the insert below is the first to find the connection gone, Laravel connects again
+            // and ends the transaction a second time while doing so, which runs these callbacks again.
             if ($kept) {
                 return;
             }

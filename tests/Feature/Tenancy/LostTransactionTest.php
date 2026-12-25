@@ -2,12 +2,14 @@
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Actions\OpenRenewal;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteWorkFailed;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Database\TrackedPostgresConnection;
 use App\Modules\Tenancy\Models\TenantProbe;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\LostConnectionException;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Artisan;
@@ -87,6 +89,61 @@ it('throws though nothing is asked of the database after the loss', function ():
     })->toThrow(LostConnectionException::class);
 });
 
+it('does not try the work again after a loss, whatever number of attempts was asked for', function (): void {
+    $tries = 0;
+
+    expect(function () use (&$tries): void {
+        DB::transaction(function () use (&$tries): void {
+            $tries++;
+            lostTxSwallowed();
+        }, 3);
+    })->toThrow(LostConnectionException::class);
+
+    expect($tries)->toBe(1);
+});
+
+it('drops the work left for after the commit, and runs once each what was left for a rollback', function (): void {
+    $ran = [];
+    $say = function (string $what) use (&$ran): Closure {
+        return function () use ($what, &$ran): void {
+            lostTxRow('test.lost.'.$what);   // connects again
+            $ran[] = $what;
+        };
+    };
+
+    expect(function () use ($say): void {
+        DB::transaction(function () use ($say): void {
+            DB::afterCommit($say('commit-before'));
+            DB::connection()->afterRollBack($say('undo-before'));
+            DB::connection()->afterRollBack($say('undo-before-too'));
+            lostTxSwallowed();
+            DB::afterCommit($say('commit-after'));
+            DB::connection()->afterRollBack($say('undo-after'));
+            DB::connection()->afterRollBack($say('undo-after-too'));
+        });
+    })->toThrow(LostConnectionException::class);
+
+    expect($ran)->toBe(['undo-before', 'undo-before-too', 'undo-after', 'undo-after-too'])
+        ->and(lostTxSaved())->toBe(['test.lost.undo-before', 'test.lost.undo-before-too', 'test.lost.undo-after', 'test.lost.undo-after-too']);
+
+    // nothing of it is left for the next transaction
+    DB::transaction(fn () => DB::afterCommit($say('next')));
+    expect(array_slice($ran, 4))->toBe(['next']);
+});
+
+it('does not take a loss for a renewal that staff must price by hand', function (): void {
+    $met = false;
+    DB::listen(function (QueryExecuted $query) use (&$met): void {
+        if (! $met && str_contains($query->sql, 'commitment_ends_at <= current_period_end')) {
+            $met = true;
+            lostTxSwallowed();
+        }
+    });
+
+    expect(fn () => DB::transaction(fn () => OpenRenewal::nextPeriod(1)))->toThrow(LostConnectionException::class);
+    expect($met)->toBeTrue();
+});
+
 it('takes no work that runs after the commit for a part of the transaction', function (): void {
     DB::transaction(function (): void {
         lostTxRow('test.lost.kept');
@@ -132,16 +189,17 @@ it('never lets a website\'s request that lost its transaction answer as if it we
         ->and(DB::transactionLevel())->toBe(0);
 })->with([200, 302, 422, 500]);
 
-it('keeps the line of a refusal when the connection goes, on a website and on the console', function (bool $website): void {
-    $work = function (): void {
+it('keeps the line of a refusal when the connection goes, on a website and on the console', function (bool $website, bool $before): void {
+    $work = function () use ($before): void {
+        $before || lostTxSwallowed();
         Audit::record('auth.login.failed', ['actor_label' => 'mat-ket-noi@example.test']);
-        lostTxSwallowed();
+        $before && lostTxSwallowed();
     };
 
     expect(fn () => $website ? app(Tenancy::class)->enter(1, $work) : DB::transaction($work))->toThrow(LostConnectionException::class);
 
     expect(AuditLog::query()->where('actor_label', 'mat-ket-noi@example.test')->pluck('site_id')->all())->toBe([$website ? 1 : null]);
-})->with(['on a website' => [true], 'on the console' => [false]]);
+})->with(['on a website' => [true], 'on the console' => [false]])->with(['written before the loss' => [true], 'written after it' => [false]]);
 
 it('ends a sweep\'s batch at the loss instead of counting the rest of it as failed one by one', function (): void {
     Exceptions::fake();
