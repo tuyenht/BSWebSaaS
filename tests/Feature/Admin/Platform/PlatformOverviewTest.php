@@ -434,8 +434,10 @@ it('says the limits were never measured, counting it as nothing to do and never 
         ->and($dom->querySelector('[data-ov-group="near-never"] [role="alert"]'))->toBeNull()
         ->and(platOverviewText($dom, '[data-ov-tasks]'))->toBe('1 việc');
 
-    // billing may not open the websites: nothing is said of them
-    expect(platOverviewNames(platOverviewPage($this, platOverviewAs('billing')), 'data-ov-group'))->toBe([]);
+    // billing may not open the websites: with a task of its own on the page, nothing is said of them
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'email')->delete();
+    platOverviewForget();
+    expect(platOverviewNames(platOverviewPage($this, platOverviewAs('billing')), 'data-ov-group'))->toBe(['mail']);
 });
 
 it('says which rows of each group it lists, only when there are more', function (): void {
