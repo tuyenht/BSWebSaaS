@@ -777,8 +777,9 @@
     :root[data-layout='horizontal'] .admin-topbar .topbar-logo { display: inline-flex; margin-inline-start: 0.5rem; }
     :root[data-layout='horizontal'] .admin-sidebar nav {
         display: flex;
+        --row-pad: 8px;
         gap: 3px;
-        padding: 8px 24px;
+        padding: var(--row-pad) 24px;
         overflow: clip; /* until it is measured, what does not fit is cut, not wrapped */
         white-space: nowrap;
     }
@@ -794,27 +795,26 @@
         font-size: calc(0.8125rem + var(--user-text-boost));
     }
     :root[data-layout='horizontal'] .admin-sidebar nav :is(a, button:enabled):hover,
-    :root[data-layout='horizontal'] .admin-sidebar nav [data-drop] > :is(button, div > button) {
+    :root[data-layout='horizontal'] .admin-sidebar nav :is(ul > li[data-drop] > div > button, .nav-more[data-drop] > button) {
         background-color: var(--color-sidebar-active);
         color: var(--color-sidebar-fg-hover);
     }
     /* The chosen entry stands on a line along the bottom of the row; the fill is left to the entry under the pointer
        and the open one. A border draws the line, so it stays in a high-contrast theme. */
-    :root[data-layout='horizontal'] .admin-sidebar :where(nav > ul > li > a, nav > ul > li > div > button, .nav-more > button):is(.is-trail, a[aria-current]):where(:not(:hover)) { background-color: transparent; }
     :root[data-layout='horizontal'] .admin-sidebar :where(nav > ul > li > a, nav > ul > li > div > button, .nav-more > button):is(.is-trail, a[aria-current]) {
         position: relative;
+        background-color: transparent;
         box-shadow: none;
         color: var(--color-sidebar-fg-active);
     }
     :root[data-layout='horizontal'] .admin-sidebar :where(nav > ul > li > a, nav > ul > li > div > button, .nav-more > button):is(.is-trail, a[aria-current])::before {
         content: '';
         position: absolute;
-        inset-block-end: -8px; /* the row's own padding */
+        inset-block-end: calc(-1 * var(--row-pad));
         inset-inline: 13px;
         border-block-end: 3px solid;
         border-radius: 3px 3px 0 0;
     }
-    :root[data-layout='horizontal'] .admin-sidebar nav [data-drop] :is(button.is-trail, button[aria-expanded='true']) { background-color: var(--color-sidebar-active); }
     :root[data-layout='horizontal'] .admin-sidebar .nav-caret { rotate: 90deg; }
     :root[data-layout='horizontal'] .admin-sidebar [aria-expanded='true'] .nav-caret { rotate: 270deg; }
 

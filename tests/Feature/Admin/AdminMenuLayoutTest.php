@@ -191,13 +191,18 @@ it('puts a list\'s selection bar under a menu that lies over the page, in the dr
 });
 
 it('draws the chosen entry of the horizontal menu as a line under it, not as the bar of the vertical menu', function (): void {
-    $css = (string) file_get_contents(resource_path('css/admin-chrome.css'));
-    $top = ":root[data-layout='horizontal'] .admin-sidebar :where(nav > ul > li > a, nav > ul > li > div > button, .nav-more > button):is(.is-trail, a[aria-current])";
-    $rule = static fn (string $selector): string => (string) strstr(substr((string) strstr($css, $selector.' {'), strlen($selector) + 2), '}', true);
+    preg_match_all('/([^{}]+)\{([^{}]*)\}/', (string) preg_replace('#/\*.*?\*/#s', '', (string) file_get_contents(resource_path('css/admin-chrome.css'))), $found, PREG_SET_ORDER);
+    // The declarations of the horizontal layout's rules whose selector ends as asked.
+    $rules = static fn (string $end): string => implode(' ', array_column(array_filter($found, static fn (array $rule): bool => str_contains($rule[1], "data-layout='horizontal'") && str_ends_with(trim($rule[1]), $end)), 2));
+    $chosen = '.nav-more > button):is(.is-trail, a[aria-current])';
 
-    expect($rule($top))->toContain('box-shadow: none')->toContain('color: var(--color-sidebar-fg-active)')
-        ->and($rule($top.'::before'))->toContain('border-block-end: 3px solid')
+    expect($rules($chosen))->toContain('box-shadow: none')->toContain('background-color: transparent')
+        ->and($rules($chosen.'::before'))->toContain('border-block-end: 3px solid')->toContain('var(--row-pad)')
+        // The fill of an open entry stops at the row: a group's name inside «Khác» is no control.
+        ->and($rules(':is(ul > li[data-drop] > div > button, .nav-more[data-drop] > button)'))->toContain('background-color: var(--color-sidebar-active)')
+        // The list opens clear of the line, and the pointer can cross to it.
+        ->and($rules(':is(li[data-drop] > div, .nav-more[data-drop]) > ul'))->toContain('calc(100% + 10px)')
+        ->and($rules('[data-drop]::after'))->toContain('height: 12px')
         // A list's chosen entry: bold, without the bar.
-        ->and($rule(":root[data-layout='horizontal'] .admin-sidebar nav :is(ul ul, .nav-more) a[aria-current]"))
-        ->toContain('box-shadow: none')->toContain('font-weight: 600');
+        ->and($rules('nav :is(ul ul, .nav-more) a[aria-current]'))->toContain('box-shadow: none')->toContain('font-weight: 600');
 });
