@@ -357,6 +357,7 @@ it('stops on time and goes on with the next website the next run', function (): 
 
 it('costs the same few statements for every website', function (): void {
     $run = function (): int {
+        $this->travel(1)->minutes(); // a time of measuring that is the same second is not written again
         $n = 0;
         $on = true;
         DB::listen(function () use (&$n, &$on): void {
@@ -369,6 +370,7 @@ it('costs the same few statements for every website', function (): void {
     };
     nearStore(1, 900);
     nearStore(2, 900);
+    nearMeasure(); // the first time ever writes the time of measuring anew
     $two = $run();
     for ($i = 1; $i <= 5; $i++) {
         $id = (int) DB::connection('pgsql_admin')->table('sites')->insertGetId(['ulid' => sprintf('NL%024d', $i), 'tenant_id' => 1, 'code' => sprintf('zw%04d', $i), 'name' => 'Site '.$i, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
