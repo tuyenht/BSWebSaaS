@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Rbac\Models\Role;
@@ -151,7 +152,7 @@ final readonly class AccessRequests
             return 'limited';
         }
 
-        $facts = ['actor' => $user->name, 'requester' => $user->ulid, 'screen_route' => $screen, 'permission' => $permission];
+        $facts = [...SitePersonName::actorFacts($user, $this->site->id()), 'requester' => $user->ulid, 'screen_route' => $screen, 'permission' => $permission];
         try {
             $told = $this->tell($user, $this->managerRoles($user), $facts);
             if ($told === 0) {
@@ -182,7 +183,7 @@ final readonly class AccessRequests
 
     /**
      * @param  list<Role>  $roles
-     * @param  array<string, string>  $facts
+     * @param  array<string, mixed>  $facts
      */
     private function tell(User $user, array $roles, array $facts): int
     {

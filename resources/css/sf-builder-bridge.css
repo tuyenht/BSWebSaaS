@@ -1,8 +1,8 @@
 /*
  | The page builder's layer over its preview frame (sf-builder-bridge.js, board 27 «Trình dựng trang»):
- | loaded only in that frame, never on a visitor's page. One layer outside the page's flow, so the page
- | lies exactly as a visitor's: each block's own button covers it (a ring on hover, the accent ring
- | once chosen, its name in the top corner until then), «Chèn khối» sits on the line above each block
+ | loaded only in that frame, never on a visitor's page. One layer outside the page's flow: each block's
+ | own button covers it and the strip the page leaves free above it for its name (a ring on hover; the
+ | accent ring and the name in the accent once chosen), «Chèn khối» sits on the line above each block
  | (shown with the mouse near it, the keyboard on it or its block chosen, board 27:29-32) and «Thêm khối vào cuối
  | trang», a dashed box, after the last block (27:632). The words and the name are drawn back
  | at their real size when the frame is drawn smaller (--pbx-i = 1 / scale); --pbx-b is the admin's
@@ -63,10 +63,8 @@ html :is(.site-header, .sf-header--sticky) {
     }
 }
 
-/* a shared block that shows nothing here (a draft, deleted) is a line on the page: its button keeps a hit area */
+/* a shared block that shows nothing here (a draft, deleted): a line of its own, tall enough to press */
 .pbx-pick--empty {
-    min-height: calc(44px * var(--pbx-i, 1));
-    margin-top: calc(-22px * var(--pbx-i, 1));
     background: repeating-linear-gradient(135deg, rgb(32 80 160 / 0.08) 0 8px, transparent 8px 16px);
 }
 
@@ -93,7 +91,11 @@ html :is(.site-header, .sf-header--sticky) {
     }
 
     .pbx-pick[aria-pressed="true"] & {
-        display: none;
+        background: #2050a0;
+    }
+
+    .pbx-pick[aria-pressed="true"]:hover & {
+        background: #1a4388;
     }
 }
 

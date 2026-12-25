@@ -149,8 +149,12 @@ trait EditsAiPostOutline
             return false;
         }
 
-        return $this->seen['status'] === AiPostDraftStatus::Outlined->value
-            || array_filter(array_column($this->draft()['rows'] ?? [], 'written')) === [];
+        if ($this->seen['status'] === AiPostDraftStatus::Outlined->value) {
+            return true;
+        }
+        $draft = $this->draft();
+
+        return $draft !== null && array_filter(array_column($draft['rows'], 'written')) === [];
     }
 
     /** @param  list<array{heading: string, question: string, points: list<string>, words: int, part: string|null, ...}>  $rows */
