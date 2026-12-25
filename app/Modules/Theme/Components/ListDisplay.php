@@ -295,7 +295,11 @@ final class ListDisplay
      */
     public static function most(string $type, array $props): int
     {
-        $picked = $type === 'product_grid' && SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) === 'picked';
+        $pickedList = match ($type) {
+            'product_grid' => SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) === 'picked' ? 'product_keys' : null,
+            'entry_grid' => SectionProps::choice($props, 'source', SectionProps::ENTRY_SOURCES) === 'picked' ? 'entry_keys' : null,
+            default => null,
+        };
         $says = static fn (string $field): \Closure => static fn (array $item): bool => SectionProps::text($item, $field) !== '';
 
         return match (true) {
@@ -304,7 +308,7 @@ final class ListDisplay
             $type === 'testimonial' => count(array_filter(SectionProps::items($props, 'items'), $says('quote'))),
             // every item is a card
             $type === 'features' => is_array($props['items'] ?? null) ? count($props['items']) : 0,
-            $picked => is_array($props['product_keys'] ?? null) ? count($props['product_keys']) : 0,
+            $pickedList !== null => is_array($props[$pickedList] ?? null) ? count($props[$pickedList]) : 0,
             $type === 'branches' => PHP_INT_MAX,
             default => SectionProps::clampInt($props, 'limit', self::LIMIT_MIN, self::LIMIT_MAX, 6),
         };

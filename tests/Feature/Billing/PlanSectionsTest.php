@@ -44,6 +44,8 @@ use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\RouteSync;
+use App\Modules\Cms\Support\EditPresence;
+use App\Modules\Cms\Support\EditTargetKind;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
@@ -855,6 +857,44 @@ it('counts no one as editing a post whose section the plan does not give: its fo
         $closed->translations()->update(['title' => 'Tên khác']);
         $form->call('savedByAnother')->assertReturned(null);
     });
+});
+
+it('lets a post of a closed section go to the Trash or off the website while a form left open on it still beats', function (): void {
+    $other = pscMember();
+    [$live, $draft, $open] = [pscPost($this->news, 'published'), pscPost($this->news), pscPost($this->services)];
+    pscIn(function () use ($other, $live, $draft, $open): void {
+        foreach ([$live, $draft, $open] as $post) {
+            app(EditPresence::class)->touch(EditTargetKind::Entry, $post->id, $other);
+        }
+    });
+
+    pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'services'])->assertSeeHtml('data-guide="row-lock"')
+        ->call('trash', $open->ulid));
+    pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])->assertDontSeeHtml('data-guide="row-lock"')
+        ->call('changeStatus', $live->ulid, 'draft')->call('trash', $draft->ulid));
+
+    $rows = DB::connection('pgsql_admin')->table('entries')->get(['id', 'status', 'deleted_at'])->keyBy('id');
+    expect($rows[$open->id]->deleted_at)->toBeNull()
+        ->and($rows[$live->id]->status)->toBe('draft')
+        ->and($rows[$draft->id]->deleted_at)->not->toBeNull();
+});
+
+it('judges a post somebody has open by the section it is filed in, in a list of every post', function (): void {
+    $other = pscMember();
+    [$shut, $open] = [pscPost($this->news), pscPost($this->services)];
+    pscIn(function () use ($other, $shut, $open): void {
+        ContentSection::query()->create(['key' => 'moi-bai', 'label' => 'Mọi bài', 'entry_type' => 'post', 'taxonomy_id' => null, 'permission_prefix' => 'entries', 'sort_order' => 3]);
+        foreach ([$shut, $open] as $post) {
+            app(EditPresence::class)->touch(EditTargetKind::Entry, $post->id, $other);
+        }
+    });
+    pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'moi-bai'])
+        ->assertViewHas('rowLock', fn (array $held): bool => array_keys($held) === [$open->ulid])
+        ->tap(fn ($screen) => expect(substr_count($screen->html(), 'data-guide="row-lock"'))->toBe(1))
+        ->call('trash', $open->ulid)->call('trash', $shut->ulid));
+
+    $gone = DB::connection('pgsql_admin')->table('entries')->whereIn('id', [$shut->id, $open->id])->whereNotNull('deleted_at')->pluck('id')->all();
+    expect($gone)->toBe([$shut->id]);
 });
 
 it('redraws a form in a closed section without reading the post or its categories again', function (): void {

@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Support;
 
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Support\Cast;
 use Closure;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -115,6 +117,44 @@ final class SitePersonName
     public static function byPlatform(mixed $standing): ?bool
     {
         return $standing === null ? null : Cast::int($standing) === PermissionRegistry::PLATFORM_TEAM_ID;
+    }
+
+    /**
+     * What a notice or a mail about something $actor does now keeps of them, for whoever reads it later, in
+     * their own language: the mark `by_platform`, and a member's name beside it (false). The platform's staff
+     * (true) and somebody with no role here nor on the platform (null) are kept without a name. In a support
+     * session the staff member is the one at the keyboard, as for a saved version (RecordEntryRevision).
+     * ofFacts() reads it back.
+     *
+     * @return array{by_platform: bool|null, actor?: string}
+     */
+    public static function actorFacts(User $actor, int $siteId): array
+    {
+        $byPlatform = Auth::id() === $actor->id && app(SupportSession::class)->active()
+            ? true
+            : app(ActorCapacities::class)->of($actor, $siteId);
+
+        return $byPlatform === false ? ['actor' => $actor->name, 'by_platform' => false] : ['by_platform' => $byPlatform];
+    }
+
+    /**
+     * Who acted, in the current language, where actorFacts() kept no name to read: «Nhân viên hỗ trợ», «Người đã
+     * rời website», or «(không tên)» for a member whose account had none. Null: `actor` reads as it was stored,
+     * a member's name or that of a notice from before the mark.
+     *
+     * @param  array<array-key, mixed>  $facts
+     */
+    public static function ofFacts(array $facts): ?string
+    {
+        if (! array_key_exists('by_platform', $facts)) {
+            return null;
+        }
+
+        return match ($facts['by_platform']) {
+            true => self::staff(),
+            null => self::left(),
+            default => trim(Cast::string($facts['actor'] ?? '')) === '' ? self::member('') : null,
+        };
     }
 
     /**

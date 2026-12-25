@@ -11,7 +11,8 @@ final readonly class PasskeyProof
 {
     /**
      * @param  bool  $deviceBound  the passkey cannot be copied to another device, by the flag in this signed answer
-     * @param  bool  $firstFactor  the passkey may replace the password (PasskeyService::requirePasswordFirst())
+     * @param  bool  $firstFactor  the passkey may replace the password: it could before this answer, which
+     *                             does not change that (PasskeyService::verifyPrimary())
      */
     public function __construct(
         public PasskeyCheck $check,

@@ -74,9 +74,9 @@ it('draws an overlay caption on a fade that is 60% black within 1rem of its top 
         ->toContain('linear-gradient(to top, rgb(0 0 0 / 0.8), rgb(0 0 0 / 0.6) calc(100% - 1rem), transparent)');
 });
 
-it('shows two partner logos at a time in a phone slider, not three', function (): void {
+it('shows two whole partner logos and a part of the next on a phone, sliding or swiped', function (): void {
     expect(blockFitCss('sf-rail.css'))
-        ->toMatch('/@media \(max-width: 639px\) \{[^@]*\.partners \.sf-rail__list--m-slider \{\s*--sf-c: 2;\s*\}/');
+        ->toMatch('/@media \(max-width: 639px\) \{[^@]*\.partners \.sf-rail__list--m-slider,\s*\.partners \.sf-rail__list--m-swipe \{\s*--sf-c: 2\.3;\s*\}/');
 });
 
 it('numbers the round-look process steps 01, 02 in the accent on a raised-dark disc', function (): void {

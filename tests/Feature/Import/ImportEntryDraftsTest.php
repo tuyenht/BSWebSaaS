@@ -580,6 +580,8 @@ describe('a fault', function (): void {
             ->and(iedRows('entries'))->toHaveCount(2);
         Exceptions::assertReportedCount(1);
         Exceptions::assertReported(fn (ImportFault $e): bool => str_contains($e->getMessage(), '[22P02]')
+            // the line that asked, not the connection class every statement passes
+            && str_contains($e->getMessage(), ' at app/Modules/') && ! str_contains($e->getMessage(), '/Tenancy/Database/')
             && ! str_contains((string) $e, 'chữ của trang cũ') && $e->getPrevious() === null
             && $e->context() === ['site_id' => 1, 'run' => $report->runUlid, 'item' => 2]);
 

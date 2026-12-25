@@ -54,6 +54,7 @@ use App\Modules\Cms\Routing\CategoryDependents;
 use App\Modules\Cms\Routing\EntryPageLinks;
 use App\Modules\Cms\Routing\PermalinkKinds;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\ActorCapacities;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryPublicCounts;
 use App\Modules\Cms\Support\CategoryScopes;
@@ -107,6 +108,10 @@ final class CmsServiceProvider extends ServiceProvider
 
         // Who has what open in an editor: holds the request's website, so it is scoped with it.
         $this->app->scoped(EditPresence::class);
+
+        // Whether the person acting is a member of the website or the platform's staff, read once per
+        // request; scoped so an answer never outlives the request it was read in.
+        $this->app->scoped(ActorCapacities::class);
 
         // The category totals' open bulk batches belong to one request or job; scoped so a batch
         // can never be carried into the next Octane operation.

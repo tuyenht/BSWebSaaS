@@ -94,7 +94,7 @@ function mptCases(): array
         'tracking help' => [fn () => new TrackingHelpRequestNotification('An Vinh', 'G-ABC123', 'Lan', 'lan@anvinh.test'), []],
         'sign-in account linked' => [fn () => new SocialLinkedNotification('Google', '17/12/2026 10:30'), []],
         'more AI words done' => [fn () => new AiTopupDoneNotification(1, 'MT-7KQ2XM', AiTopupKind::Words, 'Đã cộng 50.000 từ.'), []],
-        'upgrade requested' => [fn () => new UpgradeRequestedNotification('Lan', 'ai.write_post', true), []],
+        'upgrade requested' => [fn () => new UpgradeRequestedNotification(['by_platform' => false, 'actor' => 'Lan'], 'ai.write_post', true), []],
         'two factor' => [fn () => new TwoFactorDisabledNotification('10:30 17/12/2026'), []],
         'leads held' => [fn () => new LeadsHeldNotification('https://a.test/admin/forms', true), ['https://a.test/admin/forms']],
         'lead mails held back' => [fn () => new LeadsHeldNotification('https://a.test/admin/forms'), ['https://a.test/admin/forms']],

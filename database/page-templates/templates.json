@@ -2249,8 +2249,8 @@
        "variant": "cards",
        "heading": "Thông tin liên hệ",
        "address": "Số nhà, đường, phường/xã, tỉnh/thành phố",
-       "phone": "tel:0900000000",
-       "email": "mailto:info@example.com",
+       "phone": "0900000000",
+       "email": "info@example.com",
        "zalo": "https://zalo.me/0900000000",
        "hours": "8:00 – 17:30, thứ 2 – thứ 7"
       }
@@ -3758,7 +3758,7 @@
        "variant": "cards",
        "heading": "Địa chỉ sân",
        "address": "Số nhà, đường, phường/xã, tỉnh/thành phố",
-       "phone": "tel:0900000000",
+       "phone": "0900000000",
        "zalo": "https://zalo.me/0900000000",
        "hours": "6:00 – 22:00 hằng ngày"
       }
@@ -4090,7 +4090,7 @@
        "variant": "cards",
        "heading": "Đường đi & liên hệ",
        "address": "Số nhà, đường, phường/xã, tỉnh/thành phố",
-       "phone": "tel:0900000000",
+       "phone": "0900000000",
        "zalo": "https://zalo.me/0900000000",
        "hours": "Nhận phòng 14:00 · Trả phòng 12:00"
       }
@@ -5666,7 +5666,7 @@
        "variant": "cards",
        "heading": "Giờ mở cửa & địa chỉ",
        "address": "Số nhà, đường, phường/xã, tỉnh/thành phố",
-       "phone": "tel:0900000000",
+       "phone": "0900000000",
        "hours": "10:00 – 22:00 hằng ngày",
        "zalo": "https://zalo.me/0900000000"
       }
@@ -5881,7 +5881,7 @@
        "variant": "cards",
        "heading": "Vị trí & liên hệ",
        "address": "Số nhà, đường, phường/xã, tỉnh/thành phố",
-       "phone": "tel:0900000000",
+       "phone": "0900000000",
        "zalo": "https://zalo.me/0900000000",
        "hours": "Lễ tân 24/7"
       }

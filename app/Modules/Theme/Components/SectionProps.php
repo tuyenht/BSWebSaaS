@@ -46,6 +46,15 @@ final class SectionProps
     /** The most products a hand-picked list holds. */
     public const int PRODUCT_PICK_MAX = 24;
 
+    /** Where an article grid's posts come from: its category, or a hand-picked list. */
+    public const array ENTRY_SOURCES = ['category', 'picked'];
+
+    /** The most posts a hand-picked article grid can hold. */
+    public const int ENTRY_PICK_MAX = 12;
+
+    /** The most of its category's first posts an article grid can skip. */
+    public const int ENTRY_OFFSET_MAX = 20;
+
     /** A ulid as the screens print it (26 characters of Crockford base32), either case. */
     public const string ULID_PATTERN = '/^[0-9A-HJKMNP-TV-Z]{26}$/i';
 
