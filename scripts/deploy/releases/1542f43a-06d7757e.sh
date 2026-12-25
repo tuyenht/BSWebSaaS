@@ -49,15 +49,16 @@
 # Rollback to 1542f43a (code only), possible at any time: nothing kept is lost, and the two indexes stay, unused. A list block
 #   saved with one of the new choices meanwhile draws as if none was made: without the filter, newest first, from the first
 #   item, and an article block without the posts of the categories below its own (the job look: always with its first ones). The
-#   choice stays stored; a page with an order by price cannot be saved on the old code until another order is picked. A text that went up along with its translation stays on the website.
+#   choice stays stored; a page with an order by price cannot be saved on the old code until another order is picked.
+#   A text that went up along with its translation stays on the website.
 #   NEVER further back than da4a5c36: older code loses the sliders' buttons. Further back than 4c88075f, texts of two blocks saved
 #   since then do not show either: the file 306e194c-4c88075f.sh says how to count them first. What 2f933eb9 does not show of
 #   the parts of 38dbc401 is in the header of 2f933eb9-38dbc401.sh.
 # Do not run 03:10–05:50, 06:55–07:15 or 09:35–10:55 VN (backups and the daily jobs). The job that measures the limits starts
 #   at 05:40 and may go on until 06:40: step 7 cuts off a job that is running, and the next night goes on with what is left.
 #
-# After the release. Step 8 checks: the two indexes, the session cookie, the new build on both sign-in pages, the switches, Horizon, the failed
-#   jobs, the app log, the cards of six lists by their links and order, and the buttons of the blocks on 18 pages by their
+# After the release. Step 8 checks: the two indexes, the session cookie, the new build on both
+#   sign-in pages, the switches, Horizon, the failed jobs, the app log, the cards of six lists by their links and order, and the buttons of the blocks on 18 pages by their
 #   words and address.
 #   People check (nobody is signed in here): the list release_smoke prints last.
 # shellcheck shell=bash disable=SC2034
