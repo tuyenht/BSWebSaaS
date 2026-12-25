@@ -94,6 +94,13 @@ it('makes the check that takes a name wait for a change of the site that has it'
         ->and(aplPrimary())->toBe(['a.test']);
 });
 
+it('makes a check of a site\'s own name wait for a change of that site', function (): void {
+    $check = fn () => app(Tenancy::class)->enter(1, fn (): bool => app(CheckDomain::class)->handle('shop.example')->verified());
+
+    expect(fn () => aplStep($check, held: true))->toThrow(QueryException::class, 'lock timeout')
+        ->and(aplStep($check, held: false))->toBeTrue();
+});
+
 it('holds a site against another change of it, not against what only refers to it', function (): void {
     $wait = fn (string $lock): ?string => DB::connection('pgsql_admin')->transaction(function () use ($lock): ?string {
         $admin = DB::connection('pgsql_admin');

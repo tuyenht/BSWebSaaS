@@ -252,7 +252,9 @@ final readonly class DomainHealth
 
         if ($problem === null) {
             $recovered = $domain->failing_since !== null;
-            $domain->forceFill(['checked_at' => now(), 'failing_since' => null, 'failure_reason' => null])->save();
+            if (! $this->note($domain, ['checked_at' => now(), 'failing_since' => null, 'failure_reason' => null])) {
+                return null;
+            }
 
             if ($recovered && $domain->is_primary) {
                 $this->sites->forgetSite($domain->site_id);   // the site's other hosts send visitors here again
@@ -341,11 +343,9 @@ final readonly class DomainHealth
         }
 
         $first = $domain->failing_since === null;
-        $domain->forceFill([
-            'checked_at' => $checkedAt,
-            'failing_since' => $since,
-            'failure_reason' => $reason,
-        ])->save();
+        if (! $this->note($domain, ['checked_at' => $checkedAt, 'failing_since' => $since, 'failure_reason' => $reason])) {
+            return null;
+        }
 
         if ($first && $domain->is_primary) {
             $this->sites->forgetSite($domain->site_id);   // the site's other hosts stop sending visitors here
@@ -359,6 +359,19 @@ final readonly class DomainHealth
         $warnFrom = now()->subDays(self::LOST_AFTER_DAYS - self::WARN_DAYS_BEFORE_LOST);
 
         return $since->lte($warnFrom) && ! Cache::has(self::warningKey($domain)) ? 'expiring' : null;
+    }
+
+    /**
+     * Write what a look at a live name found. False, with nothing to tell, when the name was removed
+     * or stopped being live since the sweep read it.
+     *
+     * @param  array<string, mixed>  $found
+     */
+    private function note(Domain $domain, array $found): bool
+    {
+        $domain->forceFill($found);
+
+        return Domain::query()->whereKey($domain->id)->whereNotNull('verified_at')->update($domain->getDirty()) === 1;
     }
 
     private function twinIsLive(Domain $domain): bool

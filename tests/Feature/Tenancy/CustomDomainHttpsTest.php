@@ -1349,6 +1349,30 @@ it('leaves a domain that was settled while the sweep ran as it was settled', fun
     'removed' => [fn ($rows) => $rows->delete(), false],
 ]);
 
+it('tells nothing of a name removed while the sweep ran', function (?string $failingFor, bool $pointsHere): void {
+    liveDomain(1, 'shop.example', $this->dns);
+    $rows = fn () => DB::connection('pgsql_admin')->table('domains')->where('hostname', 'shop.example');
+    $rows()->update(['failing_since' => $failingFor !== null ? now()->sub($failingFor) : null]);
+    if (! $pointsHere) {
+        $this->dns->addresses['shop.example'] = [];
+    }
+
+    // removed after the sweep read its names, before it writes
+    $removed = 0;
+    DB::listen(function (QueryExecuted $query) use (&$removed, $rows): void {
+        if ($removed === 0 && $query->connectionName !== 'pgsql_admin' && str_starts_with($query->sql, 'select * from "domains"')) {
+            $removed = $rows()->delete();
+        }
+    });
+
+    expect(app(DomainHealth::class)->sweep())->toBe([])
+        ->and($removed)->toBe(1);
+})->with([
+    'it would start to fail' => [null, false],
+    'it would be a week from its end' => ['25 days', false],
+    'it would be back' => ['3 days', true],
+]);
+
 it('drops a name that waited too long only while it still waits', function (Closure $settle, array $events, bool $kept): void {
     httpsOnSite(1, fn () => app(AttachDomain::class)->handle('shop.example'));
     $rows = fn () => DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->where('kind', 'custom');
