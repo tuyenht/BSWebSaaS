@@ -22,8 +22,9 @@ test('every tenant model uses the BelongsToSite trait', function (): void {
     // app-layer mirror of RlsCoverageTest's documented exceptions): the RBAC authz pivots
     // scoped in-app by the spatie team key, the host-resolver table read before any tenant
     // context exists, the append-only platform audit trail, and the platform-wide trial claims (a
-    // person's one free trial, kept by the Billing module alone).
-    $exemptTables = ['domains', 'roles', 'model_has_roles', 'model_has_permissions', 'audit_logs', 'trial_claims'];
+    // person's one free trial, kept by the Billing module alone) and abuse reports (the platform's, never
+    // the reported website's to read, kept by the Signup module alone).
+    $exemptTables = ['domains', 'roles', 'model_has_roles', 'model_has_permissions', 'audit_logs', 'trial_claims', 'abuse_reports'];
 
     $offenders = [];
 

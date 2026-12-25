@@ -6,11 +6,14 @@ namespace App\Modules\Admin\Support;
 
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Queries\PageAnchors;
+use App\Modules\Cms\Support\AnchorHost;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Theme\Components\ButtonLink;
+use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\StyleProps;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\JoinClause;
@@ -39,6 +42,8 @@ final class ButtonActions
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'ri-file-word-2',
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'ri-file-excel-2',
     ];
+
+    public function __construct(private readonly PageAnchors $places) {}
 
     /**
      * Every button link on the page: path in $blocks ("0.props.cta_url", "2.props.items.1.url") =>
@@ -112,9 +117,10 @@ final class ButtonActions
      * @param  array<string, array<array-key, mixed>>  $schemas
      * @param  array{open: ?string, touched: array<string, bool>, searching: array<string, bool>, queries: array<string, string>, results: array<string, array{q: string, rows: list<array{ulid: string, title: string, meta: string, icon: string}>}>}  $state  `results`: a search's rows from an earlier redraw, reused while its text is unchanged
      * @param  \Closure(): string  $sitePhone  read only when a phone or Zalo button is shown
+     * @param  AnchorHost|null  $host  what the blocks are drawn in (null: a plain page)
      * @return array<string, array<string, mixed>>
      */
-    public function views(array $blocks, array $schemas, array $state, string $locale, \Closure $sitePhone): array
+    public function views(array $blocks, array $schemas, array $state, string $locale, \Closure $sitePhone, ?AnchorHost $host = null): array
     {
         $paths = self::paths($blocks, $schemas);
         if ($paths === []) {
@@ -126,6 +132,7 @@ final class ButtonActions
         $ulids = [];
         $legacyPaths = [];
         $fileUlids = [];
+        $places = [];
         foreach (array_keys($paths) as $path) {
             $buttons[$path] = self::current($blocks, $path);
             $value = $buttons[$path]['value'];
@@ -140,11 +147,23 @@ final class ButtonActions
             if ($file !== null) {
                 $fileUlids[] = $file;
             }
+            $place = $value['k'] === 'anchor' ? trim(Cast::string($value['anchor'] ?? '')) : '';
+            if ($place !== '') {
+                $places[] = $place;
+            }
         }
 
         $pages = $this->pages(array_values(array_unique($ulids)), array_values(array_unique($legacyPaths)), $locale);
         $files = $this->files(array_values(array_unique($fileUlids)));
         $anchors = $this->anchors($blocks, $schemas);
+        $gone = $places === [] ? [] : $this->places->missing($places, $blocks, $locale, $host ?? AnchorHost::page());
+        // a place in use that the page's own list does not show (in a shared block, say) is listed too, when
+        // its name is one that a button takes (pickButtonAnchor)
+        $elsewhere = array_values(array_filter(
+            array_diff(array_unique($places), $gone, array_column($anchors, 'id')),
+            static fn (string $place): bool => ButtonLink::anchor($place) !== null,
+        ));
+        $shared = $this->places->sharedNames($elsewhere, $blocks, $locale);
         $searches = [];
 
         $views = [];
@@ -174,6 +193,11 @@ final class ButtonActions
             }
             if ($kind === 'anchor') {
                 $view['anchors'] = $anchors;
+                $place = trim(Cast::string($value['anchor'] ?? ''));
+                if (in_array($place, $elsewhere, true)) {
+                    $named = Cast::string(__('entries.btn_anchor_name', ['id' => $place]));
+                    $view['anchors'][] = ['id' => $place, 'label' => $shared[$place] ?? $named, 'meta' => isset($shared[$place]) ? $named : '', 'icon' => 'ri-hashtag'];
+                }
             }
             if ($kind === 'tel' || $kind === 'zalo') {
                 $digits = (string) preg_replace('/\D/', '', Cast::string($value['phone'] ?? ''));
@@ -192,7 +216,7 @@ final class ButtonActions
                 $view['fileGone'] = $view['file'] === null && ($ref !== null || ButtonLink::problem($value) !== null);
             }
 
-            $problem = $this->problem($view, $anchors);
+            $problem = $this->problem($view, $gone);
             $view['error'] = $problem !== null && ($problem['now'] || ($state['touched'][$fid] ?? false)) ? $problem['text'] : null;
             $views[$path] = $view;
         }
@@ -223,10 +247,10 @@ final class ButtonActions
      * part or a file that has gone; a link that is unsafe) rather than after the field is left.
      *
      * @param  array<string, mixed>  $view
-     * @param  list<array{id: string, label: string, meta: string, icon: string}>  $anchors
+     * @param  list<string>  $gone  the anchors that lead nowhere on the page
      * @return array{text: string, now: bool}|null
      */
-    private function problem(array $view, array $anchors): ?array
+    private function problem(array $view, array $gone): ?array
     {
         /** @var array<string, mixed> $value */
         $value = $view['value'];
@@ -261,7 +285,7 @@ final class ButtonActions
                     return $this->say('btn_err_anchor_none');
                 }
 
-                return in_array($anchor, array_column($anchors, 'id'), true) ? null : $this->say('btn_err_anchor_gone', true, ['anchor' => $anchor]);
+                return in_array($anchor, $gone, true) ? $this->say('btn_err_anchor_gone', true, ['anchor' => $anchor]) : null;
             case 'tel':
                 $phone = $text('phone');
                 if ($phone === '') {
@@ -435,7 +459,7 @@ final class ButtonActions
     }
 
     /**
-     * The parts of the page a button can scroll to: the blocks with an anchor, named by heading.
+     * The parts of the page a button can scroll to: the blocks visitors see with an anchor, named by heading.
      *
      * @param  array<array-key, mixed>  $blocks
      * @param  array<string, array<array-key, mixed>>  $schemas
@@ -444,7 +468,7 @@ final class ButtonActions
     private function anchors(array $blocks, array $schemas): array
     {
         $anchors = [];
-        foreach ($blocks as $block) {
+        foreach (HiddenBlocks::visible($blocks) as $block) {
             $props = is_array($block) && is_array($block['props'] ?? null) ? $block['props'] : [];
             $id = $props['anchor_id'] ?? null;
             $type = is_array($block) ? Cast::string($block['type'] ?? '') : '';

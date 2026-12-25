@@ -66,6 +66,9 @@
                 <span class="list-mwhy">{{ __($status === 'published' ? 'catalog.ed.menu_to_draft_hint_live' : 'catalog.ed.menu_to_draft_hint_archived') }}</span>
             </x-slot:menu>
         @endif
+        @if ($presence !== null)
+            @include('admin::partials.edit-presence-strip')
+        @endif
         @unless ($canEdit)
             <div class="flex items-start gap-2.5 rounded-md border border-[color-mix(in_srgb,var(--color-primary-text)_26%,var(--color-surface))] bg-[color-mix(in_srgb,var(--color-primary-text)_7%,var(--color-surface))] px-3.5 py-3 text-body text-text-strong" role="note" data-state="readonly">
                 <x-bs-admin::icon name="ri-eye" class="mt-0.5 size-[min(24px,calc(1.125rem+var(--user-text-boost)))] shrink-0 text-primary-text" />
@@ -626,10 +629,15 @@
 
     </x-bs-admin::editor-frame>
 
-    {{-- «Hoàn tác» after a picture is taken off the product (the save bar along the bottom of a narrow editor: raised above it) --}}
-    <x-bs-admin::toast :message="$toastMsg" :seq="$toastSeq" dismiss="closeToast" :undo="$undo !== null ? 'undoLast' : null" :raised="$canEdit" />
+    {{-- «Hoàn tác» after a picture is taken off the product; after «Lấy bản mới» it holds the only copy of what was typed, so it stays (the save bar along the bottom of a narrow editor: raised above it) --}}
+    <x-bs-admin::toast :message="$toastMsg" :seq="$toastSeq" dismiss="closeToast" :undo="$undo !== null ? 'undoLast('.$toastSeq.')' : null" :sticky="$undo === 'taken'" :raised="$canEdit" />
 
     <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" save="save" discard="resetChanges" :body="$leave['body']" :save-label="$leave['save']" />
+
+    @if ($stale !== null)
+        {{-- Somebody else saved this product since the form was loaded: the post editor's question (design 07) --}}
+        @include('admin::partials.stale-question', ['item' => 'product', 'keptKey' => null])
+    @endif
 
     {{-- Shared library picker (WithMediaLibraryPicker): gallery mode marks already-attached
          images and stays open for multi-pick; editor mode inserts at the caret and closes. --}}

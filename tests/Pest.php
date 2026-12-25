@@ -121,6 +121,10 @@ function seedTenancy(): void
 {
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate tenant_probes, domains, sites, tenants restart identity cascade');
+    // The trail names a record by its number and no foreign key ties it to a website, while the numbers
+    // restart: a line an earlier test left would be read as this test's own.
+    // Deleted, not truncated: a truncate rebuilds every month's partition, about 70 ms at each call.
+    $admin->statement('delete from audit_logs');
     // A removed website's code stays reserved (never issued again); truncate removes none, but a test
     // that deleted site A or B would otherwise keep its code from the next seed.
     $admin->table('reserved_site_codes')->where('reason', 'deleted_site')->delete();
@@ -992,6 +996,17 @@ function jpegOf40x20(?int $orientation = null): string
     $exif = "Exif\0\0II*\0".pack('V', 8).pack('v', 1).pack('vvVvv', 0x0112, 3, 1, $orientation, 0).pack('V', 0);
 
     return substr($jpeg, 0, 2)."\xFF\xE1".pack('n', strlen($exif) + 2).$exif.substr($jpeg, 2);
+}
+
+/**
+ * Sets the platform's own outbox up (platform_settings, group email), for a mail that is queued only when one
+ * is there. The caller takes it away again: delete the group, or truncate the table.
+ */
+function seedPlatformOutbox(): void
+{
+    DB::connection('pgsql_admin')->table('platform_settings')->updateOrInsert(['group_name' => 'email', 'key' => 'config'], [
+        'value' => json_encode(['method' => 'smtp_password', 'smtp' => ['host' => 'smtp.platform.test', 'port' => 587, 'username' => 'relay', 'password' => 'sealed']]),
+    ]);
 }
 
 /** Empty the purge line and its pace: Valkey is shared by every test and outlives a test's tables. */

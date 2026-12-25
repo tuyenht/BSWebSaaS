@@ -7,6 +7,7 @@ use App\Modules\Admin\Console\EnsureAiUsageMonths;
 use App\Modules\Admin\Console\EnsureMailMonths;
 use App\Modules\Admin\Console\FillPdfPages;
 use App\Modules\Admin\Console\GiveAccountAddress;
+use App\Modules\Admin\Console\ListHiddenBlocks;
 use App\Modules\Admin\Console\MediaRefsById;
 use App\Modules\Admin\Console\NotifyStorageNearLimit;
 use App\Modules\Admin\Console\PruneAiUsage;
@@ -68,6 +69,7 @@ use App\Modules\Admin\Livewire\Menus\Index as MenusIndex;
 use App\Modules\Admin\Livewire\NotificationBell;
 use App\Modules\Admin\Livewire\NotMe;
 use App\Modules\Admin\Livewire\Placeholder;
+use App\Modules\Admin\Livewire\Platform\Ai\Index as PlatformAiIndex;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog as PlatformAuditCleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as PlatformAuditIndex;
 use App\Modules\Admin\Livewire\Platform\NotificationBell as PlatformNotificationBell;
@@ -101,6 +103,8 @@ use App\Modules\Admin\Support\AdminSignedInSession;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\CatalogPriceFloor;
 use App\Modules\Admin\Support\Builder\CategoryPicker;
+use App\Modules\Admin\Support\Builder\FormPicker;
+use App\Modules\Admin\Support\Builder\ProductPicker;
 use App\Modules\Admin\Support\CompactListHtml;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailSendContext;
@@ -111,9 +115,11 @@ use App\Modules\Admin\Support\Mail\UnsentTransport;
 use App\Modules\Admin\Support\NoticeWords;
 use App\Modules\Admin\Support\SecretCipherBox;
 use App\Modules\Admin\Support\SecurityReminder;
+use App\Modules\Admin\Support\SentInvitations;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
+use App\Modules\Admin\Support\SupportAccess;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Admin\Theme\AdminChromeResolver;
@@ -126,11 +132,13 @@ use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Events\PlatformStaffRemoved;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
+use App\Modules\Shared\Contracts\AdminAddressRule;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
 use App\Modules\Shared\Contracts\PriceFloor;
 use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Shared\Contracts\SignedInSession;
+use App\Modules\Shared\Contracts\SupportStaffRule;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlatformBrand;
@@ -193,6 +201,9 @@ final class AdminServiceProvider extends ServiceProvider
 
         // Per request (Octane-safe): where the website's admin may be opened from, read once.
         $this->app->scoped(AdminAddressLimit::class);
+        // Mcp asks the same rule for the applications connected to a website, through Shared.
+        $this->app->bind(AdminAddressRule::class, RestrictAdminAddress::class);
+        $this->app->bind(SupportStaffRule::class, SupportAccess::class);
 
         // What TenantMailer::apply() set up for the mail about to leave: per request / per job.
         $this->app->scoped(MailSendContext::class);
@@ -200,6 +211,9 @@ final class AdminServiceProvider extends ServiceProvider
         $this->app->scoped(MailTemplates::class);
         // The categories a grid block's field lists, read once per kind and language for the request.
         $this->app->scoped(CategoryPicker::class);
+        // A block form's chosen products and forms, read once for the page it draws.
+        $this->app->scoped(ProductPicker::class);
+        $this->app->scoped(FormPicker::class);
         // Feature modules record a mail that failed in the website's mail log through Shared.
         $this->app->bind(MailFailureRecorder::class, MailLogWriter::class);
         // The storefront asks whether a signed-in session still holds by the admin's rules, through Shared.
@@ -217,7 +231,7 @@ final class AdminServiceProvider extends ServiceProvider
         View::addNamespace('admin', $this->app->basePath('app/Modules/Admin/resources/views'));
 
         if ($this->app->runningInConsole()) {
-            $this->commands([CheckSocialApps::class, FillPdfPages::class, GiveAccountAddress::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PurgeAiPostDrafts::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class, NotifyStorageNearLimit::class]);
+            $this->commands([CheckSocialApps::class, FillPdfPages::class, GiveAccountAddress::class, ListHiddenBlocks::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PurgeAiPostDrafts::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class, NotifyStorageNearLimit::class]);
         }
 
         // Meta's data-deletion callback and its status page: per IP, a burst Meta never needs.
@@ -354,6 +368,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.platform.audit.index', PlatformAuditIndex::class);
         Livewire::component('admin.platform.audit.cleanup-dialog', PlatformAuditCleanupDialog::class);
         Livewire::component('admin.platform.staff.index', PlatformStaffIndex::class);
+        Livewire::component('admin.platform.ai.index', PlatformAiIndex::class);
         Livewire::component('admin.platform.staff.accept', PlatformStaffAccept::class);
         Livewire::component('admin.platform.support.index', PlatformSupportIndex::class);
         Livewire::component('admin.platform.support.start-dialog', PlatformSupportStartDialog::class);
@@ -448,6 +463,8 @@ final class AdminServiceProvider extends ServiceProvider
         // When and on which host each session signed in: an ended session the index may have forgotten is
         // told apart by the time, and a session holds on its own host only (SessionHost).
         Event::listen(SignedIn::class, TrackSignedInDevice::signedIn(...));
+        // A sign-in ends what the browser could still do for an account it took back without one.
+        Event::listen(SignedIn::class, SentInvitations::close(...));
         // A sign-in taken back with its request's transaction leaves no entry in the index.
         Event::listen(CurrentDeviceLogout::class, TrackSignedInDevice::signedOutHere(...));
 

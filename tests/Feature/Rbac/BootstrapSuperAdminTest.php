@@ -1,10 +1,12 @@
 <?php
 
 use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 
 /*
  * P0.3 — genesis: the first Bảo Sơn operator is created as a platform super_admin
@@ -92,3 +94,14 @@ it('moves someone on the staff to super_admin, their one platform role', functio
         ->and(DB::table('model_has_roles')->where('model_id', $user->id)->count())->toBe(1)
         ->and(operatorAudit($user))->toBe([[null, null, ['email' => $user->email, 'from' => 'support', 'role' => 'super_admin', 'via' => 'console']]]);
 });
+
+it('announces someone who joins the staff, and nobody who was on it already', function (?string $role, int $joined): void {
+    $this->artisan('rbac:sync')->assertSuccessful();
+    $user = User::factory()->create();
+    app(PlatformStaffRoster::class)->setRole($user, $role);
+    Event::fake([PlatformStaffJoined::class]);
+
+    $this->artisan('rbac:bootstrap-super-admin', ['--email' => $user->email, '--name' => 'Ops'])->assertSuccessful();
+
+    Event::assertDispatchedTimes(PlatformStaffJoined::class, $joined);
+})->with(['new to it' => [null, 1], 'on it with another role' => ['support', 0], 'a super_admin' => ['super_admin', 0]]);

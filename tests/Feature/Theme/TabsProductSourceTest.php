@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\Builder\ProductPicker;
 use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\CatalogMode;
@@ -321,6 +322,18 @@ function sourceTitles(array $props): array
     return array_column($data['items'], 'title');
 }
 
+/**
+ * The keys the page builder marks as gone in a hand-picked grid.
+ *
+ * @return list<string>
+ */
+function sourceGone(array $keys): array
+{
+    $chosen = app(ProductPicker::class)->chosen([['type' => 'product_grid', 'props' => ['source' => 'picked', 'product_keys' => $keys]]], 'vi');
+
+    return array_keys(array_filter($chosen, fn (array $product): bool => $product['gone']));
+}
+
 describe('product source', function (): void {
     it('keeps the newest products as the default and when the source is unknown', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
@@ -374,7 +387,27 @@ describe('product source', function (): void {
                 ->and(sourceTitles(['source' => 'picked']))->toBe([])
                 ->and(sourceTitles(['source' => 'picked', 'product_keys' => [(string) $a->id, 7, null, ['x']]]))->toBe([])
                 // the editor marks the same keys as gone
-                ->and(ProductGridComponent::goneKeys($keys))->toBe([(string) $draft->ulid, (string) $trashed->ulid, '01ARZ3NDEKTSV4RRFFQ69G5FAV']);
+                ->and(sourceGone($keys))->toEqualCanonicalizing([(string) $draft->ulid, (string) $trashed->ulid, '01ARZ3NDEKTSV4RRFFQ69G5FAV']);
+        });
+    });
+
+    it('leaves sold-out products out of a picked list and a category while the website hides them', function (): void {
+        [$cat, $left, $gone] = app(Tenancy::class)->enter(1, function (): array {
+            $cat = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 1]);
+            $left = sourceProduct('con', when: '2026-01-01 00:00:00', category: $cat->id);
+            $gone = sourceProduct('het', when: '2026-02-01 00:00:00', category: $cat->id);
+            $left->update(['stock' => 3]);
+            $gone->update(['stock' => 0]);
+            SiteSetting::query()->create(['group_name' => 'catalog', 'key' => 'mode', 'value' => ['value' => CatalogMode::COMMERCE]]);
+            SiteSetting::query()->create(['group_name' => 'catalog', 'key' => CatalogMode::DISPLAY, 'value' => ['out_of_stock' => CatalogMode::OUT_HIDE]]);
+
+            return [$cat->ulid, $left->ulid, $gone->ulid];
+        });
+        app()->forgetScopedInstances(); // the settings are read once per request
+
+        app(Tenancy::class)->enter(1, function () use ($cat, $left, $gone): void {
+            expect(sourceTitles(['source' => 'picked', 'product_keys' => [$gone, $left]]))->toBe(['Ấ con Ế'])
+                ->and(sourceTitles(['source' => 'category', 'taxonomy_key' => $cat]))->toBe(['Ấ con Ế']);
         });
     });
 
@@ -403,7 +436,7 @@ describe('product source', function (): void {
                 ->and(sourceTitles(['source' => 'picked', 'product_keys' => [$b->ulid]]))->toBe([])
                 ->and(sourceTitles(['source' => 'category', 'taxonomy_key' => $categoryB->ulid]))->toBe([])
                 ->and(sourceTitles(['source' => 'latest']))->toBe(['Ấ rieng-a Ế'])
-                ->and(ProductGridComponent::goneKeys([$b->ulid]))->toBe([(string) $b->ulid]);
+                ->and(sourceGone([$b->ulid]))->toBe([(string) $b->ulid]);
         });
         app(Tenancy::class)->enter(2, fn () => expect(sourceTitles(['source' => 'picked', 'product_keys' => [$b->ulid]]))->toBe(['Ấ rieng-b Ế']));
     });

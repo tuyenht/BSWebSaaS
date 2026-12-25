@@ -295,6 +295,28 @@ test('stops with the editor: a goodbye, no more beats, no more listening, a late
     assert.deepEqual([goodbyes, sent, messages.length, strip.head], [1, last, 0, '']);
 });
 
+test('on a product: beats as a product, says who is there, and never reads a mark the form has not', async () => {
+    const strip = editPresenceStrip({ kind: 'product', beatUrl: '/b', leaveUrl: '/l', ulid: '01P1', words: WORDS });
+    // a property $wire does not have would be a call to the server
+    strip.$wire = new Proxy({ $id: 'p1' }, {
+        get(target, key) {
+            assert.ok(key in target, `the strip read $wire.${String(key)}`);
+            return target[key];
+        },
+    });
+    strip.$watch = (path) => assert.fail(`watched ${path}`);
+    let kind = null;
+    globalThis.fetch = async (url, { body }) => {
+        kind = body.get('kind');
+        sent += 1;
+        return { ok: true, status: 200, json: async () => ({ others: [HOA] }) };
+    };
+    strips.push(strip);
+    strip.init();
+    await settle();
+    assert.deepEqual([kind, strip.head, asks], ['product', HERE, 0]);
+});
+
 test('fills a name in as it is, whatever it holds', () => {
     assert.equal(fill(':name (:time)', { name: '$& :time <b>', time: '10:42' }), '$& :time <b> (10:42)');
     assert.equal(fill(':name + :n (:time)', { name: ':n :time', n: '2', time: '10:42' }), ':n :time + 2 (10:42)');

@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Rbac\Actions\WithdrawSentPlatformInvitations;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
@@ -35,8 +37,9 @@ use Throwable;
  *
  * What was added to the account in the LOOKBACK_HOURS before the change is as doubtful as what came
  * after it: whoever changes the email of an account that is not theirs may well have added a way in
- * first. One line, LOOKBACK_HOURS before the change, decides for passkeys, Google/Facebook links and
- * the authenticator app alike: at or after it they go.
+ * first. One line, LOOKBACK_HOURS before the change, decides for passkeys, Google/Facebook links,
+ * the authenticator app and the invitations to the platform's staff the account sent alike: at or after
+ * it they go.
  *
  * The token is 256 random bits, given out once by issue() and stored only as its SHA-256, by which it
  * is looked up in one indexed read. A wrong, used or expired token and one whose account is gone are
@@ -44,7 +47,9 @@ use Throwable;
  *
  * Locks are taken in one order everywhere: the member's row first (as a change of email, a new
  * passkey, a recovery code and a password reset do), then the request's row, then reset tokens. A
- * second use of the same token waits on the member and then finds the request used.
+ * second use of the same token waits on the member and then finds the request used. The invitations to
+ * the staff are written with the member's row held: whoever holds one of those rows waits for no lock on
+ * the account that sent it.
  *
  * Holds no request state (Octane).
  */
@@ -76,6 +81,7 @@ final readonly class EmailChangeReversals
         private EmailChange $emailChanges,
         private SupportSignIn $support,
         private PlatformAccess $platform,
+        private WithdrawSentPlatformInvitations $staffInvitations,
     ) {}
 
     /**
@@ -135,6 +141,8 @@ final readonly class EmailChangeReversals
      *
      *  - the password stops working: it becomes the hash of random characters nobody sees, made by
      *    the configured hasher like any other;
+     *  - with the password ends what was given out in the member's name, such as the connections of
+     *    outside applications (PasswordChanged);
      *  - every session of the account ends, a support session included (on record), and the remember
      *    token changes. The new password hash alone signs every one of them out at its next request,
      *    so trouble in the device index never holds the rest back;
@@ -152,6 +160,8 @@ final readonly class EmailChangeReversals
      *    mailed to the account's address;
      *  - the recovery codes always go: nothing tells who has seen them. A member whose app stayed signs
      *    in with it and makes new ones;
+     *  - an invitation to the platform's staff the account sent, or sent again, from that line on and that
+     *    nobody has accepted is withdrawn, on record; older ones stay;
      *  - a sign-in code, a reset or invitation link and an email change waiting on the account go;
      *  - this request is used, and so are those of the account's LATER changes: their «old» address is
      *    one the account was moved to after this change, and must not take it back again. Requests of
@@ -210,6 +220,7 @@ final readonly class EmailChangeReversals
             ]);
             $user->setRememberToken(Str::random(60));
             $user->save();
+            event(new PasswordChanged($user));
             $since = self::doubtfulSince($request->changed_at);
             $passkeys = $this->passkeys->removeAddedSince($user, $since);
             $this->passkeys->requirePasswordFirst($user);
@@ -224,6 +235,10 @@ final readonly class EmailChangeReversals
                 default => EmailReversalOutcome::AddressTaken,
             };
 
+            // an account that did not get its address back is found by the one it had until now
+            $label = $outcome === EmailReversalOutcome::Restored ? $user->email : $previousEmail;
+            $this->staffInvitations->handle($user, $label, $since);
+
             // Only the addresses this account had and has: another one may belong to someone else now.
             DB::table(Cast::string(config('auth.passwords.users.table'), 'password_reset_tokens'))
                 ->whereIn('email', [$previousEmail, $user->email])
@@ -234,8 +249,7 @@ final readonly class EmailChangeReversals
 
             Audit::record('identity.email.reversed', [
                 'actor_id' => $user->id,
-                // an account that did not get its address back is found by the one it had until now
-                'actor_label' => $outcome === EmailReversalOutcome::Restored ? $user->email : $previousEmail,
+                'actor_label' => $label,
                 'meta' => [
                     'outcome' => $outcome->value,
                     'passkeys_removed' => $passkeys,
@@ -249,6 +263,7 @@ final readonly class EmailChangeReversals
                 $outcome,
                 $user,
                 $previousEmail,
+                $request->changed_at,
                 $outcome === EmailReversalOutcome::Restored ? $this->resetToken($user) : null,
             );
         });
@@ -257,9 +272,12 @@ final readonly class EmailChangeReversals
     /**
      * Support gives an account use() left without an address one again, in one transaction and under
      * the same lock. Whoever asks proved who they are to support, and the address counts as verified.
-     * The account is then as after use(): the password is one nobody knows, every session of it and
-     * every support session it started ends, and every sign-in code, reset link, email change and
-     * reversal request waiting on it goes. The member sets a password with «Quên mật khẩu».
+     * The account is then as after use(): the password is one nobody knows, what was given out in the
+     * member's name ends with it (PasswordChanged) and no passkey replaces it, every session of the account
+     * and every support session it started ends, and every sign-in code, reset link, email change and
+     * reversal request waiting on it goes. The member sets a password with «Quên mật khẩu». What use()
+     * decided by its line (passkeys, links, the app, invitations to the staff) went then and is not
+     * asked again.
      *
      * $record is the audit row's context (who did it and why); the row is written or nothing is.
      *
@@ -288,6 +306,8 @@ final readonly class EmailChangeReversals
                 $user->forceFill(['password' => $password]);
                 $user->setRememberToken(Str::random(60));
                 $user->save();
+                event(new PasswordChanged($user));
+                $this->passkeys->requirePasswordFirst($user);
 
                 EmailChangeReversal::query()->where('user_id', $user->id)->whereNull('used_at')->update(['used_at' => now()]);
                 DB::table(Cast::string(config('auth.passwords.users.table'), 'password_reset_tokens'))
@@ -327,7 +347,7 @@ final readonly class EmailChangeReversals
     }
 
     /** The line for a change made at $changedAt: what was added at it or later goes with the undo. */
-    private static function doubtfulSince(CarbonInterface $changedAt): CarbonInterface
+    public static function doubtfulSince(CarbonInterface $changedAt): CarbonInterface
     {
         return $changedAt->copy()->subHours(self::LOOKBACK_HOURS);
     }
