@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Navigation;
 
+use App\Modules\Shared\Support\ScriptSigns;
 use App\Modules\Theme\Chrome\StorefrontIcons;
 use Normalizer;
 
@@ -160,7 +161,7 @@ final class MenuIconGuess
                         $latin[] = $words;
                     }
                     foreach (preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $token) {
-                        if (mb_strlen($token) >= 2 && preg_match('/[\p{Han}\p{Hiragana}\p{Katakana}]/u', $token) === 1) {
+                        if (mb_strlen($token) >= 2 && preg_match('/[\p{Han}\p{Hiragana}'.ScriptSigns::KATAKANA.']/u', $token) === 1) {
                             $unspaced[] = self::lower($token);
                         }
                     }

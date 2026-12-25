@@ -11,6 +11,7 @@ use App\Modules\Shared\Ai\Checks\PassageChange;
 use App\Modules\Shared\Ai\Checks\PassageKind;
 use App\Modules\Shared\Ai\Editing\EditInstruction;
 use App\Modules\Shared\Ai\Editing\EditText;
+use App\Modules\Shared\Support\ScriptSigns;
 
 /**
  * Where the texts of a run go in a form that went on since the run read it, as often as they are asked for.
@@ -230,7 +231,7 @@ final readonly class AiTextPlacing
      */
     private static function wordsOf(string $line): array
     {
-        $signs = '\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}';
+        $signs = '\p{Han}\p{Hiragana}'.ScriptSigns::KATAKANA.'\p{sc:Thai}\p{Lao}\p{Khmer}\p{Myanmar}';
         preg_match_all("/[{$signs}]|(?:(?![{$signs}])[\\p{L}\\p{M}\\p{N}])+/u", mb_strtolower($line), $found);
 
         return $found[0];

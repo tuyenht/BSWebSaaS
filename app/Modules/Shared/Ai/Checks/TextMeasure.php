@@ -6,6 +6,7 @@ namespace App\Modules\Shared\Ai\Checks;
 
 use App\Modules\Shared\Ai\Content\PostText;
 use App\Modules\Shared\Ai\Content\TranslationRules;
+use App\Modules\Shared\Support\ScriptSigns;
 use Normalizer;
 
 /**
@@ -29,7 +30,7 @@ final readonly class TextMeasure
     private const array RHYTHM = [5, 30];
 
     /** Scripts written without spaces: a phrase may begin and end inside a run of them. */
-    private const string UNSPACED = '\p{Han}\p{Hiragana}\p{Katakana}ー';
+    private const string UNSPACED = '\p{Han}\p{Hiragana}'.ScriptSigns::KATAKANA.'ー';
 
     /**
      * The end of a sentence: a Latin mark before a space, a full-width one anywhere, «!» and «?» also between

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Ai;
 
 use App\Modules\Shared\Ai\Content\TranslationRules;
+use App\Modules\Shared\Support\ScriptSigns;
 use Normalizer;
 
 /**
@@ -42,7 +43,7 @@ final class MailAnswerLanguage
     private const array HAN_LANGUAGES = ['ja', 'zh'];
 
     /** A Han character or a kana (a letter: PCRE counts some punctuation as Han too). */
-    private const string HAN = '/(?=\p{L})[\p{Han}\p{Hiragana}\p{Katakana}\x{30FC}]/u';
+    private const string HAN = '/(?=\p{L})[\p{Han}\p{Hiragana}'.ScriptSigns::KATAKANA.'\x{30FC}]/u';
 
     private const string WORD = '/[\p{L}\p{M}]+/u';
 

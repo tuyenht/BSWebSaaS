@@ -24,6 +24,7 @@ it('counts a list of texts, and the word book counts it alike', function (array 
     'text inside markup counts by its length' => [['<a title="'.str_repeat('x ', 200).'">ok</a>'], 27],
     'invalid UTF-8 still counts' => [["\xff\xfe abc"], 1],
     'an ordinary sentence is unchanged' => [['Chúng tôi trả lời trong ngày'], 6],
+    'a Vietnamese sentence whose marks stand apart from their letters' => [[(string) Normalizer::normalize('Đã nhận câu hỏi, chúng tôi trả lời trong một ngày', Normalizer::FORM_D)], 11],
     'an English sentence counts its words' => [['We answer every request within one business day, including holidays.'], 10],
     'a long German word in a sentence is one' => [['Wir bieten Unternehmensberatung für kleine Firmen'], 6],
     'a German business sentence counts its words' => [['Die Datenschutzerklärung beschreibt die Verarbeitung personenbezogener Daten.'], 7],

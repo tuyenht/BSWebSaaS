@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Theme\Components;
 
+use App\Modules\Shared\Support\ScriptSigns;
+
 /**
  * Small text helpers of a post's byline: how long the drawn text takes to read, and the two initials
  * of the author's name. Pure functions over what the page already holds; no query, no state.
@@ -25,7 +27,7 @@ final class ReadingTime
         $text = html_entity_decode(strip_tags((string) preg_replace('~</?(?:p|h[1-6]|li|ul|ol|div|section|article|tr|td|th|br|blockquote|figcaption|figure|summary|details|dt|dd)\b[^>]*>~i', ' ', $html)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
         // Han, Hiragana, Katakana and Hangul run together: each character counts, the rest is split on spaces.
-        $cjk = '/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/u';
+        $cjk = '/[\p{Han}\p{Hiragana}'.ScriptSigns::KATAKANA.'\p{Hangul}]/u';
         $chars = (int) preg_match_all($cjk, $text);
         $words = preg_split('/\s+/u', trim((string) preg_replace($cjk, ' ', $text)), -1, PREG_SPLIT_NO_EMPTY);
         $count = $words === false ? 0 : count($words);

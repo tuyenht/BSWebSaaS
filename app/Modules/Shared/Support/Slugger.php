@@ -160,7 +160,7 @@ final class Slugger
 
         if (preg_match('/\p{Han}/u', $text) === 1) {
             $japanese = ($locale !== null && str_starts_with(strtolower($locale), 'ja'))
-                || preg_match('/[\p{Hiragana}\p{Katakana}]/u', $text) === 1;
+                || preg_match('/[\p{Hiragana}'.ScriptSigns::KATAKANA.']/u', $text) === 1;
             if ($japanese) {
                 return true;
             }

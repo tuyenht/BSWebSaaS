@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Ai\Content;
 
 use App\Modules\Shared\Support\PlainText;
+use App\Modules\Shared\Support\ScriptSigns;
 use Normalizer;
 
 /**
@@ -222,7 +223,7 @@ final class PostText
      */
     public static function words(string $text): int
     {
-        $spaced = preg_replace('/[\p{Han}\p{Hiragana}\p{Katakana}]/u', ' $0 ', mb_scrub($text, 'UTF-8')) ?? $text;
+        $spaced = preg_replace('/[\p{Han}\p{Hiragana}'.ScriptSigns::KATAKANA.']/u', ' $0 ', mb_scrub($text, 'UTF-8')) ?? $text;
 
         return count(preg_grep('/[\p{L}\p{N}]/u', preg_split('/[\s\x{00A0}\x{3000}]+/u', $spaced, -1, PREG_SPLIT_NO_EMPTY) ?: []) ?: []);
     }
@@ -263,8 +264,8 @@ final class PostText
             return false;
         }
         $letters = max(1, (int) preg_match_all('/\p{L}/u', $text));
-        $share = preg_match_all('/[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/u', $text) / $letters;
-        $kana = preg_match_all('/[\p{Hiragana}\p{Katakana}]/u', $text) / $letters;
+        $share = preg_match_all('/[\p{Han}\p{Hiragana}'.ScriptSigns::KATAKANA.'\p{Hangul}]/u', $text) / $letters;
+        $kana = preg_match_all('/[\p{Hiragana}'.ScriptSigns::KATAKANA.']/u', $text) / $letters;
         $hangul = preg_match_all('/\p{Hangul}/u', $text) / $letters;
         if (TranslationRules::isVietnamese($language)) {
             return self::vietnameseWords($text) < self::VIETNAMESE_SHARE * self::words($text);
