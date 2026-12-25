@@ -15,7 +15,8 @@
 #   The patterns that name a script (Latin, Han, Kana, Thai…) no longer depend on the version of the regular-expression
 #   library (#2399). They decide the reading time, the slug of a new title, the automatic icons of the phone menu, the name in
 #   the thank-you mail of a form and how many AI words a text has. With the library production runs today (PCRE 10.44) all of
-#   them stay the same.
+#   these stay the same. The checks of texts from AI and of imported texts no longer read 29 rare signs, the narrow no-break
+#   space among them, as Latin letters; nothing kept depends on it.
 #
 # What the people of a website see:
 #   - The horizontal menu marks the chosen entry with a line under it; a list opens a little lower. On a phone the closed menu
@@ -24,15 +25,17 @@
 #   - The lists «Chuyển hướng» and «Lời mời» stay inside a narrow window of a computer.
 #   - «Tên miền» says which name is kept beside the main one and does not count.
 #   - The editors say on the page itself that the AI words of the month are used up, and whom to ask or where to buy more.
-#   - The note above the mail templates and the form editor names a language by the label on the screen («Việt»), not a code.
-#   - The billing page and the band: what happens to money sent late, «Đã hiểu» on an order that has run out, and that only the
-#     owner of the account changes the invoice details.
+#   - The note above the mail templates names a language by the label on the screen («Việt»), not by its code; the form
+#     editor's note says «nhãn» where it said «chip».
+#   - Only on a website with an order, so on none today: the billing page and the band say what happens to money sent late,
+#     and an order that has run out has «Đã hiểu». That only the owner of the account changes the invoice details is said
+#     only once customers may open orders themselves, which is off.
 #
 # What the platform's staff see:
 #   - «Xác nhận tiền đã về»: a transfer that waits is moved to another order of the same customer only when that order is due
-#     exactly the amount; the customer's invoice details are put right on the spot; «Ghi nhận tiền» stands on a paid order too, and a
-#     second transfer waits for staff. There is no order on production yet
-#     (0 rows, read 26/12/2026 01:20 VN), so the list is empty.
+#     exactly the amount; the customer's invoice details are put right on the spot; «Ghi nhận tiền» stands on a paid order
+#     too, and a second transfer waits for staff. There was no order on production at 01:20 VN on 26/12/2026 (0 rows); staff
+#     may open one at any time.
 #   - A support session cannot change a customer's invoice details.
 #   - «Giá tính năng»: a feature every plan includes says «Đã chạy» or «Sắp có». No price is read or written.
 #
@@ -309,10 +312,11 @@ release_smoke() { # after the engine asked every address of PAGES again
     # ---- the lists and the buttons
     s=$(rel_lists) || die "không đọc được các danh sách"
     n=$(cat "$STATE/lists-before" || true)
-    if [ "$s" = "$n" ]; then echo "OK   các trang có danh sách hiện đúng các thẻ như trước khi lên, đúng thứ tự: $(rel_counts "$s")"
+    if [[ "$n" != *': /'* && "$n" != *': http'* ]]; then echo "LƯU Ý trước khi lên không đọc thấy thẻ nào trên các trang có danh sách, nên phép so các thẻ không chứng minh gì. Nhắn AI."
+    elif [ "$s" = "$n" ]; then echo "OK   các trang có danh sách hiện đúng các thẻ như trước khi lên, đúng thứ tự: $(rel_counts "$s")"
     else
         echo "LƯU Ý các danh sách khác trước khi lên (< trước, > lúc này). Đúng khi vừa có người đăng, gỡ hoặc sửa; không phải vậy thì nhắn AI:"
-        diff <(tr ' ' '\n' <<<"$n") <(tr ' ' '\n' <<<"$s") | grep '^[<>]' | sed 's/^/       /' | head -n 20 || true
+        diff <(tr ' ' '\n' <<<"$n") <(tr ' ' '\n' <<<"$s") | grep '^[<>]' | sed -n '1,20s/^/       /p' || true
     fi
 
     s=$(rel_buttons) || die "không đọc được các nút trên trang"
@@ -321,7 +325,7 @@ release_smoke() { # after the engine asked every address of PAGES again
     elif [ "$s" = "$n" ]; then echo "OK   các nút của khối trên các trang khách xem giữ đúng chữ và liên kết như trước khi lên: $(grep -c . <<<"$s" || true)"
     else
         echo "LƯU Ý vài nút khác trước khi lên (< trước, > lúc này). Đúng khi vừa có người sửa trang đó; không phải vậy thì nhắn AI:"
-        diff <(printf '%s\n' "$n") <(printf '%s\n' "$s") | grep '^[<>]' | sed 's/^/       /' | head -n 20 || true
+        diff <(printf '%s\n' "$n") <(printf '%s\n' "$s") | grep '^[<>]' | sed -n '1,20s/^/       /p' || true
     fi
 
     # ---- what only a person can check
@@ -329,11 +333,11 @@ release_smoke() { # after the engine asked every address of PAGES again
     echo "     Chưa kiểm, nhờ người thử (chỗ nào báo lỗi thì nhắn AI):"
     echo "       1. việc hằng ngày, một bài nháp: mở, sửa một chữ, lưu, tải lại trang: chữ mới còn đó. Trên website dùng để thử thì đăng bài đó lên rồi gỡ xuống"
     echo "       2. trang liên hệ của website dùng để thử: gửi một tin, thấy lời cảm ơn, tin có trong trang quản trị"
-    echo "       3. trang quản trị trên máy tính, bấm tên mình ở góc trên bên phải, chọn «Giao diện», «Bố cục» «Ngang»: mục đang mở có gạch chân, mở một danh sách con không che gạch đó; rồi về «Dọc». Lựa chọn chỉ áp cho riêng người đổi. KHÔNG thử ở «Cài đặt», «Giao diện trang quản trị»: chỗ đó đổi cho cả website"
+    echo "       3. trang quản trị trên máy tính, bấm tên mình ở góc trên bên phải, chọn «Giao diện», «Bố cục» «Ngang»: mục đang mở có gạch chân, mở một danh sách con không che gạch đó; rồi chọn lại bố cục đang dùng lúc đầu. Lựa chọn chỉ áp cho riêng người đổi. KHÔNG thử ở «Cài đặt», «Giao diện trang quản trị»: chỗ đó đổi cho cả website"
     echo "       4. trang quản trị trên điện thoại: mở hoặc tải lại một màn, menu không hiện chớp qua trang; nút ☰ mở menu như trước"
     echo "       5. «Cài đặt», «Chuyển hướng» và «Thành viên», «Lời mời», thu cửa sổ máy tính hẹp lại: trang không bị đẩy ngang, các nút còn đủ"
     echo "       6. «Cài đặt», «Tên miền»: mở được, các tên miền giữ nguyên trạng thái. KHÔNG đổi tên miền chính của website thật để thử"
-    echo "       7. trang quản trị nền tảng, «Xác nhận tiền đã về»: mở được, chưa có đơn nào. KHÔNG ghi nhận tiền để thử"
+    echo "       7. trang quản trị nền tảng, «Xác nhận tiền đã về»: mở được; lúc soạn bản này chưa có đơn nào. KHÔNG ghi nhận tiền để thử"
     echo "     Trong vài giờ tới, AI đếm lại các loại dòng này (nhiều hơn số lúc này là có lỗi mới):"
     for s in "${REL_LINES[@]}"; do
         echo "       grep -acF '$s' $PROD/storage/logs/laravel.log   (trước khi lên: $(rel_logged_before "$s"), lúc này: $(rel_logged "$s"))"
