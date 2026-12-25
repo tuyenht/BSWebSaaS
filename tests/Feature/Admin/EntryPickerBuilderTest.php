@@ -64,10 +64,15 @@ function epkPost(string $title, string $status = 'published', ?int $author = nul
     return $entry;
 }
 
-/** @param  list<mixed>  $keys */
+/**
+ * The «view all» button has its address, so its own list of published pages and posts stays shut: a title on
+ * the screen comes from the post picker alone.
+ *
+ * @param  list<mixed>  $keys
+ */
 function epkGrid(array $keys = []): array
 {
-    return [['type' => 'entry_grid', 'props' => ['source' => 'picked', 'entry_keys' => $keys]]];
+    return [['type' => 'entry_grid', 'props' => ['source' => 'picked', 'entry_keys' => $keys, 'view_all_url' => 'https://a.test/tat-ca']]];
 }
 
 function epkJs(Testable $c): string
