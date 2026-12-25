@@ -3,7 +3,6 @@
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\ButtonActions;
 use App\Modules\Cms\Actions\OpenLegalDocumentSection;
-use App\Modules\Cms\Models\ContentSection;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
@@ -12,6 +11,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Js;
@@ -207,13 +207,13 @@ it('finds a page or post by name, ignoring marks, and takes only one of this sit
 it('offers only the pages and posts whose version in this language visitors may read', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $open = actionPage('Trang đã đăng', '/da-dang');
-        $draft = actionPage('Bản nháp chưa đăng', '/ban-nhap', 'post');
+        $draft = actionPage('Thông báo nội bộ', '/thong-bao-noi-bo', 'post');
         $draft->translations()->update(['status' => 'draft']);
 
         actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A', 'button_url_do' => ['k' => 'page'], 'button2_label' => 'B', 'button2_url_do' => ['k' => 'tel']]]])
             ->assertSee('Trang đã đăng')
-            ->assertDontSee('Bản nháp chưa đăng')
+            ->assertDontSee('Thông báo nội bộ')
             ->call('pickButtonPage', '0.props.button_url', $draft->ulid)
             ->assertSet('blocks.0.props.button_url_do', ['k' => 'page'])
             ->call('pickButtonPage', '0.props.button_url', $open->ulid)
@@ -231,7 +231,7 @@ it('offers no document of a section the plan has closed, and keeps showing the o
     $ulid = app(Tenancy::class)->enter(1, function (): string {
         app(OpenLegalDocumentSection::class)->handle();
         $document = actionPage('Nghị định mẫu', '/nghi-dinh-mau', 'post');
-        $document->taxonomies()->attach(ContentSection::query()->where('key', LegalDocumentSection::KEY)->sole()->taxonomy_id, ['site_id' => 1, 'position' => 0]);
+        $document->assignCategories([(int) ContentSection::query()->where('key', LegalDocumentSection::KEY)->sole()->taxonomy_id]);
         expect(app(ButtonActions::class)->mayPick((string) $document->ulid, 'vi'))->toBeTrue()
             // written in one language only: a page in another has no such document to lead to
             ->and(app(ButtonActions::class)->mayPick((string) $document->ulid, 'en'))->toBeFalse();
