@@ -27,11 +27,13 @@
 #     transaction. Both tables are locked while their rows are read.
 #   Who waits: the 5 s limit is for each lock, and a migration keeps the locks it already has. At a busy moment writes to
 #   `sites` can wait up to about 15 s in one try of 2200_000000; admin screens that draw the bell, and a visitor who sends a
-#   contact form, up to about 10 s in 2200_000100. AI calls wait up to 5 s in 2173_000000, for the log they are written to. A
-#   public page that is only read does not wait.
+#   contact form, up to about 10 s in 2200_000100. AI calls wait, for the log
+#   they are written to, up to 5 s in 2173_000000 and in each short step of 2173_000100. A public page that is only read does
+#   not wait.
 #   PgBouncer restarts (about 3 s) after each, and once more in step 7. The two columns need it: a kept plan of a `select *`
 #   fails once the table has a column more. For the others it is the engine's rule, and PGB_SKIP stays empty. A background job
-#   that holds a connection at that moment can fail, and a job is tried once: step 8 counts the failed ones from step 4 on.
+#   that holds a connection at that moment can fail; most are tried once, a mail three times: step 8 counts the failed ones
+#   from step 4 on.
 #
 # Rights: three new permissions of the platform, platform.ai.view, platform.ai.manage and platform.ai.requests (to read, take
 #   and close customers' requests). The engine runs rbac:sync in step 7 and reloads once more. Afterwards the platform roles
@@ -73,7 +75,7 @@
 #   Signing in: a page left open while its session changed takes the new form token, so the next press works. When one device
 #   cannot be signed out the others still are, and the screen says so. A connection lost half-way undoes a change of password
 #   or an account taken back as a whole.
-#   «Duyệt bài» keeps the keyboard's place while its list is read again.
+#   «Hộp duyệt» keeps the keyboard's place while its list is read again.
 #   An admin tab opened before the reload keeps the old script: the list for people says to load it again.
 # What the platform's staff see on the console: «Tổng quan» as the first page (a guest still gets the public introduction),
 #   and «Điều phối AI», read only, with the log of AI calls and its download. The search finds the platform's staff too, by
@@ -437,7 +439,8 @@ release_smoke() { # after the engine asked every address of PAGES again
     n=$(rel_horizon_running)
     expect "Horizon đang chạy sau khi khởi động lại" "$n" "1"
     # the name is read as text: a payload may hold characters that a jsonb cast refuses
-    u=$(date -u -d "$(cat "$STATE/s3-ok" 2>/dev/null)" +%FT%TZ 2>/dev/null) && [ -s "$STATE/s3-ok" ] || u=$(cat "$STATE/t7")   # the end of step 3: PgBouncer restarts in step 4
+    # from the end of step 3 on, for PgBouncer restarts in step 4. The engine writes that moment in the machine's own time, without a zone
+    u=$(date -d "$(cat "$STATE/s3-ok" 2>/dev/null)" +%s 2>/dev/null) && [ -s "$STATE/s3-ok" ] && u=$(date -u -d "@$u" +%FT%TZ) || u=$(cat "$STATE/t7")
     s=$(q "select coalesce(string_agg(x.name || '=' || x.n, ' ' order by x.name), '0') from (select coalesce(substring(payload from '\"displayName\":\"([^\"]*)\"'), '?') as name, count(*) as n from failed_jobs where failed_at >= '$u' group by 1) x") || die "không đếm được việc nền bị lỗi"
     note "việc nền bị lỗi từ lúc bắt đầu bước 4 (khác 0: nhắn AI xem trong Horizon): $s"
 
