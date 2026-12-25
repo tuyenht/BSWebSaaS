@@ -370,7 +370,7 @@ describe('the posts and pages list on the shared row', function (): void {
             listRowEntry($user, 'Bản nháp chưa ai xem', 'ban-nhap');
 
             $html = Livewire::actingAs($user->fresh())->test(Index::class)
-                ->assertSeeHtml('data-for="views" data-guide="row-views" x-show="vViews" title="1.234 lượt xem"')
+                ->assertSeeHtml('data-for="views" data-guide="row-views" x-show="vViews" title="1.234 lượt xem · số này được ghi 5 phút một lần"')
                 ->assertSeeHtml('1.234</span><span class="sr-only">1.234 lượt xem</span>')
                 // a draft that nobody has seen says 0
                 ->assertSeeHtml('0</span><span class="sr-only">0 lượt xem</span>')

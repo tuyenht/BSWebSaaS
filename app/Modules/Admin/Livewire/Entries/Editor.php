@@ -940,7 +940,7 @@ final class Editor extends Component
         $this->saved = $this->tracked();
         $this->guideDue = true;
         $this->aiEntry = $entry;   // as stored: the first draw asks its AI rules of this one, not of a second read
-        $this->readLangBar($entry);
+        $this->readLangBar($entry, $translation);
         // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder);
         // a post of a section the plan does not give is read in the form, where nothing can be changed
         $this->builderOpen = $this->ulid !== null && $this->sectionShut === null && request()->query('builder') === '1';
@@ -1878,12 +1878,13 @@ final class Editor extends Component
     /**
      * The language bar's items for a saved entry, when the site writes in more than one language:
      * each version's state from one read of its stored rows (EntryLangStates), each opening this
-     * editor in its language (the default language without `?locale=`).
+     * editor in its language (the default language without `?locale=`). $text: the open language's stored
+     * version, where the caller holds it, so that a site of one language reads nothing more.
      */
-    private function readLangBar(Entry $entry): void
+    private function readLangBar(Entry $entry, ?EntryTranslation $text = null): void
     {
         $this->soleVersionOff = ! $this->multiLocale && $entry->status === EntryStatus::Published->value
-            && ! $entry->translations()->where('locale', $this->locale)->where('status', EntryStatus::Published->value)->exists();
+            && ($text->status ?? $entry->translations()->where('locale', $this->locale)->value('status')) !== EntryStatus::Published->value;
         if (! $this->multiLocale) {
             $this->langBar = [];
             $this->aiBar = [];
@@ -6163,7 +6164,7 @@ final class Editor extends Component
         // saved from the editor: a version AI made is no longer «AI vừa dịch — chưa kiểm»
         EntryAiTranslation::forget($entry->ulid, $this->locale);
         // what this save stored moves this language's state on the bar, and the others' when it is the source
-        $this->readLangBar($entry);
+        $this->readLangBar($entry, $translation);
         // the save stores the text; «Hẹn giờ đăng» is moved after it (save → moveSchedule), so until then it is still unsaved
         $this->saved['scheduleAt'] = $this->scheduleLoaded;
         // and so is «Gỡ khỏi website lúc»: ChangeEntryExpiry writes it after the save (applyExpiry)
