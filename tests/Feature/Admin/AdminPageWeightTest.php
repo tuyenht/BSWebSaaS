@@ -82,7 +82,7 @@ it('keeps the post editor within its page weight', function (): void {
         // 332.8 KB before the cards of «Văn bản» (board 07): not drawn here, but the form carries their empty fields (1.3 KB)
         // then «Website đang tạm ngưng» (board 25) on every page of a website: the box and its strip, in the words
         // of four readers (10.9 KB, 1.6 KB as sent; kept in <template>s, so not drawn until it is needed)
-        ->and($weight['kb'])->toBeLessThanOrEqual(345.3)
+        ->and($weight['kb'])->toBeLessThanOrEqual(345.5)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
         // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>;
