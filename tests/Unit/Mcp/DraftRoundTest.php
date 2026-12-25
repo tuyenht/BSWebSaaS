@@ -36,8 +36,6 @@ use Illuminate\Support\Carbon;
 use Illuminate\Translation\FileLoader;
 use Illuminate\Translation\Translator;
 
-use function App\Modules\Mcp\Server\Tools\mcpWorkerTimes;
-
 require_once __DIR__.'/worker-time.php';
 
 /*
@@ -543,7 +541,7 @@ it('starts the worker\'s own limit afresh, and begins no item later than half of
     $limit = (int) ($limit[1] ?? 0);
     set_time_limit($limit);
     Carbon::setTestNow('2030-01-01 00:00:00');
-    mcpWorkerTimes()->exchangeArray([]);
+    \App\Modules\Mcp\Server\Tools\mcpWorkerTimes()->exchangeArray([]);
     try {
         $stopAt = (new ReflectionMethod(ImportDrafts::class, 'startClock'))->invoke(null);
     } finally {
@@ -551,5 +549,5 @@ it('starts the worker\'s own limit afresh, and begins no item later than half of
         Carbon::setTestNow();
     }
 
-    expect(mcpWorkerTimes()->getArrayCopy())->toBe([$limit])->and($limit)->toBe(30)->and($stopAt->format('Y-m-d H:i:s'))->toBe('2030-01-01 00:00:15');
+    expect(\App\Modules\Mcp\Server\Tools\mcpWorkerTimes()->getArrayCopy())->toBe([$limit])->and($limit)->toBe(30)->and($stopAt->format('Y-m-d H:i:s'))->toBe('2030-01-01 00:00:15');
 });

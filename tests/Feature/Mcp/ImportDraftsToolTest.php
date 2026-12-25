@@ -26,9 +26,6 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
 
-use function App\Modules\Import\Support\mcpAtParsing;
-use function App\Modules\Mcp\Server\Tools\mcpWorkerTimes;
-
 require_once __DIR__.'/helpers.php';
 require_once __DIR__.'/at-parsing.php';
 require_once __DIR__.'/../../Unit/Mcp/worker-time.php';
@@ -61,7 +58,7 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
-    mcpAtParsing(null);
+    \App\Modules\Import\Support\mcpAtParsing(null);
     mcpOff();
 });
 
@@ -263,14 +260,14 @@ it('begins no item once its time is over, and says how to go on', function (bool
     $before = mcpDrfRows();
     $ask = static fn (array $ids): array => mcpDrfAsk(array_map(static fn (int $id): array => ['old_id' => $id], $ids), ['trial' => $trial]);
     set_time_limit(90);
-    mcpWorkerTimes()->exchangeArray([]);
+    \App\Modules\Mcp\Server\Tools\mcpWorkerTimes()->exchangeArray([]);
     try {
         $answer = mcpAnswer(mcpTool($this->token, 'import_drafts', $ask([7, 8, 9])));
     } finally {
         set_time_limit(0);
     }
     expect(mcpDrfSaid($answer))->toBe(['created', 'created', 'not_reached not_reached'])->and([$answer['created'], $answer['not_reached'], $answer['ended']])->toBe([2, 1, 'not_reached'])
-        ->and(mcpWorkerTimes()->getArrayCopy())->toBe([90]);
+        ->and(\App\Modules\Mcp\Server\Tools\mcpWorkerTimes()->getArrayCopy())->toBe([90]);
 
     if ($trial) {
         expect($answer['items'][2]['next'])->toContain('send only the items not reached')->and(mcpDrfSaid(mcpAnswer(mcpTool($this->token, 'import_drafts', $ask([9])))))->toBe(['created'])
@@ -285,7 +282,7 @@ it('tells a call that ran out of time before its first item to come with fewer',
     Carbon::setTestNow(Carbon::now()->startOfSecond());
     mcpDrfFake([7 => [], 8 => []]);
     // the texts take all of the time
-    mcpAtParsing(static fn () => Carbon::setTestNow(Carbon::now()->addSeconds(15)));
+    \App\Modules\Import\Support\mcpAtParsing(static fn () => Carbon::setTestNow(Carbon::now()->addSeconds(15)));
     $before = array_slice(mcpDrfRows(), 0, 3);
     $answer = mcpAnswer(mcpTool($this->token, 'import_drafts', mcpDrfAsk([['old_id' => 7], ['old_id' => 8]], ['trial' => $trial])));
 
@@ -298,7 +295,7 @@ it('parses the texts with nothing of ours open', function (): void {
     mcpDrfFake([7 => ['html' => '<p>Lời</p><img src="/f/a.png">'], 8 => []]);
     mcpAnswer(mcpTool($this->token, 'import_images', ['source_host' => 'cu.example', 'type' => 'page', 'old_ids' => [7]]));
     $open = [];
-    mcpAtParsing(static function () use (&$open): void {
+    \App\Modules\Import\Support\mcpAtParsing(static function () use (&$open): void {
         $open[] = DB::transactionLevel() > 0 || app(CurrentSite::class)->hasId();
     });
     expect(mcpAnswer(mcpTool($this->token, 'import_drafts', mcpDrfAsk([['old_id' => 7], ['old_id' => 8]], ['leave_out_pictures' => true])))['created'])->toBe(2)
