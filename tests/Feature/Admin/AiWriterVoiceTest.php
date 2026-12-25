@@ -304,18 +304,19 @@ it('looks for a word of the topic no further than the two thousand newest posts 
     $legal = awvCategory(LegalDocumentSection::KEY);
     awvPost('Bài thường');
     // newer posts, closed to the member, that hold both words outside their title
-    $holding = static function (int $from, int $to) use ($legal): void {
-        awvOn(function () use ($from, $to, $legal): void {
+    $holding = static function (int $from, int $to, string $words = 'Bài thường') use ($legal): void {
+        awvOn(function () use ($from, $to, $words, $legal): void {
             DB::insert("with made as (
                 insert into entries (site_id, ulid, type, status, published_at, meta, created_at, updated_at)
                 select 1, 'AWH'||lpad(i::text, 23, '0'), 'post', 'published', now() - i * interval '1 minute', '{}', now(), now() from generate_series(?::int, ?::int) i returning id
             ), filed as (insert into entry_taxonomies (site_id, entry_id, taxonomy_id, position) select 1, id, ?, 0 from made)
             insert into entry_search_words (site_id, locale, word, entry_id, weight)
                 select 1, 'vi', needle.word, made.id, ? from made cross join jsonb_array_elements_text(?::jsonb) as needle (word)",
-                [$from, $to, $legal, SiteSearchWords::SUMMARY, json_encode(SiteSearchWords::sequence('Bài thường'))]);
+                [$from, $to, $legal, SiteSearchWords::SUMMARY, json_encode(SiteSearchWords::sequence($words))]);
         });
     };
     $holding(1, 1999);
+    $holding(0, 0, '');   // with it the post is past the newest by date too: only its words lead to it
     expect(awvNear($this->user, 'Bài thường'))->toBe(['Bài thường']);
     $holding(2000, 2000);
     expect(awvNear($this->user, 'Bài thường'))->toBe([]);
