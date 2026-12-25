@@ -75,7 +75,7 @@
         <div x-show="open" x-cloak class="fixed inset-0 z-90 flex items-end justify-center min-[600px]:items-center min-[600px]:p-4">
             <div x-show="open" x-transition.opacity @click="hide()" class="absolute inset-0 bg-gray-900/45"></div>
 
-            <div x-show="open" x-transition x-trap="open"
+            <div x-show="open" x-transition x-trap="$drawn(open)"
                  role="{{ $dialogRole }}" aria-modal="true" aria-labelledby="{{ $tid }}" @if ($describedby) aria-describedby="{{ $describedby }}" @endif
                  class="relative flex {{ $sheetMax }} w-full flex-col rounded-t-xl bg-surface shadow-lg min-[600px]:max-h-[calc(100dvh-2rem)] {{ $sheetBox }} min-[600px]:rounded-md">
                 <div class="flex items-start gap-3 border-b border-border px-5 py-4">

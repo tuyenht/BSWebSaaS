@@ -65,6 +65,18 @@ function noticeKinds(int $site, User $user): array
         ->where('user_id', $user->id)->orderByDesc('id')->pluck('kind')->all());
 }
 
+it('stores the notice of every job a queue worker runs, not of the first one only', function (): void {
+    $people = [1 => noticeMember(1, 'editor'), 2 => noticeMember(2, 'editor')];
+
+    foreach ([1, 2, 1] as $site) {
+        $notice = app(Tenancy::class)->enter($site, fn () => (new TwoFactorDisabledNotification('25/12/2026 06:00'))->forCurrentSite());
+        app()->forgetScopedInstances();   // what a worker does before each job
+        app(Tenancy::class)->enter($site, fn () => Notification::sendNow($people[$site], $notice, [SiteDatabaseChannel::class]));
+    }
+
+    expect(noticeKinds(1, $people[1]))->toHaveCount(2)->and(noticeKinds(2, $people[2]))->toHaveCount(1);
+});
+
 it('keeps the kind registry and the database CHECK in step', function (): void {
     $definition = (string) DB::connection('pgsql_admin')->scalar(
         "select pg_get_constraintdef(oid) from pg_constraint where conname = 'site_notifications_kind_check'"
