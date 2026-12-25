@@ -61,6 +61,7 @@ use App\Modules\Admin\Livewire\Media\Library as MediaLibrary;
 use App\Modules\Admin\Livewire\Menus\Index as MenusIndex;
 use App\Modules\Admin\Livewire\Notifications;
 use App\Modules\Admin\Livewire\NotMe;
+use App\Modules\Admin\Livewire\Platform\Ai\Index as AiConsoleIndex;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as AuditIndex;
 use App\Modules\Admin\Livewire\Platform\Notifications as PlatformNotifications;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
@@ -100,6 +101,7 @@ use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Mcp\Http\AuthenticatorFirst;
 use App\Modules\Mcp\Http\Controllers\AuthorizeController;
 use App\Modules\Mcp\Http\Middleware\ConsentHeaders;
 use App\Modules\Mcp\Http\Middleware\RequireConnectionsOn;
@@ -248,11 +250,12 @@ $consoleSignedIn = [AddServerTiming::class, OwnSpeculationRules::class, 'web', K
 
 // A signed-in operator allows an outside application (Claude Code) to work in one website; the other MCP
 // addresses, which the application itself calls, are in App\Modules\Mcp\routes.php. "Not found" while
-// connections are off, before anybody is sent to sign in.
+// connections are off, before anybody is sent to sign in. Without the authenticator app the screen says so
+// itself: the way to the account page would lose the request.
 Route::domain((string) config('tenancy.platform_host'))
     ->middleware([ConsentHeaders::class, RequireConnectionsOn::class, ...$consoleSignedIn])
     ->group(function (): void {
-        Route::get('/mcp/oauth/authorize', [AuthorizeController::class, 'show'])->name('mcp.oauth.authorize');
+        Route::get('/mcp/oauth/authorize', ['uses' => AuthorizeController::class.'@show', RequireConsoleAuthenticator::NOTICE => AuthenticatorFirst::class])->name('mcp.oauth.authorize');
         Route::post('/mcp/oauth/authorize', [AuthorizeController::class, 'decide'])->name('mcp.oauth.decide');
     });
 
@@ -284,6 +287,8 @@ Route::domain((string) config('tenancy.platform_host'))
         // «Nhân sự vận hành»: the platform's own staff; needs platform.users.manage (checked by the
         // component on every request, actions included).
         Route::get('/staff', StaffIndex::class)->name('platform.staff.index');
+        // «Điều phối AI», read only; which tabs a staff group opens is checked by the component on every request.
+        Route::get('/ai', AiConsoleIndex::class)->name('platform.ai.index');
         // "Đăng nhập hỗ trợ": every support session, read out of the audit trail; needs
         // platform.sites.impersonate (checked by the component on every request, actions included).
         Route::get('/support', SupportSessionsIndex::class)->name('platform.support.index');
