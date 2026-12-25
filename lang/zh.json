@@ -5071,6 +5071,7 @@
     "entries.opt_sort_newest": "最新在前",
     "entries.opt_sort_oldest": "最早在前",
     "entries.product_pick_gone": "此产品已不存在或未发布。请从列表中移除或选择其他产品。",
+    "entries.product_pick_untranslated": "此产品在网站上没有:lang版本，在该语言中不会显示。",
     "entries.opt_image_focus_center": "居中",
     "entries.opt_image_focus_top": "顶部",
     "entries.opt_image_focus_bottom": "底部",

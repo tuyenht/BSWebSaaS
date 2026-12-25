@@ -5071,6 +5071,7 @@
     "entries.opt_sort_newest": "新しい順",
     "entries.opt_sort_oldest": "古い順",
     "entries.product_pick_gone": "この製品は削除されたか、公開されていません。一覧から外すか、別の製品を選んでください。",
+    "entries.product_pick_untranslated": "この商品は:lang版がウェブサイトにないため、この言語では表示されません。",
     "entries.opt_image_focus_center": "中央",
     "entries.opt_image_focus_top": "上",
     "entries.opt_image_focus_bottom": "下",
