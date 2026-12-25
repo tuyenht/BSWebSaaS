@@ -1309,8 +1309,9 @@ export function builder(cfg) {
             if (!d) {
                 return;
             }
-            // a key, a click or «add here» on the page in the frame is the member's own action (admin-session.js)
-            if (['key', 'select', 'insert'].includes(d.type)) {
+            // a key, a click, words typed or anything added on the page in the frame is the member's own action
+            // (admin-session.js)
+            if (['key', 'select', 'insert', 'add', 'text', 'typed', 'done'].includes(d.type)) {
                 window.bsPersonActed?.();
             }
             if (d.type === 'ready') {
@@ -2846,8 +2847,8 @@ export function pageCode(cfg) {
             let r = null;
             try {
                 r = await this.$wire.checkPageCode(this.paste);
-            } catch {
-                r = { ok: false, tone: 'error', lines: [this.say.call_err] };
+            } catch (err) {
+                r = websiteClosed(err) ? null : { ok: false, tone: 'error', lines: [this.say.call_err] };
             }
             if (mine !== this.seq) {
                 return;
@@ -2907,6 +2908,7 @@ export function insPick(cfg) {
         at: null,
         busy: null,
         error: '',
+        why: '', // what a call that did not come back says
         say: cfg.say,
 
         open(detail) {
@@ -2929,11 +2931,15 @@ export function insPick(cfg) {
             }
             this.busy = key;
             this.error = '';
+            this.why = this.say.failed;
             let r = null;
             try {
                 r = await call();
-            } catch {
+            } catch (err) {
                 r = undefined;
+                if (websiteClosed(err)) {
+                    this.why = ''; // the frame's box says it, not the dialog
+                }
             } finally {
                 this.busy = null;
             }
@@ -2954,7 +2960,7 @@ export function insPick(cfg) {
             } else if (r !== undefined) {
                 this.error = this.say.full;
             } else {
-                this.error = this.say.failed;
+                this.error = this.why;
             }
         },
 
@@ -2963,7 +2969,7 @@ export function insPick(cfg) {
             if (r && Number.isInteger(r.at)) {
                 this.done(r.at);
             } else {
-                this.error = r && typeof r.error === 'string' ? r.error : this.say.failed;
+                this.error = r && typeof r.error === 'string' ? r.error : this.why;
             }
         },
     };

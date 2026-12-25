@@ -620,6 +620,33 @@ test('a template refused because the website stopped being open says nothing in 
     }
 });
 
+test('a block or a paste refused because the website stopped being open is not blamed on the connection', async (t) => {
+    globalThis.window = { bsClosedRefusal: '<h1>closed</h1>' };
+    t.after(() => delete globalThis.window);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    for (const [body, said] of [['<h1>closed</h1>', ''], ['<h1>no right</h1>', 'failed']]) {
+        const refuse = async () => { throw { status: 403, body }; };
+        const part = insPick({ say: { full: 'full', failed: 'failed', going: 'going' } });
+        part.$wire = { addBlock: refuse, insertBlockPreset: refuse };
+        part.open({ at: 1 });
+        await part.empty('hero');
+        assert.equal(part.error, said);
+        await part.preset('preset:hero-sales');
+        assert.equal(part.error, said);
+        assert.equal(part.ip, true);
+        assert.equal(part.busy, null);
+
+        const code = codePart({ checkPageCode: refuse });
+        code.paste = 'a';
+        code.typedPaste();
+        t.mock.timers.tick(CODE_WAIT);
+        await new Promise((go) => setImmediate(go));
+        assert.equal(code.checking, false);
+        assert.equal(code.report === null, said === '');
+        assert.equal(code.canApply(), false);
+    }
+});
+
 test('names the words for a call that did not come back by its status', () => {
     assert.deepEqual([null, undefined, 'x', {}, { status: 0 }, { status: '500' }, { status: 403 }, { status: 404 }, { status: 419 }, { status: 422 }, { status: 500 }].map(lostKey),
         ['call_lost', 'call_lost', 'call_lost', 'call_lost', 'call_lost', 'call_lost', 'err_403', 'err_404', 'err_419', 'call_error', 'call_error']);
@@ -2994,7 +3021,7 @@ test('a copy tells the member\'s other tabs, and a tab told so asks the editor w
     await b.clipMoved();
 });
 
-test('a key, a click and «add here» on the page in the frame count as the member’s own action', (t) => {
+test('a key, a click, words typed and anything added on the page in the frame count as the member’s own action', (t) => {
     let acted = 0;
     const page = globalThis.document;
     globalThis.window = { location: { origin: ORIGIN }, bsPersonActed: () => (acted += 1) };
@@ -3013,6 +3040,8 @@ test('a key, a click and «add here» on the page in the frame count as the memb
     b.$nextTick = () => {};
     b.choose = () => {};
     b.insertAt = () => {};
+    b.addPress = () => {};
+    b.onType = () => {};
     const say = (data) => b.message({ origin: ORIGIN, source: win, data: { ...data, nonce } });
 
     say({ type: 'rects', rects: [] });
@@ -3022,6 +3051,11 @@ test('a key, a click and «add here» on the page in the frame count as the memb
     say({ type: 'select', i: 0 });
     say({ type: 'insert', at: 0 });
     assert.equal(acted, 3);
+    say({ type: 'add', i: 0, path: 'btn' });
+    say({ type: 'text', i: 0, ask: 1, text: 'x', path: '', of: 1, card: false, y: 0 });
+    say({ type: 'typed', ask: 1, text: 'xy' });
+    say({ type: 'done', ask: 1, text: 'xy', back: false });
+    assert.equal(acted, 7);
 });
 
 test('a call refused because the website stopped being open says nothing: the frame’s box does', (t) => {

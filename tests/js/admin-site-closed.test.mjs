@@ -26,7 +26,7 @@ document.addEventListener = (type, callback, options) => {
 };
 
 let intercept;
-window.Livewire = { interceptRequest: (callback) => (intercept = callback) };
+window.Livewire = { interceptRequest: (callback) => (intercept = callback), hook() {} };
 
 const { siteClosed, noteAction } = await import('../../resources/js/admin-session.js');
 document.dispatchEvent(new window.Event('livewire:init'));
