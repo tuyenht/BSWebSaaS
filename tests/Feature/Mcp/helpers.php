@@ -10,6 +10,7 @@ use App\Modules\Rbac\Actions\ManagePlatformStaff;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\Cache;
@@ -17,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Passport;
 
@@ -263,6 +265,70 @@ function mcpCall(?string $token, string $ulid = MCP_SITE_A, string $method = 'in
         ...($token === null ? [] : ['HTTP_AUTHORIZATION' => 'Bearer '.$token]),
         ...$server,
     ], (string) json_encode($message));
+}
+
+/**
+ * One call with $body as it stands, whatever it is. A worker starts each request without what the last one
+ * remembered of rights and languages; $fresh false leaves all of it, as if a worker did not.
+ */
+function mcpSend(string $token, string $body, string $ulid = MCP_SITE_A, bool $fresh = true): TestResponse
+{
+    if ($fresh) {
+        app(PlatformAccess::class)->forgetMemo();
+        app(SiteLocale::class)->forget();
+    }
+
+    return test()->call('POST', mcpUrl('/mcp/sites/'.$ulid), [], [], [], [
+        'CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json, text/event-stream', 'HTTP_AUTHORIZATION' => 'Bearer '.$token,
+    ], $body);
+}
+
+/** @param  array<string, mixed>  $arguments */
+function mcpTool(string $token, string $tool, array $arguments = [], string $ulid = MCP_SITE_A, bool $fresh = true): TestResponse
+{
+    return mcpSend($token, (string) json_encode(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => $tool, 'arguments' => (object) $arguments]]), $ulid, $fresh);
+}
+
+/** @return array<string, mixed> what a tool that was not refused answers */
+function mcpAnswer(TestResponse $said): array
+{
+    $said->assertOk()->assertJsonPath('result.isError', false);
+
+    return $said->json('result.structuredContent');
+}
+
+/** The text of a refused call: `code: sentence`, then `next: …`. */
+function mcpToolRefused(TestResponse $said, string $code): string
+{
+    $said->assertOk()->assertJsonPath('result.isError', true)->assertJsonMissingPath('result.structuredContent');
+    $text = $said->json('result.content.0.text');
+    expect($text)->toStartWith($code.': ')->toContain("\nnext: ")->not->toContain('mcp.tool.');
+
+    return $text;
+}
+
+/** @param  array<string, mixed>  $values */
+function mcpImported(int $site, string $url, array $values = []): int
+{
+    return (int) DB::connection('pgsql_admin')->table('import_items')->insertGetId($values + [
+        'ulid' => (string) Str::ulid(), 'site_id' => $site, 'item_kind' => 'page', 'locale' => 'vi',
+        'source_key' => DB::raw("decode('".hash('sha256', $url)."', 'hex')"), 'source_url' => $url, 'status' => 'created',
+    ]);
+}
+
+/**
+ * A page of the website with a text and an address in one language.
+ *
+ * @param  array<string, mixed>  $values
+ */
+function mcpPage(int $site, string $path, string $status = 'published', string $locale = 'vi', array $values = []): int
+{
+    $admin = DB::connection('pgsql_admin');
+    $id = (int) $admin->table('entries')->insertGetId($values + ['site_id' => $site, 'ulid' => (string) Str::ulid(), 'type' => 'page', 'status' => $status, 'meta' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('entry_translations')->insert(['site_id' => $site, 'entry_id' => $id, 'locale' => $locale, 'title' => 'Trang', 'slug' => trim($path, '/'), 'status' => $status === 'published' ? 'published' : 'draft', 'body' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('routes')->insert(['site_id' => $site, 'locale' => $locale, 'path' => $path, 'entry_id' => $id]);
+
+    return $id;
 }
 
 /**

@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Support\Builder\ListCount;
 use App\Modules\Admin\Support\Builder\ProductPicker;
+use App\Modules\Admin\Support\ButtonActions;
 use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
@@ -910,6 +911,23 @@ it('answers for each website by its own plan when one pass reads several', funct
     expect($ask(1, $one))->toBe([true, true, false, false])
         ->and($ask(2, $two))->toBe([false, false, true, false])
         ->and($ask(1, $one))->toBe([true, true, false, false]);
+});
+
+it('offers a button no post the plan does not show, and offers it again with the plan', function (): void {
+    phwPlan(PHW_ALL);
+    $at = phwSite('news');
+    $may = static function () use ($at): array {
+        app()->forgetScopedInstances();
+
+        return app(Tenancy::class)->enter(1, static fn (): array => array_map(
+            static fn (string $name): bool => app(ButtonActions::class)->mayPick((string) $at[$name]->ulid, 'vi'),
+            ['first', 'open', 'page'],
+        ));
+    };
+    expect($may())->toBe([true, true, true]);
+
+    phwPlan(PHW_NO_NEWS);
+    expect($may())->toBe([false, true, true]);
 });
 
 it('counts no view of a post the plan does not show, and counts it again with the plan', function (): void {

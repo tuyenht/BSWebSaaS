@@ -26,7 +26,7 @@
     },
     "resources/css/sf-about.css": {
       "js": 0,
-      "css": 1490
+      "css": 1620
     },
     "resources/css/sf-cta.css": {
       "js": 0,
@@ -54,7 +54,7 @@
     },
     "resources/css/sf-prose.css": {
       "js": 0,
-      "css": 2642
+      "css": 2748
     },
     "resources/css/sf-post.css": {
       "js": 0,
@@ -105,7 +105,7 @@
       "css": 2953
     },
     "resources/js/app.js": {
-      "js": 36617,
+      "js": 36650,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -223,11 +223,11 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 55514,
+      "js": 57197,
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 48390,
+      "js": 48423,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -235,7 +235,7 @@
       "css": 0
     },
     "resources/js/admin-rich-editor.js": {
-      "js": 234025,
+      "js": 233700,
       "css": 36159
     },
     "resources/js/admin-edit-presence-strip.js": {
@@ -283,7 +283,7 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 20480,
+      "js": 20490,
       "css": 0
     },
     "resources/js/sf-builder-add.js": {
@@ -303,7 +303,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 47276,
+      "js": 46584,
       "css": 0
     },
     "resources/js/admin-bell.js": {
@@ -360,6 +360,10 @@
     },
     "resources/js/admin-views-chart.js": {
       "js": 1161,
+      "css": 0
+    },
+    "resources/js/admin-text-area.js": {
+      "js": 1700,
       "css": 0
     }
   }

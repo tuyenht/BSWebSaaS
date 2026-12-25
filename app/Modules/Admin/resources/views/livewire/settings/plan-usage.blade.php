@@ -164,6 +164,11 @@
                 </section>
             @endif
 
+            {{-- a website with no plan is led to the plans instead: words are bought on top of one --}}
+            @if ($aiOn && ($plan === false || $plan['name'] !== null))
+                @livewire(\App\Modules\Admin\Livewire\Settings\MoreAiWords::class, [], key('pu-more'))
+            @endif
+
             @if ($aiOn && ! $loaded)
                 <div wire:init="load" wire:key="pu-loading" role="status" data-pu-loading class="{{ $card }} gap-3 p-4">
                     <span class="text-small text-text-muted">{{ __('admin.pu.loading') }}</span>

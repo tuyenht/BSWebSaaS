@@ -460,10 +460,16 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         expect($longFrame)->toContain('data-pb-i="'.($many - 1).'"');
         file_put_contents($dir.'/editor-builder-frame-'.$long->ulid.'.html', $longFrame);
         if ($many === 20) {
-            // a page with no formatted text, the builder open: «Soạn thảo» from the bar shows «Chưa có nội
-            // dung văn bản» (scripts: browser checks)
+            // a page whose blocks hold no formatted text, the builder open: «Soạn thảo» from the bar shows «Chưa
+            // có nội dung văn bản» (scripts: browser checks)
+            $wordless = app(Tenancy::class)->enter(1, function () use ($owner): Entry {
+                $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id]);
+                $entry->translations()->create(['locale' => 'vi', 'title' => 'Trang không có đoạn văn', 'slug' => 'trang-khong-co-doan-van', 'status' => 'draft', 'body' => ['blocks' => [['type' => 'cta', 'props' => ['heading' => 'Gọi ngay']]]]]);
+
+                return $entry;
+            });
             app('livewire')->flushState();
-            $empty = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$long->ulid.'/edit?builder=1')->assertOk()->getContent();
+            $empty = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$wordless->ulid.'/edit?builder=1')->assertOk()->getContent();
             expect($empty)->toContain('data-pb-tab="prose"', e(__('entries.pb.pv_empty_title')))->not->toContain('data-pv-card');
             file_put_contents($dir.'/editor-prose-empty.html', $empty);
         }

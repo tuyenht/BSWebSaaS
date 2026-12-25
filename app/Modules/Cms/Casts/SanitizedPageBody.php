@@ -10,6 +10,7 @@ use App\Modules\Theme\Components\BlockLists;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SchemaHtml;
+use App\Modules\Theme\Components\SectionText;
 use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
 use Illuminate\Contracts\Database\Eloquent\ComparesCastableAttributes;
 use Illuminate\Database\Eloquent\Model;
@@ -21,7 +22,7 @@ use InvalidArgumentException;
  * `locales.<locale>.body`, cast as `SanitizedPageBody::class.':draft'`). Reading is the plain
  * `array` cast. Writing runs every `html` prop of every registered block — found through the
  * component registry, so a new html prop is covered the day it is declared — through
- * RichTextSanitizer::cms before the JSON is stored. Because the cast sits on the model, every road
+ * the sanitizer its schema names (SchemaHtml::clean) before the JSON is stored. Because the cast sits on the model, every road
  * that saves through it (editor, pending change, approval, restore, duplicate, content pack,
  * seeders, a future AI writer or import) stores only clean HTML without having to remember to;
  * the roads that would skip the model are banned by PageBodyWriteChokepointTest. The same write
@@ -74,18 +75,48 @@ final readonly class SanitizedPageBody implements CastsAttributes, ComparesCasta
      * page). The editor also turns a stored "6" for a number prop into 6; a number and a string
      * that spells exactly that number count as the same value. A body's block ids (BlockIds: `id`,
      * `src`) are not what the page shows: an older body that only gained them on opening is the same
-     * body (its ids, given by place, are given again on the next opening). Nothing else is equated.
+     * body (its ids, given by place, are given again on the next opening). So is a text kept as plain
+     * paragraphs and the same text formatted (SectionText), which is how an editor opens it: saving a
+     * page whose text nobody touched leaves its stored form, and so does saving a pending change (each of
+     * its languages is read that way). Nothing else is equated.
      */
     public function compare(Model $model, string $key, mixed $firstValue, mixed $secondValue): bool
     {
         $first = self::decode($firstValue);
         $second = self::decode($secondValue);
         if ($this->shape === 'body') {
-            $first = BlockIds::strip($first);
-            $second = BlockIds::strip($second);
+            $first = self::settled(BlockIds::strip($first));
+            $second = self::settled(BlockIds::strip($second));
+        } else {
+            $first = self::settledDraft($first);
+            $second = self::settledDraft($second);
         }
 
         return self::same($first, $second);
+    }
+
+    /** A body with the older texts of its blocks in their present form (SectionText). */
+    private static function settled(mixed $body): mixed
+    {
+        if (is_array($body) && is_array($body['blocks'] ?? null)) {
+            $body['blocks'] = SectionText::settleAll($body['blocks']);
+        }
+
+        return $body;
+    }
+
+    /** A pending change with the body of each of its languages settled(). */
+    private static function settledDraft(mixed $content): mixed
+    {
+        if (is_array($content) && is_array($content['locales'] ?? null)) {
+            foreach ($content['locales'] as $locale => $text) {
+                if (is_array($text) && array_key_exists('body', $text)) {
+                    $content['locales'][$locale] = ['body' => self::settled($text['body'])] + $text;
+                }
+            }
+        }
+
+        return $content;
     }
 
     /** One decoded JSON value against another, by the rule of compare(). */
@@ -156,7 +187,11 @@ final readonly class SanitizedPageBody implements CastsAttributes, ComparesCasta
 
             $schema = $registry->schemaFor($type);
             if (SchemaHtml::declares($schema)) {
-                $block['props'] = SchemaHtml::map($block['props'], $schema, $sanitizer->cms(...));
+                $block['props'] = SchemaHtml::map(
+                    SectionText::dropReplaced($type, $block['props']),
+                    $schema,
+                    static fn (string $html, array $spec): string => SchemaHtml::clean($sanitizer, $html, $spec),
+                );
                 $blocks[$i] = $block;
             }
         }

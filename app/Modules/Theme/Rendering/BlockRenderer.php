@@ -57,7 +57,7 @@ final readonly class BlockRenderer
      * The widths a full-width block image (a slide) offers the browser through `srcset`; views that
      * print one read it from `$srcsets` by the image's URL. Older views ignore it.
      */
-    public const array SRCSET_WIDTHS = [640, 960, 1280, 1600, 2048];
+    public const array SRCSET_WIDTHS = [640, 768, 960, 1280, 1600, 2048];
 
     /** The widths a small picture (a partner logo, drawn at most about 210 px wide) offers through `$thumbs`. */
     public const array THUMB_WIDTHS = [320, 640];
@@ -291,7 +291,7 @@ final readonly class BlockRenderer
                 $resolved = SchemaHtml::map(
                     ButtonLink::resolve(SchemaImages::replaceVideos(SchemaImages::replace($props, $schema, $urls), $schema, $videos), $schema, $pages, $files),
                     $schema,
-                    fn (string $html): string => $this->richHtml->render($html, $urls, $srcsets, $alts, $dims)['html'],
+                    fn (string $html, array $spec): string => $this->richHtml->render($html, $urls, $srcsets, $alts, $dims, $spec)['html'],
                 );
 
                 $band = $this->videoBand($resolved);

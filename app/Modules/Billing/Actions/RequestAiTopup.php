@@ -75,7 +75,7 @@ final readonly class RequestAiTopup
 
         return DB::transaction(function () use ($asker, $kind, $message, $left): array {
             for ($attempt = 1; ; $attempt++) {
-                $open = $this->open($kind);
+                $open = $this->open($asker, $kind);
                 if ($open !== null) {
                     return ['sent' => false, 'request' => $open];
                 }
@@ -100,18 +100,18 @@ final readonly class RequestAiTopup
             $customer = Cast::string(DB::table('tenants')->where('id', DB::table('sites')->select('tenant_id')->where('id', $this->site->id()))->value('name'));
             DB::afterCommit(static fn () => event(new AiTopupRequested($ulid, $code, $kind, $customer)));
 
-            return ['sent' => true, 'request' => $this->open($kind) ?? throw new LogicException('A request just written is open.')];
+            return ['sent' => true, 'request' => $this->open($asker, $kind) ?? throw new LogicException('A request just written is open.')];
         });
     }
 
     /** @return OwnAiTopup|null this website's open request of $kind; handle() has asked for the right already */
-    private function open(AiTopupKind $kind): ?array
+    private function open(User $asker, AiTopupKind $kind): ?array
     {
-        $request = AiTopupRequest::query()->select(AiTopupRequests::COLUMNS)
+        $request = AiTopupRequest::query()->select(AiTopupRequests::COLUMNS)->with('requester:id,name')
             ->where('site_id', $this->site->id())->where('kind', $kind->value)->whereRaw("status <> 'done'")
             ->first();
 
-        return $request === null ? null : AiTopupRequests::view($request);
+        return $request === null ? null : AiTopupRequests::view($request, $asker);
     }
 
     /** @return string the ulid */

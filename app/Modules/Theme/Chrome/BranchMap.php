@@ -26,7 +26,7 @@ final readonly class BranchMap
     /** The card picture: shown 400 wide at most, offered at these widths. */
     private const int CARD_WIDTH = 640;
 
-    private const array CARD_SRCSET_WIDTHS = [640, 960];
+    private const array CARD_SRCSET_WIDTHS = [640, 768, 960];
 
     public function __construct(
         private StorefrontSettings $settings,
