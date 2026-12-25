@@ -3,7 +3,7 @@
 // preview loads, what an empty written body is, how the right panel's forms follow the builder opening
 // and closing; and what the frame's own script (resources/js/sf-builder-bridge.js) tells it. `node --test tests/js/admin-builder.test.mjs`.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { askFor, blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fill, fit, fold, followSort, formsKeeper, freshFrame, history, insPick, itemOf, keptDevice, lostKey, makeNonce, markHint, markItem, matchField, moved, pacer, pageCode, rankTemplates, record, schemeTip, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
@@ -2474,6 +2474,32 @@ test('typing in a writing area of «Soạn thảo» sends nothing and marks noth
     b.writing = false;
     b.typed(field);
     assert.equal(asks.length, 1);
+});
+
+test('a page that cannot be shown says so, and leaves «Mã trang» closed', (t) => {
+    const { b } = liveBuilder(t);
+    b.say = (key) => key;
+    b.startOff = () => {};
+    assert.equal(b.code, false);
+    b.failed(422, 0);
+    assert.deepEqual([b.state, b.code, b.errText()], ['error', false, 'err_422']);
+    b.openCode();
+    assert.deepEqual([b.code, b.errText()], [true, 'err_422'], 'the drawer opened by hand keeps the message');
+    b.failed(0, 0);
+    assert.deepEqual([b.code, b.errText()], [true, 'err_time'], 'a later error does not close it');
+});
+
+test('no script gives an object the same name twice: the last one would win silently', () => {
+    const dir = new URL('../../resources/js/', import.meta.url);
+    let read = 0;
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.js'))) {
+        for (const [, body] of readFileSync(new URL(file, dir), 'utf8').matchAll(/\n    return \{\n([\s\S]*?)\n    \};/g)) {
+            const names = [...body.matchAll(/^        (?:async )?((?:[gs]et )?[\w$]+)(?:,$|: |\()/gm)].map((m) => m[1]);
+            read += names.length;
+            assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), [], file);
+        }
+    }
+    assert.ok(read > 500, `names read: ${read}`);
 });
 
 test('Escape in «Soạn thảo» steps back to the page', async (t) => {
