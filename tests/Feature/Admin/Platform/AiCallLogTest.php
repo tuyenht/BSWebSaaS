@@ -160,13 +160,23 @@ it('refuses the log to staff without the right, at each way in and in the reader
         expect($read)->toThrow(HttpException::class);
     }
 
-    // staff of the platform whose group lost the right: the screen opens, its actions do not
-    DB::connection('pgsql_admin')->table('permissions')->whereIn('name', ['platform.ai.manage', 'platform.ai.view'])->delete();
-    app(PermissionRegistrar::class)->forgetCachedPermissions();
-    $support = aclgPerson('support');
-    foreach ([['pick', 'ok'], ['clearLog'], ['older', 'x'], ['newer', 'x'], ['set', 'q', 'nha']] as $call) {
-        $screen = aclgScreen($support)->assertSee(__('admin.aic.noperm_title'));
-        ($call[0] === 'set' ? $screen->set($call[1], $call[2]) : $screen->call(...$call))->assertForbidden();
+    // staff of the platform whose group lost the right: the screen opens, its actions do not. Whoever still handles
+    // customers' requests gets that tab alone, and without it the screen says why it is empty.
+    aclgCall('2026-12-20 10:00+07');
+    $gone = ['platform.ai.manage', 'platform.ai.view'];
+    foreach ([[$gone, 'admin.aic.rq_title'], [['platform.ai.requests'], 'admin.aic.noperm_title']] as [$rights, $seen]) {
+        DB::connection('pgsql_admin')->table('permissions')->whereIn('name', $rights)->delete();
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $support = aclgPerson('support');
+        foreach ([['pick', 'ok'], ['clearLog'], ['older', 'x'], ['newer', 'x'], ['set', 'q', 'nha'], ['openTab', 'logs']] as $call) {
+            $screen = aclgScreen($support)->assertSee(__($seen))->assertDontSee(__('admin.aic.log_title'))->assertDontSee('Nha khoa Tâm Đức')
+                ->assertViewHas('calls', fn (mixed $value): bool => $value === null)->assertViewHas('counts', fn (mixed $value): bool => $value === null)->assertViewHas('today', fn (mixed $value): bool => $value === null);
+            ($call[0] === 'set' ? $screen->set($call[1], $call[2]) : $screen->call(...$call))->assertForbidden();
+        }
+        $this->actingAs($support)->get(aclgUrl())->assertForbidden();
+        foreach ([fn () => $log->page($support, $filter), fn () => $log->counts($support, $filter), fn () => $log->today($support)] as $read) {
+            expect($read)->toThrow(HttpException::class);
+        }
     }
 });
 
