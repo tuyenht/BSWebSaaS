@@ -358,44 +358,44 @@
    page, for that page only — see app.js) draws the same rail; :is() keeps one attribute's
    specificity. */
 @media (min-width: 64rem) {
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar {
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar {
         width: var(--sidebar-width-collapsed); /* 70px */
     }
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-content {
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-content {
         padding-left: var(--sidebar-width-collapsed);
     }
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar .sidebar-label {
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar .sidebar-label {
         display: none;
     }
     /* Center ONLY the rail's own items (icon-only). Scoping to the direct row keeps the
        hover flyout's child links left-aligned instead of centered/staggered. */
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar nav > ul > li > a,
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar nav > ul > li > div > button,
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar .sidebar-brand-link {
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar nav > ul > li > a,
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar nav > ul > li > div > button,
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar .sidebar-brand-link {
         justify-content: center;
     }
 
     /* …and the current page's group row (open or not) carries the current-row bar and fill, since
        its child link is hidden: the rail still shows where the reader is. */
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar .is-trail {
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar .is-trail {
         background-color: var(--color-sidebar-active);
         box-shadow: inset 3px 0 0 var(--color-sidebar-fg-active);
     }
 
     /* Collapsed rail = icons only → nested submenus stay hidden inline… */
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar nav ul ul {
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar nav ul ul {
         display: none;
     }
 
     /* A group heading becomes a thin divider between the groups; the first heading draws none. */
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar .sidebar-heading {
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar .sidebar-heading {
         height: 1px;
         margin: 0.5625rem 1.25rem;
         padding: 0;
         overflow: hidden;
         background: var(--color-sidebar-hover);
     }
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar .sidebar-heading[data-first] {
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar .sidebar-heading[data-first] {
         display: none;
     }
 
@@ -404,18 +404,18 @@
        a native title tooltip. Target span.sidebar-label only (the chevron carries the class too). */
     /* The scroll container (overflow-y:auto forces overflow-x:auto) would CLIP the absolute flyout —
        let the collapsed rail overflow (icon rail is short enough not to need its own scroll). */
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar nav {
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar nav {
         overflow: visible;
         /* Drop the row inset (Velzon uses container padding:0) so each <li> spans the FULL 70px
            rail and butts against the flyout. With the inset, the <li> ended ~12px short of the
            rail edge, leaving a dead gap the pointer could not cross to reach the flyout links. */
         padding-inline: 0;
     }
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar nav > ul > li {
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar nav > ul > li {
         position: relative;
     }
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar nav > ul > li:hover > a > span.sidebar-label,
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar nav > ul > li:hover > div > button > span.sidebar-label {
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar nav > ul > li:hover > a > span.sidebar-label,
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar nav > ul > li:hover > div > button > span.sidebar-label {
         display: block;
         position: absolute;
         left: calc(var(--sidebar-width-collapsed) - 2px); /* overlap the rail edge 2px (same bg) so no seam breaks the hover */
@@ -430,7 +430,7 @@
         text-align: start;
     }
     /* Group children fly out below the label box; re-show the child labels inside it. */
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar nav > ul > li:hover > div > ul {
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar nav > ul > li:hover > div > ul {
         display: block !important;
         position: absolute;
         left: calc(var(--sidebar-width-collapsed) - 2px); /* overlap the rail edge 2px (same bg) so no seam breaks the hover */
@@ -445,7 +445,7 @@
         border-radius: 0 0 0.25rem 0.25rem;
         box-shadow: var(--shadow-card);
     }
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar nav > ul > li:hover > div > ul span.sidebar-label {
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar nav > ul > li:hover > div > ul span.sidebar-label {
         display: inline;
     }
 }
@@ -505,9 +505,9 @@
 :root[data-sidebar='light'] .admin-sidebar .brand-logo--light { display: none; }
 :root[data-sidebar='light'] .admin-sidebar .brand-logo--dark { display: block; }
 @media (min-width: 64rem) {
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar .brand-logo--light,
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar .brand-logo--dark { display: none; }
-    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar .brand-logo--sm { display: block; }
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar .brand-logo--light,
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar .brand-logo--dark { display: none; }
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]):where(:not([data-layout='horizontal'], [data-layout='twocolumn'])) :where(.admin-shell-wrapper) .admin-sidebar .brand-logo--sm { display: block; }
 }
 
 /* ---- Sidebar scrollbar: thin + auto-hide (Velzon/SimpleBar-like, no JS library — ADR-A1) ---
@@ -732,4 +732,224 @@
     main[data-top-level] [data-screen-head] {
         margin-bottom: calc(12px - var(--screen-head-gap, 0px));
     }
+}
+
+/* ---- Menu layout (flip axis: data-layout) — from 1024px; below it every layout is the drawer ----
+   One menu, three shapes (layouts/app.blade.php, admin-menu-layouts.js). --sidebar-width is what the
+   menu takes from the page's side, so everything that reads it follows. The sizes come from design
+   board 01. */
+.nav-column,
+.nav-tip,
+.nav-more { display: none; }
+
+@media (min-width: 64rem) {
+    :root[data-layout='horizontal'] { --sidebar-width: 0px; }
+    :root[data-layout='twocolumn'] { --sidebar-width: 76px; }
+    :root:is([data-layout='horizontal'], [data-layout='twocolumn']) .admin-shell-wrapper :is(.admin-sidebar, .admin-content) { transition: none; }
+
+    /* Horizontal: a row between the top bar and the page, scrolling away with the page. The content
+       column gives its children to the shell, so the menu can stand among them. */
+    :root[data-layout='horizontal'] .admin-shell-wrapper { display: flex; flex-direction: column; }
+    :root[data-layout='horizontal'] .admin-shell-wrapper .admin-content { display: contents; }
+    :root[data-layout='horizontal'] .admin-shell-wrapper .admin-content > * { order: 2; }
+    :root[data-layout='horizontal'] .admin-shell-wrapper .admin-content > :is([data-support-bar], .admin-topbar) { order: 0; }
+    :root[data-layout='horizontal'] .admin-shell-wrapper .admin-sidebar {
+        --color-sidebar-bg: var(--color-surface);
+        --color-sidebar-fg: var(--color-text);
+        --color-sidebar-fg-hover: var(--color-primary-text);
+        --color-sidebar-fg-active: var(--color-primary-text);
+        --color-sidebar-active: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+        position: relative;
+        inset: auto;
+        order: 1;
+        z-index: 19; /* its drop-downs over the page, under the top bar */
+        width: auto;
+        background-image: none;
+        border-bottom: 1px solid var(--color-border);
+    }
+    :root[data-layout='horizontal'] .admin-shell-wrapper .admin-sidebar > :not(nav),
+    :root[data-layout='horizontal'] .admin-shell-wrapper .admin-sidebar .sidebar-heading,
+    :root[data-layout='horizontal'] .admin-topbar .topbar-fold { display: none; }
+    :root[data-layout='horizontal'] .admin-topbar .topbar-logo { display: inline-flex; margin-inline-start: 0.5rem; }
+    :root[data-layout='horizontal'] .admin-sidebar nav {
+        display: flex;
+        gap: 3px;
+        padding: 8px 24px;
+        overflow: clip; /* until it is measured, what does not fit is cut, not wrapped */
+        white-space: nowrap;
+    }
+    :root[data-layout='horizontal'] .admin-sidebar nav[data-fit] { overflow: visible; }
+    :root[data-layout='horizontal'] .admin-sidebar nav > ul { display: contents; }
+    :root[data-layout='horizontal'] .admin-sidebar nav > ul > li,
+    :root[data-layout='horizontal'] .admin-sidebar .nav-more { position: relative; flex: none; margin: 0; }
+    :root[data-layout='horizontal'] .admin-sidebar .nav-more:not([hidden]) { display: block; }
+    :root[data-layout='horizontal'] .admin-sidebar nav :is(li > a, li > div > button, .nav-more > button) {
+        gap: 7px;
+        padding-inline: 13px;
+        border-radius: 6px;
+        font-size: calc(0.8125rem + var(--user-text-boost));
+    }
+    :root[data-layout='horizontal'] .admin-sidebar nav :is(a, button:enabled):hover,
+    :root[data-layout='horizontal'] .admin-sidebar nav [data-drop] > :is(button, div > button) {
+        background-color: var(--color-sidebar-active);
+        color: var(--color-sidebar-fg-hover);
+    }
+    :root[data-layout='horizontal'] .admin-sidebar .is-trail {
+        background-color: var(--color-sidebar-active);
+        box-shadow: inset 3px 0 0 var(--color-sidebar-fg-active);
+        color: var(--color-sidebar-fg-active);
+    }
+    :root[data-layout='horizontal'] .admin-sidebar .nav-caret { rotate: 90deg; }
+    :root[data-layout='horizontal'] .admin-sidebar [aria-expanded='true'] .nav-caret { rotate: 270deg; }
+
+    /* the drop-downs */
+    :root[data-layout='horizontal'] .admin-sidebar nav :is(li > div, .nav-more) > ul { display: none !important; }
+    :root[data-layout='horizontal'] .admin-sidebar nav :is(li[data-drop] > div, .nav-more[data-drop]) > ul {
+        display: block !important;
+        position: absolute;
+        inset-block-start: calc(100% + 6px);
+        inset-inline-start: 0;
+        z-index: 1;
+        min-width: 214px;
+        margin: 0;
+        padding: 5px;
+        border: 1px solid var(--color-border);
+        border-radius: 9px;
+        background: var(--color-surface);
+        box-shadow: 0 12px 30px rgb(30 32 37 / 0.2);
+    }
+    :root[data-layout='horizontal'] .admin-sidebar nav :is(li[data-drop][data-end] > div, .nav-more[data-drop]) > ul { inset-inline: auto 0; }
+    /* the pointer crosses the 6px gap without leaving the entry */
+    :root[data-layout='horizontal'] .admin-sidebar nav [data-drop]::after {
+        content: '';
+        position: absolute;
+        inset: 100% 0 auto;
+        height: 8px;
+    }
+    :root[data-layout='horizontal'] .admin-sidebar nav ul ul a { gap: 9px; padding: 8px 12px; }
+    :root[data-layout='horizontal'] .admin-sidebar nav ul a > .rounded-full:first-child { width: 5px; height: 5px; }
+    /* «Khác»: every group open under its name */
+    :root[data-layout='horizontal'] .admin-sidebar nav .nav-more > ul {
+        min-width: 236px;
+        max-height: min(440px, calc(100dvh - var(--topbar-height) - 110px));
+        overflow-y: auto;
+        padding: 6px;
+    }
+    :root[data-layout='horizontal'] .admin-sidebar nav .nav-more li > div > ul {
+        display: block !important;
+        position: static;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        box-shadow: none;
+    }
+    :root[data-layout='horizontal'] .admin-sidebar .nav-more ul ul a { padding: 7px 12px 7px 24px; }
+
+    /* a group's name over its entries inside «Khác» */
+    :root[data-layout='horizontal'] .admin-sidebar .nav-more li > div > button {
+        min-height: 0;
+        cursor: default;
+        background: none;
+        box-shadow: none;
+        color: var(--color-text-muted);
+        font-size: calc(0.75rem + var(--user-text-boost));
+        font-weight: 600;
+        padding: 10px 12px 4px;
+    }
+    :root[data-layout='horizontal'] .admin-sidebar .nav-more li .nav-caret { display: none; }
+
+    /* Two columns: every entry as an icon, the chosen entry's own list beside them. The list hangs on the
+       sidebar itself (nav and its rows are not positioned), so the rail scrolls without cutting it. */
+    :root[data-layout='twocolumn'] .admin-sidebar {
+        --nav-column-bg: color-mix(in srgb, var(--color-primary) 82%, #000);
+        --nav-column-title-h: calc(2.75rem + var(--user-text-boost));
+    }
+    :root[data-layout='twocolumn'][data-sidebar='light'] .admin-sidebar { --nav-column-bg: #ffffff; }
+    :root[data-layout='twocolumn'][data-sidebar='dark'][data-bs-theme='dark'] .admin-sidebar { --nav-column-bg: #1a1e22; } /* legacy-token-ok: AdminChromeResolver still writes this attribute */
+    :root[data-layout='twocolumn'] .admin-sidebar > div:has(> .sidebar-brand-link),
+    :root[data-layout='twocolumn'] .admin-sidebar nav { width: 76px; padding-inline: 0; }
+    :root[data-layout='twocolumn'] .admin-sidebar .sidebar-brand-link :is(.brand-logo--light, .brand-logo--dark) { display: none; }
+    :root[data-layout='twocolumn'] .admin-sidebar .sidebar-brand-link .brand-logo--sm { display: block; }
+    :root[data-layout='twocolumn'] .admin-sidebar .sidebar-heading {
+        height: 1px;
+        margin: 8px 18px;
+        padding: 0;
+        overflow: hidden;
+        background: var(--color-sidebar-hover);
+        color: transparent;
+    }
+    :root[data-layout='twocolumn'] .admin-sidebar nav > ul > li > a,
+    :root[data-layout='twocolumn'] .admin-sidebar nav > ul > li > div > button {
+        position: relative;
+        justify-content: center;
+        width: 46px;
+        height: 46px;
+        margin-inline: auto;
+        padding: 0;
+        border-radius: 10px;
+    }
+    :root[data-layout='twocolumn'] .admin-sidebar nav > ul > li > a > .sidebar-label:not(.nav-badge),
+    :root[data-layout='twocolumn'] .admin-sidebar nav > ul > li > div > button > .sidebar-label { display: none; }
+    :root[data-layout='twocolumn'] .admin-sidebar .nav-badge { position: absolute; inset: 2px 0 auto auto; margin: 0; }
+    :root[data-layout='twocolumn'] .admin-sidebar nav > ul > li > a:hover,
+    :root[data-layout='twocolumn'] .admin-sidebar nav > ul > li > div > button:is(:hover, [aria-expanded='true'], .is-trail) {
+        background-color: var(--color-sidebar-active);
+        color: var(--color-sidebar-fg-active);
+    }
+    :root[data-layout='twocolumn'] .admin-sidebar nav > ul > li > div > button[aria-expanded='true'] { box-shadow: none; }
+    :root[data-layout='twocolumn'] .admin-sidebar .nav-tip {
+        display: block;
+        position: fixed;
+        z-index: 3;
+        translate: 0 -50%;
+        white-space: nowrap;
+        pointer-events: none;
+    }
+
+    :root[data-layout='twocolumn'] .admin-sidebar .nav-column {
+        position: absolute;
+        inset: 0 auto 0 76px;
+        width: 236px;
+        border-inline: 1px solid var(--color-sidebar-hover);
+        background: var(--nav-column-bg);
+    }
+    .nav-column-logo {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: var(--topbar-height);
+        padding-inline: 1rem;
+    }
+    .nav-column-title {
+        display: flex;
+        align-items: center;
+        height: var(--nav-column-title-h);
+        padding-inline: 24px;
+        overflow: hidden;
+        color: var(--color-sidebar-title);
+        font-size: calc(0.8125rem + var(--user-text-boost));
+        font-weight: 600;
+        white-space: nowrap;
+    }
+    :root[data-layout='twocolumn'] .admin-sidebar nav > ul > li > div > ul { display: none !important; }
+    :root[data-layout='twocolumn'] .admin-sidebar nav > ul > li[data-chosen] > div > ul {
+        position: absolute;
+        inset: calc(var(--topbar-height) + var(--nav-column-title-h)) auto 0 77px;
+        z-index: 1;
+        width: 234px;
+        margin: 0;
+        padding: 0 12px 14px;
+        overflow-y: auto;
+    }
+    :root[data-layout='twocolumn'] .admin-sidebar nav ul ul a { border-radius: 6px; }
+
+    /* 1024-1279px: the second column opens over the page */
+    :root[data-layout='twocolumn'] .admin-sidebar[data-column-over] { width: 312px; box-shadow: 6px 0 34px rgb(15 18 30 / 0.32); }
+    :root[data-layout='twocolumn'] .admin-sidebar[data-column-over] .nav-column { display: block; }
+    :root[data-layout='twocolumn'] .admin-sidebar[data-column-over] nav > ul > li[data-chosen] > div > ul { display: block !important; }
+}
+@media (min-width: 80rem) {
+    :root[data-layout='twocolumn'] .admin-shell-wrapper:has(> .admin-sidebar[data-column]) { --sidebar-width: 312px; }
+    :root[data-layout='twocolumn'] .admin-sidebar[data-column] .nav-column { display: block; }
+    :root[data-layout='twocolumn'] .admin-sidebar[data-column] nav > ul > li[data-chosen] > div > ul { display: block !important; }
 }

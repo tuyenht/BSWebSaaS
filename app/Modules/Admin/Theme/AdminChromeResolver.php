@@ -34,7 +34,8 @@ final class AdminChromeResolver
         // auto = the brand fill below 1024px (phone and tablet), the light bar from 1024px.
         'topbar' => ['auto', 'light', 'dark'],
         'position' => ['fixed', 'scrollable'],
-        'layout' => ['vertical'], // horizontal + two-column join once their nav templates exist
+        // The menu's shape from 1024px (below it every layout is the drawer): one menu, reshaped by CSS.
+        'layout' => ['vertical', 'horizontal', 'twocolumn'],
         'layout_width' => ['fluid', 'boxed'],
         'sidebar_size' => ['lg', 'sm'],
         'sidebar_image' => ['none', 'img-1', 'img-2', 'img-3', 'img-4'],
