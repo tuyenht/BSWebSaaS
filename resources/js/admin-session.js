@@ -689,8 +689,11 @@ window.bsPersonActed = () => {
 };
 
 export function askedByPerson(messages) {
-    return Date.now() - actedAt < 1000
-        && Array.from(messages ?? []).some((m) => Array.from(m.actions).some((a) => a.metadata?.type !== 'poll' && a.name !== 'autosave'));
+    const asked = Array.from(messages ?? []).flatMap((m) => Array.from(m.actions)).filter((a) => a.metadata?.type !== 'poll');
+    // Livewire sends a `$commit` along with the editor's own save for every part inside it that reads the editor's values.
+    const byItself = asked.some((a) => a.name === 'autosave') ? ['autosave', '$commit'] : [];
+
+    return Date.now() - actedAt < 1000 && asked.some((a) => !byItself.includes(a.name));
 }
 
 // The box opens on the first refusal, whoever asked; once closed, again only for a person's own action.
