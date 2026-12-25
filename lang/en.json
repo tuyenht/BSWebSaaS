@@ -12997,6 +12997,7 @@
     "admin.pricing_ft_sold_aria": "Sold singly: :name",
     "admin.pricing_ft_sold_on": "Sold singly",
     "admin.pricing_ft_sold_off": "Not sold singly",
+    "admin.pricing_ft_running": "Running",
     "admin.pricing_ft_svc_count": ":n services, prices excl. VAT. See and compare prices in the tab",
     "admin.pricing_ft_addons": "AI add-on packs (Content S/M/L, Images S/M/L) are priced in the tab",
     "admin.pricing_ft_addons_min": "On sale from × :x of cost upwards.",

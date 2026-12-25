@@ -12997,6 +12997,7 @@
     "admin.pricing_ft_sold_aria": "单独销售：:name",
     "admin.pricing_ft_sold_on": "单独销售中",
     "admin.pricing_ft_sold_off": "未单独销售",
+    "admin.pricing_ft_running": "已上线",
     "admin.pricing_ft_svc_count": ":n 项服务，价格不含增值税。在选项卡中查看和核对价格：",
     "admin.pricing_ft_addons": "AI加购包（内容 S/M/L、图片 S/M/L）的价格在选项卡中：",
     "admin.pricing_ft_addons_min": "以成本 × :x 及以上在售。",

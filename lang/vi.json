@@ -12997,6 +12997,7 @@
     "admin.pricing_ft_sold_aria": "Bán lẻ: :name",
     "admin.pricing_ft_sold_on": "Đang bán lẻ",
     "admin.pricing_ft_sold_off": "Chưa bán lẻ",
+    "admin.pricing_ft_running": "Đã chạy",
     "admin.pricing_ft_svc_count": ":n dịch vụ, giá chưa VAT. Xem và đối chiếu giá ở tab",
     "admin.pricing_ft_addons": "Gói AI mua thêm (Nội dung S/M/L, Ảnh S/M/L) có giá ở tab",
     "admin.pricing_ft_addons_min": "Đang bán từ × :x giá vốn trở lên.",
