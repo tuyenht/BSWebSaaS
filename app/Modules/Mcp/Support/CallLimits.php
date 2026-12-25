@@ -7,11 +7,12 @@ namespace App\Modules\Mcp\Support;
 use App\Modules\Import\Actions\ImportImages;
 use App\Modules\Mcp\Enums\ToolProblem;
 use App\Modules\Mcp\Exceptions\ToolRefused;
+use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * How many pictures the tools may bring into one website in a day, counted from the first one: every one that may
- * have been downloaded, whatever became of it. And how many tools one person and one website may run in a minute,
+ * have been downloaded, whatever became of it. How many drafts they may try to write there in a day. And how many tools one person and one website may run in a minute,
  * over all their connections. They come on top of the limit of the connection itself (AuthenticateConnection). A
  * call refused for the person is not counted for the website.
  */
@@ -22,6 +23,8 @@ final readonly class CallLimits
     public const int PER_WEBSITE = 20;
 
     public const int PICTURES_A_DAY = 5_000;
+
+    public const int DRAFTS_A_DAY = 2_000;
 
     private const int DAY = 86_400;
 
@@ -51,6 +54,51 @@ final readonly class CallLimits
         if ($tried > 0) {
             RateLimiter::increment(self::pictureKey($connection), self::DAY, $tried);
         }
+    }
+
+    /**
+     * Whether the website has room for $many more drafts today, before anything is fetched for them. It holds nothing
+     * back: takeDrafts() does.
+     *
+     * @throws ToolRefused
+     */
+    public function drafts(Connection $connection, int $many): void
+    {
+        if (Cast::int(RateLimiter::attempts(self::draftKey($connection))) + $many > self::DRAFTS_A_DAY) {
+            $this->draftsOver($connection);
+        }
+    }
+
+    /**
+     * Counts $many drafts before they are written, or none and refuses: counted and judged in one step, for two calls
+     * write at once. Those that were not tried after all are given back (giveBackDrafts).
+     *
+     * @throws ToolRefused
+     */
+    public function takeDrafts(Connection $connection, int $many): void
+    {
+        if (RateLimiter::increment(self::draftKey($connection), self::DAY, $many) > self::DRAFTS_A_DAY) {
+            $this->giveBackDrafts($connection, $many);
+            $this->draftsOver($connection);
+        }
+    }
+
+    public function giveBackDrafts(Connection $connection, int $many): void
+    {
+        if ($many > 0) {
+            RateLimiter::decrement(self::draftKey($connection), self::DAY, $many);
+        }
+    }
+
+    /** @throws ToolRefused */
+    private function draftsOver(Connection $connection): never
+    {
+        throw new ToolRefused(ToolProblem::Busy, ['seconds' => max(1, RateLimiter::availableIn(self::draftKey($connection)))]);
+    }
+
+    private static function draftKey(Connection $connection): string
+    {
+        return 'mcp-drafts-website:'.$connection->siteId();
     }
 
     private static function pictureKey(Connection $connection): string

@@ -19,6 +19,12 @@ final readonly class LocalPictures
 {
     public function __construct(private MediaUrlResolver $urls) {}
 
+    /** Whether an address already names a file the way this library does; whose file it is, is not asked. */
+    public function names(string $address): bool
+    {
+        return $this->urls->keyFromUrl($address) !== null;
+    }
+
     /**
      * The library's address of each old one, whatever size it names, by the same keys. One that was not
      * brought in, or whose file is in the Trash or deleted, is left out.

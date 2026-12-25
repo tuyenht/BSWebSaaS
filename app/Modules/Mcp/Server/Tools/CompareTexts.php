@@ -4,18 +4,17 @@ declare(strict_types=1);
 
 namespace App\Modules\Mcp\Server\Tools;
 
-use App\Modules\Import\Actions\ImportEntryDrafts;
 use App\Modules\Import\Support\ImportedTexts;
 use App\Modules\Import\Support\SourceAddress;
 use App\Modules\Import\Text\TextComparer;
 use App\Modules\Import\Text\TextDifference;
 use App\Modules\Import\WordPress\SourceHost;
-use App\Modules\Import\WordPress\WpHtml;
 use App\Modules\Import\WordPress\WpItem;
 use App\Modules\Import\WordPress\WpItems;
 use App\Modules\Import\WordPress\WpRest;
 use App\Modules\Mcp\Support\AnswerLength;
 use App\Modules\Mcp\Support\Connection;
+use App\Modules\Mcp\Support\OldItemText;
 use App\Modules\Mcp\Support\OldText;
 use App\Modules\Mcp\Support\OpenWebsite;
 use App\Modules\Shared\Support\Cast;
@@ -167,8 +166,8 @@ final class CompareTexts extends OldWebsiteTool
         if (! isset($here['entry'])) {
             return ['code' => 'in_trash'];
         }
-        $html = WpHtml::of($old->html, [$host->name]);
-        $found = $html->notRead === null ? TextComparer::compare($html->html, $this->texts->html($here['blocks']), [$host->name]) : null;
+        $text = OldItemText::of($old, $host);
+        $found = $text->notRead === null ? TextComparer::compare($text->html, $this->texts->html($here['blocks']), [$host->name]) : null;
         if ($found === null || $found->notRead !== null) {
             return ['entry' => $here['entry'], 'code' => 'answer_unreadable'];
         }
@@ -189,7 +188,7 @@ final class CompareTexts extends OldWebsiteTool
             'new_words' => $found->newWords,
             'more' => $found->more || count($differences) < count($found->differences),
             'source_changed' => $here['hash'] === null ? null
-                : ! hash_equals($here['hash'], ImportEntryDrafts::hashOf($old->title, $html->html, $old->excerpt, $old->seoDescription)),
+                : ! hash_equals($here['hash'], $text->hash),
             'facts_missing' => ['old' => $missing],
             'facts_added' => $added,
             'more_facts' => $found->moreFacts || count($missing) < count($found->factsMissing) || count($added) < count($found->factsAdded),
