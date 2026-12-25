@@ -3192,7 +3192,7 @@
     "admin.domains_add_short": "追加",
     "admin.domains_limit_chip": "プランで制限",
     "admin.domains_limit_none": "現在のプランには独自ドメインがありません。",
-    "admin.domains_limit_full": "現在のプランでは独自ドメインを :l 件まで使えます（www あり・なしで 1 件）。:u 件使用中です。別のドメインを追加するには 1 件外してください。",
+    "admin.domains_limit_full": "現在のプランでは独自ドメインを :l 件まで使えます（www あり・なしで 1 件）。:u 件使用中です。別のドメインを追加するには、メインドメイン以外のドメインを外してください。",
     "admin.domains_limit_lost": "停止したドメインを外すと新しいドメインを追加できます。",
     "admin.domains_limit_contact": "もっと必要ですか？サポートにお問い合わせください。",
     "admin.domains_empty_title": "独自ドメインを使う",
