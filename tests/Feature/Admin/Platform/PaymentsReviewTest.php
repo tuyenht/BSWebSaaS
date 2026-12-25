@@ -471,7 +471,7 @@ it('says who requested the invoice when someone else did between the two steps',
     expect(DB::table('einvoices')->count())->toBe(1);
 });
 
-it('says the details are saved when the request fails for a reason of its own, and reports no word of them', function (Closure $fault): void {
+it('says the details are saved when the request fails for a reason of its own, and reports no word of them', function (Closure $fault, string $named): void {
     $staff = pyrStaff();
     $key = pyrNoInvoice($staff);
     pyrAccount();
@@ -485,12 +485,17 @@ it('says the details are saved when the request fails for a reason of its own, a
     $page->call('saveBuyer')->assertSet('buyerOpen', false)
         ->assertSee([__('admin.bl.saved'), __('admin.payments.buyer_not_requested', ['code' => 'M3XF7Q2B'])]);
     Exceptions::assertReportedCount(1);
-    Exceptions::assertReported(fn (RuntimeException $e): bool => ! str_contains((string) $e, 'Nguyễn') && $e->getPrevious() === null);
+    Exceptions::assertReported(fn (RuntimeException $e): bool => ! str_contains((string) $e, 'Nguyễn') && $e->getPrevious() === null && str_contains($e->getMessage(), $named));
     expect(DB::table('billing_accounts')->value('buyer_name'))->toBe('Nguyễn Văn Bình')
         ->and(DB::table('einvoices')->count())->toBe(0);
 })->with([
-    'the connection' => [fn (): Throwable => new PDOException('Failing row contains (Nguyễn Văn Bình)')],
-    'a rule of the database' => [fn (): Throwable => new QueryException('pgsql', 'insert', [], new PDOException('new row violates; DETAIL: Failing row contains (Nguyễn Văn Bình)'))],
+    'the connection' => [fn (): Throwable => new PDOException('Failing row contains (Nguyễn Văn Bình)'), 'SQLSTATE none'],
+    'a rule of the database' => [function (): Throwable {
+        $rule = new PDOException('ERROR:  new row violates check constraint "einvoices_rule"'."\n".'DETAIL:  Failing row contains (Nguyễn Văn Bình)');
+        $rule->errorInfo = ['23514', 7, ''];
+
+        return new QueryException('pgsql', 'insert', [], $rule);
+    }, 'einvoices_rule'],
 ]);
 
 it('keeps the form as typed when the details cannot be saved, and reports no word of them', function (): void {

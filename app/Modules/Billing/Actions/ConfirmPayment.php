@@ -33,6 +33,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use LogicException;
+use RuntimeException;
 use stdClass;
 use Throwable;
 
@@ -237,9 +238,9 @@ final readonly class ConfirmPayment
             if ($refusal !== null) {
                 throw $refusal;
             }
-            report($e);
+            report(new RuntimeException('A payment could not be recorded: '.BillingRefusal::kind($e)));
 
-            throw new CheckoutRefused(CheckoutRefused::NOT_APPLIED, $e);
+            throw new CheckoutRefused(CheckoutRefused::NOT_APPLIED);
         }
 
         $outcome = $done['outcome'];

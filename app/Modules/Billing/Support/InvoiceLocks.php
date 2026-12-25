@@ -61,11 +61,11 @@ final class InvoiceLocks
         } catch (BillingRolledBack|QueryException $e) {
             $reason = self::refusal($e);
             if ($reason === null) {
-                // PostgreSQL's own words quote the row it refused, the buyer's details with it
-                report(new RuntimeException('An invoice could not be written: '.$e::class.' (SQLSTATE '.(BillingRefusal::sqlState($e) ?? 'none').', '.(BillingRefusal::constraint($e) ?? 'no constraint named').').'));
+                report(new RuntimeException('An invoice could not be written: '.BillingRefusal::kind($e)));
             }
 
-            throw new InvoiceRefused($reason ?? InvoiceRefused::NOT_WRITTEN, $e);
+            // without the database error, which quotes the row it refused: a caller that does not catch this has it logged
+            throw new InvoiceRefused($reason ?? InvoiceRefused::NOT_WRITTEN);
         }
     }
 

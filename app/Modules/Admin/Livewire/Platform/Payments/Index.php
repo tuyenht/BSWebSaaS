@@ -369,7 +369,7 @@ final class Index extends Component
             return;
         } catch (Throwable $e) {
             // a database error names the values it refused
-            report(new RuntimeException('A customer\'s invoice details could not be saved: '.$e::class.' (SQLSTATE '.(BillingRefusal::sqlState($e) ?? 'none').').'));
+            report(new RuntimeException('A customer\'s invoice details could not be saved: '.BillingRefusal::kind($e)));
             $this->failure = ['reason' => 'failed', 'text' => __('admin.payments.buyer_not_saved')];
             $this->focusFirstError();
 
@@ -387,7 +387,7 @@ final class Index extends Component
                 ? ['text' => __('admin.payments.buyer_requested_before', ['code' => $row['code']])] + self::refusal(CheckoutRefused::ALREADY_RESOLVED)
                 : self::notRequested($row['code'])];
         } catch (Throwable $e) {
-            report(new RuntimeException('An invoice could not be requested after its details were saved: '.$e::class.' (SQLSTATE '.(BillingRefusal::sqlState($e) ?? 'none').').'));
+            report(new RuntimeException('An invoice could not be requested after its details were saved: '.BillingRefusal::kind($e)));
             $lines = [self::done($saved), self::notRequested($row['code'])];
         }
         $this->resetDialog();
