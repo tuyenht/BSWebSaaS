@@ -116,31 +116,6 @@
         @endforeach
     </div>
 
-    {{-- «Đang tải»: the two panes as grey bars while the list is read again --}}
-    <div wire:loading.delay.grid wire:target="{{ $reloads }}" class="hidden gap-4 lg:grid-cols-[352px_1fr]" data-inbox-loading>
-        <x-bs-admin::card>
-            <x-slot:header><span class="text-body font-semibold text-text-strong">{{ __('admin.inbox.tab_'.$tab) }}</span></x-slot:header>
-            <div class="-mx-4 divide-y divide-border-soft" aria-hidden="true">
-                @foreach (range(1, 4) as $skeleton)
-                    <div class="flex flex-col gap-[7px] px-4 py-3.5">
-                        <span class="h-3.5 w-[82%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none"></span>
-                        <span class="h-2.5 w-[54%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none"></span>
-                        <span class="h-2.5 w-[64%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none"></span>
-                    </div>
-                @endforeach
-            </div>
-        </x-bs-admin::card>
-        <x-bs-admin::card class="hidden lg:block">
-            <div class="flex flex-col gap-3">
-                <span class="h-7 w-[30%] animate-pulse rounded-full bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
-                <span class="h-3.5 w-[92%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
-                <span class="h-3.5 w-[86%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
-                <span class="h-3.5 w-[74%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
-                <span class="text-caption text-text-muted">{{ __('admin.inbox.loading') }}</span>
-            </div>
-        </x-bs-admin::card>
-    </div>
-
     @if ($loadFailed)
         {{-- «Lỗi tải» --}}
         <x-bs-admin::card class="border-danger-base/35" wire:loading.delay.remove wire:target="{{ $reloads }}" data-inbox-load-failed>
@@ -172,7 +147,10 @@
             </div>
         </x-bs-admin::card>
     @elseif (! $loadFailed)
-    <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 @container lg:grid-cols-[352px_minmax(0,1fr)]" wire:loading.delay.remove wire:target="{{ $reloads }}">
+    {{-- Out of sight while the bars stand in, never display:none: that would take the keyboard focus, and the letters
+         still being typed, away from the search box in it. The bulk bar, the rows and the post do go (display:none): no key
+         may reach a button nobody sees --}}
+    <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 @container lg:grid-cols-[352px_minmax(0,1fr)]" wire:loading.delay.class="sr-only" wire:target="{{ $reloads }}" data-inbox-panes>
         {{-- LEFT: the queue --}}
         <x-bs-admin::card class="{{ $reader !== null && $detail ? 'hidden lg:block' : '' }}">
             <x-slot:header>
@@ -185,7 +163,7 @@
             {{-- Ticked posts: «Đã chọn N bài» · «Duyệt đăng M bài» (asked first) · «Bỏ chọn», and what happens to the rest --}}
             @if ($bulk !== null)
                 <x-bs-admin::list.bulk :label="__('admin.inbox.bulk_region')" :status="__('admin.inbox.picked', ['count' => $bulk['picked']])"
-                                       clear="clearPicked" :clear-label="__('admin.inbox.bulk_clear')" :skip="$bulk['why']" class="min-[600px]:mx-0!" data-inbox-bulk>
+                                       clear="clearPicked" :clear-label="__('admin.inbox.bulk_clear')" :skip="$bulk['why']" class="min-[600px]:mx-0!" wire:loading.delay.class="hidden" wire:target="{{ $reloads }}" data-inbox-bulk>
                     @if ($bulk['ready'] > 0)
                         <x-bs-admin::button size="sm" color="primary" :title="$bulk['why']" wire:loading.attr="disabled" wire:target="approvePicked"
                                             x-on:click="inboxAsking = true; $bsConfirm({
@@ -220,6 +198,7 @@
                 <x-bs-admin::sort-menu icon-only :options="[['key' => 'wait', 'label' => __('admin.inbox.sort_wait')], ['key' => 'new', 'label' => __('admin.inbox.sort_new')]]" :active="$sortOn" :lit="$sortOn !== 'wait'" set="setSort" />
             </div>
 
+            <div wire:loading.delay.class="hidden" wire:target="{{ $reloads }}" data-inbox-rows>
             @if ($rows === [])
                 <div class="flex flex-col items-center gap-3 px-4 py-7 text-center">
                     <x-bs-admin::icon name="ri-search-eye" class="size-6 text-placeholder" />
@@ -273,6 +252,7 @@
                     </div>
                 @endif
             @endif
+            </div>
         </x-bs-admin::card>
 
         {{-- RIGHT: the reader --}}
@@ -304,7 +284,7 @@
                  screen (board 17 `.sp-detail`: no frame, the phone's safe areas kept clear). Covering, it is a
                  modal dialog: the shell behind it is inert and does not scroll, so Tab and a screen reader stay
                  in the post until «Quay lại». --}}
-            <div class="contents" x-data="{ narrow: false }"
+            <div class="contents" wire:loading.delay.class="hidden" wire:target="{{ $reloads }}" data-inbox-post x-data="{ narrow: false }"
                  x-init="const q = window.matchMedia('(max-width: 63.999rem)'); narrow = q.matches; q.addEventListener('change', (e) => { narrow = e.matches })">
             <section aria-label="{{ __('admin.inbox.reading') }}" data-guide="reader" data-inbox-reader x-data="bsSeoFields({{ $Js::from($seoConfig) }})"
                      x-trap.inert.noscroll.noautofocus.noreturn="narrow && $wire.detail" x-bind:role="narrow && $wire.detail ? 'dialog' : null"
@@ -611,7 +591,7 @@
                                     </x-bs-admin::button>
                                 @else
                                     <x-bs-admin::button color="light" wire:key="act-{{ $action['key'] }}" data-inbox-act="{{ $action['key'] }}"
-                                                     wire:click="apply({{ $Js::from($action['key']) }})" wire:loading.attr="disabled">
+                                                     wire:click="apply({{ $Js::from($action['key']) }}, {{ $Js::from($reader['ulid']) }})" wire:loading.attr="disabled">
                                         <x-bs-admin::icon name="ri-send-plane" class="size-4" />{{ $action['label'] }}
                                     </x-bs-admin::button>
                                 @endif
@@ -637,6 +617,32 @@
         @endif
     </div>
     @endif
+
+    {{-- «Đang tải»: the two panes as grey bars while the list is read again. After the panes, so the search box
+         keeps its height on the page and typing scrolls nothing --}}
+    <div wire:loading.delay.grid wire:target="{{ $reloads }}" class="hidden gap-4 lg:grid-cols-[352px_1fr]" data-inbox-loading>
+        <x-bs-admin::card>
+            <x-slot:header><span class="text-body font-semibold text-text-strong">{{ __('admin.inbox.tab_'.$tab) }}</span></x-slot:header>
+            <div class="-mx-4 divide-y divide-border-soft" aria-hidden="true">
+                @foreach (range(1, 4) as $skeleton)
+                    <div class="flex flex-col gap-[7px] px-4 py-3.5">
+                        <span class="h-3.5 w-[82%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none"></span>
+                        <span class="h-2.5 w-[54%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none"></span>
+                        <span class="h-2.5 w-[64%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none"></span>
+                    </div>
+                @endforeach
+            </div>
+        </x-bs-admin::card>
+        <x-bs-admin::card class="hidden lg:block">
+            <div class="flex flex-col gap-3">
+                <span class="h-7 w-[30%] animate-pulse rounded-full bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
+                <span class="h-3.5 w-[92%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
+                <span class="h-3.5 w-[86%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
+                <span class="h-3.5 w-[74%] animate-pulse rounded bg-surface-hover motion-reduce:animate-none" aria-hidden="true"></span>
+                <span class="text-caption text-text-muted">{{ __('admin.inbox.loading') }}</span>
+            </div>
+        </x-bs-admin::card>
+    </div>
 
     {{-- The reason dialog (board 17 .sp-modal): the post, what the move does, «Lý do *», «Giao cho».
          Focus starts on «Hủy» and goes back to the button that opened it; Esc and the backdrop close it.
