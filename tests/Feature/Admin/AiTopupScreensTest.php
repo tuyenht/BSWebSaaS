@@ -1,0 +1,354 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Admin\Livewire\Platform\Ai\Index;
+use App\Modules\Admin\Livewire\Platform\Ai\Requests;
+use App\Modules\Admin\Livewire\Settings\MoreAiWords;
+use App\Modules\Admin\Support\Ai\AskForMoreAi;
+use App\Modules\Billing\Actions\CloseAiTopupRequest;
+use App\Modules\Billing\Actions\TakeAiTopupRequest;
+use App\Modules\Billing\Support\AiTopupKind;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+use Spatie\Permission\PermissionRegistrar;
+
+/*
+ * The two screens of «Liên hệ để mua thêm»: the customer's dialog on «Gói & mức dùng», and the staff's list on
+ * the console's AI screen. seedTenancy: customer 1 owns websites 1 (a.test) and 2 (b.test).
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    resetAiLedger();
+    DB::connection('pgsql_admin')->statement('truncate ai_topup_requests, site_notifications, platform_notifications, users, audit_logs restart identity cascade');
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
+    Queue::fake();
+});
+
+afterEach(fn () => resetAiLedger());
+
+function atsMember(string $name = 'Lê Thu', int $site = 1): User
+{
+    $user = User::factory()->create(['name' => $name]);
+    app(Tenancy::class)->enter($site, fn () => grantRole($user, 'Quản lý web', ['settings.manage']));
+    app(TeamContext::class)->forget();
+
+    return $user->fresh() ?? $user;
+}
+
+function atsStaff(string $role = 'billing', string $name = 'Lan'): User
+{
+    $user = User::factory()->withAuthenticatorApp()->create(['name' => $name]);
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user->fresh() ?? $user;
+}
+
+/** @return string the ulid */
+function atsAsk(User $user, int $site = 1, ?string $message = null, AiTopupKind $kind = AiTopupKind::Words): string
+{
+    return app(Tenancy::class)->enter($site, fn (): string => app(AskForMoreAi::class)->ask($user, $kind, $message)['request']['ulid']);
+}
+
+function atsCode(string $ulid): string
+{
+    return (string) DB::table('ai_topup_requests')->where('ulid', $ulid)->value('code');
+}
+
+/** What $test does on website 1, as $user. */
+function atsOnSite(User $user, Closure $test): void
+{
+    app(Tenancy::class)->enter(1, function () use ($user, $test): void {
+        setPermissionsTeamId(1);
+        $test(Livewire::actingAs($user)->test(MoreAiWords::class));
+    });
+}
+
+function atsList(User $staff): Testable
+{
+    return Livewire::actingAs($staff)->test(Requests::class);
+}
+
+/** The next statement on the requests that holds $part fails, as when the server is gone. */
+function atsBreak(string $part): Closure
+{
+    $on = true;
+    DB::connection()->beforeExecuting(function (string $query, array $bindings) use (&$on, $part): void {
+        if ($on && str_contains($query, $part)) {
+            throw new QueryException('pgsql', $query, $bindings, new PDOException('server closed the connection'));
+        }
+    });
+
+    return function () use (&$on): void {
+        $on = false;
+    };
+}
+
+it('sends the request from the dialog and says its code', function (): void {
+    atsOnSite(atsMember(), function (Testable $page): void {
+        $page->assertSee('Liên hệ để mua thêm')->assertSet('isOpen', false)
+            ->call('start')->assertSee('Lời nhắn cho bộ phận hỗ trợ (không bắt buộc)')->assertSee('Loại cần mua thêm: Từ AI (nội dung chữ)')
+            ->set('message', 'Cần dịch 40 sản phẩm')->call('send')
+            ->assertSee('Đã gửi yêu cầu — bộ phận hỗ trợ sẽ liên hệ')->assertDontSeeHtml('id="pu-ask-message"')
+            ->assertSee('Mã yêu cầu: '.DB::table('ai_topup_requests')->value('code'));
+    });
+    expect(DB::table('ai_topup_requests')->get(['message', 'kind', 'site_id'])->map(fn (object $r): array => (array) $r)->all())
+        ->toBe([['message' => 'Cần dịch 40 sản phẩm', 'kind' => 'words', 'site_id' => 1]]);
+});
+
+it('shows the open request in place of the form, to its sender and by name to another member', function (): void {
+    $asker = atsMember();
+    $code = atsCode(atsAsk($asker, message: 'Cần gấp'));
+
+    atsOnSite($asker, fn (Testable $page) => $page->call('start')->assertSee('Bạn đã gửi yêu cầu lúc ')->assertSee($code)->assertSee('Lời nhắn đã gửi: «Cần gấp»')->assertDontSeeHtml('id="pu-ask-message"'));
+    atsOnSite(atsMember('Đỗ Nam'), fn (Testable $page) => $page->call('start')->assertSee('Lê Thu đã gửi yêu cầu lúc ')->call('send')->assertSee('Lê Thu đã gửi yêu cầu lúc '));
+    expect(DB::table('ai_topup_requests')->count())->toBe(1);
+});
+
+it('tells nothing of a request sent from another website', function (): void {
+    $code = atsCode(atsAsk(atsMember('Vũ Hưng', 2), 2, 'Lời của web hai'));
+
+    atsOnSite(atsMember(), fn (Testable $page) => $page->call('start')->assertSeeHtml('id="pu-ask-message"')
+        ->assertDontSee($code)->assertDontSee('Vũ Hưng')->assertDontSee('Lời của web hai'));
+});
+
+it('sends nothing while the platform is signed in for support', function (): void {
+    $member = atsMember();
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    // Livewire's test requests skip the middleware that starts the session: each is handed this one
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
+    atsOnSite($member, function (Testable $page) use ($member): void {
+        $page->call('start')->set('message', 'Cần gấp');
+        app(SupportSession::class)->start(atsStaff('super_admin'), $member, 1, 'Kiểm tra', now()->addMinutes(30));
+        setPermissionsTeamId(1);
+        $page->call('send')->assertDispatched('bs-toast', text: __('admin.support.locked'))->assertSet('message', 'Cần gấp')->assertSet('sent', '');
+    });
+    expect(DB::table('ai_topup_requests')->count())->toBe(0);
+});
+
+it('shows what came of the last request above the message', function (): void {
+    $asker = atsMember();
+    $ulid = atsAsk($asker);
+    app(CloseAiTopupRequest::class)->handle(atsStaff(), $ulid, 'Đã cộng gói Nội dung M');
+
+    atsOnSite($asker, fn (Testable $page) => $page->call('start')->assertSee('Yêu cầu trước ('.atsCode($ulid).') đã xong lúc ')->assertSee('Đã cộng gói Nội dung M')->assertSeeHtml('id="pu-ask-message"'));
+});
+
+it('keeps the message when the request cannot be sent, and sends it on the next try', function (): void {
+    atsOnSite(atsMember(), function (Testable $page): void {
+        $page->call('start')->set('message', 'Giữ lại nhé');
+        $mend = atsBreak('insert into ai_topup_requests');
+        $page->call('send')->assertSee('Chưa gửi được yêu cầu. Lời nhắn của bạn vẫn còn ở đây — bấm «Thử lại».')->assertSet('message', 'Giữ lại nhé')->assertSee('Thử lại');
+        $mend();
+        $page->call('send')->assertSee('Đã gửi yêu cầu')->assertSet('failed', false);
+    });
+    expect(DB::table('ai_topup_requests')->pluck('message')->all())->toBe(['Giữ lại nhé']);
+});
+
+it('offers the dialog to nobody who may not send a request there', function (): void {
+    $chief = atsStaff('super_admin');
+    atsOnSite($chief, fn (Testable $page) => $page->assertDontSee('Liên hệ để mua thêm')->call('start')->assertForbidden());
+    atsOnSite($chief, fn (Testable $page) => $page->call('send')->assertForbidden());
+
+    $writer = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($writer, 'writer', ['entries.view']));
+    atsOnSite($writer->fresh(), fn (Testable $page) => $page->assertForbidden());
+});
+
+it('gives the staff every fact of a request', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('tenants')->where('id', 1)->update(['name' => 'Công ty An Vinh']);
+    $period = now('Asia/Ho_Chi_Minh')->startOfMonth()->toDateString();
+    $plan = (int) $admin->table('plans')->insertGetId(['key' => 'ats-'.strtolower((string) Str::ulid()), 'name' => 'P', 'is_active' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'ai.words_monthly', 'value' => '1000']);
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $plan]);
+    $admin->table('sites')->where('tenant_id', 1)->update(['plan_id' => $plan]);
+    $admin->table('ai_usage_monthly')->insert(['tenant_id' => 1, 'period' => $period, 'words_used' => 580, 'calls' => 1, 'created_at' => now(), 'updated_at' => now()]);
+    $first = atsAsk(atsMember(), message: 'Cần gấp');
+    $gone = atsMember('Vũ Hưng', 2);
+    $second = atsAsk($gone, 2);
+    $admin->table('model_has_roles')->where('model_id', $gone->id)->delete();
+    $admin->table('ai_usage_monthly')->update(['words_used' => 1000]);
+    $admin->table('sites')->where('id', 2)->update(['deleted_at' => now()]);
+
+    atsList(atsStaff())
+        ->assertSee('Công ty An Vinh')->assertSee('a.test')->assertSee(atsCode($first))->assertSee('Cần mua thêm: Từ AI')
+        ->assertSee('Người gửi: Lê Thu (Quản lý web)')->assertSee('Người gửi: Vũ Hưng (không còn là thành viên)')
+        ->assertSee('Lúc gửi còn 420 từ')->assertSee('«Cần gấp»')->assertSee('Khách không để lại lời nhắn.')
+        ->assertSee('Website đang trong thùng rác.')
+        ->assertSee('Khách này còn yêu cầu '.atsCode($second).' đang mở từ b.test. Từ AI tính chung cho mọi website của khách — xem yêu cầu kia trước khi cộng để không cộng hai lần.')
+        ->assertSee('Khách này còn yêu cầu '.atsCode($first).' đang mở từ a.test.')
+        ->assertSee('Mở hồ sơ khách')->assertDontSee('chưa đọc được');
+});
+
+it('reads what is left as the customer\'s own page does, and says when it cannot', function (): void {
+    atsAsk(atsMember());
+    $left = (int) DB::table('ai_topup_requests')->value('left_when_sent');
+    $words = number_format($left, 0, ',', '.');
+    $staff = atsStaff();
+
+    atsList($staff)->assertSee("Lúc gửi còn {$words} từ")->assertSee("Hiện còn {$words} từ");
+    $mend = atsBreak('ai_usage_monthly');
+    atsList($staff)->assertSee('Hiện còn chưa đọc được')->assertSee("Lúc gửi còn {$words} từ");
+    $mend();
+});
+
+it('takes a request and closes it with one line', function (): void {
+    $ulid = atsAsk(atsMember());
+    $code = atsCode($ulid);
+
+    $page = atsList(atsStaff())->assertDontSee('Đang xử lý: Lan')
+        ->call('take', $ulid)
+        ->assertDispatched('bs-toast', text: "Đã nhận xử lý yêu cầu {$code}. Người khác thấy bạn đang xử lý.")->assertDispatched(Requests::CHANGED)
+        ->assertSee('Đang xử lý: Lan · ')
+        ->call('askResult', $ulid)->assertSet('isClosing', true)->assertSee("Đóng yêu cầu {$code}")
+        ->call('close')->assertHasErrors('result')->assertSee('Viết một dòng kết quả để khách biết yêu cầu đã xử lý thế nào.')
+        ->set('result', 'Đã cộng 50.000 từ')->call('close')->assertHasNoErrors()->assertSet('isClosing', false)
+        ->assertDispatched('bs-toast', text: "Đã đóng yêu cầu {$code}. Khách nhận kết quả qua chuông thông báo và email.")
+        ->assertSee('Không còn yêu cầu nào đang mở — mọi yêu cầu đã xử lý xong.')
+        ->call('pick', 'done')->assertSee('Kết quả:')->assertSee('Đã cộng 50.000 từ')->assertSee('Đóng bởi Lan · ');
+    expect($page->get('shown'))->toBe([$ulid]);
+});
+
+it('says who was first, changes the row in its place and keeps the words written', function (): void {
+    $ulid = atsAsk(atsMember());
+    [$me, $other] = [atsStaff(), atsStaff('support', 'Phạm Hà')];
+
+    $page = atsList($me);
+    app(TakeAiTopupRequest::class)->handle($other, $ulid);
+    $page->call('take', $ulid)->assertSee('Phạm Hà vừa nhận yêu cầu này lúc ')->assertSee('Hàng đã cập nhật.')->assertSee('Đang xử lý: Phạm Hà · ');
+
+    $page->call('askResult', $ulid)->set('result', 'Tôi viết dở');
+    app(CloseAiTopupRequest::class)->handle($other, $ulid, 'Đã gọi khách');
+    $page->call('close')->assertSet('isClosing', true)->assertSet('result', 'Tôi viết dở')
+        ->assertSee('Phạm Hà vừa đóng yêu cầu này lúc ')->assertSee('Kết quả bạn viết chưa gửi cho khách; chữ vẫn còn ở đây để chép.')->assertSee('Đóng hộp')
+        ->assertSee('Đã gọi khách')
+        ->call('close');
+    expect(DB::table('ai_topup_requests')->value('result'))->toBe('Đã gọi khách');
+});
+
+it('keeps the line of result when it cannot be saved', function (): void {
+    $ulid = atsAsk(atsMember());
+    $staff = atsStaff();
+    app(TakeAiTopupRequest::class)->handle($staff, $ulid);
+
+    $page = atsList($staff)->call('askResult', $ulid)->set('result', 'Đã cộng');
+    $mend = atsBreak("set status = 'done'");
+    $page->call('close')->assertSee('Chưa lưu được. Dòng kết quả vẫn còn ở đây — bấm «Thử lại».')->assertSet('result', 'Đã cộng')->assertSet('isClosing', true);
+    $mend();
+    $page->call('close')->assertSet('isClosing', false);
+    expect(DB::table('ai_topup_requests')->value('status'))->toBe('done');
+});
+
+it('says when there is no request, and when the list does not load', function (): void {
+    $staff = atsStaff();
+    atsList($staff)->assertSee('Chưa có yêu cầu mua thêm nào');
+
+    $mend = atsBreak('ai_topup_requests');
+    $page = atsList($staff)->assertSee('Chưa tải được danh sách yêu cầu')->assertDontSee('Chưa có yêu cầu mua thêm nào');
+    $mend();
+    $page->call('retry')->assertSee('Chưa có yêu cầu mua thêm nào');
+});
+
+it('shows older requests under the newest, in as many statements for forty as for one', function (): void {
+    $staff = atsStaff();
+    $add = function (int $n): string {
+        $ulid = (string) Str::ulid();
+        $user = User::factory()->create();
+        DB::connection('pgsql_admin')->table('ai_topup_requests')->insert(['ulid' => $ulid, 'code' => 'MT-'.strtr(str_pad((string) $n, 6, 'A', STR_PAD_LEFT), '01', 'XY'), 'site_id' => 1 + $n % 2, 'tenant_id' => 1,
+            'kind' => 'words', 'requested_by' => $user->id, 'status' => 'done', 'handled_by' => $user->id, 'handled_at' => now(), 'closed_at' => now(), 'result' => 'Xong']);
+
+        return $ulid;
+    };
+    $draw = function (Testable $page): int {
+        app(PlatformAccess::class)->forgetMemo();
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $page->call('$refresh');
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+    $sent = [$add(1)];
+    $one = $draw(atsList($staff)->call('pick', 'done'));
+    foreach (range(2, 45) as $n) {
+        $sent[] = $add($n);
+    }
+    $newest = array_reverse($sent);
+
+    $page = atsList($staff)->call('pick', 'done')->assertSee('Xem thêm yêu cầu');
+    expect($page->get('shown'))->toBe(array_slice($newest, 0, 20));
+
+    $mend = atsBreak('"id" <');
+    $page->call('showMore')->assertSee('Chưa tải thêm được. Các yêu cầu đã hiện vẫn còn đây.');
+    $mend();
+    expect($page->get('shown'))->toHaveCount(20);
+
+    $page->call('showMore')->assertDontSee('Chưa tải thêm được');
+    expect($page->get('shown'))->toBe(array_slice($newest, 0, 40))->and($draw($page))->toBe($one);
+    $page->call('showMore')->assertSee('Đã hiện hết yêu cầu.');
+    expect($page->get('shown'))->toBe($newest);
+
+    // the bell's notice of an old one: its list, and the request in its place under the newest
+    $old = Livewire::withQueryParams(['yeu-cau' => $sent[0]])->actingAs($staff)->test(Requests::class)
+        ->assertSet('filter', 'done')->assertDispatched('ai-rq-focus', id: 'ai-rq-'.$sent[0]);
+    expect($old->get('shown'))->toBe([...array_slice($newest, 0, 20), $sent[0]]);
+});
+
+it('opens the list, and each thing it does, only to staff with the right', function (): void {
+    $ulid = atsAsk(atsMember());
+    $staff = atsStaff('support');
+    $page = atsList($staff)->assertOk();
+
+    DB::connection('pgsql_admin')->table('permissions')->where('name', 'platform.ai.requests')->delete();
+    app(PermissionRegistrar::class)->forgetCachedPermissions();
+    app(PlatformAccess::class)->forgetMemo();
+    foreach (['take' => [$ulid], 'askResult' => [$ulid], 'close' => [], 'showMore' => [], 'pick' => ['all'], 'retry' => []] as $method => $with) {
+        (clone $page)->call($method, ...$with)->assertForbidden();
+    }
+    atsList(atsMember('Khách'))->assertForbidden();
+    Livewire::actingAs($staff->fresh())->withQueryParams(['tab' => 'requests'])->test(Index::class)->assertSet('tab', 'logs')->assertDontSee('Yêu cầu «Liên hệ để mua thêm»');
+    expect(DB::table('ai_topup_requests')->value('status'))->toBe('new');
+});
+
+it('counts the new requests on the tab and in what needs attention', function (): void {
+    $ulid = atsAsk(atsMember());
+    $staff = atsStaff();
+
+    Livewire::actingAs($staff)->withQueryParams([])->test(Index::class)->assertViewHas('waiting', 1)->assertSee('1 yêu cầu mua thêm từ AI chưa ai nhận')->assertSee('Mở yêu cầu')
+        ->tap(fn () => app(TakeAiTopupRequest::class)->handle($staff, $ulid))
+        ->dispatch(Requests::CHANGED)->assertViewHas('waiting', 0)->assertDontSee('chưa ai nhận');
+    $this->actingAs($staff)->get('http://'.config('tenancy.platform_host').'/ai?tab=requests')->assertOk()->assertSee('Yêu cầu «Liên hệ để mua thêm»');
+});
+
+it('puts the card on the plan page only for a website with a plan', function (): void {
+    $member = atsMember();
+    $page = fn (): string => (string) $this->actingAs($member)->get('http://a.test/admin/settings/plan-usage')->assertOk()->getContent();
+    expect($page())->not->toContain('data-pu-buy');
+
+    $admin = DB::connection('pgsql_admin');
+    $plan = (int) $admin->table('plans')->insertGetId(['key' => 'ats-'.strtolower((string) Str::ulid()), 'name' => 'Khởi nghiệp', 'is_active' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $plan]);
+    expect($page())->toContain('data-pu-buy')->toContain('Mua thêm dung lượng');
+});

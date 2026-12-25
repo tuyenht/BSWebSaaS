@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Ai\Console;
 
+use App\Modules\Billing\Support\AiTopupAccess;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 
@@ -31,13 +32,12 @@ final readonly class AiConsoleAccess
     public const string LOG = 'logs';
 
     /**
-     * Customers' requests for more AI words or images. The screen has no such tab yet, so tabs() names it for
-     * nobody. Once tabs() does, the bell's notice of a new request leads there (NotificationLink), for the
-     * readers it names it for.
+     * Customers' requests for more AI words or images, for whoever handles them (AiTopupAccess), whose bell
+     * leads here (NotificationLink). That right opens this tab alone.
      */
     public const string REQUESTS = 'requests';
 
-    public function __construct(private PlatformAccess $platform) {}
+    public function __construct(private PlatformAccess $platform, private AiTopupAccess $topup) {}
 
     public function mayManage(User $user): bool
     {
@@ -60,12 +60,14 @@ final readonly class AiConsoleAccess
     /** @return list<string> the tabs $user may open, in the screen's order; empty: no access */
     public function tabs(User $user): array
     {
-        return match (true) {
+        $tabs = match (true) {
             $this->mayManage($user) => [self::OVERVIEW, self::PROVIDERS, self::MODELS, self::ROUTES, self::LOG],
             $this->maySeeCost($user) => [self::OVERVIEW, self::LOG],
             $this->maySeeLog($user) => [self::LOG],
             default => [],
         };
+
+        return $this->topup->allows($user) ? [...$tabs, self::REQUESTS] : $tabs;
     }
 
     private function has(User $user, string $permission): bool

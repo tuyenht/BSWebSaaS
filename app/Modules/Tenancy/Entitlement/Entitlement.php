@@ -35,6 +35,9 @@ use LogicException;
  */
 final class Entitlement
 {
+    /** The customer of a website that is not in the trash, for poolExpression(). */
+    private const string CUSTOMER_OF_SITE = '(select cur.tenant_id from sites cur where cur.id = ? and cur.deleted_at is null)';
+
     /** Content languages a site may have switched on, its default included (plan or own value). */
     public const string LOCALES_MAX = 'locales.max';
 
@@ -246,7 +249,7 @@ final class Entitlement
         $siteId = $current->id();
 
         if (FeatureRegistry::pooled($key) !== null) {
-            return self::poolExpression($key, false, $siteId);
+            return self::poolExpression($key, self::CUSTOMER_OF_SITE, [$siteId]);
         }
 
         $customerWide = self::customerWide($key);
@@ -267,6 +270,23 @@ final class Entitlement
             "coalesce((select sf.value from site_features sf where sf.site_id = ? and sf.feature_key = ?), ({$plan}))",
             [$siteId, $key, $key, $siteId],
         ];
+    }
+
+    /**
+     * A pooled feature of every customer a statement reads, as one SQL expression: tenantFeatureValue() for a
+     * list on the console. $customer is the column that holds the customer's id, written in the code; the
+     * answer is read with valueFrom().
+     *
+     * @param  literal-string  $customer
+     * @return array{0: string, 1: list<int|string>}
+     */
+    public function pooledValueExpression(string $key, string $customer): array
+    {
+        if (FeatureRegistry::pooled($key) === null) {
+            throw new LogicException("The feature {$key} is not one the customer's websites share.");
+        }
+
+        return self::poolExpression($key, $customer, []);
     }
 
     /**
@@ -292,15 +312,15 @@ final class Entitlement
     /** A pooled feature's value for the customer of website $id (or of customer $id when $byCustomer): one statement. */
     private function pooledValue(string $key, bool $byCustomer, int $id): bool|int
     {
-        [$sql, $bindings] = self::poolExpression($key, $byCustomer, $id);
+        [$sql, $bindings] = self::poolExpression($key, $byCustomer ? '?' : self::CUSTOMER_OF_SITE, [$id]);
 
         return $this->valueFrom(DB::scalar("select {$sql}", $bindings), $key);
     }
 
     /**
      * A pooled feature (FeatureRegistry `pooled`) as one scalar SQL expression: the customer's sum, a
-     * bigint, or NULL (the registry default) when there is no such customer — or, read through website
-     * $id, when that website is in the trash, as featureValue() reads a trashed website.
+     * bigint, or NULL (the registry default) when there is no such customer — or, read through a
+     * website (CUSTOMER_OF_SITE), when that website is in the trash, as featureValue() reads a trashed website.
      *
      * A website's plan is the one it carries, else its customer's (as featureValue() reads it); a plan's
      * value is its grant, else the default. The customer's active websites (status `active`, not in the
@@ -320,11 +340,12 @@ final class Entitlement
      * plan's two values in one plan_features_pkey probe. Each stored value is read as coerce() reads it
      * (limitSql()); the sum is taken in numeric and held within bigint.
      *
+     * @param  literal-string  $customer  the customer's id in SQL; $ids are what it binds
+     * @param  list<int>  $ids
      * @return array{0: string, 1: list<int|string>} the SQL and its bindings
      */
-    private static function poolExpression(string $key, bool $byCustomer, int $id): array
+    private static function poolExpression(string $key, string $customer, array $ids): array
     {
-        $customer = $byCustomer ? '?' : '(select cur.tenant_id from sites cur where cur.id = ? and cur.deleted_at is null)';
         $default = (int) FeatureRegistry::default($key);
         $switch = (string) FeatureRegistry::pooled($key);
         $value = self::limitSql('pf.value');
@@ -353,7 +374,7 @@ final class Entitlement
             where t.id = {$customer}
             group by t.id)";
 
-        return [$sql, [$key, $default, $default, $key, $switch, $key, $switch, $id]];
+        return [$sql, [$key, $default, $default, $key, $switch, $key, $switch, ...$ids]];
     }
 
     /**

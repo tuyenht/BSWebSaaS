@@ -88,6 +88,8 @@ const ADMIN_HAND_BUILT_PARTS = [
     'menus/index.blade.php' => [0, 5, 0],
     // the loading line and the error state, as the board draws them
     'platform/ai/index.blade.php' => [0, 2, 0],
+    // the list's two loading lines (the first rows, older ones) and its error state, as the board draws them
+    'platform/ai/requests.blade.php' => [0, 3, 0],
     'platform/audit/cleanup-dialog.blade.php' => [0, 2, 0],
     // + the list's error state
     'platform/audit/index.blade.php' => [0, 2, 0],

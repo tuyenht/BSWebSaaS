@@ -53,6 +53,39 @@ final readonly class AiBookMeter
         return [...$figures, 'lots_total' => max($figures['lots_left'], Cast::int($row['lots_total'] ?? 0))];
     }
 
+    /**
+     * What each customer named in $ulids has left of $book in the running month (pool()'s `left`), by ulid, in
+     * one statement. For the platform's staff, on the console: no website's context is read and the caller has
+     * asked for their right. The tables it reads are platform-wide ones, keyed by the customer.
+     *
+     * @param  list<string>  $ulids
+     * @return array<string, int>
+     */
+    public function leftOfCustomers(string $book, array $ulids): array
+    {
+        if ($ulids === []) {
+            return [];
+        }
+        [$limitSql, $bindings] = app(Entitlement::class)->pooledValueExpression(self::feature($book), 'c.id');
+        $of = $book === 'images' ? 'images' : 'words';
+        $in = implode(', ', array_fill(0, count($ulids), '?'));
+        $rows = DB::select(
+            "SELECT c.ulid, ({$limitSql}) AS lim, m.{$of}_used AS used, m.{$of}_from_lots AS from_lots,
+                (SELECT coalesce(sum(l.units_left), 0) FROM public.ai_credit_lots l
+                    WHERE l.tenant_id = c.id AND l.book = ? AND l.units_left > 0 AND l.expires_at > clock_timestamp()) AS lots_left
+            FROM public.tenants c LEFT JOIN public.ai_usage_monthly m ON m.tenant_id = c.id AND m.period = ?::date
+            WHERE c.ulid IN ({$in})",
+            [...$bindings, $book, app(AiUsageBook::class)->period(), ...$ulids],
+        );
+        $left = [];
+        foreach ($rows as $row) {
+            $row = (array) $row;
+            $left[Cast::string($row['ulid'] ?? '')] = self::figures($row, $book)['left'];
+        }
+
+        return $left;
+    }
+
     /** What is left to use: what the allowance has not paid yet, plus the lots. The allowance pays first. */
     public static function left(int $limit, int $used, int $fromLots, int $lotsLeft): int
     {

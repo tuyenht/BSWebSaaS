@@ -11,6 +11,7 @@ use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
 use App\Modules\Admin\Support\Ai\Console\AiConsoleData;
 use App\Modules\Admin\Support\AuditLogFilter;
 use App\Modules\Admin\Support\Staff\PlatformStaffWords;
+use App\Modules\Billing\Support\AiTopupDesk;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
@@ -19,12 +20,14 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Database\QueryException;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
 /**
  * «Điều phối AI» (console, read only): what the AI costs this month and what needs attention, the
- * providers, their models and prices, each job's route, and the log of the calls of every website.
+ * providers, their models and prices, each job's route, the log of the calls of every website, and customers'
+ * requests for more (Requests, a screen of its own that this one only counts).
  * AiConsoleAccess decides the tabs on every request, actions included; staff with none read why, and those
  * who may not see costs are never sent one. A key is only ever counted here.
  */
@@ -129,6 +132,13 @@ final class Index extends Component
         $this->keepFocus();
     }
 
+    /** A request was taken or closed in its tab: the next draw counts the new ones again. */
+    #[On(Requests::CHANGED)]
+    public function requestsChanged(): void
+    {
+        abort_unless(in_array(AiConsoleAccess::REQUESTS, $this->allowedTabs(), true), 403);
+    }
+
     public function render(): View
     {
         $user = $this->member();
@@ -147,12 +157,15 @@ final class Index extends Component
         $log = app(AiCallLog::class);
         $catalog = $today = $calls = $counts = null;
         $this->failed = false;
-        $cost = 0;
+        $cost = $waiting = 0;
         $split = [];
         if ($tabs !== []) {
             try {
-                // the catalog holds prices: it is not read for whoever has only the log
-                if ($tabs !== [AiConsoleAccess::LOG]) {
+                if (in_array(AiConsoleAccess::REQUESTS, $tabs, true)) {
+                    $waiting = app(AiTopupDesk::class)->counts($user)['new'];
+                }
+                // the catalog holds prices: it is not read for whoever may not see one
+                if ($access->maySeeCost($user)) {
                     $catalog = $data->catalog($this->tab === AiConsoleAccess::ROUTES);
                 }
                 // with no provider entered, the cost also decides what needs attention, on every tab
@@ -181,9 +194,11 @@ final class Index extends Component
             'tabs' => $tabs,
             'manages' => $access->mayManage($user),
             'seesCost' => $access->maySeeCost($user),
+            'seesLog' => $access->maySeeLog($user),
             'today' => $today,
             'calls' => $calls,
             'counts' => $counts,
+            'waiting' => $waiting,
             'group' => PlatformStaffWords::group(app(PlatformStaffRoster::class)->roleOf($user) ?? ''),
             'catalog' => $catalog,
             'cost' => $cost,
