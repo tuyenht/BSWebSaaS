@@ -164,6 +164,17 @@ function aubFile(string $post, string $key): void
     });
 }
 
+/** The category of a section whose posts take no text of AI. */
+function aubLegal(): int
+{
+    return aubOn(function (): int {
+        $category = Taxonomy::query()->create(['ulid' => (string) Str::ulid(), 'vocabulary' => 'post_cat', 'position' => 0]);
+        ContentSection::query()->create(['key' => LegalDocumentSection::KEY, 'label' => 'Văn bản', 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 2]);
+
+        return $category->id;
+    });
+}
+
 /** The editor as it opens. @param  array<string, mixed>  $with */
 function aubEditor(User $user, array $with): Testable
 {
@@ -1153,6 +1164,28 @@ it('shows a run under way that the entry will take no more of, lets it be stoppe
     aubReads($box, __('entries.upgrade_ai.err_scheduled_later', ['noun' => 'bài']));
 })->with(['stopped' => [true], 'left to end' => [false]]);
 
+it('says of a waiting run that it goes on only where the stored entry still takes texts', function (bool $stored): void {
+    $editor = aubPressed($this->user, $post = aubEntry());
+    $box = aubBox($editor, $this->user);
+    aubStart($editor, ['intro', 'polish'])->assertSet('upgrade.code', '');
+    aubRedrawn($editor, $box);
+    if ($stored) {
+        aubSchedule($post);
+    } else {
+        $legal = aubLegal();
+        aubOn(fn () => $editor->set('categoryId', $legal));
+    }
+    $box = aubReopened($editor, $this->user);
+    $html = $box->html();
+    expect($box->viewData('step'))->toBe('run')->and($box->viewData('reads'))->toBeTrue()->and($html)->toContain('data-up-why', 'wire:click="stop"');
+    foreach (['queued', 'note_queued'] as $line) {
+        expect(str_contains($html, e(__("entries.upgrade_ai.{$line}"))))->toBe(! $stored, $line);
+    }
+    // and so it does: the job asks the stored entry
+    aubWork();
+    expect($this->ai->asked)->toBe($stored ? [] : ['intro', 'polish']);
+})->with(['refused as stored' => [true], 'refused as the form files it' => [false]]);
+
 it('turns to reading when a run ends in an open box because the entry takes no more', function (): void {
     $editor = aubPressed($this->user, $post = aubEntry());
     $box = aubBox($editor, $this->user);
@@ -1195,12 +1228,7 @@ it('reads as open where the form files the post under a category that takes no t
     if ($has) {
         aubDone($this->user, $post, ['polish']);
     }
-    $legal = aubOn(function (): int {
-        $category = Taxonomy::query()->create(['ulid' => (string) Str::ulid(), 'vocabulary' => 'post_cat', 'position' => 0]);
-        ContentSection::query()->create(['key' => LegalDocumentSection::KEY, 'label' => 'Văn bản', 'entry_type' => 'post', 'taxonomy_id' => $category->id, 'permission_prefix' => 'entries', 'sort_order' => 2]);
-
-        return $category->id;
-    });
+    $legal = aubLegal();
     $editor = aubEditor($this->user, ['ulid' => $post]);
     aubOn(fn () => $editor->set('categoryId', $legal));
     $button = aubButton($editor);

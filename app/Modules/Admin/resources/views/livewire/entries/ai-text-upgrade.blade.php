@@ -23,6 +23,7 @@
     $writing = $step === 'run' && ! $queued ? array_search('waits', array_column($jobs, 'state'), true) : null;
     $landed = $step === 'done' && ! $reads && $good > 0 && $changes->isNotEmpty();
     $held = $coming || $reads;   // no «Chạy lại»: while a part comes in it would drop that part
+    $ends = $reads && $refusal !== '';   // the stored entry takes no more, so the next step ends the run; one refused for the unsaved form goes on
 @endphp
 {{-- focusIn(): a view that took the focused button away leaves the focus in the dialog. go(): the start names the offer
      and the state of the run shown at the press; the server prices the text again. pick: the ticked jobs, held here so
@@ -84,7 +85,7 @@
                 <x-bs-admin::sr-live wire:key="up-live">{{ match (true) {
                     $said !== '' => $said,
                     $reads && $step === 'done' => $why.($coming ? ' '.$t('stopped_coming') : ''),
-                    $step === 'run' && $reads && $queued => $why,
+                    $step === 'run' && $ends && $queued => $why,
                     $step === 'run' => ($reads ? $why.' ' : '').($queued ? $t('queued') : $t('running', ['n' => count($jobs)]).($writing === false || $writing === null ? '' : ' '.$name($jobs[$writing]['key']))),
                     $step === 'done' => trim($rested.' '.($landed ? $t('finished', ['done' => $good, 'all' => count($jobs)]) : ($rested !== '' ? '' : $t($good > 0 ? 'state_nothing' : ($coming ? 'stopped_coming' : ($view['status'] === 'stopped' ? 'state_stopped' : 'state_failed')))))).($coming && $good > 0 ? ' '.$t('stopped_coming') : ''),
                     $step === 'locked' => $why,
@@ -179,8 +180,8 @@
                             <p class="m-0 text-small text-text-muted">{{ $t('confirm_note') }}</p>
                         </div>
                     @elseif ($step === 'run')
-                        {{-- where the entry takes no more, the next step ends the run: nothing is said of what comes after --}}
-                        @unless ($reads && $queued)
+                        {{-- nothing is said of what comes after to a run about to end --}}
+                        @unless ($ends && $queued)
                             <p class="m-0 flex items-start gap-2 rounded bg-primary-soft px-3 py-2.5 text-small text-primary-text">
                                 <x-bs-admin::icon :name="$queued ? 'ri-time' : 'ri-loader-4'" :class="$icon.($queued ? '' : ' animate-spin motion-reduce:animate-none')" />
                                 <span class="min-w-0">{{ $queued ? $t('queued') : $t('running', ['n' => count($jobs)]) }}</span>
@@ -280,7 +281,7 @@
                         <x-bs-admin::button data-act variant="outline" color="neutral" x-show="sure" x-cloak x-on:click="ask(false)">{{ $t('go_back') }}</x-bs-admin::button>
                         <x-bs-admin::button data-act data-up-sure x-show="sure" x-cloak x-on:click="run()" x-bind:disabled="sending"><x-bs-admin::icon name="ri-sparkling-2" :class="$icon" />{{ $t('go_on') }}</x-bs-admin::button>
                     @elseif ($step === 'run')
-                        <span class="min-w-0 flex-[1_1_10rem] max-[599.98px]:basis-full text-caption text-text-muted">{{ $reads ? '' : $t($queued ? 'note_queued' : 'note_running') }}</span>
+                        <span class="min-w-0 flex-[1_1_10rem] max-[599.98px]:basis-full text-caption text-text-muted">{{ $ends ? '' : $t($queued ? 'note_queued' : 'note_running') }}</span>
                         <x-bs-admin::button data-act variant="outline" color="neutral" x-on:click="hide()">{{ $t('close_box') }}</x-bs-admin::button>
                         <x-bs-admin::button data-act variant="outline" color="neutral" wire:click="stop" wire:loading.attr="disabled" wire:target="stop"><x-bs-admin::icon name="ri-stop-circle" :class="$icon" />{{ $t($queued ? 'cancel_wait' : 'stop') }}</x-bs-admin::button>
                     @elseif ($step === 'done')
