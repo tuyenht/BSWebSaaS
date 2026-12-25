@@ -11909,6 +11909,7 @@
     "admin.psites.mc_used": "Last used: :at",
     "admin.psites.mc_never_used": "Never used",
     "admin.psites.mc_stopped": "Withdrawn",
+    "admin.psites.mc_expired": "Access expired",
     "admin.psites.mc_stopped_at": "Withdrawn :at",
     "admin.psites.mc_stopped_by": "Withdrawn :at · by :name (platform staff)",
     "admin.psites.mc_just_stopped": "Just withdrawn · no longer has access",

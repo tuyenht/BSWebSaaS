@@ -29,15 +29,16 @@ final readonly class ConnectionsOfWebsite implements WebsiteConnections
 {
     private const string OPEN = '(mcp_grants.revoked_at is null and not oauth_clients.revoked)';
 
+    /** Read beside withWorking(). */
+    private const string WORKS = '('.self::OPEN.' and working.client_id is not null)';
+
     public function __construct(private Tenancy $tenancy, private SiteTime $time, private StopConnection $stop) {}
 
     #[\Override]
     public function openCount(int $siteId): ?int
     {
-        $token = WorkingApplications::tokens()->select('client_id')->whereColumn('client_id', 'oauth_clients.id')->limit(1);
-        $found = $this->tenancy->enter($siteId, fn (): ?object => $this->all()->toBase()
-            ->leftJoinLateral($token->toBase(), 'working')
-            ->selectRaw('count(*) as total, count(*) filter (where '.self::OPEN.' and working.client_id is not null) as in_use')->first());
+        $found = $this->tenancy->enter($siteId, fn (): ?object => $this->withWorking()->toBase()
+            ->selectRaw('count(*) as total, count(*) filter (where '.self::WORKS.') as in_use')->first());
         if (Cast::int($found->total ?? 0) === 0 && config('mcp.connections.enabled') !== true) {
             return null;
         }
@@ -49,10 +50,10 @@ final readonly class ConnectionsOfWebsite implements WebsiteConnections
     public function listOf(int $siteId): array
     {
         return $this->tenancy->enter($siteId, function (): array {
-            $grants = $this->all()
+            $grants = $this->withWorking()
                 ->select(['mcp_grants.id', 'mcp_grants.ulid', 'mcp_grants.user_id', 'mcp_grants.scopes', 'mcp_grants.created_at', 'mcp_grants.last_used_at', 'mcp_grants.revoked_by_id', 'oauth_clients.name as application'])
-                ->selectRaw(self::OPEN.' as is_open, coalesce(mcp_grants.revoked_at, oauth_clients.updated_at) as stopped_at, count(*) over () as total')
-                ->withCasts(['is_open' => 'boolean', 'stopped_at' => 'datetime'])
+                ->selectRaw(self::OPEN.' as is_open, '.self::WORKS.' as works, coalesce(mcp_grants.revoked_at, oauth_clients.updated_at) as stopped_at, count(*) over () as total')
+                ->withCasts(['is_open' => 'boolean', 'works' => 'boolean', 'stopped_at' => 'datetime'])
                 ->orderByRaw(self::OPEN.' desc')
                 ->orderByRaw('case when '.self::OPEN.' then mcp_grants.created_at else coalesce(mcp_grants.revoked_at, oauth_clients.updated_at) end desc nulls last')
                 ->orderByDesc('mcp_grants.id')
@@ -75,6 +76,7 @@ final readonly class ConnectionsOfWebsite implements WebsiteConnections
                     'created_at' => $this->time->forDisplay($grant->created_at),
                     'used_at' => $this->time->forDisplay($grant->last_used_at),
                     'open' => $open,
+                    'works' => $grant->getAttribute('works') === true,
                     'stopped_at' => ! $open && $stoppedAt instanceof DateTimeInterface ? $this->time->forDisplay($stoppedAt) : null,
                     'stopped_by' => $grant->revoked_by_id === null ? null : $names[$grant->revoked_by_id] ?? null,
                 ];
@@ -109,6 +111,18 @@ final readonly class ConnectionsOfWebsite implements WebsiteConnections
     private function all(): Builder
     {
         return McpGrant::query()->join('oauth_clients', 'oauth_clients.id', '=', 'mcp_grants.oauth_client_id');
+    }
+
+    /**
+     * all(), each beside a token its application can still work with, if there is one.
+     *
+     * @return Builder<McpGrant>
+     */
+    private function withWorking(): Builder
+    {
+        $token = WorkingApplications::tokens()->select('client_id')->whereColumn('client_id', 'oauth_clients.id')->limit(1);
+
+        return $this->all()->leftJoinLateral($token->toBase(), 'working');
     }
 
     /**

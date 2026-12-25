@@ -49,7 +49,7 @@ final class ConnectionsDialog extends Component
     #[Locked]
     public string $list = 'loading';
 
-    /** @var list<array{ulid: string, app: string, who: string, made: string, scopes: string, last: string, open: bool}> */
+    /** @var list<array{ulid: string, app: string, who: string, made: string, scopes: string, last: string, open: bool, works: bool}> */
     #[Locked]
     public array $rows = [];
 
@@ -151,7 +151,7 @@ final class ConnectionsDialog extends Component
 
         // the row stays where it is, so the person sees what became of it
         $this->rows = array_map(static fn (array $one): array => $one['ulid'] === $row['ulid']
-            ? [...$one, 'open' => false, 'last' => Cast::string(__('admin.psites.mc_just_stopped'))]
+            ? [...$one, 'open' => false, 'works' => false, 'last' => Cast::string(__('admin.psites.mc_just_stopped'))]
             : $one, $this->rows);
         $this->dispatch('bs-toast', text: Cast::string(__('admin.psites.mc_done', ['who' => $row['who']])));
         $this->focus('ws-mc-'.$row['ulid']);
@@ -216,7 +216,7 @@ final class ConnectionsDialog extends Component
      * One connection in the words of the list.
      *
      * @param  ListedConnection  $row
-     * @return array{ulid: string, app: string, who: string, made: string, scopes: string, last: string, open: bool}
+     * @return array{ulid: string, app: string, who: string, made: string, scopes: string, last: string, open: bool, works: bool}
      */
     private function shown(array $row): array
     {
@@ -234,6 +234,7 @@ final class ConnectionsDialog extends Component
                 default => __('admin.psites.mc_never_used'),
             }),
             'open' => $row['open'],
+            'works' => $row['works'],
         ];
     }
 
@@ -246,7 +247,7 @@ final class ConnectionsDialog extends Component
     /**
      * The listed connection $ulid, while it is not stopped.
      *
-     * @return array{ulid: string, app: string, who: string, made: string, scopes: string, last: string, open: bool}|null
+     * @return array{ulid: string, app: string, who: string, made: string, scopes: string, last: string, open: bool, works: bool}|null
      */
     private function row(string $ulid): ?array
     {
