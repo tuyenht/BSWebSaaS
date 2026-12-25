@@ -1,8 +1,7 @@
 @php
     // The orders of a tab: a table where the list is wide, a card per order where it is not (board 1a, 1b).
-    // Money can be recorded for every order not paid: what the order no longer takes (it was cancelled, or the
-    // money came too late for it) waits for staff.
-    $record = $mayRecord && $tab !== \App\Modules\Billing\Support\PaymentDesk::PAID;
+    // Money can be recorded for every order: what the order does not take (it is paid already by another transfer,
+    // it was cancelled, or the money came too late for it) waits for staff.
     $now = \Carbon\CarbonImmutable::now();
     $lines = array_map(fn (array $r): array => $r + [
         'due' => \App\Modules\Admin\Livewire\Platform\Payments\Index::due($r, $tab, $now),
@@ -29,7 +28,7 @@
                     <th scope="col">{{ __('admin.payments.col_amount') }}</th>
                     <th scope="col">{{ __('admin.payments.col_due') }}</th>
                     <th scope="col">{{ __('admin.payments.col_status') }}</th>
-                    @if ($record)<th scope="col"><span class="sr-only">{{ __('admin.actions') }}</span></th>@endif
+                    @if ($mayRecord)<th scope="col"><span class="sr-only">{{ __('admin.actions') }}</span></th>@endif
                 </tr>
             </thead>
             <tbody>
@@ -41,7 +40,7 @@
                         <td class="font-semibold whitespace-nowrap text-text-strong tabular-nums">{{ $r['amount'] }}</td>
                         <td>{{ $r['due']['date'] }}@if ($r['due']['note'] !== '')<br><span class="text-small text-text-muted">{{ $r['due']['note'] }}</span>@endif</td>
                         <td class="whitespace-nowrap"><x-bs-admin::badge soft :color="$r['due']['color']">{{ $r['due']['badge'] }}</x-bs-admin::badge></td>
-                        @if ($record)
+                        @if ($mayRecord)
                             <td class="w-px text-right whitespace-nowrap">
                                 <x-bs-admin::button color="primary" wire:click="openRecord('{{ $r['ulid'] }}')" :aria-label="__('admin.payments.record_for', ['code' => $r['code']])" data-guide="row-record">
                                     <x-bs-admin::icon name="ri-bank-card" class="size-4" />{{ __('admin.payments.record') }}
@@ -67,7 +66,7 @@
                     <dt>{{ __('admin.payments.col_amount') }}</dt><dd class="font-semibold text-text-strong tabular-nums">{{ $r['amount'] }}</dd>
                     <dt>{{ __('admin.payments.col_due') }}</dt><dd>{{ $r['due']['date'] }}{{ $r['due']['note'] === '' ? '' : ' · '.$r['due']['note'] }}</dd>
                 </dl>
-                @if ($record)
+                @if ($mayRecord)
                     <x-bs-admin::button color="primary" class="mt-auto w-full" wire:click="openRecord('{{ $r['ulid'] }}')" :aria-label="__('admin.payments.record_for', ['code' => $r['code']])" data-guide="row-record">
                         <x-bs-admin::icon name="ri-bank-card" class="size-4" />{{ __('admin.payments.record') }}
                     </x-bs-admin::button>

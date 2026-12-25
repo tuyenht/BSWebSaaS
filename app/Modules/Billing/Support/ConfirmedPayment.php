@@ -27,6 +27,7 @@ final readonly class ConfirmedPayment
      * @param  list<string>  $kept  applied: the website's feature keys a value given by hand kept from what the plan gives
      * @param  string|null  $why  recorded: why it pays nothing here: the order is `paid` or `cancelled`, its plan `ended` (or its time to be paid at all) or `changed`, or the money came `late`
      * @param  bool  $mailed  applied: the «đã nhận tiền» mail to the customer was handed over (false: no usable address, or sending it failed)
+     * @param  bool  $overdue  recorded, `changed`: the order changes a running plan and the bank received the money after its time to pay
      */
     public function __construct(
         public string $result,
@@ -36,5 +37,6 @@ final readonly class ConfirmedPayment
         public array $kept = [],
         public bool $mailed = false,
         public ?string $why = null,
+        public bool $overdue = false,
     ) {}
 }

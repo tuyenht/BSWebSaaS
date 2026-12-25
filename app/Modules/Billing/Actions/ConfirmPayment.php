@@ -389,7 +389,10 @@ final readonly class ConfirmPayment
                 default => 'changed',
             };
 
-            return ['outcome' => $this->record($actor, $checkout, $receivedVnd, $reference, $receivedAt, $note, $why), 'email' => null, 'replaced' => []];
+            // a change of a running plan takes no late money: staff are told when that alone is reason enough
+            $overdue = $moved && in_array($checkout->purpose, ApplyPaidCheckout::CHANGES, true) && $receivedAt->greaterThan(CarbonImmutable::parse(Cast::string($row->expires_at)));
+
+            return ['outcome' => $this->record($actor, $checkout, $receivedVnd, $reference, $receivedAt, $note, $why, $overdue), 'email' => null, 'replaced' => []];
         }
         if ($receivedVnd < Cast::int($checkout->amount_vnd)) {
             throw new CheckoutRefused(CheckoutRefused::UNDERPAID);
@@ -493,8 +496,9 @@ final readonly class ConfirmPayment
      * changed (a plan change whose subscription moved since it was priced, or whose money came in after its
      * expiry), or late (an order of services or a first plan whose money came in after its late days). The item has no column
      * for the received time: the Audit line keeps it, and staff moving the transfer later type it again.
+     * $overdue: ConfirmedPayment's.
      */
-    private function record(User $actor, stdClass $checkout, int $receivedVnd, string $reference, CarbonImmutable $receivedAt, ?string $note, string $why): ConfirmedPayment
+    private function record(User $actor, stdClass $checkout, int $receivedVnd, string $reference, CarbonImmutable $receivedAt, ?string $note, string $why, bool $overdue): ConfirmedPayment
     {
         if ($checkout->status === 'cancelled') {
             DB::update("update billing_checkouts set attention = 'paid_cancelled', updated_at = now() where id = ? and attention is null", [Cast::int($checkout->id)]);
@@ -508,7 +512,7 @@ final readonly class ConfirmPayment
             'received_vnd' => $receivedVnd, 'reference' => $reference, 'received_at' => self::sql($receivedAt), 'note' => $note,
         ]);
 
-        return new ConfirmedPayment(ConfirmedPayment::RECORDED, Cast::string($checkout->ulid), Cast::string($checkout->code), why: $why);
+        return new ConfirmedPayment(ConfirmedPayment::RECORDED, Cast::string($checkout->ulid), Cast::string($checkout->code), why: $why, overdue: $overdue);
     }
 
     /** $at as a timestamptz literal, to the microsecond, in UTC. */
