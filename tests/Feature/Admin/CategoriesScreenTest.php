@@ -1278,6 +1278,9 @@ it('draws the drawer\'s bands as the board does and hands the screen the website
         ->assertSee(__('categories.ui_band_opt_def'))->assertSee(__('categories.ui_band_opt_own'))->assertSee(__('categories.ui_band_opt_none_s'))
         ->getContent();
 
+    // the band editor's message is said once: the screen opened again is quiet
+    expect(cxConfig((string) $this->get('http://a.test/admin/taxonomies?section=tin-tuc')->assertOk()->getContent())['flash'])->toBe('');
+
     expect($html)->toContain('id="cm-bands"', 'data-cm-band="before_list"', 'data-cm-band="after_list"', 'x-model="pan.d.bands[\'after_list\']"')
         ->and(cxConfig($html))->toMatchArray([
             'open' => $jobs->ulid, 'flash' => 'Đã lưu ở',

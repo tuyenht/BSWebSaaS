@@ -12,6 +12,7 @@ use App\Modules\Tenancy\Models\Plan;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Js;
 use Livewire\Livewire;
 
 /*
@@ -85,7 +86,7 @@ it('adds a plan not on sale with its features, and Hoàn tác on the list takes 
         ->assertSee(__('admin.plans_changes', ['n' => 3]))
         ->call('save')
         ->assertHasNoErrors()
-        ->assertRedirect(route('platform.plans.index'));
+        ->assertNoRedirect()->assertJs('window.bsLeaveTo('.Js::encode(route('platform.plans.index')).')');
 
     $plan = Plan::query()->where('name', 'Chuyên nghiệp')->firstOrFail();
     expect($plan->is_active)->toBeFalse()
@@ -114,7 +115,7 @@ it('adds a plan put on sale at once with no Hoàn tác: a plan once on sale stay
         ->set('name', 'Đang bán ngay')
         ->call('toggleSold')
         ->call('save')
-        ->assertRedirect(route('platform.plans.index'));
+        ->assertNoRedirect()->assertJs('window.bsLeaveTo('.Js::encode(route('platform.plans.index')).')');
 
     $plan = Plan::query()->where('name', 'Đang bán ngay')->firstOrFail();
     expect($plan->is_active)->toBeTrue();
@@ -139,7 +140,7 @@ it('saves an edited table at once for the customers on the plan, says so, and Ho
         ->set('features.locales__max', '3')
         ->call('pick', 'rbac.custom_roles', 'off')
         ->call('save')
-        ->assertRedirect(route('platform.plans.index'));
+        ->assertNoRedirect()->assertJs('window.bsLeaveTo('.Js::encode(route('platform.plans.index')).')');
 
     $plan->refresh();
     expect($plan->name)->toBe('Cơ bản mới')
@@ -165,7 +166,7 @@ it('keeps the people limit out of the feature table, and a save keeps its value'
         ->assertDontSeeHtml('id="plan-f-users-max-l"')
         ->set('features.sites__max', '3')
         ->call('save')
-        ->assertRedirect(route('platform.plans.index'));
+        ->assertNoRedirect()->assertJs('window.bsLeaveTo('.Js::encode(route('platform.plans.index')).')');
 
     expect($plan->refresh()->features()->pluck('value', 'feature_key')->all())->toEqualCanonicalizing(['sites.max' => 3, 'users.max' => 13]);
 });
@@ -258,6 +259,28 @@ it('refuses a save when another staffer changed the plan since the page opened, 
         ->and(session('plans.toast'))->toBeNull();
 })->with(['sale', 'name', 'features']);
 
+it('leaves no message for the list when the unsaved-changes dialog saves on the way to another screen', function (): void {
+    $plan = pePlan('Cơ bản', true, ['sites.max' => 2]);
+    $staff = peStaff('billing');
+
+    Livewire::actingAs($staff)->test(Edit::class, ['key' => $plan->key])
+        ->set('features.sites__max', '3')
+        ->call('saveQuietly')
+        ->assertSee('data-unsaved-count="0"', false);
+
+    expect(session('plans.toast'))->toBeNull();
+    Livewire::actingAs($staff)->test(Index::class)->assertSet('toast', '');
+});
+
+it('says what a save did once: the list opened again is quiet', function (): void {
+    $plan = pePlan('Cơ bản', true, ['sites.max' => 2]);
+    $staff = peStaff('billing');
+    Livewire::actingAs($staff)->test(Edit::class, ['key' => $plan->key])->set('features.sites__max', '3')->call('save');
+
+    Livewire::actingAs($staff)->test(Index::class)->assertSet('toast', __('admin.plans_toast_saved', ['name' => 'Cơ bản']));
+    Livewire::actingAs($staff)->test(Index::class)->assertSet('toast', '');
+});
+
 it('keeps the page and its refusal when the unsaved-changes dialog saves a refused plan', function (): void {
     $plan = pePlan('Cơ bản', true, ['sites.max' => 2]);
 
@@ -299,7 +322,7 @@ it('Hoàn tác puts nothing back when part of the plan cannot be put back', func
     $staff = peStaff('billing');
 
     Livewire::actingAs($staff)->test(Edit::class, ['key' => $plan->key])
-        ->set('name', 'Cơ bản mới')->set('sold', false)->call('save')->assertRedirect(route('platform.plans.index'));
+        ->set('name', 'Cơ bản mới')->set('sold', false)->call('save')->assertNoRedirect()->assertJs('window.bsLeaveTo('.Js::encode(route('platform.plans.index')).')');
     $audits = AuditLog::query()->count();
 
     Livewire::actingAs($staff)->test(Index::class)

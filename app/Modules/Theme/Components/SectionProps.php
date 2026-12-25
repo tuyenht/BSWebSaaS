@@ -67,6 +67,12 @@ final class SectionProps
     /** Where the about photo is cropped when the frame is shorter than the picture. Append-only. */
     public const array ABOUT_IMAGE_FOCUS = ['center', 'top', 'bottom'];
 
+    /** The shape of the about photo's frame; auto = 4:3 on a phone and as tall as the text beside it on a wide screen. */
+    public const array ABOUT_IMAGE_RATIOS = ['auto', '4:3', '16:9', '1:1'];
+
+    /** The corners of the about photo, in the order the panel offers them. */
+    public const array ABOUT_IMAGE_CORNERS = ['none', 'soft', 'round'];
+
     /** How many shortcut tiles an about block holds. */
     public const int ABOUT_LINKS_MAX_ITEMS = 4;
 

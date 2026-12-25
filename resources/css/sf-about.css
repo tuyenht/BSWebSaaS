@@ -115,7 +115,7 @@
     position: relative;
     aspect-ratio: 4 / 3;
     overflow: hidden;
-    border-radius: 0.5rem;
+    border-radius: var(--about-corner, 0.5rem);
     box-shadow:
         0 20px 25px -5px rgba(0, 0, 0, 0.12),
         0 8px 10px -6px rgba(0, 0, 0, 0.08);
@@ -134,7 +134,7 @@
         align-items: stretch;
     }
 
-    .about__media:not(.about__media--whole) {
+    .about__media:not(.about__media--whole, .about__media--fit) {
         align-self: start;
         position: sticky;
         top: 7.5rem;
@@ -160,13 +160,51 @@
     position: static;
     height: auto;
     object-fit: contain;
-    border-radius: 0.375rem;
+    border-radius: var(--about-inner, 0.375rem);
+}
+
+/* A chosen shape: the photo holds it at every width, cut to fit; the frame never stretches with the text and
+   stays in view beside it. */
+.about__media--fit {
+    aspect-ratio: auto;
+    overflow: visible;
+    box-shadow: none;
+}
+
+.about__media--fit .about__image {
+    position: static;
+    height: auto;
+    aspect-ratio: var(--about-shape);
+    border-radius: var(--about-corner, 0.5rem);
+    box-shadow:
+        0 20px 25px -5px rgba(0, 0, 0, 0.12),
+        0 8px 10px -6px rgba(0, 0, 0, 0.08);
+}
+
+.about__media--4x3 {
+    --about-shape: 4 / 3;
+}
+
+.about__media--16x9 {
+    --about-shape: 16 / 9;
+}
+
+.about__media--1x1 {
+    --about-shape: 1;
+}
+
+@media (min-width: 768px) {
+    .about__media--fit {
+        align-self: start;
+        position: sticky;
+        top: 7.5rem;
+    }
 }
 
 /* A portrait photo opens larger (sf-viewer.js; the plain link without it). */
 .about__zoom {
     display: block;
-    border-radius: 0.375rem;
+    border-radius: var(--about-inner, 0.375rem);
     color: inherit;
     text-decoration: none;
     cursor: zoom-in;
@@ -209,6 +247,17 @@
 
 .about__image--bottom {
     object-position: bottom;
+}
+
+/* Corners other than the soft ones; inside the white frame the photo's corner follows the frame's. */
+.about__media--square {
+    --about-corner: 0;
+    --about-inner: 0;
+}
+
+.about__media--round {
+    --about-corner: 1.625rem;
+    --about-inner: 1.125rem;
 }
 
 .about__paragraph--greeting {
