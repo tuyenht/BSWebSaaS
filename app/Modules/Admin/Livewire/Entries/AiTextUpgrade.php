@@ -36,6 +36,8 @@ use Symfony\Component\Uid\Ulid;
  *    run that went on elsewhere is shown, never changed unseen.
  *  - A run goes on while the box is closed. It is polled only while the box is open and the run is under way, or was
  *    stopped while a part was being written: for as long as that part may come in and be charged, the box says so.
+ *  - While the entry takes no text of AI (isRefused) the texts of a run are read and copied only: a run under way may
+ *    be stopped, and nothing is started, run again, kept, given back or put in. `locked` is drawn with nothing to show.
  *
  * @phpstan-import-type View from AiTextRuns as RunView
  * @phpstan-import-type Upgrade from \App\Modules\Admin\Livewire\Concerns\UpgradesTextWithAi
@@ -100,7 +102,7 @@ class AiTextUpgrade extends Component
     public function open(): void
     {
         $this->notice = '';
-        $this->refusal = $this->runs()->refusal($this->user(), $this->subject()) ?? '';
+        $this->askRefusal();
         $view = $this->look();
         $this->dropped = ! $this->coming;
         $this->back = $view !== null && $view['status'] === AiTextStatus::Done->value && $this->answer['there'] === [] && ! in_array(self::mark($view), self::shownEnds(), true);
@@ -155,7 +157,7 @@ class AiTextUpgrade extends Component
     /** «Chạy lại»: what failed or was left of one job. Not while a part of the stopped run comes in: it would be dropped. */
     public function again(mixed $job): void
     {
-        if (is_string($job) && ! $this->coming) {
+        if (is_string($job) && ! $this->coming && ! $this->askRefusal()) {
             $this->settle(fn (array $seen): array => $this->runs()->again($this->user(), $seen['ulid'], $seen['run'], $job), $job);
         }
     }
@@ -164,7 +166,7 @@ class AiTextUpgrade extends Component
     public function keep(mixed $change, mixed $kept): void
     {
         $change = is_int($change) ? (string) $change : $change;
-        if (is_string($change) && ctype_digit($change) && is_bool($kept)) {
+        if (is_string($change) && ctype_digit($change) && is_bool($kept) && ! $this->askRefusal()) {
             $this->settle(fn (array $seen): array => $this->runs()->keep($this->user(), $seen['ulid'], $seen['run'], $change, $kept));
         }
     }
@@ -174,22 +176,25 @@ class AiTextUpgrade extends Component
         $view = $this->shown ? ($this->view ?? $this->look()) : null;
         $state = app(AiWordQuota::class)->state(...);
         $quota = $this->shown ? $state() : null;
+        $refused = $this->isRefused();
         $step = match (true) {
             ! $this->shown => 'shut',   // nothing is read of a run that goes on behind a closed box
-            $this->refusal !== '' => 'locked',
             $this->isBusy() => 'run',
+            $refused => $view !== null && ($this->coming || $view['changes'] !== []) ? 'done' : 'locked',
             $view === null || (! $this->coming && ($this->isSettled($view) || ($this->dropped && $view['status'] === AiTextStatus::Stopped->value && self::isBare($view)))) => 'pick',
             default => 'done',
         };
-        if ($step === 'done') {
+        if ($step === 'done' && $view !== null) {
             session()->put(self::SHOWN, array_slice([...array_diff(self::shownEnds(), [self::mark($view)]), self::mark($view)], -self::SHOWN_ENDS));
         }
+        $reads = $refused && in_array($step, ['run', 'done'], true);
         $mayBuy = $quota !== null && AiWordsShort::mayBuy();
         // the editor's word is about the run it looked at: a place in the list is another text in the next run
         $told = $view !== null && AiPostDrafts::isAt($this->answer['state'], $view);
 
         return view('admin::livewire.entries.ai-text-upgrade', [
             'step' => $step,
+            'reads' => $reads,
             'view' => $view,
             'noun' => AiTextOffer::noun($this->type),
             'clash' => $told ? $this->answer['clash'] : [],
@@ -198,12 +203,22 @@ class AiTextUpgrade extends Component
             'quota' => $quota === null ? null : AiWordQuota::labels($quota),
             'mayBuy' => $mayBuy,
             'plansUrl' => $mayBuy && Gate::allows('settings.manage') ? route('admin.settings.plan-usage') : null,
-            // refused because this very run is under way: it is on the screen
-            'said' => $step === 'locked' || ($this->notice === '' && $this->answer['code'] === 'one' && $step === 'run') ? '' : ($this->notice !== '' ? $this->notice : $this->answer['said']),
+            'said' => match (true) {
+                $step === 'locked' => '',
+                $this->notice !== '' => $this->notice,
+                $reads => '',   // the box says why itself
+                $this->answer['code'] === 'one' && $step === 'run' => '',   // refused because this very run is under way: it is on the screen
+                default => $this->answer['said'],
+            },
             'polls' => $step === 'run' || ($step === 'done' && $this->coming),
-            'why' => $this->refusal === '' ? '' : AiTextOffer::sentence($this->refusal, $this->type),
-            'rested' => $view === null || $view['error'] === '' ? '' : AiTextOffer::sentence($view['error'] === 'quota' ? 'quota_run' : $view['error'], $this->type),
-            'startedAt' => $view === null || ! $this->back ? null : self::startedAt($view['ulid']),
+            'why' => match (true) {
+                $this->refusal !== '' => AiTextOffer::sentence($this->refusal, $this->type),
+                $refused => $this->answer['said'],
+                default => '',
+            },
+            // refused, the one reason is why; what the run rested on may ask for a press that is not there
+            'rested' => $reads || $view === null || $view['error'] === '' ? '' : AiTextOffer::sentence($view['error'] === 'quota' ? 'quota_run' : $view['error'], $this->type),
+            'startedAt' => $view === null || ! $this->back || $reads ? null : self::startedAt($view['ulid']),
         ]);
     }
 
@@ -232,10 +247,24 @@ class AiTextUpgrade extends Component
         $had = $this->seen !== null;
         $this->stand($this->runs()->open($this->user(), $this->subject()));
         if ($had && $this->view === null) {
-            $this->refusal = $this->runs()->refusal($this->user(), $this->subject()) ?? '';   // its text is no longer theirs to edit
+            $this->askRefusal();   // its text is no longer theirs to edit
         }
 
         return $this->view;
+    }
+
+    /** Whether the entry takes no text of AI: what this box was told when it last asked, or the editor of its form. */
+    private function isRefused(): bool
+    {
+        return $this->refusal !== '' || $this->answer['code'] === 'no';
+    }
+
+    /** isRefused(), asked as it is now. */
+    private function askRefusal(): bool
+    {
+        $this->refusal = $this->runs()->refusal($this->user(), $this->subject()) ?? '';
+
+        return $this->isRefused();
     }
 
     /** @param  RunView|null  $view */

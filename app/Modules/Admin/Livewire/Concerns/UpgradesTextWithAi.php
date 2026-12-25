@@ -38,6 +38,8 @@ use Livewire\Attributes\On;
  *    that lands and is charged later is shown first, and so is the run when its texts leave the form as a whole
  *    (showUpgradeAgain) or when one is gone from it, taken back or deleted: the two look the same, and a text paid
  *    for is rather shown once more than lost. One the person went on with is theirs, and shown no more.
+ *  - While the entry takes no text of AI the box opens all the same on the texts a run has written: they were charged,
+ *    so they can be read and copied (AiTextUpgrade), and nothing starts or goes in.
  *
  * @phpstan-import-type Offer from AiTextOffer
  *
@@ -48,7 +50,7 @@ trait UpgradesTextWithAi
 {
     /**
      * Null until the first press. no: how often it was answered; code, said: why the last start or insert was not
-     * done, and its sentence ('' when it was); clash: the changes whose passage is another one in the form now; there: those the form
+     * done, and its sentence ('' when it was; `no`: the entry takes no text of AI); clash: the changes whose passage is another one in the form now; there: those the form
      * holds; settled: nothing of the run waits for the person, while it is still at state (AiTextRuns::state);
      * passed: the state the person closed with «Xong» here, null once one of its texts may be out of the form; in: those
      * the form held at that moment.
@@ -58,17 +60,23 @@ trait UpgradesTextWithAi
     #[Locked]
     public ?array $upgrade = null;
 
-    /** The bar's button: an entry with text opens the box, one without the writer. */
+    /** The bar's button: an entry with text opens the box, one without the writer. Refused, the box opens on the texts there are to read. */
     public function openBodyAi(): void
     {
-        if (! $this->canUpgrade() || ($this->type === 'post' && AiTextOffer::words($this->bodySource()->passages(app(EntryPassages::class))) === 0)) {
+        if (! $this->canUpgrade()) {
             $this->openWriter();
 
             return;
         }
         $this->authorizeEditing();
         $why = $this->upgradeRefusal();
-        if ($why !== null) {
+        $reads = $why !== null && $this->hasUpgradeTexts();
+        if (! $reads && $this->type === 'post' && AiTextOffer::words($this->bodySource()->passages(app(EntryPassages::class))) === 0) {
+            $this->openWriter();
+
+            return;
+        }
+        if ($why !== null && ! $reads) {
             $this->dispatch('bs-toast', text: $why, icon: 'error', stay: true, close: Cast::string(__('admin.close')));
 
             return;
@@ -76,7 +84,7 @@ trait UpgradesTextWithAi
         if ($this->upgrade !== null) {
             $this->dispatch('ai-upgrade-open');
         }
-        $this->answerUpgrade('', look: true);
+        $this->answerUpgrade($why === null ? '' : 'no', $why ?? '', look: true);
     }
 
     /** The chosen jobs on the text as it is now. $at: the offer the person chose from; $saw: the state of the run shown to them. */
@@ -117,7 +125,8 @@ trait UpgradesTextWithAi
     {
         $this->authorizeEditing();
         if ($this->upgrade !== null && $this->canUpgrade()) {
-            $this->answerUpgrade('', look: true);
+            $why = $this->upgradeRefusal();   // what ended the run may be that the entry takes no more
+            $this->answerUpgrade($why === null ? '' : 'no', $why ?? '', look: true);
         }
     }
 
@@ -134,6 +143,8 @@ trait UpgradesTextWithAi
         $why = $this->upgradeRefusal();
         if ($why !== null) {
             $this->dispatch('bs-toast', text: $why, icon: 'error', stay: true, close: Cast::string(__('admin.close')));
+            $this->answerUpgrade('no', $why, look: true);
+            $this->dispatch('ai-upgrade-answered');
 
             return;
         }
@@ -210,6 +221,14 @@ trait UpgradesTextWithAi
         return $this->writerWhy($writer);
     }
 
+    /** Whether the person has a run over this entry and language with texts to read. */
+    private function hasUpgradeTexts(): bool
+    {
+        $view = app(AiTextRuns::class)->open($this->user(), $this->upgradeSubject());
+
+        return $view !== null && $view['changes'] !== [];
+    }
+
     /** Why a page takes no text of AI, as a code; '' when it does. */
     private function pageRefusal(): string
     {
@@ -258,7 +277,7 @@ trait UpgradesTextWithAi
         $next = ['on' => true, 'no' => ($was['no'] ?? 0) + 1, 'code' => $code, 'said' => $said, 'offer' => $this->upgradeOffer(), 'clash' => [], 'there' => [], 'state' => null, 'settled' => false, 'passed' => $was['passed'] ?? null, 'in' => $was['in'] ?? []];
         $runs = app(AiTextRuns::class);
         $view = $look ? $runs->open($this->user(), $this->upgradeSubject()) : null;
-        if ($view !== null && $view['changes'] !== []) {
+        if ($view !== null && $view['changes'] !== [] && $code !== 'no') {   // refused, nothing is taken
             $taken = $runs->take($this->user(), $view['ulid'], $view['run'], $this->bodySource());
             if ($taken['ok']) {
                 $next['clash'] = array_column($taken['left'], 'key');

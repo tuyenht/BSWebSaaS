@@ -44,7 +44,7 @@ use Livewire\Attributes\On;
  *    later, and a way back to the person's own text is worth what it adds to each request.
  *  - A post not saved yet: its first save takes the draft its own panel shows along ($writerDraft), once.
  *
- * @phpstan-type Writer array{offer: string, at: string, lure: bool, filed: array{of: string|null, ulid: string|null, why: string}, on: bool, undo: array<string, array{was: mixed, put: string, of: string, under: bool, prior?: array<string, mixed>|null}>}
+ * @phpstan-type Writer array{offer: string, at: string, lure: bool, texts?: bool, filed: array{of: string|null, ulid: string|null, why: string}, on: bool, undo: array<string, array{was: mixed, put: string, of: string, under: bool, prior?: array<string, mixed>|null}>}
  */
 trait PutsAiDraftIntoForm
 {
@@ -52,7 +52,8 @@ trait PutsAiDraftIntoForm
      * Null while AI writing is off, and on a page while AI edits no texts. offer: why the post takes no text of the writer (a code of
      * AiPostDrafts::sentence, '' when it does), asked at the opening of the editor and again when at, the facts it
      * turns on in this form, is another; lure: the plan has no writer and the website shows the invitation to
-     * upgrade; filed: the category the form files the post under anew, and why that one takes no text; on: the
+     * upgrade; texts: whether the person has a run of UpgradesTextWithAi with texts to read here, asked only while
+     * offer holds a code; filed: the category the form files the post under anew, and why that one takes no text; on: the
      * panel is mounted; undo: the parts put in, with what stood there.
      *
      * @var Writer|null
@@ -176,12 +177,13 @@ trait PutsAiDraftIntoForm
 
     /**
      * What the view draws, or null for nothing: button: whether there is one (AI buttons outside the plan are
-     * hidden while the website shows no invitation to upgrade); edits: whether AI edits a text that is there (UpgradesTextWithAi); ai: whether the plan has the writer; why: the sentence it is off with; plan: the line
+     * hidden while the website shows no invitation to upgrade and there is no text to read); reads: whether it opens the
+     * box on those texts though the post takes none; edits: whether AI edits a text that is there (UpgradesTextWithAi); ai: whether the plan has the writer; why: the sentence it is off with; plan: the line
      * about a plan without the writer on an empty post, with the way to the plans for who may buy; category: the
      * one the form files the post under anew; marks and filled: what the fields hold; undo: the fields whose AI
      * text still stands; seo: the suggestion for Google as the panel shows it (writerSeo), null before the panel is there. $shut: the bar offers no save. No query while nothing the offer turns on has changed.
      *
-     * @return array{button: bool, ai: bool, edits: bool, why: string|null, plan: array{url: string|null}|null, on: bool, filled: list<string>, marks: array<string, string>, category: string|null, undo: list<string>, seo: array{why: string|null, pair: array{title: string, description: string}|null, at: string|null, saw: string}|null}|null
+     * @return array{button: bool, reads: bool, ai: bool, edits: bool, why: string|null, plan: array{url: string|null}|null, on: bool, filled: list<string>, marks: array<string, string>, category: string|null, undo: list<string>, seo: array{why: string|null, pair: array{title: string, description: string}|null, at: string|null, saw: string}|null}|null
      */
     private function writerCard(bool $shut): ?array
     {
@@ -202,9 +204,11 @@ trait PutsAiDraftIntoForm
         }
         $this->writer = $writer;
         $marks = $this->aiPartMarks();
+        $reads = $edits && ($writer['texts'] ?? false);
 
         return [
-            'button' => $writer['offer'] !== 'plan' || $writer['lure'],
+            'button' => $writer['offer'] !== 'plan' || $writer['lure'] || $reads,
+            'reads' => $reads,
             'ai' => $writer['offer'] !== 'plan',
             'why' => $this->writerWhy($writer),
             'edits' => $edits,
@@ -250,7 +254,10 @@ trait PutsAiDraftIntoForm
     {
         $offer = $this->writerRefusal();
 
-        return [...$writer, 'offer' => $offer, 'lure' => $offer === 'plan' && app(UpgradeInvitation::class)->isOn()];
+        return [
+            ...$writer, 'offer' => $offer, 'lure' => $offer === 'plan' && app(UpgradeInvitation::class)->isOn(),
+            'texts' => $offer !== '' && $this->ulid !== null && AiGateway::enabled(AiTask::Rewrite) && $this->hasUpgradeTexts(),
+        ];
     }
 
     /**

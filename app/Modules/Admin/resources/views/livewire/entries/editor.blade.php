@@ -283,15 +283,17 @@
                                      request, and the server decides at the press. A page without text has no writer, so no button. --}}
                                 @php
                                     $aiEdits = $aiWriter['edits'];
-                                    $aiFull = $aiEdits && $aiWriter['marks']['body'] !== '';
+                                    // the box has texts to read though the entry takes none: it opens, whatever the body holds
+                                    $aiReads = $aiWriter['reads'];
+                                    $aiFull = $aiEdits && ($aiReads || $aiWriter['marks']['body'] !== '');
                                     $aiName = $aiFull ? __('entries.upgrade_ai.open_label', ['noun' => \App\Modules\Admin\Support\Ai\AiTextOffer::noun($type)]) : __('entries.write_ai.open_label');
-                                    $aiHas = $prose ? '! bsBlankText($wire.bodyHtml)' : ($aiFull ? 'true' : 'false');
+                                    $aiHas = $prose && ! $aiReads ? '! bsBlankText($wire.bodyHtml)' : ($aiFull ? 'true' : 'false');
                                     // the important form: the button's own inline-flex stands after a plain `hidden` in the stylesheet
                                     $aiHide = $isPage ? "{ 'hidden!': ! ({$aiHas}) }" : null;
                                 @endphp
                                 @if ($aiEdits)
                                     <x-bs-admin::button id="entry-ai-write" variant="outline" size="sm" :class="'my-1'.($isPage && ! $aiFull ? ' hidden!' : '')" wire:click="openBodyAi" aria-haspopup="dialog" :title="$aiWriter['why'] ?? $aiName"
-                                                        :aria-disabled="$aiWriter['why'] !== null ? 'true' : null" :aria-describedby="$aiWhyRef" :x-bind:class="$aiHide">
+                                                        :aria-disabled="$aiWriter['why'] !== null && ! $aiReads ? 'true' : null" :aria-describedby="$aiWhyRef" :x-bind:class="$aiHide">
                                         <x-bs-admin::icon name="ri-quill-pen" class="size-(--icon-sm) shrink-0" />
                                         <span @class(['hidden' => $aiFull]) x-bind:class="{ hidden: {{ $aiHas }} }">{{ __('entries.write_ai.open') }}<span class="sr-only"> ({{ __('entries.upgrade_ai.by_ai') }})</span></span>
                                         <span @class(['hidden' => ! $aiFull]) x-bind:class="{ hidden: ! ({{ $aiHas }}) }">{{ __('entries.upgrade_ai.open') }}<span class="sr-only"> ({{ __('entries.upgrade_ai.by_ai') }})</span></span>
