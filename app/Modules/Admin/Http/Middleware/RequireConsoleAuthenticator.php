@@ -26,7 +26,7 @@ use Symfony\Component\HttpFoundation\Response;
  * person came with; it is refused all the same.
  *
  * Sign-in is unchanged (an e-mailed code still lets them in as the second step); the language switch,
- * the console's front page and its sign-in screens are outside the signed-in group. Websites'
+ * the public intro a visitor gets on the front page and the sign-in screens are outside it. Websites'
  * admins are untouched (another host), and so is staff with the app. A console screen never answers
  * under a website's host, for anyone: the screens refuse it themselves (Livewire\Concerns\ConsoleOnly).
  * Reads only the user row the guard has already loaded; keeps nothing between requests.
