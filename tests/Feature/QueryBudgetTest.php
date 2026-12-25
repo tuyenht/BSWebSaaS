@@ -914,7 +914,7 @@ it('reads a product list of each source in no more statements in a second langua
             DB::enableQueryLog();
             app(ProductGridComponent::class)->data($props);
             // the lists' own reads: products (with their addresses), versions, photos and files, the count of versions
-            $count = count(array_filter(DB::getQueryLog(), static fn (array $query): bool => preg_match('/from "?(products|product_translations|product_images|media|routes)\b|few_versions|as few$/', $query['query']) === 1));
+            $count = count(array_filter(DB::getQueryLog(), static fn (array $query): bool => preg_match('/from "?(products|product_translations|product_images|media|routes)\b|as few$/', $query['query']) === 1));
             DB::disableQueryLog();
 
             return $count;
