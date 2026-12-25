@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Categories;
 use App\Modules\Admin\Livewire\Concerns\EditsBlockList;
 use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Support\Builder\FormBlockIds;
 use App\Modules\Admin\Support\Categories\CategoryBands;
 use App\Modules\Admin\Support\Categories\CategorySections;
 use App\Modules\Admin\Support\Locales;
@@ -272,6 +273,7 @@ final class BandEditor extends Component
 
     public function render(): View
     {
+        $this->nameBlocks();
         $schemas = $this->schemas();
         $buttonPanel = $this->buttonPanel($schemas);
         $siteLocales = app(SiteLocale::class);
@@ -457,7 +459,7 @@ final class BandEditor extends Component
 
     private function hash(): string
     {
-        return hash('xxh128', (string) json_encode($this->blocks));
+        return hash('xxh128', (string) json_encode(FormBlockIds::drop($this->blocks)));
     }
 
     private function toast(string $message, string $tone = 'success'): void

@@ -291,7 +291,7 @@ final readonly class BlockRenderer
                 $resolved = SchemaHtml::map(
                     ButtonLink::resolve(SchemaImages::replaceVideos(SchemaImages::replace($props, $schema, $urls), $schema, $videos), $schema, $pages, $files),
                     $schema,
-                    fn (string $html): string => $this->richHtml->render($html, $urls, $srcsets, $alts, $dims)['html'],
+                    fn (string $html, array $spec): string => $this->richHtml->render($html, $urls, $srcsets, $alts, $dims, $spec)['html'],
                 );
 
                 $band = $this->videoBand($resolved);

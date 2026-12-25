@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Blocks\Concerns\GatesBlockScreens;
 use App\Modules\Admin\Livewire\Concerns\EditsBlockList;
 use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Support\Builder\FormBlockIds;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\ContentBlocks\PublishContentBlock;
 use App\Modules\Cms\Actions\ContentBlocks\SaveContentBlockBody;
@@ -282,6 +283,7 @@ final class Editor extends Component
 
     public function render(): View
     {
+        $this->nameBlocks();
         $urls = app(MediaUrlResolver::class);
         $schemas = $this->schemas();
         $buttonPanel = $this->buttonPanel($schemas);
@@ -365,7 +367,7 @@ final class Editor extends Component
 
     private function hash(): string
     {
-        return hash('xxh128', (string) json_encode($this->blocks));
+        return hash('xxh128', (string) json_encode(FormBlockIds::drop($this->blocks)));
     }
 
     private function toast(string $message, string $tone = 'success'): void

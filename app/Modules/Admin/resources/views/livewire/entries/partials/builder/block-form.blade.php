@@ -235,19 +235,11 @@
             @include('admin::livewire.entries.partials.builder.category-picker')
         @elseif (\App\Modules\Admin\Support\Builder\FormPicker::picks($block['type'], $prop))
             @include('admin::livewire.entries.partials.builder.form-picker')
-        @elseif (($spec['type'] ?? 'text') === 'html' && ($grouped ?? false))
-            {{-- formatted text is never shown as code in the builder's panel (board 27 f.isHtml): one button
-                 opens «Soạn thảo» (builder/prose) at this block --}}
-            <div class="flex min-w-0 flex-col gap-1.5" wire:key="pv-open-{{ $i }}-{{ $prop }}">
-                <span class="text-body font-medium text-text">{{ \App\Modules\Admin\Support\Builder\PropLabel::for($prop) }}</span>
-                <div>
-                    <button type="button" class="pb-pv-open" x-on:click="openProse({{ \Illuminate\Support\Js::from($i) }}, $el)" data-pv-open="{{ $i }}">
-                        <x-bs-admin::icon name="ri-edit-2" class="size-[calc(0.875rem+var(--user-text-boost)*0.5)]" />{{ __('entries.pb.pv_open') }}
-                    </button>
-                </div>
-            </div>
+        @elseif (($spec['type'] ?? 'text') === 'html')
+            {{-- formatted text is never shown as code: one writing area, with «Soạn thảo» one press away in the panel --}}
+            @include('admin::livewire.entries.partials.text-area', ['large' => $grouped ?? false])
         @else
-            @include('admin::livewire.entries.partials.prop-input', ['fieldType' => ($spec['type'] ?? 'text') === 'html' ? 'textarea' : ($spec['type'] ?? 'text'), 'model' => "blocks.$i.props.$prop", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $block['props'][$prop] ?? null, 'imageUrls' => $blockImageUrls, 'options' => $spec['options'] ?? [], 'min' => $spec['min'] ?? null, 'max' => $spec['max'] ?? null, 'live' => $block['type'] === 'product_grid' && in_array($prop, ['source', 'sort'], true),
+            @include('admin::livewire.entries.partials.prop-input', ['fieldType' => $spec['type'] ?? 'text', 'model' => "blocks.$i.props.$prop", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $block['props'][$prop] ?? null, 'imageUrls' => $blockImageUrls, 'options' => $spec['options'] ?? [], 'min' => $spec['min'] ?? null, 'max' => $spec['max'] ?? null, 'live' => $block['type'] === 'product_grid' && in_array($prop, ['source', 'sort'], true),
                 // board 27: what the chosen source of a product grid puts in the list; sorted oldest first, a
                 // new product comes last and may find no room
                 'hint' => ($grouped ?? false) && $block['type'] === 'product_grid' && $prop === 'source'

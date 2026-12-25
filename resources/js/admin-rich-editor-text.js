@@ -222,3 +222,101 @@ export function clearText(editor, body, live) {
 
     return some ? 'cleared' : 'clearedAll';
 }
+
+const SIMPLE = 'P,BR,STRONG,EM,U,A,UL,OL,LI,BLOCKQUOTE,H3,H4'.split(',');
+const SIMPLE_AS = { B: 'strong', I: 'em' };
+const SIMPLE_ROW = 'H1,H2,H5,H6,DIV,TR,FIGCAPTION,CAPTION,PRE,DT,DD,ADDRESS'.split(',');
+const SIMPLE_GONE = 'img, picture, video, audio, iframe, object, embed, svg, canvas, hr, script, style, template';
+const SIMPLE_BLOCKS = 'p, ul, ol, blockquote, h3, h4';
+
+/**
+ * Leaves in `root` only what a simple text keeps (paragraphs, bold, italic, underline, links, lists, quotes,
+ * small headings, no style), as the server does on every save (RichTextSanitizer::simple): anything else
+ * becomes its words, a large heading or a row of a table a paragraph. The editor's own caret marks
+ * (`data-jodit-…`) stay. Returns whether something changed.
+ */
+export function simplify(root) {
+    const doc = root.ownerDocument;
+    let changed = false;
+    for (const el of root.querySelectorAll(SIMPLE_GONE)) {
+        el.remove();
+        changed = true;
+    }
+    const swap = (el, name) => {
+        const to = name ? doc.createElement(name) : null;
+        if (to) {
+            to.append(...el.childNodes);
+            el.replaceWith(to);
+        } else {
+            el.replaceWith(...el.childNodes);
+        }
+        changed = true;
+    };
+    // from the innermost out, so a row knows whether it already holds paragraphs
+    for (const el of Array.from(root.querySelectorAll('*')).reverse()) {
+        if (Array.from(el.attributes).some((a) => a.name.startsWith('data-jodit'))) {
+            continue;
+        }
+        const name = el.nodeName.toUpperCase();
+        if (SIMPLE.includes(name)) {
+            for (const a of Array.from(el.attributes)) {
+                if (!(name === 'A' && a.name === 'href')) {
+                    el.removeAttribute(a.name);
+                    changed = true;
+                }
+            }
+        } else if (SIMPLE_AS[name]) {
+            swap(el, SIMPLE_AS[name]);
+        } else if (name === 'TD' || name === 'TH') {
+            el.append(' ');
+            swap(el, null);
+        } else {
+            swap(el, SIMPLE_ROW.includes(name) && !el.querySelector(SIMPLE_BLOCKS) && !el.closest('p, h3, h4') ? 'p' : null);
+        }
+    }
+
+    return changed;
+}
+
+/** simplify() for HTML in a string, read without running or loading anything it names. */
+export function simpleHtml(html, doc = globalThis.document) {
+    const box = doc.implementation.createHTMLDocument('').body;
+    box.innerHTML = html;
+    simplify(box);
+
+    return box.innerHTML;
+}
+
+const INLINE_AS = { b: 'strong', i: 'em' };
+const INLINE = /^(strong|em|u|s|sub|sup|a|span)$/;
+
+// What a text holds, spelt one way: its elements with their attributes, its words and its line breaks (\u0001)
+function held(node) {
+    return Array.from(node.childNodes, (n) => {
+        if (n.nodeType !== 1) {
+            return n.nodeType === 3 ? n.data.replace(/[\u200b\ufeff]/g, '') : '';
+        }
+        const name = INLINE_AS[n.localName] || n.localName;
+        const inner = held(n).replace(/\u0001+$/, '');
+        if (name === 'br') {
+            return '\u0001';
+        }
+
+        return inner === '' && INLINE.test(name) ? '' : `<${[name, ...Array.from(n.attributes, (a) => JSON.stringify([a.name, a.value])).sort()].join(' ')}>${inner}</>`;
+    }).join('');
+}
+
+/**
+ * Whether two texts differ at most in what the editor tidies by itself: a line break that ends a
+ * block, an empty bold or link, <b> for <strong>, marks nobody sees. Everything else is the same.
+ */
+export function sameText(a, b, doc = globalThis.document) {
+    const [one, two] = [a, b].map((html) => {
+        const tpl = doc.createElement('template');
+        tpl.innerHTML = html;
+
+        return held(tpl.content);
+    });
+
+    return one === two;
+}

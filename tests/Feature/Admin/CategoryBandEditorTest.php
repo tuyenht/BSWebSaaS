@@ -18,6 +18,7 @@ use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Rendering\LayoutSlots;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
@@ -355,4 +356,44 @@ it('opens a band whose lists have other keys as lists, and saves them so', funct
     });
 
     expect(beStored($this->jobs, 'after_list')['vi']['blocks'][0]['props']['items'])->toEqual([$first, $second, $third]);
+});
+
+it('opens a band saved with plain paragraphs with its text formatted', function (): void {
+    beIn(1, function (): void {
+        $old = ['blocks' => [['type' => 'about', 'props' => ['paragraphs' => ["Một\nhai", 'Ba']]]]];
+        $this->jobs->forceFill(['meta' => [LayoutSlots::META_KEY => ['after_list' => ['vi' => $old]]]])->save();
+
+        $page = Livewire::actingAs($this->editor)->test(BandEditor::class, ['ulid' => $this->jobs->ulid, 'slot' => 'after_list']);
+        expect($page->get('blocks.0.props'))->toBe(['html' => '<p>Một<br />hai</p><p>Ba</p>']);
+    });
+});
+
+it('knows each block of a band by an id while the form is open, and stores, counts and copies none', function (): void {
+    beIn(1, function (): void {
+        $same = ['type' => 'about', 'props' => ['html' => '<p>Một</p>', 'heading' => 'A']];
+        $old = ['vi' => ['blocks' => [$same, $same]]];
+        $this->jobs->forceFill(['meta' => [LayoutSlots::META_KEY => ['after_list' => $old]]])->save();
+        $row = fn (): string => (string) DB::connection('pgsql_admin')->table('taxonomies')->where('id', $this->jobs->id)->value('meta');
+        $before = $row();
+
+        $page = Livewire::actingAs($this->editor)->test(BandEditor::class, ['ulid' => $this->jobs->ulid, 'slot' => 'after_list']);
+        $ids = array_column($page->get('blocks'), 'form_id');
+        expect($ids)->toHaveCount(2)->and($ids[0])->not->toBe($ids[1])
+            ->and($row())->toBe($before);
+        // two blocks that say the same trade places: each keeps its id, and nothing is unsaved
+        $page->assertViewHas('changes', 0)->assertSeeHtml($ids[0])->call('moveDown', 0)->assertViewHas('changes', 0);
+        expect(array_column($page->get('blocks'), 'form_id'))->toBe([$ids[1], $ids[0]]);
+        // a block that comes in gets one, the others keep theirs, and it goes with its block
+        $page->call('addBlock', 'richtext')->assertViewHas('changes', 1);
+        $new = array_column($page->get('blocks'), 'form_id')[2];
+        expect($ids)->not->toContain($new);
+        $page->call('removeBlock', 0);
+        expect(array_column($page->get('blocks'), 'form_id'))->toBe([$ids[0], $new]);
+        $page->call('removeBlock', 1)->assertViewHas('changes', 1);
+
+        $page->set('blocks.0.props.html', '<p>Hai</p>')->call('save')->assertHasNoErrors()->assertViewHas('changes', 0);
+        expect($row())->toContain('Hai')->not->toContain('form_id')
+            ->and(beStored($this->jobs, 'after_list')['vi']['blocks'])->toEqual([['type' => 'about', 'props' => ['html' => '<p>Hai</p>', 'heading' => 'A']]])
+            ->and(array_column($page->get('blocks'), 'form_id'))->toBe([$ids[0]]);
+    });
 });

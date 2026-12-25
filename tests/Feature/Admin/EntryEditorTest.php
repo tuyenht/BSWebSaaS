@@ -366,7 +366,7 @@ it('round-trips nested list props through save', function (): void {
     });
 });
 
-it('adds items to a scalar list prop and round-trips them (richtext paragraphs)', function (): void {
+it('stores the text of a new text block as one formatted text, cleaned', function (): void {
     $tenancy = app(Tenancy::class);
     $editor = User::factory()->create();
 
@@ -378,13 +378,13 @@ it('adds items to a scalar list prop and round-trips them (richtext paragraphs)'
             ->set('title', 'Giới thiệu')
             ->set('slug', 'gioi-thieu')
             ->call('addBlock', 'richtext')
-            ->call('addItem', 0, 'paragraphs')
-            ->set('blocks.0.props.paragraphs.0', 'Đoạn văn đầu tiên.')
+            ->set('blocks.0.props.html', '<p>Đoạn văn <b>đầu tiên</b>.</p><script>alert(1)</script>')
             ->call('save')
             ->assertHasNoErrors();
 
         $entry = Entry::query()->where('type', 'page')->first();
-        expect($entry->translationFor('vi')->body['blocks'][0]['props']['paragraphs'])->toBe(['Đoạn văn đầu tiên.']);
+        expect($entry->translationFor('vi')->body['blocks'][0]['props'])
+            ->toMatchArray(['html' => '<p>Đoạn văn <strong>đầu tiên</strong>.</p>'])->not->toHaveKey('paragraphs');
     });
 });
 

@@ -823,3 +823,205 @@
     display: none;
 }
 
+/* The writing area of a block's text (board 27 .pb3-pe): in the block's form (entries/partials/text-area) and,
+   larger, on its card in «Soạn thảo» (.tx--large). A bar of one row that never wraps, an area that grows with
+   the text up to 16rem and then scrolls, the row for a link's address, one line of help. */
+.tx {
+    container-type: inline-size;
+    border: 1px solid var(--color-border-input);
+    border-radius: 7px;
+    background: var(--color-surface);
+}
+.tx:focus-within {
+    border-color: var(--color-primary-text);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary-text) 16%, transparent);
+}
+.tx__bar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border-bottom: 1px solid var(--color-border);
+    border-radius: 6px 6px 0 0;
+    background: var(--color-surface-muted);
+}
+.tx__b {
+    --bar-btn: 2.25rem;
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--bar-btn);
+    height: var(--bar-btn);
+    border-radius: 5px;
+    color: var(--color-text);
+}
+@media (pointer: coarse) {
+    .tx__b {
+        --bar-btn: 2.75rem;
+    }
+}
+.tx__b[aria-pressed='true'] {
+    background: color-mix(in srgb, var(--color-primary-text) 12%, transparent);
+    color: var(--color-primary-text);
+}
+.tx__b:hover {
+    background: var(--color-surface-hover);
+    color: var(--color-primary-text);
+}
+.tx__b:focus-visible {
+    outline: 2px solid var(--color-primary-text);
+    outline-offset: -2px;
+}
+/* A button with words beside its icon, at the end of its row. Where the words do not fit, whatever the
+   language and the size of the letters, they fall on a second line the button does not show: still its name. */
+.tx__b--words {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    column-gap: 5px;
+    margin-left: auto;
+    padding: 0 8px;
+    overflow: hidden;
+    font-size: var(--text-body);
+    font-weight: 600;
+    color: var(--color-primary-text);
+}
+.tx__ic,
+.tx__say {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    height: var(--bar-btn);
+    white-space: nowrap;
+}
+@container (max-width: 21rem) {
+    .tx__say {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+}
+.tx__area {
+    min-height: 4.5rem;
+}
+.tx__area .jodit-container:not(.jodit_inline) {
+    border: 0;
+    background: transparent;
+}
+/* `:not(.jodit_inline)`: the engine's own sheet comes later and says the same with that much weight */
+.tx__area .jodit-container:not(.jodit_inline) .jodit-workplace {
+    max-height: 16rem;
+    overflow-y: auto;
+}
+/* the text keeps its height there, so the box scrolls and not the text in it */
+.tx__area .jodit-container .jodit-workplace .jodit-wysiwyg {
+    flex: none;
+    height: auto;
+}
+@media (max-width: 1023px) {
+    .tx__area .jodit-container:not(.jodit_inline) .jodit-workplace {
+        max-height: 40vh;
+    }
+}
+.tx__area .jodit-wysiwyg > :last-child {
+    margin-bottom: 0;
+}
+/* more text waits below */
+.tx__area[data-pv-more] .jodit-container:not(.jodit_inline) .jodit-workplace {
+    box-shadow: inset 0 -1.5rem 1.25rem -1.25rem color-mix(in srgb, var(--color-text) 30%, transparent);
+}
+.tx__lk {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--color-border);
+}
+.tx__url {
+    flex: 1 1 10rem;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding: 8px 11px;
+    border: 1px solid var(--color-border-input);
+    border-radius: 6px;
+    background: var(--color-surface);
+    font-size: var(--text-body);
+    color: var(--color-text);
+}
+.tx__url:focus-visible {
+    outline: 2px solid var(--color-primary-text);
+    outline-offset: -1px;
+}
+.tx__url::placeholder {
+    color: var(--color-text-muted);
+}
+.tx__url[aria-invalid='true'] {
+    border-color: var(--color-danger-text);
+}
+.tx__bad {
+    flex-basis: 100%;
+    font-size: var(--text-small);
+    color: var(--color-danger-text);
+}
+.tx__line {
+    padding: 6px 12px;
+    border-top: 1px solid var(--color-border);
+    font-size: var(--text-small);
+    color: var(--color-text-muted);
+}
+.tx__hd {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px 6px 14px;
+    border-bottom: 1px solid var(--color-border);
+    font-size: var(--text-body);
+    font-weight: 600;
+    color: var(--color-text);
+}
+.tx--large {
+    margin-bottom: 1.25rem;
+}
+.tx--large .tx__bar {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    border-radius: 0;
+}
+/* the engine paints its own white here, whatever the theme */
+.tx__area .jodit-container:not(.jodit_inline) .jodit-workplace,
+.pb-pv__area .jodit-container:not(.jodit_inline) .jodit-workplace {
+    background: transparent;
+}
+.tx__area .jodit-container .jodit-workplace .jodit-wysiwyg,
+.tx__area .jodit-container .jodit-workplace .jodit-placeholder {
+    padding: 10px 12px;
+    font-size: var(--text-body);
+    line-height: 1.6;
+}
+.tx__area .jodit-container .jodit-wysiwyg {
+    color: var(--color-text);
+}
+.tx__area .jodit-container .jodit-wysiwyg:focus {
+    outline: none;
+}
+.tx__area .jodit-container .jodit-placeholder {
+    color: var(--color-text-muted);
+}
+/* on the card in «Soạn thảo» the text is never cut: the column scrolls */
+.tx--large .tx__area .jodit-container:not(.jodit_inline) .jodit-workplace {
+    max-height: none;
+}
+.tx--large .tx__area .jodit-container .jodit-wysiwyg,
+.tx--large .tx__area .jodit-container .jodit-placeholder {
+    padding: 22px 24px;
+    font-size: calc(1rem + var(--user-text-boost));
+}
+.tx__area .jodit-wysiwyg blockquote {
+    padding-left: 0.75rem;
+    border-left: 3px solid var(--color-border-strong);
+}

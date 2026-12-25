@@ -133,15 +133,30 @@ it('turns a heading or paragraph that holds markup into inert text, through the 
             ['type' => 'richtext', 'props' => ['heading' => '<script>alert(1)</script>Điều khoản', 'paragraphs' => ['<img src=x onerror="alert(2)"> & <a href="javascript:alert(3)">bấm</a>']]],
         ]);
 
-        Livewire::actingAs($this->editor->fresh())
+        $old = textPageBlocks($entry);
+
+        // the paragraph is read as formatted text (SectionText), so it comes in as the sanitizer spells it: a
+        // quote between words is written plain, as every save stores it
+        $shown = '<h2>&lt;script&gt;alert(1)&lt;/script&gt;Điều khoản</h2><p>&lt;img src=x onerror="alert(2)"&gt; &amp; &lt;a href="javascript:alert(3)"&gt;bấm&lt;/a&gt;</p>';
+        $opened = Livewire::actingAs($this->editor->fresh())
             ->test(Editor::class, ['ulid' => $entry->ulid])
             ->assertSet('prose', true)
-            ->assertSet('bodyHtml', '<h2>&lt;script&gt;alert(1)&lt;/script&gt;Điều khoản</h2><p>&lt;img src=x onerror=&quot;alert(2)&quot;&gt; &amp; &lt;a href=&quot;javascript:alert(3)&quot;&gt;bấm&lt;/a&gt;</p>')
-            ->assertDontSeeHtml('<script>alert(1)')
-            ->call('save')
-            ->assertHasNoErrors();
+            ->assertSet('bodyHtml', $shown)
+            ->assertViewHas('changes', 0)
+            ->assertDontSeeHtml('<script>alert(1)');
+        // opening writes nothing: the stored text is the one it was, with no version of it kept
+        expect(textPageBlocks($entry))->toBe($old)
+            ->and(EntryRevision::query()->where('entry_id', $entry->id)->count())->toBe(0);
+        $opened->call('save')->assertHasNoErrors();
 
         $html = textPageBlocks($entry)[1]['props']['html'];
+        // what was shown is what the save stores, so opening it again finds no change either
+        expect($html)->toBe($shown);
+        Livewire::actingAs($this->editor->fresh())
+            ->test(Editor::class, ['ulid' => $entry->ulid])
+            ->assertSet('bodyHtml', $shown)
+            ->assertSet('converted', false)
+            ->assertViewHas('changes', 0);
         expect($html)->toContain('&lt;script&gt;alert(1)&lt;/script&gt;Điều khoản')
             ->not->toContain('<script')
             ->not->toContain('<img')

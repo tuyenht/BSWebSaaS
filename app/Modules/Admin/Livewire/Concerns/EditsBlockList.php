@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\BlockKinds;
 use App\Modules\Admin\Support\Builder\BuilderClipboard;
+use App\Modules\Admin\Support\Builder\FormBlockIds;
 use App\Modules\Admin\Support\Builder\LayoutForStorage;
 use App\Modules\Admin\Support\Builder\LookRows;
 use App\Modules\Admin\Support\EntryProseBody;
@@ -24,6 +25,7 @@ use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SchemaImages;
+use App\Modules\Theme\Components\SectionText;
 use App\Modules\Theme\Components\SlideButtons;
 use App\Modules\Theme\Components\StyleProps;
 use App\Modules\Theme\Theming\ReadableColor;
@@ -75,8 +77,16 @@ trait EditsBlockList
     /** The layout's print as the request came in (null: not taken, e.g. the first render). */
     private ?string $layoutPrintIn = null;
 
+    /**
+     * The plain paragraphs this request's form still held, by the block's place (settlePlainText).
+     *
+     * @var array<int, array<array-key, mixed>>
+     */
+    private array $plainTextIn = [];
+
     public function hydrateEditsBlockList(): void
     {
+        $this->settleOpenForm();
         $this->layoutPrintIn = $this->layoutPrint();
     }
 
@@ -91,13 +101,14 @@ trait EditsBlockList
     /**
      * What the browser sends for the blocks enters as lists: the block list and every list prop keep
      * the keys 0..n-1 (BlockLists), whatever keys were sent. Runs after every field of the request is
-     * set and before the host's own updatedBlocks().
+     * set and before the host's own updatedBlocks(). A text sent as plain paragraphs enters formatted.
      */
     public function updatedEditsBlockList(string $name): void
     {
         if ($name === 'blocks' || str_starts_with($name, 'blocks.')) {
-            /** @var list<array<string, mixed>> $blocks only the keys of lists change */
-            $blocks = BlockLists::blocks($this->blocks);
+            $this->settlePlainText($name);
+            /** @var list<array<string, mixed>> $blocks only the keys of lists change, and a text sent as plain paragraphs */
+            $blocks = SectionText::settleAll(BlockLists::blocks($this->blocks));
             $this->blocks = $blocks;
         }
         if ($name === 'blocks') {
@@ -822,6 +833,17 @@ trait EditsBlockList
     }
 
     /**
+     * A host whose saved blocks carry no ids: every block on screen has one while the form is open
+     * (FormBlockIds), given as the form is drawn, whatever put the block on the list.
+     */
+    private function nameBlocks(): void
+    {
+        /** @var list<array<string, mixed>> $blocks only that key is added */
+        $blocks = FormBlockIds::give($this->blocks);
+        $this->blocks = $blocks;
+    }
+
+    /**
      * The kinds «Thêm khối» offers here, in the add list's order (a host that offers more says so).
      *
      * @return list<string>
@@ -1059,7 +1081,8 @@ trait EditsBlockList
 
     /**
      * Every registered type's §E7 schema with the look props, for the editor view to render
-     * inputs/repeaters (the look props, group `style`, render on the "Trình bày" panel instead).
+     * inputs/repeaters (the look props, group `style`, render on the "Trình bày" panel instead). A prop
+     * another one has taken the place of (`replaced`) is left out: no form draws it.
      *
      * @return array<string, array<string, array<string, mixed>>>
      */
@@ -1068,7 +1091,7 @@ trait EditsBlockList
         $registry = app(ComponentRegistry::class);
         $schemas = [];
         foreach ($registry->types() as $type) {
-            $schemas[$type] = $registry->schemaFor($type);
+            $schemas[$type] = array_filter($registry->schemaFor($type), static fn (array $spec): bool => ($spec['replaced'] ?? false) !== true);
         }
 
         return $schemas;
@@ -1104,7 +1127,10 @@ trait EditsBlockList
     }
 
     /**
-     * The stored blocks in the editor's form: each its type and props (numbers pulled into range), and
+     * The one way blocks kept anywhere (a saved body, a version, a copy on the device, a copied block, a
+     * template, a step of «Hoàn tác») enter the editor's form: a text kept as plain paragraphs comes in as
+     * the same text formatted (SectionText), so the form never holds paragraphs it does not show. Each
+     * block has its type and props (numbers pulled into range), and
      * its lists renumbered (BlockLists: a body stored with other keys opens as 0..n-1), and
      * `disabled` while it is hidden from visitors, and
      * its block id and source id when well-formed (BlockIds; a malformed one is dropped here and a host
@@ -1129,7 +1155,47 @@ trait EditsBlockList
             }
         }
 
-        return $normalized;
+        /** @var list<array{type: string, props: array<string, mixed>, id?: string, src?: string}> $settled a block keeps its keys */
+        $settled = SectionText::settleAll($normalized);
+
+        return $settled;
+    }
+
+    /**
+     * A form opened while a text was still a list of plain paragraphs, and sent back now: its writing area
+     * shows the formatted text, so the text goes there before anything is typed into it.
+     */
+    private function settleOpenForm(): void
+    {
+        $this->plainTextIn = [];
+        /** @var mixed $block the client's copy of the form is signed, not checked for its shape */
+        foreach ($this->blocks as $index => $block) {
+            $props = is_array($block) && SectionText::has($block['type'] ?? null) ? ($block['props'] ?? null) : null;
+            if (is_array($props) && ! is_string($props['html'] ?? null) && is_array($props['paragraphs'] ?? null)) {
+                $this->plainTextIn[$index] = $props['paragraphs'];
+            }
+        }
+        if ($this->plainTextIn !== []) {
+            /** @var list<array<string, mixed>> $blocks only a text kept as plain paragraphs changes */
+            $blocks = SectionText::settleAll($this->blocks);
+            $this->blocks = $blocks;
+        }
+    }
+
+    /** A paragraph such an open form still sends ($name, one field at a time) changes the text it belongs to. */
+    private function settlePlainText(string $name): void
+    {
+        if (preg_match('/\Ablocks\.(\d+)\.props\.paragraphs(?:\.|\z)/', $name, $match) !== 1) {
+            return;
+        }
+        $index = (int) $match[1];
+        $props = $this->blocks[$index]['props'] ?? null;
+        if (! isset($this->plainTextIn[$index]) || ! is_array($props) || ! is_array($props['paragraphs'] ?? null)) {
+            return;
+        }
+        $this->plainTextIn[$index] = $props['paragraphs'] = array_replace($this->plainTextIn[$index], $props['paragraphs']);
+        unset($props['html']);
+        $this->setBlockProp("{$index}.props", $props);
     }
 
     /**

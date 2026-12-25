@@ -382,15 +382,17 @@ final readonly class PublishChecklist
     private function walkSamples(mixed $value, array &$slots, array &$err, array &$look): void
     {
         if (is_string($value)) {
-            foreach ($this->samples->placeholdersIn($value) as $slot) {
-                if (! in_array($slot, $slots, true)) {
-                    $slots[] = $slot;
+            foreach ($this->samples->lines($value) as $line) {
+                foreach ($this->samples->placeholdersIn($line) as $slot) {
+                    if (! in_array($slot, $slots, true)) {
+                        $slots[] = $slot;
+                    }
                 }
-            }
-            if ($this->samples->isErr($value)) {
-                self::push($err, '«'.self::short($value).'»');
-            } elseif ($this->samples->isWarn($value)) {
-                self::push($look, '«'.self::short($value).'»');
+                if ($this->samples->isErr($line)) {
+                    self::push($err, '«'.self::short($line).'»');
+                } elseif ($this->samples->isWarn($line)) {
+                    self::push($look, '«'.self::short($line).'»');
+                }
             }
 
             return;
@@ -414,7 +416,7 @@ final readonly class PublishChecklist
     private function templateTexts(mixed $value): int
     {
         if (is_string($value)) {
-            return $this->samples->isTemplateText($value) ? 1 : 0;
+            return count(array_filter($this->samples->lines($value), $this->samples->isTemplateText(...)));
         }
         $n = 0;
         if (is_array($value)) {

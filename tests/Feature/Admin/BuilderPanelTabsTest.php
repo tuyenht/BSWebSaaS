@@ -416,7 +416,9 @@ it('shows a list\'s items as rows with their whole name, their fields folded, an
             ->toContain("itemOpen(0, 'links', 1)")->toContain("itemMove(0, 'links', 1, -1)")->toContain("itemDrop(0, 'links', 0)")->toContain("itemAdd(0, 'links')")
             ->toContain('id="pb-it-0-links-0"')
             ->toContain('wire:model="blocks.0.props.links.0.label"')
-            ->toContain('wire:model="blocks.0.props.paragraphs.0"')
+            // the text is one writing area, holding the block's old paragraphs formatted
+            ->toContain('wire:model="blocks.0.props.html"', 'data-pv-now="&lt;p&gt;Đoạn một&lt;/p&gt;"')
+            ->not->toContain('props.paragraphs')
             ->not->toContain("itemOpen(0, 'paragraphs'");
     });
 });
