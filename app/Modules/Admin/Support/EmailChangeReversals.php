@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Events\PasswordChanged;
 use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\SocialIdentity;
@@ -246,6 +247,13 @@ final readonly class EmailChangeReversals
             // not committed yet is not counted
             $staffJoined = $this->quietly(fn (): int => $this->staffInvitations->accepted($user, $since));
             $websitesJoined = $this->quietly(fn (): array => $this->sentInvitations->accepted($user, $since));
+            // they stay as they are: staff find each one, and the owner's account made with it, in the activity
+            // log of this person
+            $websitesMade = $this->quietly(fn (): int => AuditLog::query()
+                ->where('actor_id', $user->id)
+                ->where('action', 'provisioning.site.provisioned')
+                ->where('created_at', '>=', $since)
+                ->count());
 
             // Only the addresses this account had and has: another one may belong to someone else now.
             DB::table(Cast::string(config('auth.passwords.users.table'), 'password_reset_tokens'))
@@ -268,6 +276,7 @@ final readonly class EmailChangeReversals
                     // null: could not be read; 0 websites: none on those the account still has a role on
                     'staff_invitations_accepted' => $staffJoined,
                     'website_invitations_accepted' => $websitesJoined['count'] ?? null,
+                    'websites_created' => $websitesMade,
                     // the account is on more websites than were read: there may be more
                     ...($websitesJoined['moreSites'] ?? false ? ['website_invitations_accepted_partial' => true] : []),
                 ],
