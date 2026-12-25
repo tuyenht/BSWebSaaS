@@ -12313,6 +12313,8 @@
     "entries.cat_pick_product_empty": "Website chưa có danh mục sản phẩm nào. Tạo ở màn Chuyên mục rồi quay lại chọn.",
     "entries.pick_products_chosen": "Đã chọn (hiện đúng thứ tự này)",
     "entries.pick_products_none": "Chưa chọn sản phẩm nào. Tìm và bấm để thêm ở ô dưới.",
+    "entries.pick_products_out": "Hết hàng, khách không thấy",
+    "entries.pick_products_out_note": "Website đang ẩn sản phẩm hết hàng nên khách không thấy :n sản phẩm có nhãn «Hết hàng». Khi có hàng lại, sản phẩm tự hiện đúng chỗ đã xếp.",
     "entries.pick_products_remove": "Bỏ khỏi danh sách",
     "entries.pick_products_removed": "Sản phẩm không còn",
     "entries.pick_products_hidden": "Sản phẩm bạn không có quyền xem",

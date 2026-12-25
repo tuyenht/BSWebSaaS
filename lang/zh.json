@@ -12313,6 +12313,8 @@
     "entries.cat_pick_product_empty": "网站还没有产品分类。请先在分类页面创建，再回来选择。",
     "entries.pick_products_chosen": "已选（按此顺序显示）",
     "entries.pick_products_none": "尚未选择产品。请在下方搜索并点击添加。",
+    "entries.pick_products_out": "缺货，访客看不到",
+    "entries.pick_products_out_note": "网站当前隐藏缺货产品，因此访客看不到标有“缺货”的 :n 个产品。恢复有货后，产品会自动显示在已排好的位置。",
     "entries.pick_products_remove": "从列表中移除",
     "entries.pick_products_removed": "产品已不存在",
     "entries.pick_products_hidden": "您无权查看的产品",

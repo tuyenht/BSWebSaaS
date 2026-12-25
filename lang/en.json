@@ -12313,6 +12313,8 @@
     "entries.cat_pick_product_empty": "The website has no product categories yet. Create one on the Categories screen, then come back to choose it.",
     "entries.pick_products_chosen": "Chosen (shown in this order)",
     "entries.pick_products_none": "No product chosen yet. Search below and press one to add it.",
+    "entries.pick_products_out": "Out of stock, not shown to visitors",
+    "entries.pick_products_out_note": "The website hides products that are out of stock, so visitors do not see the products marked “Out of stock” (:n). Once back in stock, each one shows again in its place.",
     "entries.pick_products_remove": "Remove from the list",
     "entries.pick_products_removed": "Product no longer here",
     "entries.pick_products_hidden": "A product you may not see",

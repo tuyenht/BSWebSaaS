@@ -12313,6 +12313,8 @@
     "entries.cat_pick_product_empty": "ウェブサイトにまだ商品カテゴリがありません。カテゴリ画面で作成してから選んでください。",
     "entries.pick_products_chosen": "選択中（この順で表示）",
     "entries.pick_products_none": "商品はまだ選ばれていません。下の欄で検索して追加してください。",
+    "entries.pick_products_out": "在庫切れ・お客様には表示されません",
+    "entries.pick_products_out_note": "このサイトは在庫切れの商品を表示しない設定のため、「在庫切れ」と付いた :n 件の商品はお客様に表示されません。在庫が戻ると、並べた位置に自動で表示されます。",
     "entries.pick_products_remove": "一覧から外す",
     "entries.pick_products_removed": "存在しない商品",
     "entries.pick_products_hidden": "閲覧権限のない商品",
