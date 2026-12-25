@@ -70,11 +70,35 @@ it('serves the site on its primary domain, which the canonical link, sitemap and
     $this->get('http://shop.example/robots.txt')->assertOk()->assertSee('Sitemap: http://shop.example/sitemap.xml');
 });
 
-it('redirects the sitemap and robots.txt of a secondary host too', function (string $path): void {
+it('keeps the old addresses\' own list readable after a move, and each address on it answers 301', function (): void {
+    giveSiteOneItsOwnDomain();
+
+    $this->get('http://a.test/robots.txt')->assertOk()->assertSee('Sitemap: http://a.test/sitemap.xml');
+
+    $xml = $this->get('http://a.test/sitemap.xml')->assertOk()->getContent();
+    preg_match_all('~<loc>(http://[^<]+)</loc>~', $xml, $found);
+    expect($found[1])->not->toBe([])
+        ->and($xml)->not->toContain('<loc>http://shop.example')
+        // another website's address never enters the list
+        ->and($xml)->not->toContain('b.test');
+
+    foreach ($found[1] as $old) {
+        expect($old)->toStartWith('http://a.test');
+        $this->get($old)->assertStatus(301)->assertHeader('Location', str_replace('http://a.test', 'http://shop.example', $old));
+    }
+});
+
+it('redirects the sitemap and robots.txt of the primary\'s www spelling, which is no move', function (string $path): void {
+    giveSiteOneItsOwnDomain();
+
+    $this->get('http://www.shop.example'.$path)->assertStatus(301)->assertHeader('Location', 'http://shop.example'.$path);
+})->with(['/sitemap.xml', '/robots.txt']);
+
+it('redirects any other file of an address the site has moved away from', function (string $path): void {
     giveSiteOneItsOwnDomain();
 
     $this->get('http://a.test'.$path)->assertStatus(301)->assertHeader('Location', 'http://shop.example'.$path);
-})->with(['/sitemap.xml', '/robots.txt']);
+})->with(['/llms.txt', '/sitemap-0.xml', '/sitemap-x.xml', '/tin-tuc/sitemap.xml']);
 
 it('leaves a site alone while its platform subdomain is its primary', function (): void {
     giveSiteOneItsOwnDomain();

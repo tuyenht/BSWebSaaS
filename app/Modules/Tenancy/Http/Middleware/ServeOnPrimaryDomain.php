@@ -7,6 +7,7 @@ namespace App\Modules\Tenancy\Http\Middleware;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\ResolvedHost;
 use App\Modules\Tenancy\Context\SiteResolver;
+use App\Modules\Tenancy\Domains\DomainName;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -18,6 +19,11 @@ use Symfony\Component\HttpFoundation\Response;
  * the same path on the primary, so visitors and search engines see one website, and the canonical
  * link, sitemap and robots.txt (all built from the request's host) name the primary without
  * knowing about domains.
+ *
+ * Two files stay readable on an address the site has moved away from: its sitemap and the robots.txt
+ * that names it. They list the old addresses, so a search engine comes back to each of them, meets
+ * the 301 and moves the result to the new name; Google asks for the old list beside the new one when
+ * a site moves. The `www` twin of the primary is a spelling, not a move: it redirects whole.
  *
  * Only the storefront's GET/HEAD routes carry this. The admin stays on the host the member signed
  * in on (cookies are per host), and a form post is never redirected.
@@ -31,6 +37,9 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final readonly class ServeOnPrimaryDomain
 {
+    /** The files a search engine reads to learn a host's addresses (the routes' own spellings). */
+    private const string ADDRESS_LISTS = '~^(?:robots\.txt|sitemap(?:-[1-9][0-9]{0,5})?\.xml)$~D';
+
     /**
      * `private`: the redirect leaves through the session middleware, so it carries the visitor's
      * session and XSRF cookies — only that visitor's browser may store it, never a shared cache.
@@ -51,7 +60,7 @@ final readonly class ServeOnPrimaryDomain
             return $next($request);   // SetCurrentSite answers 404
         }
 
-        if ($resolved->primaryHost !== $host && $request->isMethodSafe()) {
+        if ($resolved->primaryHost !== $host && $request->isMethodSafe() && ! self::listsOldAddresses($request, $host, $resolved)) {
             return new RedirectResponse(
                 $request->getScheme().'://'.$resolved->primaryHost.$request->getRequestUri(),
                 Response::HTTP_MOVED_PERMANENTLY,
@@ -68,5 +77,12 @@ final readonly class ServeOnPrimaryDomain
         }
 
         return $response;
+    }
+
+    /** Whether this is an address list of a name the site has moved away from. */
+    private static function listsOldAddresses(Request $request, string $host, ResolvedHost $resolved): bool
+    {
+        return preg_match(self::ADDRESS_LISTS, $request->path()) === 1
+            && DomainName::pairKey($host) !== DomainName::pairKey($resolved->primaryHost);
     }
 }
