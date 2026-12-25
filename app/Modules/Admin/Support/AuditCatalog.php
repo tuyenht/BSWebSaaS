@@ -299,7 +299,7 @@ final class AuditCatalog
      */
     public const array SITE_HIDDEN_UNNAMED = [
         'tenancy.plan.discarded', 'platform.ai.writing_guide.set', 'platform.ai.writing_guide.cleared', 'content.entry_authors_filled', 'rbac.owner.recovered_notice_failed',
-        'auth.2fa.disabled_notice_failed', 'auth.2fa.enabled_notice_failed', 'auth.2fa.moved_notice_failed', 'auth.2fa.passkey_added_notice_failed', 'auth.2fa.passkey_removed_notice_failed',
+        'auth.2fa.disabled_notice_failed', 'auth.2fa.enabled_notice_failed', 'auth.2fa.moved_notice_failed', 'auth.2fa.passkey_added_notice_failed', 'auth.2fa.passkey_removed_notice_failed', 'auth.2fa.passkey_alone_notice_failed',
         'billing.account.created', 'billing.account.updated', 'billing.ai_costing.set', 'billing.attention_item.resolved', 'billing.catalog_defaults.filled', 'billing.cost.recorded',
         'billing.checkout.attention_resolved', 'billing.checkout.cancelled', 'billing.checkout.expired', 'billing.checkout.opened', 'billing.checkout.paid', 'billing.checkout.replaced', 'billing.checkout.transfer_recorded', 'billing.checkout.withdrawn',
         'billing.discount.cancelled', 'billing.discount.scheduled',
