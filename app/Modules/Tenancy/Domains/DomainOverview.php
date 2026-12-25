@@ -48,11 +48,14 @@ final readonly class DomainOverview
 
     /**
      * The one name kept beside the site's own main name that only sends visitors on to it, for which
-     * the plan asks no place; null when there is none, or none of the others works.
+     * the plan asks no place; null when there is none, or none of the others works. While the main name
+     * does not point here the others serve the website themselves, so none is only kept.
      */
     public function keptBeside(): ?DomainGroup
     {
-        return $this->runsOnOwn() ? $this->working() : null;
+        $main = array_find($this->custom(), fn (DomainGroup $group): bool => $group->primary);
+
+        return $main === null || in_array($main->state, ['failing', 'expiring'], true) ? null : $this->working();
     }
 
     /**

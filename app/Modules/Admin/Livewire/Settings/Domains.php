@@ -1328,7 +1328,7 @@ final class Domains extends Component
 
         $text = __('admin.domains_limit_full', ['l' => $limit, 'u' => $overview->used]);
 
-        if (! $overview->runsOnOwn() && $overview->lostMakeRoom($limit)) {
+        if ((! $overview->runsOnOwn() || $overview->used > $limit) && $overview->lostMakeRoom($limit)) {
             $text .= ' '.__('admin.domains_limit_lost');
         }
 

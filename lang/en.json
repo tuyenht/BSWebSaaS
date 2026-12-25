@@ -3186,7 +3186,7 @@
     "admin.domains_add_short": "Add",
     "admin.domains_limit_chip": "Locked by plan",
     "admin.domains_limit_none": "The current plan has no own domain.",
-    "admin.domains_limit_full": "The current plan allows :l own domains (with and without www count as 1) — :u used. Remove one you do not use to add another. Keep an old domain for at least 180 days after a change, so people who open an old Google result still reach the website.",
+    "admin.domains_limit_full": "The current plan allows :l own domains (with and without www count as 1) — :u used. Remove domains you do not use to add another. Keep an old domain for at least 180 days after a change, so people who open an old Google result still reach the website.",
     "admin.domains_limit_make_primary": "Make :name the main domain to be able to add one more.",
     "admin.domains_limit_lost": "Remove stopped domains to add a new one.",
     "admin.domains_limit_contact": "Need more? Contact support.",

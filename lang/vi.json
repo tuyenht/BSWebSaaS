@@ -3186,7 +3186,7 @@
     "admin.domains_add_short": "Thêm",
     "admin.domains_limit_chip": "Khóa theo gói",
     "admin.domains_limit_none": "Gói hiện tại chưa có tên miền riêng.",
-    "admin.domains_limit_full": "Gói hiện tại cho :l tên miền riêng (có và không www tính là 1) — đã dùng :u. Gỡ một tên không dùng để thêm tên mới. Nên giữ tên cũ ít nhất 180 ngày sau khi đổi, để người bấm kết quả Google cũ vẫn tới được website.",
+    "admin.domains_limit_full": "Gói hiện tại cho :l tên miền riêng (có và không www tính là 1) — đã dùng :u. Gỡ bớt tên không dùng để thêm tên mới. Nên giữ tên cũ ít nhất 180 ngày sau khi đổi, để người bấm kết quả Google cũ vẫn tới được website.",
     "admin.domains_limit_make_primary": "Đặt :name làm tên miền chính để thêm được một tên nữa.",
     "admin.domains_limit_lost": "Gỡ tên miền đã ngừng để thêm tên mới.",
     "admin.domains_limit_contact": "Cần thêm? Liên hệ hỗ trợ.",

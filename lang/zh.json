@@ -3186,7 +3186,7 @@
     "admin.domains_add_short": "添加",
     "admin.domains_limit_chip": "受套餐限制",
     "admin.domains_limit_none": "当前套餐不含自有域名。",
-    "admin.domains_limit_full": "当前套餐可用 :l 个自有域名（带与不带 www 算 1 个），已用 :u 个。移除一个不用的域名即可添加新域名。更换后建议保留旧域名至少 180 天，让点击旧 Google 搜索结果的人仍能打开网站。",
+    "admin.domains_limit_full": "当前套餐可用 :l 个自有域名（带与不带 www 算 1 个），已用 :u 个。移除不用的域名即可添加新域名。更换后建议保留旧域名至少 180 天，让点击旧 Google 搜索结果的人仍能打开网站。",
     "admin.domains_limit_make_primary": "将 :name 设为主域名后，可再添加一个域名。",
     "admin.domains_limit_lost": "移除已停用的域名即可添加新域名。",
     "admin.domains_limit_contact": "需要更多？请联系支持。",
