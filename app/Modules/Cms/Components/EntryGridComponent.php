@@ -75,10 +75,14 @@ final readonly class EntryGridComponent implements Component
             'limit' => ['type' => 'int', 'default' => 6, 'min' => ListDisplay::LIMIT_MIN, 'max' => ListDisplay::LIMIT_MAX],
             'variant' => ['type' => 'enum', 'options' => SectionProps::ENTRY_GRID_VARIANTS, 'default' => 'list'],
             'tabs' => ['type' => 'enum', 'options' => SectionProps::ENTRY_GRID_TABS, 'default' => 'off'],
-            // What a news card shows beside its picture, date and title (ListDisplay::newsCard says what a
-            // block without them draws). A new block starts with both on.
+            // What a card shows (ListDisplay::cardParts says which look has which part, and what a block
+            // without them draws). A new block starts with category and excerpt on; the others are saved only
+            // when ticked.
+            'show_image' => ['type' => 'bool'],
             'show_category' => ['type' => 'bool', 'default' => true],
+            'show_date' => ['type' => 'bool'],
             'show_excerpt' => ['type' => 'bool', 'default' => true],
+            'show_more' => ['type' => 'bool'],
             'description' => ['type' => 'textarea'],
             'link_label' => ['type' => 'text'],
             'view_all_label' => ['type' => 'text'],
@@ -122,15 +126,10 @@ final readonly class EntryGridComponent implements Component
             ? $this->tabs($taxonomyId, $locale, $limit, $props, $variant)
             : null;
         if ($tabs !== null) {
-            return ['props' => $props, 'items' => [], 'variant' => $variant, 'display' => null, 'tabs' => $tabs];
+            return ['props' => $props, 'items' => [], 'variant' => $variant, 'display' => null, 'tabs' => $tabs, 'cardParts' => ListDisplay::cardParts('entry_grid', $props)];
         }
 
-        $items = $closed ? new EloquentCollection : Entry::query()
-            ->where('type', 'post')
-            ->where('status', 'published')
-            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
-            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
-            ->whereHas('taxonomies', fn (Builder $query) => $query->whereKey($taxonomyId))
+        $items = $closed ? new EloquentCollection : $this->posts($taxonomyId)
             ->with(['translations', 'routes', 'sectors.translations'])
             // nulls last: a backward walk of the posts list index
             ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')
@@ -153,7 +152,7 @@ final readonly class EntryGridComponent implements Component
         }
 
         if ($variant !== 'list') {
-            return ['props' => $props, 'items' => $this->cards($items, $locale, $variant), 'variant' => $variant, 'display' => $display];
+            return ['props' => $props, 'items' => $this->cards($items, $locale, $variant), 'variant' => $variant, 'display' => $display, 'cardParts' => ListDisplay::cardParts('entry_grid', $props)];
         }
 
         $refs = EntryCover::refs($items);
@@ -178,7 +177,44 @@ final readonly class EntryGridComponent implements Component
             })
             ->all();
 
-        return ['props' => $props, 'items' => $items, 'variant' => $variant, 'display' => null];
+        return ['props' => $props, 'items' => $items, 'variant' => $variant, 'display' => null, 'cardParts' => ListDisplay::cardParts('entry_grid', $props)];
+    }
+
+    /**
+     * The id of the category whose posts the block draws, or null when it draws none: no such category in
+     * this language, or one the website's plan hides.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public function listCategory(array $props, string $locale): ?int
+    {
+        $category = $this->category($props, $locale);
+
+        return $category === null || app(HiddenSections::class)->hidesCategory($category->taxonomy_id) ? null : $category->taxonomy_id;
+    }
+
+    /**
+     * How many posts a block's one list draws from this category, $limit at most, for the builder's panel to
+     * say what the list is. The ids only, of the same posts as data().
+     */
+    public function countIn(int $taxonomyId, int $limit): int
+    {
+        return count($this->posts($taxonomyId)->limit($limit)->pluck('entries.id')->all());
+    }
+
+    /**
+     * The published posts of a category that visitors may read.
+     *
+     * @return Builder<Entry>
+     */
+    private function posts(int $taxonomyId): Builder
+    {
+        return Entry::query()
+            ->where('type', 'post')
+            ->where('status', 'published')
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
+            ->whereHas('taxonomies', fn (Builder $query) => $query->whereKey($taxonomyId));
     }
 
     /**
@@ -192,15 +228,23 @@ final readonly class EntryGridComponent implements Component
         if (! self::asksForTabs($props)) {
             return false;
         }
-        $category = $this->category($props, $locale);
+        $category = $this->listCategory($props, $locale);   // hidden by the plan: drawn empty, without tabs
 
-        return $category !== null
-            && ! app(HiddenSections::class)->hidesCategory($category->taxonomy_id)   // drawn empty, without tabs
-            && $this->tabGroups($category->taxonomy_id, $locale, 1) !== null;
+        return $category !== null && $this->tabsIn($category, $locale);
     }
 
-    /** @param  array<array-key, mixed>  $props */
-    private static function asksForTabs(array $props): bool
+    /** Whether enough sub-categories of this category have a published post for tabs. */
+    public function tabsIn(int $taxonomyId, string $locale): bool
+    {
+        return $this->tabGroups($taxonomyId, $locale, 1) !== null;
+    }
+
+    /**
+     * Whether the block asks for tabs on a look that has them.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function asksForTabs(array $props): bool
     {
         return SectionProps::choice($props, 'tabs', SectionProps::ENTRY_GRID_TABS) !== 'off'
             && in_array(SectionProps::choice($props, 'variant', SectionProps::ENTRY_GRID_VARIANTS), SectionProps::TAB_VARIANTS, true);

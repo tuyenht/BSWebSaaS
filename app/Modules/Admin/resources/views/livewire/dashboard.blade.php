@@ -420,9 +420,16 @@
         </div>
     @endif
 
+    {{-- Lượt xem website, with Làm nhanh and Cần giúp? beside it from 900px, below it before (board 02's tq-mid);
+         the whole width when neither is there. --}}
+    @php $beside = $quick !== [] || $helpCard; @endphp
+    @if ($views !== null)
+    <div @class(['grid grid-cols-1 gap-4', '@min-[56.25rem]/tq:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' => $beside])>
+        @include('admin::livewire.dashboard.views-chart')
+    @endif
     {{-- Làm nhanh · Cần giúp? --}}
-    @if ($quick !== [] || $helpCard)
-    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16.25rem),1fr))] items-start gap-4">
+    @if ($beside)
+    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16.25rem),1fr))] {{ $views !== null ? 'content-start' : 'items-start' }} gap-4">
         @if ($quick !== [])
             <section class="{{ $card }}" aria-labelledby="tq-h-quick" data-guide="dash-quick">
                 <div class="{{ $ch }}"><h2 id="tq-h-quick" class="{{ $h2 }}">{{ __('dash.quick_title') }}</h2></div>
@@ -454,6 +461,9 @@
             </div>
         </section>
         @endif
+    </div>
+    @endif
+    @if ($views !== null)
     </div>
     @endif
 

@@ -25,7 +25,9 @@ use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Livewire\Blocks\Library as BlockLibrary;
 use App\Modules\Admin\Livewire\Catalog\Editor;
 use App\Modules\Admin\Livewire\Catalog\Index;
+use App\Modules\Admin\Livewire\Dashboard;
 use App\Modules\Admin\Livewire\EmailTemplates;
+use App\Modules\Admin\Livewire\Entries\AiPostWriter;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
 use App\Modules\Admin\Livewire\Entries\ReviewInbox;
 use App\Modules\Admin\Livewire\Forms\FormEditor;
@@ -50,10 +52,16 @@ use App\Modules\Admin\Livewire\Settings\PlanUsageLog;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
 use App\Modules\Admin\Livewire\Users\Index as MembersIndex;
 use App\Modules\Admin\Livewire\WorkflowSettings;
+use App\Modules\Admin\Models\Ai\AiModelChannel;
+use App\Modules\Admin\Models\Ai\AiTaskRoute;
+use App\Modules\Admin\Models\AiPostDraft;
 use App\Modules\Admin\Support\Ai\AiAttempt;
+use App\Modules\Admin\Support\Ai\AiPostDraftStatus;
+use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\AiUsageLedger;
 use App\Modules\Admin\Support\Ai\AiUsageLog;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Ai\Console\AiConsoleAccess;
 use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
 use App\Modules\Admin\Support\PlatformPlans;
@@ -85,6 +93,7 @@ use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
+use App\Modules\Cms\Models\LegalDocumentDetail;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
@@ -95,6 +104,7 @@ use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\EntryTags;
+use App\Modules\Cms\Support\LegalDocumentFiles;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Forms\Actions\StoreLeadFile;
 use App\Modules\Forms\Models\Form;
@@ -118,8 +128,24 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
+use App\Modules\Shared\Ai\Content\FigureKind;
+use App\Modules\Shared\Ai\Content\PostFigure;
+use App\Modules\Shared\Ai\Writing\PostAudience;
+use App\Modules\Shared\Ai\Writing\PostBlock;
+use App\Modules\Shared\Ai\Writing\PostBlockKind;
+use App\Modules\Shared\Ai\Writing\PostBrief;
+use App\Modules\Shared\Ai\Writing\PostExtra;
+use App\Modules\Shared\Ai\Writing\PostKind;
+use App\Modules\Shared\Ai\Writing\PostLength;
+use App\Modules\Shared\Ai\Writing\PostOutline;
+use App\Modules\Shared\Ai\Writing\PostOutlineRow;
+use App\Modules\Shared\Ai\Writing\PostTone;
+use App\Modules\Shared\Ai\Writing\WrittenFinish;
+use App\Modules\Shared\Ai\Writing\WrittenSection;
 use App\Modules\Shared\Http\SafeHttp;
+use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Storefront\Models\ContactClickDaily;
+use App\Modules\Storefront\Models\PageViewDaily;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteTime;
@@ -137,7 +163,9 @@ use App\Modules\Tenancy\Registry\ModuleCatalog;
 use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
+use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Carbon\CarbonImmutable;
+use Database\Seeders\AiCatalogSeeder;
 use Database\Seeders\BillingCatalogSeeder;
 use Dom\HTMLDocument;
 use Illuminate\Database\QueryException;
@@ -270,6 +298,55 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', $html);
     }
+
+    // «Lượt xem website» with numbers (the plain dashboard above shows it before the first view): 7 days, then
+    // the year, a website that began to count four days ago and a range without a view. A press's card is put in place of the page's own.
+    $viewsDay = fn (int $ago): string => now('Asia/Ho_Chi_Minh')->subDays($ago)->toDateString();
+    app(Tenancy::class)->enter(1, function () use ($viewsDay): void {
+        foreach (range(0, 380) as $ago) {
+            PageViewDaily::query()->create(['day' => $viewsDay($ago), 'views' => 2600 + ($ago * 7919) % 1900]);
+        }
+    });
+    app('livewire')->flushState();
+    $viewsPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin')->assertOk()->getContent();
+    expect($viewsPage)->toContain('data-bs-lazy="bsViewsChart"');
+    file_put_contents($dir.'/dashboard-views.html', $viewsPage);
+    $viewsCard = '~<section[^>]*data-views-chart>.*?</section>~s';
+    foreach (['dashboard-views-30d' => '30d', 'dashboard-views-year' => 'year', 'dashboard-views-since' => '7d', 'dashboard-views-none' => '7d'] as $name => $range) {
+        if ($name === 'dashboard-views-none') {
+            app(Tenancy::class)->enter(1, fn () => PageViewDaily::query()->update(['views' => 0]));
+            app(Tenancy::class)->enter(1, fn () => PageViewDaily::query()->create(['day' => $viewsDay(20), 'views' => 3]));
+        }
+        if ($name === 'dashboard-views-since') {
+            app(Tenancy::class)->enter(1, fn () => PageViewDaily::query()->where('day', '<', $viewsDay(4))->delete());
+            app(Tenancy::class)->enter(1, fn () => PageViewDaily::query()->update(['views' => DB::raw('views % 4')]));
+        }
+        $html = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(Dashboard::class)->call('setViewsRange', $range)->html());
+        expect(preg_match($viewsCard, $html, $card))->toBe(1);
+        file_put_contents($dir.'/'.$name.'.html', (string) preg_replace_callback($viewsCard, fn (): string => $card[0], $viewsPage));
+    }
+    // The year of a website counted since the middle of a month, and the card when its numbers cannot be read.
+    app(Tenancy::class)->enter(1, fn () => PageViewDaily::query()->delete());
+    $viewsSince = now('Asia/Ho_Chi_Minh')->startOfMonth()->subMonths(3)->addDays(14);
+    app(Tenancy::class)->enter(1, function () use ($viewsSince): void {
+        for ($day = $viewsSince->copy(); $day <= now('Asia/Ho_Chi_Minh'); $day = $day->copy()->addDay()) {
+            PageViewDaily::query()->create(['day' => $day->toDateString(), 'views' => 100]);
+        }
+    });
+    $viewsLost = false;
+    DB::listen(function ($query) use (&$viewsLost): void {
+        if ($viewsLost && str_contains($query->sql, 'page_view_daily')) {
+            throw new QueryException('pgsql', $query->sql, [], new RuntimeException('connection lost'));
+        }
+    });
+    foreach (['dashboard-views-first-month' => 'Đếm từ ngày', 'dashboard-views-error' => __('dash.ch_error')] as $name => $says) {
+        $viewsLost = $name === 'dashboard-views-error';
+        $html = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(Dashboard::class)->call('setViewsRange', 'year')->html());
+        expect(preg_match($viewsCard, $html, $card))->toBe(1)->and($card[0])->toContain($says);
+        file_put_contents($dir.'/'.$name.'.html', (string) preg_replace_callback($viewsCard, fn (): string => $card[0], $viewsPage));
+    }
+    $viewsLost = false;
+    app(Tenancy::class)->enter(1, fn () => PageViewDaily::query()->delete());
 
     // The Tùy chọn tab with the owner's own high contrast on: <html data-contrast="high"> from the
     // server, the switch on. Taken off again so every other screen renders with the defaults.
@@ -448,6 +525,32 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         // the list has a card to press
         ->toMatch('/data-pb-i="3".*<li>.*Máy mới về xưởng.*data-pb-i="4"/s');
     file_put_contents($dir.'/editor-builder-frame-'.$typed->ulid.'.html', $typeFrame);
+    // a page of blocks with something to add on the page itself: banners with no picture and no second button, a
+    // slider, places for a picture with none in them, plans with room for more lines, a block hidden from visitors
+    $addBlocks = [
+        ['type' => 'hero', 'props' => ['heading' => 'Gia công cơ khí chính xác', 'subheading' => 'Giao đúng hẹn', 'cta_label' => 'Nhận báo giá', 'cta_url' => '/bao-gia']],
+        ['type' => 'hero_slider', 'props' => ['slides' => [['heading' => 'Máy phay 5 trục', 'subheading' => 'Dung sai nhỏ'], ['heading' => 'Tiện CNC', 'cta_label' => 'Xem máy', 'cta_url' => '/may']]]],
+        ['type' => 'page_header', 'props' => ['title' => 'Giới thiệu công ty', 'subtitle' => 'Thiết kế, chế tạo đồ gá và gia công CNC']],
+        ['type' => 'about', 'props' => ['heading' => 'Về chúng tôi', 'paragraphs' => ['Xưởng cơ khí chính xác phục vụ các nhà máy phía Bắc.']]],
+        ['type' => 'team', 'props' => ['heading' => 'Đội ngũ', 'members' => [['name' => 'Nguyễn Lan', 'role' => 'Kỹ sư'], ['name' => 'Trần Minh', 'role' => 'Quản đốc']]]],
+        ['type' => 'testimonial', 'props' => ['heading' => 'Khách nói', 'items' => [['quote' => 'Giao đúng hẹn, đúng bản vẽ.', 'name' => 'Anh Hải']]]],
+        ['type' => 'pricing', 'props' => ['heading' => 'Bảng giá', 'plans' => [
+            ['name' => 'Gói lẻ', 'features' => "Một chi tiết\nBáo giá trong ngày", 'cta_label' => 'Chọn gói', 'cta_url' => '/lien-he'], ['name' => 'Gói lô', 'price' => 500000],
+        ]]],
+        ['type' => 'hero', 'disabled' => true, 'props' => ['heading' => 'Băng đang ẩn']],
+    ];
+    $adds = app(Tenancy::class)->enter(1, function () use ($owner, $addBlocks): Entry {
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Thêm trên trang', 'slug' => 'them-tren-trang', 'status' => 'draft', 'body' => ['blocks' => $addBlocks]]);
+
+        return $entry;
+    });
+    app('livewire')->flushState();
+    file_put_contents($dir.'/editor-add.html', $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$adds->ulid.'/edit?builder=1')->assertOk()->getContent());
+    app('livewire')->flushState();
+    file_put_contents($dir.'/editor-builder-frame-'.$adds->ulid.'.html', $this->actingAs($owner)->post('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$adds->ulid.'/builder-preview', [
+        'locale' => 'vi', 'title' => 'Thêm trên trang', 'blocks' => json_encode($addBlocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'nonce' => str_repeat('0', 32),
+    ])->assertOk()->getContent());
     // the post and its category are for these two screens only
     app(Tenancy::class)->enter(1, function () use ($typeCategory, $typePost): void {
         $typePost->taxonomies()->detach();
@@ -844,6 +947,51 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
     }
 
+    // «Điều phối AI»: no provider yet, then the starting catalog with a month of cost (the shared connection's,
+    // a provider's and what the split cannot place): each tab, and figures that did not load
+    $aiConsoleWipe = fn () => DB::connection('pgsql_admin')->statement('truncate ai_usage_holds, ai_usage_events, ai_usage_monthly, ai_usage_daily, ai_eval_runs, ai_task_routes, ai_model_prices, ai_model_channels, ai_models, ai_provider_keys, ai_providers restart identity cascade');
+    $aiConsoleShot = function (string $name, string $tab, string $expect) use ($dir, $platform, $top): void {
+        $this->flushSession();
+        $html = $this->actingAs($top)->get($platform.'/ai'.($tab === AiConsoleAccess::OVERVIEW ? '' : '?tab='.$tab))->assertOk()->getContent();
+        expect($html)->toContain(e(__($expect)));
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    };
+    $aiConsoleWipe();
+    $aiConsoleShot('ai-console-empty', AiConsoleAccess::OVERVIEW, 'admin.aic.empty_title');
+    $this->seed(AiCatalogSeeder::class);
+    $aiConsoleChannel = AiModelChannel::query()->where('model_ref', 'claude-haiku-4-5-20251001')->sole();
+    foreach ([$aiConsoleChannel->model_id, AiModelChannel::query()->where('model_ref', 'gemini-3.6-flash')->sole()->model_id] as $i => $modelId) {
+        AiTaskRoute::query()->create(['task' => 'translate', 'position' => $i + 1, 'model_id' => $modelId, 'params' => ['max_tokens' => 1000]]);
+    }
+    $aiConsoleMonth = CarbonImmutable::now(AiQuotaBook::TIMEZONE)->startOfMonth()->toDateString();
+    DB::connection('pgsql_admin')->table('ai_usage_monthly')->insert(['tenant_id' => 1, 'period' => $aiConsoleMonth, 'cost_micro_usd' => 2_000_000, 'calls' => 3, 'created_at' => now(), 'updated_at' => now()]);
+    foreach ([[AiQuotaBook::ENV_CHANNEL, 'translate', 1_200_000], [$aiConsoleChannel->id, 'seo_pair', 300_000]] as [$channelId, $task, $micro]) {
+        DB::connection('pgsql_admin')->table('ai_usage_daily')->insert(['day' => $aiConsoleMonth, 'channel_id' => $channelId, 'task' => $task, 'stripe' => 0, 'calls' => 1, 'cost_micro_usd' => $micro]);
+    }
+    $aiConsoleShot('ai-console', AiConsoleAccess::OVERVIEW, 'admin.aic.split_rest');
+    $aiConsoleShot('ai-console-providers', AiConsoleAccess::PROVIDERS, 'admin.aic.keys_note');
+    $aiConsoleShot('ai-console-models', AiConsoleAccess::MODELS, 'admin.aic.price_note');
+    $aiConsoleShot('ai-console-routes', AiConsoleAccess::ROUTES, 'admin.aic.no_eval');
+    $aiConsoleShot('ai-console-log-empty', AiConsoleAccess::LOG, 'admin.aic.log_none');
+    DB::connection('pgsql_admin')->statement('select public.ai_usage_months_ensure()');
+    foreach (['ok', 'fallback', 'failed', 'refused', 'skipped', ...array_fill(0, 18, 'ok')] as $i => $status) {
+        DB::connection('pgsql_admin')->table('ai_usage_events')->insert([
+            'ulid' => str_pad((string) $i, 26, '0', STR_PAD_LEFT), 'site_id' => 1, 'tenant_id' => 1, 'request_ulid' => str_pad((string) $i, 26, '0', STR_PAD_LEFT),
+            'attempt' => 1, 'task' => $i % 2 === 0 ? 'translate' : 'image_generate', 'channel_id' => $i % 3 === 0 ? 0 : $aiConsoleChannel->id, 'status' => $status,
+            'book' => $i % 2 === 0 ? 'words' : 'images', 'units_charged' => $status === 'ok' ? 2 : 0, 'cost_micro_usd' => 6_200, 'latency_ms' => 2_100, 'created_at' => now()->subSeconds($i),
+        ]);
+    }
+    $aiConsoleShot('ai-console-log', AiConsoleAccess::LOG, 'admin.aic.log_cost');
+    $aiConsoleFails = true;
+    DB::connection()->beforeExecuting(function (string $query, array $bindings) use (&$aiConsoleFails): void {
+        if ($aiConsoleFails && str_contains($query, 'ai_usage_monthly')) {
+            throw new QueryException('pgsql', $query, $bindings, new PDOException('server closed the connection'));
+        }
+    });
+    $aiConsoleShot('ai-console-error', AiConsoleAccess::OVERVIEW, 'admin.aic.error_title');
+    $aiConsoleFails = false;
+    $aiConsoleWipe();
+
     // «Nhân sự vận hành»: only yourself, then with people and invitations, nobody matching, what another
     // operator reads, each dialog and the undo message; then the invitation page's roads
     $people = DB::connection('pgsql_admin')->table('model_has_roles')->where('site_id', PermissionRegistry::PLATFORM_TEAM_ID)->where('model_id', '<>', $top->id);
@@ -1077,6 +1225,62 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($top)->get($platform.'/settings/email')->assertOk()->getContent();
     expect($html)->toContain('id="platform-sidebar"')->not->toContain('id="admin-sidebar"');
     file_put_contents($dir.'/system-email.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    // the console's «Tổng quan»: names waiting, failing and stopped beside the system email not set up; nothing
+    // to do; a platform with no customer; every part refused by the database
+    $admin = DB::connection('pgsql_admin');
+    $mailKept = $admin->table('platform_settings')->where('group_name', 'email')->get()->map(fn (object $row): array => (array) $row)->all();
+    $overviewShot = function (string $name) use ($dir, $platform, $top): string {
+        Cache::forget('admin:overview:domains:v1');
+        Cache::forget('admin:overview:near:v1');
+        $this->flushSession();
+        $html = (string) $this->actingAs($top)->get($platform.'/')->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+
+        return $html;
+    };
+    $admin->table('platform_settings')->where('group_name', 'email')->delete();
+    $names = [];
+    foreach (['cho-tro.example' => [null, null, 2], 'dang-hong.example' => [40, 3, 40], 'da-ngung.example' => [null, 31, 60]] as $host => [$verified, $failing, $made]) {
+        $site = $admin->table('sites')->insertGetId(['ulid' => (string) Str::ulid(), 'tenant_id' => $admin->table('tenants')->min('id'), 'code' => 'zv'.str_pad((string) $made, 4, '0'),
+            'name' => 'Website '.$host, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+        $names[] = $site;
+        $admin->table('domains')->insert(['site_id' => $site, 'hostname' => $host, 'kind' => 'custom', 'is_primary' => true, 'created_at' => now()->subDays($made), 'updated_at' => now(),
+            'verified_at' => $verified === null ? null : now()->subDays($verified), 'failing_since' => $failing === null ? null : now()->subDays($failing)]);
+    }
+    foreach ([['media.storage_mb', 1650, 2000], ['locales.max', 4, 5], ['custom_domains.max', 2, 2]] as $i => [$key, $used, $limit]) {
+        $admin->table('site_near_limits')->insert(['site_id' => $names[$i], 'feature_key' => $key, 'used' => $used, 'limit_value' => $limit]);
+    }
+    expect($overviewShot('overview'))->toContain('data-ov-group="wait"')->toContain('data-ov-group="broken"')->toContain('data-ov-group="stopped"')->toContain('data-ov-group="near"')->toContain('data-ov-group="mail"');
+    // more websites near a limit than one group lists, a very long name among them
+    for ($i = 1; $i <= 24; $i++) {
+        $site = $admin->table('sites')->insertGetId(['ulid' => (string) Str::ulid(), 'tenant_id' => $admin->table('tenants')->min('id'), 'code' => 'zn'.str_pad((string) $i, 4, '0', STR_PAD_LEFT),
+            'name' => $i === 24 ? 'Hoàng Long Miền Trung — Thiết bị công nghiệp, vật tư kỹ thuật và dịch vụ bảo trì nhà xưởng' : 'Website '.$i, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+        $names[] = $site;
+        $admin->table('site_near_limits')->insert(['site_id' => $site, 'feature_key' => 'media.storage_mb', 'used' => 1600 + 20 * $i, 'limit_value' => 2000]);
+    }
+    expect($overviewShot('overview-near-many'))->toContain('data-ov-group="near"')->toContain('Hoàng Long Miền Trung');
+    $admin->table('sites')->whereIn('id', $names)->delete();
+    $ownNames = $admin->table('domains')->where('kind', 'custom')->get()->map(fn (object $row): array => (array) $row)->all();
+    $admin->table('domains')->where('kind', 'custom')->delete();
+    app(PlatformSettings::class)->put('email', 'config', ['provider' => 'gmail', 'method' => 'oauth', 'oauth' => ['provider' => 'google', 'refresh_token' => 'preview']]);
+    expect($overviewShot('overview-ok'))->toContain(__('admin.overview.all_ok'));
+    $admin->table('domains')->insert($ownNames);
+    $admin->table('platform_settings')->where('group_name', 'email')->delete();
+    $admin->table('platform_settings')->insert($mailKept);
+    Cache::put('admin:customers:base-counts:v1', ['all' => 0, 'active' => 0, 'suspended' => 0], 30);
+    expect($overviewShot('overview-empty'))->toContain(__('admin.overview.empty_title'));
+    Cache::forget('admin:customers:base-counts:v1');
+    app()->instance(BoundedRead::class, new class extends BoundedRead
+    {
+        public function run(Closure $read, int $milliseconds = 3000): mixed
+        {
+            throw new QueryException('pgsql', 'select 1', [], new PDOException('stopped'));
+        }
+    });
+    expect($overviewShot('overview-error'))->toContain(__('admin.overview.error_title'));
+    app()->forgetInstance(BoundedRead::class);
+    Cache::forget('admin:overview:domains:v1');
+    Cache::forget('admin:overview:near:v1');
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/social')->assertOk()->getContent();
     expect($html)->toContain(e(__('admin.sl.providers_site')));
@@ -1170,6 +1374,56 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     DB::connection('pgsql_admin')->table('plans')->where('id', $puPlan)->delete();
     resetAiLedger();
     config(['ai.providers.anthropic.key' => null]);
+    // the post writer's panel, open over a page: the brief, no writer in the plan, the outline, a post being
+    // written, one written out, and one that stopped at a fault
+    config(['ai.providers.anthropic.key' => 'preview-only', 'bs-ai.write_post.enabled' => true]);
+    $awBrief = new PostBrief(kind: PostKind::Guide, audience: PostAudience::Retail, tone: PostTone::Professional, length: PostLength::Medium, topic: 'Cách chọn thép làm khung nhà xưởng', language: 'vi');
+    $awOutline = new PostOutline([
+        new PostOutlineRow('Tóm tắt nhanh', '', [], 60, PostExtra::Summary),
+        new PostOutlineRow('Vì sao nên chọn thép hình cho nhịp lớn?', 'Thép hình hợp với nhịp nào?', ['Khả năng chịu tải', 'Giá theo tấn'], 220),
+        new PostOutlineRow('Bảng so sánh', '', [], 120, PostExtra::Table),
+    ]);
+    $awTexts = [
+        new WrittenSection([new PostBlock(PostBlockKind::Summary, items: ['Thép hình hợp với nhịp trên 18 m.', 'Thép hộp nhẹ và rẻ hơn cho nhà xưởng nhỏ.'])], []),
+        new WrittenSection([new PostBlock(PostBlockKind::Definition, 'Thép hình giữ độ cứng trên nhịp dài nên khung ít võng.'), new PostBlock(PostBlockKind::Paragraph, 'Giá khoảng 18.500 đồng mỗi kg, tùy mác thép.')], [new PostFigure(FigureKind::Price, '18.500 đồng', 1)]),
+        new WrittenSection([new PostBlock(PostBlockKind::Table, head: ['Loại', 'Nhịp', 'Bảo trì'], rows: [['Thép hình', 'Trên 18 m', '5 năm'], ['Thép hộp', 'Dưới 12 m', '3 năm']])], []),
+    ];
+    $awShot = function (string $state, string $mark, ?AiPostDraftStatus $status = null, int $written = 0) use ($dir, $owner, $awBrief, $awOutline, $awTexts): void {
+        DB::connection('pgsql_admin')->table('ai_post_drafts')->delete();
+        DB::connection('pgsql_admin')->table('site_features')->upsert([['site_id' => 1, 'feature_key' => 'ai.write_post', 'value' => json_encode($state !== 'plan'), 'created_at' => now(), 'updated_at' => now()]], ['site_id', 'feature_key'], ['value', 'updated_at']);
+        app()->forgetScopedInstances();
+        $this->flushSession();
+        $page = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content')->assertOk()->getContent();
+        $panel = app(Tenancy::class)->enter(1, function () use ($owner, $status, $written, $awBrief, $awOutline, $awTexts): string {
+            if ($status !== null) {
+                $outline = $awOutline->toStorage();
+                (new AiPostDraft(['ulid' => (string) Str::ulid(), 'site_id' => 1, 'user_id' => $owner->id, 'entry_id' => null, 'locale' => 'vi']))->put([
+                    'status' => $status, 'run' => 1, 'step' => $written < 3 ? 'row:'.$written : 'finish', 'step_started_at' => $status->isActive() ? now()->toImmutable() : null,
+                    'error_code' => $status === AiPostDraftStatus::Failed ? 'answer' : null, 'words_charged' => 120 + $written * 700, 'brief' => $awBrief->toStorage(),
+                    'outline_written' => ['outline' => $outline, 'to_read' => []], 'outline' => $outline,
+                    'sections' => array_map(static fn (WrittenSection $text): array => $text->toStorage(), array_slice($awTexts, 0, $written)),
+                    'finish' => $written < 3 ? null : (new WrittenFinish(['Chọn thép làm khung nhà xưởng: 5 điều cần biết', 'Thép hình hay thép hộp?', 'Khung nhà xưởng bền 30 năm'], 'So sánh thép hình và thép hộp theo nhịp, giá và bảo trì.'))->toStorage(),
+                ]);
+            }
+            $screen = Livewire::actingAs($owner)->test(AiPostWriter::class, ['ulid' => null, 'locale' => 'vi', 'title' => 'Cách chọn thép làm khung nhà xưởng', 'category' => null, 'filled' => []])->call('open');
+            $screen = $status === null ? $screen : $screen->call('resumeDraft');
+            $snapshot = (fn () => $this->lastState->getSnapshot())->call($screen);
+
+            return (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $screen->html(), 1);
+        });
+        expect($panel)->toContain($mark);
+        file_put_contents($dir.'/ai-writer-'.$state.'.html', str_replace('</main>', $panel.'</main>', $page));
+    };
+    $awShot('brief', 'id="aw-topic"');
+    $awShot('plan', 'data-aw-card="plan"');
+    $awShot('outline', 'data-aw-row', AiPostDraftStatus::Outlined);
+    $awShot('writing', 'data-aw-state="writing"', AiPostDraftStatus::Writing, 2);
+    $awShot('done', 'data-aw-main', AiPostDraftStatus::Done, 3);
+    $awShot('fault', 'data-aw-state="fault"', AiPostDraftStatus::Failed, 1);
+    DB::connection('pgsql_admin')->table('ai_post_drafts')->delete();
+    DB::connection('pgsql_admin')->table('site_features')->where('feature_key', 'ai.write_post')->delete();
+    app()->forgetScopedInstances();
+    config(['ai.providers.anthropic.key' => null, 'bs-ai.write_post.enabled' => false]);
     // «Email» → «Nhà cung cấp khác»: «Chọn dịch vụ» on SendGrid not set up yet, then Amazon SES with
     // its key saved and checked (with two notice addresses); then a signed-in Google mailbox, whose
     // sending address is locked
@@ -1532,6 +1786,9 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // and Google Analytics 4 connected, so its «Gửi sự kiện thử» is drawn
     app(Tenancy::class)->enter(1, function (): void {
         SiteIntegration::query()->updateOrCreate(['provider' => 'ga4'], ['enabled' => true, 'public_id' => 'G-8XY2AVML7Q', 'load_strategy' => 'idle']);
+        // both live chats: the second one's row says that only one shows
+        SiteIntegration::query()->updateOrCreate(['provider' => 'tawk'], ['enabled' => true, 'public_id' => '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', 'load_strategy' => 'facade']);
+        SiteIntegration::query()->updateOrCreate(['provider' => 'zalo_oa'], ['enabled' => true, 'public_id' => '1234567890', 'load_strategy' => 'facade']);
         SiteSetting::query()->updateOrCreate(['group_name' => 'tracking', 'key' => 'config'], ['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]);
     });
     // first on a plan without the tools (the saved ones paused, «Xem gói nâng cấp» for the owner), then with them
@@ -1560,7 +1817,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     try {
         $this->flushSession();
         $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
-        expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"', 'data-int-policy-note');
+        expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"', 'data-int-policy-note', 'data-int-chat="both"');
         file_put_contents($dir.'/integrations.html', $html);
     } finally {
         app(Tenancy::class)->enter(1, fn () => $privacy->forceDelete());
@@ -2691,6 +2948,33 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($viewer)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/catalog/'.$filed.'/edit')->assertOk()->getContent();
     expect($html)->toContain('data-state="readonly"', 'ped-strip')->not->toContain('wire:click="publish"');
     file_put_contents($dir.'/product-editor-readonly.html', $html);
+    // The product list, the editor and the news section's categories on a plan that gives neither products
+    // nor the news section: the «Chỉ xem» strip, for the owner. The website's own values are put back.
+    app('auth')->forgetGuards();
+    $this->flushSession();
+    config(['tenancy.writes_by_plan' => true]);
+    $features = ['module.catalog', 'sections.news'];
+    $before = app(Tenancy::class)->enter(1, fn (): array => SiteFeature::query()->whereIn('feature_key', $features)->pluck('value', 'feature_key')->all());
+    app(Tenancy::class)->enter(1, function () use ($features): void {
+        foreach ($features as $feature) {
+            SiteFeature::query()->updateOrCreate(['feature_key' => $feature], ['value' => false]);
+        }
+    });
+    foreach (['product-list-plan' => '/admin/catalog', 'product-editor-plan' => '/admin/catalog/'.$filed.'/edit', 'categories-plan' => '/admin/taxonomies?section=posts'] as $name => $path) {
+        app()->forgetScopedInstances();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        expect($html)->toContain('data-read-only-strip');
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    app(Tenancy::class)->enter(1, function () use ($features, $before): void {
+        foreach ($features as $feature) {
+            array_key_exists($feature, $before)
+                ? SiteFeature::query()->updateOrCreate(['feature_key' => $feature], ['value' => $before[$feature]])
+                : SiteFeature::query()->where('feature_key', $feature)->delete();
+        }
+    });
+    config(['tenancy.writes_by_plan' => false]);
+    app()->forgetScopedInstances();
     app('auth')->forgetGuards();
     $this->flushSession();
     $html = $this->get('http://'.ADMIN_PREVIEW_HOST.'/admin/session-expired')->assertOk()->getContent();
@@ -3080,6 +3364,45 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
+    // The posts list and its Trash, a post, the pages list at the plan's number of pages and the approval
+    // inbox, as a plan that gives neither the news section nor another page shows them: for the owner.
+    config(['tenancy.writes_by_plan' => true]);
+    app('auth')->forgetGuards();
+    $this->flushSession();
+    [$newsPost, $newsWaiting] = app(Tenancy::class)->enter(1, function () use ($owner): array {
+        SiteFeature::query()->updateOrCreate(['feature_key' => 'sections.news'], ['value' => false]);
+        SiteFeature::query()->updateOrCreate(['feature_key' => 'site.pages_max'], ['value' => 1]);
+        app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true);
+        $category = ContentSection::query()->where('key', 'posts')->firstOrFail()->taxonomy_id;
+        $written = [];
+        foreach (['published' => 'Bài đã đăng', 'pending' => 'Bài đang chờ duyệt'] as $status => $title) {
+            $post = Entry::query()->create(['type' => 'post', 'status' => $status, 'workflow_state' => $status, 'author_id' => $owner->id, 'meta' => [], 'published_at' => $status === 'published' ? now()->subDay() : null]);
+            $post->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => 'bai-chi-xem-'.$status, 'status' => $status === 'published' ? 'published' : 'draft', 'body' => ['blocks' => []]]);
+            $post->assignCategories([(int) $category]);
+            $written[] = $post->ulid;
+        }
+
+        return $written;
+    });
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => [], 'deleted_at' => now()->subHour()])
+        ->assignCategories([(int) ContentSection::query()->where('key', 'posts')->firstOrFail()->taxonomy_id]));
+    foreach ([
+        'posts-plan' => '/admin/content?section=posts',
+        'posts-trash-plan' => '/admin/content?section=posts&tab=trash',
+        'pages-plan-full' => '/admin/content',
+        'post-editor-plan' => '/admin/content/'.$newsPost.'/edit',
+    ] as $name => $path) {
+        app()->forgetScopedInstances();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        expect($html)->toContain('data-read-only-strip');
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    app()->forgetScopedInstances();
+    $reviewPage = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/review?tab=queue')->assertOk()->getContent();
+    $inbox = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($owner)->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $newsWaiting)));
+    expect($inbox)->toContain('data-inbox-read-only');
+    file_put_contents($dir.'/review-inbox-plan.html', $swap($reviewPage, $inbox, 'app\\.modules\\.admin\\.livewire\\.entries\\.review-inbox'));
+    config(['tenancy.writes_by_plan' => false]);
 
     // «Văn bản», switched on last so that no screen above has it in its menu: the list with every state of
     // validity, a draft with no day issued and a long title, and the screen of its types.
@@ -3121,6 +3444,57 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
         expect($html)->toContain(...$shown);
         file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+
+    // A document in the post editor: its facts with a main file and two annexes (one with a long name); a
+    // publish stopped with what is missing named; a number another document has; and the cards only read, in
+    // a language that is not the website's default.
+    [$document, $unfinished] = app(Tenancy::class)->enter(1, function () use ($owner): array {
+        $files = [];
+        foreach ([
+            ['quyet-dinh-15-2026-qd-ubnd', 'application/pdf', 2_450_000],
+            ['phu-luc-1-danh-muc-chat-thai-cong-nghiep-phai-thu-gom-va-phan-loai-tai-nguon-tren-dia-ban-thanh-pho-ha-noi-giai-doan-2026-2030', 'application/pdf', 780_000],
+            ['phu-luc-2-ban-do-diem-tap-ket', 'image/png', 1_200_000],
+        ] as [$slug, $mime, $size]) {
+            $ending = $mime === 'image/png' ? '.png' : '.pdf';
+            $hash = hash('sha256', 'legal-document-'.$slug);
+            $files[] = Media::query()->create(['collection' => 'library', 'slug' => $slug, 'hash' => $hash, 'original_filename' => $slug.$ending,
+                'storage_key' => 's/library/'.$slug.'-'.substr($hash, 0, 12).$ending, 'disk' => 'r2', 'mime' => $mime, 'size' => $size])->ulid;
+        }
+        $ofNumber = fn (string $number): Entry => Entry::query()->whereKey(LegalDocumentDetail::query()->where('doc_number', $number)->value('entry_id'))->firstOrFail();
+        $document = $ofNumber('08/2026/QĐ-CT');   // in force from a day still to come
+        app(LegalDocumentFiles::class)->sync($document, $files, $owner);
+        $document->translations()->create(['locale' => 'en', 'title' => 'Working rules of the office departments', 'slug' => 'office-working-rules', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        return [$document, Entry::query()->whereHas('translations', fn ($t) => $t->where('slug', 'van-ban-7'))->firstOrFail()];
+    });
+    $documentPage = function (Entry $entry, string $query = '') use ($owner): string {
+        $this->flushSession();
+        app('livewire')->flushState();
+
+        return (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$entry->ulid.'/edit'.$query)->assertOk()->getContent();
+    };
+    $html = $documentPage($document);
+    expect($html)->toContain('data-legal-facts', trim((string) json_encode('08/2026/QĐ-CT'), '"'), 'phu-luc-2-ban-do-diem-tap-ket', e(__('legal_documents.ed.add_annex')))->not->toContain('id="entry-cover-h"');
+    file_put_contents($dir.'/legal-document-editor.html', $html);
+    $readOnly = $documentPage($document, '?locale=en');
+    expect($readOnly)->toContain('data-legal-facts', 'id="entry-legal-ro"')->not->toContain('id="entry-legal-add"');
+    file_put_contents($dir.'/legal-document-editor-read.html', $readOnly);
+    $html = $documentPage($unfinished);
+    $documentForm = fn (): Testable => Livewire::actingAs($owner)->test(App\Modules\Admin\Livewire\Entries\Editor::class, ['ulid' => $unfinished->ulid]);
+    foreach ([
+        'legal-document-editor-missing' => ['id="entry-legal-miss"', fn () => $documentForm()->call('publish')],
+        'legal-document-editor-newer' => ['id="entry-legal-newer"', function () use ($documentForm, $unfinished, $owner) {
+            $form = $documentForm();
+            app(SaveLegalDocument::class)->handle($unfinished->fresh(), new LegalDocumentData('07/2026/TB', null, 'Phòng Hành chính', null, LegalDocumentValidity::InForce), $owner);
+
+            return $form->set('legalIssuer', 'Ban Giám đốc')->call('save');
+        }],
+        'legal-document-editor-duplicate' => ['id="entry-legal-dup"', fn () => $documentForm()->set('legalNumber', '08/2026/QĐ-CT')->set('legalIssued', '2026-02-10')->set('legalIssuer', 'Công ty Demo')->call('save')],
+    ] as $name => [$shown, $state]) {
+        $part = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($state()));
+        expect($part)->toContain($shown);
+        file_put_contents($dir.'/'.$name.'.html', $swap($html, $part, 'admin\\.entries\\.editor'));
     }
 
     // a floor, not the exact number: branches that each add a screen do not all have to edit this line

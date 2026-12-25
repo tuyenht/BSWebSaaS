@@ -12,6 +12,7 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\FormDraft;
@@ -420,8 +421,7 @@ final class DashboardReader
             return ['rows' => [], 'listed' => 0];
         }
 
-        $actors = User::query()->whereIn('id', array_values(array_unique(array_filter(array_map(fn (array $pair): ?int => $pair[1]['actor_id'], $back)))))
-            ->pluck('name', 'id');
+        $actors = SitePersonName::named(array_map(fn (array $pair): ?int => $pair[1]['actor_id'], $back), app(CurrentSite::class)->id());
 
         // the categories the draft tile counts (inList(): the section's own and those below it)
         $branch = null;
@@ -441,7 +441,7 @@ final class DashboardReader
                 'ulid' => $entry->ulid,
                 'title' => $this->title($entry),
                 'reason' => trim((string) $move['note']),
-                'by' => $move['actor_id'] !== null ? Cast::string($actors->get($move['actor_id'])) : '',
+                'by' => $actors[$move['actor_id'] ?? 0] ?? '',
                 'at' => $move['at'],
                 'url' => route('admin.entries.edit', ['ulid' => $entry->ulid]),
             ];
@@ -496,7 +496,7 @@ final class DashboardReader
 
         return [
             'translations' => fn (Relation $q) => $q->where('locale', $locale)->select(['id', 'entry_id', 'site_id', 'locale', 'title']),
-            'author:id,name',
+            'author' => SitePersonName::load(app(CurrentSite::class)->id()),
             'taxonomies' => static function (Relation $primary): void {
                 if ($primary instanceof BelongsToMany) {
                     $primary->wherePivot('position', 0)->select(['taxonomies.id', 'taxonomies.site_id', 'taxonomies.parent_id', 'taxonomies.vocabulary', 'taxonomies.path']);
@@ -518,7 +518,6 @@ final class DashboardReader
         $rows = [];
         foreach ($entries as $entry) {
             $section = $entry->type === 'page' ? 'pages' : ($resolver->forEntry($entry)['key'] ?? null);
-            $author = $entry->author;
             $edit = Gate::forUser($user)->allows('update', $entry);
             $rows[] = [
                 'ulid' => $entry->ulid,
@@ -527,7 +526,7 @@ final class DashboardReader
                 'status' => (string) $entry->status,
                 'stage' => $section !== null ? ($stages[$section][(string) $entry->workflow_state] ?? null) : null,
                 'section' => $section !== null ? ($sections[$section] ?? '') : '',
-                'author' => $author instanceof User ? $author->name : '',
+                'author' => SitePersonName::orLeft($entry->author) ?? '',
                 'updated_at' => $entry->updated_at,
                 'published_at' => $entry->published_at,
                 'edit' => $edit,

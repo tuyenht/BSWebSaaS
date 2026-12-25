@@ -299,7 +299,7 @@
         {{-- Picker: none or a template, with its step map. A bottom sheet below 600px. --}}
         <div wire:ignore.self x-show="pick !== null" style="display: none" class="fixed inset-0 z-90 flex items-end justify-center min-[600px]:items-center min-[600px]:p-4">
             <div class="absolute inset-0 bg-gray-900/45" x-on:click="closePick()"></div>
-            <div wire:ignore.self x-show="pick !== null" x-trap="pick !== null"
+            <div wire:ignore.self x-show="pick !== null" x-trap="$drawn(pick !== null)"
                  role="dialog" aria-modal="true" aria-labelledby="wf-pick-title"
                  class="relative flex max-h-[92dvh] w-full flex-col rounded-t-xl bg-surface shadow-lg min-[600px]:max-h-[calc(100dvh-2rem)] min-[600px]:max-w-190 min-[600px]:rounded-md">
                 <div class="flex items-center gap-2.5 border-b border-border px-4 py-2">
@@ -468,7 +468,7 @@
             @php $tk = Js::from($tpl['key']); $upId = 'wf-up-title-'.$tpl['key']; @endphp
             <div wire:ignore.self x-show="up === {{ $tk }}" style="display: none" class="fixed inset-0 z-90 flex items-end justify-center min-[600px]:items-center min-[600px]:p-4">
                 <div class="absolute inset-0 bg-gray-900/45" x-on:click="up = null"></div>
-                <div wire:ignore.self x-show="up === {{ $tk }}" x-trap="up === {{ $tk }}"
+                <div wire:ignore.self x-show="up === {{ $tk }}" x-trap="$drawn(up === {{ $tk }})"
                      role="dialog" aria-modal="true" aria-labelledby="{{ $upId }}"
                      class="relative flex max-h-[92dvh] w-full flex-col rounded-t-xl bg-surface shadow-lg min-[600px]:max-h-[calc(100dvh-2rem)] min-[600px]:max-w-110 min-[600px]:rounded-md">
                     <div class="flex min-h-0 flex-1 flex-col gap-3.5 overflow-auto px-5 pt-5.5 pb-1.5">
@@ -497,7 +497,7 @@
     {{-- A question before a pick or a switch that moves waiting posts --}}
     <div wire:ignore.self x-show="confirm !== null" style="display: none" class="fixed inset-0 z-90 flex items-end justify-center min-[600px]:items-center min-[600px]:p-4">
         <div class="absolute inset-0 bg-gray-900/45" x-on:click="confirm = null"></div>
-        <div wire:ignore.self x-show="confirm !== null" x-trap="confirm !== null"
+        <div wire:ignore.self x-show="confirm !== null" x-trap="$drawn(confirm !== null)"
              role="alertdialog" aria-modal="true" aria-labelledby="wf-cf-title" aria-describedby="wf-cf-text"
              class="relative flex max-h-[92dvh] w-full flex-col rounded-t-xl bg-surface shadow-lg min-[600px]:max-h-[calc(100dvh-2rem)] min-[600px]:max-w-110 min-[600px]:rounded-md">
             <div class="flex min-h-0 flex-1 flex-col items-center gap-3.5 overflow-auto px-5 pt-6 pb-2 text-center">
@@ -517,7 +517,7 @@
     {{-- Leaving with staged changes (links inside the admin open in place) --}}
     <div wire:ignore.self x-show="leave !== null" style="display: none" class="fixed inset-0 z-90 flex items-end justify-center min-[600px]:items-center min-[600px]:p-4">
         <div class="absolute inset-0 bg-gray-900/45" x-on:click="leave = null"></div>
-        <div wire:ignore.self x-show="leave !== null" x-trap="leave !== null"
+        <div wire:ignore.self x-show="leave !== null" x-trap="$drawn(leave !== null)"
              role="alertdialog" aria-modal="true" aria-labelledby="wf-leave-title" aria-describedby="wf-leave-text"
              class="relative flex max-h-[92dvh] w-full flex-col rounded-t-xl bg-surface shadow-lg min-[600px]:max-h-[calc(100dvh-2rem)] min-[600px]:max-w-110 min-[600px]:rounded-md">
             <div class="flex min-h-0 flex-1 flex-col items-center gap-3.5 overflow-auto px-5 pt-6 pb-2 text-center">

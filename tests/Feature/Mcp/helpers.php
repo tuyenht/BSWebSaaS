@@ -170,6 +170,19 @@ function mcpDecide(string $key, string $decision = 'allow'): TestResponse
     return test()->post(mcpUrl('/mcp/oauth/authorize'), ['request' => $key, 'decision' => $decision]);
 }
 
+/** One of our stop screens: its own sentence (some share a title), no way onward and nothing written. */
+function mcpStopped(TestResponse $answer, string $why, int $status): void
+{
+    $answer->assertStatus($status)
+        ->assertSee(__('mcp.stop.'.$why.'.title'))->assertSee(__('mcp.close'))
+        ->assertDontSee('name="decision"', false)->assertDontSee('data-next', false)
+        ->assertHeaderMissing('Location');
+    foreach (preg_split('/:(?:website|host)\b/', __('mcp.stop.'.$why.'.text')) ?: [] as $part) {
+        $answer->assertSee(trim($part));
+    }
+    expect(DB::table('oauth_auth_codes')->count())->toBe(0);
+}
+
 /** Where the finished screen sends the browser. */
 function mcpNext(TestResponse $done): string
 {
