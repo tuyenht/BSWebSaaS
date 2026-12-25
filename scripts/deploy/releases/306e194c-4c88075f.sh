@@ -45,8 +45,9 @@
 #   - The list a button chooses its page from holds only pages visitors can open. A button that leads elsewhere keeps its link.
 #   - A page left open while its website is paused says so in a box and keeps what was typed.
 #   - After a save, three editors (plan, shared block, category blocks) no longer ask about unsaved changes on the way out.
-#   - «Gói & mức dùng»: the website's own people who may open the page can send a request for more AI words, «Liên hệ để mua thêm». It is real at once: the platform's
-#     staff get a notice. They answer it on the new tab «Yêu cầu mua thêm» of the console's page about AI.
+#   - «Gói & mức dùng»: the website's own people who may open the page can send a request for more AI words, «Liên hệ để mua
+#     thêm». It is real at once: the platform's staff get a notice. They answer it on the new tab «Yêu cầu mua thêm» of the
+#     console's page about AI.
 #   - «Thanh toán & hóa đơn» of a website: on the menu only for a website that has an order (none on prod, 25/12) or once
 #     customers may open one themselves.
 #
@@ -60,16 +61,17 @@
 #   Steps 0 and 5 stop when one of them is on, or when the settings file would switch one on at the reload. Step 8 reads them
 #   all again.
 #
-# Background work: two new kinds of job, a step of a run over a text and the save of a customer's invoice details. The
-#   first belongs to a part that is off; the second is queued only by staff who may answer for a website's billing, until
-#   customers may open orders themselves. No other queued class changes its stored form, so what the old code left in the queue is read by
-#   the new code.
+# Background work: two new kinds of job, a step of a run over a text and the save of a customer's invoice details. The first
+#   belongs to a part that is off; the second is queued only by staff who may answer for a website's billing, until customers
+#   may open orders themselves. No other queued class changes its stored form, so what the old code left in the queue is read
+#   by the new code.
 #
 # Rollback to 306e194c (code only; the table and the index stay), possible at any time, with one thing to look at FIRST:
-#   - On the old code a block «Giới thiệu (ảnh + chữ)» or «Văn bản (đơn giản)» shows NO text to visitors when its page was saved
-#     on the new code with any change to its blocks, whether that block was touched or not. The text stays stored, and going up again shows it, unless the page was saved on the old code meanwhile.
-#     Before the rollback an AI session counts these places and names the pages (REL_TEXT_SQL, read-only); who answers for the
-#     website then decides. This file counts them in step 0 and after the rollback.
+#   - On the old code a block «Giới thiệu (ảnh + chữ)» or «Văn bản (đơn giản)» shows NO text to visitors when its page was
+#     saved on the new code with any change to its blocks, whether that block was touched or not. The text stays stored, and
+#     going up again shows it, unless the page was saved on the old code meanwhile. Before the rollback an AI session counts
+#     these places and names the pages (REL_TEXT_SQL, read-only); who answers for the website then decides. This file counts
+#     them in step 0 and after the rollback.
 #   - A block of these two copied on the new code (a copy is kept for a day) and pasted on the old one has no text either.
 #   - A saved version with such a block, restored on the old code, shows no text either. The rollback counts such versions.
 #   - The shape and corners of a picture stay stored; the old code draws the usual ones.
