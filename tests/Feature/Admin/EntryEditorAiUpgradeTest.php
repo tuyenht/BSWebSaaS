@@ -764,7 +764,8 @@ it('shows the texts again once they are out of the form', function (Closure $out
 ]);
 
 it('says that a run ended while the box was closed only to somebody who had not seen its end, with its day when that is not today', function (): void {
-    $began = CarbonImmutable::now('Asia/Ho_Chi_Minh')->setTime(23, 30);
+    // yesterday's: a ulid made for a later moment than now leaves that moment on every ulid this process makes next
+    $began = CarbonImmutable::now('Asia/Ho_Chi_Minh')->subDay()->setTime(23, 30);
     $this->travelTo($began);
     $post = aubEntry();
     [$editor, $box] = aubDone($this->user, $post, ['polish']);
@@ -822,7 +823,7 @@ it('keeps the ticked jobs over a refused start, and begins with the safe ones ot
 it('prints the most a job run again costs in its button, and holds «Xong» while a text is kept or given back', function (): void {
     $this->ai->during = fn (string $job) => $job === 'intro' ? throw new TextEditorException(TextEditorFailure::Unusable) : null;
     [, $box] = aubDone($this->user, aubEntry(), ['intro', 'polish']);
-    $button = preg_match('~<button\b(?:[^<>"]|"[^"]*")*again\(\'intro\'\)(?:[^<>"]|"[^"]*")*>(.*?)</button>~s', $box->html(), $found) === 1 ? $found : ['', ''];
+    $button = preg_match('~<button\b(?:[^<>"]|"[^"]*")*"again\(\'intro\'\)"(?:[^<>"]|"[^"]*")*>(.*?)</button>~s', $box->html(), $found) === 1 ? $found : ['', ''];
     expect($button[1])->toContain(__('entries.upgrade_ai.again', ['most' => '180']))->and($button[0])->not->toContain('title=')
         ->and($box->html())->toContain('x-bind:disabled="sending || keeping > 0"')->not->toContain('wire:click="keep(');
 });
