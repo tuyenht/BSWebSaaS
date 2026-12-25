@@ -106,7 +106,7 @@ it('serves a live connection, and leaves no website open', function (): void {
         ->and($connection->scopes)->toBe(McpGrant::SCOPES)
         ->and(app(CurrentSite::class)->hasId())->toBeFalse()
         ->and(DB::transactionLevel())->toBe(0);
-    mcpCall($this->token, method: 'tools/list')->assertOk()->assertJsonPath('result.tools', []);
+    mcpCall($this->token, method: 'tools/list')->assertOk()->assertJsonPath('result.tools.*.name', ['get_website', 'list_imported']);
 });
 
 it('answers everything that is not a live connection of the website with the same bytes', function (Closure $call): void {

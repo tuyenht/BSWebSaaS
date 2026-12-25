@@ -99,6 +99,17 @@ final readonly class SiteDirectory
     }
 
     /**
+     * The verified host names of the current site, its primary first: the ones it may be served at.
+     *
+     * @return list<string>
+     */
+    public function verifiedHostsOfCurrent(CurrentSite $current): array
+    {
+        return Cast::strings(Domain::query()->where('site_id', $current->id())->whereNotNull('verified_at')
+            ->orderByDesc('is_primary')->orderBy('id')->pluck('hostname')->all());
+    }
+
+    /**
      * Whether $segment is the code of a website other than the current one: a live, trashed or
      * removed website (a removed website's code stays reserved and is never issued again).
      */
