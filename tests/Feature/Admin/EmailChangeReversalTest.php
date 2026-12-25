@@ -22,6 +22,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Passwords\PasswordBroker;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Hashing\HashManager;
 use Illuminate\Mail\Events\MessageSending;
@@ -547,6 +548,58 @@ it('takes the account back even when the device index cannot be read', function 
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'Valkey went away');
 });
 
+it('takes the account back when ending its sessions meets a lock conflict', function (?int $site): void {
+    Exceptions::fake();
+    $user = erMember();
+    $old = $user->email;
+    $token = erChange($user, erAddress());
+    $code = (string) Str::ulid();
+    AuditLog::query()->create([
+        'action' => SupportSessions::ENTERED, 'actor_id' => $user->id, 'actor_label' => $user->email,
+        'impersonator_id' => User::factory()->create()->id, 'impersonator_label' => 'Support desk', 'site_id' => 1,
+        'support_session_ulid' => $code, 'meta' => ['reason' => 'Nhờ xem giúp', 'minutes' => 30], 'created_at' => now()->subMinute(),
+    ]);
+    erDevice($user, ['site_id' => 1, 'session_ulid' => $code]);
+    $met = lockConflictOnce('insert into "audit_logs"', [SupportSessions::ENDED, $code]);
+
+    $use = fn (): ?EmailReversalResult => erReversals()->use($token);
+    $result = $site === null ? $use() : app(Tenancy::class)->enter($site, $use);
+
+    // the conflict undid its own savepoint alone; the new password signs those devices out by itself
+    expect($met())->toBeTrue()
+        ->and($result?->outcome)->toBe(EmailReversalOutcome::Restored)
+        ->and($user->fresh()->email)->toBe($old)
+        ->and(Hash::check('old-password-123', $user->fresh()->password))->toBeFalse()
+        ->and(erAuditMeta($user))->toHaveKey('devices_signed_out', null)
+        ->and(AuditLog::query()->where('action', SupportSessions::ENDED)->exists())->toBeFalse();
+    Exceptions::assertReported(DeadlockException::class);
+})->with(['on the console' => [null], 'on a website' => [1]]);
+
+it('takes nothing back when the connection is lost on the way', function (string $lostAt): void {
+    $user = erMember();
+    $token = erChange($user, erAddress());
+    foreach (range(1, 2) as $minutes) {
+        $code = (string) Str::ulid();
+        AuditLog::query()->create([
+            'action' => SupportSessions::ENTERED, 'actor_id' => $user->id, 'actor_label' => $user->email,
+            'impersonator_id' => User::factory()->create()->id, 'impersonator_label' => 'Nhân viên Hà', 'site_id' => 1,
+            'support_session_ulid' => $code, 'meta' => ['reason' => 'Nhờ xem giúp', 'minutes' => 30], 'created_at' => now()->subMinutes($minutes),
+        ]);
+        erDevice($user, ['site_id' => 1, 'session_ulid' => $code]);
+    }
+    $before = $user->fresh()->only(['email', 'password']);
+    $met = connectionLostOnce('insert into "audit_logs"', [$lostAt]);
+
+    expect(fn () => erReversals()->use($token))->toThrow(PDOException::class)
+        ->and($met())->toBeTrue()
+        ->and($user->fresh()->only(['email', 'password']))->toBe($before)
+        // nor is the end of the other support session on record
+        ->and(AuditLog::query()->whereIn('action', ['identity.email.reversed', SupportSessions::ENDED])->exists())->toBeFalse();
+})->with([
+    'while a support session is ended' => [SupportSessions::ENDED],
+    'while its line in the log is written' => ['identity.email.reversed'],
+]);
+
 it('drops the sign-in code, the reset links and the email change still waiting', function (): void {
     $user = erMember();
     $new = erAddress();
@@ -865,6 +918,7 @@ it('leaves one audit row, with no token, hash or new password in it', function (
         ->and($rows[0]->actor_label)->toBe($old)
         ->and(json_decode((string) $rows[0]->meta, true))->toMatchArray([
             'outcome' => 'restored', 'passkeys_removed' => 1, 'social_links_removed' => 0, 'authenticator_removed' => false, 'devices_signed_out' => 1,
+            'staff_invitations_accepted' => 0, 'website_invitations_accepted' => 0,
         ])
         ->and($text)->not->toContain($token)->not->toContain(hash('sha256', $token))
         ->and($text)->not->toContain((string) $result?->resetToken)->not->toContain($new);
@@ -893,7 +947,9 @@ it('sends the same number of statements however many passkeys, links, devices an
     };
 
     expect([$count(1), $count(6)])->toBe([$statements, $statements]);
-})->with(['the address goes back' => [false, 17], 'another account holds it' => [true, 16]]);
+    // three of them for the record: the staff's accepted invitations, the account's websites, and the return
+    // to the page's own website. Each website it is on, up to a fixed number, adds its own (SentInvitationsPageTest)
+})->with(['the address goes back' => [false, 21], 'another account holds it' => [true, 20]]);
 
 // ── the purge ────────────────────────────────────────────────────────────────
 

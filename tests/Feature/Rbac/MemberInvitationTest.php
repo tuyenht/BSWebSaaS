@@ -1,6 +1,8 @@
 <?php
 
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Rbac\Actions\AcceptInvitation;
 use App\Modules\Rbac\Actions\InviteMember;
 use App\Modules\Rbac\Actions\RevokeInvitation;
@@ -13,6 +15,7 @@ use App\Modules\Rbac\Support\IssuedInvitation;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -385,3 +388,56 @@ it('finds the open invitation of an address typed with other capitals', function
     expect(invite(1, $owner, 'Moi@Example.Test')->invitation->id)->toBe($first->invitation->id)
         ->and(DB::connection('pgsql_admin')->table('invitations')->pluck('email')->all())->toBe(['moi@example.test']);
 });
+
+it('sends no invitation once the inviter\'s password is another than the request was signed in with', function (string $email): void {
+    $owner = invitationMember(1, 'owner');
+    invite(1, $owner, 'cu@example.test');
+    $viewer = invitationRole(1, 'viewer');
+    $this->travel(InviteMember::RESEND_COOLDOWN_SECONDS + 1)->seconds();
+    $signedIn = $owner->fresh();
+
+    app(Tenancy::class)->enter(1, function () use ($signedIn, $viewer, $email): void {
+        $stored = fn (): array => [
+            DB::table('invitations')->orderBy('id')->get()->all(),
+            DB::table('invitation_roles')->get()->all(),
+            AuditLog::query()->where('action', 'rbac.invitation.sent')->count(),
+        ];
+        $before = $stored();
+        $came = justBeforeMemberLock(fn () => DB::table('users')->where('id', $signedIn->id)->update(['password' => Hash::make('mat-khau-khac-13579')]));
+
+        expect(fn () => app(InviteMember::class)->handle($signedIn, $email, [$viewer]))->toThrow(PasswordReplaced::class)
+            ->and($came())->toBeTrue()
+            ->and($before[2])->toBe(1)
+            ->and($stored())->toEqual($before);
+    });
+})->with(['a new one' => 'moi@example.test', 'one mailed again' => 'cu@example.test']);
+
+it('lets an account that has no password of its own invite, and mail again', function (): void {
+    $owner = invitationMember(1, 'owner');
+    DB::table('users')->where('id', $owner->id)->update(['password' => '']);   // signs in with Google or Facebook only
+
+    $first = invite(1, $owner, 'moi@example.test');
+    $this->travel(InviteMember::RESEND_COOLDOWN_SECONDS + 1)->seconds();
+
+    expect($owner->fresh()->getAuthPassword())->toBe('')
+        ->and(invite(1, $owner, 'moi@example.test')->invitation->id)->toBe($first->invitation->id);
+});
+
+it('locks the inviter\'s account, then the website\'s invitations, the roles and the invitation', function (string $email): void {
+    $owner = invitationMember(1, 'owner');
+    invite(1, $owner, 'cu@example.test');
+    $viewer = invitationRole(1, 'viewer');
+    $this->travel(InviteMember::RESEND_COOLDOWN_SECONDS + 1)->seconds();
+    $locks = [];
+    DB::listen(function (QueryExecuted $query) use (&$locks): void {
+        if (preg_match('/ from "(\w+)" where .* for (update|share)$/', $query->sql, $found) === 1) {
+            $locks[] = $found[1].' '.$found[2];
+        } elseif (str_contains($query->sql, 'pg_advisory_xact_lock')) {
+            $locks[] = $query->bindings[0];
+        }
+    });
+
+    app(Tenancy::class)->enter(1, fn () => app(InviteMember::class)->handle($owner->fresh(), $email, [$viewer]));
+
+    expect($locks)->toBe(['users share', InviteMember::lockKey(1), 'roles share', 'invitations update']);
+})->with(['a new one' => 'moi@example.test', 'one mailed again' => 'cu@example.test']);

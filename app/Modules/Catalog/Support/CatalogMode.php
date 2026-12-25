@@ -49,6 +49,9 @@ final readonly class CatalogMode
     /** The longest words the contact button takes: two short lines on a 320px phone. */
     public const int LABEL_MAX = 40;
 
+    /** What the website still lists of `products` while it hides what is out of stock. */
+    private const string IN_SIGHT = '(products.stock is null or products.stock > 0)';
+
     public function __construct(private StorefrontSettings $settings) {}
 
     /** The current site's mode (site-scoped by BelongsToSite + RLS). */
@@ -123,8 +126,24 @@ final readonly class CatalogMode
     public function listed(Builder $products): Builder
     {
         if ($this->hidesOutOfStock()) {
-            $products->whereRaw('(products.stock is null or products.stock > 0)');
+            $products->whereRaw(self::IN_SIGHT);
         }
+
+        return $products;
+    }
+
+    /**
+     * The other side of listed(), for a read that shows every product and marks those: `unlisted` is true
+     * for one the website leaves out because it is out of stock.
+     *
+     * @template TBuilder of Builder
+     *
+     * @param  TBuilder  $products
+     * @return TBuilder
+     */
+    public function markUnlisted(Builder $products): Builder
+    {
+        $products->selectRaw(($this->hidesOutOfStock() ? 'not '.self::IN_SIGHT : 'false').' as unlisted');
 
         return $products;
     }

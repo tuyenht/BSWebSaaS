@@ -89,7 +89,7 @@ final readonly class ProductPage
         $canonical = url($this->paths->publicUrl($path, $locale));
         if ($preview) {
             $extra['preview'] = true;
-            $extra['previewLive'] = $product->status === 'published';
+            $extra['previewLive'] = $product->status === 'published' && app(PlanWrites::class)->productsShown();
             $extra['robots'] = 'noindex, nofollow';
             $extra['hreflang'] = [];
         } else {

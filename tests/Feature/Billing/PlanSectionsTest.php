@@ -1,9 +1,13 @@
 <?php
 
+use App\Modules\Admin\Livewire\Categories\Index as CategoriesScreen;
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\Index;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
 use App\Modules\Admin\Livewire\Entries\ReviewInbox;
+use App\Modules\Admin\Support\Entries\EntryBodyLines;
+use App\Modules\Admin\Support\Entries\LeaveWebsiteAsk;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Cms\Actions\AddEntryLanguageDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraft;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
@@ -21,6 +25,7 @@ use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Actions\SaveEntrySeo;
 use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\DeleteTaxonomy;
+use App\Modules\Cms\Actions\Taxonomies\MergeTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\MoveTaxonomy;
 use App\Modules\Cms\Actions\Taxonomies\SetCategoryLayoutBlocks;
 use App\Modules\Cms\Actions\Taxonomies\UpdateTaxonomy;
@@ -38,6 +43,7 @@ use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\EntryCategoryWriter;
 use App\Modules\Cms\Support\SectionWrites;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
@@ -61,6 +67,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Js;
 use Livewire\Livewire;
 
 /*
@@ -92,7 +99,7 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
-    DB::connection('pgsql_admin')->statement('truncate tenant_history restart identity cascade');
+    DB::connection('pgsql_admin')->statement('truncate tenant_history, platform_settings restart identity cascade');
     deleteAllPlans();
 });
 
@@ -882,7 +889,7 @@ it('counts no one as editing a post whose section the plan does not give: its fo
 
 it('redraws a form in a closed section without reading the post or its categories again', function (): void {
     $post = pscPost($this->news);
-    $form = pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->assertSet('sectionShut', true));
+    $form = pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->assertSet('sectionShut', 'Tin tức'));
     $reads = fn (): array => pscIn(function () use ($form): array {
         DB::flushQueryLog();
         DB::enableQueryLog();
@@ -900,11 +907,576 @@ it('redraws a form in a closed section without reading the post or its categorie
 it('looks again whether the section is closed with a save that files the post anew', function (): void {
     $post = pscPost($this->news);
     $under = pscCategory('noi-bo', $this->news);
-    $form = pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->assertSet('sectionShut', true));
+    $form = pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->assertSet('sectionShut', 'Tin tức'));
 
     config(['tenancy.writes_by_plan' => false]);   // the plan gives the section again while the form is open
     pscIn(function () use ($form, $under): void {
         $form->set('categoryId', $under->id)->call('save')->assertHasNoErrors()
-            ->assertSet('sectionShut', false)->assertSeeHtml('data-edit-presence');
+            ->assertSet('sectionShut', null)->assertSeeHtml('data-edit-presence');
     });
+});
+
+it('keeps the product categories as they are while the plan takes no products: none added, changed or moved, and one may be merged or deleted', function (): void {
+    test()->actingAs(pscMember(['catalog.view', 'catalog.manage', 'taxonomies.manage']));
+    [$one, $two, $three] = pscIn(fn (): array => array_map(function (string $slug): Taxonomy {
+        $category = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 0]);
+        $category->translations()->create(['locale' => 'vi', 'name' => ucfirst($slug), 'slug' => $slug]);
+        app(TaxonomyPaths::class)->refreshBranch($category->id);
+
+        return $category->fresh();
+    }, ['dao', 'mui', 'khoan']));
+    $before = pscStored();
+    $refused = function (Closure $run): ?string {
+        try {
+            pscIn(fn (): mixed => DB::transaction($run));
+        } catch (TaxonomyChangeRejectedException $e) {
+            return $e->reason;
+        }
+
+        return null;
+    };
+    $named = fn (string $name): TaxonomyData => new TaxonomyData(names: ['vi' => $name]);
+    $writes = [
+        fn () => app(CreateTaxonomy::class)->handle('product_cat', null, $named('Mới')),
+        fn () => app(CreateTaxonomy::class)->handle('product_cat', $one, $named('Mới')),
+        fn () => app(UpdateTaxonomy::class)->handle($one, $named('Tên khác')),
+        fn () => app(MoveTaxonomy::class)->handle($one, null, 2, true),
+        fn () => app(MoveTaxonomy::class)->handle($one, $two, 0, true),
+    ];
+
+    expect(array_map($refused, $writes))->toBe(array_fill(0, 5, 'products_read_only'))
+        ->and(__('categories.reason_products_read_only'))->not->toBe('categories.reason_products_read_only')
+        ->and(pscStored())->toBe($before)
+        ->and(pscRefusal(fn () => app(SectionWrites::class)->guardCategory($one)))->toBe(__('catalog.err_plan_read_only'));
+
+    expect($refused(fn () => app(MergeTaxonomy::class)->handle($three, $two, true)))->toBeNull()
+        ->and($refused(fn () => app(DeleteTaxonomy::class)->handle($two)))->toBeNull();
+
+    // the plan's sections say nothing about them, and the same writes go through with products in the plan
+    config(['tenancy.writes_by_plan' => false]);
+    expect($refused($writes[2]))->toBeNull()->and($refused($writes[0]))->toBeNull();
+});
+
+describe('the categories screen', function (): void {
+    it('locks adding and changing in a closed section only, and keeps moving out, merging and deleting', function (): void {
+        pscCategory('tin-con', $this->news);
+
+        pscIn(function (): void {
+            $open = fn (string $section) => Livewire::withQueryParams(['section' => $section])->actingAs($this->member)->test(CategoriesScreen::class);
+
+            $open('posts')
+                ->assertViewHas('closed', true)
+                ->assertSeeHtml('data-read-only-strip')
+                ->assertSee(__('categories.reason_section_read_only'))
+                ->assertDontSeeHtml('x-on:click="visit(')   // their pages are off the website
+                ->assertSeeHtml('openMv(')
+                ->assertSeeHtml('openDel(');
+            $open('services')
+                ->assertViewHas('closed', false)
+                ->assertSeeHtml('x-on:click="visit(')
+                ->assertDontSeeHtml('data-read-only-strip')
+                ->assertDontSee(__('categories.reason_section_read_only'));
+        });
+
+        // what the dialogs offer is what the server takes: nothing goes into the closed section, its own may be merged there
+        $from = pscCategory('dich-vu-con', $this->services);
+        $own = pscCategory('tin-khac', $this->news);
+        pscIn(function () use ($from, $own): void {
+            $ok = fn (string $section, string $call, Taxonomy $category, mixed ...$with): array => collect(Livewire::withQueryParams(['section' => $section])->actingAs($this->member)
+                ->test(CategoriesScreen::class)->instance()->{$call}($section, $category->ulid, ...$with)[$call === 'moveTargets' ? 'groups' : 'targets'])
+                ->mapWithKeys(fn (array $group): array => [$group['section'] => collect($group['options'])->reject(fn (array $o): bool => $o['current'] ?? false)->pluck('reason')->unique()->values()->all()])->all();
+            $shut = ['section_read_only'];
+            expect($ok('services', 'moveTargets', $from)['posts'])->toBe($shut)
+                ->and($ok('posts', 'moveTargets', $own))->toMatchArray(['posts' => $shut, 'services' => [null]])
+                ->and($ok('services', 'deletePreview', $from, 'lift', null, true))->toMatchArray(['posts' => $shut, 'services' => [null]])
+                ->and($ok('posts', 'deletePreview', $own, 'lift', null, true))->toMatchArray(['posts' => [null], 'services' => [null]]);
+        });
+
+        // each place is judged by its nearest section, as the server does: a closed one kept under an open one stays closed
+        $nested = pscCategory('du-an', $this->services);
+        pscIn(fn () => ContentSection::query()->create(['key' => 'projects', 'label' => 'Dự án', 'entry_type' => 'post', 'taxonomy_id' => $nested->id, 'permission_prefix' => 'entries', 'sort_order' => 2]));
+        $under = pscCategory('du-an-con', $nested);
+        pscIn(function () use ($from, $nested, $under): void {
+            $screen = Livewire::withQueryParams(['section' => 'services'])->actingAs($this->member)->test(CategoriesScreen::class)->instance();
+            $why = fn (array $groups, Taxonomy $place): array => collect($groups)->flatMap(fn (array $group): array => $group['options'])
+                ->where('key', $place->ulid)->pluck('reason')->unique()->values()->all();
+            foreach ([$screen->moveTargets('services', $from->ulid)['groups'], $screen->deletePreview('services', $from->ulid, 'lift', null, true)['targets']] as $groups) {
+                expect($why($groups, $nested))->toBe(['section_read_only'])
+                    ->and($why($groups, $under))->toBe(['section_read_only']);
+            }
+        });
+        expect(fn () => pscIn(fn () => app(MoveTaxonomy::class)->handle($from->fresh(), $under->fresh(), 0, true)))->toThrow(TaxonomyChangeRejectedException::class, 'section_read_only');
+
+        // product categories: in the products' words, and with no other section to be moved to
+        enableCatalog(1);   // the website has a shop, its plan no longer gives products
+        $seller = pscMember(['catalog.view', 'catalog.manage', 'taxonomies.manage']);
+        pscIn(function () use ($seller): void {
+            [$category, $other] = array_map(function (string $slug): Taxonomy {
+                $made = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 0]);
+                $made->translations()->create(['locale' => 'vi', 'name' => 'Đồ gá', 'slug' => $slug]);
+                app(TaxonomyPaths::class)->refreshBranch($made->id);
+
+                return $made;
+            }, ['do-ga', 'do-ga-khac']);
+            $screen = Livewire::withQueryParams(['section' => 'catalog'])->actingAs($seller)->test(CategoriesScreen::class);
+            $places = collect($screen->instance()->moveTargets('catalog', $category->ulid)['groups'])->flatMap(fn (array $group): array => $group['options'])->keyBy('key');
+            expect($places[$other->ulid]['reason'])->toBe('products_read_only')
+                ->and($places[$other->ulid]['message'])->toBe(__('categories.reason_products_read_only'));
+            $screen
+                ->assertViewHas('closed', true)
+                ->assertSee(__('catalog.ro_title'))
+                ->assertSee(__('categories.ui_ro_text_products'))
+                ->assertSee(__('categories.reason_products_read_only'))
+                ->assertSeeHtml('openDel(');
+        });
+
+        config(['tenancy.writes_by_plan' => false]);
+        pscIn(fn () => Livewire::withQueryParams(['section' => 'posts'])->actingAs($this->member)->test(CategoriesScreen::class)
+            ->assertViewHas('closed', false)
+            ->assertDontSeeHtml('data-read-only-strip'));
+    });
+});
+
+describe('the posts screens over a section the plan does not give', function (): void {
+    it('list it read only, and leave an open section and the switch off as they were', function (): void {
+        $live = pscPost($this->news, 'published');
+        $draft = pscPost($this->news);
+        pscPost($this->services);
+
+        pscIn(function () use ($live, $draft): void {
+            $open = fn (string $section) => Livewire::actingAs($this->member)->test(Index::class, ['section' => $section]);
+
+            $open('posts')
+                ->assertViewHas('closed', 'Tin tức')
+                ->assertViewHas('canCreate', false)
+                ->assertViewHas('rowCan', fn (array $rows): bool => collect($rows)->every(fn (array $can): bool => ! $can['duplicate'] && ! $can['send'] && $can['delete']))
+                ->assertSee(__('entries.ro_title', ['section' => 'Tin tức']))
+                ->assertSeeHtml(route('admin.entries.edit', ['ulid' => $draft->ulid]))   // its name: the way to the read-only form
+                ->assertDontSeeHtml('data-guide="row-edit"')
+                ->assertDontSeeHtml('data-guide="add"')
+                ->set('selected', [$live->ulid, $draft->ulid])
+                ->assertViewHas('bulk', fn (array $bulk): bool => array_column($bulk, 'key') === ['unpublish', 'trash']);
+            $open('services')
+                ->assertViewHas('closed', null)
+                ->assertViewHas('canCreate', true)
+                ->assertDontSeeHtml('data-read-only-strip');
+        });
+
+        config(['tenancy.writes_by_plan' => false]);
+        pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])
+            ->assertViewHas('closed', null)->assertViewHas('canCreate', true)->assertDontSeeHtml('data-read-only-strip'));
+    });
+
+    it('lead to the preview of a live post, not to its page the plan took off the website', function (): void {
+        $live = pscPost($this->news, 'published');
+        $shown = pscPost($this->services, 'published');
+        pscIn(fn () => array_map(fn (Entry $post): string => app(RouteSync::class)->sync($post->fresh(), 'vi', 'bai-'.$post->id), [$live, $shown]));
+        $list = fn (string $section) => pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => $section]));
+        $form = fn (Entry $post) => pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid]));
+        $preview = fn (Entry $post): string => route('admin.entries.preview', ['ulid' => $post->ulid]);
+
+        $list('posts')->assertSeeHtml($preview($live));
+        $list('services')->assertDontSeeHtml($preview($shown));
+        $form($live)->assertViewHas('publicUrl', null)->assertDontSee(__('entries.ed.pub_link'))->assertSeeHtml('data-opens="0"');
+        $form($shown)->assertViewHas('publicUrl', fn (?string $url): bool => $url !== null)->assertSee(__('entries.ed.pub_link'))->assertSeeHtml('data-opens="1"');
+
+        // a section that covers no category lists every post: each is judged by the section it is filed in
+        pscIn(fn () => ContentSection::query()->create(['key' => 'moi-bai', 'label' => 'Mọi bài', 'entry_type' => 'post', 'taxonomy_id' => null, 'permission_prefix' => 'entries', 'sort_order' => 3]));
+        $list('moi-bai')->assertViewHas('closed', null)->assertSeeHtml($preview($live))->assertDontSeeHtml('href="/bai-'.$live->id.'"')
+            ->assertDontSeeHtml($preview($shown))->assertSeeHtml('href="/bai-'.$shown->id.'"')
+            ->assertViewHas('rowCan', fn (array $rows): bool => ! $rows[$live->ulid]['duplicate'] && $rows[$shown->ulid]['duplicate'])
+            // quick edit and the status menu: on the open one alone; both may still go to the Trash
+            ->tap(fn ($screen) => expect(substr_count($screen->html(), 'data-guide="row-title-qe"'))->toBe(1)
+                ->and(substr_count($screen->html(), 'title="'.__('entries.status_menu_label').'"'))->toBe(1))
+            ->assertViewHas('rowCan', fn (array $rows): bool => $rows[$live->ulid]['delete'] && $rows[$shown->ulid]['delete']);
+
+        // a member who may only read the list has neither: the name is no link there, and one in an open section
+        $this->member = pscMember(['entries.view']);
+        $list('posts')->assertSee('Bài đã có')->assertDontSeeHtml('href="/bai-'.$live->id.'"')->assertDontSeeHtml($preview($live));
+        foreach (['services', 'moi-bai'] as $section) {
+            $list($section)->assertDontSeeHtml('href="/bai-'.$live->id.'"')->assertSeeHtml('href="/bai-'.$shown->id.'"');
+        }
+        $this->member = pscMember();
+
+        config(['tenancy.writes_by_plan' => false]);
+        $list('posts')->assertDontSeeHtml($preview($live));
+        $form($live)->assertViewHas('publicUrl', fn (?string $url): bool => $url !== null);
+    });
+
+    it('open in the form to read, never in the builder', function (): void {
+        $open = fn (Entry $post) => pscIn(fn () => Livewire::withQueryParams(['builder' => '1'])->actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid]));
+        [$shut, $free] = [pscPost($this->news), pscPost($this->services)];
+        pscIn(fn () => array_map(fn (Entry $post): bool => $post->translations()->firstOrFail()->update(['body' => ['blocks' => [['type' => 'hero', 'props' => ['title' => 'Chào mừng']]]]]), [$shut, $free]));
+
+        // the browser opens whatever builder the page holds, so a closed section's page holds none
+        $form = $open($shut)->assertSet('builderOpen', false)->assertSet('prose', false)->assertDontSeeHtml('data-pb-host');
+        pscIn(fn () => $form->call('openBuilder')->assertReturned(null)->assertSet('builderOpen', false));
+        $open($free)->assertSet('builderOpen', true)->assertSeeHtml('data-pb-host');
+    });
+
+    it('bring back from the Trash only what went there a moment ago', function (): void {
+        $slip = pscPost($this->news);
+        $old = pscPost($this->news);
+        pscIn(function () use ($slip, $old): void {
+            $slip->delete();
+            $old->delete();
+        });
+        DB::connection('pgsql_admin')->table('entries')->where('id', $old->id)->update(['deleted_at' => now()->subHour()]);
+
+        pscIn(function () use ($slip, $old): void {
+            Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])
+                ->call('setTab', 'trash')
+                ->assertSeeHtml("restore('{$slip->ulid}')")
+                ->assertDontSeeHtml("restore('{$old->ulid}')")
+                ->set('selected', [$slip->ulid, $old->ulid])
+                ->assertViewHas('bulk', fn (array $bulk): bool => $bulk[0]['key'] === 'restore' && $bulk[0]['ok'] === 1)
+                ->assertViewHas('bulkSkip', fn (?string $skip): bool => str_contains((string) $skip, __('entries.ro_skip_late')))
+                ->call('bulkRestore');
+            expect(Entry::query()->whereKey($slip->id)->exists())->toBeTrue()
+                ->and(Entry::onlyTrashed()->whereKey($old->id)->exists())->toBeTrue();
+        });
+    });
+
+    it('open its post read only, and still take it off the website', function (): void {
+        $live = pscPost($this->news, 'published');
+
+        pscIn(function () use ($live): void {
+            Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid])
+                ->assertViewHas('closed', 'Tin tức')
+                ->assertViewHas('actions', fn (array $actions): bool => $actions['primary'] === null && $actions['secondary'] === null)
+                ->assertSeeHtml('data-read-only-strip')
+                ->assertSeeHtml('data-status-btn')
+                ->assertViewHas('statusPanel', fn (array $panel): bool => array_column(array_filter($panel['options'], fn (array $option): bool => $option['why'] === ''), 'key') === ['published', 'archived'])
+                ->call('takeOffline')
+                ->assertDispatched('bs-toast', fn (string $name, array $params): bool => $params['text'] === __('entries.ro_toast_off'));
+            expect($live->fresh()->status)->toBe('archived');
+        });
+    });
+
+    it('still take it off when the plan gives the section again while the form is open, and write nothing the form read', function (): void {
+        [$live, $flowed] = [pscPost($this->news, 'published'), pscPost($this->news, 'published')];
+        $form = fn (Entry $post) => pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->assertSeeHtml('takeOffline()'));
+        [$first, $second] = [$form($live), $form($flowed)];
+
+        config(['tenancy.writes_by_plan' => false]);
+        pscIn(function () use ($live, $first): void {
+            $live->translationFor('vi')->update(['title' => 'Tên đồng nghiệp vừa lưu']);
+            // kept text put back into the read-only form is not written, and nothing untrue is said about it
+            $first->set('title', 'Bản nháp cũ')->call('takeOffline')->assertHasNoErrors()->assertSet('status', 'archived')->assertSet('statusTo', '')->assertSet('stale', null);
+            expect($live->fresh()->status)->toBe('archived')
+                ->and($live->translationFor('vi')->fresh()->title)->toBe('Tên đồng nghiệp vừa lưu');
+        });
+
+        // an approval workflow switched on meanwhile: said, and no pick left waiting
+        pscIn(fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true));
+        pscIn(fn () => $second->call('takeOffline')->assertHasErrors('workflow')->assertSet('statusTo', ''));
+        expect(pscIn(fn (): string => $flowed->fresh()->status))->toBe('published');
+    });
+
+    it('take nothing off the website by that way where the member or the section does not allow it', function (): void {
+        $live = pscPost($this->news, 'published');
+        $open = pscPost($this->services, 'published');
+        $writer = pscMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.submit']);
+        pscIn(fn () => SiteLocale::query()->firstOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]));
+
+        pscIn(function () use ($live, $open, $writer): void {
+            Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $live->ulid])->call('takeOffline');
+            Livewire::withQueryParams(['locale' => 'en'])->actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid])->call('takeOffline');
+            Livewire::withQueryParams([])->actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid])->call('takeOffline');
+            expect($live->fresh()->status)->toBe('published')->and($open->fresh()->status)->toBe('published');
+        });
+
+        // the right to publish taken away while the form is open: refused in words, and no pick is left waiting for a save
+        $was = pscMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'catalog.view']);
+        $form = pscIn(fn () => Livewire::actingAs($was)->test(Editor::class, ['ulid' => $live->ulid]));
+        pscIn(fn () => $was->roles()->firstOrFail()->revokePermissionTo('entries.publish'));
+        app(TeamContext::class)->forget();
+        test()->actingAs($was->fresh());
+        pscIn(fn () => $form->call('takeOffline')->assertHasErrors('statusTo')->assertSet('statusTo', ''));
+        expect(pscIn(fn (): string => $live->fresh()->status))->toBe('published');
+    });
+
+    it('offer neither the AI nor an older version in the read-only form, and still show the languages', function (): void {
+        $draft = pscPost($this->news);
+        $open = pscPost($this->services);
+        pscIn(function () use ($draft, $open): void {
+            SiteLocale::query()->firstOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+            foreach ([$draft, $open] as $post) {
+                foreach (['Bản một', 'Bản hai'] as $title) {
+                    $post->translationFor('vi')->update(['title' => $title]);
+                    app(RecordEntryRevision::class)->forLocale($post, $post->translationFor('vi')->fresh(), RevisionKind::Edit, $this->member);
+                }
+            }
+
+            $closed = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $draft->ulid])->call('loadRevisions');
+            expect($closed->get('aiBar'))->toBe([])->and($closed->get('langBar'))->toHaveCount(2);
+            $closed->assertSeeHtml('viewRevision(')->assertDontSeeHtml('askRestore(');
+
+            $free = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid])->call('loadRevisions');
+            expect($free->get('aiBar'))->not->toBe([]);
+            $free->assertSeeHtml('askRestore(');
+        });
+    });
+
+    it('cost no more queries for more posts', function (): void {
+        $list = fn (): int => pscIn(fn (): int => countQueries(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])));
+        pscPost($this->news);
+        $list();   // what a first run alone reads
+        $one = $list();
+        foreach (range(1, 5) as $n) {
+            pscPost($this->news, $n % 2 === 0 ? 'published' : 'draft');
+        }
+        expect($list())->toBeLessThanOrEqual($one);
+    });
+
+    it('ask for no edit of a live post under an approval workflow', function (): void {
+        pscIn(fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true));
+        $live = pscPost($this->news, 'published', ['workflow_state' => 'published']);
+        $form = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid]));
+
+        $form()->assertViewHas('changeBand', null)->assertDontSeeHtml('data-change-band');
+        config(['tenancy.writes_by_plan' => false]);
+        $form()->assertSeeHtml('data-change-band')->assertSee(__('entries.chg.sub_editing_wf', ['noun' => __('entries.chg.noun_post')]));
+    });
+
+    it('offer of a waiting change only reading, giving back and dropping it, and say why', function (): void {
+        pscIn(fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true));
+        $mine = pscHeld($this->news, $this->member, sent: false);
+        $sent = pscHeld($this->news, $this->member);
+        $band = fn (Entry $post): array => pscIn(fn (): array => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $post->ulid])->viewData('changeBand'));
+
+        expect(array_column($band($mine)['acts'], 'do'))->toBe(['diff', 'discard'])
+            ->and($band($mine)['sub'])->toStartWith(__('entries.chg.sub_old'))->not->toContain(__('entries.chg.btn_send'))
+            ->and(array_column($band($sent)['acts'], 'do'))->toBe(['diff', 'return', 'discard']);
+
+        $rows = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(ReviewChanges::class));
+        $rows()->assertSee(pscWords())->assertSeeHtml('data-chg-view')->assertSeeHtml('data-chg-return')->assertDontSeeHtml('data-chg-approve');
+        pscIn(fn () => Livewire::actingAs($this->member)->test(ReviewChanges::class)->call('openChange', $sent->ulid, 'view')
+            ->assertSeeHtml('data-chg-dlg-return')->assertDontSeeHtml('data-chg-dlg-approve'));
+        config(['tenancy.writes_by_plan' => false]);
+        $rows()->assertDontSee(pscWords())->assertSeeHtml('data-chg-approve')->assertSeeHtml('data-chg-return');
+        expect(array_column($band($sent)['acts'], 'do'))->toContain('apply');
+    });
+
+    it('ask before a post leaves the website, which this plan cannot undo, and only there', function (): void {
+        $live = pscPost($this->news, 'published');
+        $open = pscPost($this->services, 'published');
+        $ask = LeaveWebsiteAsk::js('Tin tức', false);
+        expect($ask)->toStartWith('$bsConfirm(')->and(__('entries.ro_off_text', ['section' => 'Tin tức']))->toContain('«Tin tức»');
+
+        pscIn(function () use ($live, $open, $ask): void {
+            Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])->assertSeeHtml(e($ask))->assertSeeHtml('title="'.e(__('entries.ro_open_title')).'"');
+            Livewire::actingAs($this->member)->test(Index::class, ['section' => 'services'])->assertDontSee(__('entries.ro_off_title'))->assertDontSee(__('entries.ro_open_title'));
+            Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid])->assertSeeHtml('this.'.e($ask));
+            Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $open->ulid])->assertDontSeeHtml('takeOffline()');
+        });
+    });
+
+    it('ask it safely whatever the section is called', function (): void {
+        $name = 'Tin "mới" <b>&\\ của \'mình\'';
+        $js = LeaveWebsiteAsk::js($name, false);
+        expect(preg_match("/^\\\$bsConfirm\\(JSON\\.parse\\('(.*)'\\)\\)$/s", $js, $in))->toBe(1)
+            ->and($in[1])->not->toContain('<')->not->toContain('&')->not->toContain("'")->not->toContain('"')
+            ->and(json_decode((string) json_decode('"'.$in[1].'"'), true)['text'])->toBe(__('entries.ro_off_text', ['section' => $name]));
+    });
+
+    it('ask once for the ticked posts, about those visitors see now', function (): void {
+        $live = [pscPost($this->news, 'published'), pscPost($this->news, 'published')];
+        $draft = pscPost($this->news);
+        $unpublish = fn (array $bulk): ?array => collect($bulk)->firstWhere('key', 'unpublish');
+
+        pscIn(function () use ($live, $draft, $unpublish): void {
+            $list = Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])
+                ->set('selected', [$live[0]->ulid, $live[1]->ulid, $draft->ulid]);
+            expect(array_column($list->viewData('bulk'), 'key'))->toBe(['unpublish', 'trash'])
+                ->and($unpublish($list->viewData('bulk')))->toMatchArray(['ok' => 2, 'confirm' => LeaveWebsiteAsk::ask('Tin tức', false, 2)]);
+            $list->call('bulkUnpublish')
+                ->assertDispatched('bs-toast', fn (string $event, array $params): bool => str_starts_with($params['text'], __('entries.ro_toast_off_bulk', ['count' => 2])));
+            expect($live[0]->fresh()->status)->toBe('archived')->and($live[1]->fresh()->status)->toBe('archived')->and($draft->fresh()->status)->toBe('draft');
+        });
+
+        // one post: in the words of one; elsewhere the plan gives the section, so nothing is asked
+        $one = pscPost($this->news, 'published');
+        $open = pscPost($this->services, 'published');
+        pscIn(function () use ($one, $open, $unpublish): void {
+            $list = Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])->set('selected', [$one->ulid]);
+            expect($unpublish($list->viewData('bulk'))['confirm']['title'])->toBe(__('entries.ro_off_title'));
+            $list = Livewire::actingAs($this->member)->test(Index::class, ['section' => 'services'])->set('selected', [$open->ulid]);
+            expect($unpublish($list->viewData('bulk'))['confirm'])->toBeNull();
+        });
+    });
+
+    it('say it too where a workflow asks for the reason a live post comes down', function (): void {
+        pscIn(fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true));
+        $live = pscPost($this->news, 'published', ['workflow_state' => 'published']);
+        $words = LeaveWebsiteAsk::text('Tin tức', false);
+        $list = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts']));
+        $form = fn () => pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $live->ulid]));
+
+        $list()->assertSeeHtml('data-wf="retract" data-row="'.$live->ulid.'" data-note')->assertSeeHtml('data-off-warn')
+            ->assertSeeHtml(e(substr((string) Js::from(['warn' => $words]), strlen("JSON.parse('{"), -strlen("}')"))))
+            ->assertSeeHtml('data-wf="archive" data-row="'.$live->ulid.'" data-off')->assertSeeHtml(e(LeaveWebsiteAsk::js('Tin tức', false)));
+        $form()->assertSee('— '.$words)->assertDontSee(__('admin.wfb.modal_retract'))->assertDontSee(__('admin.wfb.tip_offline'))->assertSeeHtml('data-off-ask');
+
+        // a post not on the website offers no step here; ticked with a live one, the bar has only the steps off the website
+        $waiting = pscPost($this->news, 'pending', ['workflow_state' => 'pending']);
+        $draft = pscPost($this->news, 'draft', ['workflow_state' => 'draft']);
+        $list()->assertDontSeeHtml('data-row="'.$waiting->ulid.'" data-note')
+            ->assertViewHas('rowMoves', fn (array $moves): bool => $moves[$waiting->ulid] === [] && array_column($moves[$live->ulid], 'key') === ['retract', 'archive']);
+        pscIn(function () use ($live, $waiting, $draft): void {
+            $keys = fn (): array => array_column(Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])
+                ->set('selected', [$live->ulid, $waiting->ulid, $draft->ulid])->viewData('bulk'), 'key');
+            expect($keys())->toBe(['tr-archive', 'trash']);
+            // a step back to the first stage that asks for no reason is one of them
+            $back = Workflow::query()->firstOrFail()->transitions()->where('key', 'retract');
+            $back->update(['requires_note' => false]);
+            expect($keys())->toBe(['tr-retract', 'tr-archive', 'trash']);
+            $back->update(['requires_note' => true]);
+        });
+        config(['tenancy.writes_by_plan' => false]);
+        $list()->assertDontSee($words);
+        $form()->assertDontSee($words)->assertSee(__('admin.wfb.modal_retract'))->assertDontSeeHtml('data-off-ask');
+    });
+
+    it('give a waiting change back by the step that leads to its writer, in a flow with two ways back', function (): void {
+        pscIn(fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true));
+        $sent = pscHeld($this->news, $this->member);
+        $second = pscHeld($this->news, $this->member);
+        pscIn(function (): void {
+            $flow = Workflow::query()->firstOrFail();
+            $flow->states()->create(['key' => 'recheck', 'label' => 'Xem lại', 'sort_order' => 9]);
+            $back = $flow->transitions()->where('from_state', 'pending')->where('requires_note', true)->firstOrFail();
+            $flow->transitions()->create(['key' => 'give_back', 'label' => 'Trả người viết', 'from_state' => 'pending', 'to_state' => $back->to_state, 'required_permission' => $back->required_permission, 'requires_note' => true]);
+            $back->update(['to_state' => 'recheck']);
+        });
+        pscIn(fn () => Livewire::actingAs($this->member)->test(ReviewChanges::class)->call('openChange', $sent->ulid, 'return')
+            ->assertHasNoErrors()->assertSet('moveKey', 'give_back'));
+        pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $second->ulid])
+            ->set('changeNote', 'Sai số liệu')->call('returnChange')->assertHasNoErrors());
+        pscIn(fn () => expect(EntryDraft::query()->where('entry_id', $second->id)->firstOrFail()->workflow_state)->toBe('draft'));
+    });
+
+    it('open no form from a name in the Trash or for a member who may not edit it', function (): void {
+        $gone = pscPost($this->news);
+        $live = pscPost($this->news, 'published');
+        $reader = pscMember(['entries.view', 'entries.create']);
+        pscIn(function () use ($gone, $live, $reader): void {
+            $gone->delete();
+            Livewire::actingAs($this->member)->test(Index::class, ['section' => 'posts'])->set('tab', 'trash')
+                ->assertDontSeeHtml(route('admin.entries.edit', ['ulid' => $gone->ulid]));
+            Livewire::actingAs($reader)->test(Index::class, ['section' => 'posts'])
+                ->assertDontSeeHtml(route('admin.entries.edit', ['ulid' => $live->ulid]))->assertDontSee(__('entries.ro_open_title'));
+        });
+    });
+
+    it('read a post made of blocks out in full', function (): void {
+        $long = trim(str_repeat('chữ dài ', 40)).' hết.';
+        $words = app(EntryBodyLines::class)->words([
+            ['type' => 'richtext_html', 'props' => ['html' => '<h2>Đầu</h2><p>Một &amp; hai</p>']],
+            ['type' => 'richtext_html', 'props' => ['html' => '<p>'.$long.'</p>']],
+        ]);
+        expect($words)->toBe('Đầu Một & hai '.$long);
+    });
+
+    it('lead to a higher plan only while the platform invites to one', function (): void {
+        $list = fn (?User $as = null) => pscIn(fn () => Livewire::actingAs($as ?? $this->member)->test(Index::class, ['section' => 'posts']));
+        $live = pscPost($this->news, 'published');
+        $form = fn (?User $as = null) => pscIn(fn () => Livewire::actingAs($as ?? $this->member)->test(Editor::class, ['ulid' => $live->ulid]));
+        $tree = fn (?User $as = null) => pscIn(fn () => Livewire::withQueryParams(['section' => 'posts'])->actingAs($as ?? $this->member)->test(CategoriesScreen::class));
+        foreach ([$list, $form, $tree] as $screen) {
+            $screen()->assertSeeHtml('data-read-only-strip')->assertDontSee(__('admin.ro_strip.cta'))->assertDontSee('âng gói');
+        }
+        expect(pscWords())->not->toContain('âng gói');   // a refusal says what the plan lacks, never an offer
+
+        app(UpgradeInvitation::class)->set(true);
+        // the offer, in words and as a button, is for who may see the plan; anyone else reads what the plan lacks
+        $keeper = pscMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'taxonomies.manage', 'settings.manage']);
+        foreach ([$list, $form, $tree] as $screen) {
+            $screen()->assertSeeHtml('data-read-only-strip')->assertDontSee(__('admin.ro_strip.cta'))->assertDontSee('âng gói');
+            $screen($keeper)->assertSee(__('admin.ro_strip.cta'))->assertSeeHtml('href="'.route('admin.settings.plan-usage').'"');
+        }
+        $list($keeper)->assertSee(__('entries.ro_text_up'))->assertSeeHtml(e(LeaveWebsiteAsk::js('Tin tức', true)));
+        $form($keeper)->assertSee(__('entries.ro_text_up'))->assertSeeHtml('this.'.e(LeaveWebsiteAsk::js('Tin tức', true)));
+        $tree($keeper)->assertSee(__('categories.ui_ro_text_up'))->assertSee(__('categories.reason_section_read_only_up'));
+        Livewire::withQueryParams([]);
+    });
+
+    it('keep approving for publishing out of the inbox, and keep giving a post back', function (): void {
+        pscIn(fn () => app(InstantiateWorkflow::class)->handle('admin_approval', 'posts', active: true));
+        $post = pscPost($this->news, 'pending', ['workflow_state' => 'pending']);
+
+        pscIn(function () use ($post): void {
+            Livewire::actingAs($this->member)->test(ReviewInbox::class)->set('tab', 'queue')->call('open', $post->ulid)
+                ->assertSeeHtml('data-inbox-read-only')
+                ->assertSee(__('admin.inbox.ro_head'))
+                ->assertDontSeeHtml('data-inbox-act="approve"')
+                ->assertDontSeeHtml('data-inbox-missing')   // «Duyệt đăng vẫn được…» is not true here
+                ->assertSeeHtml('data-inbox-act="reject"')
+                ->call('togglePick', $post->ulid)
+                ->assertViewHas('bulk', fn (array $bulk): bool => $bulk['ready'] === 0);
+        });
+    });
+});
+
+it('offers only a legal page at the plan\'s number of pages, and locks the add button once those are used too', function (): void {
+    $page = pscIn(function (): Entry {
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => []]);
+        $page->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        return $page;
+    });
+
+    // the plan of website 1 names no number of pages, so the default holds: one
+    pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class)
+        ->assertViewHas('pagesFull', 1)
+        ->assertViewHas('closed', null)
+        ->assertSee(__('entries.ro_pages_title', ['max' => 1]))
+        ->assertSee(__('entries.ro_legal_too'))
+        ->assertSee(__('entries.ro_legal_add'))
+        ->assertSeeHtml('kind=legal')
+        ->assertDontSee(__('entries.err_pages_full', ['max' => 1, 'legal' => 10]))
+        ->assertViewHas('rowCan', fn (array $rows): bool => $rows[$page->ulid]['child'] === null && ! $rows[$page->ulid]['duplicate'])
+        ->set('selected', [$page->ulid])
+        ->assertViewHas('bulk', fn (array $bulk): bool => ! in_array('duplicate', array_column($bulk, 'key'), true))
+        ->assertSeeHtml(route('admin.entries.edit', ['ulid' => $page->ulid])));
+
+    // the form opens on that kind, and only for a page
+    pscIn(function (): void {
+        Livewire::withQueryParams(['kind' => 'legal'])->actingAs($this->member)->test(Editor::class)->assertSet('pageKind', 'legal')->assertSet('pageKindLoaded', 'standard')
+            ->set('title', 'Chính sách bảo mật')->call('save')->assertHasNoErrors();
+        expect(Entry::query()->where('page_kind', 'legal')->count())->toBe(1);
+        Livewire::withQueryParams(['kind' => 'home'])->actingAs($this->member)->test(Editor::class)->assertSet('pageKind', 'standard');
+        Livewire::withQueryParams([]);
+    });
+
+    pscIn(function (): void {
+        foreach (range(2, 10) as $n) {
+            Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => [], 'page_kind' => 'legal']);
+        }
+        Livewire::actingAs($this->member)->test(Index::class)->assertViewHas('pagesFull', 1)
+            ->assertSee(__('entries.err_pages_full', ['max' => 1, 'legal' => 10]))
+            ->assertDontSee(__('entries.ro_legal_add'))->assertDontSee(__('entries.ro_legal_too'));
+    });
+
+    config(['tenancy.writes_by_plan' => false]);
+    pscIn(fn () => Livewire::actingAs($this->member)->test(Index::class)
+        ->assertViewHas('pagesFull', null)->assertDontSeeHtml('data-read-only-strip')
+        ->assertViewHas('rowCan', fn (array $rows): bool => $rows[$page->ulid]['duplicate'])
+        ->set('selected', [$page->ulid])
+        ->assertViewHas('bulk', fn (array $bulk): bool => in_array('duplicate', array_column($bulk, 'key'), true)));
+});
+
+it('does not offer text kept on the device back in a form that is only read', function (): void {
+    [$shut, $free] = [pscPost($this->news), pscPost($this->services)];
+    pscIn(function () use ($shut, $free): void {
+        Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $free->ulid])->assertSet('sectionShut', null)->assertSeeHtml('data-entry-kept');
+        $form = Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $shut->ulid])->assertDontSeeHtml('data-entry-kept');
+        expect($form->get('sectionShut'))->not->toBeNull();
+    });
+
+    // closed while the form was open: taking the newer version says the form is only read, not where to find the kept text
+    config(['tenancy.writes_by_plan' => false]);
+    $open = pscIn(fn () => Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => $shut->ulid])->assertSet('sectionShut', null)->set('title', 'Tên đang gõ'));
+    config(['tenancy.writes_by_plan' => true]);
+    pscIn(fn () => $open->call('takeNewer')->assertDispatched('bs-toast', text: pscWords()));
 });

@@ -23,6 +23,7 @@
 
 import { mainParts } from './admin-builder-main.js';
 import { frame, panelParts } from './admin-builder-panel.js';
+import { addParts, addShape } from './admin-builder-add.js';
 import { typeParts, typeShape } from './admin-builder-type.js';
 
 export const WIDTHS = { desktop: 1080, tablet: 834, phone: 390 };
@@ -31,7 +32,7 @@ export const DEBOUNCE = 600;
 export const GAP = 2000;
 export const TIMEOUT = 8000;
 const SLOW = 300;
-const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype'];
+const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error', 'slide', 'text', 'typed', 'done', 'notype', 'add'];
 const MAX_SLIDES = 100;
 const KEEP = 'bswebsaas:pb:device';
 const MAX_PX = 10_000_000;
@@ -119,6 +120,8 @@ export function trusted(event, { origin, frames, count }) {
             return typeShape(d, count) ? d : null;
         case 'notype':
             return d;
+        case 'add':
+            return addShape(d, count) ? d : null;
         case 'insert':
             return whole(d.at, 0, count) ? d : null;
         case 'slide':
@@ -588,6 +591,7 @@ export function builder(cfg) {
     return {
         // typing on the page itself (admin-builder-type.js)
         ...typeParts({ mark: { hint: markHint, item: markItem } }),
+        ...addParts({ on: cfg.adds?.on === true, pics: cfg.adds?.pics === true, max: cfg.adds?.max ?? 0 }),
         typeCfg: cfg.texts ?? {},
         open: false,
         drawer: null,
@@ -605,7 +609,7 @@ export function builder(cfg) {
         view: 'empty',
         state: 'idle',
         slow: false,
-        code: 0,
+        errCode: 0,
         retryIn: 0,
         scale: 1,
         // the part of the chosen block in view, in the frame's pixels ([x, y, w, h], from its page), and a
@@ -661,6 +665,7 @@ export function builder(cfg) {
         hiddenAt: [],
         sharedAt: [],
         offSay: '',
+        offShort: '',
         // where the focus goes on the next page drawn, set when a block went in or was removed from the
         // toolbar; dropped as soon as the member is elsewhere (typing, a panel, a failed load, closing)
         refocus: null,
@@ -785,7 +790,7 @@ export function builder(cfg) {
             window.removeEventListener('bs-ins-done', this._placed);
             window.removeEventListener('bs-ref-placed', this._placed);
             this._clip?.close();
-            this.disarm();
+            this.disarm(true);
             // closed first, so the last writing-area push cannot schedule a request on a component that is gone
             this.open = false;
             this.pvOff();
@@ -821,6 +826,7 @@ export function builder(cfg) {
             this.hiddenAt = read('pbHiddenAt', this.$refs.hid);
             this.sharedAt = read('pbSharedAt', this.$refs.hid);
             this.offSay = this.$refs.hid?.dataset.pbSay ?? '';
+            this.offShort = this.$refs.hid?.dataset.pbSayShort ?? '';
         },
 
         // whether block i is hidden from visitors, and whether its toolbar offers «Ẩn / hiện với khách»
@@ -851,6 +857,7 @@ export function builder(cfg) {
                     pick: this.say('pick'), ins: this.say('ins'), insAt: this.say('ins_at'), pill: this.say('ins_pill'), end: this.say('end'),
                     slPrev: this.say('sl_prev'), slNext: this.say('sl_next'), slGo: this.say('sl_go'), slOf: this.say('sl_of'), slGroup: this.say('sl_group'), slTip: this.say('sl_tip'),
                     off: this.offSay,
+                    offShort: this.offShort,
                 },
                 boost: Number.isFinite(px) ? Math.max(0, Math.min(16, Math.round(px))) : 0,
             });
@@ -977,10 +984,11 @@ export function builder(cfg) {
             }
             this.pop = null;
             this.open = false;
-            this.disarm();
+            this.disarm(true);
             this.drawer = null;
             this.menu = false;
             this.refocus = null;
+            this.startOff();
             this.showNext = false;
             this.pvOff();
             this.pace.stop();
@@ -1054,6 +1062,7 @@ export function builder(cfg) {
                 return;
             }
             this.busy = true;
+            this.disarm();
             let sent = true;
             if (this.typing) {
                 await this.typeStop();
@@ -1137,10 +1146,7 @@ export function builder(cfg) {
             this.rev++;
             this.count = this.liveCount();
             this.readNames();
-            // nothing left to look at: no second press is asked for
-            if (this.armed && !this.lookCount()) {
-                this.disarm();
-            }
+            this.askStale();
             if (this.sel !== null && this.sel >= this.count) {
                 this.sel = this.count > 0 ? this.count - 1 : null;
             }
@@ -1185,8 +1191,10 @@ export function builder(cfg) {
                 return;
             }
             this.refocus = null;
+            this.startOff();
             if (!(typeof e?.target?.closest === 'function' && e.target.closest('input[type=search]'))) {
                 this.dirty = true;
+                this.disarm();
             }
             if (this.open && !this.writing) {
                 this.pace.ask(DEBOUNCE, () => this.post());
@@ -1268,21 +1276,22 @@ export function builder(cfg) {
 
         failed(code, retry) {
             this.refocus = null;
+            this.startOff();
             clearTimeout(this._timer);
             clearTimeout(this._slow);
             this.loading = null;
             this.slow = false;
             this.state = 'error';
-            this.code = code;
+            this.errCode = code;
             this.retryIn = retry;
         },
 
         errText() {
-            if (this.code === 429) {
+            if (this.errCode === 429) {
                 return this.say('err_429', { s: this.retryIn });
             }
 
-            return this.say(this.code ? 'err_' + this.code : 'err_time');
+            return this.say(this.errCode ? 'err_' + this.errCode : 'err_time');
         },
 
         message(event) {
@@ -1328,6 +1337,7 @@ export function builder(cfg) {
                         }
                     });
                 }
+                this.addStart();
             } else if (d.type === 'error') {
                 this.failed(d.code, d.retry);
             } else if (d.type === 'scroll') {
@@ -1342,6 +1352,8 @@ export function builder(cfg) {
                 });
             } else if (d.type === 'typed' || d.type === 'done') {
                 this.typeSay(d);
+            } else if (d.type === 'add') {
+                this.addPress(d);
             } else if (d.type === 'notype') {
                 this.typeOff();
             } else if (d.type === 'key' && d.key === 'Escape') {
@@ -1607,6 +1619,7 @@ export function builder(cfg) {
         focusIn(e) {
             if (e && e.target && typeof e.target.closest === 'function' && e.target.closest('#pb-left, #pb-right')) {
                 this.refocus = null;
+                this.startOff();
             }
         },
 
@@ -1848,7 +1861,7 @@ export function builder(cfg) {
                 this.unsentFor = null;
                 const sent = this.$wire.$commit().catch((err) => {
                     this.dirty = true;
-                    this.unsentFor = err; // why, for whoever has to say so
+                    this.unsentFor = err ?? {}; // why, for whoever has to say so
                 });
                 this.flushing = sent;
                 sent.then(() => {
@@ -1883,6 +1896,7 @@ export function builder(cfg) {
                 return false;
             }
             this.busy = true;
+            this.startOff();
             const from = document.activeElement;
             let ok = false;
             try {
@@ -2005,7 +2019,8 @@ export function builder(cfg) {
         deselect() {
             const was = this.sel;
             this.sel = null;
-            this.$nextTick(() => this.$root.querySelector(`[data-pb-pick="${was}"]`)?.focus());
+            // in the drawer of a narrow screen the block's row is out of sight: the focus stays in the drawer
+            this.$nextTick(() => (this.drawer === 'right' ? this.$refs.rightClose : this.$root.querySelector(`[data-pb-pick="${was}"]`))?.focus());
         },
 
         // «Mở trình soạn đầy đủ» on a formatted-text block's panel: «Soạn thảo» in place of the page, the

@@ -382,6 +382,14 @@ const ROWS = [
         { item: 'Sidebar gradient', role: `${variant} — mục đang chọn, chữ trên nền active (mọi điểm của dải)`, state: { sidebar: variant }, fg: '--color-sidebar-fg-active', bg: [{ gradient: variant }, '--color-sidebar-active'], min: 4.5 },
     ]),
 
+    // The shared confirmation box (bsConfirm), on its card. Its main buttons are the «Nút chính» and
+    // «danger solid» rows, its outlines' edge the «Viền ô nhập» row, its icon circles the status inks.
+    { item: 'Hộp hỏi', role: 'Tiêu đề, chữ nút «Hủy» — thường và khi rê', fg: '--color-text-strong', bgs: [['--color-surface'], ['--color-surface-hover']], min: 4.5 },
+    { item: 'Hộp hỏi', role: 'Nội dung và dòng ghi chú', fg: '--color-text', bg: ['--color-surface'], min: 4.5 },
+    { item: 'Hộp hỏi', role: 'Nút viền nguy hiểm (deny) — chữ, thường và khi rê', fg: '--color-danger-text', bgs: [['--color-surface'], ['--color-surface', ['--color-danger-text', 0.08]]], min: 4.5 },
+
+    { item: 'Hộp hỏi', role: 'Nút chính nguy hiểm — chữ trắng khi rê và khi nhấn', fg: WHITE, bgs: [['color-mix(in srgb, var(--color-danger) 93%, black)'], ['color-mix(in srgb, var(--color-danger) 88%, black)']], min: 4.5 },
+
     // Modal close button (an icon: 3:1).
     { item: 'Modal', role: 'Modal — nút đóng (icon)', fg: '--color-text-muted', bg: ['--color-surface'], min: 3 },
 

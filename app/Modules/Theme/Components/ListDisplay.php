@@ -25,8 +25,8 @@ final class ListDisplay
     /** The fewest items a list block may ask for. */
     public const int LIMIT_MIN = 1;
 
-    /** Logos in view at once on a phone's partner slider. */
-    public const int PHONE_LOGOS = 3;
+    /** Logos in view at once on a phone's partner slider (sf-rail.css): from one more on, it slides. */
+    public const int PHONE_LOGOS = 2;
 
     /** The shortest rotation, in seconds. */
     public const int MIN_SECONDS = 3;
@@ -129,6 +129,56 @@ final class ListDisplay
     }
 
     /**
+     * «Hiện trên mỗi thẻ»: for each look of a list block, the parts of a card it can tick, in the panel's
+     * order, each with what the page draws for a block that does not say. A look that is not here (the job
+     * list, the alternating rows) has none.
+     */
+    private const array CARD_PARTS = [
+        'product_grid' => [
+            'grid' => ['show_image' => true, 'show_price' => true, 'show_compare' => true, 'show_badge' => false, 'show_stock' => true],
+            // the photo is the card itself
+            'overlay' => ['show_price' => true, 'show_compare' => true, 'show_badge' => false, 'show_stock' => true],
+        ],
+        'entry_grid' => [
+            'list' => ['show_image' => true, 'show_category' => true, 'show_excerpt' => true],
+            // an icon, not a photo
+            'icon-cards' => ['show_excerpt' => true, 'show_more' => true],
+            'project-cards' => ['show_image' => true, 'show_excerpt' => true, 'show_more' => false],
+            'news-cards' => ['show_image' => true, 'show_category' => true, 'show_date' => true, 'show_excerpt' => true, 'show_more' => true],
+        ],
+    ];
+
+    /**
+     * The parts a card of this block draws: each as saved, else as the page draws a block that says
+     * nothing (for a news card's category and excerpt, newsCard() says). A part only narrows what the card
+     * holds: what the website hides for every product stays hidden whatever is saved.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @return array<string, bool>
+     */
+    public static function cardParts(string $type, array $props): array
+    {
+        $variants = match ($type) {
+            'product_grid' => SectionProps::PRODUCT_GRID_VARIANTS,
+            'entry_grid' => SectionProps::ENTRY_GRID_VARIANTS,
+            default => null,
+        };
+        if ($variants === null) {
+            return [];
+        }
+        $variant = SectionProps::choice($props, 'variant', $variants);
+        $parts = self::CARD_PARTS[$type][$variant] ?? [];
+        foreach ($parts as $part => $drawn) {
+            $parts[$part] = is_bool($props[$part] ?? null) ? $props[$part] : $drawn;
+        }
+        if (! ($parts['show_price'] ?? true)) {
+            unset($parts['show_compare']); // the earlier price stands beside the price or not at all
+        }
+
+        return $variant === 'news-cards' ? array_replace($parts, self::newsCard($props)) : $parts;
+    }
+
+    /**
      * The settings of the group that change something on the page with these props (whether the block's
      * schema has them or not). Those of a row that scrolls count wherever the row does: on a wide screen,
      * or only on a tablet or a phone. How many items are drawn is the most the block may draw.
@@ -154,14 +204,9 @@ final class ListDisplay
         $count = self::most($type, $props);
         $own = match (true) {
             $tabs => ['columns', 'mobile'],
-            $kind !== 'partners' => ['layout', 'columns', 'mobile'],
-            // the logos' grid has its own columns on every width (sf-rail.css), and a list saved before the
-            // group wraps freely: what is chosen there is another way to lay them out
-            default => match (self::plan($kind, $props, $count, $count)['layout'] ?? null) {
-                'slider' => ['layout', 'columns', 'mobile'],
-                'slider_small' => ['layout', 'mobile'],
-                default => ['layout'],
-            },
+            // a list of logos saved before the group wraps freely: only another layout changes it
+            $kind === 'partners' && ! self::applies($props) => ['layout'],
+            default => ['layout', 'columns', 'mobile'],
         };
 
         return [...$own, ...self::scrolling($kind, $props, $count), ...$button];
@@ -227,9 +272,8 @@ final class ListDisplay
             $count = self::SLIDER_MAX;
         }
         $plan = self::plan($kind, ['autoplay' => '5'] + $props, $count, $count);
-        // nothing runs past the edge: the logos' grid on any width, or no more cards than the narrowest screen holds
-        if ($plan === null || ($kind === 'partners' && $plan['layout'] === 'grid')
-            || $plan['shown'] <= (in_array($plan['mobile'], ['two', 'slider'], true) ? 2 : 1)) {
+        // nothing runs past the edge: no more cards than the narrowest screen holds
+        if ($plan === null || $plan['shown'] <= (in_array($plan['mobile'], ['two', 'slider'], true) ? 2 : 1)) {
             return [];
         }
 
@@ -243,31 +287,27 @@ final class ListDisplay
     }
 
     /**
-     * The most items the block may draw: its own items that hold what a card needs, its limit, or no bound
-     * (the site's branches).
+     * The most items the block may draw: its own items that hold what a card needs, read as its view reads
+     * them (a name of spaces is no name; a team and the quotes stop at SectionProps::MAX_ITEMS), its limit, or
+     * no bound (the site's branches).
      *
      * @param  array<array-key, mixed>  $props
      */
-    private static function most(string $type, array $props): int
+    public static function most(string $type, array $props): int
     {
         $picked = $type === 'product_grid' && SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) === 'picked';
-        // each list with the fields of which a card needs one (none: every item is a card)
-        $typed = match ($type) {
-            'partners' => ['logos', ['image_url', 'name']],
-            'team' => ['members', ['name']],
-            'testimonial' => ['items', ['quote']],
-            'features' => ['items', []],
-            default => $picked ? ['product_keys', []] : null,
+        $says = static fn (string $field): \Closure => static fn (array $item): bool => SectionProps::text($item, $field) !== '';
+
+        return match (true) {
+            $type === 'partners' => count(array_filter(SectionProps::items($props, 'logos', PHP_INT_MAX), static fn (array $logo): bool => ! in_array($logo['image_url'] ?? null, [null, '', 0], true) || SectionProps::text($logo, 'name') !== '')),
+            $type === 'team' => count(array_filter(SectionProps::items($props, 'members'), $says('name'))),
+            $type === 'testimonial' => count(array_filter(SectionProps::items($props, 'items'), $says('quote'))),
+            // every item is a card
+            $type === 'features' => is_array($props['items'] ?? null) ? count($props['items']) : 0,
+            $picked => is_array($props['product_keys'] ?? null) ? count($props['product_keys']) : 0,
+            $type === 'branches' => PHP_INT_MAX,
+            default => SectionProps::clampInt($props, 'limit', self::LIMIT_MIN, self::LIMIT_MAX, 6),
         };
-        if ($typed !== null) {
-            [$list, $needs] = $typed;
-            $items = is_array($props[$list] ?? null) ? $props[$list] : [];
-
-            return count($needs === [] ? $items : array_filter($items, static fn (mixed $item): bool => is_array($item)
-                && array_filter($needs, static fn (string $field): bool => ! in_array($item[$field] ?? null, [null, '', 0], true)) !== []));
-        }
-
-        return $type === 'branches' ? PHP_INT_MAX : SectionProps::clampInt($props, 'limit', self::LIMIT_MIN, self::LIMIT_MAX, 6);
     }
 
     /**
@@ -295,7 +335,7 @@ final class ListDisplay
             $layout = $count > $fit ? 'slider' : 'grid';
         }
 
-        // Partner logos are a slider on a phone (three in view, rotating) whatever the wide layout is;
+        // Partner logos are a slider on a phone (PHONE_LOGOS in view, rotating) whatever the wide layout is;
         // the other kinds are a swipe row, or one column for one or two items.
         $mobile = SectionProps::choice($props, 'mobile', SectionProps::LIST_DISPLAY['mobile']['options']);
         if ($mobile === 'auto') {

@@ -765,7 +765,7 @@ it('costs a website without the section one small read on each side of a categor
             $sql = array_column(DB::getQueryLog(), 'query');
             DB::disableQueryLog();
 
-            return array_map(static fn (string $of): int => count(array_filter($sql, static fn (string $query): bool => str_contains($query, $of))), ['"cs"."key" in (?)', 'legal_document_details']);
+            return array_map(static fn (string $of): int => count(array_filter($sql, static fn (string $query): bool => str_contains($query, $of))), ['held(id, section, level)', 'legal_document_details']);
         };
         expect($run(ldpDetach($gone)))->toBe([2, 0])
             ->and($run(fn () => app(MoveTaxonomy::class)->handle($moved->fresh(), $news, 0, true)))->toBe([2, 0])
@@ -786,11 +786,13 @@ it('says why on each screen that publishes', function (): void {
         $editor = Livewire::actingAs($publisher)->test(Editor::class, ['ulid' => $post->ulid])
             ->set('title', 'Trích yếu mới')
             ->call('publish')
-            ->assertHasErrors('workflow')
+            ->assertSet('saveFailed', true)
             ->assertSee($said);
+        // stopped before anything is stored; what was typed stays in the form
         expect($editor->get('status'))->toBe('draft')
+            ->and($editor->get('title'))->toBe('Trích yếu mới')
             ->and($post->fresh()->status)->toBe('draft')
-            ->and($post->translations()->value('title'))->toBe('Trích yếu mới');   // what was typed is kept
+            ->and($post->translations()->value('title'))->not->toBe('Trích yếu mới');
 
         Livewire::actingAs($publisher)->test(Index::class, ['type' => 'post', 'section' => LegalDocumentSection::KEY])
             ->call('changeStatus', $post->ulid, 'published')->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains(json_encode($params, JSON_UNESCAPED_UNICODE), $said))

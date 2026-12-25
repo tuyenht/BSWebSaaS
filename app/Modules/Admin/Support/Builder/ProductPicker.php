@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support\Builder;
 
 use App\Modules\Admin\Support\Catalog\ProductListQuery;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
@@ -34,7 +35,7 @@ final class ProductPicker
     /** Characters of a typed search that are read. */
     private const int QUERY_MAX = 100;
 
-    /** @var array<string, array<string, array{name: string|null, gone: bool}>> per site, language and keys */
+    /** @var array<string, array<string, array{name: string|null, gone: bool, out: bool}>> per site, language and keys */
     private array $chosen = [];
 
     /** @var array<string, list<array{ulid: string, name: string, meta: string}>> */
@@ -45,6 +46,7 @@ final class ProductPicker
         private readonly SiteLocale $locales,
         private readonly Entitlement $entitlement,
         private readonly CategoryScopes $scopes,
+        private readonly CatalogMode $mode,
     ) {}
 
     /** Whether this block type's prop is a list of hand-picked products. */
@@ -99,10 +101,11 @@ final class ProductPicker
     /**
      * What each chosen product of the hand-picked grids in $blocks is to the member, by upper-case ulid:
      * its name when they may see it (else null), and whether it is gone from the website (deleted, not
-     * published, or unknown here). One query over all the keys, without a cut.
+     * published, or unknown here), or `out`: published, but out of stock on a website that hides those (said
+     * only of a product the member may see). One query over all the keys, without a cut.
      *
      * @param  array<array-key, mixed>  $blocks
-     * @return array<string, array{name: string|null, gone: bool}>
+     * @return array<string, array{name: string|null, gone: bool, out: bool}>
      */
     public function chosen(array $blocks, string $locale): array
     {
@@ -130,7 +133,7 @@ final class ProductPicker
         $within = $allowed ? $this->within() : null;
         $query = Product::query()->whereIn('products.ulid', array_keys($keys));
         $query = $allowed ? $this->named($query, $locale) : $query->select(['products.ulid']);
-        $query->addSelect('products.status');
+        $query = $this->mode->markUnlisted($query->addSelect('products.status'));
         if ($within !== null) {
             $query->selectRaw(
                 'exists (select 1 from product_taxonomies main where main.site_id = ? and main.product_id = products.id and main.position = 0 and main.taxonomy_id = any(?::bigint[])) as mine',
@@ -138,12 +141,14 @@ final class ProductPicker
             );
         }
 
-        $chosen = array_fill_keys(array_keys($keys), ['name' => null, 'gone' => true]);
+        $chosen = array_fill_keys(array_keys($keys), ['name' => null, 'gone' => true, 'out' => false]);
         foreach ($query->toBase()->get() as $row) {
             $mine = $allowed && ($within === null || (bool) ($row->mine ?? false));
+            $gone = ($row->status ?? null) !== 'published';
             $chosen[strtoupper(Cast::string($row->ulid ?? null))] = [
                 'name' => $mine ? $this->nameOf($row) : null,
-                'gone' => ($row->status ?? null) !== 'published',
+                'gone' => $gone,
+                'out' => $mine && ! $gone && (bool) ($row->unlisted ?? false),
             ];
         }
 
@@ -152,7 +157,8 @@ final class ProductPicker
 
     /**
      * Published products whose words start with the typed ones (accents ignored), newest first; with
-     * nothing typed, the newest. Those already chosen are left out.
+     * nothing typed, the newest. Those already chosen are left out. `meta`: the main category, and for a
+     * product the website hides while it is out of stock, that visitors do not see it.
      *
      * @param  list<string>  $chosen
      * @return list<array{ulid: string, name: string, meta: string}>
@@ -180,7 +186,7 @@ final class ProductPicker
             ->limit(1);
 
         $found = [];
-        $rows = $this->named($query, $locale)->selectSub($category, 'category')
+        $rows = $this->mode->markUnlisted($this->named($query, $locale))->selectSub($category, 'category')
             ->whereNotIn('products.ulid', $chosen)
             // the order products_live_status_idx serves, read backwards
             ->orderByRaw('products.updated_at desc nulls last, products.id desc')
@@ -190,7 +196,10 @@ final class ProductPicker
             $found[] = [
                 'ulid' => strtoupper(Cast::string($row->ulid ?? null)),
                 'name' => $this->nameOf($row),
-                'meta' => Cast::string($row->category ?? null),
+                'meta' => implode(' · ', array_filter([
+                    Cast::string($row->category ?? null),
+                    (bool) ($row->unlisted ?? false) ? Cast::string(__('entries.pick_products_out')) : '',
+                ], static fn (string $part): bool => $part !== '')),
             ];
         }
 

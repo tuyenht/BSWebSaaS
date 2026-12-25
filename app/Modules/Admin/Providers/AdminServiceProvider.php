@@ -8,6 +8,7 @@ use App\Modules\Admin\Console\EnsureMailMonths;
 use App\Modules\Admin\Console\FillPdfPages;
 use App\Modules\Admin\Console\GiveAccountAddress;
 use App\Modules\Admin\Console\ListHiddenBlocks;
+use App\Modules\Admin\Console\MeasureSiteLimits;
 use App\Modules\Admin\Console\MediaRefsById;
 use App\Modules\Admin\Console\NotifyStorageNearLimit;
 use App\Modules\Admin\Console\PruneAiUsage;
@@ -39,8 +40,10 @@ use App\Modules\Admin\Listeners\MailPausedSiteOwners;
 use App\Modules\Admin\Listeners\NoteAutomaticPrimaryDomain;
 use App\Modules\Admin\Listeners\RecordTenantMail;
 use App\Modules\Admin\Listeners\ReserveMailQuota;
+use App\Modules\Admin\Listeners\RingStaffForAiTopup;
 use App\Modules\Admin\Listeners\SendLeadAcknowledgement;
 use App\Modules\Admin\Listeners\SetTenantReplyTo;
+use App\Modules\Admin\Listeners\TellAiTopupAsker;
 use App\Modules\Admin\Listeners\TellSiteAboutDomain;
 use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Livewire\Activity\Index as ActivityIndex;
@@ -74,6 +77,7 @@ use App\Modules\Admin\Livewire\Platform\Ai\Index as PlatformAiIndex;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog as PlatformAuditCleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Audit\Index as PlatformAuditIndex;
 use App\Modules\Admin\Livewire\Platform\NotificationBell as PlatformNotificationBell;
+use App\Modules\Admin\Livewire\Platform\Overview as PlatformOverview;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlatformPlansEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlatformPlansIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PlatformPricingIndex;
@@ -104,6 +108,7 @@ use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Ai\CatalogPriceFloor;
 use App\Modules\Admin\Support\Builder\CategoryPicker;
 use App\Modules\Admin\Support\Builder\FormPicker;
+use App\Modules\Admin\Support\Builder\ListCount;
 use App\Modules\Admin\Support\Builder\ProductPicker;
 use App\Modules\Admin\Support\CompactListHtml;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
@@ -115,6 +120,7 @@ use App\Modules\Admin\Support\Mail\UnsentTransport;
 use App\Modules\Admin\Support\NoticeWords;
 use App\Modules\Admin\Support\SecretCipherBox;
 use App\Modules\Admin\Support\SecurityReminder;
+use App\Modules\Admin\Support\SentInvitations;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
@@ -122,6 +128,8 @@ use App\Modules\Admin\Support\SupportAccess;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Admin\Theme\AdminChromeResolver;
+use App\Modules\Billing\Events\AiTopupClosed;
+use App\Modules\Billing\Events\AiTopupRequested;
 use App\Modules\Billing\Events\IdleSitesPaused;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Forms\Events\LeadReceived;
@@ -213,6 +221,8 @@ final class AdminServiceProvider extends ServiceProvider
         // A block form's chosen products and forms, read once for the page it draws.
         $this->app->scoped(ProductPicker::class);
         $this->app->scoped(FormPicker::class);
+        // How many items the page draws in each list block, read once for the panel that says it.
+        $this->app->scoped(ListCount::class);
         // Feature modules record a mail that failed in the website's mail log through Shared.
         $this->app->bind(MailFailureRecorder::class, MailLogWriter::class);
         // The storefront asks whether a signed-in session still holds by the admin's rules, through Shared.
@@ -230,7 +240,7 @@ final class AdminServiceProvider extends ServiceProvider
         View::addNamespace('admin', $this->app->basePath('app/Modules/Admin/resources/views'));
 
         if ($this->app->runningInConsole()) {
-            $this->commands([CheckSocialApps::class, FillPdfPages::class, GiveAccountAddress::class, ListHiddenBlocks::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PurgeAiPostDrafts::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class, NotifyStorageNearLimit::class]);
+            $this->commands([CheckSocialApps::class, FillPdfPages::class, GiveAccountAddress::class, ListHiddenBlocks::class, MeasureSiteLimits::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, EnsureAiUsageMonths::class, PruneAiUsage::class, PurgeAiPostDrafts::class, PruneEmailChangeReversals::class, PurgeTemporaryUploads::class, SetWritingGuide::class, SliderSlideButtons::class, NotifyStorageNearLimit::class]);
         }
 
         // Meta's data-deletion callback and its status page: per IP, a burst Meta never needs.
@@ -358,6 +368,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.blocks.library', BlockLibrary::class);
         Livewire::component('admin.blocks.editor', BlockEditor::class);
         Livewire::component('admin.categories.index', CategoriesIndex::class);
+        Livewire::component('admin.platform.overview', PlatformOverview::class);
         Livewire::component('admin.platform.settings.general', PlatformGeneralSettings::class);
         Livewire::component('admin.platform.tenants.index', PlatformTenantsIndex::class);
         Livewire::component('admin.platform.tenants.detail', PlatformTenantsDetail::class);
@@ -458,10 +469,14 @@ final class AdminServiceProvider extends ServiceProvider
         // A visitor's form reached the website: their «Xác nhận đã nhận liên hệ» mail (template `contact`).
         Event::listen(LeadReceived::class, SendLeadAcknowledgement::class);
         Event::listen(IdleSitesPaused::class, MailPausedSiteOwners::class);
+        Event::listen(AiTopupRequested::class, RingStaffForAiTopup::class);
+        Event::listen(AiTopupClosed::class, TellAiTopupAsker::class);
 
         // When and on which host each session signed in: an ended session the index may have forgotten is
         // told apart by the time, and a session holds on its own host only (SessionHost).
         Event::listen(SignedIn::class, TrackSignedInDevice::signedIn(...));
+        // A sign-in ends what the browser could still do for an account it took back without one.
+        Event::listen(SignedIn::class, SentInvitations::close(...));
         // A sign-in taken back with its request's transaction leaves no entry in the index.
         Event::listen(CurrentDeviceLogout::class, TrackSignedInDevice::signedOutHere(...));
 

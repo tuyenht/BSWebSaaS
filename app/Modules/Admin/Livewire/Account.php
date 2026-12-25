@@ -33,8 +33,10 @@ use App\Modules\Notifications\Registry\NotificationKinds;
 use App\Modules\Notifications\Support\NotificationPreferences;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
+use App\Modules\Shared\Contracts\OutsideConnections;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
+use App\Modules\Shared\Support\OpenTransaction;
 use App\Modules\Shared\Support\PlatformBrand;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
@@ -136,8 +138,10 @@ final class Account extends Component
         'security.support_sign_in' => 'owner',
         'security.domain_taken_over' => ['domains.manage'],
         'system.storage_near_limit' => ['settings.manage', 'media.view'],
+        'system.ai_topup_done' => ['settings.manage'],
         'system.domain_problem' => ['domains.manage'],
         'member.access_requested' => ['users.manage'],
+        'member.upgrade_requested' => ['billing.manage'],
         'member.role_changed' => null,
     ];
 
@@ -157,7 +161,7 @@ final class Account extends Component
     ];
 
     /** Kinds whose sender also mails (the only ones with an e-mail switch). */
-    private const array MAILED = ['system.domain_problem', 'system.storage_near_limit'];
+    private const array MAILED = ['system.domain_problem', 'system.storage_near_limit', 'system.ai_topup_done', 'member.upgrade_requested'];
 
     #[Url(except: 'profile')]
     public string $tab = 'profile';
@@ -461,25 +465,30 @@ final class Account extends Component
 
         $hash = Hash::make($this->password);
         try {
-            $others = DB::transaction(function () use ($user, $hash): int {
-                $user->lockUnderSamePassword();
+            [$others, $changed] = DB::transaction(function () use ($user, $hash): array {
+                $changed = $user->lockUnderSamePassword();
+                // before anyone is signed out: a line that undoes the change leaves the other devices as they were
+                Audit::record('auth.password.changed', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
                 // Counted while the index still knows the old password; then the new one is saved.
                 $others = $this->signOutOthersQuietly($user);
-                $user->forceFill(['password' => $hash])->save();
-                app(PasskeyService::class)->requirePasswordFirst($user);
-                event(new PasswordChanged($user));
+                $changed->forceFill(['password' => $hash])->save();
+                app(PasskeyService::class)->requirePasswordFirst($changed);
+                event(new PasswordChanged($changed));
 
-                return $others;
+                return [$others, $changed];
             });
         } catch (PasswordReplaced) {
             $this->addError('current_password', __('admin.account.pw_current_wrong'));
 
             return;
         }
+        // Only now the signed-in member: this browser's session takes their password at the end of the request
+        // (AuthenticateSession), and one that was undone would sign it out, as it still does on a website when
+        // the request's own transaction fails later.
+        $user->setRawAttributes($changed->getAttributes(), sync: true);
         // A new session id with the new password: an id copied before the change is worth nothing.
         session()->regenerate(true);
         session()->put('password_hash_'.Cast::string(config('auth.defaults.guard')), $user->getAuthPassword());
-        Audit::record('auth.password.changed', ['actor_id' => $user->getKey(), 'actor_label' => $user->email]);
 
         $this->reset('current_password', 'password', 'password_confirmation');
         $this->passwordChanged = true;
@@ -532,10 +541,14 @@ final class Account extends Component
         $this->writable();
         $user = $this->member();
 
+        $open = OpenTransaction::now();
         try {
             $ended = app(SignedInDevices::class)->signOutOthers($user, session()->getId());
         } catch (Throwable $e) {
-            $this->failed($e);
+            $open->goneThrows($e);
+            // a lock conflict too: the support sessions that did end keep their end row
+            report($e);
+            $this->notify(__('admin.account.ses_failed'), 'error');
 
             return;
         }
@@ -1225,9 +1238,9 @@ final class Account extends Component
      * The browser made a passkey (its JSON answer): kept under its suggested name, the member told
      * in the bell and by mail (AccountPasskeys), then step 3 names it. A refused answer (the
      * challenge ran out, the password or address changed since, another add filled the ten) reads as a
-     * prompt that ended too late.
+     * prompt that ended too late. $discoverable: what the browser said of the passkey (AccountPasskeys::add()).
      */
-    public function passkeyCreated(string $response): void
+    public function passkeyCreated(string $response, mixed $discoverable = null): void
     {
         $this->writable();
         if ($this->dialog !== 'pkAdd' || $this->pkStep !== 'wait' || ! $this->pkWaiting) {
@@ -1237,7 +1250,7 @@ final class Account extends Component
         $this->reset('pkOptions', 'pkOptionsUntil');
         $this->pkWaiting = false;
         try {
-            $passkey = app(AccountPasskeys::class)->add($this->member(), $response);
+            $passkey = app(AccountPasskeys::class)->add($this->member(), $response, discoverable: $discoverable);
         } catch (PasswordReplaced) {
             // the password of step 1 is no longer the account's: step 1 again
             $this->pkError = '';
@@ -1305,7 +1318,7 @@ final class Account extends Component
     /**
      * «Xóa khóa»: removes the passkey (the member is told in the bell and by mail), then hands the
      * passkeys this host still accepts to the browser (account-passkey-signal), so a provider that
-     * listens hides the removed one.
+     * listens hides the removed one. The toast says how many outside applications stopped with it.
      */
     public function removePasskey(): void
     {
@@ -1320,7 +1333,9 @@ final class Account extends Component
         $accepted = app(AccountPasskeys::class)->remove($user, $this->pkTarget);
         if ($accepted !== null) {
             $this->dispatch('account-passkey-signal', accepted: $accepted->toArray());
-            $this->notify(__('admin.account.pk_removed_toast', ['name' => $name]));
+            $this->notify($accepted->connectionsEnded > 0
+                ? trans_choice('admin.account.pk_removed_ended_toast', $accepted->connectionsEnded, ['name' => $name])
+                : __('admin.account.pk_removed_toast', ['name' => $name]));
             if ($this->pkFresh === $this->pkTarget) {
                 $this->pkFresh = '';
             }
@@ -1559,14 +1574,13 @@ final class Account extends Component
         }
 
         // Unlike a password change nothing else signs those devices out, so a failure is said out loud.
-        // In its own savepoint: a failed statement there must not abort the request's transaction,
-        // which still has to commit the change.
+        // A failed statement or a lock conflict there undoes that device's own savepoint alone, and the
+        // request's transaction still commits the change; without that transaction nothing was changed.
+        $open = OpenTransaction::now();
         try {
-            $others = DB::transaction(fn (): int => app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members']);
+            $others = app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members'];
         } catch (Throwable $e) {
-            if (ConcurrencyError::is($e)) {
-                throw $e;
-            }
+            $open->goneThrows($e);
             report($e);
             $others = null;
         }
@@ -1717,8 +1731,6 @@ final class Account extends Component
         $twoFactorSince = $twoFactorOn ? app(SiteTime::class)->forDisplay($user->two_factor_confirmed_at)?->format('d/m/Y') : null;
 
         $view = view('admin::livewire.account', [
-            // where the switch of this website, or of the console, is on, the passkey card says a passkey signs in alone
-            'passkeyAlone' => $this->tab === 'security' && app(PasskeyFirstSwitch::class)->on(),
             'user' => $user,
             'platform' => $platform,
             'platformName' => $platform ? app(PlatformBrand::class)->name() : '',
@@ -1809,14 +1821,17 @@ final class Account extends Component
      * What the passkey card and its dialogs draw (read on the «Bảo mật» tab only, where they are). «Chưa có bước 2» shows
      * when this account can sign in with no second step at all: no authenticator app, and no
      * password (a password sign-in always asks for an emailed code, Login), so only Google or
-     * Facebook vouching for the mailbox lets it in; platform staff never skip the code.
+     * Facebook vouching for the mailbox lets it in; platform staff never skip the code. The card says a passkey
+     * signs in alone (`passkeyAlone`) where the switch of this website, or of the console, is on, unless the member
+     * has passkeys here and none of them may (Passkey::canSignInAlone()); its text tells when one passes step two first.
+     * The outside applications that would stop with a passkey are counted only while its removal is being confirmed.
      *
-     * @return array{passkeys: list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, meta: string}>, passkeyHost: string, passkeyLock: ?string, passkeyLeft: int, passkeyNoStep: bool, passkeyTarget: ?array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, meta: string}}
+     * @return array{passkeys: list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}>, passkeyHost: string, passkeyLock: ?string, passkeyLeft: int, passkeyNoStep: bool, passkeyAlone: bool, passkeyTarget: ?array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}, passkeyConnections: int}
      */
     private function passkeyCard(User $user, bool $twoFactorOn): array
     {
         if ($this->tab !== 'security') {
-            return ['passkeys' => [], 'passkeyHost' => '', 'passkeyLock' => null, 'passkeyLeft' => 0, 'passkeyNoStep' => false, 'passkeyTarget' => null];
+            return ['passkeys' => [], 'passkeyHost' => '', 'passkeyLock' => null, 'passkeyLeft' => 0, 'passkeyNoStep' => false, 'passkeyAlone' => false, 'passkeyTarget' => null, 'passkeyConnections' => 0];
         }
 
         $rows = $this->passkeyRows($user);
@@ -1833,7 +1848,9 @@ final class Account extends Component
             'passkeyLock' => $this->passkeyLock($user, count($rows)),
             'passkeyLeft' => max(0, PasskeyService::MAX_PER_HOST - count($rows)),
             'passkeyNoStep' => ! $twoFactorOn && $this->lacksPassword($user) && ! $this->keepsAuthenticator($user),
+            'passkeyAlone' => ($rows === [] || in_array(true, array_column($rows, 'alone'), true)) && app(PasskeyFirstSwitch::class)->on(),
             'passkeyTarget' => $target,
+            'passkeyConnections' => $this->dialog === 'pkDel' && $target !== null ? app(OutsideConnections::class)->countOf($user->id) : 0,
         ];
     }
 
@@ -1915,17 +1932,17 @@ final class Account extends Component
 
     /**
      * Sign the other devices out for a password change, in the transaction that makes it. A failure
-     * here only loses the count: rotating the hash still signs those sessions out.
+     * here only loses the count: rotating the hash still signs those sessions out. One that took the
+     * transaction with it is thrown on: the new password would be saved without the lock on the row.
      */
     private function signOutOthersQuietly(User $user): int
     {
+        $open = OpenTransaction::now();
         try {
-            // in its own savepoint, so a failed statement there does not abort the password change
-            return DB::transaction(static fn (): int => app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members']);
+            // a failed statement or a lock conflict there undoes its own savepoint alone, never the password change
+            return app(SignedInDevices::class)->signOutOthers($user, session()->getId())['members'];
         } catch (Throwable $e) {
-            if (ConcurrencyError::is($e)) {
-                throw $e;
-            }
+            $open->goneThrows($e);
             report($e);
 
             return 0;
@@ -2017,14 +2034,15 @@ final class Account extends Component
      * The passkey card's rows, oldest first (a new passkey joins at the end), in one query of the
      * columns they need: the provider, its icon and whether it syncs are read from the stored record.
      *
-     * @return list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, meta: string}>
+     * @return list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, alone: bool, meta: string}>
      */
     private function passkeyRows(User $user): array
     {
         $time = app(SiteTime::class);
         $today = $time->now();
+        $console = AdminPlane::isPlatform();
         $rows = [];
-        foreach ($this->passkeyQuery($user)->orderBy('id')->get(['id', 'ulid', 'name', 'credential', 'created_at', 'last_used_at']) as $passkey) {
+        foreach ($this->passkeyQuery($user)->orderBy('id')->get(['id', 'ulid', 'name', 'credential', 'is_discoverable', 'created_at', 'last_used_at']) as $passkey) {
             $provider = $passkey->providerName();
             $name = self::passkeyName($passkey);
             $added = $time->forDisplay($passkey->created_at);
@@ -2036,6 +2054,7 @@ final class Account extends Component
                 // the provider's Remix line icon, drawn by the admin icon set under its short name
                 'icon' => (string) preg_replace('/-line$/', '', $passkey->providerIcon()),
                 'synced' => $passkey->synced(),
+                'alone' => $passkey->canSignInAlone($console),
                 'meta' => implode(' · ', array_filter([
                     $provider !== null && $provider !== $name ? $provider : null,
                     $added !== null ? __('admin.account.pk_added_on', ['date' => $added->format('d/m/Y')]) : null,

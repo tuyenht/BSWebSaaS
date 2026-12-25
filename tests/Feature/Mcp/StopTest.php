@@ -5,10 +5,18 @@ declare(strict_types=1);
 use App\Modules\Admin\Livewire\Account;
 use App\Modules\Admin\Livewire\Activity\Index;
 use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
+use App\Modules\Admin\Support\AccountPasskeys;
+use App\Modules\Admin\Support\AuditCatalog;
+use App\Modules\Admin\Support\AuditEntryView;
 use App\Modules\Admin\Support\EmailChangeReversals;
 use App\Modules\Admin\Support\EmailReversalOutcome;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Events\PasswordChanged;
+use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Mcp\Actions\EndConnectionsOfPerson;
 use App\Modules\Mcp\Actions\StopConnection;
 use App\Modules\Mcp\Enums\StopReason;
 use App\Modules\Mcp\Models\McpGrant;
@@ -19,6 +27,7 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\PlatformStaffRoster;
+use App\Modules\Shared\Contracts\OutsideConnections;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
@@ -27,6 +36,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -37,7 +47,7 @@ require_once __DIR__.'/helpers.php';
 
 /*
  * What ends a connection: somebody stops it, the person is taken off the platform's staff, their password
- * changes. The next call and the next renewal are both refused. And what only refuses both while it lasts: the
+ * changes, they remove a passkey. The next call and the next renewal are both refused. And what only refuses both while it lasts: the
  * person may not manage websites, the website's owner lets no support staff in, the authenticator app is off.
  */
 
@@ -328,6 +338,200 @@ it('keeps the old password when the connections could not be ended', function (C
     mcpWorks($this->a);
 })->with('ways to change a password');
 
+/** A passkey of $user for the address $host, straight in the table. */
+function mcpPasskey(User $user, string $host): Passkey
+{
+    return Passkey::query()->create(['user_id' => $user->id, 'rp_id' => $host, 'credential_id' => Str::random(22), 'credential' => [], 'name' => 'Laptop văn phòng']);
+}
+
+/** Runs $do on $user's security tab, opened on the console or, with a website's address, on website A. */
+function mcpSecurityTab(User $user, string $host, Closure $do): void
+{
+    $onWebsite = $host !== config('tenancy.platform_host');
+    app()->instance('request', Request::create("https://{$host}".($onWebsite ? '/admin/account' : '/account')));
+    $open = static fn () => $do(Livewire::actingAs($user)->test(Account::class)->set('tab', 'security'));
+    $onWebsite ? app(Tenancy::class)->enter(1, $open) : $open();
+}
+
+/** @return list<array<string, mixed>> the details of each line a passkey's removal left in the log */
+function mcpRemovalLines(): array
+{
+    return DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'auth.passkey.removed')->orderBy('id')->pluck('meta')
+        ->map(fn (string $meta): array => json_decode($meta, true))->all();
+}
+
+it('says how many applications stop with a passkey, then ends the person\'s on every website and nobody else\'s', function (?string $website, string $locale, string $warning, string $toast): void {
+    Notification::fake();
+    $host = $website ?? config('tenancy.platform_host');
+    $passkey = mcpPasskey($this->user, $host);
+    // allowed but never traded its code: it ends too, and is not one of those that work
+    $waiting = mcpRegistered();
+    $code = mcpCode($this->user, $waiting);
+    $other = mcpHeld(mcpStaff(), MCP_SITE_A);
+
+    // after the requests above, which set the language themselves
+    app()->setLocale($locale);
+    mcpSecurityTab($this->user->fresh(), $host, fn ($page) => $page
+        ->assertDontSee($warning)
+        ->call('openPasskeyRemove', $passkey->ulid)
+        ->assertSeeHtmlInOrder([e(__('admin.account.dlg_pk_del_body')), e($warning)])
+        ->call('removePasskey')
+        ->assertSet('dialogOpen', false)
+        ->assertSet('toast', $toast));
+
+    expect($passkey->fresh())->toBeNull()
+        ->and(mcpRemovalLines())->toEqual([['hostname' => $host, 'connections_ended' => 2]]);
+    Notification::assertSentToTimes($this->user, TwoFactorDisabledNotification::class, 1);
+    mcpEnded($this->a);
+    mcpEnded($this->b);
+    mcpExchange(mcpCodeForm($waiting, $code))->assertUnauthorized();
+    mcpWorks($other);
+    // the website's own row stays as it was: no website is entered for this
+    expect(mcpGrant($this->a['client'])->revoked_at)->toBeNull();
+})->with([
+    'on the console' => [null],
+    'on a website' => ['a.test'],
+])->with([
+    'in Vietnamese' => ['vi', '2 ứng dụng bạn đã cho kết nối vào website cũng sẽ dừng. Muốn dùng tiếp thì cho phép lại từ ứng dụng đó.',
+        'Đã xóa khóa «Laptop văn phòng» và dừng 2 kết nối. Đã gửi thông báo tới chuông và email của bạn.'],
+    'in English' => ['en', '2 applications you let connect to a website will stop too. To keep using one, allow it again from that application.',
+        'Passkey "Laptop văn phòng" removed and 2 connections stopped. A notice was sent to your bell and email.'],
+]);
+
+it('counts only the applications that could still work, and ends as many as it said', function (): void {
+    Notification::fake();
+    $past = ['expires_at' => now()->subMinute()];
+    $admin = DB::connection('pgsql_admin');
+    $tokens = fn (string $client) => $admin->table('oauth_access_tokens')->where('client_id', $client);
+    $lapsed = mcpHeld($this->user, MCP_SITE_A);
+    $admin->table('oauth_refresh_tokens')->whereIn('access_token_id', $tokens($lapsed['client'])->pluck('id'))->update($past);
+    $tokens($lapsed['client'])->update($past);
+    $stopped = mcpGrant($this->a['client']);
+    app(Tenancy::class)->enter(1, fn (): bool => app(StopConnection::class)->handle($stopped->id, null, StopReason::Command));
+    // its access token ran out, and it can renew it
+    $tokens($this->b['client'])->update($past);
+
+    expect(app(OutsideConnections::class)->countOf($this->user->id))->toBe(1)
+        ->and(app(OutsideConnections::class)->countOf(mcpStaff()->id))->toBe(0);
+
+    $host = config('tenancy.platform_host');
+    $passkey = mcpPasskey($this->user, $host);
+    app()->setLocale('en');
+    mcpSecurityTab($this->user->fresh(), $host, fn ($page) => $page
+        ->call('openPasskeyRemove', $passkey->ulid)
+        ->assertSee('1 application you let connect to a website will stop too. To keep using it, allow it again from that application.')
+        ->call('removePasskey')
+        ->assertSet('toast', 'Passkey "Laptop văn phòng" removed and 1 connection stopped. A notice was sent to your bell and email.'));
+
+    expect(mcpRemovalLines())->toEqual([['hostname' => $host, 'connections_ended' => 1]])
+        ->and(app(OutsideConnections::class)->countOf($this->user->id))->toBe(0);
+    mcpEnded($this->b);
+});
+
+it('removes the passkey and ends the connections though the line in the log cannot be written', function (): void {
+    Notification::fake();
+    Exceptions::fake();
+    $host = config('tenancy.platform_host');
+    $passkey = mcpPasskey($this->user, $host);
+    DB::listen(function (QueryExecuted $query): void {
+        if (str_starts_with($query->sql, 'insert into "audit_logs"') && in_array('auth.passkey.removed', $query->bindings, true)) {
+            throw new RuntimeException('the log is full');
+        }
+    });
+
+    mcpSecurityTab($this->user->fresh(), $host, fn ($page) => $page->call('openPasskeyRemove', $passkey->ulid)->call('removePasskey')
+        ->assertSet('dialogOpen', false));
+
+    expect($passkey->fresh())->toBeNull()->and(mcpRemovalLines())->toBe([]);
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'the log is full');
+    Notification::assertSentToTimes($this->user, TwoFactorDisabledNotification::class, 1);
+    mcpEnded($this->a);
+    mcpEnded($this->b);
+});
+
+it('keeps the passkey, and tells nobody, when the connections could not be ended', function (): void {
+    Notification::fake();
+    $host = config('tenancy.platform_host');
+    $passkey = mcpPasskey($this->user, $host);
+    app()->instance(OutsideConnections::class, new class(app(EndConnectionsOfPerson::class)) implements OutsideConnections
+    {
+        public function __construct(private EndConnectionsOfPerson $real) {}
+
+        public function countOf(int $userId): int
+        {
+            return $this->real->countOf($userId);
+        }
+
+        public function endAllOf(int $userId): int
+        {
+            $this->real->endAllOf($userId);
+
+            throw new RuntimeException('fails after the connections were marked');
+        }
+    });
+
+    expect(fn () => mcpSecurityTab($this->user->fresh(), $host, fn ($page) => $page->call('openPasskeyRemove', $passkey->ulid)->call('removePasskey')))
+        ->toThrow(RuntimeException::class);
+
+    expect($passkey->fresh())->not->toBeNull()->and(mcpRemovalLines())->toBe([]);
+    Notification::assertNothingSent();
+    mcpWorks($this->a);
+    mcpWorks($this->b);
+});
+
+it('ends nothing for a passkey that is not there, or is another person\'s or another address\'s', function (): void {
+    Notification::fake();
+    $host = config('tenancy.platform_host');
+    app()->instance('request', Request::create(mcpUrl('/account')));
+    $remove = fn (string $ulid) => app(AccountPasskeys::class)->remove($this->user, $ulid);
+
+    expect($remove((string) Str::ulid()))->toBeNull()
+        ->and($remove(mcpPasskey(mcpStaff(), $host)->ulid))->toBeNull()
+        ->and($remove(mcpPasskey($this->user, 'a.test')->ulid))->toBeNull()
+        ->and(mcpRemovalLines())->toBe([]);
+    Notification::assertNothingSent();
+    mcpWorks($this->a);
+    mcpWorks($this->b);
+});
+
+it('removes no passkey and ends nothing during a support session', function (): void {
+    $passkey = mcpPasskey($this->user, 'a.test');
+    $request = Request::create('https://a.test/admin/account');
+    $request->setLaravelSession(app('session')->driver());
+    app()->instance('request', $request);
+    auth()->login($this->user);
+    app(SupportSession::class)->start($this->user, $this->user, 1, 'Kiểm tra', now()->addMinutes(30));
+
+    expect(app(AccountPasskeys::class)->remove($this->user, $passkey->ulid))->toBeNull()
+        ->and($passkey->fresh())->not->toBeNull()
+        ->and(app(OutsideConnections::class)->countOf($this->user->id))->toBe(2);
+});
+
+it('holds the person\'s row before the passkey and the applications', function (): void {
+    Notification::fake();
+    app()->instance('request', Request::create(mcpUrl('/account')));
+    $passkey = mcpPasskey($this->user, config('tenancy.platform_host'));
+    $asked = [];
+    DB::listen(function (QueryExecuted $query) use (&$asked): void {
+        $asked[] = $query->sql;
+    });
+
+    app(AccountPasskeys::class)->remove($this->user, $passkey->ulid);
+
+    $at = fn (string $pattern): int|false => collect($asked)->search(fn (string $sql): bool => preg_match($pattern, $sql) === 1);
+    $person = $at('/from "users".*for update/');
+    expect($person)->toBeInt()
+        ->and($at('/delete from "user_passkeys"/'))->toBeGreaterThan($person)
+        ->and($at('/from "oauth_clients".*for update/'))->toBeGreaterThan($person);
+});
+
+it('shows how many connections stopped in the platform\'s log, never in a website\'s', function (): void {
+    $row = (new AuditLog)->forceFill(['action' => 'auth.passkey.removed', 'meta' => ['hostname' => 'a.test', 'connections_ended' => 2]]);
+
+    expect((new AuditEntryView([], 'Bảo Sơn'))->details($row))->toBe([['label' => __('admin.audit.meta.connections_ended'), 'value' => '2']])
+        ->and(AuditCatalog::SITE_VISIBLE['auth.passkey.removed'])->toBe([]);
+});
+
 /**
  * The sign-in address of $user changes; returns the token that takes the account back.
  *
@@ -395,7 +599,7 @@ it('lets a person connect again after the password changed, with an application 
     event(new PasswordChanged($this->user));
     mcpEnded($this->a);
 
-    test()->actingAs($this->user)->get(mcpConsentUrl($this->a['client']))->assertSee('Yêu cầu đã hết hạn');
+    test()->actingAs($this->user)->get(mcpConsentUrl($this->a['client']))->assertSee('Yêu cầu không còn dùng được');
     mcpWorks(mcpHeld($this->user, MCP_SITE_A));
 });
 

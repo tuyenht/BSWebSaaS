@@ -27,7 +27,8 @@ use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Cms\Support\EntryTags;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
-use App\Modules\Identity\Models\User;
+use App\Modules\Cms\Support\SectionWrites;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\PlainText;
@@ -558,7 +559,7 @@ trait EditsPendingChange
         }
         [$workflow, $change] = $this->changeContext($entry);
         $back = $workflow !== null && $change !== null
-            ? collect(app(EntryWorkflowResolver::class)->changeMovesFor($workflow, $entry, $change, $this->user()))
+            ? collect(app(SectionWrites::class)->changeMovesTaken($entry, $workflow, app(EntryWorkflowResolver::class)->changeMovesFor($workflow, $entry, $change, $this->user())))
                 ->first(fn (WorkflowTransition $t): bool => $t->requires_note && ! $this->publishesAt($workflow, $t->to_state))
             : null;
         if (! $back instanceof WorkflowTransition) {
@@ -566,11 +567,11 @@ trait EditsPendingChange
 
             return;
         }
-        $writer = $change->updated_by !== null ? User::query()->whereKey($change->updated_by)->value('name') : null;
+        $writer = $this->changeWriter($entry, $change);
         if ($this->moveChangeOn($entry, $back->key, $note)) {
             $this->changeReturnOpen = false;
             $this->changeNote = '';
-            $this->dispatch('bs-toast', text: Cast::string(__('entries.chg.t_returned', ['by' => is_string($writer) ? $writer : __('entries.chg.someone')])));
+            $this->dispatch('bs-toast', text: Cast::string(__('entries.chg.t_returned', ['by' => $writer])));
         }
     }
 
@@ -865,17 +866,19 @@ trait EditsPendingChange
      * The band above the form while the entry is live and its edits are held back (board 07): where
      * the change stands, what visitors see, and the moves this member may make — or the line that
      * says an edit will be held back, before there is a change. Null when edits go straight live.
+     * $readOnly (the plan does not give the section): no edit is asked for, and of a stored change's moves only
+     * reading, giving back and dropping it stay.
      *
      * @return array{tone: 'info'|'warning', icon: string, head: string, sub: string, acts: list<array{do: string, label: string, icon: string, soft: bool, why: string|null, key: string|null}>, ask: array{title: string, ok: string, lines: list<string>}, discard: list<string>, return: array{by: string}, diff: array{sub: string, rows: list<array{lang: string|null, label: string, now: string, seen: string}>}}|null
      */
-    private function changeBand(?Workflow $workflow, ?Entry $entry): ?array
+    private function changeBand(?Workflow $workflow, ?Entry $entry, bool $readOnly = false): ?array
     {
         if (! $entry instanceof Entry || $this->status !== 'published') {
             return null;
         }
         $change = $this->pendingChange($entry);
         $held = $workflow !== null || ! $this->mayPublish;
-        if ($change === null && ! $held) {
+        if ($change === null && ($readOnly || ! $held)) {
             return null;
         }
         $noun = $this->changeNoun();
@@ -890,13 +893,16 @@ trait EditsPendingChange
         $diff = $this->changeDiff($entry, $change);
         $langs = $this->localeNames(array_values(array_unique(array_filter(array_column($diff['rows'], 'code')))));
         $count = $diff['rows'] !== [] ? ' '.Cast::string(__('entries.chg.sub_count', ['n' => count($diff['rows']), 'langs' => $langs !== '' ? $langs : Locales::label($this->locale)])) : '';
-        $writer = $change->updated_by !== null ? User::query()->whereKey($change->updated_by)->value('name') : null;
-        $by = is_string($writer) ? $writer : Cast::string(__('entries.chg.someone'));
+        $by = $this->changeWriter($entry, $change);
         $at = app(SiteTime::class)->forDisplay($change->updated_at)?->format('H:i d/m') ?? '';
         $compare = $act('diff', 'entries.chg.btn_compare', 'ri-git-commit');
         $discard = $act('discard', 'entries.chg.btn_discard', 'ri-arrow-go-back');
         $resolver = app(EntryWorkflowResolver::class);
         $moves = $workflow !== null ? $resolver->changeMovesFor($workflow, $entry, $change, $this->user()) : [];
+        $reviews = $moves !== [];
+        if ($readOnly && $workflow !== null) {
+            $moves = array_values(array_filter($moves, static fn (WorkflowTransition $move): bool => app(SectionWrites::class)->allowsMoveTo($entry, $workflow->states->firstWhere('key', $move->to_state), ofChange: true)));
+        }
 
         $band = match (true) {
             $workflow === null && ! $this->mayPublish => ['tone' => 'info', 'icon' => 'ri-time',
@@ -910,10 +916,16 @@ trait EditsPendingChange
             ! $resolver->changeIsOpen($workflow, $change) => ['tone' => 'warning', 'icon' => 'ri-lock',
                 'head' => Cast::string(__('entries.chg.head_sent', ['noun' => $noun, 'by' => $by, 'at' => $at])),
                 'sub' => $old.' '.Cast::string(__('entries.chg.sub_locked')).$count,
-                'acts' => [...($moves !== [] ? [$compare] : []), ...$this->moveActs($workflow, $moves, $act),
+                'acts' => [...($reviews ? [$compare] : []), ...$this->moveActs($workflow, $moves, $act),
                     $act('discard', 'entries.chg.btn_discard', 'ri-arrow-go-back', false, Cast::string(__('entries.change_err_change_pending')))]],
             default => $this->openBand($entry, $change, $noun, $by, $at, $old, [$compare, $discard]),
         };
+
+        if ($readOnly) {
+            // nothing here says to edit on, to send or to update the website
+            $band['sub'] = $old.$count;
+            $band['acts'] = array_values(array_filter($band['acts'], static fn (array $act): bool => $act['do'] !== 'apply'));
+        }
 
         $draftLangs = $this->localeNames($diff['drafts']);
         $changeLangs = $this->localeNames(array_map('strval', array_keys($change->content['locales'])));
@@ -944,6 +956,14 @@ trait EditsPendingChange
         ];
     }
 
+    /** Who wrote the change, as SitePersonName names them. */
+    private function changeWriter(Entry $entry, EntryDraft $change): string
+    {
+        return $change->updated_by === null
+            ? Cast::string(__('entries.chg.someone'))
+            : (SitePersonName::named([$change->updated_by], $entry->site_id)[$change->updated_by] ?? SitePersonName::left());
+    }
+
     /**
      * A change at the workflow's first stage: sent back with a note, or not sent yet.
      *
@@ -956,11 +976,11 @@ trait EditsPendingChange
             ? (app(WorkflowTrail::class)->lastMoves([$entry->id], WorkflowEngine::TARGET_CHANGE)[$entry->id] ?? null)
             : null;
         if ($last !== null && $last['note'] !== null && $last['to'] === $change->workflow_state) {
-            $who = $last['actor_id'] !== null ? User::query()->whereKey($last['actor_id'])->value('name') : null;
+            $who = SitePersonName::named([$last['actor_id']], $entry->site_id);
 
             return ['tone' => 'warning', 'icon' => 'ri-reply',
                 'head' => Cast::string(__('entries.chg.head_returned', [
-                    'by' => is_string($who) ? $who : __('entries.chg.someone'),
+                    'by' => $who[$last['actor_id'] ?? 0] ?? __('entries.chg.someone'),
                     'at' => app(SiteTime::class)->forDisplay($last['at'])?->format('H:i d/m') ?? $at,
                 ])),
                 'sub' => Cast::string(__('entries.chg.sub_returned', ['note' => Str::limit($last['note'], 300)])),

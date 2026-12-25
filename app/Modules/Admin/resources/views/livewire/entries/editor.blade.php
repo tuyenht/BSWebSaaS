@@ -46,6 +46,8 @@
     $cardTitle = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-tight text-text';
     $chip = $multiLocale ? \App\Modules\Admin\Support\LangName::short($locale) : null;
     $glyph = 'size-[1.15em] shrink-0';
+    // a document asked to go live without its summary: the card's sentence says so, and the title is where it is typed
+    $titleMissing = in_array('summary', $legalCard['missing'] ?? [], true);
     $saveMark = \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-save-3" class="size-4" />');
     // the dialog's «move» button: an archived post (or one left in the retired private state) is moved as it is, nothing goes to review
     $goLabel = match ($move['review'] ?? null) {
@@ -76,6 +78,9 @@
                     <span class="min-w-0 font-normal [overflow-wrap:anywhere] @max-[35rem]:hidden">{{ $publicUrl }}</span>
                 @endif
             </div>
+        @endif
+        @if ($closed !== null)
+            <x-bs-admin::read-only-strip id="entry-ro" :title="__('entries.ro_title', ['section' => $closed])" :text="\App\Modules\Admin\Support\UpgradeInvitation::words('entries.ro_text', $offer)" :offer="$offer" />
         @endif
         @if ($scheduleBand !== null)
             {{-- A scheduled entry (board 07's band, the list's «Hủy hẹn giờ»): when it goes live, and the way back to a
@@ -135,9 +140,10 @@
         @if ($presence !== null)
             @include('admin::partials.edit-presence-strip')
         @endif
-        @if ($ulid !== null)
+        @if ($ulid !== null && $closed === null)
             {{-- Text kept on this device by «Lấy bản mới» (the stale question below): «Khôi phục» puts it
-                 back in the form, unsaved; «Bỏ» forgets it. Browser state only, never sent until asked. --}}
+                 back in the form, unsaved; «Bỏ» forgets it. Browser state only, never sent until asked. Not offered in
+                 a form that is only read: what was kept stays on the device for when the form takes changes again. --}}
             <div wire:ignore data-entry-kept x-show="rec" x-cloak x-on:bs-entry-kept.window="if ($event.detail && $event.detail.key === key) { rec = $event.detail.rec; }" x-data="{
                     key: @js($keptKey),
                     cfg: @js($keptWhen),
@@ -173,10 +179,11 @@
 
         <div class="flex min-w-0 flex-wrap items-start gap-5">
             <div class="flex min-w-0 flex-[999_1_520px] flex-col gap-4">
-                <section class="{{ $card }} px-5 py-4" aria-label="{{ $isPage ? __('entries.ed.title_page') : __('entries.ed.title_post') }}" x-data="bsSeoFields({{ Js::from($headingConfig) }})">
+                <fieldset class="contents" @if ($closed !== null) disabled aria-describedby="entry-ro" @endif>
+                <section class="{{ $card }} px-5 py-4" aria-label="{{ $titleLabel }}" x-data="bsSeoFields({{ Js::from($headingConfig) }})">
                     <div class="mb-1.5 flex flex-wrap items-center gap-2">
                         <label for="entry-title" class="{{ $label }}">
-                            <span>{{ $isPage ? __('entries.ed.title_page') : __('entries.ed.title_post') }} <span class="text-danger-text" aria-hidden="true">*</span></span>
+                            <span>{{ $titleLabel }} <span class="text-danger-text" aria-hidden="true">*</span></span>
                             @if ($chip)
                                 <span class="rounded-sm bg-primary-soft px-1.5 text-caption font-bold text-primary-text" title="{{ __('admin.seo.locale_chip_title') }}">{{ $chip }}</span>
                             @endif
@@ -189,7 +196,7 @@
                          a pause in the typing sends the title and the server makes the link again. --}}
                     <input type="text" id="entry-title" wire:model="title" lang="{{ $locale }}" aria-required="true" maxlength="{{ SeoFields::hardCap('title') }}"
                            x-on:input.debounce.400ms="$wire.slugFresh && ! $wire.slugTouched && ! $wire.pageHome && $wire.$refresh()"
-                           aria-describedby="entry-title-c @error('title') entry-title-e @enderror" @error('title') aria-invalid="true" @enderror class="field {{ $fieldLook }}">
+                           aria-describedby="entry-title-c @error('title') entry-title-e @enderror @if ($titleMissing) entry-legal-miss @endif" @if ($titleMissing || $errors->has('title')) aria-invalid="true" @endif class="field {{ $fieldLook }}">
                     <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                         <span class="seo-meter min-w-24 flex-1" :data-b="headingMeter.band" aria-hidden="true">
                             <span class="seo-meter__zone" :style="{ left: headingMeter.lo + '%', width: headingMeter.zw + '%' }"></span>
@@ -209,13 +216,18 @@
                     @error('title') <p id="entry-title-e" class="{{ $error }}">{{ $message }}</p> @enderror
 
                     {{-- Left empty, the link is made from the title as the field is left; the Home page's is locked (Editor::updatedSlug) --}}
-                    <x-bs-admin::slug-field id="entry-slug" class="mt-3.5" :label="__('entries.ed.slug')" :base="$address['base']" :live="$liveUrl"
+                    <x-bs-admin::slug-field id="entry-slug" class="mt-3.5" :label="__('entries.ed.slug')" :base="$address['base']" :live="$liveUrl" :opens="$publicUrl !== null"
                         :saved="$saved['slug'] ?? ''" :value="$slug" :locale="$locale" :chip="$chip"
                         :home="$pageHome ? $homePath : null" :home-hint="__('entries.ed.slug_home_hint')"
                         :hint="__('entries.ed.slug_hint')" :placeholder="__('entries.ed.slug_ph')" :held="$tagsHeld" />
                 </section>
 
-                <x-bs-admin::seo-fields excerpt="excerpt" part="excerpt" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo" :ai-undo="in_array('excerpt', $aiWriter['undo'] ?? [], true)" />
+                @if ($legalCard !== null)
+                    @include('admin::livewire.entries.partials.legal-document-cards')
+                @else
+                    {{-- a document has no «Mô tả ngắn» box (board 07); what was typed before stays stored --}}
+                    <x-bs-admin::seo-fields excerpt="excerpt" part="excerpt" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo" :ai-undo="in_array('excerpt', $aiWriter['undo'] ?? [], true)" />
+                @endif
 
                 {{-- The content card (ADR-19, one body / two editors). «Soạn thảo»: the body as one
                      formatted-text document (Jodit), or, when the body is a layout of other blocks, a
@@ -236,7 +248,10 @@
                         .', confirm: '.Js::from(__('entries.ed.block_remove'))
                         .', cancel: '.Js::from(__('admin.cancel')).' })';
                 @endphp
-                <section class="{{ $card }} overflow-hidden" aria-labelledby="entry-body-h" x-data="{ tab: 'text', ownWords: false, openBlock: $wire.entangle('openBlock') }"
+                @if ($closed !== null)
+                    <div class="sr-only">{{ $prose ? trim(html_entity_decode(strip_tags(str_replace('<', ' <', $bodyHtml)))) : app(\App\Modules\Admin\Support\Entries\EntryBodyLines::class)->words($blocks) }}</div>
+                @endif
+                <section @if ($closed !== null) inert @endif class="{{ $card }} overflow-hidden" aria-labelledby="entry-body-h" x-data="{ tab: 'text', ownWords: false, openBlock: $wire.entangle('openBlock') }"
                          @unless ($isPage) x-on:bs-rich-editors-remount.document="tab = 'text'" @endunless>
                     <h2 id="entry-body-h" class="sr-only">{{ __('entries.ed.body_label') }}</h2>
                     <div @class(['flex min-w-0 items-center gap-3 overflow-hidden border-b border-border px-4', 'flex-wrap gap-y-1' => $aiWriter !== null])>
@@ -452,6 +467,7 @@
                      website's default language only (Editor::shareRefused says where). --}}
                 <x-bs-admin::seo-fields excerpt="excerpt" part="card" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo"
                                        keyword-model="focusKeyword" :keyword-note="__('entries.ed.keyword_note')" :share="$share" :suggest="$seoSuggest" />
+                </fieldset>
             </div>
 
             {{-- A page's «Thuộc tính trang» and a post's «Thuộc tính bài» wait behind «Thêm tùy chọn» (design 07), open or
@@ -493,7 +509,9 @@
                                 {{-- An active workflow governs this post: its steps and moves replace "Đăng". --}}
                                 <div>@include('admin::livewire.entries.partials.workflow-status')</div>
                             @endif
+                            <fieldset class="contents" @if ($closed !== null) disabled aria-describedby="entry-ro" @endif>
                             @include('admin::livewire.entries.partials.publish-dates')
+                            </fieldset>
                             @if ($revisions !== null)
                                 @if ($statusPanel !== null || $schedule !== null || $workflow !== null || $expiry !== null || $pdLine !== null)
                                     <div class="h-px bg-border" aria-hidden="true"></div>
@@ -504,7 +522,10 @@
                     @endif
                 </section>
 
-                @if ($categoryCard !== null)
+                <fieldset class="contents" @if ($closed !== null) disabled aria-describedby="entry-ro" @endif>
+                {{-- A post filed under the «Văn bản» section draws neither «Chuyên mục» nor «Ảnh đại diện» (board 07): its
+                     «Loại văn bản» is the main category; the other categories and a cover chosen before stay as stored. --}}
+                @if ($categoryCard !== null && $legalCard === null)
                     {{-- «Chuyên mục» (board 07): a box per category — the post's section first, then the other sections' with
                          their name beside them — in menu order and indented; the search ignores diacritics and case and shows
                          the names above each result. Two or more ticked: «Chuyên mục chính» picks the one the address and the
@@ -521,9 +542,9 @@
                                        measure() { const el = this.$refs.list; if (! el) { return; } const end = el.getBoundingClientRect().bottom; let n = 0;
                                            el.querySelectorAll('.ped-cr').forEach((r) => { const b = r.getBoundingClientRect(); if (b.height >= 1 && b.bottom > end + 1) { n++; } }); this.below = n; },
                                        phone() { return window.matchMedia('(max-width: 599.98px), (max-height: 500px)').matches; },
-                                       open() { this.adding = true; this.ask = false; this.$nextTick(() => (this.phone() ? this.$refs.casX : this.$refs.casIn)?.focus()); },
+                                       open() { this.adding = true; this.ask = false; requestAnimationFrame(() => requestAnimationFrame(() => (this.phone() ? this.$refs.casX : this.$refs.casIn)?.focus())); },
                                        close() { if (this.name.trim() !== '') { this.ask = true; this.$nextTick(() => this.$refs.casStay?.focus()); return; } this.end(); },
-                                       end() { this.adding = false; this.name = ''; this.ask = false; this.$nextTick(() => this.$refs.casOpen?.focus()); },
+                                       end() { this.adding = false; this.name = ''; this.ask = false; requestAnimationFrame(() => requestAnimationFrame(() => this.$refs.casOpen?.focus())); },
                                        async add() { if (this.name.trim() === '') { this.$refs.casIn?.focus(); return; } if (await $wire.addCategory(this.name)) { this.end(); } else { this.$nextTick(() => this.$refs.casIn?.focus()); } } }"
                              x-init="$nextTick(() => measure()); new MutationObserver(() => measure()).observe($refs.list, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] })"
                              x-effect="q; $nextTick(() => measure())" x-on:resize.window.debounce.150ms="measure()">
@@ -586,7 +607,7 @@
                                     <p id="entry-cat-main-h" class="m-0 text-caption text-text-muted [overflow-wrap:anywhere]">{{ __('entries.ed.cat_main_hint') }}</p>
                                 </div>
                             @endif
-                            @if ($categoryCard['add'] !== null)
+                            @if ($categoryCard['add'] !== null && $closed === null)
                                 <div class="flex flex-col gap-1.5" x-show="! adding">
                                     @if ($categoryCard['add']['lock'] !== null)
                                         <button type="button" class="ped-star self-start" x-ref="casOpen" aria-disabled="true" aria-describedby="entry-cat-add-why"
@@ -605,7 +626,7 @@
                                 </div>
                                 @if ($categoryCard['add']['lock'] === null)
                                     <div class="entry-cas-w" x-show="adding" x-cloak x-on:click.self="phone() && close()">
-                                        <div class="entry-cas" role="group" aria-labelledby="entry-cas-t" x-trap.inert.noscroll="adding && phone()"
+                                        <div class="entry-cas" role="group" aria-labelledby="entry-cas-t" x-trap.inert.noscroll="$drawn(adding && phone())"
                                              x-on:keydown.escape.stop.prevent="ask ? (ask = false) : (phone() ? close() : end())">
                                             <div class="entry-cas-h">
                                                 <h2 id="entry-cas-t">{{ __('entries.ed.cat_add') }}</h2>
@@ -647,10 +668,12 @@
                     </section>
                 @endif
 
-                {{-- «Ảnh đại diện» (design 07 :987-1030): the card is always drawn; a member without media.view sees
-                     the picture (or «Chưa có ảnh») and no buttons. The cover is every language's: another
-                     language shows the «Chung» chip and its buttons say where to change it (Editor::coverRefused). --}}
+                {{-- «Ảnh đại diện» (design 07 :987-1030): drawn for every page and post but a document of «Văn bản»; a
+                     member without media.view sees the picture (or «Chưa có ảnh») and no buttons. The cover is every
+                     language's: another language shows the «Chung» chip and its buttons say where to change it
+                     (Editor::coverRefused). --}}
                 @php($mayPick = auth()->user()?->can('media.view') ?? false)
+                @if ($legalCard === null)
                 <section class="{{ $card }} flex flex-col gap-3 px-4 py-4" aria-labelledby="entry-cover-h" data-picker-home>
                     <div class="flex flex-wrap items-center gap-2">
                         <h2 id="entry-cover-h" class="{{ $cardTitle }}">{{ __('entries.ed.card_cover') }}</h2>
@@ -755,6 +778,7 @@
                             </div>
                     @endif
                 </section>
+                @endif
 
                 @if ($isPage)
                     <button type="button" x-on:click="setMore(! more)" x-bind:aria-expanded="more ? 'true' : 'false'" aria-expanded="false" aria-controls="entry-props"
@@ -883,6 +907,7 @@
                         @include('admin::livewire.entries.partials.job-card')
                     @endif
                 @endif
+                </fieldset>
             </div>
         </div>
 
@@ -958,7 +983,8 @@
         <x-bs-admin::preview-dialog :url="$frame['preview']['url']" :unit="$unit" />
     @endif
 
-    @if ($showBuilder)
+    {{-- not in a section the plan does not give: the browser opens what is drawn here at ?builder=1 on its own --}}
+    @if ($showBuilder && $closed === null)
         @assets
             @vite('resources/css/admin-builder.css')
         @endassets
@@ -973,71 +999,7 @@
     <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" :save="$leave['method'] ?? 'save'" :saveable="$leave['method'] !== null" discard="discardChanges" :body="$leave['body']" :save-label="$leave['save']" :discard-label="$leave['discard']" />
 
     @if ($stale !== null)
-        {{-- Someone else saved since this form was loaded (Editor::askBeforeOverwrite; design 07, the
-             stale question). «Xem khác biệt» shows each field that differs; «Lấy bản mới» keeps this
-             form's text on this device first (the «Khôi phục» band), then takes the saved version;
-             «Giữ bản của tôi» saves over it. Escape or the backdrop close it without saving. Below
-             600px it is a sheet from the bottom. Escape or the backdrop hide it at once (`shut`) and focus
-             goes back; the server then drops it without drawing the page again (it leaves with the next
-             redraw). `asked` gives the same question asked again a new key, so it shows instead of the
-             hidden one. --}}
-        <div wire:key="entry-stale-{{ $asked }}-{{ md5(json_encode($stale['print'])) }}" data-entry-stale
-             x-data="{
-                diff: false,
-                keepFailed: false,
-                shut: false,
-                opener: null,
-                left: false,
-                init() { this.opener = document.activeElement; },
-                // once: on the close (the question is only hidden then) or when it leaves the page
-                back() { if (this.left) { return; } this.left = true; const o = this.opener; if (o && o.isConnected) { o.focus(); } },
-                destroy() { this.back(); },
-                // True when the text is on this device now; false (a full or blocked store) keeps the
-                // question open, because taking the new version would lose it.
-                keep() {
-                    const k = window.bsKept;
-                    const rec = k ? k.write(@js($keptKey), k.valuesOf($wire)) : null;
-                    this.keepFailed = !rec;
-                    if (rec) { window.dispatchEvent(new CustomEvent('bs-entry-kept', { detail: { key: @js($keptKey), rec: rec } })); }
-
-                    return !!rec;
-                },
-             }">
-            <x-bs-admin::modal state="! shut" close="shut = true; back(); $wire.closeStale()" size="narrow" compact alert :close-label="__('admin.dismiss')">
-                <x-slot:heading>
-                    <span class="flex items-center gap-2.5">
-                        <span class="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-warning-text)_12%,var(--color-surface))] text-warning-text" aria-hidden="true">
-                            <x-bs-admin::icon name="ri-user-shared" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))]" />
-                        </span>
-                        <span>{{ $stale['title'] }}</span>
-                    </span>
-                </x-slot:heading>
-                <div class="flex items-start gap-2">
-                    <x-bs-admin::icon name="ri-information" class="mt-[3px] size-[1.15em] shrink-0 text-text-muted" />
-                    <span>{{ $stale['line'] }}</span>
-                </div>
-                <x-bs-admin::alert color="danger" icon="ri-error-warning" x-show="keepFailed" x-cloak>{{ __('entries.ed.stale_keep_failed') }}</x-bs-admin::alert>
-                @foreach ($stale['rows'] as $row)
-                    <div x-show="diff" x-cloak class="flex flex-col gap-[3px] rounded-sm border border-[color-mix(in_srgb,var(--color-warning-text)_40%,var(--color-surface))] bg-[color-mix(in_srgb,var(--color-warning-text)_8%,var(--color-surface))] px-2.5 py-2">
-                        <span class="text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text-muted">{{ $row['label'] }}</span>
-                        <span class="text-text-strong">{{ __('entries.ed.stale_mine', ['value' => $row['mine']]) }}</span>
-                        <span class="text-[calc(0.78125rem+var(--user-text-boost))] text-text-muted">{{ __('entries.ed.stale_theirs', ['value' => $row['theirs']]) }}</span>
-                    </div>
-                @endforeach
-                <x-slot:footer>
-                    <x-bs-admin::button variant="outline" color="secondary" size="sm" x-on:click="diff = !diff" x-bind:aria-expanded="diff ? 'true' : 'false'">
-                        <x-bs-admin::icon name="ri-git-commit" :class="$glyph" />
-                        <span x-text="diff ? @js(__('entries.ed.stale_diff_hide')) : @js(__('entries.ed.stale_diff_show'))">{{ __('entries.ed.stale_diff_show') }}</span>
-                    </x-bs-admin::button>
-                    <x-bs-admin::button variant="outline" color="secondary" size="sm" x-on:click="if (keep()) { $wire.takeNewer(); }" wire:loading.attr="disabled" wire:target="takeNewer,keepMine">
-                        <x-bs-admin::icon name="ri-download-2" :class="$glyph" /> {{ __('entries.ed.stale_take') }}
-                    </x-bs-admin::button>
-                    <x-bs-admin::button color="primary" size="sm" wire:click="keepMine" wire:loading.attr="disabled" wire:target="takeNewer,keepMine">
-                        <x-bs-admin::icon name="ri-save-3" :class="$glyph" /> {{ __('entries.ed.stale_keep') }}
-                    </x-bs-admin::button>
-                </x-slot:footer>
-            </x-bs-admin::modal>
-        </div>
+        @include('admin::partials.stale-question', ['item' => 'entry', 'keptKey' => $keptKey])
     @endif
 
     @if ($frame['move'])

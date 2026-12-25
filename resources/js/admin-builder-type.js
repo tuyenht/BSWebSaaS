@@ -141,6 +141,7 @@ export function typeParts({ mark }) {
         typeTell() {
             const b = this.sel === null || this.view !== 'frame' || typeof this.names[this.sel] !== 'string' ? null : this.typeProps(this.sel);
             this.tell('texts', { i: b ? this.sel : -1, list: b ? typeable(b.props, b.texts) : [] });
+            this.tell('adds', { i: b ? this.sel : -1, list: b ? this.addsNow() : [] });
         },
 
         // The page on screen shows the blocks at their places: drawn from them as they are, or changed since
@@ -157,6 +158,11 @@ export function typeParts({ mark }) {
 
         // a click on words, or on a card, of the chosen block
         async typeAsk(d) {
+            // the words the builder has just added itself: their field is known, whatever else says the same
+            const own = this.addAsked(d);
+            if (d.own === true && !own) {
+                return; // the member has gone elsewhere since
+            }
             const panel = this.typePanel();
             const id = this.ids[d.i] ?? null;
             const turn = ++this.asks;
@@ -180,7 +186,7 @@ export function typeParts({ mark }) {
                 return;
             }
             const frame = this.frames[this.shown];
-            const path = b && !this.busy ? fieldOf(b.props, b.texts, d) : null;
+            const path = b && !this.busy ? (own ? d.path : fieldOf(b.props, b.texts, d)) : null;
             const still = () => this.sel === d.i;
             if (path === null || !inputOf(panel, d.i, path)) {
                 if (panel) {
@@ -200,13 +206,19 @@ export function typeParts({ mark }) {
                 return;
             }
             const el = inputOf(panel, d.i, path);
-            if (!el || this.typing || !still() || this.busy || (this.ids[d.i] ?? null) !== id || this.frames[this.shown] !== frame || clean(el.value) !== d.text) {
+            if (!el || this.typing || !still() || this.busy || (this.ids[d.i] ?? null) !== id || this.frames[this.shown] !== frame) {
+                return;
+            }
+            // a line just added is the last of its field: the lines before it stay as they are
+            const pre = own ? el.value.slice(0, el.value.trimEnd().lastIndexOf('\n') + 1) : '';
+            const value = el.value.slice(pre.length);
+            if (clean(value) !== d.text) {
                 return;
             }
             const item = /^([a-z_]+)\.(\d+)/.exec(path);
-            this.typing = { ask: d.ask, i: d.i, id, path, was: el.value, last: el.value, said: el.value, next: null, dirty: this.dirty, sent: false, late: false, held: null, go: null, timer: null };
+            this.typing = { ask: d.ask, i: d.i, id, path, pre, was: value, last: el.value, said: value, next: null, dirty: this.dirty, sent: false, late: false, held: null, go: null, timer: null };
             this.tell('edit', {
-                ask: d.ask, value: el.value, multi: el.tagName === 'TEXTAREA', max: el.maxLength > 0 ? el.maxLength : null,
+                ask: d.ask, value, multi: pre === '' && el.tagName === 'TEXTAREA' && !own, max: el.maxLength > 0 ? el.maxLength - pre.length : null,
                 name: nameOf(el), ph: this.say(emptyKey(path)),
             });
             if (item) {
@@ -221,7 +233,7 @@ export function typeParts({ mark }) {
         typeOff() {
             if (!this.offSaid && !this.toast?.undo && this.toast?.tone !== 'error') {
                 this.offSaid = true;
-                this.toast = { text: this.say('ie_off'), tone: 'info', seq: ++this.toastSeq };
+                this.toast = { text: this.say('ie_off'), tone: 'info', sticky: true, seq: ++this.toastSeq }; // until closed
             }
         },
 
@@ -234,8 +246,9 @@ export function typeParts({ mark }) {
 
         typeWrite(t, text) {
             const el = this.typeField(t);
-            if (el && el.value !== text) {
-                el.value = text;
+            const whole = (t.pre ?? '') + text;
+            if (el && el.value !== whole) {
+                el.value = whole;
                 t.last = el.value;
                 el.dispatchEvent(new Event('input', { bubbles: true }));
             }
@@ -246,7 +259,8 @@ export function typeParts({ mark }) {
         typeUnkept(t, key) {
             this.unkept.delete(fieldKey(t));
             this.unkept.set(fieldKey(t), this.say(key));
-            this.toast = { text: this.say(key), tone: 'info', seq: ++this.toastSeq };
+            // words that were not kept are said until closed
+            this.toast = { text: this.say(key), tone: key === 'ie_lost' ? 'error' : 'info', seq: ++this.toastSeq };
         },
 
         typeSay(d) {

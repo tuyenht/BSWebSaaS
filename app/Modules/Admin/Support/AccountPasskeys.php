@@ -13,8 +13,10 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Passwords\PasswordReplaced;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Shared\Contracts\OutsideConnections;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Adding, renaming and removing a passkey, on the host the page is open on, with the change on
@@ -45,7 +47,7 @@ final readonly class AccountPasskeys
 
     public const string AFTER_SIGN_IN = 'after_sign_in';
 
-    public function __construct(private PasskeyService $passkeys) {}
+    public function __construct(private PasskeyService $passkeys, private OutsideConnections $connections) {}
 
     /**
      * Called by the second-step screens when a code passed: the member may add a passkey on this
@@ -103,9 +105,12 @@ final readonly class AccountPasskeys
      * of the other kind is refused. With no name, it is called after its provider, else after the
      * device the browser says it runs on.
      *
+     * $discoverable is what the browser's script says of the new passkey: only true and false count, anything
+     * else is «it did not say» (null) and refuses nothing.
+     *
      * @throws PasswordReplaced the account no longer has the password $user was loaded with
      */
-    public function add(User $user, string $response, ?string $name = null, bool $afterSignIn = false): ?Passkey
+    public function add(User $user, string $response, ?string $name = null, bool $afterSignIn = false, mixed $discoverable = null): ?Passkey
     {
         if (app(SupportSession::class)->active()) {
             session()->forget(PasskeyService::REGISTER);
@@ -122,7 +127,7 @@ final readonly class AccountPasskeys
             return null;
         }
 
-        $passkey = $this->passkeys->register($user, request()->getHost(), $response, $name, (string) request()->userAgent());
+        $passkey = $this->passkeys->register($user, request()->getHost(), $response, $name, (string) request()->userAgent(), is_bool($discoverable) ? $discoverable : null);
         if ($passkey !== null) {
             Audit::record('auth.passkey.added', [
                 'actor_id' => $user->getKey(),
@@ -168,23 +173,37 @@ final readonly class AccountPasskeys
      * Removes one of the member's own passkeys on this host. Null when there is no such passkey;
      * else the passkeys this host still accepts for the member, for the browser's
      * signalAllAcceptedCredentials() (AcceptedPasskeys::toArray()).
+     *
+     * Every outside application the member let into a website stops with it, as with a new password: the
+     * removal and the end of the connections are saved together or not at all. Its line in the log goes with
+     * them, but a line that cannot be written (reported) does not keep the passkey of a lost device alive;
+     * only a lock conflict or a lost connection there undoes all of it. The member's row is held first, as
+     * everywhere connections end, so of two removals sent together one finds nothing.
      */
     public function remove(User $user, string $ulid): ?AcceptedPasskeys
     {
         $host = request()->getHost();
-        $passkey = app(SupportSession::class)->active() ? null : $this->passkeys->remove($user, $host, $ulid);
-        if ($passkey === null) {
+        if (app(SupportSession::class)->active()) {
             return null;
         }
 
-        Audit::record('auth.passkey.removed', [
-            'actor_id' => $user->getKey(),
-            'actor_label' => $user->email,
-            'meta' => ['hostname' => $passkey->rp_id],
-        ]);
-        $this->tell($user, false, $passkey);
+        return DB::transaction(function () use ($user, $host, $ulid): ?AcceptedPasskeys {
+            User::query()->whereKey($user->id)->lockForUpdate()->first(['id']);
+            $passkey = $this->passkeys->remove($user, $host, $ulid);
+            if ($passkey === null) {
+                return null;
+            }
 
-        return new AcceptedPasskeys($host, PasskeyService::userHandle($user), $this->passkeys->credentialIds($user, $host));
+            $ended = $this->connections->endAllOf($user->id);
+            Audit::record('auth.passkey.removed', [
+                'actor_id' => $user->getKey(),
+                'actor_label' => $user->email,
+                'meta' => ['hostname' => $passkey->rp_id, ...($ended > 0 ? ['connections_ended' => $ended] : [])],
+            ]);
+            $this->tell($user, false, $passkey);
+
+            return new AcceptedPasskeys($host, PasskeyService::userHandle($user), $this->passkeys->credentialIds($user, $host), $ended);
+        });
     }
 
     private function tell(User $user, bool $added, Passkey $passkey): void
@@ -195,10 +214,8 @@ final readonly class AccountPasskeys
             app(SiteTime::class)->now()->format('d/m/Y H:i'),
             passkeyAdded: $added,
             host: $passkey->rp_id,
-            // where the switch is on, the mail says the new passkey signs in alone; one that asks for no
-            // fingerprint, face or PIN never does, nor on the console one that may be copied to another device
-            // (PasskeyFirstSignIn)
-            passkeyAlone: $added && $passkey->askedThePerson() && ! ($console && $passkey->synced()) && app(PasskeyFirstSwitch::class)->on(),
+            // where the switch is on, the mail says the new passkey signs in without the password, if this one may
+            passkeyAlone: $added && $passkey->mayReplacePassword($console) && app(PasskeyFirstSwitch::class)->on(),
             onConsole: $console,
             // after the commit: nobody is told of a passkey change that was rolled back
         ))->forCurrentSite()->locale(app()->getLocale())->tellAfterCommit($user);
