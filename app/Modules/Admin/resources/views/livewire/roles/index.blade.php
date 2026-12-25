@@ -413,7 +413,7 @@
                             {{ $r['typical'] }}
                             <button type="button" id="xd-{{ $id }}" wire:click="openExplain({{ Js::from($r['key']) }}, 'xd-{{ $id }}')" @if ($first) data-guide="explain" @endif
                                 aria-label="{{ __('admin.roles.explain_aria', ['role' => $r['name']]) }}"
-                                class="hit-area border-0 bg-transparent px-2 py-0 whitespace-nowrap text-primary-text hover:underline">{{ __('admin.roles.explain_more') }}</button>
+                                class="hit-area border-0 bg-transparent px-2 py-0 whitespace-nowrap text-primary-text hover:underline @max-[56.25rem]/list:[--spacing-hit:2rem]">{{ __('admin.roles.explain_more') }}</button>
                         </x-bs-admin::list.cell>
                         <x-bs-admin::list.cell col="act">
                             <x-bs-admin::list.actions :name="$r['name']">

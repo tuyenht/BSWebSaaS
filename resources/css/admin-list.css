@@ -1418,7 +1418,7 @@
             padding-top: var(--list-over);
         }
 
-        .list-pw > :first-child:not(:last-child) {
+        .list-pw > :first-child:not(:last-child, .list-av) {
             margin-top: 0.625rem;
         }
 
@@ -1822,7 +1822,7 @@
             grid-column: 1 / -1;
         }
 
-        /* The name is the shared hit-sized box (.list-name), so the menu beside it lines up from the top. */
+        /* The menu lines up with the name from the top. */
         .list-rows[data-kind='facts'] .list-c-act {
             align-self: start;
             justify-content: center;

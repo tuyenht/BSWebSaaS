@@ -318,9 +318,11 @@
         padding-bottom: 0.25rem;
     }
 
-    /* The name's target keeps its height; the lines below stand close under its text, drawn over it. */
-    .tree-l1 {
-        margin-bottom: calc(0.25rem - (var(--tree-tg) - var(--text-body) * 1.45) / 2);
+    /* A name with lines under it: its first line stays level with the toggle, the next line stands close
+       under its last one, however many there are. */
+    .tree-l1 > .tree-nm {
+        min-height: 0;
+        padding-top: max(0.25rem, calc((var(--tree-tg) - var(--text-body) * 1.45) / 2));
     }
 
     /* With a second line the other cells are centred on the row, not on the name's line. */
