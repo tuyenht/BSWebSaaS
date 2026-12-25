@@ -5,7 +5,8 @@
 // («nên xem», or errors the website does not stop at) a press that would put the page on the website asks
 // once more: for ten seconds the button reads «Vẫn đăng», then it goes back. The second press agrees to what
 // was named and to nothing else: a page changed meanwhile, with other items, asks again. The ten seconds
-// guard the second press only; nothing is lost when they end. Errors that stop the publication are left to
+// guard the second press only; nothing is lost when they end. They stand still while the pointer or the focus is
+// on the button, and run on with what is left once neither is; a page changed meanwhile ends the question. Errors that stop the publication are left to
 // the editor, which refuses and names them.
 
 /** How long «Vẫn đăng» stays, and how soon after it shows, or after a stopped press, a press is still the first one (a double press). */
@@ -16,11 +17,16 @@ export function mainParts() {
     let timer = null;
     let asked = null; // what the open question named
     let askedSeq = 0; // its message
+    let askedV = null; // and the version of the layout it was about
+    let until = 0; // when the ten seconds end, while they run
+    let left = 0; // what is left of them, while they stand still
+    const on = { pointer: false, focus: false }; // what is on the button now
     let stoppedAt = -Infinity; // when a press was stopped for words not kept (performance.now(): never set back)
 
     return {
         armed: false,
         armedAt: 0,
+        paused: false, // the ten seconds stand still
 
         // the items to name before this press puts the page on the website (0: nothing to ask; null: the
         // page has not been checked yet)
@@ -44,7 +50,22 @@ export function mainParts() {
             this.armedAt = Date.now();
             this.tab = 'outline';
             askedSeq = ++this.toastSeq;
-            this.toast = { text: this.say('arm_toast', { parts: this.$refs.live?.dataset.pbParts ?? '' }), tone: 'info', seq: askedSeq };
+            askedV = this.$wire?.layoutVersion;
+            const { pbParts = '', pbSoft } = this.$refs.live?.dataset ?? {};
+            this.toast = { text: this.say(pbSoft === '1' ? 'arm_toast_err' : 'arm_toast', { parts: pbParts }), tone: 'info', seq: askedSeq };
+            on.focus = !!this.$refs.main && document.activeElement === this.$refs.main;
+            left = ARM;
+            this.runTime();
+        },
+
+        // the time runs with what is left of it, or stands still while something is on the button
+        runTime() {
+            clearTimeout(timer);
+            this.paused = on.pointer || on.focus;
+            if (this.paused) {
+                return;
+            }
+            until = Date.now() + left;
             timer = setTimeout(() => {
                 if (this.armed) {
                     this.disarm();
@@ -53,14 +74,40 @@ export function mainParts() {
                         this.said = this.say('arm_off', { button: this.$refs.main?.dataset.pbLabel ?? '' });
                     });
                 }
-            }, ARM);
+            }, left);
         },
 
-        disarm() {
+        // the pointer or the focus (`by`) came to the button, or left it. Nothing is said aloud: the line the
+        // button is described by says it. A press on its way has its own end (runMain)
+        hold(by, here) {
+            const was = this.paused;
+            on[by] = here;
+            if (!this.armed || this.busy || was === (on.pointer || on.focus)) {
+                return;
+            }
+            if (!was) {
+                left = Math.max(0, until - Date.now());
+            }
+            this.runTime();
+        },
+
+        // the page or what the check found is no longer what the question was about, or nothing is left to look at
+        askStale() {
+            if (this.armed && !this.busy && (!this.lookCount() || asked !== this.looksAt() || askedV !== this.$wire?.layoutVersion)) {
+                this.disarm();
+            }
+        },
+
+        // `gone`: the button goes with the builder, and no «left» may come from it
+        disarm(gone = false) {
+            if (gone) {
+                on.pointer = on.focus = false;
+            }
             clearTimeout(timer);
             timer = null;
             asked = null;
             this.armed = false;
+            this.paused = false;
             // «Bấm lại trong 10 giây» goes with the question
             if (askedSeq > 0 && this.toast?.seq === askedSeq) {
                 this.toast = null;

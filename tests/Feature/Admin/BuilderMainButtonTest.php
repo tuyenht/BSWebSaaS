@@ -149,6 +149,26 @@ it('refuses the publication of a member who may not, whatever the button says', 
     });
 });
 
+it('says that errors do not stop the publication where the website does not stop at them', function (): void {
+    config(['cms.publish_check.enforce' => false]);
+    $publisher = bmbMember('bmb-publisher', ['entries.publish']);
+
+    app(Tenancy::class)->enter(1, function () use ($publisher): void {
+        // a placeholder left in is an error, the ready-made hours an item to look at
+        $draft = bmbPage($publisher, [['type' => 'cta', 'props' => ['heading' => '10:30 – 14:00', 'text' => 'Gọi [Mã số doanh nghiệp]']]]);
+        bmbOpen($publisher, $draft)->assertSeeHtml('data-pb-soft="1"')
+            ->assertSeeHtml('data-pb-parts="1 lỗi · 1 mục nên xem"')
+            ->assertSee(__('entries.pb.arm_note_err', ['what' => 'còn lỗi và mục nên xem', 'button' => __('entries.publish')]));
+    });
+
+    $item = fn (string $level, string $locale): array => ['level' => $level, 'locale' => $locale, 'index' => 0, 'text' => 'x', 'code' => 'x', 'block' => null];
+    $only = PreflightPanel::view([$item('err', 'vi')], 'vi', [], false);
+    expect([$only['named'], $only['what'], $only['soft']])->toBe(['1 lỗi', 'còn lỗi', true]);
+    // an error of another language stops nothing here, and is no word about the website's setting where it is on
+    $other = PreflightPanel::view([$item('err', 'en')], 'vi', [], true);
+    expect([$other['named'], $other['soft']])->toBe(['1 lỗi', false]);
+});
+
 it('names the items to look at before it publishes, and none where the press publishes nothing', function (): void {
     config(['cms.publish_check.enforce' => true]);
     $publisher = bmbMember('bmb-publisher', ['entries.publish']);
@@ -160,7 +180,10 @@ it('names the items to look at before it publishes, and none where the press pub
         bmbOpen($publisher, $draft)->assertSeeHtml('data-pf="warn"')->assertSeeHtml('data-pb-ask="1"')
             ->assertSeeHtml('data-pb-parts="1 mục nên xem"')->assertSeeHtml('data-pb-print="')->assertDontSeeHtml('data-pb-print=""')
             ->assertSeeHtml('id="pb-pf-arm"')
-            ->assertSee(__('entries.pb.arm_note', ['button' => __('entries.publish')]));
+            ->assertSeeHtml('data-pb-soft="0"')
+            ->assertSee(__('entries.pb.arm_note', ['what' => 'còn mục nên xem', 'button' => __('entries.publish')]))
+            ->assertSee(__('entries.pb.arm_held', ['what' => 'còn mục nên xem']))
+            ->assertDontSee('Website chưa bật chặn đăng khi có lỗi');
         bmbOpen($sender, $draft)->assertSeeHtml('data-pb-ask="0"')->assertDontSeeHtml('id="pb-pf-arm"');
     });
 

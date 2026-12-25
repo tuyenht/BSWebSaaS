@@ -790,7 +790,7 @@ export function builder(cfg) {
             window.removeEventListener('bs-ins-done', this._placed);
             window.removeEventListener('bs-ref-placed', this._placed);
             this._clip?.close();
-            this.disarm();
+            this.disarm(true);
             // closed first, so the last writing-area push cannot schedule a request on a component that is gone
             this.open = false;
             this.pvOff();
@@ -984,7 +984,7 @@ export function builder(cfg) {
             }
             this.pop = null;
             this.open = false;
-            this.disarm();
+            this.disarm(true);
             this.drawer = null;
             this.menu = false;
             this.refocus = null;
@@ -1062,6 +1062,7 @@ export function builder(cfg) {
                 return;
             }
             this.busy = true;
+            this.disarm();
             let sent = true;
             if (this.typing) {
                 await this.typeStop();
@@ -1145,10 +1146,7 @@ export function builder(cfg) {
             this.rev++;
             this.count = this.liveCount();
             this.readNames();
-            // nothing left to look at: no second press is asked for
-            if (this.armed && !this.lookCount()) {
-                this.disarm();
-            }
+            this.askStale();
             if (this.sel !== null && this.sel >= this.count) {
                 this.sel = this.count > 0 ? this.count - 1 : null;
             }
@@ -1196,6 +1194,7 @@ export function builder(cfg) {
             this.startOff();
             if (!(typeof e?.target?.closest === 'function' && e.target.closest('input[type=search]'))) {
                 this.dirty = true;
+                this.disarm();
             }
             if (this.open && !this.writing) {
                 this.pace.ask(DEBOUNCE, () => this.post());
