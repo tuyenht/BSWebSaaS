@@ -68,6 +68,21 @@ function countQueries(Closure $callback): int
 
 /*
 |--------------------------------------------------------------------------
+| Age of an order
+|--------------------------------------------------------------------------
+| An order is dated by the database when it is opened, and its dates are frozen. A test that needs an
+| older one opens it, then moves its dates with the guards off for that one statement.
+*/
+function backdateCheckout(string $ulid, DateTimeInterface $made, DateTimeInterface $payBy): void
+{
+    DB::connection('pgsql_admin')->transaction(function ($admin) use ($ulid, $made, $payBy): void {
+        $admin->statement('set local session_replication_role = replica');
+        $admin->table('billing_checkouts')->where('ulid', $ulid)->update(['created_at' => $made, 'expires_at' => $payBy]);
+    });
+}
+
+/*
+|--------------------------------------------------------------------------
 | Category totals helper
 |--------------------------------------------------------------------------
 | The categories of $siteId whose stored items_count differs from a fresh count of their posts
@@ -887,6 +902,46 @@ function stageSecondStep(User $user, ?string $host = null): void
 }
 
 /**
+ * The next statement of the app connection that starts with $sql and carries $bindings meets a lock
+ * conflict, once. PostgreSQL itself raises it, so what the statement runs in is aborted for real; Laravel
+ * knows a conflict by these very words. The closure returned says whether that moment came.
+ *
+ * @param  list<mixed>  $bindings
+ */
+function lockConflictOnce(string $sql, array $bindings = []): Closure
+{
+    return onceBefore($sql, $bindings, fn () => DB::unprepared("do \$\$ begin raise exception 'deadlock detected' using errcode = '40P01'; end \$\$"));
+}
+
+/**
+ * The connection is gone, for real, when the app connection is about to send its next statement that starts
+ * with $sql and carries $bindings, once. The closure returned says whether that moment came.
+ *
+ * @param  list<mixed>  $bindings
+ */
+function connectionLostOnce(string $sql, array $bindings = []): Closure
+{
+    return onceBefore($sql, $bindings, fn () => DB::select('select pg_terminate_backend(pg_backend_pid())'));
+}
+
+/** @param  list<mixed>  $bindings */
+function onceBefore(string $sql, array $bindings, Closure $do): Closure
+{
+    $done = false;
+    DB::connection('pgsql')->beforeExecuting(function (string $query, array $with) use ($sql, $bindings, $do, &$done): void {
+        if ($done || ! str_starts_with($query, $sql) || array_diff($bindings, array_filter($with, is_scalar(...))) !== []) {
+            return;
+        }
+        $done = true;
+        $do();
+    });
+
+    return static function () use (&$done): bool {
+        return $done;
+    };
+}
+
+/**
  * Has $work happen, committed, at the worst moment: once, on a second connection (the default one
  * meanwhile), right before the app connection next locks a member's row. The closure returned says
  * whether that moment came.
@@ -895,7 +950,7 @@ function justBeforeMemberLock(Closure $work): Closure
 {
     $done = false;
     DB::connection('pgsql')->beforeExecuting(function (string $sql) use ($work, &$done): void {
-        if ($done || preg_match('/ from "users" where .* for update$/', $sql) !== 1) {
+        if ($done || preg_match('/ from "users" where .* for (?:update|share)$/', $sql) !== 1) {
             return;
         }
         $done = true;

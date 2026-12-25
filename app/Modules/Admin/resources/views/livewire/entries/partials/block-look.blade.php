@@ -29,8 +29,12 @@
     $layoutRow = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::layout($block['type'], $ownSchema, $props) : null;
     $kindRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::choices($block['type'], $ownSchema, $props) : [];
     // the list's settings follow the tabs only where the page draws them (two sub-categories with posts)
-    $tabsDrawn = $inPanel && $block['type'] === 'entry_grid' && app(\App\Modules\Cms\Components\EntryGridComponent::class)->drawsTabs($props, $fgLocale);
-    $listRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::display($block['type'], $ownSchema, $props, $tabsDrawn) : [];
+    $tabsDrawn = $inPanel && $block['type'] === 'entry_grid' && app(\App\Modules\Admin\Support\Builder\ListCount::class)->drawsTabs($props, $fgLocale);
+    // what the list is now is asked only in the panel; the count is read only when a row needs it
+    $listRows = $inPanel ? \App\Modules\Admin\Support\Builder\LookRows::display($block['type'], $ownSchema, $props, $tabsDrawn,
+        fn (): int => app(\App\Modules\Admin\Support\Builder\ListCount::class)->of($block['type'], $props, $fgLocale)) : [];
+    // board 27: how big a partner logo is drawn on each screen
+    $logoSizes = $inPanel && $block['type'] === 'partners' ? \App\Modules\Admin\Support\Builder\LookRows::logoSizes($props) : null;
     $legendIcon = 'size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0 text-primary-text';
 @endphp
 <fieldset class="block-look" wire:key="look-{{ $i }}">
@@ -61,9 +65,9 @@
                         <span style="background:{{ $c['button'] }};color:{{ $c['button_text'] }}">{{ __('entries.look_sample_button') }}</span>
                     </span>
                     <span>{{ __('entries.look_scheme_'.$set) }}</span>
-                    @if ($c['readable'] !== null)
+                    @if ($c['readable'] === false)
                         <span class="flex items-center gap-1 text-caption font-semibold text-text">
-                            <x-bs-admin::icon :name="$c['readable'] ? 'ri-checkbox-circle' : 'ri-error-warning'" class="size-3.5 shrink-0 {{ $c['readable'] ? 'text-success-text' : 'text-warning-text' }}" />{{ __($c['readable'] ? 'entries.look_readable' : 'entries.look_hard_to_read') }}
+                            <x-bs-admin::icon name="ri-error-warning" class="size-3.5 shrink-0 text-warning-text" />{{ __('entries.look_hard_to_read') }}
                         </span>
                     @endif
                     <span class="block-look__hint">{{ __('entries.look_scheme_'.$set.'_desc') }}</span>
@@ -132,7 +136,11 @@
             </div>
         @endforeach
         @foreach ($kindRows as $row)
-            @include('admin::livewire.entries.partials.look-choice')
+            @if ($row['prop'] === 'overlay')
+                @include('admin::livewire.entries.partials.prop-input', ['fieldType' => 'int', 'model' => "blocks.$i.props.overlay", 'fieldLabel' => $row['label'], 'fieldKey' => 'overlay', 'value' => $props['overlay'] ?? null, 'hint' => '', 'min' => null, 'max' => null])
+            @else
+                @include('admin::livewire.entries.partials.look-choice')
+            @endif
         @endforeach
         @if ($look['heading'] ?? false)
             {{-- board 27: a block that draws a section heading — its alignment, then its decoration --}}
@@ -156,6 +164,9 @@
         @foreach ($listRows as $row)
             @include('admin::livewire.entries.partials.look-choice')
         @endforeach
+        @if ($logoSizes !== null)
+            @include('admin::livewire.entries.partials.look-choice', ['row' => $logoSizes])
+        @endif
         <div>
             <x-bs-admin::switch row wire:click="toggleLookSplit({{ $i }})" :checked="$look['split']">{{ __('entries.look_split') }}</x-bs-admin::switch>
             @foreach (['corner', 'shadow'] as $prop)

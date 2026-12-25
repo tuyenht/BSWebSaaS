@@ -10,7 +10,7 @@
     },
     "resources/css/admin-builder.css": {
       "js": 0,
-      "css": 7569
+      "css": 8086
     },
     "resources/css/storefront.css": {
       "js": 0,
@@ -86,7 +86,7 @@
     },
     "resources/css/sf-chat.css": {
       "js": 0,
-      "css": 1537
+      "css": 1959
     },
     "resources/css/sf-404.css": {
       "js": 0,
@@ -105,7 +105,7 @@
       "css": 2953
     },
     "resources/js/app.js": {
-      "js": 34410,
+      "js": 35528,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -121,7 +121,7 @@
       "css": 0
     },
     "resources/js/sf-builder-bridge.js": {
-      "js": 6358,
+      "js": 6960,
       "css": 0
     },
     "resources/js/sf-footer-rot.js": {
@@ -173,7 +173,7 @@
       "css": 0
     },
     "resources/js/sf-lead-form.js": {
-      "js": 1882,
+      "js": 1939,
       "css": 0
     },
     "resources/js/sf-map.js": {
@@ -213,7 +213,7 @@
       "css": 0
     },
     "resources/js/sf-chat.js": {
-      "js": 2270,
+      "js": 2617,
       "css": 0
     },
     "resources/js/storefront.js": {
@@ -263,11 +263,11 @@
       "css": 0
     },
     "resources/js/media-picker-uploader.js": {
-      "js": 67010,
+      "js": 69054,
       "css": 920
     },
     "resources/js/media-uppy.js": {
-      "js": 116099,
+      "js": 119442,
       "css": 10606
     },
     "resources/js/admin-lang-bar.js": {
@@ -283,7 +283,7 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 19833,
+      "js": 20480,
       "css": 0
     },
     "resources/js/sf-builder-add.js": {
@@ -343,7 +343,7 @@
       "css": 0
     },
     "resources/js/admin-guide.js": {
-      "js": 8952,
+      "js": 9218,
       "css": 1945
     },
     "resources/js/admin-social.js": {
@@ -356,6 +356,10 @@
     },
     "resources/js/admin-consent-notice.js": {
       "js": 1016,
+      "css": 0
+    },
+    "resources/js/admin-views-chart.js": {
+      "js": 1161,
       "css": 0
     }
   }

@@ -21,12 +21,15 @@ use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
  * A DATA-BOUND grid of published posts in ONE taxonomy (selected by its fixed key, `taxonomy_key`; a
- * block saved before the key existed names it by its localized slug, `taxonomy_slug`),
+ * block saved before the key existed names it by its localized slug, `taxonomy_slug`), or of posts picked
+ * by hand (`source: picked`, `entry_keys`, in that order). A category list can skip its first `offset` posts.
  * rendered as rich cards (image / title / short outcome / sector). Like LatestPostsComponent
  * it pulls from a different object than the page and is auto-scoped to the current site (RLS);
  * unlike it, it filters by taxonomy and carries a richer card. Reusable — drives the An Vinh
@@ -65,6 +68,9 @@ final readonly class EntryGridComponent implements Component
         // `locale` is server-resolved (site default), not author-set → not in the schema.
         return [
             'heading' => ['type' => 'text'],
+            // The category's posts, or posts picked by hand (by ulid, in the order shown).
+            'source' => ['type' => 'enum', 'options' => SectionProps::ENTRY_SOURCES, 'default' => 'category'],
+            'entry_keys' => ['type' => 'list', 'of' => ['type' => 'text', 'pattern' => SectionProps::ULID_PATTERN], 'max' => SectionProps::ENTRY_PICK_MAX],
             // The category's ulid (never its id or a slug of one language): a body copied to another
             // language, or a category whose slug changes, keeps the same posts. The builder picks it
             // from a list (CategoryPicker).
@@ -73,6 +79,7 @@ final readonly class EntryGridComponent implements Component
             // bodies, content packs and seeders; the builder writes the key in its place.
             'taxonomy_slug' => ['type' => 'text', 'translate' => false],
             'limit' => ['type' => 'int', 'default' => 6, 'min' => ListDisplay::LIMIT_MIN, 'max' => ListDisplay::LIMIT_MAX],
+            'offset' => ['type' => 'int', 'default' => 0, 'min' => 0, 'max' => SectionProps::ENTRY_OFFSET_MAX],
             'variant' => ['type' => 'enum', 'options' => SectionProps::ENTRY_GRID_VARIANTS, 'default' => 'list'],
             'tabs' => ['type' => 'enum', 'options' => SectionProps::ENTRY_GRID_TABS, 'default' => 'off'],
             // What a card shows (ListDisplay::cardParts says which look has which part, and what a block
@@ -93,7 +100,7 @@ final readonly class EntryGridComponent implements Component
     }
 
     /**
-     * @param  array<string, mixed>  $props  supports: heading, taxonomy_key, taxonomy_slug, limit, locale
+     * @param  array<string, mixed>  $props  supports: heading, source, entry_keys, taxonomy_key, taxonomy_slug, limit, offset, locale
      * @return array<string, mixed>
      */
     public function data(array $props): array
@@ -104,6 +111,11 @@ final readonly class EntryGridComponent implements Component
         $limit = is_numeric($rawLimit) ? min(ListDisplay::LIMIT_MAX, max(ListDisplay::LIMIT_MIN, (int) $rawLimit)) : 6;
         $locale = is_string($props['locale'] ?? null) ? $props['locale'] : 'vi';
         $variant = SectionProps::choice($props, 'variant', SectionProps::ENTRY_GRID_VARIANTS);
+
+        if (self::picked($props)) {
+            return $this->pickedData($props, $locale, $variant);
+        }
+        $offset = self::offset($props);
 
         $taxonomyTranslation = $this->category($props, $locale);
         if ($taxonomyTranslation === null) {
@@ -118,31 +130,67 @@ final readonly class EntryGridComponent implements Component
         if ($variant === 'job') {
             return $closed
                 ? ['props' => $props, 'items' => [], 'variant' => 'job', 'display' => null, 'jobs' => ['count' => '', 'total' => '0', 'chips' => []]]
-                : $this->jobs($taxonomyId, $locale, $limit, $props);
+                : $this->jobs($taxonomyId, $locale, $limit, $offset, $props);
         }
 
         // Tabs: one per published sub-category, drawn only on the card looks and only from two up.
         $tabs = ! $closed && self::asksForTabs($props)
-            ? $this->tabs($taxonomyId, $locale, $limit, $props, $variant)
+            ? $this->tabs($taxonomyId, $locale, $limit, $offset, $props, $variant)
             : null;
         if ($tabs !== null) {
             return ['props' => $props, 'items' => [], 'variant' => $variant, 'display' => null, 'tabs' => $tabs, 'cardParts' => ListDisplay::cardParts('entry_grid', $props)];
         }
 
-        $items = $closed ? new EloquentCollection : Entry::query()
-            ->where('type', 'post')
-            ->where('status', 'published')
-            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
-            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'))
-            ->whereHas('taxonomies', fn (Builder $query) => $query->whereKey($taxonomyId))
+        $items = $closed ? new EloquentCollection : $this->posts($taxonomyId)
             ->with(['translations', 'routes', 'sectors.translations'])
             // nulls last: a backward walk of the posts list index
             ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')
+            ->when($offset > 0, static fn (Builder $query) => $query->offset($offset))
             // A block with the display group reads one row more than it shows: that row is how "view
             // all" learns there is more, with no COUNT(*).
             ->limit($limit + (ListDisplay::applies($props) ? 1 : 0))
             ->get();
 
+        return $this->drawn($items, $props, $locale, $variant, $limit);
+    }
+
+    /**
+     * The block of a hand-picked list: the posts of its keys that visitors may read in this language (with a
+     * published version in it), in the list's order. Its
+     * length is the count (no "more" behind it). One read by ulid, none for an empty list.
+     *
+     * @param  array<string, mixed>  $props
+     * @return array<string, mixed>
+     */
+    private function pickedData(array $props, string $locale, string $variant): array
+    {
+        $keys = self::keys($props['entry_keys'] ?? null);
+        $items = new EloquentCollection;
+        if ($keys !== []) {
+            $order = array_flip($keys);
+            $items = $this->readableIn($locale)
+                ->whereIn('entries.ulid', $keys)
+                ->with($variant === 'job' ? ['translations', 'routes'] : ['translations', 'routes', 'sectors.translations'])
+                ->get()
+                ->sortBy(static fn (Entry $entry): int => $order[$entry->ulid] ?? PHP_INT_MAX)
+                ->values();
+        }
+        if ($variant === 'job') {
+            return $this->jobData($items, $locale, $props, [], (string) $items->count(), []);
+        }
+
+        return $this->drawn($items, $props, $locale, $variant, max(1, count($keys)));
+    }
+
+    /**
+     * The posts read, as the block's look draws them.
+     *
+     * @param  EloquentCollection<int, Entry>  $items
+     * @param  array<string, mixed>  $props
+     * @return array<string, mixed>
+     */
+    private function drawn(EloquentCollection $items, array $props, string $locale, string $variant, int $limit): array
+    {
         $kind = ListDisplay::ENTRY_KINDS[$variant] ?? null;
         // The alternating rows are always one column of rows, so only the "view all" part of the group counts.
         $display = match (true) {
@@ -186,6 +234,173 @@ final readonly class EntryGridComponent implements Component
     }
 
     /**
+     * The id of the category whose posts the block draws, or null when it draws none: a hand-picked list, no
+     * such category in this language, or one the website's plan hides.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public function listCategory(array $props, string $locale): ?int
+    {
+        if (self::picked($props)) {
+            return null;
+        }
+        $category = $this->category($props, $locale);
+
+        return $category === null || app(HiddenSections::class)->hidesCategory($category->taxonomy_id) ? null : $category->taxonomy_id;
+    }
+
+    /**
+     * How many posts a block's one list draws from this category, $limit at most, for the builder's panel to
+     * say what the list is. The ids only, of the same posts as data().
+     */
+    public function countIn(int $taxonomyId, int $limit, int $offset = 0): int
+    {
+        return count($this->posts($taxonomyId)->when($offset > 0, static fn (Builder $query) => $query->offset($offset))->limit($limit)->pluck('entries.id')->all());
+    }
+
+    /** How many posts a hand-picked block draws: the ids only, of the same posts as data(). */
+    public function countPicked(mixed $keys, string $locale): int
+    {
+        $keys = self::keys($keys);
+
+        return $keys === [] ? 0 : count($this->readableIn($locale)->whereIn('entries.ulid', $keys)->pluck('entries.id')->all());
+    }
+
+    /**
+     * The valid keys of one saved list, as a hand-picked block reads them.
+     *
+     * @return list<string>
+     */
+    public static function pickedKeys(mixed $keys): array
+    {
+        return self::keys($keys);
+    }
+
+    /**
+     * Of these picked keys (of any number of lists), the posts visitors may read, each with the languages it
+     * has a published version in: a block in one of those languages draws it. One query.
+     *
+     * @param  list<string>  $keys
+     * @return array<string, list<string>>
+     */
+    public function publishedLanguages(array $keys): array
+    {
+        if ($keys === []) {
+            return [];
+        }
+        $versions = self::publishedVersion(EntryTranslation::query())
+            ->whereColumn('entry_translations.entry_id', 'entries.id')
+            ->selectRaw("string_agg(entry_translations.locale, ',')");
+
+        $languages = [];
+        foreach ($this->published()->whereIn('entries.ulid', $keys)->select('entries.ulid')->selectSub($versions, 'languages')->toBase()->get() as $row) {
+            $languages[strtoupper(Cast::string($row->ulid ?? null))] = explode(',', Cast::string($row->languages ?? null));
+        }
+
+        return $languages;
+    }
+
+    /**
+     * Narrows language versions to those visitors may read: the one rule of "published in this language".
+     *
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $versions
+     * @return Builder<TModel>
+     */
+    public static function publishedVersion(Builder $versions): Builder
+    {
+        return $versions->where('status', 'published');
+    }
+
+    /**
+     * The picked keys that name a post of this website, published or not and not in the trash, upper case,
+     * in the list's order: what a block copied from elsewhere keeps when it is pasted. One query.
+     *
+     * @return list<string>
+     */
+    public static function ownKeys(mixed $keys): array
+    {
+        $keys = self::keys($keys);
+        if ($keys === []) {
+            return [];
+        }
+
+        return array_values(array_intersect($keys, Cast::strings(Entry::query()->where('type', 'post')->whereIn('ulid', $keys)->pluck('ulid')->all())));
+    }
+
+    /**
+     * Whether the block draws a hand-picked list.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function picked(array $props): bool
+    {
+        return SectionProps::choice($props, 'source', SectionProps::ENTRY_SOURCES) === 'picked';
+    }
+
+    /**
+     * How many of its category's first posts the block skips.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function offset(array $props): int
+    {
+        return SectionProps::clampInt($props, 'offset', 0, SectionProps::ENTRY_OFFSET_MAX, 0);
+    }
+
+    /**
+     * The valid ulids of a saved list, upper case (as stored), no repeats, at most the pick limit, in order.
+     *
+     * @return list<string>
+     */
+    private static function keys(mixed $value): array
+    {
+        $keys = [];
+        foreach (is_array($value) ? $value : [] as $item) {
+            if (is_string($item) && preg_match(SectionProps::ULID_PATTERN, $item) === 1) {
+                $keys[strtoupper($item)] = true;
+            }
+        }
+
+        return array_slice(array_keys($keys), 0, SectionProps::ENTRY_PICK_MAX);
+    }
+
+    /**
+     * The published posts of a category that visitors may read.
+     *
+     * @return Builder<Entry>
+     */
+    private function posts(int $taxonomyId): Builder
+    {
+        return $this->published()->whereHas('taxonomies', fn (Builder $query) => $query->whereKey($taxonomyId));
+    }
+
+    /**
+     * The published posts that visitors may read and that have a published version in this language.
+     *
+     * @return Builder<Entry>
+     */
+    private function readableIn(string $locale): Builder
+    {
+        return $this->published()->whereHas('translations', static fn (Builder $query) => self::publishedVersion($query)->where('locale', $locale));
+    }
+
+    /**
+     * The published posts that visitors may read.
+     *
+     * @return Builder<Entry>
+     */
+    private function published(): Builder
+    {
+        return Entry::query()
+            ->where('type', 'post')
+            ->where('status', 'published')
+            ->tap(static fn (Builder $query) => app(HiddenSections::class)->exceptPosts($query))
+            ->whereRaw(...app(LegalDocumentSection::class)->openEntry('entries.id'));
+    }
+
+    /**
      * Whether the page draws the block's tabs: they are asked for on a look that has them, and at least two
      * sub-categories have a published post. At most three small reads, none when no tabs are asked for.
      *
@@ -196,17 +411,26 @@ final readonly class EntryGridComponent implements Component
         if (! self::asksForTabs($props)) {
             return false;
         }
-        $category = $this->category($props, $locale);
+        $category = $this->listCategory($props, $locale);   // hidden by the plan: drawn empty, without tabs
 
-        return $category !== null
-            && ! app(HiddenSections::class)->hidesCategory($category->taxonomy_id)   // drawn empty, without tabs
-            && $this->tabGroups($category->taxonomy_id, $locale, 1) !== null;
+        return $category !== null && $this->tabsIn($category, $locale, self::offset($props));
     }
 
-    /** @param  array<array-key, mixed>  $props */
-    private static function asksForTabs(array $props): bool
+    /** Whether enough sub-categories of this category have a published post for tabs. */
+    public function tabsIn(int $taxonomyId, string $locale, int $offset = 0): bool
     {
-        return SectionProps::choice($props, 'tabs', SectionProps::ENTRY_GRID_TABS) !== 'off'
+        return $this->tabGroups($taxonomyId, $locale, 1, $offset) !== null;
+    }
+
+    /**
+     * Whether the block asks for tabs on a look that has them.
+     *
+     * @param  array<array-key, mixed>  $props
+     */
+    public static function asksForTabs(array $props): bool
+    {
+        return ! self::picked($props)
+            && SectionProps::choice($props, 'tabs', SectionProps::ENTRY_GRID_TABS) !== 'off'
             && in_array(SectionProps::choice($props, 'variant', SectionProps::ENTRY_GRID_VARIANTS), SectionProps::TAB_VARIANTS, true);
     }
 
@@ -264,13 +488,14 @@ final readonly class EntryGridComponent implements Component
      * The job look: the newest posts of the category and of the sub-categories below it (one level) as
      * cards with their short facts and badge. With `tabs: filter` and at least two sub-categories that
      * hold a shown post, `filter` lists those as buttons (the script hides the cards of the others; without
-     * it every card shows). `count` is the whole branch, never the chosen button: read with a limit of
-     * COUNT_CAP + 1, so a long list never costs a full COUNT and prints as "100+".
+     * it every card shows). `count` is the whole branch less the posts skipped, never the chosen button: read
+     * with a limit of COUNT_CAP + 1 past those skipped, so a long list never costs a full COUNT and prints as
+     * "100+".
      *
      * @param  array<string, mixed>  $props
      * @return array<string, mixed>
      */
-    private function jobs(int $taxonomyId, string $locale, int $limit, array $props): array
+    private function jobs(int $taxonomyId, string $locale, int $limit, int $offset, array $props): array
     {
         // The branch is the category and its first TAB_CHILDREN_READ (12) sub-categories in their own
         // order, read without the language join: a post under a sub-category that has no name in this
@@ -292,6 +517,7 @@ final readonly class EntryGridComponent implements Component
             ->with(['translations', 'routes', 'taxonomies:id'])
             // nulls last: a backward walk of the posts list index
             ->orderByRaw('entries.published_at DESC NULLS LAST, entries.id DESC')
+            ->when($offset > 0, static fn (Builder $query) => $query->offset($offset))
             ->limit($limit)
             ->get();
 
@@ -311,9 +537,9 @@ final readonly class EntryGridComponent implements Component
             }
         }
 
-        $total = DB::query()->fromSub($branch()->select('entries.id')->limit(self::COUNT_CAP + 1), 'branch')->count();
+        // the posts skipped are not among those the line counts
+        $total = max(0, DB::query()->fromSub($branch()->select('entries.id')->limit(self::COUNT_CAP + 1 + $offset), 'branch')->count() - $offset);
         $shown = $total > self::COUNT_CAP ? self::COUNT_CAP.'+' : (string) $total;
-        $template = SectionProps::text($props, 'count_label');
 
         $chips = [];
         if (SectionProps::choice($props, 'tabs', SectionProps::ENTRY_GRID_TABS) === 'filter' && count($used) >= SectionProps::TABS_MIN) {
@@ -324,14 +550,30 @@ final readonly class EntryGridComponent implements Component
             }
         }
 
+        return $this->jobData($entries, $locale, $props, $groups, $total > 0 ? $shown : '', $chips);
+    }
+
+    /**
+     * @param  EloquentCollection<int, Entry>  $entries
+     * @param  array<string, mixed>  $props
+     * @param  array<int, string>  $groups
+     * @param  string  $counted  the number the count line says; '' or '0' draws no line
+     * @param  list<array{key: string, name: string}>  $chips
+     * @return array<string, mixed>
+     */
+    private function jobData(EloquentCollection $entries, string $locale, array $props, array $groups, string $counted, array $chips): array
+    {
+        $template = SectionProps::text($props, 'count_label');
+
         return [
             'props' => $props,
             'items' => $this->cards($entries, $locale, 'job', $groups),
             'variant' => 'job',
             'display' => null,
             'jobs' => [
-                'count' => $total > 0 && $template !== '' ? str_replace('{n}', $shown, $template) : '',
-                // "All" labels the cards drawn, so its number is theirs (the count line holds the branch).
+                'count' => $counted !== '' && $counted !== '0' && $template !== '' ? str_replace('{n}', $counted, $template) : '',
+                // "All" labels the cards drawn, so its number is theirs (the count line holds $counted: for a
+                // category, the branch less the posts skipped).
                 'total' => (string) $entries->count(),
                 'chips' => $chips,
             ],
@@ -352,9 +594,9 @@ final readonly class EntryGridComponent implements Component
      * @param  array<string, mixed>  $props
      * @return list<array{name: string, items: list<array<string, mixed>>, view_all: bool, display: array<string, mixed>|null}>|null
      */
-    private function tabs(int $taxonomyId, string $locale, int $limit, array $props, string $variant): ?array
+    private function tabs(int $taxonomyId, string $locale, int $limit, int $offset, array $props, string $variant): ?array
     {
-        $groups = $this->tabGroups($taxonomyId, $locale, $limit + 1);
+        $groups = $this->tabGroups($taxonomyId, $locale, $limit + 1, $offset);
         if ($groups === null) {
             return null;
         }
@@ -389,28 +631,28 @@ final readonly class EntryGridComponent implements Component
      *
      * @return array{named: Collection<int, TaxonomyTranslation>, ranked: array<int, list<int>>}|null
      */
-    private function tabGroups(int $taxonomyId, string $locale, int $rows): ?array
+    private function tabGroups(int $taxonomyId, string $locale, int $rows, int $offset): ?array
     {
         $children = $this->children($taxonomyId, $locale);
         if ($children->count() < SectionProps::TABS_MIN) {
             return null;
         }
 
-        $ranked = $this->rankedTabPosts(array_values(array_map(fn (mixed $id): int => Cast::int($id), $children->pluck('taxonomy_id')->all())), $rows);
+        $ranked = $this->rankedTabPosts(array_values(array_map(fn (mixed $id): int => Cast::int($id), $children->pluck('taxonomy_id')->all())), $rows, $offset);
         $named = $children->filter(fn (TaxonomyTranslation $child): bool => isset($ranked[(int) $child->taxonomy_id]))->take(SectionProps::TABS_MAX)->values();
 
         return $named->count() < SectionProps::TABS_MIN ? null : ['named' => $named, 'ranked' => $ranked];
     }
 
     /**
-     * The newest published posts of each sub-category, at most $rows per sub-category: category id →
+     * The newest published posts of each sub-category after its first $offset, at most $rows per sub-category: category id →
      * post ids, newest first. One query. A post in two sub-categories is in both lists. The single
      * place that decides which posts a tab may show (a later condition, such as "not expired", is added here).
      *
      * @param  list<int>  $taxonomyIds
      * @return array<int, list<int>>
      */
-    private function rankedTabPosts(array $taxonomyIds, int $rows): array
+    private function rankedTabPosts(array $taxonomyIds, int $rows, int $offset): array
     {
         $posts = Entry::query()
             ->join('entry_taxonomies', 'entry_taxonomies.entry_id', '=', 'entries.id')
@@ -423,7 +665,7 @@ final readonly class EntryGridComponent implements Component
             ->selectRaw('row_number() over (partition by entry_taxonomies.taxonomy_id order by entries.published_at desc nulls last, entries.id desc) as tab_rank');
 
         $ranked = [];
-        foreach (DB::query()->fromSub($posts, 'ranked')->where('tab_rank', '<=', $rows)->orderBy('taxonomy_id')->orderBy('tab_rank')->get(['entry_id', 'taxonomy_id']) as $row) {
+        foreach (DB::query()->fromSub($posts, 'ranked')->where('tab_rank', '<=', $offset + $rows)->when($offset > 0, static fn (QueryBuilder $query) => $query->where('tab_rank', '>', $offset))->orderBy('taxonomy_id')->orderBy('tab_rank')->get(['entry_id', 'taxonomy_id']) as $row) {
             $ranked[Cast::int($row->taxonomy_id)][] = Cast::int($row->entry_id);
         }
 

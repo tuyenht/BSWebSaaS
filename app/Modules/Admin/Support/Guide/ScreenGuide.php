@@ -49,6 +49,12 @@ final class ScreenGuide
             'faq' => 2,
             'wf' => true,
         ],
+        // the console's «Tổng quan»: a figure's card, then the list of what needs attention
+        'overview' => [
+            'perms' => [['platform.tenants.view', 'p1'], ['platform.sites.view', 'p2']],
+            'steps' => ['figures' => 'ov-figure', 'attention' => 'ov-attention'],
+            'faq' => 0,
+        ],
         'customers' => [
             'perms' => [['platform.billing.manage', 'p1']],
             // «Đổi gói…» sits in the row's ⋮, locked with its reason for a member who may not change plans
@@ -160,6 +166,14 @@ final class ScreenGuide
             'perms' => [['platform.billing.manage', 'p1']],
             'steps' => ['packs' => 'tabs', 'prices' => 'tabs', 'addons' => 'tabs'],
             'faq' => 2,
+        ],
+        'payments' => [
+            'perms' => [['platform.billing.manage', 'p1']],
+            'steps' => ['find' => 'search', 'record' => 'row-record', 'review' => 'tabs'],
+            'faq' => 2,
+            'list' => ['record'],
+            // a member who only reads payments has no «Ghi nhận tiền»
+            'need' => ['record' => 'platform.billing.manage'],
         ],
     ];
 

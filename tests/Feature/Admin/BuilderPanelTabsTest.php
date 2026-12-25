@@ -158,7 +158,9 @@ it('offers only the list settings that work with the present choice', function (
         ->and($of('entry_grid', ['variant' => 'zigzag', 'layout' => 'slider']))->toBe(['view_all'])
         ->and($of('hero', []))->toBe([])
         ->and($of('partners', []))->toBe(['layout'])
-        ->and($of('partners', ['layout' => 'grid']))->toBe(['layout'])
+        // logos in a grid follow the columns and the phone's choice, and slide on a phone from three on
+        ->and($of('partners', ['layout' => 'grid']))->toBe(['layout', 'columns', 'mobile'])
+        ->and($of('partners', ['layout' => 'grid', 'logos' => array_fill(0, 3, ['name' => 'Hãng'])]))->toBe(['layout', 'columns', 'mobile', 'autoplay', 'arrows', 'advance', 'loop'])
         // every tab is a grid; where the page draws none, the list has its own layout
         ->and($of('entry_grid', ['variant' => 'news-cards', 'layout' => 'slider', 'tabs' => 'auto', 'limit' => 2], true))->toBe(['columns', 'mobile', 'view_all'])
         ->and($of('entry_grid', ['variant' => 'news-cards', 'layout' => 'slider', 'tabs' => 'auto', 'limit' => 2]))->toBe(['layout', 'columns', 'mobile', 'arrows', 'advance', 'loop', 'view_all'])
@@ -168,11 +170,11 @@ it('offers only the list settings that work with the present choice', function (
         ->and(bptProps(LookRows::choices('cta', $schema('cta'), ['variant' => 'card', 'button2_label' => 'Gọi'])))->toBe(['button2_tone']);
 });
 
-it('shows the choice in force: none on a block saved before the list settings, one card a move without `advance`', function (): void {
+it('shows the choice in force: what the page draws on a block saved before the list settings, one card a move without `advance`', function (): void {
     $schema = app(ComponentRegistry::class)->schemaFor('team');
     $now = fn (array $props): array => array_column(LookRows::display('team', $schema, $props), 'now', 'prop');
 
-    expect(array_filter($now([])))->toBe([])
+    expect($now([]))->toBe(['layout' => 'grid', 'columns' => '3', 'mobile' => 'one'])
         ->and($now(['layout' => 'slider']))->toMatchArray(['layout' => 'slider', 'columns' => 'auto', 'advance' => 'item'])
         ->and($now(['layout' => 'slider', 'advance' => 'view']))->toMatchArray(['advance' => 'view'])
         ->and($now(['layout' => 'bogus'])['layout'])->toBeNull();

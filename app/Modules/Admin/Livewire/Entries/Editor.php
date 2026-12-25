@@ -11,6 +11,7 @@ use App\Modules\Admin\Livewire\Concerns\EditsPageOrder;
 use App\Modules\Admin\Livewire\Concerns\EditsPendingChange;
 use App\Modules\Admin\Livewire\Concerns\MovesPostToSection;
 use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
+use App\Modules\Admin\Livewire\Concerns\PutsAiDraftIntoForm;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
 use App\Modules\Admin\Livewire\Concerns\SuggestsSeoPair;
@@ -38,6 +39,7 @@ use App\Modules\Admin\Support\LangName;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Admin\Support\SeoFields;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\ChangeEntryExpiry;
@@ -188,6 +190,7 @@ final class Editor extends Component
     use EditsPendingChange;
     use MovesPostToSection;
     use PlacesSharedBlocks;
+    use PutsAiDraftIntoForm;
     use ShowsEntryRevisions;
     use StartsPageFromTemplate;
     use SuggestsSeoPair;
@@ -613,12 +616,12 @@ final class Editor extends Component
     public bool $mayMove = false;
 
     /**
-     * The plan does not give the section a saved post is filed in, as of the last open or save: this form takes
-     * no save, so it carries no strip (presence). A plan changed or a post filed elsewhere by somebody else while
+     * The name of the section a saved post is filed in when the plan does not give it, as of the last open or save:
+     * the form is read only and carries no strip (closedSection, presence). A plan changed or a post filed elsewhere by somebody else while
      * the form is open shows here when it is opened again; what a save may do is always asked afresh (sectionClosed).
      */
     #[Locked]
-    public bool $sectionShut = false;
+    public ?string $sectionShut = null;
 
     /** @var EloquentCollection<int, ContentSection>|null the website's non-page sections, read once per request (never sent to the browser) */
     protected ?EloquentCollection $sectionRowsMemo = null;
@@ -809,6 +812,10 @@ final class Editor extends Component
                 $this->presetParent($parent ?? request()->query('parent'));
                 $this->placePageOrder($this->parentUlid === null ? null : $this->findPage($this->parentUlid)?->id);
                 $this->loadPageKind(null);
+                // «Thêm trang pháp lý» of a list at its plan's number of pages (?kind=legal)
+                if (request()->query('kind') === PageKind::Legal->value && ! $this->sharedLocked()) {
+                    $this->pageKind = PageKind::Legal->value;
+                }
             }
             $this->slugFresh = true;
             $this->loadJobCard(null);
@@ -913,8 +920,9 @@ final class Editor extends Component
         $this->saved = $this->tracked();
         $this->guideDue = true;
         $this->readLangBar($entry);
-        // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder)
-        $this->builderOpen = $this->ulid !== null && request()->query('builder') === '1';
+        // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder);
+        // a post of a section the plan does not give is read in the form, where nothing can be changed
+        $this->builderOpen = $this->ulid !== null && $this->sectionShut === null && request()->query('builder') === '1';
         // a page band led text opens there as its layout, as openBuilder opens it: the band and the text
         // (design 07), so the first draw already holds the builder's forms
         if ($this->builderOpen && $this->prose && $this->proseHead !== null) {
@@ -1672,6 +1680,11 @@ final class Editor extends Component
     public function openBuilder(): ?string
     {
         $this->authorizeEditing();
+        if ($this->sectionShut !== null) {
+            $this->builderOpen = false;
+
+            return null;
+        }
         if ($this->ulid === null) {
             if (trim($this->title) === '') {
                 $this->builderOpen = false;
@@ -1705,7 +1718,7 @@ final class Editor extends Component
      * being edited in this language, every other language as it would go live (its pending change's
      * bodies when one is open).
      *
-     * @return array{state: 'ok'|'err'|'warn', title: string, parts: string, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool, ask: int}|null
+     * @return array{state: 'ok'|'err'|'warn', title: string, parts: string, named: string, what: string, soft: bool, badge: array{n: int, label: string, err: bool}|null, items: list<array{err: bool, tag: string, text: string, pick: int|null, href: string|null}>, print: string, shown: bool, ask: int}|null
      */
     private function preflightPanel(?Entry $row): ?array
     {
@@ -1726,7 +1739,7 @@ final class Editor extends Component
         }
 
         $items = app(PublishChecklist::class)->check($bodies, $this->anchorHost());
-        $panel = PreflightPanel::view($items, $this->locale, $builders);
+        $panel = PreflightPanel::view($items, $this->locale, $builders, PublishChecklist::enforced());
         $this->preflightDrawn = $panel['items'] === [] ? '' : md5((string) json_encode($panel['items']));
 
         return $panel + [
@@ -1870,7 +1883,9 @@ final class Editor extends Component
             static fn (string $code): string => route('admin.entries.edit', ['ulid' => $entry->ulid] + ($code !== $default ? ['locale' => $code] : [])),
             array_keys($this->aiMarks),
         );
-        $this->aiBar = $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar, $entry);
+        // in a section the plan does not give, nothing the AI writes could be kept: the languages stay, its button goes
+        $this->aiBar = $this->type === 'post' && app(SectionWrites::class)->closedNameOf($entry) !== null
+            ? [] : $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar, $entry);
         // the month's words read for the bar serve the Google card too (readSeoAi); none read, it keeps its own
         $this->seoAiLeft = $this->aiBar['left'] ?? $this->seoAiLeft;
         $this->seoAiQuotaTip = $this->aiBar['quotaTip'] ?? $this->seoAiQuotaTip;
@@ -2086,7 +2101,7 @@ final class Editor extends Component
             $split[$i >= $place ? $i + count($new) : $i] = $on;
         }
         $this->lookSplit = $split;
-        $this->closeProductSearch();
+        $this->closePickSearch();
         $this->openBlock = $place;
 
         return $place;
@@ -2252,7 +2267,7 @@ final class Editor extends Component
             $this->blocks = [];
             $this->openBlock = null;
             $this->lookSplit = [];
-            $this->closeProductSearch();
+            $this->closePickSearch();
             $this->bodyHtml = $text['html'];
             $this->proseLook = $text['look'];
             $this->proseHead = $text['head'];
@@ -2303,7 +2318,7 @@ final class Editor extends Component
             $this->openLayout($layout);
         }
         $this->lookSplit = [];
-        $this->closeProductSearch();
+        $this->closePickSearch();
         $this->resetErrorBag(['blocks', 'bodyHtml']);
         if ($this->prose) {
             // the writing area shows the text put back; it starts if it was not on the page
@@ -2365,7 +2380,7 @@ final class Editor extends Component
         array_splice($blocks, $index, 1);
         $this->blocks = $blocks;
         $this->lookSplit = [];
-        $this->closeProductSearch();
+        $this->closePickSearch();
         // a page that was full has room again: the reason it was refused goes
         $this->resetErrorBag('blocks');
         if ($this->openBlock !== null) {
@@ -2519,6 +2534,36 @@ final class Editor extends Component
             : __('entries.ed.toast_kept', ['status' => $this->statusPill()['label']]));
     }
 
+    /**
+     * «Gỡ khỏi website» in a section the plan does not give, where the form has no save to carry the status:
+     * it applies at once, to the post as stored. A form opened read only keeps this button until it is opened
+     * again, so it still does that alone when the plan gives the section by now: what the form read is never
+     * written, a colleague's text stays. Anywhere else the status goes with the save.
+     */
+    public function takeOffline(): void
+    {
+        $this->authorizeEditing();
+        $closed = $this->sectionClosed();
+        if ($this->status !== EntryStatus::Published->value || ($closed === null && $this->sectionShut === null)) {
+            return;
+        }
+        $this->statusTo = EntryStatus::Archived->value;
+        try {
+            // the section given again leaves one thing to say: a workflow switched on since the form was opened
+            $this->saveClosed($closed ?? ($this->governingWorkflow() !== null ? Cast::string(__('entries.workflow_governed')) : null), $this->statusChoice());
+        } finally {
+            if ($this->status === EntryStatus::Published->value) {
+                $this->forgetChoice();   // refused: this form has no save that would clear the pick
+            }
+        }
+    }
+
+    /** The name of the section the form is in when the website's plan does not give it: the form is read only. */
+    private function closedSection(): ?string
+    {
+        return $this->ulid === null && $this->type === 'post' ? app(SectionWrites::class)->closedName($this->sectionKey) : $this->sectionShut;
+    }
+
     /** Why nothing written in this form can be saved (SectionWrites: the plan does not give the post's section), or null. */
     private function sectionClosed(): ?string
     {
@@ -2530,9 +2575,9 @@ final class Editor extends Component
     /**
      * A save in a section the plan does not give: the post still leaves the website or its schedule, and its end
      * time still changes, without the text being written. What is typed stays in the form, and $why says it is
-     * not saved.
+     * not saved (null: nothing in the way, as in takeOffline()).
      */
-    private function saveClosed(string $why, ?string $to): void
+    private function saveClosed(?string $why, ?string $to): void
     {
         $entry = $this->resolveOrFail(Cast::string($this->ulid));
         $this->authorize('update', $entry);
@@ -2545,13 +2590,19 @@ final class Editor extends Component
                 || ($waits && ! $this->applyExpiry($entry->refresh()))) {
                 return;
             }
-            $this->dispatch('bs-toast', text: Cast::string($off ? __('entries.status_changed') : ($this->expiryPanel()['hint'] ?? '')));
+            $this->dispatch('bs-toast', text: Cast::string(match (true) {
+                $to === EntryStatus::Archived->value => __('entries.ro_toast_off'),
+                $off => __('entries.status_changed'),
+                default => $this->expiryPanel()['hint'] ?? '',
+            }));
             if ($this->textChanges() === 0) {
                 return;
             }
         }
-        $this->saveFailed = true;
-        $this->addError('workflow', $why);
+        if ($why !== null) {
+            $this->saveFailed = true;
+            $this->addError('workflow', $why);
+        }
     }
 
     /** "Đăng" / "Cập nhật" (live content) / "Gửi duyệt" (no right to publish): save, then publish or send. */
@@ -2798,7 +2849,7 @@ final class Editor extends Component
         $this->authorize('update', $entry);
 
         $page = app(WorkflowTrail::class)->forEntry($entry->id, self::TRAIL_PAGE, $this->trailCursor);
-        $this->trail = array_merge($this->trail, $this->trailRows($page['rows']));
+        $this->trail = array_merge($this->trail, $this->trailRows($page['rows'], $entry->site_id));
         $this->trailCursor = $page['cursor'];
         $this->trailTotal = $page['total'];
     }
@@ -2807,24 +2858,26 @@ final class Editor extends Component
     private function loadTrail(int $entryId): void
     {
         $page = app(WorkflowTrail::class)->forEntry($entryId, self::TRAIL_PAGE);
-        $this->trail = $this->trailRows($page['rows']);
+        $this->trail = $this->trailRows($page['rows'], app(CurrentSite::class)->id());
         $this->trailCursor = $page['cursor'];
         $this->trailTotal = $page['total'];
     }
 
     /**
      * Trail rows as plain state: the timestamp becomes ISO-8601 so it survives the Livewire
-     * snapshot (the view renders it relative, in the site's zone).
+     * snapshot (the view renders it relative, in the site's zone), and who moved it a name.
      *
-     * @param  list<array{id: int, at: CarbonInterface, actor: string|null, transition: string, from: string, to: string, note: string|null}>  $rows
+     * @param  list<array{id: int, at: CarbonInterface, actor_id: int|null, transition: string, from: string, to: string, note: string|null}>  $rows
      * @return list<array{id: int, at: string, actor: string|null, transition: string, from: string, to: string, note: string|null}>
      */
-    private function trailRows(array $rows): array
+    private function trailRows(array $rows, int $siteId): array
     {
+        $names = SitePersonName::named(array_column($rows, 'actor_id'), $siteId);
+
         return array_map(static fn (array $row): array => [
             'id' => $row['id'],
             'at' => $row['at']->toIso8601String(),
-            'actor' => $row['actor'],
+            'actor' => $row['actor_id'] === null ? null : ($names[$row['actor_id']] ?? SitePersonName::left()),
             'transition' => $row['transition'],
             'from' => $row['from'],
             'to' => $row['to'],
@@ -2929,7 +2982,7 @@ final class Editor extends Component
             ];
         }
 
-        $assignee = $entry?->assigned_to !== null ? User::query()->whereKey($entry->assigned_to)->value('name') : null;
+        $assignee = $entry?->assigned_to !== null ? (SitePersonName::named([$entry->assigned_to], $entry->site_id)[$entry->assigned_to] ?? SitePersonName::left()) : null;
 
         return [
             'name' => $workflow->name,
@@ -2944,7 +2997,7 @@ final class Editor extends Component
             // content that actually lands at the start; a live post simply stands at its stage.
             'pre_workflow' => $entry !== null && $entry->workflow_state === null && $currentKey === $initialKey,
             'is_live' => $entry?->status === 'published',
-            'assignee' => is_string($assignee) ? $assignee : null,
+            'assignee' => $assignee,
             'missing' => $this->missingPublicFields(),
             'actions' => $actions,
         ];
@@ -3610,7 +3663,9 @@ final class Editor extends Component
         $this->readSeoAi();
 
         $this->blocksChanged = $this->blocksHash() !== ($this->saved['blocks'] ?? '') ? 1 : 0;
-        $actions = $this->actions($workflow, $liveRow, $locked);
+        // a section the plan does not give: no save is offered, as on a locked entry
+        $closed = $this->closedSection();
+        $actions = $this->actions($workflow, $liveRow, $locked || $closed !== null);
         $unit = $this->unit();
         $title = Cast::string(__($this->ulid === null ? 'entries.ed.h1_new' : 'entries.ed.h1_edit', ['unit' => $unit]));
         $listUrl = route('admin.entries.index', $this->sectionKey !== null ? ['section' => $this->sectionKey] : []);
@@ -3620,6 +3675,16 @@ final class Editor extends Component
         $preview = $this->ulid !== null && $this->mayPreview
             ? ['url' => route('admin.entries.preview', ['ulid' => $this->ulid] + ($this->locale !== app(SiteLocale::class)->default() ? ['locale' => $this->locale] : [])), 'why' => null, 'dialog' => true]
             : ['url' => null, 'why' => $this->ulid === null ? Cast::string(__('admin.editor.preview_new')) : null];
+
+        $panel = $workflow !== null ? $this->workflowPanel($workflow, $row) : null;
+        $band = $this->changeBand($workflow, $liveRow, $closed !== null);
+        if ($closed !== null) {
+            // of the workflow's moves only those off the website
+            if ($panel !== null) {
+                $live = $panel['is_live'];
+                $panel['actions'] = array_values(array_filter($panel['actions'], static fn (array $action): bool => $live && ! $action['to_published']));
+            }
+        }
 
         return view('admin::livewire.entries.editor', [
             'unit' => $unit,
@@ -3647,7 +3712,9 @@ final class Editor extends Component
             'listUrl' => route('admin.entries.index', $this->sectionKey !== null ? ['section' => $this->sectionKey] : []),
             'note' => $this->saveNote(),
             'actions' => $actions,
-            'leave' => $leave = $this->leaveWords($actions, $locked),
+            'leave' => $leave = $this->leaveWords($actions, $locked || $closed !== null),
+            'closed' => $closed,
+            'offer' => $closed !== null && app(UpgradeInvitation::class)->asksMember(),
             'builder' => $this->builderShell($liveRow, $leave, $actions),
             'changes' => $this->changeCount(),
             'move' => $this->moveOpen && $this->moveWhy === '' ? $this->moveDialog() : null,
@@ -3676,6 +3743,8 @@ final class Editor extends Component
             'tagsHeld' => $liveRow !== null,
             'sharedLock' => $this->locale !== app(SiteLocale::class)->default(),
             'sharedWhy' => Cast::string(__('entries.ed.shared_guard', ['lang' => Locales::label(app(SiteLocale::class)->default())])),
+            // «Bắt đầu bài» over an empty new post names what is written, as the hint below does.
+            'startUnit' => mb_strtolower($this->unit()),
             // The writing area's hint: in another language it says that version is still empty.
             'bodyPlaceholder' => $this->locale === app(SiteLocale::class)->default()
                 ? __('entries.ed.body_placeholder', ['unit' => mb_strtolower($this->unit())])
@@ -3698,16 +3767,18 @@ final class Editor extends Component
                 'doc' => $this->docNoun(),
                 'undo' => $this->seoUndo !== null,
             ],
+            // «Trợ lý viết bài» (PutsAiDraftIntoForm)
+            'aiWriter' => $this->writerCard($this->ulid !== null && $actions['secondary'] === null && $actions['primary'] === null),
             'blockImageUrls' => $this->resolveBlockImageUrls($schemas),
             'looks' => $this->looks(),
             'schemeColours' => $this->schemeColours(),
-            'workflow' => $workflow !== null ? $this->workflowPanel($workflow, $row) : null,
+            'workflow' => $panel,
             'schedule' => $this->schedulePanel($workflow),
             'expiry' => $this->expiryPanel(),
             'pdLine' => $this->type === 'post' ? $this->pdLine() : null,
-            'statusPanel' => $this->statusPanel(),
+            'statusPanel' => $this->statusPanel($closed),
             'scheduleBand' => $this->scheduleBand($workflow, $scheduled, $locked),
-            'changeBand' => $this->changeBand($workflow, $liveRow),
+            'changeBand' => $band,
             'presence' => $this->presence($actions),
             'revisions' => $this->revisionPanel(),
         ]);
@@ -3723,7 +3794,7 @@ final class Editor extends Component
      */
     private function presence(array $actions): ?array
     {
-        if ($this->ulid === null || ($actions['secondary'] === null && $actions['primary'] === null) || $this->sectionShut) {
+        if ($this->ulid === null || ($actions['secondary'] === null && $actions['primary'] === null) || $this->sectionShut !== null) {
             return null;
         }
         $kind = $this->type === 'page' ? 'page' : 'post';
@@ -3764,7 +3835,7 @@ final class Editor extends Component
         $this->saveFailed = false;
         // A language with no saved version yet loads nothing back: start from an empty form.
         $preset = $this->ulid === null ? $this->parentLoaded : null;
-        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'productQuery', 'productOpen', 'openBlock',
+        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'seoProposal', 'seoUndo', 'seoAiFailed', 'seoAiLeft', 'seoAiQuotaTip', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'proseHead', 'converted', 'lookSplit', 'productQuery', 'productOpen', 'entryQuery', 'entryOpen', 'openBlock',
             'transitionNote', 'assignTo', 'showImagePicker', 'blockImagePickerPath', 'coverToast', 'coverUndo', 'stale', 'overwrite',
             'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'kindHome', 'pageKind', 'pageKindLoaded', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
         $this->mount($this->ulid, $this->sectionKey, $this->locale, $preset);
@@ -3808,9 +3879,12 @@ final class Editor extends Component
         if ($this->prose) {
             $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: $this->bodyHtml);
         }
-        $this->dispatch('bs-toast', text: $name !== null
-            ? __('entries.ed.stale_taken', ['name' => $name])
-            : __('entries.ed.stale_taken_anon'));
+        $this->dispatch('bs-toast', text: match (true) {
+            // closed by the plan meanwhile: the form is only read now, and offers no kept text back
+            $this->sectionShut !== null => __('entries.err_plan_section_read_only', ['section' => $this->sectionShut]),
+            $name !== null => __('entries.ed.stale_taken', ['name' => $name]),
+            default => __('entries.ed.stale_taken_anon'),
+        });
     }
 
     /**
@@ -4074,7 +4148,7 @@ final class Editor extends Component
     /**
      * Who saved last after this form was loaded, and at what time of the website's day. Who: the newest
      * history version of this language saved by another member since then (history is kept for live
-     * content), named as SitePersonName says; otherwise no one is named.
+     * content), named as SitePersonName::ofVersion() says; otherwise no one is named.
      *
      * @return array{name: string|null, time: string}
      */
@@ -4087,7 +4161,7 @@ final class Editor extends Component
             static fn ($row): bool => $row->created_by !== null && (int) $row->created_by !== $me
                 && ($since === null || $row->created_at->gt($since)),
         );
-        $name = SitePersonName::of($revision?->creator);
+        $name = SitePersonName::ofVersion($revision?->creator, $revision?->by_platform);
 
         $at = $revision?->created_at;
         if (! $at instanceof DateTimeInterface) {
@@ -4998,7 +5072,7 @@ final class Editor extends Component
         $this->mayPreview = $user->can('preview', $entry);
         $this->mayTrash = $user->can('delete', $entry);
         $this->mayMove = $this->type === 'post' && $user->can('update', $entry) && $this->hasOtherPostSection();
-        $this->sectionShut = app(SectionWrites::class)->refusal($entry) !== null;
+        $this->sectionShut = app(SectionWrites::class)->closedNameOf($entry);
         // asked only where it changes something (the ⋮'s Trash item, the status list of live content): one query
         $home = ($this->mayTrash || $entry->status === EntryStatus::Published->value) && HomePages::is($entry);
         $this->homePage = $home;
@@ -5267,14 +5341,15 @@ final class Editor extends Component
 
     /**
      * The live address visitors can open (no scheme): the live one, unless the language is switched on
-     * for editors only, where it answers 404 to everyone («Xem trước» shows it). The address field and
+     * for editors only or the plan takes the post's section off the website, where it answers 404 to
+     * everyone («Xem trước» shows it). The address field and
      * the band keep the live one: the version is published and routed (a slug change still leaves a 301).
      */
     private function publicUrl(): ?string
     {
         $live = $this->liveUrl();
 
-        return $live !== null && app(SiteLocale::class)->isPublic($this->locale) ? $live : null;
+        return $live !== null && $this->sectionShut === null && app(SiteLocale::class)->isPublic($this->locale) ? $live : null;
     }
 
     /**
@@ -5948,6 +6023,7 @@ final class Editor extends Component
         }
 
         if ($wasNew) {
+            $this->tieAiDraft($entry);
             // The address becomes this entry's edit address, so a reload (or reopening it from the
             // browser's history) keeps editing this entry instead of starting a second one. The
             // form stays as it is: no new page, the focus and the scroll where they were.
@@ -6320,7 +6396,7 @@ final class Editor extends Component
      *
      * @return list<array{key: string, short: string, sub: string, why: string}>|null
      */
-    private function statusOptions(): ?array
+    private function statusOptions(?string $closed = null): ?array
     {
         if ($this->governingWorkflow() !== null) {
             return null;
@@ -6345,13 +6421,19 @@ final class Editor extends Component
             ? Cast::string(__('entries.ed.shared_guard', ['lang' => Locales::label(app(SiteLocale::class)->default())]))
             : null;
 
-        return array_map(function (array $option) use ($saved, $homeLive, $shared): array {
+        // in a section the plan does not give, only leaving the website is offered; the strip above says why
+        $strip = $closed !== null ? Cast::string(__('entries.err_plan_section_read_only', ['section' => $closed])) : null;
+
+        return array_map(function (array $option) use ($saved, $homeLive, $shared, $strip): array {
             $why = $option['key'] === $saved ? '' : $option['why'];
             if ($option['key'] !== $saved && $homeLive) {
                 $why = Cast::string(__('entries.home_trash_why'));
             }
             if ($shared !== null && $option['key'] !== $saved) {
                 $why = $shared;
+            }
+            if ($strip !== null && ! in_array($option['key'], [$saved, EntryStatus::Archived->value], true)) {
+                return ['key' => $option['key'], 'short' => Cast::string(__('entries.ed.st_'.$option['key'])), 'sub' => '', 'why' => $strip];
             }
 
             return ['key' => $option['key'], 'short' => Cast::string(__('entries.ed.st_'.$option['key'])), 'sub' => $why !== '' ? $why : $option['sub'], 'why' => $why];
@@ -6501,9 +6583,9 @@ final class Editor extends Component
      *
      * @return array{label: string, options: list<array{key: string, short: string, sub: string, why: string}>, current: string, currentShort: string, pending: string|null, vis: array{icon: string, text: string}, homeWhy: string|null}|null
      */
-    private function statusPanel(): ?array
+    private function statusPanel(?string $closed): ?array
     {
-        $options = $this->statusOptions();
+        $options = $this->statusOptions($closed);
         if ($options === null) {
             return null;
         }
@@ -6519,6 +6601,8 @@ final class Editor extends Component
             'pending' => $current !== $saved ? Cast::string(__('entries.ed.st_not_yet', ['status' => $this->statusShort($current, $options)])) : null,
             'vis' => ['icon' => $icons[$saved] ?? 'ri-draft', 'text' => Cast::string(__('entries.ed.vis_'.(isset($icons[$saved]) ? $saved : 'draft')))],
             'homeWhy' => $this->homePage && $saved === EntryStatus::Published->value ? Cast::string(__('entries.home_trash_why')) : null,
+            // a read-only section has no save to carry the pick: leaving the website applies at once
+            'now' => $closed,
         ];
     }
 

@@ -90,16 +90,16 @@ it('redirects a guest on the platform host to the platform login', function (): 
 it('groups the console nav under headings with an icon per link, in the design order', function (): void {
     $sections = app(PlatformNav::class)->sections(navAs('super_admin'), 'platform.tenants.index');
 
-    expect(array_map(fn (NavSection $s): string => $s->key, $sections))->toBe(['customers', 'plans', 'operations'])
+    expect(array_map(fn (NavSection $s): string => $s->key, $sections))->toBe(['top', 'customers', 'plans', 'operations'])
         ->and(array_map(fn (NavSection $s): ?string => $s->label, $sections))
-        ->toBe([__('admin.platform_nav_customers'), __('admin.platform_nav_plans'), __('admin.platform_nav_operations')]);
+        ->toBe([null, __('admin.platform_nav_customers'), __('admin.platform_nav_plans'), __('admin.platform_nav_operations')]);
 
     $links = array_merge(...array_map(fn (NavSection $s): array => $s->items, $sections));
-    expect(array_map(fn (NavItem $i): string => $i->key, $links))->toBe(['tenants', 'sites', 'plans', 'pricing', 'promotions', 'ai', 'staff', 'audit', 'support', 'settings'])
+    expect(array_map(fn (NavItem $i): string => $i->key, $links))->toBe(['dashboard', 'tenants', 'sites', 'plans', 'pricing', 'payments', 'promotions', 'ai', 'staff', 'audit', 'support', 'settings'])
         ->and(array_map(fn (NavItem $i): ?string => $i->icon, $links))
-        ->toBe(['ri-building-2', 'ri-window', 'ri-price-tag-3', 'ri-calendar-schedule', 'ri-coupon-3', 'ri-robot-2', 'ri-user-star', 'ri-file-shield-2', 'ri-login-circle', 'ri-settings-3'])
+        ->toBe(['ri-dashboard-2', 'ri-building-2', 'ri-window', 'ri-price-tag-3', 'ri-calendar-schedule', 'ri-bank-card', 'ri-coupon-3', 'ri-robot-2', 'ri-user-star', 'ri-file-shield-2', 'ri-login-circle', 'ri-settings-3'])
         ->and(array_map(fn (NavItem $i): ?string => $i->url, $links))
-        ->toBe([route('platform.tenants.index'), route('platform.sites.index'), route('platform.plans.index'), route('platform.pricing.index'), route('platform.promotions.index'), route('platform.ai.index'), route('platform.staff.index'), route('platform.audit.index'), route('platform.support.index'), route('platform.settings.general')]);
+        ->toBe([route('platform.dashboard'), route('platform.tenants.index'), route('platform.sites.index'), route('platform.plans.index'), route('platform.pricing.index'), route('platform.payments.index'), route('platform.promotions.index'), route('platform.ai.index'), route('platform.staff.index'), route('platform.audit.index'), route('platform.support.index'), route('platform.settings.general')]);
 });
 
 it('marks only the current page link active, its detail and sibling pages included', function (string $route, string $active): void {
@@ -109,6 +109,7 @@ it('marks only the current page link active, its detail and sibling pages includ
     expect(array_values(array_map(fn (NavItem $i): string => $i->key, array_filter($links, fn (NavItem $i): bool => $i->active))))
         ->toBe([$active]);
 })->with([
+    'overview' => ['platform.dashboard', 'dashboard'],
     'customer list' => ['platform.tenants.index', 'tenants'],
     'customer detail' => ['platform.tenants.show', 'tenants'],
     'website detail' => ['platform.sites.show', 'sites'],
@@ -118,6 +119,7 @@ it('marks only the current page link active, its detail and sibling pages includ
     'support sessions' => ['platform.support.index', 'support'],
     'plan editor' => ['platform.plans.edit', 'plans'],
     'price board' => ['platform.pricing.index', 'pricing'],
+    'payments' => ['platform.payments.index', 'payments'],
     'promotion list' => ['platform.promotions.index', 'promotions'],
     'promotion editor' => ['platform.promotions.edit', 'promotions'],
     'security settings' => ['platform.settings.security', 'settings'],
@@ -126,13 +128,16 @@ it('marks only the current page link active, its detail and sibling pages includ
 it('drops a heading whose links the operator may not see', function (): void {
     $sections = app(PlatformNav::class)->sections(navAs('billing'), null);
 
-    expect($sections)->toHaveCount(2)
-        ->and($sections[0]->key)->toBe('customers')
-        ->and(array_map(fn (NavItem $i): string => $i->key, $sections[0]->items))->toBe(['tenants'])
-        ->and($sections[1]->key)->toBe('plans');
+    expect($sections)->toHaveCount(3)
+        ->and($sections[0]->key)->toBe('top')
+        ->and($sections[1]->key)->toBe('customers')
+        ->and(array_map(fn (NavItem $i): string => $i->key, $sections[1]->items))->toBe(['tenants'])
+        ->and($sections[2]->key)->toBe('plans');
 
     expect(array_map(fn (NavSection $s): string => $s->key, app(PlatformNav::class)->sections(navAs('support'), null)))
-        ->toBe(['customers', 'operations']);
+        ->toBe(['top', 'customers', 'plans', 'operations'])
+        // support reads customers' payments and the AI log, and nothing else of that heading
+        ->and(array_map(fn (NavItem $i): string => $i->key, app(PlatformNav::class)->sections(navAs('support'), null)[2]->items))->toBe(['payments', 'ai']);
 });
 
 it('returns no sections for a guest', function (): void {

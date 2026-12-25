@@ -141,7 +141,8 @@ it('gives every screen guide its words in the four admin languages, none left as
         }
 
         expect($g['parts'][0]['steps'])->not->toBeEmpty($screen)
-            ->and($g['faq'])->not->toBeEmpty($screen)
+            // the console's overview is read only: its board lists no questions
+            ->and($g['faq'] === [])->toBe($screen === 'overview', $screen)
             ->and($g['ui']['faq'])->toBe(trans('guide.ui.faq', [], $locale));
         foreach ($words as $w) {
             expect($w)->toBeString()->not->toBe('')->not->toStartWith('guide.', $screen.' '.$w);
@@ -155,6 +156,7 @@ it('points every guide step at a mark its screen draws, counting a shared part\'
     $views = base_path('app/Modules/Admin/resources/views/');
     $own = [
         'dashboard' => ['livewire/dashboard.blade.php'],
+        'overview' => ['livewire/platform/overview.blade.php'],
         'customers' => ['livewire/platform/tenants/index.blade.php'],
         'sites' => ['livewire/platform/sites/index.blade.php'],
         'products' => ['livewire/catalog/index.blade.php'],
@@ -170,6 +172,7 @@ it('points every guide step at a mark its screen draws, counting a shared part\'
         'activity' => ['livewire/platform/audit/index.blade.php'],
         'plans' => ['livewire/platform/plans/index.blade.php'],
         'pricing' => ['livewire/platform/pricing/index.blade.php'],
+        'payments' => ['livewire/platform/payments/index.blade.php', 'livewire/platform/payments/partials/orders.blade.php'],
         'staff' => ['livewire/platform/staff/index.blade.php'],
         'settings.domains' => ['livewire/settings/domains.blade.php', 'livewire/settings/domains-body.blade.php'],
         'settings.redirects' => ['livewire/settings/redirects.blade.php'],
@@ -385,6 +388,7 @@ it('draws the shared head with «Hướng dẫn» on the console screens moved o
     'Nhật ký hệ thống' => ['/audit', 'admin.platform_audit'],
     'Gói & tính năng' => ['/plans', 'admin.platform_plans'],
     'Giá & bán hàng' => ['/pricing', 'admin.platform_pricing'],
+    'Xác nhận tiền đã về' => ['/payments', 'admin.payments.title'],
     'Nhân sự vận hành' => ['/staff', 'staff.title'],
 ]);
 

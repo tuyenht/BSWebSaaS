@@ -379,8 +379,27 @@ it('starts over no draft that a paid row came back to after the stop the person 
     // the row was charged at the same run and status: only its words tell the two apart
     expect($saw)->toMatchArray(['run' => $now['run'], 'status' => $now['status'], 'words_charged' => 120])->and($now['words_charged'])->toBe(300)
         ->and(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null, $saw)))
-        ->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_changed'), 'draft' => $now])
+        ->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_landed'), 'draft' => $now])
         ->and(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null, $now))['ok'])->toBeTrue();
+});
+
+it('goes on with no draft that came back within its run after the state the person saw', function (): void {
+    $draft = apdOutlined($this->user);
+    apdOn(fn (AiPostDrafts $d): array => $d->write($this->user, $draft['ulid'], $draft['run']));
+    $saw = null;
+    $this->writer->during = function () use ($draft, &$saw): void {
+        $saw = apdOn(fn (AiPostDrafts $d): array => $d->stop($this->user, $draft['ulid'], $draft['run'] + 1))['draft'];
+    };
+    apdWork();
+    $this->writer->during = null;
+    [$now, $before] = [apdView($this->user), apdRow()];
+    expect($now['run'])->toBe($saw['run']);
+    foreach (['write', 'resume', 'rewriteRow'] as $method) {
+        expect(apdOn(fn (AiPostDrafts $d): array => $d->{$method}($this->user, $draft['ulid'], $saw['run'], ...($method === 'rewriteRow' ? [1] : []), ...[$saw])))
+            ->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_landed'), 'draft' => $now]);
+    }
+    expect(apdRow())->toEqual($before)->and(apdWork())->toBe(0)
+        ->and(apdOn(fn (AiPostDrafts $d): array => $d->resume($this->user, $draft['ulid'], $now['run'], $now))['ok'])->toBeTrue();
 });
 
 it('drops the text and charges nothing when the draft was cleared or continued during the call', function (string $then): void {
@@ -607,7 +626,7 @@ it('starts over no draft that went on behind a tab that still says it waits or f
     $before = apdRow();
     // the outline came back without a new run: only the status tells the two apart
     expect(apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Khác'), null, [...$now, 'status' => $shown])))
-        ->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_changed'), 'draft' => $now])
+        ->toMatchArray(['ok' => false, 'message' => __('entries.write_ai.err_landed'), 'draft' => $now])
         ->and(apdRow())->toEqual($before)->and(apdWork())->toBe(0);
 })->with(['outline_queued', 'failed']);
 
@@ -879,6 +898,7 @@ it('answers a draft stored in an older shape as one to start again', function ()
 });
 
 it('deletes a draft seven days after its last change, and with its person or its post', function (): void {
+    $this->freezeSecond(); // «seven days later» is counted from the draft's own second
     $post = apdPost();
     apdOutlined($this->user, $post);
     $this->travel(7)->days();
@@ -934,11 +954,46 @@ it('waits longer for a job than a job may run, and lets a job run longer than it
 });
 
 it('has a sentence in every language for every code', function (): void {
-    foreach (['off', 'site', 'plan', 'right', 'legal', 'section', 'room', 'refused', 'one', 'gone', 'changed', 'outline_fixed', 'outline_refused', 'no_row', 'unreadable', 'quota', 'paused', 'busy', 'answer', 'expired', 'fault'] as $code) {
+    foreach (['off', 'site', 'plan', 'right', 'legal', 'change_locked', 'scheduled_later', 'section', 'room', 'refused', 'one', 'gone', 'changed', 'outline_fixed', 'outline_refused', 'no_row', 'unreadable', 'quota', 'paused', 'busy', 'answer', 'expired', 'fault'] as $code) {
         foreach (['vi', 'en', 'zh', 'ja'] as $locale) {
             expect(trans()->hasForLocale('entries.write_ai.err_'.$code, $locale))->toBeTrue("{$locale} {$code}");
         }
     }
+});
+
+it('says what the editor\'s own save says about a locked post or a language that is off', function (): void {
+    foreach (['approved_later' => 'entries.err_approved_later', 'language' => 'entries.change_err_locale_disabled'] as $code => $key) {
+        expect(AiPostDrafts::sentence($code))->toBe(__($key))->not->toBe($key);
+    }
+});
+
+it('writes in no language the website has off', function (): void {
+    expect(apdOn(fn (AiPostDrafts $d): ?string => $d->refusal($this->user, null, 'fr')))->toBe('language')
+        ->and(apdOn(fn (AiPostDrafts $d): ?string => $d->refusal($this->user, null, 'vi')))->toBeNull();
+});
+
+it('gives a post the draft named, never one started over since, and no second one of the same person and language', function (): void {
+    $post = apdPost();
+    apdPut($this->user, ['entry_id' => $post]);
+    apdPut($this->user, []);
+    $waits = DB::connection('pgsql_admin')->table('ai_post_drafts')->whereNull('entry_id')->value('ulid');
+    $tie = fn (int $to, mixed $saw) => apdOn(fn (AiPostDrafts $d) => $d->tie($this->user, $saw, Entry::query()->whereKey($to)->firstOrFail(), 'vi'));
+    $of = fn (string $ulid): ?int => DB::connection('pgsql_admin')->table('ai_post_drafts')->where('ulid', $ulid)->value('entry_id');
+    $tie($post, $waits);
+    expect($of($waits))->toBeNull();
+    $free = apdPost();
+    foreach ([null, 'x', [$waits], ['ulid' => $waits]] as $other) {
+        $tie($free, $other);
+        expect($of($waits))->toBeNull();
+    }
+    $seen = apdView($this->user);
+    $started = apdOn(fn (AiPostDrafts $d): array => $d->start($this->user, apdBrief('Bài khác'), null, $seen));
+    expect($started['ok'])->toBeTrue();
+    $now = $started['draft']['ulid'];
+    $tie($free, $waits);
+    expect($now)->not->toBe($waits)->and($of($now))->toBeNull();
+    $tie($free, $now);
+    expect($of($now))->toBe($free);
 });
 
 it('fails closed on the table, keeps one draft per post and language, and goes away and comes back', function (): void {

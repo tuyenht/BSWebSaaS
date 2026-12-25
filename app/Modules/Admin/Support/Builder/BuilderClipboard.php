@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Builder;
 use App\Modules\Admin\Support\Catalog\ProductListQuery;
 use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
@@ -22,6 +23,7 @@ use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\HiddenBlocks;
 use App\Modules\Theme\Components\SchemaHtml;
 use App\Modules\Theme\Components\SchemaImages;
+use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Rendering\RichHtml;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
@@ -52,7 +54,7 @@ final readonly class BuilderClipboard
     /** The most things the paste's message names; the rest are counted. */
     private const int NAMED = 3;
 
-    public function __construct(private CurrentSite $site, private ComponentRegistry $registry, private ProductPicker $products) {}
+    public function __construct(private CurrentSite $site, private ComponentRegistry $registry, private ProductPicker $products, private EntryPicker $entries) {}
 
     /** The cache key for the member signed in on the current website, or null without either. */
     public function key(): ?string
@@ -228,18 +230,25 @@ final readonly class BuilderClipboard
      */
     private function ownSources(string $type, array $props, array &$count, array &$named): array
     {
+        // what the present source does not use is still dropped when it is not this website's, and not reported
+        $source = SectionProps::choice($props, 'source', $type === 'product_grid' ? SectionProps::PRODUCT_SOURCES : SectionProps::ENTRY_SOURCES);
+        $usesCategory = $type === 'product_grid' ? $source === 'category' : $source !== 'picked';
+        $usesPicked = $source === 'picked';
+
         $vocabulary = CategoryPicker::VOCABULARIES[$type] ?? null;
         if ($vocabulary !== null) {
             $key = GridCategoryKey::of($props['taxonomy_key'] ?? null);
             if ($key !== null && ! Taxonomy::query()->where('ulid', $key)->where('vocabulary', $vocabulary)
                 ->whereRaw(...app(LegalDocumentSection::class)->openCategory('taxonomies.id'))->exists()) {
                 unset($props['taxonomy_key']);
-                // a category of the website, only not of this grid's kind, is still known by its name
-                $other = Taxonomy::query()->where('ulid', $key)->with('translations')->first();
-                $name = $other === null ? '' : (($other->translationFor(app()->getLocale()) ?? $other->translations->first())->name ?? '');
-                $this->gone('category', $name, $count, $named);
+                if ($usesCategory) {
+                    // a category of the website, only not of this grid's kind, is still known by its name
+                    $other = Taxonomy::query()->where('ulid', $key)->with('translations')->first();
+                    $name = $other === null ? '' : (($other->translationFor(app()->getLocale()) ?? $other->translations->first())->name ?? '');
+                    $this->gone('category', $name, $count, $named);
+                }
             }
-            if ($key === null && GridCategoryKey::legacySlug(['type' => $type, 'props' => $props]) !== null) {
+            if ($usesCategory && $key === null && GridCategoryKey::legacySlug(['type' => $type, 'props' => $props]) !== null) {
                 self::add($count, 'category', 1);
             }
             unset($props['taxonomy_slug']);
@@ -249,12 +258,26 @@ final readonly class BuilderClipboard
         if ($picked !== []) {
             $kept = ProductGridComponent::ownKeys($picked);
             $missing = array_values(array_diff(self::keys($picked), self::keys($kept)));
+            $missing = $usesPicked ? $missing : [];
             $trashed = $missing === [] ? [] : $this->trashedSeen($missing);
             foreach ($trashed as $product) {
                 $this->gone('product', ($product->translationFor(app()->getLocale()) ?? $product->translations->first())->name ?? '', $count, $named);
             }
             self::add($count, 'product', count($missing) - count($trashed));
             $props['product_keys'] = $kept;
+        }
+
+        $posts = $type === 'entry_grid' ? Cast::arr($props['entry_keys'] ?? null) : [];
+        if ($posts !== []) {
+            $kept = EntryGridComponent::ownKeys($posts);
+            $missing = array_values(array_diff(self::keys($posts), self::keys($kept)));
+            $missing = $usesPicked ? $missing : [];
+            $trashed = $missing === [] ? [] : $this->entries->trashed($missing);
+            foreach ($trashed as $post) {
+                $this->gone('post', ($post->translationFor(app()->getLocale()) ?? $post->translations->first())->title ?? '', $count, $named);
+            }
+            self::add($count, 'post', count($missing) - count($trashed));
+            $props['entry_keys'] = $kept;
         }
 
         $form = $type === 'form' ? ($props['form_key'] ?? null) : null;

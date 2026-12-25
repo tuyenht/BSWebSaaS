@@ -2,6 +2,7 @@
     use Illuminate\Support\Js;
     use Illuminate\Support\Number;
 
+    $upsell = $readOnly && app(\App\Modules\Admin\Support\UpgradeInvitation::class)->asksMember();
     // a list stops counting past the cap: such a count reads "hơn 10.000"
     $over = __('catalog.count_over');
     $fmt = fn (int|string $n): string => is_string($n) ? $n : ($n > $cap ? $over : Number::format($n, locale: app()->getLocale()));
@@ -138,7 +139,9 @@
         };
         if ($tab === 'trash') {
             if ($may['restore'] ?? false) {
-                $bulk[] = ['title' => __('catalog.bulk_title_restore')] + $mk('catalog.bulk_restore', 'ri-arrow-go-back', 'bulkRestore', $pickedN);
+                $back = $readOnly ? $freshPicked : $pickedN;
+                $backTitle = $readOnly ? __($back > 0 ? 'catalog.ro_trash_restore_title' : 'catalog.ro_trash_restore_title_none') : __('catalog.bulk_title_restore');
+                $bulk[] = ['title' => $backTitle] + $mk('catalog.bulk_restore', 'ri-arrow-go-back', 'bulkRestore', $back);
             }
             if ($may['forceDelete'] ?? false) {
                 $purgeName = $pickedN === 1 && $pickedRows->isNotEmpty() ? ($pickedRows->first()?->translations->firstWhere('locale', $locale)?->name ?? __('catalog.untitled')) : null;
@@ -153,7 +156,7 @@
                 $bulk[] = $purge;
             }
         } else {
-            if ($may['update'] ?? false) {
+            if (($may['update'] ?? false) && ! $readOnly) {
                 $bulk[] = $mk('catalog.bulk_publish', 'ri-global', 'bulkPublish', $freeN - $freeLive, $whys($nLive > 0 ? __('catalog.bulk_why_published', ['count' => $nLive]) : null, $nHeld - $heldLive));
                 $bulk[] = $mk('catalog.bulk_archive', 'ri-archive', 'bulkArchive', $freeLive, $whys($pickedN - $nLive > 0 ? __('catalog.bulk_why_unpublished', ['count' => $pickedN - $nLive]) : null, $heldLive));
                 $bulk[] = $mk('catalog.bulk_category', 'ri-folder-transfer', 'openCategory', $freeN, $whys(null, $nHeld));
@@ -182,7 +185,7 @@
         :crumb="[['label' => $title, 'url' => route('admin.catalog.index')], ['label' => __('admin.list')]]"
         :desc="__('catalog.desc')" :mdesc="__('catalog.mdesc')"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('products', $title)">
-        @if ($canManage)
+        @if ($canWrite)
             <x-bs-admin::button color="primary" class="shrink-0" :href="route('admin.catalog.create')" data-guide="add"
                 :label="__('catalog.create_new')" :short="__('admin.list.add_short')">
                 <x-bs-admin::icon name="ri-add" class="size-4" />
@@ -212,6 +215,10 @@
         </section>
     @endunless
 
+    @if ($readOnly && ! $failed)
+        <x-bs-admin::read-only-strip :title="__('catalog.ro_title')" :text="\App\Modules\Admin\Support\UpgradeInvitation::words('catalog.ro_text', $upsell)" :offer="$upsell" />
+    @endif
+
     @if ($failed)
         <x-bs-admin::card flush role="alert" data-state="error" class="min-w-0 p-6 text-center">
             <x-bs-admin::icon name="ri-wifi-off" class="mx-auto size-8 text-text-muted" />
@@ -225,8 +232,8 @@
         <x-bs-admin::card flush role="status" data-state="empty" class="min-w-0 p-6 text-center">
             <x-bs-admin::icon name="ri-box-3" class="mx-auto size-8 text-text-muted" />
             <h2 class="m-0 mt-2 text-[calc(1.125rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('catalog.empty_title') }}</h2>
-            <p class="m-0 mt-1 text-body text-text-muted">{{ $canManage ? __('catalog.empty_text_manage') : __('catalog.empty_text_view') }}</p>
-            @if ($canManage)
+            <p class="m-0 mt-1 text-body text-text-muted">{{ $canWrite ? __('catalog.empty_text_manage') : ($readOnly ? \App\Modules\Admin\Support\UpgradeInvitation::words('catalog.ro_empty_text', $upsell) : __('catalog.empty_text_view')) }}</p>
+            @if ($canWrite)
                 <x-bs-admin::button color="primary" class="mt-4" :href="route('admin.catalog.create')">
                     <x-bs-admin::icon name="ri-add" class="size-4" /> {{ __('catalog.empty_add_first') }}
                 </x-bs-admin::button>
@@ -312,7 +319,7 @@
                 :chips="$chips" :clear="$filtering ? 'clearAllFilters' : null" />
 
             @if ($tab === 'trash')
-                <x-bs-admin::trash-note class="min-[600px]:mx-4" :text="__('catalog.trash_auto_note', ['days' => \App\Modules\Catalog\Support\ProductTrash::DAYS])" />
+                <x-bs-admin::trash-note class="min-[600px]:mx-4" :text="__($readOnly ? 'catalog.ro_trash_note' : 'catalog.trash_auto_note', ['days' => \App\Modules\Catalog\Support\ProductTrash::DAYS])" />
             @endif
 
             @if ($pickedN > 0 && $bulk !== [])
@@ -372,8 +379,8 @@
                         $langHas = $product->translations->pluck('locale')->all();
                         // each language opens its own version in the editor: to write it, or to read a written one for a member
                         // who may only view; a trashed row and a version not written yet (for that member) say why not
-                        $langWhy = $held['why'] ?? ($trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => __('catalog.noun_one')]));
-                        $langOnly = $held !== null ? [] : ($canManage ? null : $langHas);
+                        $langWhy = $readOnly ? __('catalog.ro_lang_why') : ($held['why'] ?? ($trashed ? __('entries.lc_why_trashed') : __('entries.lc_why_view_only', ['noun' => __('catalog.noun_one')])));
+                        $langOnly = $held !== null ? [] : ($canWrite ? null : $langHas);
                         $langHref = $trashed ? null : fn (string $lc): string => route('admin.catalog.edit', ['ulid' => $product->ulid] + ($lc === $locale ? [] : ['locale' => $lc]));
                         $imageCount = $num((int) $product->getAttribute('images_n'));
                         // the address PathBuilder composes for this product (the site's permalink preset), in the default language
@@ -384,7 +391,7 @@
                         // the quick edits: name and address of the default language, a live row of a member who manages products
                         // a row whose typed text was refused as held keeps its field, so the element it is in too
                         $typed = $held !== null && $typedUlid === $product->ulid;
-                        $quickEdit = $canManage && ! $trashed && $t !== null && ($held === null || $typed);
+                        $quickEdit = $canWrite && ! $trashed && $t !== null && ($held === null || $typed);
                         $canStart = $quickEdit && $held === null;
                         $slugLeaf = $t?->slug;
                         $slugPrefix = ($path !== null && $slugLeaf) ? \Illuminate\Support\Str::beforeLast($path, $slugLeaf) : '/';
@@ -448,11 +455,13 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                         // the last edit (a trashed row: the day it went to the Trash)
                         $stamp = $trashed ? $product->deleted_at : $product->updated_at;
                         $stampText = $clock($stamp);
-                        $whenText = $stampText === null ? null : ($trashed ? __('catalog.trash_days_left', ['n' => \App\Modules\Catalog\Support\ProductTrash::daysLeft($stamp, $nowAt)]) : __('catalog.updated_at', ['date' => $stampText]));
+                        $isLate = in_array($product->ulid, $late, true);
+                        $whenText = $stampText === null ? null : ($trashed ? ($isLate ? __('catalog.ro_trash_late') : __('catalog.trash_days_left', ['n' => \App\Modules\Catalog\Support\ProductTrash::daysLeft($stamp, $nowAt)])) : __('catalog.updated_at', ['date' => $stampText]));
                         $whenTitle = $stampText === null ? null : ($trashed ? __('catalog.trashed_at_title', ['date' => $stampText]) : __('catalog.updated_full', ['date' => $stampText]));
                         $whenCard = $trashed || $stamp === null ? $whenText : $editedShort($stamp);
-                        // the row's «Xem»: the live page, else the preview in a language the product has
-                        $isLive = ! $trashed && $product->status === 'published' && $fullUrl !== null;
+                        // the row's «Xem»: the live page, else the preview in a language the product has; while the plan
+                        // takes the products off the website, the preview for a published one too
+                        $isLive = ! $trashed && ! $readOnly && $product->status === 'published' && $fullUrl !== null;
                         $previewLocale = $t !== null ? null : collect($locales)->first(fn ($l) => in_array($l, $langHas, true));
                         $heldUrl = $held === null ? null : ($isLive ? $fullUrl : ($t !== null || $previewLocale !== null ? route('admin.catalog.preview', array_filter(['ulid' => $product->ulid, 'locale' => $previewLocale])) : null));
                         // taken down at its end time (board 08): «Hết hạn dd/mm/yyyy» under the pill and in the card's line; the pill stays
@@ -526,7 +535,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                             <span class="list-m" data-for="price" x-show="vPrice">{{ $priceText }}@if ($oldText !== null) <span class="list-old">{{ __('catalog.price_old_card', ['price' => $oldText]) }}</span>@endif</span>
                                         @endif
                                         <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$name" show="vLangs"
-                                            :has="$langHas" :only="$langOnly" :view="! $canManage" :note="! $trashed"
+                                            :has="$langHas" :only="$langOnly" :view="! $canWrite" :note="! $trashed"
                                             :href="$langHref"
                                             :why="$langWhy" />
                                         @if ($selling)
@@ -550,7 +559,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                             @if (count($locales) > 1)
                                 <div class="list-langs2">
                                     <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$name" show="vLangs"
-                                        :has="$langHas" :only="$langOnly" :view="! $canManage" :note="! $trashed"
+                                        :has="$langHas" :only="$langOnly" :view="! $canWrite" :note="! $trashed"
                                         :href="$langHref"
                                         :why="$langWhy" />
                                 </div>
@@ -583,7 +592,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
 
                         <x-bs-admin::list.cell col="st">
                             <div class="list-stw">
-                                @if ($canManage && ! $trashed && $held === null)
+                                @if ($canWrite && ! $trashed && $held === null)
                                     <div x-data="{ open: false, up: false, close(back) { this.open = false; if (back) { this.$refs.pill.focus() } } }" x-on:click.outside="open = false" x-on:keydown.escape="if (open) { $event.stopPropagation(); close(true) }" class="relative inline-block">
                                         <x-bs-admin::status-pill button x-ref="pill" :status="$product->status" aria-haspopup="menu" x-bind:aria-expanded="open.toString()" aria-label="{{ __('catalog.status_pill_name', ['status' => $statusText($product->status)]) }}" title="{{ __('catalog.status_menu_label') }}"
                                             x-on:click="up = window.innerHeight - $el.getBoundingClientRect().bottom < 240; open = ! open; open && $nextTick(() => $focus.within($refs.menu).first())">{{ $statusText($product->status) }}</x-bs-admin::status-pill>
@@ -629,7 +638,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                 $live = $isLive;
                                 // not on the website yet: whoever manages products opens its real page in a preview tab instead
                                 // a product with no page in the default language opens in the first enabled language it has
-                                $previewUrl = $canManage && ! $trashed && ! $live && $product->status !== 'published' && ($t !== null || $previewLocale !== null)
+                                $previewUrl = $canManage && ! $trashed && ! $live && ($readOnly || $product->status !== 'published') && ($t !== null || $previewLocale !== null)
                                     ? route('admin.catalog.preview', array_filter(['ulid' => $product->ulid, 'locale' => $previewLocale]))
                                     : null;
                                 $shownUrl = $fullUrl === null ? '' : (string) preg_replace('#^https?://#', '', $fullUrl);
@@ -637,9 +646,11 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                             @if ($canManage || $live)
                                 <x-bs-admin::list.actions :name="$name">
                                     @if ($canManage && $trashed)
-                                        <x-bs-admin::button size="sm" variant="soft" color="primary" wire:click="restore('{{ $product->ulid }}')">
-                                            <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('catalog.restore_action') }}
-                                        </x-bs-admin::button>
+                                        @unless ($isLate)
+                                            <x-bs-admin::button size="sm" variant="soft" color="primary" wire:click="restore('{{ $product->ulid }}')">
+                                                <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('catalog.restore_action') }}
+                                            </x-bs-admin::button>
+                                        @endunless
                                         <x-slot:menu>
                                             <x-bs-admin::list.menu-item icon="ri-delete-bin" danger
                                                 x-on:click="$bsConfirm({ icon: 'trash-danger', text: {{ Js::from(__('catalog.force_delete_confirm')) }}, confirm: {{ Js::from(__('catalog.force_delete_action')) }}, cancel: {{ Js::from(__('admin.cancel')) }} }).then(ok => ok && $wire.forceDelete({{ Js::from($product->ulid) }}))">{{ __('catalog.force_delete_action') }}</x-bs-admin::list.menu-item>
@@ -656,7 +667,12 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                                 <x-bs-admin::icon name="ri-eye" class="size-4" /> {{ __('catalog.view_action') }}
                                             </x-bs-admin::button>
                                         @endif
-                                        @if ($held === null)
+                                        @if ($readOnly)
+                                            <x-bs-admin::button size="sm" variant="soft" color="primary" :href="route('admin.catalog.edit', ['ulid' => $product->ulid])"
+                                                :aria-label="__('catalog.ro_open_named', ['name' => $name])">
+                                                <x-bs-admin::icon name="ri-eye" class="size-4" /> {{ __('catalog.view_action') }}
+                                            </x-bs-admin::button>
+                                        @elseif ($held === null)
                                             <x-bs-admin::button size="sm" variant="soft" color="primary" :href="route('admin.catalog.edit', ['ulid' => $product->ulid])"
                                                 :aria-label="__('catalog.edit_named', ['name' => $name])">
                                                 <x-bs-admin::icon name="ri-pencil" class="size-4" /> {{ __('catalog.edit_action') }}
@@ -701,13 +717,15 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                                 <x-bs-admin::list.menu-sep />
                                                 <x-bs-admin::list.menu-item icon="ri-delete-bin" danger :why="$held['why']" :aria-describedby="$whyId.'trash'" x-on:click="$bsToast({{ $heldToast($held['said']) }})">{{ __('catalog.menu_trash') }}</x-bs-admin::list.menu-item>
                                             @else
-                                            <x-bs-admin::list.menu-item icon="ri-star" wire:click="toggleFlag('{{ $product->ulid }}', 'featured', {{ $product->is_featured ? 'false' : 'true' }})">{{ __($product->is_featured ? 'catalog.flag_remove_featured' : 'catalog.flag_add_featured') }}</x-bs-admin::list.menu-item>
-                                            <x-bs-admin::list.menu-item icon="ri-fire" wire:click="toggleFlag('{{ $product->ulid }}', 'best', {{ $product->is_bestseller ? 'false' : 'true' }})">{{ __($product->is_bestseller ? 'catalog.flag_remove_best' : 'catalog.flag_add_best') }}</x-bs-admin::list.menu-item>
-                                            <x-bs-admin::list.menu-item icon="ri-folder-transfer" wire:click="openCategory('{{ $product->ulid }}')">{{ __('catalog.menu_category') }}</x-bs-admin::list.menu-item>
-                                            <x-bs-admin::list.menu-sep />
+                                            @unless ($readOnly)
+                                                <x-bs-admin::list.menu-item icon="ri-star" wire:click="toggleFlag('{{ $product->ulid }}', 'featured', {{ $product->is_featured ? 'false' : 'true' }})">{{ __($product->is_featured ? 'catalog.flag_remove_featured' : 'catalog.flag_add_featured') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::list.menu-item icon="ri-fire" wire:click="toggleFlag('{{ $product->ulid }}', 'best', {{ $product->is_bestseller ? 'false' : 'true' }})">{{ __($product->is_bestseller ? 'catalog.flag_remove_best' : 'catalog.flag_add_best') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::list.menu-item icon="ri-folder-transfer" wire:click="openCategory('{{ $product->ulid }}')">{{ __('catalog.menu_category') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::list.menu-sep />
+                                            @endunless
                                             <x-bs-admin::list.menu-item icon="ri-delete-bin" danger
                                                 wire:click="trash('{{ $product->ulid }}')">{{ __('catalog.menu_trash') }}</x-bs-admin::list.menu-item>
-                                            <span class="list-mwhy">{{ __('catalog.menu_trash_hint') }}</span>
+                                            <span class="list-mwhy">{{ __($readOnly ? 'catalog.ro_menu_trash_hint' : 'catalog.menu_trash_hint') }}</span>
                                             @endif
                                         </x-slot:menu>
                                     @else

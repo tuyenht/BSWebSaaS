@@ -3,12 +3,14 @@
 namespace App\Modules\Admin\Livewire\Entries;
 
 use App\Modules\Admin\Errors\AdminErrorPages;
+use App\Modules\Admin\Livewire\Concerns\SaysWhoHasEntriesOpen;
 use App\Modules\Admin\Support\CategoryTree;
 use App\Modules\Admin\Support\Entries\EntryListFilter;
 use App\Modules\Admin\Support\Entries\EntryListGuide;
 use App\Modules\Admin\Support\Entries\EntryListQuery;
 use App\Modules\Admin\Support\Entries\EntryRefusal;
 use App\Modules\Admin\Support\Entries\HeldLine;
+use App\Modules\Admin\Support\Entries\LeaveWebsiteAsk;
 use App\Modules\Admin\Support\Entries\LegalDocumentFilter;
 use App\Modules\Admin\Support\Entries\ListCursor;
 use App\Modules\Admin\Support\Entries\ListGroup;
@@ -18,9 +20,11 @@ use App\Modules\Admin\Support\Entries\PostRoleNote;
 use App\Modules\Admin\Support\Entries\ScheduleInput;
 use App\Modules\Admin\Support\Entries\SectionListViews;
 use App\Modules\Admin\Support\FirstHints;
+use App\Modules\Admin\Support\PersonLines;
 use App\Modules\Admin\Support\SectionWords;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Admin\Support\TreeRows;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\ApproveEntryForLater;
 use App\Modules\Cms\Actions\DuplicateEntry;
@@ -62,11 +66,14 @@ use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryReviewReach;
 use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
+use App\Modules\Cms\Support\HiddenSections;
 use App\Modules\Cms\Support\HomePages;
 use App\Modules\Cms\Support\LegalDocumentSection;
+use App\Modules\Cms\Support\PageCap;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Support\ScheduledSubPages;
 use App\Modules\Cms\Support\SectionWrites;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Cms\Support\TranslationStatus;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
@@ -82,6 +89,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Entitlement\PlanWrites;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
@@ -137,7 +145,7 @@ use Throwable;
 #[Layout('admin::layouts.app')]
 final class Index extends Component
 {
-    use AuthorizesRequests;
+    use AuthorizesRequests, SaysWhoHasEntriesOpen;
 
     /** The content section the screen opened on (?section=…); fixed for the screen's life, never sent back by the browser. */
     #[Locked]
@@ -208,7 +216,7 @@ final class Index extends Component
     #[Url(as: 'lang')]
     public array $langF = [];
 
-    /** @var list<string> selected author ulids — OR within the group. */
+    /** @var list<string> selected author lines (a member's ulid, PersonLines::GROUPS) — OR within the group. */
     #[Url(as: 'author')]
     public array $creatorF = [];
 
@@ -381,18 +389,17 @@ final class Index extends Component
     /** At most this many pages ride below the top pages of one page of the tree. */
     private const int TREE_CHILDREN = PageRules::WALK_SIZE;
 
-    /** What a row shows besides its own columns, loaded for the rows of the page only. */
+    /** What a row shows besides its own columns and its author, loaded for the rows of the page only. */
     private const array ROW_RELATIONS = [
         'translations:id,entry_id,locale,title,slug,status',
         'routes:id,entry_id,locale,path',
-        'author:id,ulid,name',
     ];
 
-    /** The same, less the author: a list read in SQL already knows its authors. */
-    private const array ROW_RELATIONS_BUT_AUTHOR = [
-        'translations:id,entry_id,locale,title,slug,status',
-        'routes:id,entry_id,locale,path',
-    ];
+    /** closedSection()'s answer, asked once a request; false until then. */
+    private false|string|null $shut = false;
+
+    /** offer()'s answer, asked once a request; null until then. */
+    private ?bool $offer = null;
 
     /**
      * Every later request of this screen — each action and each live property change, through the
@@ -714,6 +721,9 @@ final class Index extends Component
 
             return;
         }
+        if ($this->refusedAsHeld($entry, fn (): bool => $this->maySetStatus($entry))) {
+            return;
+        }
         $user = $this->actingUser();
         $locale = app(SiteLocale::class)->default();
         try {
@@ -836,6 +846,9 @@ final class Index extends Component
 
             return;
         }
+        if ($this->refusedAsHeld($entry, fn (): bool => $this->whyNotMove($entry, $this->actingUser(), $workflow, $key) === null)) {
+            return;
+        }
 
         try {
             $this->move($entry, $key, $note);
@@ -899,6 +912,7 @@ final class Index extends Component
 
                 return true;
             },
+            skipHeld: true,
         ), 'entries.bulk_moved', 'entries.bulk_skipped', replace: $replace);
     }
 
@@ -922,6 +936,9 @@ final class Index extends Component
         if ($entry === null) {
             $this->toastStaleRow();
 
+            return null;
+        }
+        if ($this->refusedAsHeld($entry, fn (): bool => $this->maySetStatus($entry))) {
             return null;
         }
 
@@ -972,6 +989,9 @@ final class Index extends Component
         if ($entry === null) {
             $this->toastStaleRow();
 
+            return;
+        }
+        if ($this->refusedAsHeld($entry, fn (): bool => $this->maySetStatus($entry))) {
             return;
         }
 
@@ -1059,7 +1079,7 @@ final class Index extends Component
             return;
         }
 
-        if (! $this->passesContentRule('title', $value)) {
+        if ($this->refusedTyped($entry, 'title') || ! $this->passesContentRule('title', $value)) {
             return;
         }
 
@@ -1140,7 +1160,7 @@ final class Index extends Component
 
             return;
         }
-        if ($slug === $translation->slug || ! $this->passesContentRule('slug', $slug)) {
+        if ($slug === $translation->slug || $this->refusedTyped($entry, 'slug') || ! $this->passesContentRule('slug', $slug)) {
             return;
         }
         // the page's link is part of the address the scheduled pages under it go live at
@@ -1231,7 +1251,7 @@ final class Index extends Component
      * under the site's page-tree lock (PageRules::lock, taken first, as a move takes it): its branch is
      * read and moved inside it, so no page can be moved under it meanwhile and stay live under a parent
      * in the Trash. Nothing moves when one of them is a scheduled page this member may not publish and a page
-     * above it is in the Trash already (ScheduledSubPages::heldOutOfTrash).
+     * above it is in the Trash already (ScheduledSubPages::heldOutOfTrash), or while somebody else has a sub-page open.
      */
     public function trash(string $ulid, bool $confirmed = false): void
     {
@@ -1241,13 +1261,13 @@ final class Index extends Component
 
             return;
         }
-        if (! $this->allowed('delete', $entry, 'delete')) {
+        if (! $this->allowed('delete', $entry, 'delete') || $this->refusedAsHeld($entry)) {
             return;
         }
 
         $user = $this->actingUser();
         try {
-            /** @var array{0: string, 1?: list<Entry>} $outcome */
+            /** @var array{0: string, 1?: list<Entry>, 2?: string} $outcome */
             $outcome = DB::transaction(fn (): mixed => app(CategoryItemCounts::class)->batch(function () use ($entry, $confirmed, $user): array {
                 if ($entry->type === 'page') {
                     PageRules::lock(app(CurrentSite::class)->id());
@@ -1264,13 +1284,20 @@ final class Index extends Component
                 if ($this->homeIds(array_map(static fn (Entry $row): string => $row->ulid, [$live, ...$kids])) !== []) {
                     return ['home'];
                 }
-                if (! $confirmed && $kids !== []) {
+                // a sub-page somebody else has open would leave with its parent: nothing moves, asked or confirmed
+                $holds = $kids === [] ? [] : $this->holds(array_map(static fn (Entry $row): int => $row->id, $kids));
+                if (! $confirmed && $kids !== [] && $holds === []) {
                     return ['ask', $kids];
                 }
                 // the sub-pages go with their parent or not at all: a parent gone with a child left behind breaks its address
                 foreach ($kids as $kid) {
                     if (! $user->can('delete', $kid)) {
-                        return ['kids_refused'];
+                        return ['kids_refused'];   // said before who has one open: waiting for them would not help
+                    }
+                }
+                foreach ($kids as $kid) {
+                    if (isset($holds[$kid->id])) {
+                        return ['kid_held', [$kid], $holds[$kid->id]['why']];
                     }
                 }
                 $rows = [$live, ...$kids];
@@ -1301,6 +1328,7 @@ final class Index extends Component
             'ask' => $this->askTrash($entry, count($rows)),
             'kids_refused' => $this->refuse(Cast::string(__('entries.trash_kids_refused'))),
             'held' => $this->refuse(app(ScheduledSubPages::class)->whyOutOfTrash($rows[0])),
+            'kid_held' => $this->refuse(Cast::string(__('entries.trash_kid_held', ['title' => $this->titleOf($rows[0]), 'why' => $outcome[2] ?? '']))),
             default => $this->saidTrashed($entry, $rows),
         };
     }
@@ -1669,7 +1697,7 @@ final class Index extends Component
 
     /**
      * The live page a move names, if this member may move it (`update` on it and `fileUnder('page')`,
-     * as MovePage asks again); otherwise null, with the reason (or the stale-row message) shown.
+     * as MovePage asks again) and nobody else has it open; otherwise null, with the reason (or the stale-row message) shown.
      */
     private function movablePage(string $ulid): ?Entry
     {
@@ -1691,7 +1719,7 @@ final class Index extends Component
             return null;
         }
 
-        return $page;
+        return $this->refusedAsHeld($page) ? null : $page;
     }
 
     private function findLivePage(string $ulid): ?Entry
@@ -1927,6 +1955,7 @@ final class Index extends Component
             'entries.bulk_skipped',
             fn (Entry $entry): bool => $this->whyNotPublish($entry, $user, $locale) === null,
             fn (Entry $entry): bool => $publish->attempt($entry, $locale, $user)['moved'],
+            skipHeld: true,
         ), $doneKey, 'entries.bulk_skipped');
     }
 
@@ -1946,6 +1975,7 @@ final class Index extends Component
 
                 return true;
             },
+            skipHeld: true,
         ), 'entries.bulk_unpublished', 'entries.bulk_skipped', $homes !== []);
     }
 
@@ -1964,6 +1994,7 @@ final class Index extends Component
 
                 return true;
             },
+            skipHeld: true,
         ), 'entries.bulk_drafted', 'entries.bulk_skipped', $homes !== []);
     }
 
@@ -2030,6 +2061,7 @@ final class Index extends Component
                 $this->lockPageTree();
                 $parents = $this->parentIds($selected);
             },
+            skipHeld: true,
         );
         if ($run === null) {
             return;
@@ -2449,10 +2481,11 @@ final class Index extends Component
      *                                                                      run after all others, and one whose rows did not all
      *                                                                      go in this run is skipped (`held`: the first such row
      *                                                                      and one it waited for)
+     * @param  bool  $skipHeld  leave out, and count, a row the action is for while somebody else has it open
      * @return array{tally: array<string, int>, done: list<string>, held: array{row: int, for: int}|null}|null what the run did;
      *                                                                                                         null when it did nothing (already told)
      */
-    private function runBulk(string $doneKey, string $skippedKey, callable $eligible, callable $action, ?array $ulids = null, bool $capped = true, ?callable $beforeChunk = null, ?callable $first = null, ?callable $waits = null): ?array
+    private function runBulk(string $doneKey, string $skippedKey, callable $eligible, callable $action, ?array $ulids = null, bool $capped = true, ?callable $beforeChunk = null, ?callable $first = null, ?callable $waits = null, bool $skipHeld = false): ?array
     {
         $fromSelection = $ulids === null;
         $ulids ??= $this->selected;
@@ -2462,7 +2495,7 @@ final class Index extends Component
             return null;
         }
 
-        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_blocked' => 0, 'entries.bulk_document_incomplete' => 0, 'entries.err_cap_full' => 0, 'entries.bulk_failed' => 0];
+        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_held' => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_blocked' => 0, 'entries.bulk_document_incomplete' => 0, 'entries.err_cap_full' => 0, 'entries.bulk_failed' => 0];
         $done = [];
         $held = null;
         $counts = app(CategoryItemCounts::class);
@@ -2472,11 +2505,13 @@ final class Index extends Component
             if ($first !== null) {
                 $first();
             }
-            $counts->batch(function () use (&$tally, &$done, &$held, $ulids, $counts, $eligible, $action, $doneKey, $skippedKey, $beforeChunk, $waits): void {
+            $counts->batch(function () use (&$tally, &$done, &$held, $ulids, $counts, $eligible, $action, $doneKey, $skippedKey, $beforeChunk, $waits, $skipHeld): void {
                 $doneIds = [];
+                /** @var array<int, array<string, string>> $open the rows somebody else has open */
+                $open = [];
                 $later = [];
-                $run = function (Entry $entry) use (&$tally, &$done, &$doneIds, $counts, $eligible, $action, $doneKey, $skippedKey): void {
-                    $key = $this->bulkRow($counts, $entry, $eligible, $action, $doneKey, $skippedKey);
+                $run = function (Entry $entry) use (&$tally, &$done, &$doneIds, &$open, $counts, $eligible, $action, $doneKey, $skippedKey): void {
+                    $key = isset($open[$entry->id]) && $eligible($entry) ? 'entries.bulk_held' : $this->bulkRow($counts, $entry, $eligible, $action, $doneKey, $skippedKey);
                     $tally[$key]++;
                     if ($key === $doneKey) {
                         $done[] = $entry->ulid;
@@ -2484,6 +2519,9 @@ final class Index extends Component
                     }
                 };
                 foreach ($this->selectedChunks($ulids) as $chunk) {
+                    if ($skipHeld) {
+                        $open += $this->holds(array_values(array_map(static fn (Entry $entry): int => $entry->id, $chunk->all())));
+                    }
                     if ($beforeChunk !== null) {
                         $beforeChunk(array_values($chunk->all()));
                     }
@@ -2547,10 +2585,13 @@ final class Index extends Component
     private function bulkMessage(array $run, string $doneKey, string $skippedKey, bool $homeAmong = false, bool $parentAmong = false, array $replace = [], ?string $held = null): string
     {
         $tally = $run['tally'];
-        $parts = [$this->words($doneKey, ['count' => $tally[$doneKey]] + $replace)];
-        foreach ([$skippedKey, 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_blocked', 'entries.bulk_document_incomplete', 'entries.bulk_failed'] as $key) {
+        // off the website in a section the plan does not give: the posts are kept, said as for one row
+        $done = $doneKey === 'entries.bulk_unpublished' && $tally[$doneKey] > 0 && $this->closedSection() !== null
+            ? ($tally[$doneKey] === 1 ? 'entries.ro_toast_off' : 'entries.ro_toast_off_bulk') : $doneKey;
+        $parts = [$this->words($done, ['count' => $tally[$doneKey]] + $replace)];
+        foreach ([$skippedKey, 'entries.bulk_held', 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_blocked', 'entries.bulk_document_incomplete', 'entries.bulk_failed'] as $key) {
             if ($tally[$key] > 0) {
-                $parts[] = $this->words($key, ['count' => $tally[$key]]);
+                $parts[] = $this->words($key, ['count' => $tally[$key], 'noun' => $this->words('entries.noun_'.$this->entryType)]);
             }
         }
         // rows the plan's cap refused (a copy is a new entry): its own sentence, the same as the editor's
@@ -2618,7 +2659,42 @@ final class Index extends Component
         if ($before !== []) {
             $message = Cast::string(__('entries.trashed_many', ['count' => count($all), 'noun' => $this->words('entries.noun_'.$this->entryType)]));
         }
+        $closed = $this->closedSection();
+        if ($closed !== null) {
+            $message = Cast::string(__('entries.ro_trashed_late', ['message' => preg_replace('/[.。]$/u', '', $message), 'section' => $closed]));
+        }
         $this->say($message, $all);
+    }
+
+    /** Whether a lock asks this member to take a higher plan (UpgradeInvitation): asked only where a lock of the plan is drawn. */
+    private function offer(): bool
+    {
+        return $this->offer ??= app(UpgradeInvitation::class)->asksMember();
+    }
+
+    /** The name of the section this list shows when the website's plan does not give it (SectionWrites), or null. */
+    private function closedSection(): ?string
+    {
+        if ($this->shut !== false) {
+            return $this->shut;
+        }
+        $writes = app(SectionWrites::class);
+        if ($this->entryType !== 'post' || ! $writes->limits()) {
+            return $this->shut = null;
+        }
+        $section = $this->resolveSection();
+
+        return $this->shut = $section instanceof ContentSection && $writes->closed($section->key) ? $section->localizedLabel() : null;
+    }
+
+    /** Whether the workflow's move with this key leads off the website: from a stage visitors see to one they do not. */
+    private static function offMove(Workflow $flow, string $key): bool
+    {
+        $move = $flow->transitions->firstWhere('key', $key);
+        $from = $flow->states->firstWhere('key', $move?->from_state);
+        $to = $flow->states->firstWhere('key', $move?->to_state);
+
+        return $from instanceof WorkflowState && $from->is_published && $to instanceof WorkflowState && ! $to->is_published;
     }
 
     /**
@@ -2913,7 +2989,7 @@ final class Index extends Component
                     'label' => $move->label,
                     'note' => $move->requires_note,
                     'first' => ! $move->requires_note && $live && $entry->status !== EntryStatus::Published->value,
-                    'off' => ! $move->requires_note && ! $live && $entry->status === EntryStatus::Published->value,
+                    'off' => ! $live && $entry->status === EntryStatus::Published->value,
                     'icon' => match (true) {
                         $move->requires_note => 'ri-arrow-go-back',
                         $live => 'ri-check-double',
@@ -3603,7 +3679,10 @@ final class Index extends Component
         // Thùng rác only where the policy allows them on that row. A row outside their limits that
         // their role could otherwise edit (any page, for a limited member) shows «🔒 Xem» and the
         // reason, with its items locked under that reason.
-        $canCreate = $user->can('entries.create');
+        // a section the website's plan does not give is read only for everyone: nothing is added, published,
+        // copied or changed there; taking off the website and the Trash stay
+        $closed = $this->closedSection();
+        $canCreate = $closed === null && $user->can('entries.create');
         $editAny = $user->can('entries.edit.any');
         $editOwn = $user->can('entries.edit.own');
         $deleteAny = $user->can('entries.delete.any');
@@ -3616,11 +3695,19 @@ final class Index extends Component
         $addLock = $type === 'page' && $canCreate && $scopes->isLimited($user)
             ? EntryRefusal::scopeWhy('page', $scopeRefusal ?? $scopes->refusal($user)) : null;
         $childLock = $addLock === null ? null : (preg_replace('/[.。]$/u', '', $addLock) ?? $addLock);
+        // the plan's number of pages is reached: no «Thêm trang con», no copy, and the add button makes a legal text
+        // while one still fits beside that number, else it is locked with the plan's words
+        $full = $type === 'page' && $canCreate ? app(PageCap::class)->reached() : null;
+        $pagesFull = $full['max'] ?? null;
+        if ($full !== null && ! $full['legal'] && $addLock === null) {
+            $addLock = UpgradeInvitation::words('entries.err_pages_full', $this->offer(), ['max' => (int) $pagesFull, 'legal' => PageCap::LEGAL_FREE]);
+        }
         $levels = $read['levels'];
         $pageUlids = [];
         $rowCovered = [];
         $rowEditable = [];
         $rowCan = [];
+        $hidden = app(HiddenSections::class);
         // «Xem trước» for a reviewer who may not edit every row: whether a row waits at their step is read
         // for the whole page at once (their stages once, the sections of the rows on those stages in one go)
         if (! $editAny && $user->can('review', Entry::class)) {
@@ -3634,13 +3721,16 @@ final class Index extends Component
             $edit = $user->can('update', $entry);
             $publish = $edit && $user->can('publish', $entry);
             $own = $entry->author_id !== null && $entry->author_id === $user->id;
+            // judged by the row's own main category (loaded with the page): a section that covers no category lists every post
+            $main = $type === 'post' ? $entry->taxonomies->first() : null;
+            $off = $main instanceof Taxonomy && $hidden->hidesPostsOf($main->id);
             $rowCovered[$ulid] = $covered;
             $rowEditable[$ulid] = $edit;
             $rowCan[$ulid] = [
                 'publish' => $publish,
-                'send' => $edit && ! $publish && $entry->status === EntryStatus::Draft->value && $user->can('submit', $entry),
+                'send' => $closed === null && ! $off && $edit && ! $publish && $entry->status === EntryStatus::Draft->value && $user->can('submit', $entry),
                 'delete' => $user->can('delete', $entry),
-                'duplicate' => $canCreate && $covered,
+                'duplicate' => $canCreate && ! $off && $covered && $pagesFull === null,
                 'out' => ! $covered && ($editAny || ($editOwn && $own))
                     ? EntryRefusal::scopeWhy($type, $scopeRefusal) : null,
                 // a locked Thùng rác is shown on such a row only to a role that could otherwise remove it
@@ -3657,11 +3747,14 @@ final class Index extends Component
                 // «Thêm trang con»: the editor's address with this page as the parent, or the reason it is locked
                 'child' => null,
                 'childWhy' => null,
-                // «Xem trước» of a row visitors cannot see yet (admin.entries.preview), for who may open it
-                'preview' => ! $entry->trashed() && $entry->status !== EntryStatus::Published->value && $user->can('preview', $entry)
+                // the website's plan keeps this post from visitors: no link to its page
+                'off' => $off,
+                // «Xem trước» of a row visitors cannot see (not published yet, or in a section the plan takes off
+                // the website: admin.entries.preview), for who may open it
+                'preview' => ! $entry->trashed() && ($off || $entry->status !== EntryStatus::Published->value) && $user->can('preview', $entry)
                     ? route('admin.entries.preview', ['ulid' => $ulid]) : null,
             ];
-            if ($type === 'page' && $canCreate && ! $entry->trashed() && ! $rowCan[$ulid]['home'] && ($levels[$ulid] ?? 1) < PageRules::MAX_DEPTH) {
+            if ($type === 'page' && $canCreate && $pagesFull === null && ! $entry->trashed() && ! $rowCan[$ulid]['home'] && ($levels[$ulid] ?? 1) < PageRules::MAX_DEPTH) {
                 if ($childLock !== null) {
                     $rowCan[$ulid]['childWhy'] = $childLock;
                 } else {
@@ -3763,10 +3856,38 @@ final class Index extends Component
         $rowStep = $workflow !== null && $stepOn ? self::rowSteps($workflow, $rows->items()) : [];
         $rowMoves = $flow !== null ? self::rowMoves($flow, $rows->items(), $user) : [];
         $rowLater = $flow !== null ? self::rowLater($flow, $rows->items(), $rowMoves) : [];
+        if ($closed !== null && $flow !== null) {
+            // of the workflow's moves only those that take a post off the website
+            $rowLater = [];
+            foreach ($rows->items() as $item) {
+                $ulid = $item['entry']->ulid;
+                if (isset($rowMoves[$ulid])) {
+                    $rowMoves[$ulid] = array_values(array_filter($rowMoves[$ulid], static fn (array $move): bool => $move['off']));
+                }
+            }
+        }
+        // a post of a closed section in a list of every post is moved from its own section's list or its form
+        foreach (array_keys($rowMoves) as $ulid) {
+            if ($closed === null && ($rowCan[$ulid]['off'] ?? false)) {
+                $rowMoves[$ulid] = [];
+            }
+        }
         $roleNote = $roleShows ? PostRoleNote::with($user, $workflow, $postSection->localizedLabel(), $scoped, $this->section) : null;
 
         $canDelete = $deleteAny || $deleteOwn;
-        $bulk = $this->bulkPlan($user, $locale, $type, $flow);
+        $this->shownIds = array_values(array_map(static fn (array $item): int => $item['entry']->id, $rows->items()));
+        $bulk = $this->bulkPlan($user, $locale, $type, $flow, $pagesFull === null);
+        // who else has a row open in the editor: such a row is only shown, read and copied
+        $locks = $this->rowLocks();
+        $rowLock = [];
+        foreach ($rows->items() as $item) {
+            if (isset($locks[$item['entry']->id])) {
+                $rowLock[$item['entry']->ulid] = $locks[$item['entry']->id];
+            }
+        }
+        if (! isset($rowLock[$this->typedUlid])) {
+            $this->typedUlid = '';   // free again, or no longer shown: its field is an ordinary one
+        }
         [$sortKey, $sortDir] = $this->sorting();
         $sorts = array_values(array_filter(array_keys(self::SORTS), fn (string $key): bool => $this->sortsHere($key)));
 
@@ -3836,6 +3957,7 @@ final class Index extends Component
             'rowCovered' => $rowCovered,
             'rowEditable' => $rowEditable,
             'rowCan' => $rowCan,
+            'rowLock' => $rowLock,
             // the page tree in website order: rows may be dragged and moved one place up or down
             'treeMode' => $treeMode,
             'rowParent' => $rowParent,
@@ -3844,6 +3966,9 @@ final class Index extends Component
             // «Chuyển đến…» says the address follows the new parent only where page addresses nest
             'scopeRefusal' => $scopeRefusal,
             'addLock' => $addLock,
+            'closed' => $closed,
+            'offer' => ($closed !== null || $pagesFull !== null) && $this->offer(),
+            'pagesFull' => $pagesFull,
             'counts' => $counts,
             'facets' => $read['facets'],
             'documents' => $documents,
@@ -3878,7 +4003,7 @@ final class Index extends Component
             'canPublish' => $user->can('entries.publish'),
             'canCreate' => $canCreate,
             // a sender's bulk «Gửi duyệt» (bulkPublish sends their drafts for review)
-            'canSend' => ! $user->can('entries.publish') && $user->can('entries.submit'),
+            'canSend' => $closed === null && ! $user->can('entries.publish') && $user->can('entries.submit'),
             'canDelete' => $canDelete,
             // whoever may delete (their own or any) reaches the Trash, to restore what they removed
             'canSeeTrash' => $canDelete,
@@ -3910,7 +4035,7 @@ final class Index extends Component
      *
      * @return array{actions: list<array{key: string, label: string, name: string, icon: string, color: string, call: string, arg: ?string, ok: int, title: string, none: ?string, confirm: ?array{title: string, text: string, ok: string, icon: string, cancel: string}}>, skip: ?string}
      */
-    private function bulkPlan(User $user, string $locale, string $type, ?Workflow $flow = null): array
+    private function bulkPlan(User $user, string $locale, string $type, ?Workflow $flow = null, bool $copies = true): array
     {
         if ($this->selected === []) {
             return ['actions' => [], 'skip' => null];
@@ -3927,18 +4052,24 @@ final class Index extends Component
             ->get(['id', 'site_id', 'ulid', 'type', 'status', 'parent_id', 'author_id', 'scheduled_by', 'deleted_at', 'workflow_state']);
         $homes = $type === 'page' ? $this->homeIds($picked) : [];
         $parents = $type === 'page' ? $this->parentIds($picked) : [];
+        $locks = $this->rowLocks($rows);
         $gone = count($picked) - $rows->count();   // gone meanwhile (purged by a colleague): never acted on
         $noun = $this->words('entries.noun_'.$type);
 
         $deleter = $user->can('entries.delete.any') || $user->can('entries.delete.own');
+        $shut = $this->tab !== 'trash' ? $this->closedSection() : null;
         $specs = [];
         if ($this->tab === 'trash') {
             if ($deleter) {
                 $rule = app(ScheduledSubPages::class);
                 $moved = $this->movedByRestore($rows, $user);
                 $under = $rule->scheduledUnder($rows, $user);
+                // past its minutes in the Trash a post of a closed section does not come back: the bar counts it out;
+                // the run itself leaves the refusal, in the plan's words, to the server
                 $specs[] = ['restore', 'entries.action_restore', 'ri-arrow-go-back', 'primary', 'bulkRestore',
-                    $this->orWaits(fn (Entry $e): ?string => $this->whyNotRestore($e, $user) ?? (isset($moved[$e->id]) ? 'entries.skip_scheduled_sub' : null), $rule->trashedAbove($rows, $user), $rows, 'entries.skip_scheduled_parent')];
+                    $this->orWaits(fn (Entry $e): ?string => $this->whyNotRestore($e, $user)
+                        ?? ($this->closedSection() !== null && ! PlanWrites::justTrashed($e->deleted_at) ? 'entries.ro_skip_late' : null)
+                        ?? (isset($moved[$e->id]) ? 'entries.skip_scheduled_sub' : null), $rule->trashedAbove($rows, $user), $rows, 'entries.skip_scheduled_parent')];
                 $specs[] = ['destroy', 'entries.action_destroy', 'ri-delete-bin-2', 'danger', 'bulkForceDelete',
                     self::orTooBig($this->orWaits(fn (Entry $e): ?string => $this->whyNotForceDelete($e, $user), array_map(array_keys(...), $under), $rows, 'entries.skip_scheduled_sub'), $rule->heldBySize($under))];
             }
@@ -3955,7 +4086,8 @@ final class Index extends Component
                 }
                 $taken = 0;
                 foreach ($flow->transitions as $move) {
-                    if ($taken === 2 || $move->requires_note || ! isset($offered[$move->key])) {
+                    // a closed section offers only the moves off the website, so no other takes one of the two places
+                    if ($taken === 2 || $move->requires_note || ! isset($offered[$move->key]) || ($shut !== null && ! self::offMove($flow, $move->key))) {
                         continue;
                     }
                     $taken++;
@@ -3971,13 +4103,18 @@ final class Index extends Component
             } elseif ($user->can('entries.submit')) {
                 $specs[] = ['send', 'entries.ed.submit', 'ri-inbox-unarchive', 'primary', 'bulkPublish', fn (Entry $e): ?string => $this->whyNotPublish($e, $user, $locale)];
             }
-            if ($user->can('entries.create')) {
+            if ($copies && $user->can('entries.create')) {
                 $specs[] = ['duplicate', 'entries.action_duplicate', 'ri-file-copy', 'primary', 'bulkDuplicate', fn (Entry $e): ?string => $this->whyNotDuplicate($e, $user)];
             }
             if ($deleter) {
                 $stuck = $this->heldOutOfTrash($rows, $user, $homes, $parents);
                 $specs[] = ['trash', 'entries.action_trash', 'ri-delete-bin', 'danger', 'bulkTrash', fn (Entry $e): ?string => $this->whyNotTrash($e, $user, $homes, $parents, $stuck)];
             }
+        }
+
+        // a section the plan does not give: of the status buttons only those that take off the website, no copy
+        if ($shut !== null) {
+            $specs = array_values(array_filter($specs, static fn (array $spec): bool => in_array($spec[0], ['unpublish', 'trash'], true) || isset($spec[6])));
         }
 
         $actions = [];
@@ -4003,7 +4140,8 @@ final class Index extends Component
             $bad = [];
             $first = null;
             foreach ($rows as $row) {
-                $reason = $why($row);
+                // a copy leaves the row as it is, so it is made of a held one too
+                $reason = $why($row) ?? ($key !== 'duplicate' && isset($locks[$row->id]) ? 'entries.skip_held' : null);
                 if ($reason === null) {
                     $ok++;
                     $first ??= $row;
@@ -4043,14 +4181,14 @@ final class Index extends Component
                     'ok' => Cast::string($ok === 1 ? __('entries.action_destroy') : __('entries.destroy_ask_ok', ['count' => $ok, 'noun' => $noun])),
                     'icon' => 'trash-danger',
                     'cancel' => Cast::string(__('admin.cancel')),
-                ] : ($offMove && $live > 0 ? [
+                ] : ($shut !== null && $live > 0 && ($offMove || $key === 'unpublish') ? LeaveWebsiteAsk::ask($shut, $this->offer(), $live) : ($offMove && $live > 0 ? [
                     // a move that takes live posts off the website cannot be undone from the list: ask first, as the row does
                     'title' => Cast::string(__('entries.wf_off_bulk_title', ['count' => $live, 'noun' => $noun])),
                     'text' => $this->words('entries.wf_off_text'),
                     'ok' => Cast::string(__('entries.wf_off_ok')),
                     'icon' => 'warning',
                     'cancel' => Cast::string(__('entries.wf_off_cancel')),
-                ] : null),
+                ] : null)),
             ];
             if ($skip === null && $bad !== []) {
                 $skip = Cast::string(__('entries.bulk_skip_line', ['label' => $name, 'count' => $skipped, 'noun' => $noun, 'why' => $reasons]));
@@ -4071,10 +4209,18 @@ final class Index extends Component
     {
         $query = $list->base();
         $scopes->selectHasLimits($query, $user, EntryListQuery::COLUMNS);
-        $base = $query->with($this->rowRelations(self::ROW_RELATIONS))->get();
+        $base = $query->with([...$this->rowRelations(self::ROW_RELATIONS), 'author' => SitePersonName::load(app(CurrentSite::class)->id(), 'ulid')])->get();
 
         $limited = $base->isNotEmpty()
             && $scopes->learnHasLimits($user, $base->first()->getAttribute(CategoryScopes::HAS_LIMITS)) && $scopes->isLimited($user);
+
+        $standings = [];
+        foreach ($base as $entry) {
+            if ($entry->author !== null) {
+                $standings[(string) $entry->author->ulid] = $entry->author->getAttribute(SitePersonName::STANDING);
+            }
+        }
+        $this->creatorF = PersonLines::settle($this->creatorF, $standings, (string) $user->ulid);
 
         [$from, $until] = $this->period();
         $facets = [
@@ -4149,6 +4295,7 @@ final class Index extends Component
         // an author with nothing in the group has no run in the author order
         $authors = [];
         $people = $tally['people'] ?? $list->authors();
+        $this->creatorF = $list->settleCreators((string) $user->ulid);
         foreach ($people as $author) {
             $n = $tally['author'][$author['id']] ?? 0;
             if ($tally === null || ! $tally['exact'] || $n > 0) {
@@ -4229,7 +4376,7 @@ final class Index extends Component
      * search) of up to 10,000 rows; a larger one offers its values without a number.
      *
      * @param  array{n: int, exact: bool, counts: array<string, int>, lang: array<string, int>, trans: array<string, int>, author: array<int, int>, template: array<string, int>}  $tally
-     * @param  list<array{id: int, ulid: string, name: string, count: int}>  $authors
+     * @param  list<array{id: int, ulid: string, name: string, standing: int|null, count: int}>  $authors
      * @param  list<string>  $locales
      * @return array{lang: list<array<string, mixed>>, creator: list<array<string, mixed>>, template: list<array<string, mixed>>, trans: list<array<string, mixed>>}
      */
@@ -4504,11 +4651,11 @@ final class Index extends Component
      * tab already read for the Người tạo filter; one missing from it (written meanwhile) is read.
      *
      * @param  EloquentCollection<int, Entry>  $rows
-     * @param  list<array{id: int, ulid: string, name: string}>  $people
+     * @param  list<array{id: int, ulid: string, name: string, standing: int|null, account: string}>  $people
      */
     private function loadRows(EloquentCollection $rows, array $people): void
     {
-        $rows->load($this->rowRelations(self::ROW_RELATIONS_BUT_AUTHOR));
+        $rows->load($this->rowRelations(self::ROW_RELATIONS));
         $byId = [];
         foreach ($people as $person) {
             $byId[$person['id']] = $person;
@@ -4518,34 +4665,29 @@ final class Index extends Component
             if ($id === null) {
                 $entry->setRelation('author', null);
             } elseif (isset($byId[$id])) {
-                $entry->setRelation('author', (new User)->newFromBuilder($byId[$id]));
+                $entry->setRelation('author', (new User)->newFromBuilder(['id' => $id, 'ulid' => $byId[$id]['ulid'], 'name' => $byId[$id]['account'], SitePersonName::STANDING => $byId[$id]['standing']]));
             }
         }
-        $rows->loadMissing('author:id,ulid,name');
+        $rows->loadMissing(['author' => SitePersonName::load(app(CurrentSite::class)->id(), 'ulid')]);
     }
 
     /**
      * The Người tạo options from the counted authors: the member first, as "Của tôi (…)" — always, even
      * before they have written anything here (then counted 0, and marked `added`: that line alone does
-     * not make the filter appear, creatorShown()).
+     * not make the filter appear, creatorShown()). The platform's staff are one line, and so is everybody
+     * who left (PersonLines).
      *
-     * @param  list<array{id: int, ulid: string, name: string, count: int}>  $authors
+     * @param  list<array{ulid: string, name: string, standing: mixed, count: int}>  $authors
      * @return list<array{value: string, label: string, count?: int|string, active: bool, added?: true}>
      */
     private function creatorOptions(array $authors, User $me, bool $counted): array
     {
-        usort($authors, fn (array $a, array $b): int => [mb_strtolower($a['name']), $a['ulid']] <=> [mb_strtolower($b['name']), $b['ulid']]);
         $mine = (string) $me->ulid;
         $out = [];
-        foreach ($authors as $author) {
-            $option = ['value' => $author['ulid'], 'label' => $author['name']] + ($counted ? ['count' => $this->countLabel($author['count'])] : [])
-                + ['active' => in_array($author['ulid'], $this->creatorF, true)];
-            if ($author['ulid'] === $mine) {
-                $option['label'] = __('entries.f_mine', ['name' => $author['name']]);
-                array_unshift($out, $option);
-            } else {
-                $out[] = $option;
-            }
+        foreach (PersonLines::fold($authors, $mine, $this->creatorF) as $line) {
+            $out[] = ['value' => $line['value'], 'label' => $line['value'] === $mine ? Cast::string(__('entries.f_mine', ['name' => $me->name])) : $line['name']]
+                + ($counted ? ['count' => $this->countLabel($line['count'])] : [])
+                + ['active' => in_array($line['value'], $this->creatorF, true)];
         }
 
         if (($out[0]['value'] ?? null) !== $mine) {
@@ -4625,38 +4767,25 @@ final class Index extends Component
     }
 
     /**
-     * Author facet: distinct authors (by ulid, never the raw id) + their page counts; the member's own
-     * «Của tôi» first, always (counted 0 and marked `added` when they have written none, as creatorOptions()).
+     * Author facet: the authors of the rows with their page counts, as creatorOptions() lists them.
      *
      * @param  EloquentCollection<int, Entry>  $base
-     * @return list<array{value: string, label: string, count: int, active: bool, added?: true}>
+     * @return list<array{value: string, label: string, count?: int|string, active: bool, added?: true}>
      */
     private function creatorFacet(EloquentCollection $base, User $me): array
     {
-        $byUlid = [];
+        $authors = [];
         foreach ($base as $entry) {
             $author = $entry->author;
             if ($author === null) {
                 continue;
             }
             $ulid = (string) $author->ulid;
-            if (! isset($byUlid[$ulid])) {
-                $byUlid[$ulid] = ['value' => $ulid, 'label' => (string) $author->name, 'count' => 0, 'active' => in_array($ulid, $this->creatorF, true)];
-            }
-            $byUlid[$ulid]['count']++;
+            $authors[$ulid] ??= ['ulid' => $ulid, 'name' => (string) SitePersonName::orLeft($author), 'standing' => $author->getAttribute(SitePersonName::STANDING), 'count' => 0];
+            $authors[$ulid]['count']++;
         }
 
-        // The member themself comes first, named "Của tôi (…)", so their own work is one tap away.
-        $mine = (string) $me->ulid;
-        if (isset($byUlid[$mine])) {
-            $byUlid[$mine]['label'] = __('entries.f_mine', ['name' => $byUlid[$mine]['label']]);
-            $byUlid = [$mine => $byUlid[$mine]] + $byUlid;
-        } else {
-            $byUlid = [$mine => ['value' => $mine, 'label' => Cast::string(__('entries.f_mine', ['name' => $me->name])), 'count' => 0,
-                'active' => in_array($mine, $this->creatorF, true), 'added' => true]] + $byUlid;
-        }
-
-        return array_values($byUlid);
+        return $this->creatorOptions(array_values($authors), $me, true);
     }
 
     /**
@@ -4740,7 +4869,7 @@ final class Index extends Component
 
         if ($this->creatorF !== []) {
             $author = $entry->author;
-            if ($author === null || ! in_array($author->ulid, $this->creatorF, true)) {
+            if ($author === null || ! PersonLines::covers($this->creatorF, (string) $author->ulid, $author->getAttribute(SitePersonName::STANDING))) {
                 return false;
             }
         }
@@ -4860,12 +4989,10 @@ final class Index extends Component
         return $translation !== null ? mb_strtolower($translation->title) : '';
     }
 
-    /** The author's name for creator sorting; '' when the entry has no author. */
+    /** What the list calls the author, for creator sorting; '' when the entry has no author. */
     private function sortableCreator(Entry $entry): string
     {
-        $author = $entry->author;
-
-        return $author !== null ? mb_strtolower($author->name) : '';
+        return mb_strtolower(SitePersonName::orLeft($entry->author) ?? '');
     }
 
     /**

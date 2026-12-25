@@ -326,6 +326,7 @@ it('tells the operator nothing of a fault that a later try gets past', function 
 })->with('mails of the platform outbox');
 
 it('tells the operator of a lasting fault once, when the last try fails', function (Closure $make, ?int $site): void {
+    $this->travelTo(now('Asia/Ho_Chi_Minh')->setTime(12, 0)); // the tries stay within one counting day, which turns at 08:00
     amrPlatformOutbox();
     $prefix = enableMonitoring();
 

@@ -6,8 +6,11 @@ namespace App\Modules\Admin\Support\Ai;
 
 use App\Modules\Admin\Jobs\WritePostStep;
 use App\Modules\Admin\Models\AiPostDraft;
+use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryCap;
 use App\Modules\Cms\Support\LegalDocumentSection;
 use App\Modules\Cms\Support\SectionWrites;
@@ -33,17 +36,21 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * The one door to the posts AI writes for a person («Trợ lý viết bài»): starting a draft from a brief, its
  * outline, writing it, stopping, continuing, writing one row anew, clearing it, and what the panel shows.
- * The writing itself is Admin\Jobs\WritePostStep, one queued job per step. Nothing here changes a post.
+ * The writing itself is Admin\Jobs\WritePostStep, one queued job per step. Nothing here changes a post;
+ * the editor puts a resting draft into its form (resting(), Concerns\PutsAiDraftIntoForm).
  *
  *  - Whose: a person's own drafts only, found by ulid with their id beside it; another person's, or another
  *    website's, is answered as one that is not there. Starting and continuing ask refusal(): the AI is on,
  *    the website is open, its plan has the feature, the person may edit that post (or create one), and the
- *    plan takes the text (its section, or one more post). It is asked again before every step. Stopping and
- *    clearing one's own draft are always allowed.
+ *    post takes a text now (its language, its plan's section or one more post, its schedule, its change waiting
+ *    for review). It is asked again before every step, and the post's form asks the same before it takes the
+ *    text in: words are never spent on a text the form would refuse. Stopping and clearing one's own draft are
+ *    always allowed.
  *  - One draft of a person is written at a time on a website.
  *  - Every change is made in one transaction under two locks, in this order: one per person and website, then
  *    the draft's row. It names the draft and the run the person was looking at; when another tab has changed
@@ -69,6 +76,12 @@ final readonly class AiPostDrafts
 {
     public const string FEATURE = 'ai.write_post';
 
+    /** The codes whose sentence is the one the editor's own save says. */
+    private const array SAID_BY_THE_SAVE = [
+        'approved_later' => 'entries.err_approved_later',
+        'language' => 'entries.change_err_locale_disabled',
+    ];
+
     public function __construct(
         private AiWordQuota $quota,
         private Entitlement $entitlement,
@@ -77,6 +90,8 @@ final readonly class AiPostDrafts
         private SectionWrites $writes,
         private EntryCap $cap,
         private TrialRules $trial,
+        private SaveEntryDraft $saves,
+        private CategoryScopes $scopes,
     ) {}
 
     /** AI words one written word costs. */
@@ -107,35 +122,81 @@ final readonly class AiPostDrafts
     }
 
     /**
-     * Why $user may not have AI write the post (null $entryId: a post not saved yet), as a code of
-     * sentence(); null when they may.
+     * Why $user may not have AI write the post (null $entryId: a post not saved yet) in $locale, as a code of
+     * sentence(); null when they may. The category a form holds is asked apart (filingRefusal).
      */
-    public function refusal(User $user, ?int $entryId): ?string
+    public function refusal(User $user, ?int $entryId, ?string $locale = null): ?string
+    {
+        $why = $this->siteRefusal();
+        if ($why !== null) {
+            return $why;
+        }
+        $entry = $entryId === null ? null : Entry::query()->whereKey($entryId)->first();   // none in the Trash
+
+        return $entryId !== null && $entry === null ? 'right' : $this->postRefusal($user, $entry, $locale);
+    }
+
+    /** The part of refusal() that is the same for every post of the website; no post is read. */
+    public function siteRefusal(): ?string
     {
         return match (true) {
             ! AiGateway::enabled(AiTask::WritePost) => 'off',
             $this->entitlement->siteStatus() !== 'active' => 'site',
             ! $this->entitlement->featureEnabled(self::FEATURE) => 'plan',
-            default => $this->entryRefusal($user, $entryId) ?? $this->planRefusal($entryId),
+            default => null,
         };
     }
 
-    /**
-     * Why the website's plan would not take the text: the post's section is one it may only read, or a new
-     * post has no place left. Asked before words are spent, never to show or clear a draft. A new post's
-     * category is not in the brief: whoever starts one asks SectionWrites::filingRefusal() for it.
-     */
-    private function planRefusal(?int $entryId): ?string
+    /** The rest of refusal(), for the post a screen has read already (null: a post not saved yet). */
+    public function postRefusal(User $user, ?Entry $entry, ?string $locale = null): ?string
     {
-        if ($entryId === null) {
+        return $this->entryRefusalOf($user, $entry)
+            ?? ($locale !== null && ! $this->locales->isEnabled($locale) ? 'language' : $this->textRefusal($user, $entry));
+    }
+
+    /**
+     * Why the category (its ulid) a form holds now, not stored yet, takes no text of the writer, as a sentence:
+     * outside the person's categories, gone, the legal documents', or in a section the plan does not give. Null:
+     * it takes it, or $entry, saved already, is filed anew nowhere.
+     */
+    public function filingRefusal(User $user, ?Entry $entry, ?string $category): ?string
+    {
+        if ($category === null) {
+            return $entry !== null || $this->scopes->coversId($user, null) ? null : $this->scopes->refusal($user);
+        }
+        $chosen = Taxonomy::query()->where('vocabulary', 'post_cat')->where('ulid', $category)->first();
+        if ($chosen === null) {
+            return self::sentence('category');
+        }
+        if (! $this->scopes->coversId($user, $chosen->id)) {
+            return $this->scopes->refusal($user);
+        }
+        if (($this->sections->forCategory($chosen)['key'] ?? null) === LegalDocumentSection::KEY) {
+            return self::sentence('legal');
+        }
+
+        return $this->writes->filingRefusal($entry, [$chosen->id]);
+    }
+
+    /**
+     * Why the post takes no text now: a new one has no place left in the plan; a saved one is locked by its
+     * schedule, is in a section the plan lets be read only, or its change waits for review. Asked before words
+     * are spent and before a text goes into the form, never to show or clear a draft.
+     */
+    private function textRefusal(User $user, ?Entry $entry): ?string
+    {
+        if ($entry === null) {
             $most = $this->trial->entriesMax();
 
             // no lock: the save that takes the place counts again under it
             return $most < FeatureRegistry::LIMIT_MAX && $this->cap->held($most) >= $most ? 'room' : null;
         }
-        $entry = Entry::query()->whereKey($entryId)->first();
 
-        return $entry !== null && $this->writes->refusal($entry) !== null ? 'section' : null;
+        return $this->saves->scheduleLock($entry, $user) ?? match (true) {
+            $this->writes->refusal($entry) !== null => 'section',
+            $this->saves->changeLocked($entry, $user) => 'change_locked',
+            default => null,
+        };
     }
 
     /**
@@ -154,10 +215,71 @@ final readonly class AiPostDrafts
     }
 
     /**
+     * The person's draft that belongs to no post. None is said only once no start of theirs is under way: its draft
+     * is seen when it commits, and it holds their turn until then.
+     *
+     * @return View|null
+     */
+    public function waiting(User $user, string $locale): ?array
+    {
+        return $this->open($user, null, $locale) ?? $this->alone($user, fn (): ?array => $this->open($user, null, $locale));
+    }
+
+    /**
+     * The person's draft for the post and language, to be put into the post's form: only while it rests in the
+     * state $saw, the one its texts were handed over at. Null: none, another one, or it went on since.
+     *
+     * @param  mixed  $saw  a state(), as the browser sends it
+     * @return View|null
+     */
+    public function resting(User $user, ?int $entryId, string $locale, mixed $saw): ?array
+    {
+        $view = $this->open($user, $entryId, $locale);
+
+        return $view !== null && AiPostDraftStatus::tryFrom($view['status'])?->isActive() === false && self::isAt($saw, $view) ? $view : null;
+    }
+
+    /**
+     * The draft the person had made for a post not saved yet is now $entry's, saved for the first time. Any other
+     * draft (another person's, one of a saved post or of another language) stays as it is, and so does this one
+     * where the post has a draft of theirs already, or where the draft was started over since: it has another ulid
+     * then (start()), and is the post's it was started over for. The save calls it inside its transaction, so a save
+     * undone leaves the draft with no post; the panel calls it for a draft that save could not name. In a savepoint
+     * of its own: whatever goes wrong here is reported, the request goes on, and the draft stays with no post.
+     *
+     * @param  mixed  $ulid  the draft its panel stood on, as the browser may send it
+     */
+    public function tie(User $user, mixed $ulid, Entry $entry, string $locale): void
+    {
+        if (! is_string($ulid) || ! Str::isUlid($ulid) || $entry->type !== 'post') {
+            return;
+        }
+        $db = $entry->getConnection();
+        $level = $db->transactionLevel();
+        try {
+            $db->beginTransaction();
+            $this->alone($user, function () use ($user, $ulid, $entry, $locale): null {
+                $draft = AiPostDraft::query()->where('ulid', $ulid)->where('user_id', $user->id)->whereNull('entry_id')->where('locale', $locale)
+                    ->lockForUpdate()->first();
+                if ($this->find($user, $entry->id, $locale) === null) {
+                    $draft?->put(['entry_id' => $entry->id]);
+                }
+
+                return null;
+            });
+            $db->commit();
+        } catch (Throwable $e) {
+            $db->rollBack($level);
+            report($e);
+        }
+    }
+
+    /**
      * Start a draft: its outline is written first. It takes the place of the post's draft in that language:
      * $saw, the view the person has before them (null: they saw none). Any other there, none any more, or one
      * that went on meanwhile (written out behind a tab that still says it waits, or a row that came back after
-     * the stop), and nothing starts: words paid for are never cleared unseen.
+     * the stop), and nothing starts: words paid for are never cleared unseen. Every start has a ulid of its own, in
+     * the same row too: what names the draft before it (a panel, a save) never reaches the new one.
      *
      * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $saw
      * @return Result
@@ -175,8 +297,8 @@ final readonly class AiPostDrafts
 
         return $this->alone($user, function () use ($user, $brief, $entryId, $saw): array {
             $draft = $this->find($user, $entryId, $brief->language, lock: true);
-            if (self::state($draft === null ? null : $this->view($draft)) !== self::state($saw)) {
-                return $this->changed($draft);
+            if ($draft?->isBusy() !== true && ! self::isAt($saw, $draft === null ? null : $this->view($draft))) {
+                return $this->changed($draft, $saw);
             }
             if ($draft?->isBusy() === true || $this->writesAnother($user, $draft)) {
                 return self::refuse(self::sentence('one'), $draft === null ? null : $this->view($draft));
@@ -185,9 +307,9 @@ final readonly class AiPostDrafts
             if ($short !== null) {
                 return self::refuse($short, $draft === null ? null : $this->view($draft));
             }
-            $draft ??= new AiPostDraft(['ulid' => Str::ulid()->toString(), 'site_id' => app(CurrentSite::class)->id(), 'user_id' => $user->id, 'entry_id' => $entryId, 'locale' => $brief->language]);
+            $draft ??= new AiPostDraft(['site_id' => app(CurrentSite::class)->id(), 'user_id' => $user->id, 'entry_id' => $entryId, 'locale' => $brief->language]);
             $draft->put([
-                'status' => AiPostDraftStatus::OutlineQueued, 'run' => ($saw['run'] ?? 0) + 1, 'step' => 'outline', 'step_started_at' => CarbonImmutable::now(),
+                'ulid' => Str::ulid()->toString(), 'status' => AiPostDraftStatus::OutlineQueued, 'run' => ($saw['run'] ?? 0) + 1, 'step' => 'outline', 'step_started_at' => CarbonImmutable::now(),
                 'error_code' => null, 'words_charged' => 0, 'brief' => $brief->toStorage(), 'outline_written' => null, 'outline' => null, 'sections' => [], 'finish' => null,
             ]);
             WritePostStep::send($draft);
@@ -205,7 +327,7 @@ final readonly class AiPostDrafts
     public function editOutline(User $user, string $ulid, int $run, array $rows): array
     {
         return $this->change($user, $ulid, $run, function (AiPostDraft $draft) use ($user, $rows): array {
-            $why = $this->refusal($user, $draft->entry_id);
+            $why = $this->refusal($user, $draft->entry_id, $draft->locale);
             if ($why !== null) {
                 return self::refuse(self::sentence($why), $this->view($draft));
             }
@@ -228,35 +350,38 @@ final readonly class AiPostDrafts
     /**
      * Write the post from its outline, or go on where it stopped: at the first row not written.
      *
+     * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $saw  the view the person has before them: a draft that is not that one any more is not written
      * @return Result
      */
-    public function write(User $user, string $ulid, int $run): array
+    public function write(User $user, string $ulid, int $run, ?array $saw = null): array
     {
-        return $this->change($user, $ulid, $run, fn (AiPostDraft $draft): array => $this->go($user, $draft, $draft->nextStep()));
+        return $this->change($user, $ulid, $run, fn (AiPostDraft $draft): array => $this->go($user, $draft, $draft->nextStep()), $saw);
     }
 
     /**
      * write() under the name of what the person does after a stop or a fault.
      *
+     * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $saw
      * @return Result
      */
-    public function resume(User $user, string $ulid, int $run): array
+    public function resume(User $user, string $ulid, int $run, ?array $saw = null): array
     {
-        return $this->write($user, $ulid, $run);
+        return $this->write($user, $ulid, $run, $saw);
     }
 
     /**
      * Write row $row (from 0) anew. Its text stays until the new one is there, and stays when that fails.
      *
+     * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $saw  as in write()
      * @return Result
      */
-    public function rewriteRow(User $user, string $ulid, int $run, int $row): array
+    public function rewriteRow(User $user, string $ulid, int $run, int $row, ?array $saw = null): array
     {
         return $this->change($user, $ulid, $run, function (AiPostDraft $draft) use ($user, $row): array {
             return isset($draft->sections[$row], $draft->postOutline()->rows[$row])
                 ? $this->go($user, $draft, 'again:'.$row)
                 : self::refuse(self::sentence('no_row'), $this->view($draft));
-        });
+        }, $saw);
     }
 
     /**
@@ -295,7 +420,23 @@ final readonly class AiPostDrafts
     /** The sentence of a code: of a refusal, or of what stopped a draft (`ai_post_drafts.error_code`). */
     public static function sentence(string $code): string
     {
-        return Cast::string(__('entries.write_ai.err_'.$code));
+        return Cast::string(__(self::SAID_BY_THE_SAVE[$code] ?? 'entries.write_ai.err_'.$code));
+    }
+
+    /**
+     * How the draft $now is another one than the person $saw, as a code of sentence(): there is none any more
+     * (gone), the step under way ended in the run they know (landed), or it was changed elsewhere (changed).
+     *
+     * @param  array<array-key, mixed>|null  $saw
+     * @param  array{ulid: string, run: int, ...}|null  $now
+     */
+    public static function parted(?array $saw, ?array $now): string
+    {
+        return match (true) {
+            $now === null => 'gone',
+            ($saw['ulid'] ?? null) === $now['ulid'] && ($saw['run'] ?? null) === $now['run'] => 'landed',
+            default => 'changed',
+        };
     }
 
     /**
@@ -370,7 +511,7 @@ final readonly class AiPostDrafts
      */
     private function go(User $user, AiPostDraft $draft, ?string $step): array
     {
-        $why = $this->refusal($user, $draft->entry_id)
+        $why = $this->refusal($user, $draft->entry_id, $draft->locale)
             ?? ($draft->isBusy() || $this->writesAnother($user, $draft) ? 'one' : null);
         if ($why !== null) {
             return self::refuse(self::sentence($why), $this->view($draft));
@@ -400,17 +541,19 @@ final readonly class AiPostDrafts
     }
 
     /**
-     * $do with the person's own draft $ulid, its row locked, when it is still at $run.
+     * $do with the person's own draft $ulid, its row locked, when it is still at $run and, where $saw is given,
+     * still in that state: a step that came back after a stop changes the draft within its run.
      *
      * @param  callable(AiPostDraft): Result  $do
+     * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $saw
      * @return Result
      */
-    private function change(User $user, string $ulid, int $run, callable $do): array
+    private function change(User $user, string $ulid, int $run, callable $do, ?array $saw = null): array
     {
-        return $this->alone($user, function () use ($user, $ulid, $run, $do): array {
+        return $this->alone($user, function () use ($user, $ulid, $run, $do, $saw): array {
             $draft = AiPostDraft::query()->where('ulid', $ulid)->where('user_id', $user->id)->lockForUpdate()->first();
-            if ($draft?->run !== $run) {
-                return $this->changed($draft);
+            if ($draft?->run !== $run || ($saw !== null && ! self::isAt($saw, $this->view($draft)))) {
+                return $this->changed($draft, ['ulid' => $ulid, 'run' => $run]);
             }
             try {
                 return $do($draft);
@@ -425,12 +568,14 @@ final readonly class AiPostDrafts
     /**
      * $do in one transaction, one at a time per person and website: two tabs never start two drafts at once.
      *
-     * @param  callable(): Result  $do
-     * @return Result
+     * @template T
+     *
+     * @param  callable(): T  $do
+     * @return T
      */
-    private function alone(User $user, callable $do): array
+    private function alone(User $user, callable $do): mixed
     {
-        return DB::transaction(static function () use ($user, $do): array {
+        return DB::transaction(static function () use ($user, $do): mixed {
             DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['ai-post-drafts:'.app(CurrentSite::class)->id().':'.$user->id]);
 
             return $do();
@@ -456,11 +601,17 @@ final readonly class AiPostDrafts
     /** Why the person may not have the post written; the post's own rights and section only. */
     private function entryRefusal(User $user, ?int $entryId): ?string
     {
-        if ($entryId === null) {
+        $entry = $entryId === null ? null : Entry::query()->whereKey($entryId)->first();   // none in the Trash
+
+        return $entryId !== null && $entry === null ? 'right' : $this->entryRefusalOf($user, $entry);
+    }
+
+    private function entryRefusalOf(User $user, ?Entry $entry): ?string
+    {
+        if ($entry === null) {
             return Gate::forUser($user)->allows('create', Entry::class) ? null : 'right';
         }
-        $entry = Entry::query()->whereKey($entryId)->first();   // none in the Trash
-        if ($entry === null || $entry->type !== 'post' || ! Gate::forUser($user)->allows('update', $entry)) {
+        if ($entry->type !== 'post' || ! Gate::forUser($user)->allows('update', $entry)) {
             return 'right';
         }
 
@@ -501,20 +652,41 @@ final readonly class AiPostDrafts
     }
 
     /**
-     * What tells one state of a draft from the next: a step that comes back changes its status or its words.
+     * What tells one state of a draft from the next: a step that comes back changes its status or its words. The
+     * one form of it, for the panel, the browser and the editor alike; isAt() compares it.
      *
-     * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $view
-     * @return array{string, int, string, int}|null
+     * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}  $view
+     * @return array{ulid: string, run: int, status: string, words_charged: int}
      */
-    private static function state(?array $view): ?array
+    public static function state(array $view): array
     {
-        return $view === null ? null : [$view['ulid'], $view['run'], $view['status'], $view['words_charged']];
+        return ['ulid' => $view['ulid'], 'run' => $view['run'], 'status' => $view['status'], 'words_charged' => $view['words_charged']];
     }
 
-    /** @return Result */
-    private function changed(?AiPostDraft $draft): array
+    /**
+     * Whether $saw, a state() that may have come through the browser, names $view as it stands, part by part and
+     * whatever their order; null names no draft.
+     *
+     * @param  array{ulid: string, run: int, status: string, words_charged: int, ...}|null  $view
+     */
+    public static function isAt(mixed $saw, ?array $view): bool
     {
-        return self::refuse(self::sentence($draft === null ? 'gone' : 'changed'), $draft === null ? null : $this->view($draft));
+        if ($view === null || ! is_array($saw)) {
+            return $view === null && $saw === null;
+        }
+
+        return array_all(self::state($view), static fn (int|string $value, string $part): bool => ($saw[$part] ?? null) === $value);
+    }
+
+    /**
+     * @param  array<array-key, mixed>|null  $saw
+     * @return Result
+     */
+    private function changed(?AiPostDraft $draft, ?array $saw): array
+    {
+        $now = $draft === null ? null : $this->view($draft);
+
+        return self::refuse(self::sentence(self::parted($saw, $now)), $now);
     }
 
     /**

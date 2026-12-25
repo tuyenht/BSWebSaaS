@@ -119,8 +119,9 @@ Schedule::command('billing:reconcile-promotions')->dailyAt('20:40')->timezone('U
 Schedule::command('billing:issue-invoices')->everyFifteenMinutes()->withoutOverlapping(30);
 
 // Expire checkouts whose time to pay is over (a late transfer can still pay them), cancel plan change
-// checkouts 7 days past it, then expire websites' first plans never paid within 7 days and with no checkout
-// ended less than 7 days ago, their checkouts cancelled: what they held is released.
+// checkouts 7 days past it, and orders of services holding a promotion's use once their 7 late days and 3 days
+// more for staff to confirm are over, then expire websites' first plans never paid within 7 days, once those same
+// days of their checkouts are over, their checkouts cancelled: what they held is released.
 Schedule::command('billing:expire')->hourly()->withoutOverlapping(30);
 
 // Pause the free-trial websites no member has opened in their admin for trial.idle_pause_days days (each
@@ -147,6 +148,11 @@ Schedule::command('catalog:search-words --recent=500 --rolling=10000')->dailyAt(
 // Tell each website that has used 80 % or 95 % of its storage, once per mark. 21:35 UTC is 04:35 in
 // Vietnam: after the recount of 20:20 has had its hour, so it reads corrected totals.
 Schedule::command('storage:notify-near-limit --minutes=60')->dailyAt('21:35')->timezone('UTC')->withoutOverlapping(720);
+
+// Find the websites that have used 80 % or more of a limit of their plan (a use of one is never near), for
+// the console's «Tổng quan». 22:40 UTC is 05:40 in Vietnam: after the recount of 20:20 and the backups, and
+// its hour ends before the jobs of 07:00.
+Schedule::command('sites:measure-limits --minutes=60')->dailyAt('22:40')->timezone('UTC')->withoutOverlapping(720);
 
 // Check the storefront search words of the next 10,000 posts/pages, products and categories of each
 // site after where the previous night stopped, and write again the ones that differ (one warning per

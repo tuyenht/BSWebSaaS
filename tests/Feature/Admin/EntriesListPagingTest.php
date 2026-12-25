@@ -51,6 +51,8 @@ function pagingPosts(): array
 {
     $a = User::factory()->create(['name' => 'An']);
     $b = User::factory()->create(['name' => 'Bình']);
+    grantRole($a, 'author', ['entries.view']);   // the list orders by the names it shows, a member's own
+    grantRole($b, 'author', ['entries.view']);
     foreach (range(1, 41) as $i) {
         $entry = Entry::query()->create([
             'type' => 'post',
@@ -228,9 +230,11 @@ it('keeps a cursor on its author when an author who sorts before them appears be
     pagingManyPosts(10230);
     DB::connection('pgsql_admin')->update('update entries set author_id = ? where site_id = 1', [$zed->id]);
 
-    app(Tenancy::class)->enter(1, function () use ($user, $anh): void {
+    app(Tenancy::class)->enter(1, function () use ($user, $anh, $zed): void {
         grantRole($user, 'editor', ['entries.view']);
         pagingSection();
+        grantRole($zed, 'author', ['entries.view']);
+        grantRole($anh, 'author', ['entries.view']);
         $list = pagingList();
         $order = $list->rows(pagingGroups($list, 'creator', 'asc'), 10000, 100)->modelKeys();
 
@@ -357,7 +361,7 @@ it('lists a large page tree a top page at a time, with the pages below each one'
     });
 
     $count = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/content')->assertOk());
-    expect($count)->toBeLessThanOrEqual(27); // +1: why a draft did not go up on schedule, read once for the page; +1: the website's Home page ids, read once for the kind SQL (page list on the database path); +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address)
+    expect($count)->toBeLessThanOrEqual(28); // +1: who else has these rows open, read once for the page; +1: why a draft did not go up on schedule, read once for the page; +1: the website's Home page ids, read once for the kind SQL (page list on the database path); +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address)
 });
 
 it('reads a large posts list on the flat query budget', function (): void {
@@ -374,7 +378,7 @@ it('reads a large posts list on the flat query budget', function (): void {
         // +1: the top bar's bell reads the unread count (one bounded query on every admin page).
         // +3: the section's categories (the Chuyên mục filter and column), the rows' main categories, and the
         // section's workflow for the role card above the list (until the member dismisses it).
-        expect($count)->toBeLessThanOrEqual(30, "query string {$query}"); // +1: why a draft did not go up on schedule, read once for the page; +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address)
+        expect($count)->toBeLessThanOrEqual(31, "query string {$query}"); // +1: who else has these rows open, read once for the page; +1: why a draft did not go up on schedule, read once for the page; +1: the admin address limit, read once per site and then served from the shared cache; +1: the day's first visit to the website's admin is noted (one UPDATE, then nothing for a day); +1: the account menu's security reminder (one passkey lookup on this address)
     }
 });
 

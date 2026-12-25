@@ -4,9 +4,13 @@ use App\Modules\Admin\Livewire\ForgotPassword;
 use App\Modules\Admin\Livewire\NotMe;
 use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Support\EmailChangeReversals;
+use App\Modules\Admin\Support\EmailReversalOutcome;
 use App\Modules\Admin\Support\SentInvitations;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passwords\PasswordReplaced;
+use App\Modules\Rbac\Actions\InviteMember;
+use App\Modules\Rbac\Actions\WithdrawSentInvitation;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Models\Role;
@@ -19,8 +23,11 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Context\TenantContextMismatch;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonInterface;
+use Illuminate\Database\DeadlockException;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
@@ -83,6 +90,25 @@ function siInvite(int $site, User $sender, string $to, ?CarbonInterface $at = nu
 
         return $invitation->ulid;
     });
+}
+
+/** An account that may invite people to website 1, whose group «viewer» is below its own. */
+function siInviter(): User
+{
+    $user = siPerson('quan', 1);
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        grantRole($user, 'editor', ['entries.view', 'users.invite']);
+        Role::findOrCreate('viewer', PermissionRegistry::GUARD)->forceFill(['is_system' => true, 'level' => 10])->save();
+    });
+    app(TeamContext::class)->forget();
+
+    return $user->fresh();
+}
+
+/** $sender, signed in since before now, invites $to to website 1 as a «viewer». */
+function siSends(User $sender, string $to): void
+{
+    app(InviteMember::class)->handle($sender, $to, [Role::findByName('viewer', PermissionRegistry::GUARD)]);
 }
 
 /** Somebody else moves the account to another address: the token of the notice's link. */
@@ -851,6 +877,79 @@ it('goes no further when the database shows another website than the one entered
     'withdrawing' => [fn (string $ulid) => app(SentInvitations::class)->withdraw($ulid)],
 ]);
 
+// ── how many were accepted already, on the record of the account taken back ─────────────────
+it('puts on record how many invitations sent to websites from the line on were accepted already', function (?int $here): void {
+    $user = siPerson('quan', 1, 2);
+    $colleague = siPerson('lan', 1, 2);
+    $line = now()->subHours(EmailChangeReversals::LOOKBACK_HOURS);
+    $accepted = ['accepted_at' => now()];
+    siInvite(1, $user, 'a@khach.example.com', now()->subHour(), $accepted);
+    siInvite(2, $user, 'b@khach.example.com', now(), $accepted);
+    siInvite(2, $user, 'c@khach.example.com', $line, $accepted);
+    siInvite(1, $user, 'before@khach.example.com', $line->copy()->subSecond(), $accepted);
+    siInvite(1, $user, 'waiting@khach.example.com');
+    siInvite(2, $user, 'withdrawn@khach.example.com', now(), ['revoked_at' => now()]);
+    siInvite(2, $colleague, 'by-lan@khach.example.com', now(), $accepted);
+    $token = siMoved($user);
+
+    $use = function () use ($token, $here): void {
+        expect(app(EmailChangeReversals::class)->use($token)?->outcome)->toBe(EmailReversalOutcome::Restored)
+            ->and(app(CurrentSite::class)->hasId() ? app(CurrentSite::class)->id() : null)->toBe($here)
+            ->and((string) DB::scalar("select current_setting('app.current_site_id', true)"))->toBe((string) $here);
+    };
+    $here === null ? $use() : app(Tenancy::class)->enter($here, $use);
+
+    $row = AuditLog::query()->where('action', 'identity.email.reversed')->sole();
+    expect($row->site_id)->toBe($here)
+        ->and($row->meta)->toMatchArray(['website_invitations_accepted' => 3, 'staff_invitations_accepted' => 0])
+        ->not->toHaveKey('website_invitations_accepted_partial');
+})->with(['on the console' => [null], 'on a website' => [1]]);
+
+it('takes the account back though the accepted invitations cannot be counted, and says that number is not known', function (?int $here, string $count, string $unknown): void {
+    Exceptions::fake();
+    $user = siPerson('quan', 1, 2);
+    siInvite(2, $user, 'b@khach.example.com', now(), ['accepted_at' => now()]);
+    $token = siMoved($user);
+    $met = lockConflictOnce($count);
+
+    $use = function () use ($token, $here): void {
+        expect(app(EmailChangeReversals::class)->use($token)?->outcome)->toBe(EmailReversalOutcome::Restored)
+            ->and(app(CurrentSite::class)->hasId() ? app(CurrentSite::class)->id() : null)->toBe($here)
+            ->and((string) DB::scalar("select current_setting('app.current_site_id', true)"))->toBe((string) $here);
+    };
+    $here === null ? $use() : app(Tenancy::class)->enter($here, $use);
+
+    $row = AuditLog::query()->where('action', 'identity.email.reversed')->sole();
+    expect($met())->toBeTrue()
+        ->and($user->fresh()->email)->toBe('quan@sentinv.example.com')
+        ->and($row->site_id)->toBe($here)
+        ->and($row->meta)->toMatchArray([
+            'website_invitations_accepted' => 1, 'staff_invitations_accepted' => 0, $unknown => null,
+        ]);
+    Exceptions::assertReported(DeadlockException::class);
+})->with(['on the console' => [null], 'on a website' => [1]])->with([
+    'of websites' => ['select count(*) as "aggregate" from "invitations"', 'website_invitations_accepted'],
+    'of the staff' => ['select count(*) as "aggregate" from "platform_invitations"', 'staff_invitations_accepted'],
+]);
+
+it('takes nothing back when the connection is lost while the accepted invitations are counted', function (string $count): void {
+    $user = siPerson('quan', 1);
+    $token = siMoved($user);
+    $before = $user->fresh()->only(['email', 'password']);
+    $met = connectionLostOnce($count);
+
+    // going on would save the rest statement by statement, and say the account is back
+    expect(fn () => app(EmailChangeReversals::class)->use($token))->toThrow(PDOException::class)
+        ->and($met())->toBeTrue()
+        ->and($user->fresh()->only(['email', 'password']))->toBe($before)
+        ->and(AuditLog::query()->where('action', 'identity.email.reversed')->exists())->toBeFalse()
+        // the link still works
+        ->and(app(EmailChangeReversals::class)->use($token)?->outcome)->toBe(EmailReversalOutcome::Restored);
+})->with([
+    'of websites' => ['select count(*) as "aggregate" from "invitations"'],
+    'of the staff' => ['select count(*) as "aggregate" from "platform_invitations"'],
+]);
+
 // ── what it costs ───────────────────────────────────────────────────────────────────────
 it('asks a fixed number of statements a website, and stops at the most it reads', function (): void {
     $user = siPerson('quan', 1);
@@ -874,4 +973,78 @@ it('asks a fixed number of statements a website, and stops at the most it reads'
 
     siJoinMore($user, 1, SentInvitations::SITES + 5);
     expect($list())->toBe(3 + SentInvitations::SITES * $each + 2);
+});
+
+it('counts the accepted ones with a fixed number of statements a website, stops at the most it reads, and says there may be more', function (): void {
+    $user = siPerson('quan', 1);
+    $cost = function () use ($user): int {
+        $token = siMoved($user->fresh());
+
+        return countQueries(fn () => app(EmailChangeReversals::class)->use($token));
+    };
+    $partial = fn (): bool => AuditLog::query()->where('action', 'identity.email.reversed')->orderByDesc('id')->firstOrFail()->meta['website_invitations_accepted_partial'] ?? false;
+
+    $one = $cost();
+    foreach (range(1, 3) as $i) {
+        siInvite(1, $user, $i.'@khach.example.com', now(), ['accepted_at' => now()]);
+    }
+    expect($cost())->toBe($one);
+
+    // the website's context, the check of it that tests always make, the count
+    siJoinMore($user, 1, SentInvitations::SITES - 1);
+    $most = $cost();
+    expect($most)->toBe($one + (SentInvitations::SITES - 1) * 3)->and($partial())->toBeFalse();
+
+    siJoinMore($user, 1, 5);
+    expect($cost())->toBe($most)->and($partial())->toBeTrue();
+});
+
+it('sends no invitation to a website for a session whose account is taken back at that very moment', function (): void {
+    $user = siInviter();
+    $token = siMoved($user);
+    $signedIn = $user->fresh();
+
+    app(Tenancy::class)->enter(1, function () use ($signedIn, $token): void {
+        $came = justBeforeMemberLock(fn () => app(EmailChangeReversals::class)->use($token));
+
+        expect(fn () => siSends($signedIn, 'moi@example.test'))->toThrow(PasswordReplaced::class)
+            ->and($came())->toBeTrue()
+            ->and(AuditLog::query()->where('action', 'identity.email.reversed')->count())->toBe(1)
+            ->and(Invitation::query()->count())->toBe(0)
+            ->and(AuditLog::query()->where('action', 'rbac.invitation.sent')->exists())->toBeFalse();
+    });
+});
+
+it('waits for an invitation the account is sending to a website at that moment, which its owner may then withdraw', function (): void {
+    $user = siInviter();
+    $token = siMoved($user);
+    $default = DB::getDefaultConnection();
+    $sending = DB::connection('pgsql_admin');
+    $waitedIn = null;
+
+    // PHP runs one statement at a time: the invitation stays open on a second connection meanwhile
+    $sending->beginTransaction();
+    try {
+        DB::setDefaultConnection('pgsql_admin');
+        app(Tenancy::class)->enter(1, fn () => siSends(User::query()->findOrFail($user->id), 'moi@example.test'));
+        DB::setDefaultConnection($default);
+        try {
+            DB::transaction(function () use ($token): void {
+                DB::statement("set local lock_timeout = '300ms'");
+                app(EmailChangeReversals::class)->use($token);
+            });
+        } catch (QueryException $e) {
+            $waitedIn = [$e->getCode(), preg_match('/^select \* from "users" where .* for update$/', $e->getSql())];
+        }
+        $sending->commit();
+    } finally {
+        DB::setDefaultConnection($default);
+        $sending->transactionLevel() > 0 && $sending->rollBack();
+    }
+
+    // it waited in its first lock, holding nothing the invitation could still need
+    expect($waitedIn)->toBe(['55P03', 1])
+        ->and(app(EmailChangeReversals::class)->use($token)?->outcome)->toBe(EmailReversalOutcome::Restored)
+        ->and(app(Tenancy::class)->enter(1, fn (): array => app(WithdrawSentInvitation::class)
+            ->open($user, EmailChangeReversals::doubtfulSince(now()))->pluck('email')->all()))->toBe(['moi@example.test']);
 });

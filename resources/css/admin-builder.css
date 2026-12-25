@@ -75,6 +75,26 @@ html.pb-lock body {
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
+
+    & .pb-ib {
+        color: var(--color-primary-text);
+
+        /* a save on its way: seen as waiting, with no answer to the pointer */
+        &:disabled {
+            opacity: 0.6;
+            pointer-events: none;
+        }
+    }
+}
+
+/* the page's name alone, «Chỉnh», and «Lưu & thu nhỏ» in «⋯»: phones only */
+.pb-ctx__s,
+.pb-props-s,
+.pb-status__s,
+.pb-status__i,
+.pb-mi.pb-mi--svr,
+.pb-menu__sep.pb-menu__sep--svr {
+    display: none;
 }
 
 /* ---- top bar (27:413) -------------------------------------------------------------------- */
@@ -139,16 +159,20 @@ html.pb-lock body {
     gap: 8px;
 }
 
+/* the language of this version, beside «Đang sửa trang …» (board 27 .pb3-ctxlang) */
 .pb-lang {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 2px 10px;
+    gap: 4px;
+    margin-inline-start: 8px;
+    padding: 1px 8px;
     border-radius: 999px;
-    border: 1px solid var(--color-border);
+    border: 1px solid color-mix(in srgb, var(--color-primary-text) 30%, transparent);
     background: var(--color-surface);
     font-size: var(--text-caption);
-    color: var(--color-text-muted);
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--color-primary-text);
     cursor: default;
 }
 
@@ -1566,6 +1590,10 @@ body.sorting .pb-rows__end {
     margin-inline-start: auto;
 }
 
+.pb-desel__t {
+    display: none;
+}
+
 .pb-sel__n {
     flex: 1 1 0;
     min-width: 0;
@@ -2118,32 +2146,6 @@ body.sorting .pb-rows__end {
     }
 }
 
-/* ---- the three-button «Còn thay đổi chưa lưu» (SweetAlert2, board 27:971): «Ở lại» and «Thoát không
-   lưu» as outlines, the second in the danger colour; stacked on a phone ------------------------- */
-.bs-swal-out {
-    border: 1px solid var(--color-border-input); /* a control's edge: 3:1 (WCAG 1.4.11) */
-    color: var(--color-text);
-}
-
-.bs-swal-out--danger {
-    border-color: var(--color-danger-text);
-    color: var(--color-danger-text);
-}
-
-@media (max-width: 480px) {
-    .bs-swal-stack {
-        flex-direction: column;
-        align-items: stretch;
-        width: 100%;
-        padding: 0 1.25em;
-        box-sizing: border-box;
-
-        & > button {
-            margin: 0.3125em 0;
-        }
-    }
-}
-
 /* ---- 1023px and below: panels become drawers (27:1300) ----------------------------------- */
 @media (max-width: 1023px) {
     .pb-title {
@@ -2220,6 +2222,31 @@ body.sorting .pb-rows__end {
         padding: 0;
     }
 
+    /* with large words the two buttons go under the block's name instead of breaking it */
+    .pb-sel {
+        flex-wrap: wrap;
+    }
+
+    .pb-sel__n {
+        flex-basis: 7em;
+    }
+
+    .pb-ib.pb-desel {
+        padding: 0 10px;
+        font-size: calc(0.75rem + var(--user-text-boost));
+        color: var(--color-text-strong);
+    }
+
+    .pb-desel__x {
+        display: none;
+    }
+
+    .pb-desel__t {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+    }
+
     .pb-center {
         padding: 10px 12px 12px;
     }
@@ -2232,18 +2259,222 @@ body.sorting .pb-rows__end {
     }
 }
 
-/* «Thuộc tính» says «Chỉnh» on the narrowest phones */
-.pb-props-s {
-    display: none;
+/* the head on a phone (board 27): three rows at most. «Đang sửa …» with «Thu nhỏ»; «Soạn thảo | Trình dựng»
+   with the main button; then the tools. The sentences leave the eye and are still read */
+@media (max-width: 640px) {
+    .pb-ctx {
+        flex-wrap: nowrap;
+        gap: 6px 8px;
+        padding: 6px 10px;
+    }
+
+    .pb-ctx__t {
+        flex: 1 1 0;
+    }
+
+    .pb-ctx__a {
+        flex: 0 0 auto;
+        flex-wrap: nowrap;
+
+        & [data-pb-save-shrink] {
+            display: none;
+        }
+    }
+
+    .pb-ctx__l,
+    .pb-ctx__n {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+    }
+
+    .pb-ctx__s {
+        display: inline;
+        overflow-wrap: anywhere;
+    }
+
+    .pb-mi.pb-mi--svr {
+        display: flex;
+
+        &[aria-disabled='true'] {
+            opacity: 0.6;
+            cursor: progress;
+        }
+    }
+
+    .pb-menu__sep.pb-menu__sep--svr {
+        display: block;
+    }
+
+    /* the rows are made by `order`: the keyboard follows what is seen where the browser can */
+    .pb-tb {
+        column-gap: 8px;
+        padding-inline: 10px;
+        reading-flow: flex-visual;
+
+        &::after {
+            content: '';
+            order: 4;
+            flex-basis: 100%;
+            height: 0;
+        }
+    }
+
+    .pb-title,
+    .pb-tbc {
+        display: none;
+    }
+
+    .pb-modeseg {
+        order: 2;
+        margin-left: 0;
+    }
+
+    .pb-tbr {
+        display: contents;
+    }
+
+    .pb-main-b {
+        order: 3;
+        margin-inline-start: auto;
+    }
+
+    .pb-dbtns,
+    .pb-hist,
+    .pb-status,
+    .pb-morew {
+        order: 5;
+    }
+
+    .pb-hist {
+        gap: 8px;
+    }
+
+    .pb-dbtns > .pb-ib {
+        padding-inline: 8px;
+    }
+
+    /* its sign and its short words; the whole line is in the title and read out. Words that do not fit
+       whole beside the sign wrap to a second line, which is out of sight: the sign alone, never a part of a
+       word. Pressed to try again when it failed: never narrower than a finger */
+    .pb-status {
+        position: relative;
+        flex: 1 1 0;
+        flex-wrap: wrap;
+        min-width: 32px;
+        height: var(--spacing-control);
+        padding: 0;
+        overflow: clip;
+
+        /* as tall as the button, so the second line starts under it; in the middle when alone */
+        & > .pb-dot {
+            margin: calc(var(--spacing-control) / 2 - 4px) auto;
+        }
+
+        &:is([data-s='dirty'], [data-s='auto']) > .pb-dot {
+            border: 2px solid var(--color-warning-text);
+            background: none;
+        }
+
+        &:is([data-s='error'], [data-s='offline']) > .pb-dot {
+            display: none;
+        }
+
+        &[data-s='error'] > .pb-status__i--error,
+        &[data-s='offline'] > .pb-status__i--offline {
+            display: block;
+            width: calc(1rem + var(--user-text-boost) * 0.5);
+            height: var(--spacing-control);
+            flex-shrink: 0;
+            margin-inline: auto;
+        }
+    }
+
+    .pb-status__t {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+    }
+
+    .pb-status__s {
+        display: block;
+        flex: 1 0 auto;
+        text-align: start;
+        white-space: nowrap;
+    }
 }
 
-@media (max-width: 400px) {
+/* most phones: closer together, the square tools narrower and «Thuộc tính» says «Chỉnh», so the save state's
+   words fit beside them */
+@media (max-width: 480px) {
+    .pb-tb,
+    .pb-dbtns,
+    .pb-hist {
+        column-gap: 4px;
+    }
+
+    .pb-dbtns > .pb-ib {
+        padding-inline: 6px;
+    }
+
+    .pb-status {
+        gap: 4px;
+    }
+
+    .pb-hist > .pb-ib,
+    .pb-morew > .pb-ib {
+        min-width: 36px;
+    }
+
     .pb-props-l {
         display: none;
     }
 
     .pb-props-s {
         display: inline;
+    }
+}
+
+/* narrow phones: «Khối» and «Chỉnh» by their words alone, so the tools keep to one row */
+@media (max-width: 374.98px) {
+    .pb-dbtns svg {
+        display: none;
+    }
+}
+
+/* the narrowest phones: the two modes and the main button by their words alone, so they share a row whatever
+   the main button says; the save state is its sign */
+@media (max-width: 359.98px) {
+    .pb-modeseg svg,
+    .pb-main-b svg,
+    .pb-status__s {
+        display: none;
+    }
+}
+
+/* a phone on its side: the website's name, the line under it and the bar's note leave the eye */
+@media (max-height: 480px) and (max-width: 1023px) {
+    .pb-title__h,
+    .pb-title__s {
+        display: none;
+    }
+
+    .pb-ctx__n {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
     }
 }
 

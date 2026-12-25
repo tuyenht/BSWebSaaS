@@ -146,7 +146,7 @@ final class Show extends Component
             $over = ($row['state'] ?? '') === 'over';
             $this->say(PromotionText::say($over ? 'toast_approved_over' : 'toast_approved', [
                 'name' => $row['name'] ?? '', 'date' => ($row['starts_at'] ?? null) === null ? '' : PromotionText::day($row['starts_at']),
-            ]), $over ? 'warning' : 'success');
+            ]), $over ? 'warn' : 'success');
         });
     }
 

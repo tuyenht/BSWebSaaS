@@ -4,21 +4,18 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Http\Controllers;
 
-use App\Modules\Admin\Errors\ExportAlreadyRunning;
 use App\Modules\Admin\Support\AuditCsvExport;
 use App\Modules\Admin\Support\AuditLogFilter;
+use App\Modules\Admin\Support\Export\ConsoleDownload;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
-use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
-use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
@@ -36,16 +33,7 @@ use Throwable;
  * the file is whole and which download it closes (the first row's ulid, so the two can be paired);
  * that one is best effort, as the leads file's closing row is.
  *
- * Only the console's own page may ask for the file, since asking writes an audit row and starts a
- * long read: a link another website shows (or opens unseen) is refused with the plain 403 page
- * before anything is written. As the form endpoint's check (FormSubmissionController), the browser's
- * `Sec-Fetch-Site` decides: `cross-site` refuses, and so does `same-site` (a sibling host under the
- * same base; the console is one host, and a top-level link sends no Origin to tell which sibling);
- * `same-origin` (the screen's own button, a plain link on the console's page) and `none` (an
- * address the person typed or bookmarked) pass. A browser too old to send that header is taken
- * more strictly than the form takes it: its Origin, or else its Referer, must name the console's
- * host (the console sends its address under the strict-origin-when-cross-origin policy that
- * AddSecurityHeaders sets), and neither header present refuses.
+ * Only the console's own page may ask for the file (ConsoleDownload::askedFromPage).
  *
  * One download at a time per person: a lock named by the member's ulid, taken before the audit row
  * and let go when the file ends (or when its audit row cannot be written). A second ask while one
@@ -70,7 +58,7 @@ final class AuditExportController
     public const string SITE_FINISHED = 'activity.export_finished';
 
     /** How long the one-at-a-time lock lasts at most: the file's own time cap and a minute more. */
-    public const int LOCK_SECONDS = AuditCsvExport::MAX_SECONDS + 60;
+    public const int LOCK_SECONDS = ConsoleDownload::LOCK_SECONDS;
 
     /** The lock's name: the member's ulid, never their database id. */
     public static function lockKey(User $user): string
@@ -101,15 +89,8 @@ final class AuditExportController
     {
         $support->forbid();
         // asked from anywhere but the console's own page: refused before anything is written
-        // a HEAD request would take the lock and write the opening row, yet never run the stream that
-        // releases the one and closes the other
-        abort_unless($request->isMethod('GET'), 405);
-        abort_unless(self::fromConsole($request), 403);
-
-        $lock = Cache::lock(self::lockKey($user), self::LOCK_SECONDS);
-        if (! $lock->get()) {
-            throw new ExportAlreadyRunning($siteId === null ? 'admin.audit.export_busy' : 'admin.activity.export_busy');
-        }
+        ConsoleDownload::askedFromPage($request);
+        $lock = ConsoleDownload::lock(self::lockKey($user), $siteId === null ? 'admin.audit.export_busy' : 'admin.activity.export_busy');
 
         $filter = AuditLogFilter::fromRequest($request);
         if ($siteId !== null) {
@@ -137,84 +118,21 @@ final class AuditExportController
             throw $e;
         }
 
-        $locale = app()->getLocale();
-
-        return new StreamedResponse(function () use ($export, $tenancy, $filter, $siteId, $until, $own, $lock, $locale): void {
-            // A big log takes longer than a page: no time limit while this file is written (the
-            // worker's own limit is put back afterwards, since an Octane worker sets it once when it
-            // starts), and the writer is not stopped when the browser goes away, so it can see that
-            // and say so in the closing audit row.
-            $limit = (int) ini_get('max_execution_time');
-            set_time_limit(0);
-            $ignored = ignore_user_abort(true);
-            $out = fopen('php://output', 'wb');
-            $written = 0;
-            $complete = false;
-            $before = app()->getLocale();
-            // the file is in the language the member reads the screen in
-            app()->setLocale($locale);
-            try {
-                if ($out === false) {
-                    return;
+        return ConsoleDownload::stream(
+            $lock,
+            AuditCsvExport::fileName($time, $siteId !== null),
+            function ($out, int &$written) use ($export, $filter, $until, $own): bool {
+                return $export->write($filter, $until, $own, $out, $written);
+            },
+            $export->unfinished(...),
+            function (int $written, bool $complete) use ($tenancy, $siteId, $own): void {
+                $meta = ['meta' => ['rows' => $written, 'complete' => $complete, 'export' => $own]];
+                if ($siteId === null) {
+                    Audit::record(self::FINISHED, $meta);
+                } else {
+                    $tenancy->enter($siteId, fn () => Audit::record(self::SITE_FINISHED, $meta));
                 }
-                try {
-                    $complete = $export->write($filter, $until, $own, $out, $written);
-                } catch (Throwable $e) {
-                    // a search no index serves gives up at the list's time limit, as on the screen
-                    if (! ($e instanceof QueryException && BoundedRead::timedOut($e))) {
-                        report($e);
-                    }
-                    // the browser already holds part of the file: its last line says it is not whole
-                    $export->unfinished($out);
-                }
-            } finally {
-                if ($out !== false) {
-                    fclose($out);
-                }
-                try {
-                    $meta = ['meta' => ['rows' => $written, 'complete' => $complete, 'export' => $own]];
-                    if ($siteId === null) {
-                        Audit::record(self::FINISHED, $meta);
-                    } else {
-                        $tenancy->enter($siteId, fn () => Audit::record(self::SITE_FINISHED, $meta));
-                    }
-                } finally {
-                    $lock->release();
-                    app()->setLocale($before);
-                    ignore_user_abort((bool) $ignored);
-                    set_time_limit($limit);
-                }
-            }
-        }, 200, [
-            'Content-Type' => 'text/csv; charset=UTF-16LE',
-            'Content-Disposition' => 'attachment; filename="'.AuditCsvExport::fileName($time, $siteId !== null).'"',
-            'X-Content-Type-Options' => 'nosniff',
-            'Cache-Control' => 'no-store, private',
-        ]);
-    }
-
-    /**
-     * Whether the log's own page asked: `Sec-Fetch-Site` same-origin or none; with no such
-     * header (an old browser), an Origin, else a Referer, on the same host.
-     */
-    private static function fromConsole(Request $request): bool
-    {
-        $fetchSite = strtolower(trim((string) $request->headers->get('Sec-Fetch-Site')));
-        if ($fetchSite !== '') {
-            return in_array($fetchSite, ['same-origin', 'none'], true);
-        }
-        $origin = trim((string) $request->headers->get('Origin'));
-        $from = $origin !== '' ? $origin : trim((string) $request->headers->get('Referer'));
-        $parts = $from === '' ? false : parse_url($from);
-        if (! is_array($parts) || ! isset($parts['scheme'], $parts['host'])) {
-            return false;
-        }
-        $scheme = strtolower($parts['scheme']);
-        $port = $parts['port'] ?? ($scheme === 'https' ? 443 : 80);
-
-        // the whole origin must match: scheme, host and port, not the host alone
-        return $scheme === strtolower($request->getScheme())
-            && strcasecmp(rtrim($parts['host'], '.'), rtrim($request->getHost(), '.')) === 0
-            && (int) $port === (int) $request->getPort();
+            },
+        );
     }
 }

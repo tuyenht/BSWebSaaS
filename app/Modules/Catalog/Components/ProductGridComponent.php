@@ -11,6 +11,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Contracts\Component;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Entitlement\PlanWrites;
+use App\Modules\Theme\Components\DrawsPickedList;
 use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use Illuminate\Database\Eloquent\Builder;
@@ -28,7 +29,7 @@ use Illuminate\Support\Collection;
  * What a card shows of price and stock, and whether a product out of stock is listed, is CatalogMode's
  * answer, resolved per render (this object is registered once and outlives the request).
  */
-final readonly class ProductGridComponent implements Component
+final readonly class ProductGridComponent implements Component, DrawsPickedList
 {
     /** Cards display ~480px wide; 640 (next Worker-whitelist width) keeps them crisp on retina. */
     private const int CARD_WIDTH = 640;
@@ -176,6 +177,32 @@ final readonly class ProductGridComponent implements Component
         }
 
         return $offer['price'] === '' && $offer['state'] === null && ! isset($offer['off']) ? null : $offer;
+    }
+
+    /**
+     * How many products the block draws with these props (its limit at most), for the builder's panel
+     * to say what the list is. The ids only, of the same products as data().
+     *
+     * @param  array<string, mixed>  $props
+     */
+    public function listCount(array $props): int
+    {
+        $source = SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES);
+        $keys = $source === 'picked' ? self::keys($props['product_keys'] ?? null) : [];
+        $limit = $source === 'picked' ? max(1, count($keys)) : SectionProps::clampInt($props, 'limit', ListDisplay::LIMIT_MIN, ListDisplay::LIMIT_MAX, 6);
+        $query = $this->products($props, $source, $keys);
+
+        return count($query->limit($limit)->pluck($query->getModel()->getQualifiedKeyName())->all());
+    }
+
+    public function pickedKeys(mixed $saved): array
+    {
+        return self::keys($saved);
+    }
+
+    public function drawnKeys(array $keys): array
+    {
+        return $keys === [] ? [] : Cast::strings($this->products([], 'picked', $keys)->pluck('ulid')->all());
     }
 
     /**

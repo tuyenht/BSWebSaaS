@@ -10,6 +10,7 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Policies\CustomerBillingPolicy;
 use App\Modules\Billing\Support\CustomerBilling;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Notifications\Messages\SiteNotice;
@@ -101,7 +102,7 @@ final readonly class AskToUpgrade
                 return ['sent' => false, 'say' => self::words('nobody')];
             }
 
-            $facts = self::facts($asker, $featureKey);
+            $facts = $this->facts($asker, $featureKey);
             Notification::send($bell, new SiteNotice(self::KIND, $facts));
             Audit::recordOrFail(self::ACTION, [
                 'site_id' => $this->site->id(),
@@ -113,7 +114,7 @@ final readonly class AskToUpgrade
             ]);
             $readers = $this->openingPlanPage($mail);
             foreach ($mail as $user) {
-                (new UpgradeRequestedNotification($facts['actor'], $featureKey, $readers->contains($user)))->forCurrentSite()->tellAfterCommit($user);
+                (new UpgradeRequestedNotification($facts, $featureKey, $readers->contains($user)))->forCurrentSite()->tellAfterCommit($user);
             }
 
             return ['sent' => true, 'say' => self::words('sent')];
@@ -248,14 +249,14 @@ final readonly class AskToUpgrade
     }
 
     /**
-     * What the notice keeps: the name as the member wrote it (empty reads «(không tên)», never their
-     * e-mail) and the feature's key, both worded for each reader (NoticeWords).
+     * What the notice keeps: who asks, by the rule for every notice (never their e-mail), and the feature's
+     * key, both worded for each reader (NoticeWords).
      *
-     * @return array{actor: string, requester: string, feature_key: string}
+     * @return array{by_platform: bool|null, actor?: string, requester: string, feature_key: string}
      */
-    private static function facts(User $asker, string $featureKey): array
+    private function facts(User $asker, string $featureKey): array
     {
-        return ['actor' => trim(Cast::string($asker->name)), 'requester' => Cast::string($asker->ulid), 'feature_key' => $featureKey];
+        return [...SitePersonName::actorFacts($asker, $this->site->id()), 'requester' => Cast::string($asker->ulid), 'feature_key' => $featureKey];
     }
 
     /** @param  array<string, string|int>  $facts */
