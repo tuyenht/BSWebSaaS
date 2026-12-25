@@ -140,9 +140,11 @@ if (nonce && window.parent !== window && error) {
                 el.style.minHeight = Math.max(44 * inv, strip) + 'px';
                 continue;
             }
-            const own = Number.parseFloat(window.getComputedStyle(el).marginTop) || 0;
+            // a first block the website pulls up lies under what is above it here (the page's title, the
+            // header): its name would cover their words
+            const own = Math.max(first ? 0 : -Infinity, Number.parseFloat(window.getComputedStyle(el).marginTop) || 0);
             el.style.marginTop = own + strip + 'px';
-            // a first block the website pulls up over its header: the name stays under the header
+            // a header drawn over the page's top
             const head = first ? document.querySelector('.site-header, .sf-header')?.getBoundingClientRect() : null;
             const over = head && head.height > 0 ? head.bottom - (el.getBoundingClientRect().top - strip) : 0;
             if (over > 0) {

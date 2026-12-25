@@ -3018,15 +3018,16 @@ test('each named block has a room for its name above it, on its own margin, as t
     const f = await bridge(t, [], { html: '<header class="site-header"></header><main><section data-pb-i="0" style="margin-top: -40px">a</section><section data-pb-i="1" style="margin-top: 10px">b</section><section data-pb-i="1">b2</section><section data-pb-i="2">c</section><div data-pb-i="3" data-pb-empty="draft"></div></main>' });
     const els = Array.from(f.doc.querySelectorAll('[data-pb-i]'));
     const margins = () => els.map((el) => el.style.marginTop);
-    // before the editor's first word every place has one, so the page is not moved once more under its reader
-    assert.deepEqual(margins(), ['-4px', '46px', '', '36px', '']);
+    // before the editor's first word every place has one, so the page is not moved once more under its reader;
+    // the first block is not pulled up over the page's title here
+    assert.deepEqual(margins(), ['36px', '46px', '', '36px', '']);
     const init = { type: 'init', names: ['A', 'B', null, 'D'], say: SAY };
     f.tell(init);
-    assert.deepEqual(margins(), ['-4px', '46px', '', '', ''], 'written text has no name, a shared block one for all its blocks');
+    assert.deepEqual(margins(), ['36px', '46px', '', '', ''], 'written text has no name, a shared block one for all its blocks');
     assert.equal(els[4].style.minHeight, '44px', 'a block that shows nothing is a line of its own, its name in it');
     assert.equal(f.doc.querySelectorAll('main > *').length, 6, 'nothing is put between two blocks (the room after the last is the one of «Thêm khối»)');
     f.tell({ type: 'scale', s: 0.5 });
-    assert.deepEqual(margins(), ['32px', '82px', '', '', '']);
+    assert.deepEqual(margins(), ['72px', '82px', '', '', '']);
     assert.equal(els[4].style.minHeight, '88px');
     f.tell({ ...init, boost: 16 });
     assert.equal(margins()[1], `${10 + 1.4 * 28 * 2}px`, 'larger words, a taller strip');
