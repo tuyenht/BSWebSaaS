@@ -52,10 +52,11 @@
         @php
             $full = $limit > 0 && ! $overview->allowsOneMore($limit);
             $addLocked = $full || $locked;
+            $kept = $limit > 0 ? $overview->keptBeside()?->name : null;
         @endphp
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3" data-jump="add-domain">
             <h2 id="tm-h-list" data-guide="list-head" class="m-0 min-w-0 flex-[1_1_13.75rem] text-[calc(1rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.domains_card_title') }}</h2>
-            <span class="text-small text-text-muted">{{ $limit === 0 ? __('admin.domains_none_in_plan') : __('admin.domains_used', ['u' => $overview->used, 'l' => $limit]) }}</span>
+            <span class="text-small text-text-muted">{{ $limit === 0 ? __('admin.domains_none_in_plan') : __($overview->used >= $limit && ! $full ? 'admin.domains_used_one_more' : 'admin.domains_used', ['u' => $overview->used, 'l' => $limit]) }}</span>
             @if ($manage && $limit > 0 && ! $inFrame)
                 <x-bs-admin::button wire:click="openAdd" data-jump-focus class="@max-[37.4999rem]:w-full"
                     :aria-disabled="$addLocked ? 'true' : null" :aria-describedby="$full ? 'tm-lim-why' : null">
@@ -125,6 +126,9 @@
                     @endif
                     @if ($g->platform)
                         <x-bs-admin::status-pill status="domain-platform">{{ __('admin.domains_chip_platform') }}</x-bs-admin::status-pill>
+                    @endif
+                    @if ($g->name === $kept)
+                        <x-bs-admin::status-pill status="domain-kept">{{ __('admin.domains_chip_kept') }}</x-bs-admin::status-pill>
                     @endif
                     <span wire:loading.remove wire:target="check({{ Js::from($g->name) }})" class="contents">
                         @if ($checking)
