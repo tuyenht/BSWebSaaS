@@ -246,6 +246,9 @@
                         .(\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES) !== 'picked'
                             && \App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'sort', \App\Modules\Theme\Components\SectionProps::PRODUCT_SORTS) === 'oldest' ? '_oldest' : ''))
                     : ''])
+            @if ($block['type'] === 'about' && $prop === 'image_url' && ! in_array($block['props'][$prop] ?? null, [null, '', 0], true))
+                @include('admin::livewire.entries.partials.builder.picture-frame')
+            @endif
         @endif
         @endif
     @endforeach

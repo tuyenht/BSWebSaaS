@@ -41,6 +41,11 @@ final class LookRows
     /** How dark the layer over a page title band's photo can be made, in percent (board 27). */
     private const array DARKNESS = [55, 60, 70, 80];
 
+    /** Choices drawn as buttons in the picture's own box on «Nội dung», written like a choice of «Trình bày». */
+    private const array FRAME = [
+        'about' => ['image_ratio', 'image_corner'],
+    ];
+
     /** The settings of a row that scrolls. */
     private const array SCROLLING = ['autoplay', 'arrows', 'advance', 'loop'];
 
@@ -65,6 +70,31 @@ final class LookRows
         );
     }
 
+    /** Whether this prop is one of the choices of the picture's box (builder/picture-frame). */
+    public static function framed(string $type, string $prop): bool
+    {
+        return in_array($prop, self::FRAME[$type] ?? [], true);
+    }
+
+    /**
+     * The rows of the picture's box, in its order.
+     *
+     * @param  array<array-key, mixed>  $schema  the kind's fields
+     * @param  array<array-key, mixed>  $props
+     * @return list<Row>
+     */
+    public static function frame(string $type, array $schema, array $props): array
+    {
+        $rows = [];
+        foreach (self::FRAME[$type] ?? [] as $prop) {
+            if (is_array($schema[$prop] ?? null)) {
+                $rows[] = self::row($prop, $schema[$prop], $props);
+            }
+        }
+
+        return $rows;
+    }
+
     /**
      * What the block keeps for a choice made here, or null for one that is not offered: the word itself,
      * and a number for the darkness of a page title band.
@@ -73,7 +103,7 @@ final class LookRows
      */
     public static function kept(string $type, string $prop, array $spec, string $value): int|string|null
     {
-        if (! self::holds($type, $prop, $spec)) {
+        if (! self::holds($type, $prop, $spec) && ! self::framed($type, $prop)) {
             return null;
         }
         if (self::isDarkness($type, $prop)) {

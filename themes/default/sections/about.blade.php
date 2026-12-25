@@ -2,7 +2,9 @@
     About section. The about__image is the above-fold LCP candidate on inner pages (gioi-thieu,
     home scroll-area): as the page's first image it gets loading="eager" and fetchpriority="high".
     Its frame (about__media) reserves the space of a cut-to-fit photo; a portrait photo shown whole
-    reserves it by its stored width/height (no CLS). alt is the section heading. A portrait photo
+    reserves it by its stored width/height (no CLS). A chosen shape (`image_ratio`) is held by the photo
+    itself at every width, cut to fit, a portrait one too. alt is the library's description of the picture
+    in the page's language, else the section heading. A portrait photo
     links to itself with a "tap to enlarge" line: the photo viewer (sf-viewer.js) opens it, or the
     plain link does without script.
 
@@ -11,7 +13,8 @@
     paragraphs of a block saved before it, each printed escaped. The showcase look puts a rule
     under the heading and ends in a dark pill button
     with an arrow (a file to download gets an outlined button with the download glyph instead). `bg`
-    (none, surface, tint) paints a band behind the block. The photo focus is a fixed class from a lookup table, never the saved string.
+    (none, surface, tint) paints a band behind the block. The photo focus, shape and corners are fixed classes from
+    lookup tables, never the saved strings.
 --}}
 @php
     $sfVariant = \App\Modules\Theme\Components\SectionProps::choice($props, 'variant', \App\Modules\Theme\Components\SectionProps::ABOUT_VARIANTS);
@@ -39,9 +42,15 @@
     $sfSrc = is_string($props['image_url'] ?? null) && $props['image_url'] !== '' ? $props['image_url'] : null;
     $sfSize = $sfSrc !== null ? (($dims ?? [])[$sfSrc] ?? null) : null;
     $sfSize = is_array($sfSize) && ($sfSize[0] ?? 0) > 0 && ($sfSize[1] ?? 0) > 0 ? $sfSize : null;
-    $sfWhole = $sfSize !== null && $sfSize[1] > $sfSize[0];
+    $sfPortrait = $sfSize !== null && $sfSize[1] > $sfSize[0];
+    $sfRatio = \App\Modules\Theme\Components\SectionProps::choice($props, 'image_ratio', \App\Modules\Theme\Components\SectionProps::ABOUT_IMAGE_RATIOS);
+    $sfShape = ['4:3' => 4 / 3, '16:9' => 16 / 9, '1:1' => 1.0][$sfRatio] ?? null;
+    $sfWhole = $sfPortrait && $sfShape === null;
+    $sfFrame = ['4:3' => ' about__media--fit about__media--4x3', '16:9' => ' about__media--fit about__media--16x9', '1:1' => ' about__media--fit about__media--1x1'][$sfRatio] ?? '';
+    $sfFrame .= ['none' => ' about__media--square', 'round' => ' about__media--round'][\App\Modules\Theme\Components\SectionProps::choice($props, 'image_corner', \App\Modules\Theme\Components\SectionProps::ABOUT_IMAGE_CORNERS, 'soft')] ?? '';
     // A portrait photo opens larger: a link to itself (a safe link only), with a tap-to-enlarge line.
-    $sfZoom = $sfWhole ? \App\Modules\Shared\Support\SafeLink::href($sfSrc) : null;
+    $sfZoom = $sfPortrait ? \App\Modules\Shared\Support\SafeLink::href($sfSrc) : null;
+    $sfAlt = $sfSrc !== null ? (string) (($alts ?? [])[$sfSrc] ?? '') : '';
     // The files offered (server-built, keyed by the photo's address) and the width the frame draws them at.
     // A whole photo: its frame is at most 28rem with 0.5rem padding, and from 768px sits in the 2fr column
     // (.about--whole). A cut-to-fit photo: on a phone a 4:3 frame the full width less the section padding,
@@ -51,6 +60,12 @@
     $sfSizes = $sfWhole
         ? '(min-width:768px) min(27rem, calc((100vw - 6rem) * 0.4 - 1rem)), min(27rem, calc(100vw - 4rem))'
         : '(min-width:768px) 64rem, calc((100vw - 3rem) * 1.25)';
+    // A chosen shape: the frame is one of two equal columns (the full width on a phone), and a picture wider
+    // than it is drawn wider than the frame before it is cut.
+    if ($sfShape !== null) {
+        $sfOver = max(1, ($sfSize !== null ? $sfSize[0] / $sfSize[1] : 16 / 9) / $sfShape);   // no size stored: a wide photo
+        $sfSizes = sprintf('(min-width:1280px) %srem, (min-width:768px) calc((100vw - 6rem) * %s), calc((100vw - 3rem) * %s)', round(36.5 * $sfOver, 1), round($sfOver / 2, 2), round($sfOver, 2));
+    }
 @endphp
 @if ($sfBand !== 'none')
 <div class="about-band about-band--{{ $sfBand }}">
@@ -84,13 +99,13 @@
     </div>
     @if ($sfSrc !== null)
         {{-- A landscape photo fills a frame as tall as the text (cut to fit, 20–42rem, it stays in view while
-             the text scrolls); a portrait one is shown whole in a white frame. loading="eager" +
-             fetchpriority="high" when it is the page's first image (LCP). --}}
-        <div class="about__media{{ $sfWhole ? ' about__media--whole' : '' }}">
+             the text scrolls); a portrait one is shown whole in a white frame. A chosen shape replaces both.
+             loading="eager" + fetchpriority="high" when it is the page's first image (LCP). --}}
+        <div class="about__media{{ $sfWhole ? ' about__media--whole' : '' }}{{ $sfFrame }}">
             @if ($sfZoom !== null)<a class="about__zoom" href="{{ $sfZoom }}" data-sf-zoom="single">@endif<img class="about__image{{ $sfWhole ? '' : $sfFocus }}"
                  src="{{ $sfSrc }}"@if (! empty($sfSrcset)) srcset="{{ $sfSrcset }}" sizes="{{ $sfSizes }}"@endif
 
-                 alt="{{ $sfHeading }}"
+                 alt="{{ $sfAlt !== '' ? $sfAlt : $sfHeading }}"
                  width="{{ $sfSize[0] ?? 640 }}"
                  height="{{ $sfSize[1] ?? 480 }}"
                  loading="{{ ! empty($props['_high']) ? 'eager' : 'lazy' }}"@if (! empty($props['_high'])) fetchpriority="high"@else decoding="async" fetchpriority="low"@endif>

@@ -96,6 +96,9 @@ it('reaches every prop of every kind in exactly one place', function (): void {
         }
         $schema = $registry->schemaFor($type);
         $content = array_merge(...array_column(FieldGroups::build(['type' => $type, 'props' => ['variant' => 'news-cards']], $schema, 'vi'), 'places'), ...[[]]);
+        // the picture's box, under the picture on the same tab
+        $content = [...$content, ...bptProps(LookRows::frame($type, $schema, []))];
+        expect($content)->toBe(array_values(array_unique($content)), $type);
         // the states that offer every choice of the kind
         $look = [];
         foreach ([['icon-cards', 'slider'], ['card', 'slider'], ['zigzag', 'slider'], [null, 'slider'], [null, null]] as [$variant, $list]) {
@@ -462,5 +465,63 @@ it('asks the database nothing more for a page of many blocks with lists', functi
         };
         $count(1); // what is read once and kept is read here
         expect($count(12))->toBe($count(2));
+    });
+});
+
+it('draws the picture\'s box under a chosen picture and writes its buttons', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = bptOpen([['type' => 'about', 'props' => ['heading' => 'Về chúng tôi', 'image_url' => 1]]]);
+        $content = bptTab($c, 'content');
+
+        expect($content)->toContain('Tỉ lệ khung')->toContain('Bo góc ảnh')
+            ->toContain('Alt ảnh lấy tự động từ thư viện media (theo ngôn ngữ).')
+            ->not->toContain((string) __('entries.pb.pic_alt'))
+            ->toMatch('/setBlockChoice\(0, \'image_ratio\', \'auto\'\)" aria-pressed="true">Tự động</')
+            ->toMatch('/setBlockChoice\(0, \'image_ratio\', \'16:9\'\)" aria-pressed="false">16:9</')
+            ->toMatch('/setBlockChoice\(0, \'image_corner\', \'soft\'\)" aria-pressed="true">Mềm</')
+            ->not->toContain('wire:model="blocks.0.props.image_ratio"')
+            ->and(bptTab($c, 'look'))->not->toContain('image_ratio')->not->toContain('image_corner');
+
+        $c->call('setBlockChoice', 0, 'image_ratio', '1:1')->call('setBlockChoice', 0, 'image_corner', 'round')
+            ->call('setBlockChoice', 0, 'image_corner', 'oval');
+
+        expect($c->get('blocks.0.props'))->toMatchArray(['image_ratio' => '1:1', 'image_corner' => 'round'])
+            ->and(bptTab($c, 'content'))->toMatch('/setBlockChoice\(0, \'image_ratio\', \'1:1\'\)" aria-pressed="true"/');
+    });
+});
+
+it('says so when a saved shape is not one of the buttons', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = bptOpen([['type' => 'about', 'props' => ['heading' => 'Về chúng tôi', 'image_url' => 1, 'image_ratio' => '21:9']]]);
+
+        expect(bptTab($c, 'content'))->toContain((string) __('entries.pb.choice_unlisted'))
+            ->not->toMatch('/image_ratio\', \'[^\']+\'\)" aria-pressed="true"/');
+    });
+});
+
+it('hides the picture\'s box while no picture is chosen', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = bptOpen([['type' => 'about', 'props' => ['heading' => 'Về chúng tôi']]]);
+
+        expect($c->html())->not->toContain('image_ratio')->not->toContain('image_corner');
+    });
+});
+
+it('draws the picture\'s box in a shared block\'s form too', function (): void {
+    DB::connection('pgsql_admin')->table('site_modules')->insert([
+        'site_id' => 1, 'module_key' => 'blocks', 'enabled' => true, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    app(Tenancy::class)->enter(1, function (): void {
+        $user = User::factory()->create();
+        grantRole($user, 'bpt-library', ['entries.view', 'blocks.manage']);
+        $block = ContentBlock::query()->create(['key' => 'gioi-thieu', 'name' => 'Giới thiệu', 'region' => 'inline', 'status' => 'draft']);
+        ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => [
+            ['type' => 'about', 'props' => ['heading' => 'Về chúng tôi', 'image_url' => 1]],
+        ]]]);
+
+        Livewire::actingAs($user->fresh() ?? $user)->test(BlockEditor::class, ['ulid' => $block->ulid])->assertOk()
+            ->assertSeeHtml("setBlockChoice(0, 'image_ratio', '4:3')")
+            ->call('setBlockChoice', 0, 'image_ratio', '4:3')
+            ->assertSet('blocks.0.props.image_ratio', '4:3');
     });
 });

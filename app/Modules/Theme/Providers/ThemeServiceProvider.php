@@ -78,6 +78,8 @@ final class ThemeServiceProvider extends ServiceProvider
             'cta_url' => ['type' => 'url', 'action' => 'cta_label'],
             'variant' => ['type' => 'enum', 'options' => SectionProps::ABOUT_VARIANTS, 'default' => 'default'],
             'image_focus' => ['type' => 'enum', 'options' => SectionProps::ABOUT_IMAGE_FOCUS, 'default' => 'center'],
+            'image_ratio' => ['type' => 'enum', 'options' => SectionProps::ABOUT_IMAGE_RATIOS, 'default' => 'auto'],
+            'image_corner' => ['type' => 'enum', 'options' => SectionProps::ABOUT_IMAGE_CORNERS, 'default' => 'soft'],
             // Shortcut tiles under the text, typed buttons like the quick links.
             'links' => ['type' => 'list', 'max' => SectionProps::ABOUT_LINKS_MAX_ITEMS, 'of' => [
                 'icon' => ['type' => 'enum', 'options' => SectionProps::QUICK_LINK_ICONS, 'default' => 'link'],

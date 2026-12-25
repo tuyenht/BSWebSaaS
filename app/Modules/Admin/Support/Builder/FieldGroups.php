@@ -62,7 +62,8 @@ final class FieldGroups
      * Whether the content form draws this prop: not a look (StyleProps, the section heading's decoration
      * and alignment, list display: all on «Trình bày», board 27),
      * not a background video (kept as saved), not an article grid's old slug (its category is picked), not a
-     * tick of what a card shows (the panel's own group, LookRows::ticks; the form under a row has none).
+     * tick of what a card shows (the panel's own group, LookRows::ticks; the form under a row has none),
+     * not a choice of the picture's box (LookRows::framed: drawn under the picture).
      *
      * @param  array<array-key, mixed>  $spec
      */
@@ -70,7 +71,8 @@ final class FieldGroups
     {
         return ! in_array($spec['group'] ?? null, ['style', 'heading', 'display'], true)
             && ! in_array($spec['type'] ?? null, ['video', 'bool'], true)
-            && ! ($type === GridCategoryKey::TYPE && $prop === 'taxonomy_slug');
+            && ! ($type === GridCategoryKey::TYPE && $prop === 'taxonomy_slug')
+            && ! LookRows::framed($type, $prop);
     }
 
     /**
