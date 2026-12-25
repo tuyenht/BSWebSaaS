@@ -22,7 +22,7 @@
         <x-bs-admin::count-tabs :tabs="$tabs" :active="$tab" action="setTab" :label="__('admin.payments.tabs_label')" panel="pay-panel" ids="pay-tab" data-guide="tabs" />
 
         @if (! $mayRecord)
-            <x-bs-admin::alert color="info" icon="ri-eye" role="status">{{ __($invoices ? 'admin.payments.inv_read_only' : 'admin.payments.read_only') }}</x-bs-admin::alert>
+            <x-bs-admin::alert color="info" icon="ri-eye" role="status">{{ __($support ? 'admin.payments.support_only_view' : ($invoices ? 'admin.payments.inv_read_only' : 'admin.payments.read_only')) }}</x-bs-admin::alert>
         @endif
 
         {{-- what the last recording did: there until the next one, and focused as it arrives, since the row it was opened from may be gone --}}

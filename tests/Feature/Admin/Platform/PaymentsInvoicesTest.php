@@ -267,7 +267,7 @@ it('records what Bkav shows, as Vietnam time, says so with the e-mail, and a rep
     $at = pivNow(-2);
     $page = pivTyped($staff, $ulid, ' 1c26 tbs ', '1301', $at, ' BK7Q2M9XZ ', 'https://tracuu.bkav.test/x')->assertSee(['Nhập số hóa đơn · K7M2QX9P', 'Hóa đơn gốc · 110.000 ₫', 'Công ty TNHH An Vinh'])
         ->call('record')->assertHasNoErrors()->assertSet('issuing', false)->assertSet('invoice', '')
-        ->assertSet('result.text', 'Đã ghi hóa đơn 00001301 (ký hiệu 1C26TBS) của đơn K7M2QX9P là đã xuất. Khách nhận email hóa đơn.')
+        ->assertSet('result.text', 'Đã ghi hóa đơn 00001301 (ký hiệu 1C26TBS) của đơn K7M2QX9P là đã xuất. Email hóa đơn đang được gửi cho khách.')
         ->assertDispatched('payments-focus', id: 'inv-result')->assertSee(__('admin.payments.inv_none'));
     $row = DB::table('einvoices')->where('ulid', $ulid)->first();
     expect([$row->status, $row->series, (int) $row->number, $row->lookup_code, $row->lookup_url, (int) $row->issued_by])
@@ -293,7 +293,7 @@ it('says that no e-mail was sent when the invoice has no address it can go to, o
     }
     $ulid = pivInvoice(pivOrder('K7M2QX9P'), email: $email);
     pivTyped(pivStaff(), $ulid)->call('record')->assertSet('issuing', false)
-        ->assertSee('Chưa gửi được email hóa đơn cho khách.')->assertDontSee('Khách nhận email hóa đơn.');
+        ->assertSee('Chưa gửi được email hóa đơn cho khách.')->assertDontSee('Email hóa đơn đang được gửi cho khách.');
     expect(pivStatus($ulid))->toBe('issued');
 })->with(['no address' => ['ketoan'], 'the sending fails' => ['ketoan@anvinh.test']]);
 
@@ -491,6 +491,17 @@ it('shows support staff the list and no button, and refuses every write to them,
     foreach ($writes as $call) {
         Livewire::actingAs($staff)->test(Invoices::class)->call(...$call)->assertForbidden();
     }
+    expect(pivStatus($ulid))->toBe('requested');
+});
+
+it('writes only what the open dialog is for', function (): void {
+    $staff = pivStaff();
+    $order = pivOrder('C8VJ4MRT');
+    $ulid = pivAdjustment($order, pivIssued($staff, $order), 100_000, 10_000, 20);
+    pivTyped($staff, $ulid)->set('reason', 'Nhập nhầm')->call('withdraw')->assertSet('issuing', true)->assertSet('failure.reason', '');
+    Livewire::actingAs($staff)->test(Invoices::class)->call('openWithdraw', $ulid)->assertSet('withdrawing', true)
+        ->set('series', '1C26TBS')->set('number', '1301')->set('issuedAt', now('Asia/Ho_Chi_Minh')->format('Y-m-d\TH:i'))
+        ->call('record')->assertSet('withdrawing', true)->assertHasNoErrors();
     expect(pivStatus($ulid))->toBe('requested');
 });
 

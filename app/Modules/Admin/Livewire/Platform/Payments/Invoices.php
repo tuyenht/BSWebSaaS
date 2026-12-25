@@ -124,7 +124,7 @@ final class Invoices extends Component
     public function record(): void
     {
         $user = $this->writer();
-        if ($this->invoice === '') {
+        if ($this->invoice === '' || ! $this->issuing) {
             return;
         }
         $this->clearFailure();
@@ -182,7 +182,7 @@ final class Invoices extends Component
     public function withdraw(): void
     {
         $user = $this->writer();
-        if ($this->invoice === '') {
+        if ($this->invoice === '' || ! $this->withdrawing) {
             return;
         }
         $this->clearFailure();

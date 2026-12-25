@@ -463,11 +463,15 @@ final class Index extends Component
             $this->target = $data['targets'][0]['ulid'];
         }
 
+        $mayManage = $allowed && $this->may($user, 'platform.billing.manage');
+        $support = app(SupportSession::class)->active();
         $view = view('admin::livewire.platform.payments.index', $data + [
             'allowed' => $allowed,
             'failed' => $failed,
             // the Actions refuse a support session, so it is offered no button
-            'mayRecord' => $allowed && $this->may($user, 'platform.billing.manage') && ! app(SupportSession::class)->active(),
+            'mayRecord' => $mayManage && ! $support,
+            // whoever has the right is told that the session is in the way, not that the right is missing
+            'support' => $mayManage && $support,
         ]);
         $view->title(__('admin.payments.title'));
 

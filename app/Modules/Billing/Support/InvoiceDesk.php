@@ -215,7 +215,8 @@ final class InvoiceDesk
      * details as they are now) at the address on the invoice. Never undoes the write; a failure is reported.
      * $corrected: the details changed after an earlier e-mail.
      *
-     * @return bool whether the e-mail was handed over (false: no usable address on the invoice, or sending it failed)
+     * @return bool whether the e-mail was handed to the queue, not that it arrived (false: no usable address on the
+     *              invoice, or it could not be queued)
      */
     public static function mail(string $ulid, bool $corrected = false): bool
     {

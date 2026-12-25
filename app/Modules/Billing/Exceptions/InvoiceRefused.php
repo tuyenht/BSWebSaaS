@@ -35,7 +35,8 @@ use Throwable;
  * the tax its rate gives) · note_required (an adjustment of information only says what it puts right) ·
  * note_too_long (a note or reason over 500 characters) · duplicate_adjustment (the same adjustment of the
  * order is still requested: a second click) · not_withdrawable (only a replacement or an adjustment still
- * requested is withdrawn) · reason_required (a withdrawal says why) · not_written (the database refused the
+ * requested is withdrawn) · withdrawn (recording one that was withdrawn, for a caller that asks to be told) ·
+ * reason_required (a withdrawal says why) · not_written (the database refused the
  * write: nothing changed, try again).
  */
 final class InvoiceRefused extends RuntimeException
