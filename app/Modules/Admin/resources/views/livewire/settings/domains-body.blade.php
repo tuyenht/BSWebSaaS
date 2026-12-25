@@ -50,7 +50,7 @@
     <section class="min-w-0 rounded-md border border-border bg-surface shadow-card" aria-labelledby="tm-h-list">
         {{-- Card header: title, how many names the plan allows, add --}}
         @php
-            $full = $limit > 0 && $overview->used >= $limit;
+            $full = $limit > 0 && ! $overview->allowsOneMore($limit);
             $addLocked = $full || $locked;
         @endphp
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3" data-jump="add-domain">

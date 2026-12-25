@@ -598,7 +598,7 @@ export function followSort(sel, from, to) {
 export function builder(cfg) {
     return {
         // typing on the page itself (admin-builder-type.js)
-        ...typeParts({ mark: { hint: markHint, item: markItem } }),
+        ...typeParts({ mark: { hint: markHint, item: markItem, open: openAt, shown: shownEl } }),
         ...addParts({ on: cfg.adds?.on === true, pics: cfg.adds?.pics === true, max: cfg.adds?.max ?? 0 }),
         typeCfg: cfg.texts ?? {},
         open: false,
@@ -799,6 +799,7 @@ export function builder(cfg) {
             window.removeEventListener('focusin', this._item);
             window.removeEventListener('pointerover', this._tip);
             window.removeEventListener('pointerdown', this._item);
+            this.barOff?.();
             window.removeEventListener('popstate', this._pop);
             window.removeEventListener('bs-builder-open', this._open);
             window.removeEventListener('bs-ins-done', this._placed);
@@ -1335,6 +1336,9 @@ export function builder(cfg) {
 
                     return;
                 }
+                if (this.typeWaits(event)) {
+                    return;
+                }
                 // the focus was in the page that is going: it goes on in the new one, at the same button
                 const was = this.shown ? this.$refs['frame_' + this.shown] : null;
                 const inPage = !!was && document.activeElement === was;
@@ -1352,10 +1356,16 @@ export function builder(cfg) {
                 const kept = this.refocus !== null && this.focusFree() ? this.refocus : null;
                 this.refocus = null;
                 const back = kept ?? (inPage && this.sel !== null ? { i: this.sel, ins: false } : null);
+                // «Liên kết tới…» on its way takes the focus to the panel: the page, which hears this later, does
+                // not take it back
+                const link = this.linking > 0;
                 if (back !== null || inPage) {
                     this.$nextTick(() => {
+                        if (link && !this.focusFree()) {
+                            return;
+                        }
                         this.$refs['frame_' + this.shown]?.focus();
-                        if (back !== null) {
+                        if (back !== null && !link) {
                             this.tell('focus', back);
                         }
                     });
