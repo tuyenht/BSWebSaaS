@@ -623,6 +623,7 @@
     "entries.pb.needs_title": "Enter a title before opening the full-screen builder.",
     "entries.pb.h1": "Page builder · :site",
     "entries.pb.editing": "Editing: :name",
+    "entries.pb.overlay_note": "Used when the band has a photo.",
     "entries.pb.sub": "Edit the page's layout & content",
     "entries.pb.ctx": "Editing :unit · “:name”",
     "entries.pb.note_live": " — saving updates the :unit on the website.",

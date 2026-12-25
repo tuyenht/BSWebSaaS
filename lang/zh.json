@@ -623,6 +623,7 @@
     "entries.pb.needs_title": "打开全屏构建器前请先输入标题。",
     "entries.pb.h1": "页面构建器 · :site",
     "entries.pb.editing": "正在编辑：:name",
+    "entries.pb.overlay_note": "横幅有图片时使用。",
     "entries.pb.sub": "编辑页面布局与内容",
     "entries.pb.ctx": "正在编辑:unit · “:name”",
     "entries.pb.note_live": " — 保存后网站上的:unit会更新。",
