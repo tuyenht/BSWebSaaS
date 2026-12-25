@@ -31,13 +31,18 @@ trait SaysWhoHasEntriesOpen
     private ?array $rowLocks = null;
 
     /**
-     * Who has these rows open, by row id (one query).
+     * Who has these rows open, by row id (one query). Nobody in a section the plan does not give: a form left
+     * open there can never be saved, so nothing waits for it.
      *
      * @param  list<int>  $ids
      * @return array<int, array{label: string, why: string, said: string, unsaved: string, tip: string}>
      */
     private function holds(array $ids): array
     {
+        if ($this->closedSection() !== null) {
+            return [];
+        }
+
         return app(EditHolds::class)->on(EditTargetKind::Entry, $ids, $this->actingUser(), 'entries.held_why',
             ['noun' => $this->words('entries.noun_'.$this->entryType)]);
     }
