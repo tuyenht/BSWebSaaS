@@ -319,6 +319,9 @@ final class PostFigures
     /** The day of «ngày 20 tháng này»: may be said as «20 tháng này», never a length of time for sure. */
     private const string SAID_NEAR = 'near?';
 
+    /** A day or a month of «2 tháng 11 và 12», which may be either: holds loosely, never for sure. */
+    private const string SAID_LISTED = 'list?';
+
     /** Hours written «8h» or «8 giờ»: a length of time, or the time of day 8:00. */
     private const string HOURS = 'h';
 
@@ -484,11 +487,11 @@ final class PostFigures
             preg_match_all('/(?<![\p{L}\p{M}\d.,\/])(2|3|hai|ba)\s+tháng\s+(1[0-2]|0?[1-9])(?:,\s*|\s+và\s+)(1[0-2]|0?[1-9])(?![\p{L}\p{M}\d%]|[.,:\/]\d)/iu', $plain, $listed, PREG_SET_ORDER);
             foreach ($listed as [$all, $count, $first, $second]) {
                 foreach (self::date('dm', [$all, $count, $first]) as [$value]) {
-                    $values[$value][self::SAID] = true;
+                    $values[$value][self::SAID_LISTED] = true;
                 }
                 $values[SpokenNumbers::number($count)][self::SAID_MONTHS] = true;
                 foreach ([(int) $first, (int) $second] as $month) {
-                    $values[$month][self::SAID] = $values['month '.$month][self::SAID] = true;
+                    $values[$month][self::SAID_LISTED] = $values['month '.$month][self::SAID_LISTED] = true;
                 }
             }
             $left = $plain; // «5 tháng chín» holds the 9 of «5 tháng 9», «trong tháng ba người» may be three men
@@ -536,21 +539,21 @@ final class PostFigures
             $units = $known['values'][$value] ?? [];
             $large = (float) $value >= 1_000;
             $holds = isset($units[$unit]) || match ($unit) {
-                self::ALONE, self::BOUND, self::EACH => (! $sure && isset($units[self::SAID])) || isset($units[self::ALONE]) || isset($units[self::BOUND]) || isset($units[self::EACH])
+                self::ALONE, self::BOUND, self::EACH => (! $sure && (isset($units[self::SAID]) || isset($units[self::SAID_LISTED]))) || isset($units[self::ALONE]) || isset($units[self::BOUND]) || isset($units[self::EACH])
                     // «từ 2015» is a year, «3/5» by itself a day; a word behind «3/5» makes it a share
                     || (isset($units[self::DATE]) && ($unit !== self::BOUND || ctype_digit($value)))
                     || ($unit !== self::BOUND && $large && isset($units['vnd'])),
                 self::HOURS => isset($units['hour']),
-                self::DATE => ! $sure && isset($units[self::SAID]),
+                self::DATE => ! $sure && (isset($units[self::SAID]) || isset($units[self::SAID_LISTED])),
                 'month' => ! $sure && (isset($units[self::SAID_MONTHS]) || isset($units[self::SAID_NEAR])),
                 self::SAID_MONTHS => isset($units['month']),
-                self::SAID => array_intersect_key($units, [self::ALONE => 1, self::BOUND => 1, self::EACH => 1, self::DATE => 1]) !== [],
+                self::SAID => array_intersect_key($units, [self::ALONE => 1, self::BOUND => 1, self::EACH => 1, self::DATE => 1]) !== [] || (! $sure && isset($units[self::SAID_LISTED])),
                 'vnd' => $large && isset($units[self::ALONE]),
                 default => false,
             };
             // «mùng 5» may be said as «sáng 5», «sản phẩm thứ 20» as «sản phẩm số 20», «ngày 20 tháng này» as «20 tháng này»; a day of the week is by its name alone
             if (! $holds && ! $sure && preg_match('/\A(?:date (\d+)|day ([89]|\d\d))\z/', $value, $m) === 1) {
-                $holds = array_intersect_key($known['values'][$m[2] ?? $m[1]] ?? [], [self::ALONE => 1, self::BOUND => 1, self::EACH => 1, self::SAID => 1, 'month' => 1, self::SAID_MONTHS => 1]) !== [];
+                $holds = array_intersect_key($known['values'][$m[2] ?? $m[1]] ?? [], [self::ALONE => 1, self::BOUND => 1, self::EACH => 1, self::SAID => 1, self::SAID_LISTED => 1, 'month' => 1, self::SAID_MONTHS => 1]) !== [];
             }
             if (! $holds) {
                 return false;

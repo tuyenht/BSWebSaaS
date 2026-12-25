@@ -520,6 +520,8 @@ it('tells what is left out when a date may still hold it', function (string $sou
 
     expect($reading->problems)->toBe([])->and($reading->edits[1][0]->lost)->toBe($lost);
 })->with([
+    'a day and month in the words of a list' => ['Nhận hàng 3 tháng 9 quán tặng quà. Mở bán 3 tháng 2, 9 - 11 giờ đón khách.', 'Nhận hàng, tặng quà. Mở bán 3 tháng 2, 9 - 11 giờ đón khách.', ['9']],
+    'an instalment in the words of a list' => ['Trả góp 3 tháng 1 kỳ. Khai trương 3 tháng 1, 10 khách.', 'Trả góp. Khai trương 3 tháng 1, 10 khách.', ['1']],
     'a warranty beside a range' => ['Mở bán từ ngày 10 đến 12 tháng 9. Máy giặt bảo hành 12 tháng.', 'Mở bán từ ngày 10 đến 12 tháng 9. Máy giặt được bảo hành.', ['12 tháng']],
     'a warranty beside an opening' => ['Khai trương 12 tháng 9. Máy giặt bảo hành 12 tháng.', 'Khai trương 12 tháng 9. Máy giặt được bảo hành.', ['12 tháng']],
     'gifts beside a month in words' => ['Khai trương ngày 5 tháng chín, tặng 9 phần quà.', 'Khai trương ngày 5 tháng chín, tặng quà.', ['9']],
