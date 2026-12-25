@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Errors;
 
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
+use App\Modules\Admin\Http\Middleware\ResumePausedSite;
 use App\Modules\Admin\Support\AccessRequests;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Builder\BuilderFrameError;
@@ -70,6 +71,9 @@ final class AdminErrorPages
 {
     /** The states a page exists for; any other status keeps Laravel's own handling. */
     private const array STATUSES = [403, 404, 419, 429, 500, 503];
+
+    /** On a Livewire update refused because the website is not open: who reads it, for the page's own box. */
+    public const string SITE_CLOSED_HEADER = 'X-Bs-Site-Closed';
 
     public function render(Throwable $e, Request $request): ?Response
     {
@@ -738,6 +742,13 @@ final class AdminErrorPages
         $retry = $e instanceof HttpExceptionInterface ? ($e->getHeaders()['Retry-After'] ?? null) : null;
         if (is_int($retry) || is_string($retry)) {
             $headers['Retry-After'] = (string) $retry;
+        }
+        if ($livewire && $e instanceof SiteNotActive) {
+            $headers[self::SITE_CLOSED_HEADER] = $e->siteStatus === 'paused'
+                ? app(ResumePausedSite::class)->openTabReader($request)
+                : 'closed';
+        } elseif ($livewire && $e instanceof HttpExceptionInterface && isset($e->getHeaders()[self::SITE_CLOSED_HEADER])) {
+            $headers[self::SITE_CLOSED_HEADER] = 'closed'; // a support session ended because the website is not open
         }
 
         $inShell = $page['inShell'] === true && ! $livewire && Auth::user() instanceof User

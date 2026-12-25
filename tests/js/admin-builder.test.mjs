@@ -626,6 +626,48 @@ test('closes the dialog when the editor inserted the template, keeps it open wit
     assert.equal(part.error, 'ERROR');
 });
 
+test('a template refused because the website stopped being open says nothing in the dialog: the frame’s box does', async (t) => {
+    globalThis.window = { bsClosedRefusal: '<h1>closed</h1>' };
+    t.after(() => delete globalThis.window);
+    const part = tplPick({ rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', call_lost: 'LOST', call_error: 'ERROR', err_403: 'E403' } });
+    part.$watch = () => {};
+    part.open();
+    for (const [body, said] of [['<h1>closed</h1>', ''], ['<h1>no right</h1>', 'E403']]) {
+        part.$wire = { applyPageTemplate: async () => { throw { status: 403, body }; } };
+        await part.apply(keyOf('Nha khoa'));
+        assert.equal(part.error, said);
+        assert.equal(part.busy, null);
+        assert.equal(part.tp, true);
+    }
+});
+
+test('a block or a paste refused because the website stopped being open is not blamed on the connection', async (t) => {
+    globalThis.window = { bsClosedRefusal: '<h1>closed</h1>' };
+    t.after(() => delete globalThis.window);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    for (const [body, said] of [['<h1>closed</h1>', ''], ['<h1>no right</h1>', 'failed']]) {
+        const refuse = async () => { throw { status: 403, body }; };
+        const part = insPick({ say: { full: 'full', failed: 'failed', going: 'going' } });
+        part.$wire = { addBlock: refuse, insertBlockPreset: refuse };
+        part.open({ at: 1 });
+        await part.empty('hero');
+        assert.equal(part.error, said);
+        await part.preset('preset:hero-sales');
+        assert.equal(part.error, said);
+        assert.equal(part.ip, true);
+        assert.equal(part.busy, null);
+
+        const code = codePart({ checkPageCode: refuse });
+        code.paste = 'a';
+        code.typedPaste();
+        t.mock.timers.tick(CODE_WAIT);
+        await new Promise((go) => setImmediate(go));
+        assert.equal(code.checking, false);
+        assert.equal(code.report === null, said === '');
+        assert.equal(code.canApply(), false);
+    }
+});
+
 test('names the words for a call that did not come back by its status', () => {
     assert.deepEqual([null, undefined, 'x', {}, { status: 0 }, { status: '500' }, { status: 403 }, { status: 404 }, { status: 419 }, { status: 422 }, { status: 500 }].map(lostKey),
         ['call_lost', 'call_lost', 'call_lost', 'call_lost', 'call_lost', 'call_lost', 'err_403', 'err_404', 'err_419', 'call_error', 'call_error']);
@@ -3030,6 +3072,82 @@ test('a copy tells the member\'s other tabs, and a tab told so asks the editor w
     // no connection: nothing thrown
     b.$wire = { builderOpen: true, refreshClip: async () => { throw new Error('offline'); } };
     await b.clipMoved();
+});
+
+test('a key, a click, words typed and anything added on the page in the frame count as the member’s own action', (t) => {
+    let acted = 0;
+    const page = globalThis.document;
+    globalThis.window = { location: { origin: ORIGIN }, bsPersonActed: () => (acted += 1) };
+    globalThis.document = { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], removeEventListener: () => {} };
+    t.after(() => {
+        delete globalThis.window;
+        globalThis.document = page;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    const win = {};
+    const nonce = 'n'.repeat(32);
+    b.count = 2;
+    b.shown = 'a';
+    b.frames.a = { win, nonce, rev: b.rev, print: '' };
+    b.escape = () => {};
+    b.$nextTick = () => {};
+    b.choose = () => {};
+    b.insertAt = () => {};
+    b.addPress = () => {};
+    b.onType = () => {};
+    const say = (data) => b.message({ origin: ORIGIN, source: win, data: { ...data, nonce } });
+
+    say({ type: 'rects', rects: [] });
+    say({ type: 'scroll', i: 0, off: 0 });
+    assert.equal(acted, 0);
+    say({ type: 'key', key: 'Escape' });
+    say({ type: 'select', i: 0 });
+    say({ type: 'insert', at: 0 });
+    assert.equal(acted, 3);
+    say({ type: 'add', i: 0, path: 'btn' });
+    say({ type: 'text', i: 0, ask: 1, text: 'x', path: '', of: 1, card: false, y: 0 });
+    say({ type: 'typed', ask: 1, text: 'xy' });
+    say({ type: 'done', ask: 1, text: 'xy', back: false });
+    assert.equal(acted, 7);
+});
+
+test('a call refused because the website stopped being open says nothing: the frame’s box does', (t) => {
+    globalThis.window = { bsClosedRefusal: '<h1>closed</h1>' };
+    t.after(() => delete globalThis.window);
+    const b = builder({ preview: '/p', say: { err_403: 'no right' }, lib: {} });
+
+    b.lost({ status: 403, body: '<h1>closed</h1>' });
+    assert.equal(b.toast, null);
+    b.lost({ status: 403, body: '<h1>no right</h1>' });
+    assert.equal(b.toast.text, 'no right');
+});
+
+test('forms refused because the website stopped being open say nothing, and are asked for again once an update lands', async (t) => {
+    globalThis.window = { bsClosedRefusal: '<h1>closed</h1>' };
+    t.after(() => delete globalThis.window);
+    const told = [];
+    const asked = [];
+    let answer = '<h1>closed</h1>';
+    const keeper = formsKeeper({
+        drawn: () => false,
+        call: (open) => {
+            asked.push(open);
+
+            return Promise.reject({ status: 403, body: answer });
+        },
+        told: (status) => told.push(status),
+    });
+
+    keeper.sync(true);
+    await settle();
+    assert.deepEqual(told, [null]);
+    assert.deepEqual(asked, [true], 'not sent again by itself');
+
+    answer = '<h1>no right</h1>'; // the website is open again: an update landed
+    keeper.redrawn();
+    await settle();
+    assert.deepEqual(asked, [true, true]);
+    assert.deepEqual(told, [null, 403], 'another refusal keeps its words');
 });
 
 // blocks of the frame's page laid out by `at` ([top, height] each, the strip of its name included; the page

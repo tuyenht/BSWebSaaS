@@ -82,7 +82,9 @@ it('keeps the post editor within its page weight', function (): void {
         // 331.1 KB before «… đang sửa bài này» (board 07) on a saved post: its strip and the sentences its script says (1.7 KB)
         // 333.6 KB before the cards of «Văn bản» (board 07): not drawn here, but the form carries their empty fields (1.3 KB)
         // 334.9 KB before the AI writer's place in the text tab, empty where it is off (0.4 KB)
-        ->and($weight['kb'])->toBeLessThanOrEqual(335.7)
+        // then «Website đang tạm ngưng» (board 25) on every page of a website: the box and its strip, in the words
+        // of four readers (10.9 KB, 1.6 KB as sent; kept in <template>s, so not drawn until it is needed)
+        ->and($weight['kb'])->toBeLessThanOrEqual(346.5)
         // 1,367 elements before «Đang mở trang…» (board 01), on every admin page: the status line, the bar and
         // the layer with its ring, mark and three lines (9 elements, none per row); 1,396 since the repeated
         // icons are drawn once: each kept copy adds its own path to the hidden set, and the set's <svg> and <defs>;
@@ -96,7 +98,8 @@ it('keeps the post editor within its page weight', function (): void {
         // 5 more with the support desk's channels at the end of «Hướng dẫn»: the heading, the list and one row per channel that is set
         // 7 more with «… đang sửa bài này» (two boxes, head, line, icon and its shared copy; none per person)
         // 3 more with the groups that turn the form off when the plan does not give the post's section
-        ->and($weight['elements'])->toBeLessThanOrEqual(1547);
+        // 56 more with «Website đang tạm ngưng» on every page of a website (above; none per row)
+        ->and($weight['elements'])->toBeLessThanOrEqual(1603);
 });
 
 it('adds only a button and the hidden card to the post editor where the AI writer is on and not opened', function (): void {

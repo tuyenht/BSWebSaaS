@@ -61,8 +61,8 @@
 
     @if ($warn)
         <template x-if="open">
-            <div class="te-ov" x-on:keydown="onKey($event)">
-                <div class="te-dlg" role="alertdialog" aria-modal="true" aria-labelledby="te-w-t" aria-describedby="te-w-d" x-ref="dlg">
+            <div class="te-ov" x-on:keydown="onKey($event)" x-on:keydown.escape.stop x-on:mousedown.self.prevent>
+                <div class="te-dlg" tabindex="-1" role="alertdialog" aria-modal="true" aria-labelledby="te-w-t" aria-describedby="te-w-d" x-ref="dlg" x-trap.noreturn.noautofocus="true">
                     <h2 class="te-dlg-t" id="te-w-t" x-text="ended ? @js(__('errors.expired.title')) : @js(__('errors.warn.title'))"></h2>
                     <template x-if="! asking">
                         <p class="te-l" id="te-w-d">

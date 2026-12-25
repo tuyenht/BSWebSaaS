@@ -462,6 +462,11 @@ export function blankHtml(html) {
     return s.replace(/<[^>]*>/g, '').replace(/&nbsp;|&#160;|[\s ​]/g, '') === '';
 }
 
+// A call refused because the website stopped being open: the answer admin-session.js said that of.
+function websiteClosed(err) {
+    return err?.status === 403 && typeof err.body === 'string' && err.body === globalThis.window?.bsClosedRefusal;
+}
+
 // The right panel's forms are drawn by the editor only while the builder is open (Editor::openBuilder /
 // closeBuilder; `drawn()` reads data-pb-forms off the last redraw). Those calls are answered whenever
 // the server answers, so after each answer and each redraw this asks again what should be drawn: a
@@ -471,6 +476,8 @@ export function blankHtml(html) {
 // the member presses «Thử lại», so no redraw starts a loop; a call that never reached the server
 // (status null: offline, cancelled) is tried again at the next redraw. `told(status)` hears why an
 // open failed while the builder is open (0: no answer), and null once that no longer holds.
+// A website that stopped being open is no reason to tell: the frame's box and strip say it, and the call
+// is tried again at the next redraw, which only an open website sends.
 export function formsKeeper({ drawn, call, told }) {
     let want = false;
     let busy = false;
@@ -502,10 +509,11 @@ export function formsKeeper({ drawn, call, told }) {
                 (e) => {
                     busy = false;
                     const status = e && Number.isInteger(e.status) ? e.status : null;
+                    const closed = websiteClosed(e);
                     held = asked;
-                    lost = status === null;
+                    lost = status === null || closed;
                     if (asked && want) {
-                        told(status ?? 0);
+                        told(closed ? null : (status ?? 0));
                     }
                     if (!lost) {
                         run();
@@ -1313,6 +1321,11 @@ export function builder(cfg) {
             if (!d) {
                 return;
             }
+            // a key, a click, words typed or anything added on the page in the frame is the member's own action
+            // (admin-session.js)
+            if (['key', 'select', 'insert', 'add', 'text', 'typed', 'done'].includes(d.type)) {
+                window.bsPersonActed?.();
+            }
             if (d.type === 'ready') {
                 clearTimeout(this._timer);
                 clearTimeout(this._slow);
@@ -1726,6 +1739,10 @@ export function builder(cfg) {
         // A call of the editor that did not come back (Livewire rejects it: no connection, an expired
         // session, no right any more, a server fault): said at the bottom, in plain words, until closed
         lost(err) {
+            // the website stopped being open: the frame's box says so (admin-session.js), not «no right»
+            if (websiteClosed(err)) {
+                return;
+            }
             this.toast = { text: this.say(lostKey(err)), tone: 'error', seq: ++this.toastSeq };
         },
 
@@ -2707,7 +2724,8 @@ export function tplPick(cfg) {
             try {
                 r = await this.$wire.applyPageTemplate(k, mode, v);
             } catch (err) {
-                lost = lostKey(err);
+                // the website stopped being open: the frame's box says so, not the dialog
+                lost = websiteClosed(err) ? null : lostKey(err);
             } finally {
                 this.busy = null;
             }
@@ -2732,7 +2750,7 @@ export function tplPick(cfg) {
 
                 return;
             }
-            this.error = r && typeof r.error === 'string' ? r.error : cfg.say[lost];
+            this.error = r && typeof r.error === 'string' ? r.error : (cfg.say[lost] ?? '');
         },
 
         // «Thêm vào cuối trang» ('append') / «Thay toàn bộ N khối» ('replace') in the question
@@ -2845,8 +2863,8 @@ export function pageCode(cfg) {
             let r = null;
             try {
                 r = await this.$wire.checkPageCode(this.paste);
-            } catch {
-                r = { ok: false, tone: 'error', lines: [this.say.call_err] };
+            } catch (err) {
+                r = websiteClosed(err) ? null : { ok: false, tone: 'error', lines: [this.say.call_err] };
             }
             if (mine !== this.seq) {
                 return;
@@ -2906,6 +2924,7 @@ export function insPick(cfg) {
         at: null,
         busy: null,
         error: '',
+        why: '', // what a call that did not come back says
         say: cfg.say,
 
         open(detail) {
@@ -2928,11 +2947,15 @@ export function insPick(cfg) {
             }
             this.busy = key;
             this.error = '';
+            this.why = this.say.failed;
             let r = null;
             try {
                 r = await call();
-            } catch {
+            } catch (err) {
                 r = undefined;
+                if (websiteClosed(err)) {
+                    this.why = ''; // the frame's box says it, not the dialog
+                }
             } finally {
                 this.busy = null;
             }
@@ -2953,7 +2976,7 @@ export function insPick(cfg) {
             } else if (r !== undefined) {
                 this.error = this.say.full;
             } else {
-                this.error = this.say.failed;
+                this.error = this.why;
             }
         },
 
@@ -2962,7 +2985,7 @@ export function insPick(cfg) {
             if (r && Number.isInteger(r.at)) {
                 this.done(r.at);
             } else {
-                this.error = r && typeof r.error === 'string' ? r.error : this.say.failed;
+                this.error = r && typeof r.error === 'string' ? r.error : this.why;
             }
         },
     };
