@@ -238,9 +238,7 @@ final readonly class DomainHealth
             // other spelling of its name is live on the same site: pointing it later is enough.
             if ($domain->failing_since === null && $domain->created_at !== null && $domain->created_at->lt(now()->subDays(self::WAIT_DAYS))
                 && ! $this->twinIsLive($domain)) {
-                $domain->delete();
-
-                return 'wait_expired';
+                return $this->dropsWaiting($domain) ? 'wait_expired' : null;
             }
 
             return null;
@@ -264,6 +262,21 @@ final readonly class DomainHealth
         }
 
         return $this->fails($domain, $problem, answered: true);
+    }
+
+    /** Drop a name that waited too long, unless it went live, was removed, or its other spelling went live since the sweep read it. */
+    private function dropsWaiting(Domain $domain): bool
+    {
+        return DB::transaction(function () use ($domain): bool {
+            PrimaryDomain::hold([$domain->site_id]);
+            $row = Domain::query()->whereKey($domain->id)->lockForUpdate()->first();
+
+            if ($row === null || $row->verified_at !== null || $row->failing_since !== null || $this->twinIsLive($row)) {
+                return false;
+            }
+
+            return (bool) $row->delete();
+        });
     }
 
     /**
