@@ -19,9 +19,11 @@ use App\Modules\Mcp\OAuth\RotatingRefreshTokenGrant;
 use App\Modules\Mcp\OAuth\S256AuthCodeGrant;
 use App\Modules\Mcp\OAuth\ScopeRepository;
 use App\Modules\Mcp\OAuth\TokenResponse;
+use App\Modules\Mcp\Support\ConnectionsOfWebsite;
 use App\Modules\Rbac\Events\PlatformStaffJoined;
 use App\Modules\Rbac\Events\PlatformStaffRemoved;
 use App\Modules\Shared\Contracts\OutsideConnections;
+use App\Modules\Shared\Contracts\WebsiteConnections;
 use App\Modules\Shared\Support\ClientAddress;
 use DateInterval;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -72,6 +74,8 @@ final class McpServiceProvider extends ServiceProvider
     {
         // the account screen counts and ends a person's connections through Shared
         $this->app->bind(OutsideConnections::class, EndConnectionsOfPerson::class);
+        // and the platform's page of a website its connections
+        $this->app->bind(WebsiteConnections::class, ConnectionsOfWebsite::class);
 
         $this->app->scoped(AuthorizationServer::class, static function (Application $app): AuthorizationServer {
             $server = new AuthorizationServer(

@@ -35,7 +35,10 @@ final readonly class StopConnection
         if ($by !== null) {
             User::query()->whereKey($by->id)->lock('for key share')->first(['id']);
         }
-        Passport::client()->newQuery()->whereKey($grant->oauth_client_id)->lockForUpdate()->first(['id']);
+        $application = Passport::client()->newQuery()->whereKey($grant->oauth_client_id)->lockForUpdate()->first(['id', 'revoked']);
+        if ($application === null || $application->getAttribute('revoked') === true) {
+            return false;   // a password change or leaving the staff ended it: the website's own row does not say so
+        }
         $stopped = McpGrant::query()->whereKey($grant->id)->whereNull('revoked_at')->update(['revoked_at' => now(), 'revoked_by_id' => $by?->id]);
         if ($stopped === 0) {
             return false;
@@ -46,7 +49,7 @@ final readonly class StopConnection
 
         Audit::recordOrFail('mcp.connection.stopped', [
             'site_id' => $grant->site_id,
-            AuditService::BY_PLATFORM => true,   // only the platform's own command stops one
+            AuditService::BY_PLATFORM => true,   // only the platform stops one: its command, or its staff on the console
             ...($by === null ? [] : ['actor_id' => $by->id, 'actor_label' => $by->email]),
             'auditable_type' => McpGrant::class,
             'auditable_id' => $grant->id,

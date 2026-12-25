@@ -47,6 +47,9 @@ final readonly class AuditEntryView
         'was_status' => ['draft', 'pending', 'rejected'],
     ];
 
+    /** Why an outside application's connection was stopped, in codes: its `reason` has words, where other actions keep what a person wrote. */
+    private const array CONNECTION_STOPPED = ['command', 'console'];
+
     /**
      * @param  array<int, string>  $names  user id => name, for every actor and staff member on the page
      */
@@ -171,6 +174,13 @@ final readonly class AuditEntryView
                 // whether a downloaded file is whole, beside the rows it held
                 if (is_bool($meta['complete'])) {
                     $details[] = ['label' => Cast::string(__('admin.audit.meta.complete')), 'value' => Cast::string(__($meta['complete'] ? 'admin.audit.meta.complete_yes' : 'admin.audit.meta.complete_no'))];
+                }
+
+                continue;
+            }
+            if ($key === 'reason' && $row->action === 'mcp.connection.stopped') {
+                if (in_array($meta['reason'], self::CONNECTION_STOPPED, true)) {
+                    $details[] = ['label' => Cast::string(__('admin.audit.meta.reason')), 'value' => Cast::string(__('admin.audit.meta.connection_stopped_'.$meta['reason']))];
                 }
 
                 continue;
