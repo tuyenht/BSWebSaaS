@@ -134,8 +134,8 @@ it('drops a heading whose links the operator may not see', function (): void {
 
     expect(array_map(fn (NavSection $s): string => $s->key, app(PlatformNav::class)->sections(navAs('support'), null)))
         ->toBe(['top', 'customers', 'plans', 'operations'])
-        // support reads customers' payments, and nothing else of that heading
-        ->and(array_map(fn (NavItem $i): string => $i->key, app(PlatformNav::class)->sections(navAs('support'), null)[2]->items))->toBe(['payments']);
+        // support reads customers' payments and the AI log, and nothing else of that heading
+        ->and(array_map(fn (NavItem $i): string => $i->key, app(PlatformNav::class)->sections(navAs('support'), null)[2]->items))->toBe(['payments', 'ai']);
 });
 
 it('returns no sections for a guest', function (): void {

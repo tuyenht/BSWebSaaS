@@ -175,10 +175,11 @@ it('keeps the logo and a way home in the topbar at every width when the member h
     $operator = User::factory()->create();
     app(PlatformAccess::class)->onPlatform(function () use ($operator): void {
         $operator->assignRole('billing');
-        // billing's screens are the customers, the plans and the payments received: take them all away
+        // billing's screens are the customers, the plans with their price board, the payments received and the AI screen: take them all away
         $operator->roles()->firstOrFail()->revokePermissionTo('platform.tenants.view');
         $operator->roles()->firstOrFail()->revokePermissionTo('platform.billing.manage');
         $operator->roles()->firstOrFail()->revokePermissionTo('platform.billing.view');
+        $operator->roles()->firstOrFail()->revokePermissionTo('platform.ai.view');
     });
     app(PermissionRegistrar::class)->forgetCachedPermissions();
     app(PlatformAccess::class)->forgetMemo();

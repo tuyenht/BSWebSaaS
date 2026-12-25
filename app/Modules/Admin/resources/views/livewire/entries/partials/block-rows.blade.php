@@ -22,16 +22,20 @@
             $i = (int) $i;
             $kind = $kinds[$block['type']] ?? \App\Modules\Admin\Support\BlockKinds::of($block['type']);
             $peek = \App\Modules\Admin\Support\BlockKinds::preview($block['props']);
+            $hidden = \App\Modules\Theme\Components\HiddenBlocks::is($block);
         @endphp
-        <li wire:key="block-{{ $i }}" class="min-w-0 rounded-lg border border-border bg-surface">
+        <li wire:key="block-{{ $i }}" @class(['min-w-0 rounded-lg border border-border', 'bg-surface' => ! $hidden, 'border-dashed bg-surface-hover' => $hidden])@if ($hidden) data-block-hidden @endif>
             <div class="flex min-w-0 items-center gap-3 px-3.5 py-2.5">
-                <span class="inline-flex size-9 shrink-0 items-center justify-center rounded-md {{ $kind['tint'] }}" aria-hidden="true">
+                <span class="inline-flex size-9 shrink-0 items-center justify-center rounded-md {{ $kind['tint'] }}{{ $hidden ? ' opacity-50' : '' }}" aria-hidden="true">
                     <x-bs-admin::icon :name="$kind['icon']" class="size-5" />
                 </span>
                 <span class="flex min-w-0 flex-1 flex-col">
                     <span class="text-small font-semibold text-text-strong">{{ $kind['label'] }}</span>
                     @if ($peek !== '')
                         <span class="truncate text-caption text-text-muted">{{ $peek }}</span>
+                    @endif
+                    @if ($hidden)
+                        @include('admin::livewire.entries.partials.hidden-line', ['text' => __('entries.pb.hidden_tag')])
                     @endif
                 </span>
                 <span class="hidden shrink-0 rounded-sm px-2 py-0.5 text-caption font-semibold whitespace-nowrap sm:inline {{ $kind['tint'] }}">{{ $kind['chip'] }}</span>
