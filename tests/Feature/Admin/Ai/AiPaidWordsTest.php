@@ -561,8 +561,10 @@ it('counts only the paid words of the website\'s own customer as about to run ou
     'the lot of another customer' => [2, false],
 ]);
 
-it('says that paid words are about to run out wherever a call is refused for it, with nothing sent or charged', function (bool $billing, string $end): void {
-    $message = 'Một phần từ AI mua thêm sắp hết hạn nên chưa dùng được cho lần này — chưa trừ từ AI nào. Thử lại với phần ngắn hơn hoặc '.$end;
+it('says that paid words are about to run out wherever a call is refused for it, with nothing sent or charged', function (bool $billing, string $end, string $seoEnd): void {
+    $message = 'Một phần từ AI mua thêm sắp hết hạn nên chưa dùng được cho lần này — chưa trừ từ AI nào. Thử lại với phần ngắn hơn'.$end;
+    // the Google card has no shorter part to offer: its own sentence
+    $seoMessage = 'Một phần từ AI mua thêm sắp hết hạn nên chưa dùng được cho lần gợi ý này — chưa trừ từ AI nào. '.$seoEnd;
     if ($billing) {
         app(Tenancy::class)->enter(1, fn () => grantRole($this->member, 'apw-billing', ['billing.manage']));
         $this->member = $this->member->fresh() ?? $this->member;
@@ -575,10 +577,10 @@ it('says that paid words are about to run out wherever a call is refused for it,
     ['plan' => $plan, 'part' => $part] = apwTranslate($this->member);
     expect($plan['ok'])->toBeTrue()->and($part)->toMatchArray(['ok' => false, 'message' => $message]);
 
-    app(Tenancy::class)->enter(1, function () use ($message): void {
+    app(Tenancy::class)->enter(1, function () use ($message, $seoMessage): void {
         Livewire::actingAs($this->member)->test(Editor::class, ['ulid' => apwPage($this->member)->ulid, 'locale' => 'vi'])
             ->call('suggestSeo')->assertSet('seoProposal', null)->assertSet('seoAiFailed', false)
-            ->assertDispatched('bs-toast', text: $message, icon: 'error', stay: true);
+            ->assertDispatched('bs-toast', text: $seoMessage, icon: 'error', stay: true);
         Livewire::actingAs($this->member)->test(ConsentNoticeSettings::class)
             ->set('text.vi.title', 'Tiêu đề riêng')->call('selectTab', 'en')->call('translate')
             ->assertSet('aiNote', $message);
@@ -591,6 +593,6 @@ it('says that paid words are about to run out wherever a call is refused for it,
     expect(apwLotLeft($lot))->toBe(500)->and(apwCharged())->toBe([])->and(apwHolds())->toBe(0)
         ->and(apwBook())->toBe(['used' => 100, 'from_lots' => 0]);
 })->with([
-    'billing' => [true, 'mua thêm từ AI.'],
-    'no billing' => [false, 'nhờ người quản lý thanh toán của website mua thêm từ AI.'],
+    'billing' => [true, ' hoặc mua thêm từ AI.', 'Mua thêm từ AI để gợi ý tiếp.'],
+    'no billing' => [false, ', hoặc nhờ người quản lý thanh toán của website mua thêm từ AI.', 'Nhờ người quản lý thanh toán của website mua thêm từ AI để gợi ý tiếp.'],
 ]);

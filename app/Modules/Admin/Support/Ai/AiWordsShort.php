@@ -19,16 +19,22 @@ final class AiWordsShort
         return Gate::allows('view', CustomerBilling::class);
     }
 
-    /** No word left. */
-    public static function out(): string
+    /** No word left. $mayBuy: the answer of mayBuy() when the caller already holds it, so it is read once. */
+    public static function out(?bool $mayBuy = null): string
     {
-        return Cast::string(__(self::mayBuy() ? 'entries.ai.err_out' : 'entries.ai.err_out_ask'));
+        return Cast::string(__($mayBuy ?? self::mayBuy() ? 'entries.ai.err_out' : 'entries.ai.err_out_ask'));
     }
 
     /** Bought words about to run out, so not held for this job: the key of the sentence. */
     public static function expiringKey(): string
     {
         return self::mayBuy() ? 'entries.ai.err_expiring' : 'entries.ai.err_expiring_ask';
+    }
+
+    /** The same, for a suggestion of the Google title and description: the key of the sentence. */
+    public static function seoExpiringKey(): string
+    {
+        return self::mayBuy() ? 'entries.seo_ai.err_expiring' : 'entries.seo_ai.err_expiring_ask';
     }
 
     /**

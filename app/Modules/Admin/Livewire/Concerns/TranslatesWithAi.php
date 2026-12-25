@@ -15,6 +15,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Json;
 use Livewire\Attributes\Locked;
 use Throwable;
@@ -68,13 +69,17 @@ use Throwable;
  */
 trait TranslatesWithAi
 {
-    /** The sentence for no word left, asked once a request: who is offered to buy costs a permission read. */
-    private ?string $aiOutWords = null;
+    /**
+     * aiWordsOut(), read once a request: who is offered to buy costs a permission read.
+     *
+     * @var array{may: bool, url: string|null}|null
+     */
+    private ?array $aiOutFacts = null;
 
     /**
      * The AI button of the language bar (readAiBar), read with the bar; empty: no button.
      *
-     * @var array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, left?: int|null, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>}
+     * @var array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, left?: int|null, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>, out?: array{may: bool, url: string|null}|null}
      */
     #[Locked]
     public array $aiBar = [];
@@ -244,7 +249,7 @@ trait TranslatesWithAi
      * @param  Closure(): bool  $mayEdit
      * @param  list<array{code: string, label: string, kind: string, done: int, total: int, href: string, current: bool, source: bool, public: bool, live: bool}>  $items
      * @param  array<string, int>|null  $missing
-     * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, left?: int|null, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>, locked?: bool}
+     * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, left?: int|null, busy?: string, privacy?: string, many?: bool, replace?: bool, ask?: array<string, bool|string>, job?: array<string, string>, locked?: bool, out?: array{may: bool, url: string|null}|null}
      */
     private function readAiBar(Closure $mayEdit, array $items, ?Model $owner = null, ?array $missing = null): array
     {
@@ -296,6 +301,7 @@ trait TranslatesWithAi
         $low = false;
         $locked = false;
         $state = null;
+        $out = null;
         if (! $on) {
             $why = Cast::string(__('entries.ai.off'));
         } else {
@@ -307,7 +313,8 @@ trait TranslatesWithAi
         } elseif ($state !== null) {
             ['quota' => $quota, 'quotaTip' => $quotaTip, 'low' => $low] = self::aiQuotaWords($state);
             if ($state['left'] <= 0) {
-                $why = $this->aiOutWords ??= AiWordsShort::out();
+                $out = $this->aiWordsOut();
+                $why = AiWordsShort::out($out['may']);
             }
         }
         if ($why === null && $targets === []) {
@@ -367,6 +374,8 @@ trait TranslatesWithAi
                 'failed' => 'entries.ai.err_failed',
             ]),
             'locked' => $locked,
+            // no word left: what the line under the bar says, and where its link leads
+            'out' => $out,
         ];
     }
 
@@ -409,10 +418,33 @@ trait TranslatesWithAi
         if (($this->aiBar['quota'] ?? null) === null) {
             return;
         }
-        $this->aiBar = ['left' => $state['left'], ...self::aiQuotaWords($state)] + $this->aiBar;
-        if ($state['left'] <= 0) {
-            $this->aiBar['why'] = $this->aiOutWords ??= AiWordsShort::out();
+        $out = $state['left'] <= 0 ? $this->aiWordsOut() : null;
+        if ($out === null && ($this->aiBar['out'] ?? null) !== null) {
+            // words again: the button may run once more, or has another reason not to
+            $this->aiRefreshBar();
+
+            return;
         }
+        $this->aiBar = ['left' => $state['left'], 'out' => $out, ...self::aiQuotaWords($state)] + $this->aiBar;
+        if ($out !== null) {
+            $this->aiBar['why'] = AiWordsShort::out($out['may']);
+        }
+    }
+
+    /**
+     * No word left: whether this member may buy more, and the page that sells them, which a buyer without
+     * `settings.manage` cannot open.
+     *
+     * @return array{may: bool, url: string|null}
+     */
+    private function aiWordsOut(): array
+    {
+        if ($this->aiOutFacts === null) {
+            $may = AiWordsShort::mayBuy();
+            $this->aiOutFacts = ['may' => $may, 'url' => $may && Gate::allows('settings.manage') ? route('admin.settings.plan-usage').'#pu-words' : null];
+        }
+
+        return $this->aiOutFacts;
     }
 
     /**

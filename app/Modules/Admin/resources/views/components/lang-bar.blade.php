@@ -29,6 +29,8 @@
     // ngôn ngữ» and «Còn N từ AI»). A version AI made and nobody saved since is `ai` («AI vừa dịch — chưa
     // kiểm»): its line says so, and $aiLines (the report of that translation) follow it.
     //
+    // The `under` slot is a line of the page's own between the bar's row and the line under it.
+    //
     // $busy: the page runs «Dịch sang N ngôn ngữ» / «Dịch bản X» (board 07): its Alpine scope holds `aiPending`,
     // the languages whose part is queued or running. Each such version (never the source) shows «Đang dịch…»
     // — accent dot, that state in its tip / aria-label, aria-busy, its row in the panel, the chip when it is
@@ -188,6 +190,7 @@
                 <span class="sr-only">{{ __('admin.lb.prog_tip', ['done' => $full, 'total' => count($langs)]) }}</span>
             </span>
         </div>
+        {{ $under ?? '' }}
         @isset($note)
             {{ $note }}
         @else
