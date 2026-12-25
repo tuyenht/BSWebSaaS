@@ -23,7 +23,7 @@
      data-site-preview data-url="{{ $url }}">
     <div x-show="open" x-cloak class="fixed inset-0 z-90 flex items-center justify-center min-[601px]:p-6">
         <div class="absolute inset-0 bg-gray-900/50" x-on:click="hide()"></div>
-        <div role="dialog" aria-modal="true" aria-labelledby="site-pv-t" x-trap="open"
+        <div role="dialog" aria-modal="true" aria-labelledby="site-pv-t" x-trap="$drawn(open)"
              class="relative flex h-dvh w-full flex-col overflow-hidden bg-surface pb-[env(safe-area-inset-bottom)] shadow-lg min-[601px]:h-[min(820px,100%)] min-[601px]:max-w-[1100px] min-[601px]:rounded-md">
             <div class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
                 <h2 id="site-pv-t" class="m-0 text-[calc(0.9375rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('entries.pv.title') }}</h2>
@@ -36,7 +36,7 @@
                         <x-bs-admin::icon name="ri-smartphone" class="size-[1.15em] shrink-0" /> {{ __('entries.pv.phone') }}
                     </x-bs-admin::button>
                 </span>
-                <x-bs-admin::button variant="outline" color="neutral" data-site-preview-close :aria-label="__('entries.pv.close_aria')" x-on:click="hide()">
+                <x-bs-admin::button variant="outline" color="neutral" data-site-preview-close autofocus :aria-label="__('entries.pv.close_aria')" x-on:click="hide()">
                     <x-bs-admin::icon name="ri-close" class="size-[1.15em] shrink-0" /> {{ __('entries.pv.close') }}
                 </x-bs-admin::button>
             </div>

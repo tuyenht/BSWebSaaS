@@ -112,7 +112,7 @@
     @if ($aiRuns && ($aiBar['ask']['panel'] ?? false))
         {{-- board 09 «Dịch lại bản X?»: the shared `.sx-ud` dialog (admin-unsaved.css), Dịch lại / Hủy; Escape or a click outside says no --}}
         <div x-show="aiAsking" x-cloak class="sx-udw" data-pos="center" x-on:click.self="aiAskEnd(false)" x-on:keydown.escape.window="aiAsking && aiAskEnd(false)">
-            <div class="sx-ud" role="alertdialog" aria-modal="true" x-trap="aiAsking" aria-labelledby="spe-retr-t" aria-describedby="spe-retr-d" data-ai-ask>
+            <div class="sx-ud" role="alertdialog" aria-modal="true" x-trap="$drawn(aiAsking)" aria-labelledby="spe-retr-t" aria-describedby="spe-retr-d" data-ai-ask>
                 <h2 id="spe-retr-t">{{ $aiBar['ask']['title'] ?? '' }}</h2>
                 <p id="spe-retr-d" x-text="aiAskText"></p>
                 <p>{{ $aiBar['ask']['note'] ?? '' }}</p>

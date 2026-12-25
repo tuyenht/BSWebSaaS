@@ -12,8 +12,10 @@ use App\Modules\Admin\Support\SupportSessions;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\EmailChangeReversal;
+use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\ClientAddress;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -49,7 +51,7 @@ const RP_UA = 'Mozilla/5.0 (support desk)';
 beforeEach(function (): void {
     truncateRbac();
     seedTenancy();
-    DB::connection('pgsql_admin')->statement('truncate email_change_reversals, audit_logs, password_reset_tokens, site_settings restart identity cascade');
+    DB::connection('pgsql_admin')->statement('truncate email_change_reversals, audit_logs, password_reset_tokens, site_settings, invitations, invitation_roles restart identity cascade');
     DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->update(['kind' => 'subdomain']);
     DB::table('users')->where('email', 'like', '%@recovery.example.com')->delete();
     $this->artisan('rbac:sync')->assertSuccessful();
@@ -144,8 +146,9 @@ function rpGet(object $test, string $sid, string $url, string $ip = '203.0.113.5
  * A Livewire update of the page drawn in $page, as its script sends it.
  *
  * @param  array<string, mixed>  $updates
+ * @param  list<mixed>  $params
  */
-function rpPress(object $test, string $sid, TestResponse|array $page, string $url, string $method, array $updates = [], string $ip = '203.0.113.5'): TestResponse
+function rpPress(object $test, string $sid, TestResponse|array $page, string $url, string $method, array $updates = [], string $ip = '203.0.113.5', array $params = []): TestResponse
 {
     $snapshots = is_array($page) ? $page : [rpSnapshot($page)];
     rpForget();
@@ -154,7 +157,7 @@ function rpPress(object $test, string $sid, TestResponse|array $page, string $ur
     return $test->flushHeaders()->withHeader('X-Livewire', '1')->withServerVariables(['REMOTE_ADDR' => $ip])
         ->withCredentials()->withCookie((string) config('session.cookie'), $sid)
         ->postJson($parts['scheme'].'://'.$parts['host'].'/livewire/update', ['components' => array_map(fn (string $snapshot): array => [
-            'snapshot' => $snapshot, 'updates' => $updates, 'calls' => [['method' => $method, 'params' => [], 'metadata' => []]],
+            'snapshot' => $snapshot, 'updates' => $updates, 'calls' => [['method' => $method, 'params' => $params, 'metadata' => []]],
         ], $snapshots)]);
 }
 
@@ -313,7 +316,7 @@ it('leaves the sign-in alone when the page opens, for «Đúng là tôi đổi»
     // used from another browser since this page opened
     app(EmailChangeReversals::class)->use($token);
     expect(rpState(rpPress($this, $sid, $page, $url, 'block')))->toBe('dead');
-    rpGet($this, $sid, rpUrl('website', '/email/not-me?token='.str_repeat('a', 64)))->assertSee('Liên kết không dùng được');
+    rpGet($this, $sid, rpUrl('website', '/email/not-me?token='.str_repeat('a', 64)))->assertSee('Liên kết này không còn dùng được');
     rpGet($this, $sid, 'http://a.test/admin/account')->assertOk();
 });
 
@@ -437,6 +440,135 @@ it('answers on a website that is not open, and opens nothing else there', functi
         rpGet($this, rpNextSid($done), 'http://a.test/admin/login')->assertForbidden();
     }
 })->with(['paused', 'suspended']);
+
+it('says after the new password whether the sign-in page opens there, and shows the way to it only then', function (string $status, string $ip, ?string $why): void {
+    $member = rpPerson('quan');
+    SocialIdentity::query()->create(['user_id' => $member->id, 'provider' => 'google', 'sub' => 'sub-'.$member->ulid, 'email' => 'q@gmail.example.com'])
+        ->forceFill(['created_at' => now()->subYear(), 'updated_at' => now()->subYear()])->saveQuietly();
+    rpLimit(['203.0.113.0/24']);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => $status]);
+
+    $done = rpTakeBack($this, Str::random(40), 'website', rpMoved($member), $ip);
+    $html = (string) $done->assertOk()->json('components.0.effects.html');
+    $answers = array_map(fn (string $path): int => rpGet($this, rpNextSid($done), 'http://a.test/admin'.$path, $ip)->status(), ['/login', '/forgot-password']);
+    $dead = (string) rpGet($this, Str::random(40), rpUrl('website', '/email/not-me?token='.str_repeat('a', 64)), $ip)->assertOk()->getContent();
+    $link = rpUrl('website', '/reset-password?'.http_build_query(['token' => Password::broker()->createToken($member->fresh()), 'email' => $member->email]));
+    $form = (string) rpGet($this, Str::random(40), $link, $ip)->assertOk()->getContent();
+
+    expect(Hash::check(RP_PASSWORD, (string) $member->fresh()->password))->toBeTrue()
+        ->and($html)->toContain('Đã đặt mật khẩu mới')->toContain('Mật khẩu đã được đặt lại.')
+        ->and($dead)->toContain('Liên kết này không còn dùng được')->toContain('hotro@nentang.test')
+        // what the pages say is what the sign-in pages do
+        ->and($answers)->toBe($why === null ? [200, 200] : [403, 403]);
+    if ($why === null) {
+        expect($form)->toContain('Quay lại đăng nhập')
+            ->and($html)->toContain('href="http://a.test/admin/login" class="auth-submit"')->toContain('Google')
+            ->not->toContain('Chưa đăng nhập được ở website này')
+            ->and($dead)->toContain('Quên mật khẩu — nhận liên kết mới')->toContain('Mở trang đăng nhập')->toContain('Về trang đăng nhập')
+            ->not->toContain('Chưa đăng nhập được ở website này');
+
+        return;
+    }
+    expect($html)->toContain('Mật khẩu mới dùng cho mọi website bạn đang tham gia.')->toContain('Chưa đăng nhập được ở website này')->toContain($why)
+        ->toContain('Làm tiếp')->toContain('hotro@nentang.test')
+        ->and($dead)->toContain('Chưa đăng nhập được ở website này')->toContain(rtrim($why, '.').', nên lúc này chưa dùng được «Quên mật khẩu» ở website này.')
+        ->toContain(...$status === 'active'
+            ? ['Đăng nhập từ mạng website cho phép', 'Không vào được mạng đó, hoặc nghi người khác đã đổi giới hạn này']
+            : ['hỗ trợ kiểm tra việc chặn đã xong chưa', 'Cần vào website này khi nó mở lại: liên hệ chủ website.'])
+        ->and($form)->toContain('id="password_confirmation"')->not->toContain('Quay lại đăng nhập')
+        ->and($html)
+        ->not->toContain('class="auth-submit"')->not->toContain('Google')->not->toContain('Vui lòng đăng nhập.')
+        // no way on that ends on a refusal, and nothing about an account
+        ->and($dead)->not->toContain('Quên mật khẩu — nhận liên kết mới')->not->toContain('Mở trang đăng nhập')->not->toContain('Về trang đăng nhập')->not->toContain('@recovery');
+})->with([
+    'open' => ['active', '203.0.113.5', null],
+    'paused as idle' => ['paused', '203.0.113.5', null],
+    'suspended' => ['suspended', '203.0.113.5', 'Website này đang tạm ngưng nên trang đăng nhập của nó chưa mở.'],
+    'archived' => ['archived', '203.0.113.5', 'Website này đang tạm ngưng nên trang đăng nhập của nó chưa mở.'],
+    'from another network' => ['active', RP_OUTSIDE, 'và mạng bạn đang dùng không nằm trong số đó.'],
+    'suspended, from another network' => ['suspended', RP_OUTSIDE, 'Website này đang tạm ngưng nên trang đăng nhập của nó chưa mở.'],
+]);
+
+it('hands the page that stays the form token of the new session', function (): void {
+    $member = rpPerson('quan');
+    $token = rpMoved($member);
+    User::factory()->create(['email' => $member->email]);
+    $sid = Str::random(40);
+    $url = rpUrl('website', '/email/not-me?token='.$token);
+    $page = rpGet($this, $sid, $url);
+    $pressed = rpPress($this, $sid, $page, $url, 'block');
+
+    $now = app('session.store');
+    $now->setId(rpNextSid($pressed));
+    $now->start();
+    $html = (string) $pressed->assertOk()->json('components.0.effects.html');
+    expect($html)->toContain('Đã chặn')->toContain('data-csrf="'.$now->token().'"')
+        ->and((string) $page->getContent())->not->toContain($now->token())
+        // the first one in the document is the one Livewire reads, unless a meta tag names a token
+        ->and((string) $page->getContent())->not->toContain('csrf-token')
+        ->and(strpos((string) $page->getContent(), 'data-csrf='))->toBe(strpos((string) $page->getContent(), 'data-csrf=', (int) strpos((string) $page->getContent(), '<div class="auth-glass"')));
+});
+
+it('withdraws an invitation the account sent, on a closed website and from a refused address, in this browser alone', function (): void {
+    $member = rpPerson('quan');
+    $invite = fn (string $to): string => app(Tenancy::class)->enter(1, fn (): string => Invitation::query()->create([
+        'email' => $to, 'token_hash' => hash('sha256', $to), 'invited_by' => $member->id, 'sent_at' => now(), 'expires_at' => now()->addDay(),
+    ])->ulid);
+    [$first, $second] = [$invite('ngoc@khach.example.com'), $invite('kevin@khach.example.com')];
+    $pending = fn (): int => DB::connection('pgsql_admin')->table('invitations')->whereNull('revoked_at')->count();
+    rpLimit(['203.0.113.0/24']);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
+
+    $url = rpUrl('website', '/email/not-me?token='.rpMoved($member));
+    $pressed = rpPress($this, Str::random(40), rpGet($this, Str::random(40), $url, RP_OUTSIDE), $url, 'block', ip: RP_OUTSIDE);
+    $to = rpRedirect($pressed);
+    $mine = rpNextSid($pressed);
+    $page = rpGet($this, $mine, $to, RP_OUTSIDE)->assertSee('Tài khoản này có 2 lời mời thành viên đang chờ');
+    $withdraw = fn (string $sid, string $ulid): string => (string) rpPress($this, $sid, $page, $to, 'withdrawInvitation', ip: RP_OUTSIDE, params: [$ulid])
+        ->assertOk()->json('components.0.effects.html');
+
+    // the same link and the very same page in another browser: no list, and no withdrawal
+    $theirs = Str::random(40);
+    rpGet($this, $theirs, $to, RP_OUTSIDE)->assertSee('Đặt mật khẩu mới')->assertDontSee('lời mời thành viên');
+    expect($withdraw($theirs, $first))->toContain('Chưa hủy được lời mời này')->and($pending())->toBe(2);
+
+    expect($withdraw($mine, $first))->toContain('Đã hủy lời mời gửi tới ng***@khach.example.com')->and($pending())->toBe(1);
+
+    // the right left the browser with the sign-in that followed there
+    $store = app('session.store');
+    $store->setId($mine);
+    $store->start();
+    Auth::login($member->fresh());
+    $store->save();
+    expect($withdraw($store->getId(), $second))->toContain('Chưa hủy được lời mời này')->and($pending())->toBe(1);
+});
+
+it('shows the page again when that browser reloads it, in the same session and stored nowhere, and calls the link dead in any other', function (): void {
+    $member = rpPerson('quan');
+    $ulid = app(Tenancy::class)->enter(1, fn (): string => Invitation::query()->create([
+        'email' => 'ngoc@khach.example.com', 'token_hash' => hash('sha256', 'ngoc'), 'invited_by' => $member->id, 'sent_at' => now(), 'expires_at' => now()->addDay(),
+    ])->ulid);
+    $url = rpUrl('website', '/email/not-me?token='.rpMoved($member));
+    rpPerson('quan');   // the earlier address is somebody else's by now
+    $sid = Str::random(40);
+    $pressed = rpPress($this, $sid, rpGet($this, $sid, $url), $url, 'block');
+    expect(rpState($pressed))->toBe('address_taken');
+    $mine = rpNextSid($pressed);
+
+    foreach (range(1, 2) as $time) {
+        $page = rpGet($this, $mine, $url)->assertOk()->assertSee('Đã chặn tài khoản')->assertSee('qu***@recovery.example.com')
+            ->assertSee('Tài khoản này có 1 lời mời thành viên đang chờ')->assertSee('ng***@khach.example.com');
+        expect(rpNextSid($page))->toBe($mine)
+            ->and((string) $page->headers->get('Cache-Control'))->toContain('no-store')->toContain('private');
+    }
+    rpGet($this, Str::random(40), $url)->assertOk()->assertSee('Liên kết này không còn dùng được')
+        ->assertDontSee('lời mời thành viên')->assertDontSee('recovery.example.com');
+
+    // the reloaded page is as good as the first one
+    expect((string) rpPress($this, $mine, $page, $url, 'withdrawInvitation', params: [$ulid])->assertOk()->json('components.0.effects.html'))
+        ->toContain('Đã hủy lời mời gửi tới ng***@khach.example.com');
+    rpGet($this, $mine, $url)->assertSee('Đã chặn tài khoản')->assertDontSee('lời mời thành viên');
+});
 
 it('mails a new reset link from a refused address and on a closed website: to a member only, within the hourly caps, with one answer', function (Closure $close): void {
     $member = rpPerson('quan');

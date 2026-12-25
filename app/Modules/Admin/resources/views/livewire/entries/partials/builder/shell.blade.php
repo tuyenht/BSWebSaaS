@@ -28,7 +28,13 @@
     foreach (['ie_title', 'ie_sub', 'ie_desc', 'ie_cta', 'ie_cta2', 'ie_para', 'ie_label', 'ie_all', 'ie_any', 'ie_kept', 'ie_lost', 'ie_off'] as $pbKey) {
         $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
     }
-    $pbCfg = ['preview' => $builder['preview'], 'say' => $pbSay, 'lib' => $pbLib, 'texts' => \App\Modules\Admin\Support\Builder\PageTexts::of($schemas)];
+    // adding on the page itself: the words on its buttons and what a press puts in; none for a member who
+    // may not save here, no picture for one who may not open the library
+    foreach (['add_btn', 'add_btn2', 'add_line', 'add_bg', 'add_bg_on', 'add_slide', 'add_pic', 'add_photo', 'add_avatar', 'new_btn', 'new_btn2', 'new_line'] as $pbKey) {
+        $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
+    }
+    $pbAdds = ['on' => $builder['save'] !== null, 'pics' => \Illuminate\Support\Facades\Gate::allows('media.view'), 'max' => \App\Modules\Theme\Components\SectionProps::MAX_ITEMS];
+    $pbCfg = ['adds' => $pbAdds, 'preview' => $builder['preview'], 'say' => $pbSay, 'lib' => $pbLib, 'texts' => \App\Modules\Admin\Support\Builder\PageTexts::of($schemas)];
     // where the cards of the blocks the website fills come from (only while the builder is open)
     $pbBound = $builderOpen && ! $prose ? app(\App\Modules\Admin\Support\Builder\BoundSources::class)->of($blocks, $locale) : [];
     // each block's name, as «Bố cục» and the page's own buttons say it: its kind, or a shared block's own

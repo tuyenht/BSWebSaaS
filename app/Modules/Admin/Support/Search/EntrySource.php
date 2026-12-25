@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Search;
 use App\Modules\Admin\Support\Entries\SectionBranch;
 use App\Modules\Admin\Support\LangName;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\SitePersonName;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\WordRange;
 use App\Modules\Tenancy\Models\ContentSection;
@@ -374,11 +375,12 @@ final readonly class EntrySource implements SearchSource
         $sql .= "), ranked as (select f.*, row_number() over (partition by f.sec order by {$order}) as rn, count(*) over (partition by f.sec) as n from f)";
 
         // the rows shown (one more per group: whether «Xem thêm» follows), with what the row says
-        $shown = 'select k.id, k.ulid, k.type, k.status, k.sec, k.weight, k.us, k.rn, k.n, k.editable, tr.title, tr.slug, u.name as author,'
+        $standing = SitePersonName::standing('u.id', $site);
+        $shown = 'select k.id, k.ulid, k.type, k.status, k.sec, k.weight, k.us, k.rn, k.n, k.editable, tr.title, tr.slug, u.name as author, ('.$standing->toSql().') as author_standing,'
             .' array(select l.locale from entry_translations l where l.site_id = ? and l.entry_id = k.id order by l.locale) as langs'
             .' from ranked k left join lateral (select t.title, t.slug from entry_translations t where t.site_id = ? and t.entry_id = k.id'
             .' order by t.locale = ? desc, t.locale) as tr on true left join users u on u.id = k.author_id where k.rn <= ?';
-        $shownBindings = [$site, $site, $ctx->shownLocale, $rows + 1];
+        $shownBindings = [...$standing->getBindings(), $site, $site, $ctx->shownLocale, $rows + 1];
         if ($walk) {
             // the walk's window: whether older items may follow (it examined EXAMINE items, or read SCAN to
             // find them), and the oldest item examined (where the next page goes on; none when it examined none)
@@ -395,6 +397,16 @@ final readonly class EntrySource implements SearchSource
         $b = [...$b, ...$shownBindings];
 
         return $this->assemble(DB::select($sql, $b), $sections, $only, $walk, $rows, $count);
+    }
+
+    /**
+     * Who wrote a row read, as SitePersonName names them; '' for a row without an author.
+     *
+     * @param  array<array-key, mixed>  $row
+     */
+    private static function authorName(array $row): string
+    {
+        return ($row['author'] ?? null) === null ? '' : (SitePersonName::say($row['author_standing'] ?? null, Cast::string($row['author'])) ?? SitePersonName::left());
     }
 
     /**
@@ -430,7 +442,7 @@ final readonly class EntrySource implements SearchSource
                 'editable' => ($row['editable'] ?? false) === true,
                 'status' => Cast::string($row['status'] ?? ''),
                 'langs' => $langs,
-                'meta' => [$slug, implode(', ', array_map(LangName::short(...), $langs)), Cast::string($row['author'] ?? '')],
+                'meta' => [$slug, implode(', ', array_map(LangName::short(...), $langs)), self::authorName($row)],
                 'cursor' => (new SearchCursor($walk ? 0 : Cast::int($row['weight'] ?? 0), Cast::int($row['us'] ?? 0), $ulid))->encode(),
             ];
         }
