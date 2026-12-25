@@ -827,7 +827,7 @@ it('warns before and says after an approval that the promotion is over already',
     psnForce($ulid, ends_at: now()->subHour());
 
     Livewire::actingAs($admin)->test(Show::class, ['promotion' => $ulid])->assertSee(__('admin.promo_decide_note_over'))->assertDontSee(__('admin.promo_decide_note'))
-        ->call('approve')->assertSet('toastTone', 'warning')->assertSet('toast', PromotionText::say('toast_approved_over', ['name' => 'Chương trình CHODUYET']))->assertSee(__('admin.promo_state_over'));
+        ->call('approve')->assertSet('toastTone', 'warn')->assertSet('toast', PromotionText::say('toast_approved_over', ['name' => 'Chương trình CHODUYET']))->assertSee(__('admin.promo_state_over'));
 });
 
 it('does not set the discount against limits that changed after it was sent', function (): void {
