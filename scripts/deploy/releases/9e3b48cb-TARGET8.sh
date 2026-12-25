@@ -40,6 +40,9 @@
 #   writes over somebody's newer save, invitations that can be withdrawn after an account is taken back. A save that is
 #   refused stores nothing at all. Notices, author filters, histories and the invitation mail name people by one rule: the
 #   platform's staff read «Nhân viên hỗ trợ», never by name.
+#   Signing in: a page left open while its session changed takes the new form token, so the next press works. When one device
+#   cannot be signed out the others still are, and the screen says so. A connection lost half-way undoes a change of password
+#   or an account taken back as a whole.
 #   An admin tab opened before the reload keeps the old script: the list for people says to load it again.
 # What the platform's staff see on the console: «Tổng quan» as the first page (a guest still gets the public introduction),
 #   and «Điều phối AI», read only, with the log of AI calls and its download.
