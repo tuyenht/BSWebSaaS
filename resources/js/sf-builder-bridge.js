@@ -17,7 +17,9 @@
 // form sent is stopped before the page sees it. Over it, one layer outside the page's flow holds the
 // builder's buttons, in the order of the blocks: above each block «Chèn khối vào đây» (`insert` at that
 // place), then the block's own button covering it and the strip of its name above it (`select`; the page
-// leaves that strip free, so the name covers no word of the page), and after the last «Thêm khối vào cuối trang» (`insert` at the end).
+// leaves that strip free, so the name covers no word of the page; a block drawn up over the one before
+// it, as the floating figures are, has its name on that block's foot), and after the last «Thêm khối vào
+// cuối trang» (`insert` at the end).
 // The layer holds no words of its own: the editor sends them with the blocks' names (`init`), then
 // which block is chosen (`select`), where the focus goes back to (`focus`) and how small the frame
 // is drawn (`scale`: the buttons are drawn back at their real size). The buttons follow their blocks
