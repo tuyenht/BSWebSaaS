@@ -11,6 +11,8 @@ use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SignedInDevices;
+use App\Modules\Admin\Support\SupportSessions;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\EmailChangeReversal;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -21,6 +23,7 @@ use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiter as CacheRateLimiter;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\ChannelManager;
@@ -775,19 +778,23 @@ it('signs the member\'s other devices out, keeps this one with a new session id,
     session()->setId(Str::random(40));
     session()->start();
     $before = session()->getId();
+    $token = session()->token();
     $other = Str::random(40);
     app('session.store')->getHandler()->write($other, 'a:0:{}');
     app(SignedInDevices::class)->record($user, $other, 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1', 1, null);
     DB::table('password_reset_tokens')->insert(['email' => $old, 'token' => Hash::make('x'), 'created_at' => now()]);
 
-    app(Tenancy::class)->enter(1, fn () => emToLastStep($user, $new)
+    $page = app(Tenancy::class)->enter(1, fn () => emToLastStep($user, $new)
         ->set('emailCode', emCode($new))->call('confirmEmailChange')
         ->assertHasNoErrors()->assertSee('1 thiết bị khác đã tự đăng xuất.'));
 
     expect(app('session.store')->getHandler()->read($other))->toBe('')
         ->and(session()->getId())->not->toBe($before)
+        ->and(session()->token())->toBeString()->not->toBe($token)
         ->and(auth()->id())->toBe($user->id)
         ->and(DB::table('password_reset_tokens')->where('email', $old)->exists())->toBeFalse();
+    // the page stays, so its next press needs the form token of that new session
+    $page->assertNoRedirect()->assertSeeHtml('data-screen="account" data-csrf="'.session()->token().'"');
 });
 
 it('only lets support staff look: the email change is refused during a support session', function (string $method): void {
@@ -885,6 +892,50 @@ it('says so when the other devices could not be signed out after the change', fu
 
     expect($user->fresh()->email)->toBe($new);
     Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'Valkey went away');
+});
+
+it('changes the email, and says so, when signing the other devices out meets a lock conflict', function (): void {
+    Exceptions::fake();
+    $user = emMember();
+    $new = emNewAddress();
+    $code = (string) Str::ulid();
+    AuditLog::query()->create([
+        'action' => SupportSessions::ENTERED, 'actor_id' => $user->id, 'actor_label' => $user->email,
+        'impersonator_id' => User::factory()->create()->id, 'impersonator_label' => 'Support desk', 'site_id' => 1,
+        'support_session_ulid' => $code, 'meta' => ['reason' => 'Khách nhờ xem giúp', 'minutes' => 30], 'created_at' => now()->subMinute(),
+    ]);
+    app(SignedInDevices::class)->record($user, Str::random(40), 'Chrome/131.0', 1, ['site_id' => 1, 'session_ulid' => $code]);
+    $met = lockConflictOnce('insert into "audit_logs"', [SupportSessions::ENDED, $code]);
+
+    app(Tenancy::class)->enter(1, fn () => emToLastStep($user, $new)->set('emailCode', emCode($new))
+        ->call('confirmEmailChange')->assertHasNoErrors()
+        ->assertSee('chưa đăng xuất được các thiết bị khác', false));
+
+    expect($met())->toBeTrue()
+        ->and($user->fresh()->email)->toBe($new)
+        ->and(emAudit(SupportSessions::ENDED, $user))->toBe([]);
+    Exceptions::assertReported(DeadlockException::class);
+});
+
+it('leaves the email as it was when the connection is lost while the other devices are signed out', function (): void {
+    $user = emMember();
+    [$old, $new] = [$user->email, emNewAddress()];
+    $code = (string) Str::ulid();
+    AuditLog::query()->create([
+        'action' => SupportSessions::ENTERED, 'actor_id' => $user->id, 'actor_label' => $user->email,
+        'impersonator_id' => User::factory()->create()->id, 'impersonator_label' => 'Support desk', 'site_id' => 1,
+        'support_session_ulid' => $code, 'meta' => ['reason' => 'Khách nhờ xem giúp', 'minutes' => 30], 'created_at' => now()->subMinute(),
+    ]);
+    app(SignedInDevices::class)->record($user, Str::random(40), 'Chrome/131.0', 1, ['site_id' => 1, 'session_ulid' => $code]);
+    $met = connectionLostOnce('insert into "audit_logs"', [SupportSessions::ENDED, $code]);
+
+    // the change went with the connection too: a fault, not «đã đổi email»
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => emToLastStep($user, $new)->set('emailCode', emCode($new))
+        ->call('confirmEmailChange')))->toThrow(PDOException::class);
+
+    expect($met())->toBeTrue()
+        ->and($user->fresh()->email)->toBe($old)
+        ->and(emAudit(SupportSessions::ENDED, $user))->toBe([]);
 });
 
 // ── the «Đổi email đăng nhập» dialog ─────────────────────────────────────────

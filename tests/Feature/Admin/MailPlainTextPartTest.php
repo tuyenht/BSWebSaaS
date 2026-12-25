@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Notifications\AiTopupDoneNotification;
 use App\Modules\Admin\Notifications\DomainHelpRequestNotification;
 use App\Modules\Admin\Notifications\DomainNoticeNotification;
 use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
@@ -23,6 +24,7 @@ use App\Modules\Billing\Notifications\InvoiceIssued;
 use App\Modules\Billing\Notifications\PaymentReceived;
 use App\Modules\Billing\Notifications\PlanEnding;
 use App\Modules\Billing\Notifications\PlanPastDue;
+use App\Modules\Billing\Support\AiTopupKind;
 use App\Modules\Billing\Support\RenewalNotice;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
@@ -91,6 +93,7 @@ function mptCases(): array
         'support sign in' => [fn () => new SupportSignInNotification('Nhân viên', 'Lan', 'Hỗ trợ', '10:30 17/12/2026'), []],
         'tracking help' => [fn () => new TrackingHelpRequestNotification('An Vinh', 'G-ABC123', 'Lan', 'lan@anvinh.test'), []],
         'sign-in account linked' => [fn () => new SocialLinkedNotification('Google', '17/12/2026 10:30'), []],
+        'more AI words done' => [fn () => new AiTopupDoneNotification(1, 'MT-7KQ2XM', AiTopupKind::Words, 'Đã cộng 50.000 từ.'), []],
         'upgrade requested' => [fn () => new UpgradeRequestedNotification(['by_platform' => false, 'actor' => 'Lan'], 'ai.write_post', true), []],
         'two factor' => [fn () => new TwoFactorDisabledNotification('10:30 17/12/2026'), []],
         'leads held' => [fn () => new LeadsHeldNotification('https://a.test/admin/forms', true), ['https://a.test/admin/forms']],

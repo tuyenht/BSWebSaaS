@@ -168,6 +168,28 @@ it('changes the password on record and keeps this session signed in', function (
     $this->get('http://a.test/admin/account')->assertOk();
 });
 
+it('hands the page that stays after a password change the form token of the new session', function (): void {
+    $user = accountMember();
+    session()->regenerateToken();
+    $before = session()->token();
+
+    $page = app(Tenancy::class)->enter(1, fn () => accountPage($user)
+        ->assertSeeHtml('data-screen="account" data-csrf="'.$before.'"')
+        ->set('current_password', 'old-password-123')
+        ->set('password', 'mua-ca-phe-luc-7-gio')
+        ->set('password_confirmation', 'mua-ca-phe-luc-7-gio')
+        ->call('changePassword')
+        ->assertSet('passwordChanged', true)
+        ->assertNoRedirect());
+
+    expect(session()->token())->toBeString()->not->toBe($before);
+    $page->assertSeeHtml('data-screen="account" data-csrf="'.session()->token().'"');
+    // the frame's own tag, which the page's scripts and Livewire read, has the same token on a full load
+    $full = (string) $this->get('http://a.test/admin/account')->assertOk()->getContent();
+    expect(preg_match('/<meta name="csrf-token" content="([^"]+)">/', $full, $meta))->toBe(1)
+        ->and($full)->toContain('data-screen="account" data-csrf="'.$meta[1].'"');
+});
+
 it('pauses the current-password check after five wrong tries', function (): void {
     $user = accountMember();
 
