@@ -2280,7 +2280,6 @@
 
         .list-rows[data-kind='facts'][data-cols='invites'] .list-c-act [data-row-btn] {
             white-space: normal;
-            text-align: left;
         }
     }
 
