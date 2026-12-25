@@ -78,6 +78,12 @@ html.pb-lock body {
 
     & .pb-ib {
         color: var(--color-primary-text);
+
+        /* a save on its way: seen as waiting, with no answer to the pointer */
+        &:disabled {
+            opacity: 0.6;
+            pointer-events: none;
+        }
     }
 }
 
