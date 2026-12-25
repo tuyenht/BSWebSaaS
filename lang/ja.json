@@ -623,6 +623,7 @@
     "entries.pb.needs_title": "全画面ビルダーを開く前にタイトルを入力してください。",
     "entries.pb.h1": "ページビルダー · :site",
     "entries.pb.editing": "編集中: :name",
+    "entries.pb.overlay_note": "帯に写真があるときに使われます。",
     "entries.pb.sub": "ページのレイアウトと内容を編集",
     "entries.pb.ctx": ":unit を編集中 · “:name”",
     "entries.pb.note_live": " — 保存するとウェブサイトの:unitが更新されます。",
