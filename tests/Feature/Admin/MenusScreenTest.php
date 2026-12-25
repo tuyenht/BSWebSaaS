@@ -25,6 +25,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\StorefrontIcons;
@@ -208,6 +209,30 @@ it('tells what the website hides by itself, naming sources by slug and ulid, nev
         ->and($issues['too_deep'])->toMatchArray(['count' => 1, 'depth' => 3, 'area' => null])
         ->and($issues['menu_unplaced']['menu'])->toBe($menu->ulid)
         ->and(msKeys($answer))->not->toContain('id')->not->toContain('routable_id');
+});
+
+it('says «Chưa đăng» of a live page none of whose versions visitors can open, in the menu, its self-check and the add panel', function (): void {
+    [$menu, $shut, $closed] = msIn(1, function (): array {
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => false]);
+        $menu = app(SaveMenu::class)->handle(null, 'Menu chính');
+        $shut = msPage('Trang chưa mở được');
+        $shut->translations()->update(['status' => 'draft']);
+        $closed = msPage('Trang chưa mở tiếng Anh');
+        $closed->translations()->update(['status' => 'draft']);
+        $closed->translations()->create(['locale' => 'en', 'title' => 'Closed', 'slug' => 'ms-closed', 'status' => 'published']);
+        $open = msPage('Trang mở được');
+        msLink($menu, 'entry', $shut->id, null, 'Mục chưa mở');
+        msLink($menu, 'entry', $closed->id, null, 'Mục chưa mở tiếng Anh');
+        msLink($menu, 'entry', $open->id, null, 'Mục mở');
+
+        return [$menu, $shut, $closed];
+    });
+
+    $issues = collect(msCall($this->editor, 'selfCheck', $menu->ulid)['issues'])->where('code', 'source_unpublished');
+    $found = collect(msCall($this->editor, 'search', 'trang', 'page', $menu->ulid)['results'])->pluck('published', 'title');
+    expect($issues->pluck('source.ref')->all())->toEqualCanonicalizing([$shut->ulid, $closed->ulid])
+        ->and($found->sortKeys()->all())->toBe(collect(['Trang chưa mở được' => false, 'Trang chưa mở tiếng Anh' => false, 'Trang mở được' => true])->sortKeys()->all())
+        ->and($shut->status)->toBe('published')->and($closed->status)->toBe('published');
 });
 
 it('finds pages, categories and products ignoring accents, without paging, and says what is already in the menu', function (): void {

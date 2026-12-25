@@ -72,18 +72,25 @@ function productPageQuery(array $params): array
 
 /**
  * The index scans Postgres plans for $sql, in the current tenancy context, when a full table read
- * is ruled out: [index name, index condition] each.
+ * is ruled out: [index name, index condition] each. With $inOrder a sort is ruled out too wherever an index gives
+ * the order (on a small table Postgres may rightly sort instead), and each sort left is listed as ['Sort', ''].
  *
  * @param  array<int, mixed>  $bindings
  * @return list<array{0: string, 1: string}>
  */
-function productPlannedScans(string $sql, array $bindings): array
+function productPlannedScans(string $sql, array $bindings, bool $inOrder = false): array
 {
-    return DB::transaction(function () use ($sql, $bindings): array {
+    return DB::transaction(function () use ($sql, $bindings, $inOrder): array {
         DB::statement('SET LOCAL enable_seqscan = off');
+        if ($inOrder) {
+            DB::statement('SET LOCAL enable_sort = off');
+        }
         $plan = json_decode((string) array_values((array) DB::selectOne('EXPLAIN (FORMAT JSON) '.$sql, $bindings))[0], true);
         $scans = [];
-        $walk = function (array $node) use (&$walk, &$scans): void {
+        $walk = function (array $node) use (&$walk, &$scans, $inOrder): void {
+            if ($inOrder && in_array($node['Node Type'], ['Sort', 'Incremental Sort'], true)) {
+                $scans[] = ['Sort', ''];
+            }
             if (isset($node['Index Name'])) {
                 $scans[] = [(string) $node['Index Name'], (string) ($node['Index Cond'] ?? '')];
             }
@@ -116,6 +123,13 @@ it('defines each index of the products list as measured', function (string $inde
     'live products with a sale price by it' => ['products_live_sale_price_idx', '(site_id, status, sale_price, id) WHERE ((deleted_at IS NULL) AND (sale_price IS NOT NULL))'],
     'the Trash by deletion time' => ['products_trash_idx', '(site_id, deleted_at NULLS FIRST, id) WHERE (deleted_at IS NOT NULL)'],
 ]);
+
+it('defines the index on the names of products as measured', function (): void {
+    $row = DB::selectOne("select pg_get_indexdef(indexrelid) as def, indisvalid as valid from pg_index where indexrelid = to_regclass('product_translations_name_icu_idx')");
+
+    expect($row?->valid)->toBeTrue()
+        ->and($row->def)->toBe('CREATE INDEX product_translations_name_icu_idx ON public.product_translations USING btree (site_id, locale, name COLLATE "vi-VN-x-icu", product_id)');
+});
 
 it('plans the first page of each group on its index', function (array $params, string $index): void {
     app(Tenancy::class)->enter(1, function () use ($params, $index): void {
@@ -174,19 +188,25 @@ it('plans the nightly purge of the Trash on the Trash index', function (): void 
     });
 });
 
-it('plans the lists of a product block that follow the price on the two price indexes', function (): void {
+/** The products of beforeEach as a block lists them: half out of stock, half featured, one in 99 on sale, with a name and an address. */
+function productBlockRows(): void
+{
     $admin = DB::connection('pgsql_admin');
-    $admin->statement("update products set published_at = created_at, sale_price = case when id % 99 = 0 then price / 2 end, sale_ends_at = case when id % 198 = 0 then timestamptz '2027-06-01 00:00:00+00' end");
+    $admin->statement("update products set published_at = created_at, is_featured = id % 4 < 2, stock = case when id % 2 = 0 then 0 end, sale_price = case when id % 99 = 0 then price / 2 end, sale_ends_at = case when id % 198 = 0 then timestamptz '2027-06-01 00:00:00+00' end");
     // the block lists products that have a name and an address in the page's language
     $admin->statement("insert into product_translations (site_id, product_id, locale, name, slug, created_at, updated_at) select site_id, id, 'vi', 'SP ' || id, 'sp-' || id, now(), now() from products");
     $admin->statement("insert into routes (site_id, locale, path, product_id, created_at, updated_at) select site_id, 'vi', '/sp-' || id, id, now(), now() from products");
     $admin->statement('analyze products, product_translations, routes');
+}
+
+it('plans the lists of a product block on the index of their order, one walk for each part', function (): void {
+    productBlockRows();
     $this->travelTo(Carbon::parse('2027-01-15 10:00:00', 'UTC'));
 
     app(Tenancy::class)->enter(1, function (): void {
         SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'mode'], ['value' => ['value' => 'commerce']]); // with prices shown
         // how many times the statement reads each index
-        $plans = static function (array $props): array {
+        $plans = static function (array $props, bool $inOrder = false): array {
             $sent = null;
             DB::listen(function (QueryExecuted $query) use (&$sent): void {
                 if ($sent === null && str_contains($query->sql, '"products"') && str_contains($query->sql, 'limit ')) {
@@ -196,11 +216,72 @@ it('plans the lists of a product block that follow the price on the two price in
             app(ProductGridComponent::class)->data($props + ['limit' => 6, 'locale' => 'vi']);
             expect($sent)->not->toBeNull('The block sent no list query.');
 
-            return array_count_values(array_column(productPlannedScans($sent['sql'], $sent['bindings']), 0));
+            return array_count_values(array_column(productPlannedScans($sent['sql'], $sent['bindings'], $inOrder), 0));
         };
 
         // by price: the products at their own price and those without one; by sale price: those on sale and the next change
-        expect($plans(['sort' => 'price_asc']))->toMatchArray(['products_live_price_idx' => 2, 'products_live_sale_price_idx' => 2])
-            ->and($plans(['sort' => 'price_asc', 'on_sale_only' => true]))->toMatchArray(['products_live_sale_price_idx' => 2]);
+        // each part can be read in its index's order: the one sort left puts the few rows of the parts together
+        expect($plans(['sort' => 'price_asc'], true))->toMatchArray(['products_live_price_idx' => 2, 'products_live_sale_price_idx' => 2, 'Sort' => 1])
+            ->and($plans(['sort' => 'price_asc', 'on_sale_only' => true], true))->toMatchArray(['products_live_sale_price_idx' => 2, 'Sort' => 1])
+            // by name: one walk of the names, and one more for the products out of stock
+            ->and($plans(['sort' => 'title'], true))->toMatchArray(['product_translations_name_icu_idx' => 1, 'Sort' => 1])
+            ->and($plans(['sort' => 'title', 'out_of_stock' => 'last'], true))->toMatchArray(['product_translations_name_icu_idx' => 2, 'Sort' => 1])
+            // by date: the featured and the others; each of those in stock and out of it
+            ->and($plans(['sort' => 'featured'], true))->toMatchArray(['products_site_id_status_published_at_id_index' => 2, 'Sort' => 1])
+            ->and($plans(['sort' => 'featured', 'out_of_stock' => 'last'], true))->toMatchArray(['products_site_id_status_published_at_id_index' => 4, 'Sort' => 1]);
+    });
+});
+
+it('reads a later part of a block\'s list only when the parts before it leave room', function (): void {
+    productBlockRows();
+
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteSetting::query()->updateOrCreate(['group_name' => 'catalog', 'key' => 'mode'], ['value' => ['value' => 'commerce']]);
+        // for each part, whether its walk of $index was started when the statement ran
+        $read = static function (string $index, array $props): array {
+            $sent = null;
+            DB::listen(function (QueryExecuted $query) use (&$sent): void {
+                if ($sent === null && str_contains($query->sql, '"products"') && str_contains($query->sql, 'limit ')) {
+                    $sent = ['sql' => $query->sql, 'bindings' => $query->connection->prepareBindings($query->bindings)];
+                }
+            });
+            app(ProductGridComponent::class)->data($props + ['limit' => 6, 'locale' => 'vi', 'out_of_stock' => 'last']);
+
+            return DB::transaction(function () use ($sent, $index): array {
+                DB::statement('SET LOCAL enable_seqscan = off');
+                DB::statement('SET LOCAL enable_sort = off');
+                DB::statement('SET LOCAL jit = off');
+                $plan = json_decode((string) array_values((array) DB::selectOne('EXPLAIN (ANALYZE, FORMAT JSON) '.$sent['sql'], $sent['bindings']))[0], true);
+                // the settings would outlive this savepoint, and the next list drawn would be planned under them
+                foreach (['enable_seqscan', 'enable_sort', 'jit'] as $setting) {
+                    DB::statement("SET LOCAL {$setting} TO DEFAULT");
+                }
+                $started = [];
+                $walk = function (array $node) use (&$walk, &$started, $index): void {
+                    if (($node['Index Name'] ?? '') === $index) {
+                        $started[] = $node['Actual Loops'] > 0;
+                    }
+                    array_map($walk, $node['Plans'] ?? []);
+                };
+                $walk($plan[0]['Plan']);
+
+                return $started;
+            });
+        };
+        [$byName, $byDate] = ['product_translations_name_icu_idx', 'products_site_id_status_published_at_id_index'];
+
+        // hundreds are in stock, featured or not: the first part is the whole list
+        expect($read($byName, ['sort' => 'title']))->toBe([true, false])
+            ->and($read($byName, ['sort' => 'title', 'offset' => 20]))->toBe([true, false])
+            ->and($read($byDate, ['sort' => 'newest']))->toBe([true, false])
+            ->and($read($byDate, ['sort' => 'featured']))->toBe([true, false, false, false]);
+
+        // six left in stock, none of them featured
+        DB::update('update products set stock = 0');
+        DB::update("update products set stock = 5, is_featured = false where id in (select id from products where status = 'published' and deleted_at is null order by id limit 6)");
+        expect($read($byName, ['sort' => 'title']))->toBe([true, false])
+            ->and($read($byName, ['sort' => 'title', 'offset' => 1]))->toBe([true, true])
+            ->and($read($byDate, ['sort' => 'featured']))->toBe([true, true, false, false])
+            ->and($read($byDate, ['sort' => 'featured', 'offset' => 1]))->toBe([true, true, true, false]);
     });
 });

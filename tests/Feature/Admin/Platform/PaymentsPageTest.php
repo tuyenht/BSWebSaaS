@@ -318,8 +318,11 @@ it('offers no button in a support session, where every recording and settling is
     Livewire::actingAs($staff)->test(Index::class)->assertSeeHtml('openRecord(')->call('setTab', Index::REVIEW)->assertSeeHtml('openSettle(');
 
     payUnderSupport($staff);
-    Livewire::actingAs($staff)->test(Index::class)->assertSee('K7M2QX9P')->assertDontSeeHtml('openRecord(')
-        ->call('setTab', Index::REVIEW)->assertSee('FTGONE')->assertDontSeeHtml('openSettle(');
+    // told that the session is in the way, not that they lack the right
+    Livewire::actingAs($staff)->test(Index::class)->assertSee(['K7M2QX9P', __('admin.payments.support_only_view')])->assertDontSeeHtml('openRecord(')
+        ->assertDontSee(__('admin.payments.read_only'))
+        ->call('setTab', Index::REVIEW)->assertSee('FTGONE')->assertDontSeeHtml('openSettle(')
+        ->call('setTab', Index::INVOICES)->assertSee(__('admin.payments.support_only_view'))->assertDontSee(__('admin.payments.inv_read_only'));
     payTyped($staff, $ulid)->call('record')->assertForbidden();
     Livewire::actingAs($staff)->test(Index::class)->call('openSettle', $key)->call('settle')->assertForbidden();
     expect(payStatus($ulid))->toBe('open')
@@ -614,7 +617,9 @@ it('keeps the same transfer for a cancelled order once, however often it is reco
     app(CancelCheckout::class)->handle($staff, $gone);
     $second = payTyped(payStaff(), $gone);
     payTyped($staff, $gone)->call('record')->assertSee(__('admin.payments.result_review_lead'));
-    $second->call('record')->assertSet('recording', false)->assertSee(__('admin.payments.result_already_waiting'));
+    // it may have been recorded long ago: nothing says «just»
+    $second->call('record')->assertSet('recording', false)->assertSet('results.0.lead', '')
+        ->assertSee(__('admin.payments.result_already_waiting'))->assertDontSee(__('admin.payments.result_already_lead'));
     expect(DB::table('billing_attention_items')->where('kind', 'transfer')->count())->toBe(1);
 });
 

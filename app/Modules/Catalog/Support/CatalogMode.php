@@ -50,8 +50,8 @@ final readonly class CatalogMode
     /** The longest words the contact button takes: two short lines on a 320px phone. */
     public const int LABEL_MAX = 40;
 
-    /** What the website still lists of `products` while it hides what is out of stock. */
-    private const string IN_SIGHT = '(products.stock is null or products.stock > 0)';
+    /** The one rule of "not out of stock" for a read of `products`: true or false, never null. */
+    public const string IN_SIGHT = '(products.stock is null or products.stock > 0)';
 
     public function __construct(private StorefrontSettings $settings) {}
 
@@ -162,17 +162,18 @@ final readonly class CatalogMode
     /**
      * What a visitor sees of a product's price and stock, ready to print; null when nothing is shown.
      * `amount` is the whole đồng behind `price` (null when no price is shown), `was` the price before
-     * a running sale, `state` in | out (null when stock is not shown or not tracked).
+     * a running sale, `state` in | out (null when stock is not shown or not tracked). A list gives the moment
+     * it was read at ($now), so its cards say what its order went by.
      *
      * @return array{amount: int|null, price: string, was: string, state: 'in'|'out'|null, stock: string}|null
      */
-    public function offer(Product $product): ?array
+    public function offer(Product $product, ?CarbonImmutable $now = null): ?array
     {
         $amount = null;
         $was = '';
         if ($product->price !== null && $this->showsPrice()) {
             $amount = $product->price;
-            $now = CarbonImmutable::now();
+            $now ??= CarbonImmutable::now();
             if (ProductPrice::saleApplies($product->price, $product->sale_price, $product->sale_starts_at, $product->sale_ends_at, $now)) {
                 $amount = (int) $product->sale_price;
                 $was = ProductPrice::format($product->price)."\u{00A0}₫";

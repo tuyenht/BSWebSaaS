@@ -62,7 +62,8 @@ final class ProductPicker
     /**
      * Whether a product grid's setting does nothing under its present source (board 27 leaves it out): the
      * category unless the products come from one; what narrows, orders or cuts the list when they are picked by hand (the
-     * list is all of them); «on sale» on a website that shows no price, unless it is on (to be turned off). The saved value stays; a count that cannot be saved is still shown, to be put right.
+     * list is all of them); «on sale» on a website that shows no price, unless it is on (to be turned off);
+     * what becomes of a product out of stock on a website that shows no stock. The saved value stays; a count that cannot be saved is still shown, to be put right.
      *
      * @param  array<array-key, mixed>  $props
      */
@@ -77,6 +78,7 @@ final class ProductPicker
             'taxonomy_key' => $source !== 'category',
             'sort', 'featured_only' => $source === 'picked',
             'on_sale_only' => $source === 'picked' || (($props['on_sale_only'] ?? null) !== true && ! app(CatalogMode::class)->showsPrice()),
+            'out_of_stock' => $source === 'picked' || app(CatalogMode::class)->isBrochure(),
             'limit' => $source === 'picked' && EntryPicker::savable($props['limit'] ?? null, ListDisplay::LIMIT_MIN, ListDisplay::LIMIT_MAX),
             'offset' => $source === 'picked' && EntryPicker::savable($props['offset'] ?? null, 0, SectionProps::LIST_OFFSET_MAX),
             default => false,

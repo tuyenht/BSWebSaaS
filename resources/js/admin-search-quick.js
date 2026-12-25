@@ -65,8 +65,9 @@ export function quickRows(answer, text = {}, lang = 'vi') {
             }
             let kind = hit.meta || group.label;
             if (content) {
-                const status = hit.status ? (text.status || {})[hit.status] : '';
-                kind = [lead, group.label, status ? status.toLocaleLowerCase(lang) : ''].filter((part) => part).join(' · ');
+                // the row's own words where visitors have something else than its status says; a language's name in them keeps its capital
+                const status = hit.statusText || (hit.status ? (text.status || {})[hit.status] : '');
+                kind = [lead, group.label, status ? status.charAt(0).toLocaleLowerCase(lang) + status.slice(1) : ''].filter((part) => part).join(' · ');
             } else if (group.key === 'products') {
                 kind = group.label;
             } else if (group.key === 'sites' && text.sites?.[hit.status]) {

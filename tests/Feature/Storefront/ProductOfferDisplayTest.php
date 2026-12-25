@@ -427,3 +427,29 @@ it('lets a block\'s ticks take away price, earlier price, stock and photo, and a
     offerSettings($site, 'brochure');
     expect($cards(['show_price' => true, 'show_compare' => true, 'show_badge' => true, 'show_stock' => true])['Khuôn còn hàng'])->not->toHaveKey('offer');
 });
+
+it('moves a product in the blocks of a public page when its stock, its flag or its name changes', function (): void {
+    $site = offerSite();
+    offerSettings($site, 'commerce');
+    app(Tenancy::class)->enter($site, function (): void {
+        foreach (['last' => ['out_of_stock' => 'last'], 'hide' => ['out_of_stock' => 'hide'], 'featured' => ['sort' => 'featured'], 'title' => ['sort' => 'title']] as $path => $props) {
+            StorefrontCards::page('/khoi-'.$path, 'Khối', [['type' => 'product_grid', 'props' => $props + ['limit' => 6]]]);
+        }
+    });
+    $order = static function (string $path): array {
+        preg_match_all('#href="[^"]*/khuon-(con|het|dat)"#', offerGet($path), $found);
+
+        return array_values(array_unique($found[1]));
+    };
+    $change = static fn (string $sku, Closure $write) => app(Tenancy::class)->enter($site, fn () => $write(Product::query()->where('sku', $sku)->firstOrFail()));
+
+    expect($order('/khoi-last'))->toBe(['con', 'dat', 'het'])->and($order('/khoi-hide'))->toBe(['con', 'dat'])
+        ->and($order('/khoi-featured'))->toBe(['het', 'con', 'dat'])->and($order('/khoi-title'))->toBe(['con', 'dat', 'het']);
+
+    $change('KH-002', fn (Product $product) => $product->update(['stock' => 3]));
+    $change('KH-001', fn (Product $product) => $product->update(['stock' => 0, 'is_featured' => true]));
+    $change('KH-001', fn (Product $product) => $product->translations()->first()?->update(['name' => 'Vòng còn hàng']));
+
+    expect($order('/khoi-last'))->toBe(['het', 'dat', 'con'])->and($order('/khoi-hide'))->toBe(['het', 'dat'])
+        ->and($order('/khoi-featured'))->toBe(['con', 'het', 'dat'])->and($order('/khoi-title'))->toBe(['dat', 'het', 'con']);
+});

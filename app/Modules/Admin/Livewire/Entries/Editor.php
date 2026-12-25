@@ -261,6 +261,10 @@ final class Editor extends Component
     #[Locked]
     public array $langBar = [];
 
+    /** No bar (a one-language site): the entry is published, its one version is not. */
+    #[Locked]
+    public bool $soleVersionOff = false;
+
     /**
      * Whether the full-screen builder is open (openBuilder / closeBuilder, or an address with ?builder=1):
      * only then is every block's form drawn a second time in its right panel, so an editor that never
@@ -936,7 +940,7 @@ final class Editor extends Component
         $this->saved = $this->tracked();
         $this->guideDue = true;
         $this->aiEntry = $entry;   // as stored: the first draw asks its AI rules of this one, not of a second read
-        $this->readLangBar($entry);
+        $this->readLangBar($entry, $translation);
         // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder);
         // a post of a section the plan does not give is read in the form, where nothing can be changed
         $this->builderOpen = $this->ulid !== null && $this->sectionShut === null && request()->query('builder') === '1';
@@ -1874,10 +1878,13 @@ final class Editor extends Component
     /**
      * The language bar's items for a saved entry, when the site writes in more than one language:
      * each version's state from one read of its stored rows (EntryLangStates), each opening this
-     * editor in its language (the default language without `?locale=`).
+     * editor in its language (the default language without `?locale=`). $text: the open language's stored
+     * version, where the caller holds it, so that a site of one language reads nothing more.
      */
-    private function readLangBar(Entry $entry): void
+    private function readLangBar(Entry $entry, ?EntryTranslation $text = null): void
     {
+        $this->soleVersionOff = ! $this->multiLocale && $entry->status === EntryStatus::Published->value
+            && ($text->status ?? $entry->translations()->where('locale', $this->locale)->value('status')) !== EntryStatus::Published->value;
         if (! $this->multiLocale) {
             $this->langBar = [];
             $this->aiBar = [];
@@ -5277,7 +5284,7 @@ final class Editor extends Component
         return false;
     }
 
-    /** Whether the open language's version is not published, as the language bar read it (no bar: a one-language site). */
+    /** Whether the open language's version of a published entry is not published, as readLangBar() read it. */
     private function openVersionUnpublished(): bool
     {
         foreach ($this->langBar as $version) {
@@ -5286,7 +5293,7 @@ final class Editor extends Component
             }
         }
 
-        return false;
+        return $this->soleVersionOff;
     }
 
     /**
@@ -6157,7 +6164,7 @@ final class Editor extends Component
         // saved from the editor: a version AI made is no longer «AI vừa dịch — chưa kiểm»
         EntryAiTranslation::forget($entry->ulid, $this->locale);
         // what this save stored moves this language's state on the bar, and the others' when it is the source
-        $this->readLangBar($entry);
+        $this->readLangBar($entry, $translation);
         // the save stores the text; «Hẹn giờ đăng» is moved after it (save → moveSchedule), so until then it is still unsaved
         $this->saved['scheduleAt'] = $this->scheduleLoaded;
         // and so is «Gỡ khỏi website lúc»: ChangeEntryExpiry writes it after the save (applyExpiry)
@@ -6725,6 +6732,25 @@ final class Editor extends Component
     }
 
     /**
+     * Who can see the open version now: the saved status's meaning, unless the entry is live and this
+     * version is not published, or its language is not open to visitors (as statusPill() tells them apart).
+     *
+     * @param  array<string, string>  $icons
+     * @return array{icon: string, text: string}
+     */
+    private function visibility(string $saved, array $icons): array
+    {
+        $key = match (true) {
+            $saved !== EntryStatus::Published->value => isset($icons[$saved]) ? $saved : 'draft',
+            $this->openVersionUnpublished() => 'version_off',
+            ! $this->openLanguagePublic() => 'lang_closed',
+            default => $saved,
+        };
+
+        return ['icon' => $icons[$key] ?? 'ri-draft', 'text' => Cast::string(__('entries.ed.vis_'.$key))];
+    }
+
+    /**
      * The "Đăng" card's «Khi lưu, bài sẽ là», or null where it is not drawn: the label, the options, the one
      * picked, and the line under it (the saved status's meaning, or «Chưa áp dụng…» while a pick waits).
      *
@@ -6746,7 +6772,7 @@ final class Editor extends Component
             'current' => $current,
             'currentShort' => $this->statusShort($current, $options),
             'pending' => $current !== $saved ? Cast::string(__('entries.ed.st_not_yet', ['status' => $this->statusShort($current, $options)])) : null,
-            'vis' => ['icon' => $icons[$saved] ?? 'ri-draft', 'text' => Cast::string(__('entries.ed.vis_'.(isset($icons[$saved]) ? $saved : 'draft')))],
+            'vis' => $this->visibility($saved, $icons),
             'homeWhy' => $this->homePage && $saved === EntryStatus::Published->value ? Cast::string(__('entries.home_trash_why')) : null,
             // a read-only section has no save to carry the pick: leaving the website applies at once
             'now' => $closed,

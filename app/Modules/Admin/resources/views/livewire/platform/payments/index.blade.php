@@ -8,6 +8,7 @@
         'count' => $failed || ! isset($counts[$key]) ? null : $most($counts[$key])], Index::TABS);
     $busy = ['setTab', 'search', 'retry'];
     $review = $tab === Index::REVIEW;
+    $invoices = $tab === Index::INVOICES;
     $first = \Illuminate\Support\Number::format(PaymentDesk::PAGE * PaymentDesk::PAGES_MAX, locale: app()->getLocale());
 @endphp
 <div class="flex flex-col gap-4"
@@ -21,7 +22,7 @@
         <x-bs-admin::count-tabs :tabs="$tabs" :active="$tab" action="setTab" :label="__('admin.payments.tabs_label')" panel="pay-panel" ids="pay-tab" data-guide="tabs" />
 
         @if (! $mayRecord)
-            <x-bs-admin::alert color="info" icon="ri-eye" role="status">{{ __('admin.payments.read_only') }}</x-bs-admin::alert>
+            <x-bs-admin::alert color="info" icon="ri-eye" role="status">{{ __($support ? 'admin.payments.support_only_view' : ($invoices ? 'admin.payments.inv_read_only' : 'admin.payments.read_only')) }}</x-bs-admin::alert>
         @endif
 
         {{-- what the last recording did: there until the next one, and focused as it arrives, since the row it was opened from may be gone --}}
@@ -43,7 +44,18 @@
             </template>
 
             <div x-show="! failed" class="flex flex-col gap-4">
-                @if ($failed)
+                @if ($invoices)
+                    {{-- the tab's own component: it stays, with what it has open or says, when the counts above could not be read --}}
+                    <div wire:loading.delay.short.flex wire:target="setTab" class="hidden flex-col gap-2" aria-hidden="true">
+                        @for ($i = 0; $i < 3; $i++)
+                            <div class="h-11 rounded bg-surface-hover"></div>
+                        @endfor
+                    </div>
+                    <x-bs-admin::sr-live><span wire:loading.delay.short wire:target="setTab">{{ __('admin.list.loading') }}</span></x-bs-admin::sr-live>
+                    <div wire:loading.delay.short.remove wire:target="setTab" class="min-w-0">
+                        <livewire:admin.platform.payments.invoices wire:key="pay-invoices" />
+                    </div>
+                @elseif ($failed)
                     <x-bs-admin::alert color="danger" icon="ri-wifi-off">
                         {{ __('admin.payments.load_failed') }}
                         <button type="button" wire:click="retry" class="hit-area inline-flex min-h-control items-center font-semibold underline any-pointer-coarse:min-h-hit">{{ __('admin.payments.retry') }}</button>

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Builder;
 
+use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\ListDisplay;
@@ -283,7 +284,8 @@ final class LookRows
             'entry_grid' => $category && ($props['has_cover'] ?? null) === true && ! EntryPicker::idle($type, 'has_cover', $props),
             'product_grid' => ($category || SectionProps::choice($props, 'source', SectionProps::PRODUCT_SOURCES) !== 'category')
                 && ((($props['featured_only'] ?? null) === true && ! ProductPicker::idle($type, 'featured_only', $props))
-                    || (($props['on_sale_only'] ?? null) === true && ! ProductPicker::idle($type, 'on_sale_only', $props))),
+                    || (($props['on_sale_only'] ?? null) === true && ! ProductPicker::idle($type, 'on_sale_only', $props))
+                    || ProductGridComponent::soldOut($props) === 'hide'),
             default => false,
         };
     }

@@ -79,7 +79,7 @@ function ksPageSections(): Taxonomy
 function ksPageEntry(string $title, string $status = 'draft', ?User $author = null, ?Taxonomy $category = null, array $more = []): Entry
 {
     $entry = Entry::query()->create(['type' => $category === null ? 'page' : 'post', 'status' => $status, 'author_id' => $author?->id]);
-    $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => Str::slug($title).'-'.$entry->id, 'status' => 'draft', 'body' => ['blocks' => []]]);
+    $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => Str::slug($title).'-'.$entry->id, 'status' => $status === 'published' ? 'published' : 'draft', 'body' => ['blocks' => []]]);
     foreach ($more as $locale) {
         $entry->translations()->create(['locale' => $locale, 'title' => $title.' '.$locale, 'slug' => Str::slug($title).'-'.$locale.'-'.$entry->id, 'status' => 'draft', 'body' => ['blocks' => []]]);
     }
@@ -345,6 +345,18 @@ it('shows exactly the groups the search lets the member see, and opens no row by
     // content rows carry their status; other rows none
     ksPageTest($admin, ['q' => 'khuôn'])->assertSeeHtml('data-s="published"')->assertSeeHtml('data-s="scheduled"')
         ->assertSeeText(__('entries.status_scheduled'));
+});
+
+it('says «Chưa đăng» of a published row whose version visitors cannot open', function (): void {
+    $admin = ksPageMember(1, ['entries.view', 'entries.edit.any']);
+    app(Tenancy::class)->enter(1, function (): void {
+        ksPageSections();
+        ksPageEntry('Khuôn chưa mở', 'published')->translations()->update(['status' => 'draft']);
+    });
+
+    ksPageTest($admin, ['q' => 'khuôn'])->assertSeeText('Khuôn chưa mở')
+        ->assertSeeText(__('entries.status_not_public'))->assertDontSeeText(__('entries.status_published'))
+        ->assertSeeHtml('data-s="draft"')->assertDontSeeHtml('data-s="published"');
 });
 
 it('marks the typed words in each title, accents and case aside', function (): void {

@@ -26,8 +26,9 @@ final class NextPriceChange
         if ($product->sale_ends_at !== null && $product->sale_ends_at < $now) {
             return;
         }
-        foreach ([$product->sale_starts_at, $product->sale_ends_at] as $moment) {
-            if ($moment !== null && $moment > $now && ($this->at === null || $moment < $this->at)) {
+        // a sale holds up to and with its last moment, so one that ends right now still has its end to come
+        foreach ([[$product->sale_starts_at, false], [$product->sale_ends_at, true]] as [$moment, $end]) {
+            if ($moment !== null && ($moment > $now || ($end && $moment >= $now)) && ($this->at === null || $moment < $this->at)) {
                 $this->at = CarbonImmutable::instance($moment);
             }
         }
