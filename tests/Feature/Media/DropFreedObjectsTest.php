@@ -413,6 +413,7 @@ it('searches every column that can hold a file’s address, or says why not', fu
         'ai_post_drafts' => 'texts AI drafted for one person, gone after seven days: no page shows them, and no picture stands in them',
         'trial_claims' => 'a kind word and a keyed hash of an email or a phone number: never a file of the media library',
         'abuse_reports' => 'what a visitor wrote to the platform about a website: no page shows it as a picture or a link',
+        'ai_topup_requests' => 'a customer\'s message and the staff\'s one line of answer, shown as plain text: never a file of the media library',
         'legal_document_details' => 'a document\'s number, the name of the body that issued it and a state word: never a file of the media library',
         'import_runs' => 'a record of one import: the old website\'s host, kinds and states: never a file of the media library',
         'import_items' => 'one page or file of an import: its address on the old website, a kind, a state and a problem word; the file it brings becomes a media row',

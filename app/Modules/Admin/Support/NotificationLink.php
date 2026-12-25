@@ -58,6 +58,12 @@ final class NotificationLink
             // the page asks for settings.manage, which the right to handle the billing does not bring
             'member.upgrade_requested' => Gate::allows('settings.manage')
                 ? self::to(route('admin.settings.plan-usage', absolute: false), 'plan') : null,
+            // who sent the request opened that page to do so; the right may have been taken from them since
+            'system.ai_topup_done' => Gate::allows('settings.manage')
+                ? self::to(route('admin.settings.plan-usage', absolute: false), 'plan') : null,
+            // the request on the AI screen's list; a screen without that list opens at its first tab
+            'ai.topup_requested' => ($request = self::ulid($data['request'] ?? null)) !== null
+                ? self::to(route('platform.ai.index', ['tab' => 'requests', 'yeu-cau' => $request], false), 'ai_topup') : null,
             // the console's notices about a promotion: its own page, once the console has one
             'promotion.submitted', 'promotion.approved', 'promotion.rejected' => ($promotion = self::ulid($data['promotion'] ?? null)) !== null && Route::has('platform.promotions.show')
                 ? self::to(route('platform.promotions.show', ['promotion' => $promotion], false), 'promotion') : null,

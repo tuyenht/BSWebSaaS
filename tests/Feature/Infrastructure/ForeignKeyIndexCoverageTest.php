@@ -48,6 +48,8 @@ it('gives every foreign key an index that its parent-delete lookup can use', fun
             'billing_attention_items.created_by', 'billing_attention_items.resolved_by',
             // who published a cookie notice version (staff)
             'consent_notices.published_by',
+            // who asked for more AI words or images, and the staff who handled it
+            'ai_topup_requests.handled_by', 'ai_topup_requests.requested_by',
             // who started an import run
             'import_runs.started_by_id',
             // who let an outside application work in a website, and who stopped it; whose one-time code it is
@@ -56,7 +58,7 @@ it('gives every foreign key an index that its parent-delete lookup can use', fun
         ],
         // Soft-deleted only.
         'sites' => ['form_fields.site_id', 'form_submission_files.site_id', 'mediables.site_id', 'site_profile_translations.site_id'],
-        'tenants' => ['sites.tenant_id'],
+        'tenants' => ['ai_topup_requests.tenant_id', 'sites.tenant_id'],
         // Dated prices are append-only: app_user has no DELETE on billing_item_prices, no code in app/
         // deletes one (checked 11/12), and their item cannot be deleted while it has one (RESTRICT).
         'billing_item_prices' => ['subscriptions.price_id'],

@@ -15,7 +15,7 @@ use App\Modules\Shared\Support\VietnameseFold;
  *
  * The facts, in this order: who acted (actor), the roles given, the screen or the plan feature asked for, the post's title, the lead's name (or the phone or
  * email it falls back to), the domains, the support person, the member they signed in as and why,
- * then the return note, so that the 512-character cut eats the end of a long note first. A search
+ * then the return note or the result staff wrote, so that the 512-character cut eats the end of a long note first. A search
  * matches when every typed word is found somewhere in the line, in any order, accents and case
  * ignored ("ay" finds "phay"; "nam nguyen" finds "Nguyễn Văn Nam"). A fact stored as a code (a role, a
  * screen, a plan feature) is written in every language the admin is offered in (NoticeWording), so that each reader
@@ -27,7 +27,7 @@ use App\Modules\Shared\Support\VietnameseFold;
 final class NotificationSearchText
 {
     /** The facts that are searched (data keys), in the order they are written. */
-    public const array FACTS = ['actor', 'roles', 'screen', 'feature', 'title', 'name', 'domains', 'staff', 'member', 'reason', 'note'];
+    public const array FACTS = ['actor', 'roles', 'screen', 'feature', 'title', 'name', 'domains', 'staff', 'member', 'reason', 'note', 'result'];
 
     /**
      * The stored line is cut here. It is also an INCLUDE column of both feed indexes (2071), and a
