@@ -1,0 +1,59 @@
+{
+    "language": "vi",
+    "brand": "Cơ khí Ví Dụ A",
+    "material": "Xưởng gia công trục máy theo bản vẽ, nhận từ 1 chi tiết. Báo giá trong 24 giờ làm việc.",
+    "passages": [
+        {
+            "kind": "text",
+            "text": "Trong thời đại công nghiệp phát triển mạnh mẽ như hiện nay, việc lựa chọn vật liệu là vô cùng quan trọng. Trục máy là chi tiết chịu tải trong suốt thời gian máy chạy. Chọn sai thép thì trục mòn nhanh và cả dây chuyền phải dừng."
+        },
+        {
+            "kind": "heading",
+            "text": "Thép C45 hay SCM440"
+        },
+        {
+            "kind": "text",
+            "text": "Thép C45 dễ gia công, giá vừa phải, hợp với trục chịu tải trung bình. Thép <strong>SCM440</strong> bền hơn sau khi tôi và ram, đạt khoảng 28-32 HRC, nên dùng cho trục chịu xoắn lớn mà lại phải chạy liên tục nhiều giờ trong ngày ở những nơi khó dừng máy để thay thế hay bảo dưỡng định kỳ. Xem thêm <a href=\"https://example.com/bang-thep\">bảng so sánh thép</a>."
+        },
+        {
+            "kind": "heading",
+            "text": "Bề mặt trục"
+        },
+        {
+            "kind": "text",
+            "text": "Trục làm việc với phớt cần mài đến độ nhám Ra 0,4. Nơi lắp ổ bi giữ dung sai h6. Bề mặt tốt giúp phớt lâu mòn và dầu không rò ra ngoài."
+        },
+        {
+            "kind": "text",
+            "text": "Liên hệ với chúng tôi ngay hôm nay để được phục vụ tốt nhất."
+        }
+    ],
+    "edits": [
+        {
+            "instruction": "intro",
+            "change": [
+                1
+            ]
+        },
+        {
+            "instruction": "short_sentences",
+            "change": [
+                3
+            ]
+        },
+        {
+            "instruction": "short_answer",
+            "change": [
+                2,
+                4
+            ],
+            "words": 80
+        },
+        {
+            "instruction": "call_to_action",
+            "change": [
+                6
+            ]
+        }
+    ]
+}

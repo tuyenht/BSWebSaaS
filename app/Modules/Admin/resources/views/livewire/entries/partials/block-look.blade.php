@@ -136,11 +136,7 @@
             </div>
         @endforeach
         @foreach ($kindRows as $row)
-            @if ($row['prop'] === 'overlay')
-                @include('admin::livewire.entries.partials.prop-input', ['fieldType' => 'int', 'model' => "blocks.$i.props.overlay", 'fieldLabel' => $row['label'], 'fieldKey' => 'overlay', 'value' => $props['overlay'] ?? null, 'hint' => '', 'min' => null, 'max' => null])
-            @else
-                @include('admin::livewire.entries.partials.look-choice')
-            @endif
+            @include('admin::livewire.entries.partials.look-choice')
         @endforeach
         @if ($look['heading'] ?? false)
             {{-- board 27: a block that draws a section heading — its alignment, then its decoration --}}

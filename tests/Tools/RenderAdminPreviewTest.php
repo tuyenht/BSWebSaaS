@@ -39,6 +39,7 @@ use App\Modules\Admin\Livewire\NotificationBell;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Payments\Index as PaymentsIndex;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
+use App\Modules\Admin\Livewire\Platform\Promotions\Edit as PromotionForm;
 use App\Modules\Admin\Livewire\Platform\Sites\Create as SiteCreate;
 use App\Modules\Admin\Livewire\Platform\Sites\Features as SiteFeaturesTab;
 use App\Modules\Admin\Livewire\Platform\Sites\ReopenDialog;
@@ -73,9 +74,15 @@ use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\Staff\PlatformStaffInvitationMail;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Actions\AddPromotionAccounts;
 use App\Modules\Billing\Actions\CancelCheckout;
 use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\PauseIdleTrialSites;
+use App\Modules\Billing\Actions\SavePromotion;
+use App\Modules\Billing\Actions\SubmitPromotion;
+use App\Modules\Billing\Models\Promotion;
+use App\Modules\Billing\Support\PromotionTerms;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
@@ -1005,6 +1012,54 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     ] as $name => $component) {
         $swapIn($name, 'payments', 'admin.platform.payments.index', $component->html());
     }
+
+    // «Khuyến mại»: the list, one waiting for this super admin above the ceiling, one running (its «Dừng» dialog is in
+    // the page, with a use), and the form for chosen customers with a search open and its fields refused, swapped into its page
+    $seller = User::factory()->withAuthenticatorApp()->create(['name' => 'Phạm Quốc Bảo']);
+    app(PlatformAccess::class)->onPlatform(fn () => $seller->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+    TransferAccount::tidy('970436', '0123456789', 'Công ty TNHH Bảo Sơn')->save();
+    DB::connection('pgsql_admin')->table('billing_accounts')->insertOrIgnore([
+        'tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => trim((string) DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->value('ulid')),
+        'buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@preview.test',
+    ]);
+    if (DB::table('billing_items')->where('code', 'service.preview')->doesntExist()) {
+        $service = (int) DB::table('billing_items')->insertGetId(['code' => 'service.preview', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site', 'is_sold' => true]);
+        DB::table('billing_item_prices')->insert(['item_id' => $service, 'effective_from' => now(), 'price_vnd' => 2_580_000]);
+        DB::table('billing_item_translations')->insert(['item_id' => $service, 'locale' => 'vi', 'name' => 'Chuyển và tối ưu website cũ', 'status' => 'source']);
+    }
+    $promotions = [];
+    foreach (['pending' => ['TET60', 6_000, Promotion::EVERYONE], 'running' => ['CHAOHE', 1_000, Promotion::ACCOUNTS], 'form' => ['NHAPTHU', 1_000, Promotion::ACCOUNTS]] as $state => [$code, $percent, $audience]) {
+        $promotions[$state] = app(SavePromotion::class)->handle($seller, null, PromotionTerms::from('Chương trình '.$code, $audience, now()->subDay(),
+            maxUses: 200, budgetVnd: 30_000_000, code: $code, benefits: [['item' => null, 'percent_bp' => $percent], ...($state === 'running' ? [['item' => 'service.preview', 'percent_bp' => 2_000]] : [])]));
+        if ($audience === Promotion::ACCOUNTS) {
+            app(AddPromotionAccounts::class)->handle($seller, $promotions[$state], [trim((string) DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->value('ulid'))]);
+        }
+        if ($state !== 'form') {
+            app(SubmitPromotion::class)->handle($seller, $promotions[$state], Promotion::query()->where('ulid', $promotions[$state])->firstOrFail()->updated_at);
+        }
+    }
+    app(OpenCheckout::class)->services($seller, trim((string) DB::connection('pgsql_admin')->table('sites')->where('tenant_id', 1)->orderBy('id')->value('ulid')),
+        ['service.preview' => 1], null, 'https://a.test/admin/thanh-toan', promotionCode: 'CHAOHE');
+    foreach (['promotions' => '', 'promotions-nomatch' => '?q=khong-co-ai', 'promotions-pending' => '/'.$promotions['pending'], 'promotions-running' => '/'.$promotions['running'], 'promotions-form' => '/'.$promotions['form'].'/edit'] as $name => $path) {
+        $this->flushSession();
+        $html = $this->actingAs($top)->get($platform.'/promotions'.$path)->assertOk()->getContent();
+        expect($html)->toContain(...match ($name) {
+            'promotions' => ['TET60', 'CHAOHE', 'NHAPTHU'], 'promotions-nomatch' => [e(__('admin.promo_clear_search'))], 'promotions-pending' => ['id="km-basis"', e(__('admin.promo_approve'))],
+            'promotions-running' => ['aria-modal="true"', 'id="km-customers-h"', 'id="km-uses-h"', e(__('admin.promo_order_unpaid'))], default => ['id="km-b0-i"', 'id="km-customer-search"'],
+        });
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    }
+    $form = Livewire::actingAs($top)->test(PromotionForm::class, ['promotion' => $promotions['form']])
+        ->set('name', '')->set('benefits.0.value', '')->call('addBenefit')->set('customerSearch', 'khong-co-ai')->call('submit');
+    $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/promotions-form.html'), LIBXML_NOERROR);
+    $was = $page->getElementById('km-name')?->closest('[wire\\:snapshot]');
+    $now = HTMLDocument::createFromString('<!doctype html><body>'.$form->html(), LIBXML_NOERROR)->body?->firstElementChild;
+    expect($was)->not->toBeNull()->and($now)->not->toBeNull();
+    $was?->replaceWith($page->importNode($now, true));
+    $html = (string) $page->saveHtml();
+    expect($html)->toContain('id="km-name-e"', 'aria-describedby="km-b1-e"', e(__('admin.promo_customer_none')));
+    file_put_contents($dir.'/promotions-form-errors.html', $html);
 
     // «Điều phối AI»: no provider yet, then the starting catalog with a month of cost (the shared connection's,
     // a provider's and what the split cannot place): each tab, and figures that did not load

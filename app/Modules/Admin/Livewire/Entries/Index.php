@@ -4,6 +4,7 @@ namespace App\Modules\Admin\Livewire\Entries;
 
 use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Livewire\Concerns\SaysWhoHasEntriesOpen;
+use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Support\CategoryTree;
 use App\Modules\Admin\Support\Entries\EntryListFilter;
 use App\Modules\Admin\Support\Entries\EntryListGuide;
@@ -425,7 +426,10 @@ final class Index extends Component
         if (! $this->mayView()) {
             return;
         }
-        $this->section = $section ?? request()->query('section');
+        $asked = $section ?? request()->query('section');
+        $this->section = is_string($asked) ? $asked : null;
+        // opened without a section, the list shows the pages
+        app(MenuPlace::class)->put($this->section ?: null, MenuPlace::LISTING);
         // #[Url] hydrates perPage directly from the query string during mount, which bypasses
         // updatedPerPage() below (that hook only fires on a later property *change*, not this
         // initial value) — so a degenerate `?per_page=0` must also be clamped here, or paginate()

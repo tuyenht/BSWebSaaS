@@ -45,7 +45,7 @@ final class EntryPicker
     /** Most published posts tested one by one when what is typed is too common to start from. */
     public const int WALK = 1500;
 
-    /** @var array<string, array<string, array{name: string|null, gone: bool, untranslated: bool}>> per site, language and keys */
+    /** @var array<string, array<string, array{name: string|null, gone: bool, off: bool, untranslated: bool}>> per site, language and keys */
     private array $chosen = [];
 
     /** @var array<string, list<array{ulid: string, name: string, meta: string}>> */
@@ -107,11 +107,12 @@ final class EntryPicker
     /**
      * What each chosen post of the hand-picked grids in $blocks is to the member, by upper-case ulid: its
      * title when they may see it (else null), and whether the page no longer draws it (deleted, not
-     * published, hidden by the website's plan, or unknown here), or has no published version in $locale
+     * published, hidden for now, or unknown here), whether that is only for now (`off`: published, but in a
+     * part the website's plan or a switch leaves out), or has no published version in $locale
      * (the page in that language leaves it out). One query over all the keys.
      *
      * @param  array<array-key, mixed>  $blocks
-     * @return array<string, array{name: string|null, gone: bool, untranslated: bool}>
+     * @return array<string, array{name: string|null, gone: bool, off: bool, untranslated: bool}>
      */
     public function chosen(array $blocks, string $locale): array
     {
@@ -153,11 +154,14 @@ final class EntryPicker
             $query->selectRaw($mine.' as mine', $mineBindings);
         }
 
-        $chosen = array_fill_keys(array_keys($keys), ['name' => null, 'gone' => true, 'untranslated' => false]);
+        $chosen = array_fill_keys(array_keys($keys), ['name' => null, 'gone' => true, 'off' => false, 'untranslated' => false]);
         foreach ($query->toBase()->get() as $row) {
+            $published = ($row->status ?? null) === 'published';
+            $shown = (bool) ($row->open ?? false) && (bool) ($row->unhidden ?? false);
             $chosen[strtoupper(Cast::string($row->ulid ?? null))] = [
                 'name' => $allowed && (bool) ($row->mine ?? false) ? $this->nameOf($row) : null,
-                'gone' => ($row->status ?? null) !== 'published' || ! (bool) ($row->open ?? false) || ! (bool) ($row->unhidden ?? false),
+                'gone' => ! $published || ! $shown,
+                'off' => $published && ! $shown,
                 'untranslated' => ! (bool) ($row->translated ?? false),
             ];
         }

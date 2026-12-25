@@ -45,7 +45,7 @@
                 $fgProps[] = (string) $fgProp;
             }
         }
-        $fgGroups = [['key' => '', 'label' => '', 'icon' => '', 'props' => $fgProps, 'summary' => '']];
+        $fgGroups = [['key' => '', 'label' => '', 'icon' => '', 'props' => $fgProps, 'places' => $fgProps, 'summary' => '']];
     }
 @endphp
 @if ($grouped ?? false)
@@ -85,12 +85,11 @@
             @endforeach
         </div>
     @endif
-    @foreach ($fg['key'] === 'show' ? [] : $fg['props'] as $prop)
+    @foreach ($fg['key'] === 'show' ? [] : $fg['places'] as $prop)
         @php $spec = is_array($fgSchema[$prop] ?? null) ? $fgSchema[$prop] : []; @endphp
         {{-- an @if, not @continue: Livewire then keeps each field's place, so a field that comes or goes with
              the source never hands its input to the next one --}}
-        @if (! \App\Modules\Admin\Support\Builder\ProductPicker::idle($block['type'], $prop, is_array($block['props'] ?? null) ? $block['props'] : [])
-            && ! \App\Modules\Admin\Support\Builder\EntryPicker::idle($block['type'], $prop, is_array($block['props'] ?? null) ? $block['props'] : []))
+        @if (! \App\Modules\Admin\Support\Builder\FieldGroups::idle($block['type'], $prop, is_array($block['props'] ?? null) ? $block['props'] : []))
         @if (\App\Modules\Admin\Support\Builder\ProductPicker::picks($block['type'], $prop))
             {{-- only a hand-picked grid shows its list (board 27); the saved keys stay under any other source --}}
             @if (\App\Modules\Theme\Components\SectionProps::choice($block['props'] ?? [], 'source', \App\Modules\Theme\Components\SectionProps::PRODUCT_SOURCES) === 'picked')

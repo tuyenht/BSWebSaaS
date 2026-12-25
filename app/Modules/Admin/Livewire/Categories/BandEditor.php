@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Categories;
 use App\Modules\Admin\Livewire\Concerns\EditsBlockList;
 use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Navigation\MenuPlace;
 use App\Modules\Admin\Support\Builder\FormBlockIds;
 use App\Modules\Admin\Support\Categories\CategoryBands;
 use App\Modules\Admin\Support\Categories\CategorySections;
@@ -132,6 +133,7 @@ final class BandEditor extends Component
         $this->slotName = $slot;
         $category = $this->category();
         Gate::authorize('update', $category);
+        app(MenuPlace::class)->put($this->sectionKey, MenuPlace::TAXONOMY);
         // the language is fixed as the screen opens: one turned off meanwhile never takes this layout
         $locales = app(SiteLocale::class);
         if (! in_array($this->locale, $locales->enabled(), true)) {

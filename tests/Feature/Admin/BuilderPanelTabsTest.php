@@ -95,7 +95,7 @@ it('reaches every prop of every kind in exactly one place', function (): void {
             continue; // a shared block draws its own card, with no tabs
         }
         $schema = $registry->schemaFor($type);
-        $content = array_merge(...array_column(FieldGroups::build(['type' => $type, 'props' => ['variant' => 'news-cards']], $schema, 'vi'), 'props'), ...[[]]);
+        $content = array_merge(...array_column(FieldGroups::build(['type' => $type, 'props' => ['variant' => 'news-cards']], $schema, 'vi'), 'places'), ...[[]]);
         // the states that offer every choice of the kind
         $look = [];
         foreach ([['icon-cards', 'slider'], ['card', 'slider'], ['zigzag', 'slider'], [null, 'slider'], [null, null]] as [$variant, $list]) {

@@ -9,8 +9,10 @@ use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\SeoPair;
 use App\Modules\Shared\Ai\SeoSource;
 use App\Modules\Shared\Support\Cast;
+use Closure;
 use Livewire\Attributes\Locked;
 
 /**
@@ -67,14 +69,29 @@ trait SuggestsSeoPair
     /** «Gợi ý tiêu đề & mô tả», «Gợi ý khác», «Thử lại». */
     public function suggestSeo(): void
     {
+        $answer = $this->seoAsk();
+        if (! $answer['failed']) {
+            $this->seoSay($answer['said'], error: ! $answer['ok']);
+        }
+    }
+
+    /**
+     * Ask the AI for a pair and keep it as the preview. ok: there is a new one, charged; failed: the AI was asked and
+     * gave none; said: the sentence for the person. A refusal before the call leaves a preview already there.
+     * $given and $keep: AiSeoRun::run.
+     *
+     * @param  (Closure(): bool)|null  $given
+     * @param  (Closure(SeoPair, int): void)|null  $keep
+     * @return array{ok: bool, failed: bool, said: string}
+     */
+    private function seoAsk(?Closure $given = null, ?Closure $keep = null): array
+    {
         $this->seoAuthorize();
         $locked = $this->seoLocked();
         if ($locked !== null) {
-            $this->seoSay($locked, error: true);
-
-            return;
+            return ['ok' => false, 'failed' => false, 'said' => $locked];
         }
-        $result = app(AiSeoRun::class)->run($this->seoSource(), $this->locale, $this->seoJob(), $this->seoNoContent());
+        $result = app(AiSeoRun::class)->run($this->seoSource(), $this->locale, $this->seoJob(), $this->seoNoContent(), $given, $keep);
         if ($result['state'] !== null) {
             $this->seoWordsRead($result['state']);
             $this->aiQuotaShown($result['state']);
@@ -82,39 +99,46 @@ trait SuggestsSeoPair
         if ($result['pair'] === null && ! $result['failed']) {
             // refused before the call: a preview already paid for stays
             $this->seoAiFailed = false;
-            $this->seoSay($result['message'], error: true);
 
-            return;
+            return ['ok' => false, 'failed' => false, 'said' => $result['message']];
         }
         $this->seoAiFailed = $result['failed'];
         $this->seoProposal = $result['pair'] === null ? null
             : ['locale' => $this->locale, 'title' => $result['pair']->title, 'description' => $result['pair']->description];
-        if ($result['pair'] !== null) {
-            $this->seoSay($result['message']);
-        }
+
+        return ['ok' => $result['pair'] !== null, 'failed' => $result['failed'], 'said' => $result['message']];
     }
 
     /** «Dùng gợi ý này»: the preview into the two fields, not saved. Nothing without a preview. */
     public function acceptSeo(): void
+    {
+        $why = $this->seoUse();
+        if ($why !== null && $why !== '') {
+            $this->seoSay($why, error: true);
+        }
+    }
+
+    /** The preview into the two fields. Null: done; else why not, '' when there is no preview. */
+    private function seoUse(): ?string
     {
         $this->seoAuthorize();
         $proposal = $this->seoProposal;
         if ($proposal === null || $proposal['locale'] !== $this->locale) {
             $this->seoProposal = null;
 
-            return;
+            return '';
         }
         $locked = $this->seoLocked();
         if ($locked !== null) {
-            $this->seoSay($locked, error: true);
-
-            return;
+            return $locked;
         }
         $this->seoUndo = trim($this->seoTitle.$this->seoDescription) === '' ? null
             : ['locale' => $this->locale, 'title' => $this->seoTitle, 'description' => $this->seoDescription];
         $this->seoPut($proposal);
         $this->seoProposal = null;
         $this->seoSay(Cast::string(__('entries.seo_ai.filled', ['lang' => Locales::label($this->locale)])));
+
+        return null;
     }
 
     /** «Hoàn tác bản AI»: what the two fields held before. */

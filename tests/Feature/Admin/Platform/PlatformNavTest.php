@@ -95,11 +95,11 @@ it('groups the console nav under headings with an icon per link, in the design o
         ->toBe([null, __('admin.platform_nav_customers'), __('admin.platform_nav_plans'), __('admin.platform_nav_operations')]);
 
     $links = array_merge(...array_map(fn (NavSection $s): array => $s->items, $sections));
-    expect(array_map(fn (NavItem $i): string => $i->key, $links))->toBe(['dashboard', 'tenants', 'sites', 'plans', 'pricing', 'payments', 'ai', 'staff', 'audit', 'support', 'settings'])
+    expect(array_map(fn (NavItem $i): string => $i->key, $links))->toBe(['dashboard', 'tenants', 'sites', 'plans', 'pricing', 'payments', 'promotions', 'ai', 'staff', 'audit', 'support', 'settings'])
         ->and(array_map(fn (NavItem $i): ?string => $i->icon, $links))
-        ->toBe(['ri-dashboard-2', 'ri-building-2', 'ri-window', 'ri-price-tag-3', 'ri-calendar-schedule', 'ri-bank-card', 'ri-robot-2', 'ri-user-star', 'ri-file-shield-2', 'ri-login-circle', 'ri-settings-3'])
+        ->toBe(['ri-dashboard-2', 'ri-building-2', 'ri-window', 'ri-price-tag-3', 'ri-calendar-schedule', 'ri-bank-card', 'ri-coupon-3', 'ri-robot-2', 'ri-user-star', 'ri-file-shield-2', 'ri-login-circle', 'ri-settings-3'])
         ->and(array_map(fn (NavItem $i): ?string => $i->url, $links))
-        ->toBe([route('platform.dashboard'), route('platform.tenants.index'), route('platform.sites.index'), route('platform.plans.index'), route('platform.pricing.index'), route('platform.payments.index'), route('platform.ai.index'), route('platform.staff.index'), route('platform.audit.index'), route('platform.support.index'), route('platform.settings.general')]);
+        ->toBe([route('platform.dashboard'), route('platform.tenants.index'), route('platform.sites.index'), route('platform.plans.index'), route('platform.pricing.index'), route('platform.payments.index'), route('platform.promotions.index'), route('platform.ai.index'), route('platform.staff.index'), route('platform.audit.index'), route('platform.support.index'), route('platform.settings.general')]);
 });
 
 it('marks only the current page link active, its detail and sibling pages included', function (string $route, string $active): void {
@@ -120,6 +120,8 @@ it('marks only the current page link active, its detail and sibling pages includ
     'plan editor' => ['platform.plans.edit', 'plans'],
     'price board' => ['platform.pricing.index', 'pricing'],
     'payments' => ['platform.payments.index', 'payments'],
+    'promotion list' => ['platform.promotions.index', 'promotions'],
+    'promotion editor' => ['platform.promotions.edit', 'promotions'],
     'security settings' => ['platform.settings.security', 'settings'],
 ]);
 

@@ -21,6 +21,7 @@ use App\Modules\Shared\Support\TurnstileVerifier;
 use App\Modules\Storefront\Http\Requests\StoreLeadRequest;
 use App\Modules\Storefront\Support\PostOrigin;
 use App\Modules\Storefront\Tracking\Leads\LeadConversions;
+use App\Modules\Tenancy\Database\TrackedPostgresConnection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
@@ -166,6 +167,7 @@ final readonly class FormSubmissionController
             throw $e;
         } catch (Throwable $e) {
             report($e);
+            self::answersLoss();
 
             // back to the form with what was typed, where the «Chưa gửi được» banner offers the retry
             return $this->sendFailed(back(), $carried);
@@ -192,7 +194,8 @@ final readonly class FormSubmissionController
             report($e);
         }
 
-        $thankYou = $this->thankYouPath($form);
+        // nothing more can be read once the connection dropped, and the lead went with it
+        $thankYou = DB::transactionLevel() < $level ? null : $this->thankYouPath($form);
         if ($thankYou !== null) {
             return $this->unlessLost($request, redirect()->to($thankYou, 303), $level, $carried);
         }
@@ -240,10 +243,24 @@ final readonly class FormSubmissionController
             $thanks->setTargetUrl($form)->setStatusCode(302);
             $this->sendFailed($thanks, $carried);
         };
-        // nothing is left to roll back once the connection dropped, so a callback would never run
-        DB::transactionLevel() < $level ? $lost() : DB::afterRollBack($lost);
+        // the connection dropped already: the answer is made now, and the transaction ends with it
+        if (DB::transactionLevel() < $level) {
+            $lost();
+            self::answersLoss();
+        } else {
+            DB::afterRollBack($lost);
+        }
 
         return $thanks;
+    }
+
+    /** The visitor hears here that nothing was saved, so a request whose connection dropped keeps this answer. */
+    private static function answersLoss(): void
+    {
+        $connection = DB::connection();
+        if ($connection instanceof TrackedPostgresConnection) {
+            $connection->answerLoss();
+        }
     }
 
     /**

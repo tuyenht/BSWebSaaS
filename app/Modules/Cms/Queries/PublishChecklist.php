@@ -25,6 +25,7 @@ use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\DrawsPickedList;
 use App\Modules\Theme\Components\HiddenBlocks;
+use App\Modules\Theme\Components\ListDisplay;
 use App\Modules\Theme\Components\SectionProps;
 use App\Modules\Theme\Components\SlideButtons;
 use Illuminate\Database\Eloquent\Builder;
@@ -769,6 +770,10 @@ final readonly class PublishChecklist
     /** @param  array<array-key, mixed>  $props */
     private static function hasTarget(array $props, string $key): bool
     {
+        // the button of a list block draws fewer plain addresses than the other buttons do
+        if ($key === 'view_all_url') {
+            return ListDisplay::hasViewAllLink($props);
+        }
         $do = $props[$key.'_do'] ?? null;
         if (is_array($do)) {
             return array_any(array_diff_key($do, ['k' => true, 'blank' => true, 'subject' => true]), static fn (mixed $v): bool => $v !== null && $v !== '');
