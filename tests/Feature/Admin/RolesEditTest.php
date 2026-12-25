@@ -353,7 +353,7 @@ it('explains the draft before it is saved', function (): void {
     reePage($owner, fn (Testable $page) => $page->call('newRole')->set('name', 'Nháp')->call('toggle', 'forms.view')->call('explainEditor')
         ->assertSet('explainDraft', true)->assertSee(__('admin.members.x_title', ['role' => 'Nháp']))
         ->assertViewHas('explain', fn (?array $x): bool => $x !== null && $x['editable'] === false)
-        ->call('closeExplain')->assertViewHas('explain', null));
+        ->call('closeExplain')->assertViewHas('explain', fn (mixed $value): bool => $value === null));
 });
 
 it('refuses every write to a member without roles.manage', function (string $method, array $args): void {
@@ -642,7 +642,7 @@ it('prints the guide with the list header, and again when the list comes back', 
     reePage($owner, function (Testable $page): void {
         $guide = $page->viewData('guide');
         expect($guide)->toBeArray()->and(json_encode($guide, JSON_UNESCAPED_UNICODE))->toContain(__('guide.roles.part_main'))->toContain(__('guide.roles.more_title'));
-        $page->call('setKind', 'sys')->assertViewHas('guide', null)
+        $page->call('setKind', 'sys')->assertViewHas('guide', fn (mixed $value): bool => $value === null)
             ->call('newRole')->call('backToList')->assertViewHas('guide', fn (?array $g): bool => is_array($g));
     });
 });

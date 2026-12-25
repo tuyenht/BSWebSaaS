@@ -288,7 +288,7 @@ it('shows neither the price nor the link, and reads no use, for a member who may
     $sent = peiStatements(fn () => Livewire::actingAs($support)->test(Edit::class, ['key' => $plan->key])
         ->set('features.sites__max', '1')
         ->assertViewHas('impact', [])
-        ->assertViewHas('price', null)
+        ->assertViewHas('price', fn (mixed $value): bool => $value === null)
         ->assertViewHas('canPricing', false)
         ->assertDontSee('390.000')
         ->assertDontSeeHtml('tab=prices'));
