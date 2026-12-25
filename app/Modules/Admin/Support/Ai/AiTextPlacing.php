@@ -20,6 +20,8 @@ use App\Modules\Shared\Ai\Editing\EditText;
  *  - A new text is in the form already only where it belongs: at the place of its passage or NEAR it, as far more
  *    as the text grew or shrank, and never in a passage that stood in the text before. Texts are compared by what
  *    a reader sees, since a form may write the markup anew.
+ *  - An added text that a person went on with is theirs from then on: left alone like any passage typed over, never
+ *    put in a second time. One that is gone goes in again: taken back and deleted look the same here.
  *
  * Holds values only.
  *
@@ -29,6 +31,9 @@ final readonly class AiTextPlacing
 {
     /** How many passages a text may have moved by itself. */
     private const int NEAR = 3;
+
+    /** Up to how many words a text is short: one of them changed leaves few of the others side by side. */
+    private const int FEW = 8;
 
     /**
      * @param  list<Passage>  $now
@@ -135,7 +140,8 @@ final readonly class AiTextPlacing
     }
 
     /**
-     * Behind which passage the added text $change goes, null when its passage is not found, and whether it is there.
+     * Behind which passage the added text $change goes, and whether it is there; null when its passage is not found,
+     * or a person went on with the text.
      *
      * @param  Change  $change
      * @param  list<Change>  $results
@@ -167,7 +173,83 @@ final readonly class AiTextPlacing
             $at++;
         }
 
-        return [$at, $this->holds(array_slice($this->now, $at + 1, $most + self::NEAR), $news)];
+        $next = array_slice($this->now, $at + 1, $most + self::NEAR);
+        if ($this->holds($next, $news)) {
+            return [$at, true];
+        }
+        unset($results[$key]);
+
+        return [$this->wentOn($next, $news, $change['heading'], $results) ? null : $at, false];
+    }
+
+    /**
+     * Whether a person went on with an added text of $lines, told by its words that stand side by side: the new
+     * passages among $passages hold most of it between them, or one of their lines is made of it for the most part or
+     * begins with a whole line of it. A heading, looked for in headings alone, and a text of a few words are known
+     * too when half the words of the longer of the two are in both, wherever these stand. The other texts of the run
+     * are not taken for it, and one word alone that begins a line is a line of it only in a heading or a short text.
+     *
+     * A text of which less is left, as one sentence of it in a long paragraph of the person's own, counts as gone.
+     *
+     * @param  list<Passage>  $passages
+     * @param  list<string>  $lines
+     * @param  array<int, Change>  $others
+     */
+    private function wentOn(array $passages, array $lines, bool $heading, array $others): bool
+    {
+        $known = array_merge(...array_map(static fn (array $other): array => self::linesOf($other['now']), array_values($others)));
+        $each = array_map(self::wordsOf(...), $lines);
+        $words = array_merge(...$each);
+        $few = $heading || count($words) <= self::FEW;
+        $own = array_merge(...array_map(self::pairsOf(...), $each));
+        $held = [];
+        foreach ($passages as $passage) {
+            if (! $this->isNew($passage) || ($heading && $passage->kind !== PassageKind::Heading)) {
+                continue;
+            }
+            foreach (array_diff(self::linesOf($passage->text), $known) as $line) {
+                $has = self::wordsOf($line);
+                $pairs = self::pairsOf($has);
+                $of = array_intersect_key($pairs, $own);
+                if ((count($of) > 1 && 2 * count($of) >= count($pairs))
+                    || array_any($each, static fn (array $whole): bool => count($whole) > ($few ? 0 : 1) && array_slice($has, 0, count($whole)) === $whole)
+                    || ($few && $has !== [] && 2 * count(array_unique(array_intersect($has, $words))) >= max(count(array_unique($has)), count(array_unique($words))))) {
+                    return true;
+                }
+                $held += $of;
+            }
+        }
+
+        return 2 * count($held) > count($own);
+    }
+
+    /**
+     * The words of a line; a sign of a language written without spaces is a word.
+     *
+     * @return list<string>
+     */
+    private static function wordsOf(string $line): array
+    {
+        $signs = '\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}';
+        preg_match_all("/[{$signs}]|(?:(?![{$signs}])[\\p{L}\\p{M}\\p{N}])+/u", mb_strtolower($line), $found);
+
+        return $found[0];
+    }
+
+    /**
+     * Words by twos, as keys.
+     *
+     * @param  list<string>  $words
+     * @return array<string, true>
+     */
+    private static function pairsOf(array $words): array
+    {
+        $pairs = [];
+        foreach (array_slice($words, 1) as $i => $word) {
+            $pairs[$words[$i].' '.$word] = true;
+        }
+
+        return $pairs;
     }
 
     /**

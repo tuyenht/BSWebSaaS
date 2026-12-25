@@ -52,7 +52,7 @@ use Throwable;
  * @phpstan-import-type Job from AiTextRun
  * @phpstan-import-type Change from AiTextRun
  *
- * @phpstan-type JobView array{key: string, state: string, error: string, most: int, charged: int, too_long: list<string>}
+ * @phpstan-type JobView array{key: string, state: string, error: string, most: int, rest: int, charged: int, coming: bool, too_long: list<string>}
  * @phpstan-type ChangeView array{key: string, job: string, added: bool, heading: bool, was: string, now: string, words: int, to_read: list<string>, lost: list<string>, kept: bool}
  * @phpstan-type View array{ulid: string, run: int, kind: string, status: string, error: string, most: int, words_charged: int, jobs: list<JobView>, changes: list<ChangeView>, verdict: array<string, mixed>|null, expires_at: string}
  * @phpstan-type Result array{ok: bool, code: string, job: string|null, run: View|null}
@@ -171,7 +171,7 @@ final readonly class AiTextRuns
     }
 
     /**
-     * The person's run over the text, as the screen shows it: one read of the run beside the rights. Null: there
+     * The person's run over the text, as the screen shows it (a job's `rest`: the most it costs to run it again): one read of the run beside the rights. Null: there
      * is none, or the text is no longer theirs to edit. One over a draft started over since says `changed`.
      *
      * @return View|null
@@ -186,7 +186,8 @@ final readonly class AiTextRuns
 
     /**
      * Stop. A part that waits is never asked and costs nothing; the one being asked at that moment still comes in
-     * and is charged, unless something else is done with the run first.
+     * and is charged, unless something else is done with the run first. Its start stays stored, so that the view
+     * can say of which job a part may still come in (`coming`).
      *
      * @return Result
      */
@@ -195,7 +196,8 @@ final readonly class AiTextRuns
         return $this->change($user, $ulid, $run, function (AiTextRun $row): array {
             if ($row->status->isActive()) {
                 $row->leaveTheRest();
-                $row->put(['run' => $row->run + 1, 'status' => AiTextStatus::Stopped, 'step_started_at' => null, 'error_code' => null]);
+                $asked = $row->status === AiTextStatus::Running ? $row->step_started_at : null;
+                $row->put(['run' => $row->run + 1, 'status' => AiTextStatus::Stopped, 'step_started_at' => $asked, 'error_code' => null]);
             }
 
             return $this->ok($row);
@@ -504,8 +506,9 @@ final readonly class AiTextRuns
         $dead = $gone || $row->isStalled();
         $isEdit = $row->kind === AiTextRun::EDIT;
         $results = $row->results;
+        $coming = ! $gone && $row->isLanding() ? ($row->at($row->step)[0] ?? null) : null;
         $jobs = [];
-        foreach ($row->jobs as $job) {
+        foreach ($row->jobs as $i => $job) {
             $states = array_column($job['parts'], 'state');
             $errors = array_values(array_filter(array_column($job['parts'], 'error')));
             $has = array_any($isEdit ? $results : [], static fn (array $change): bool => $change['job'] === $job['key']);
@@ -521,7 +524,9 @@ final readonly class AiTextRuns
                 },
                 'error' => $errors[0] ?? '',
                 'most' => array_sum(array_column($job['parts'], 'held')),
+                'rest' => array_sum(array_column(array_filter($job['parts'], static fn (array $part): bool => $part['state'] !== AiTextRun::DONE), 'held')),
                 'charged' => array_sum(array_column($job['parts'], 'charged')),
+                'coming' => $i === $coming,
                 'too_long' => $job['too_long'],
             ];
         }
