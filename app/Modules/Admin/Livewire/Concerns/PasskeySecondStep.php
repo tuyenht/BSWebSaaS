@@ -477,8 +477,11 @@ trait PasskeySecondStep
         return $this->continueSignedIn();
     }
 
-    /** The browser made the passkey: kept (the member is told in the bell and by mail), then on to the admin. */
-    public function offerCreated(string $response): mixed
+    /**
+     * The browser made the passkey: kept (the member is told in the bell and by mail), then on to the admin.
+     * $discoverable: what the browser said of it (AccountPasskeys::add()).
+     */
+    public function offerCreated(string $response, mixed $discoverable = null): mixed
     {
         $user = Auth::user();
         if ($this->phase !== 'offer' || ! $this->offerBusy || ! $user instanceof User) {
@@ -489,7 +492,7 @@ trait PasskeySecondStep
         // add() takes the challenge whatever it says: these options are spent
         $this->offerOptions = '';
         try {
-            $passkey = app(AccountPasskeys::class)->add($user, $response, afterSignIn: true);
+            $passkey = app(AccountPasskeys::class)->add($user, $response, afterSignIn: true, discoverable: $discoverable);
         } catch (PasswordReplaced) {
             $passkey = null;
         }
