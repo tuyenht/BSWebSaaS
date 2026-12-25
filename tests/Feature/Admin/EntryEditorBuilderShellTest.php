@@ -299,7 +299,7 @@ it('draws how full the page is, amber from 80 % and red past what a save accepts
     });
 });
 
-it('says under each colour set whether its heading, text and button can be read', function (): void {
+it('says under a colour set when its heading, text or button is hard to read, and nothing under the others', function (): void {
     $editor = User::factory()->create();
 
     app(Tenancy::class)->enter(1, function () use ($editor): void {
@@ -311,7 +311,7 @@ it('says under each colour set whether its heading, text and button can be read'
             ->call('openBuilder')
             ->assertViewHas('schemeColours', fn (array $sets): bool => $sets['light']['readable'] === false && $sets['dark']['readable'] === true)
             ->assertSee('Khó đọc')
-            ->assertSee('Dễ đọc');
+            ->assertDontSee('Dễ đọc');
     });
 });
 

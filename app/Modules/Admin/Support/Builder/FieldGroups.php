@@ -14,11 +14,12 @@ use App\Modules\Theme\Components\SectionProps;
  * has an icon, a label and a one-line summary read when it is closed. Presentation only: the fields
  * themselves (inputs, wire:model, validation) are drawn by block-form as before, in groups.
  *
- * A field's group (board 27's rule, first hit wins): side · btn · contact (a contact block's Zalo and
- * hours) · media · src · list · contact (an address, phone, email or map anywhere) · text · more. The
- * board also sends the fields a schema marks secondary to «Tùy chọn thêm»; no schema has that flag, so
- * that rule is left out. The src rule comes before list so a grid's hand-picked keys stay with its
- * source. Groups follow the order their first field has in the schema, «Tùy chọn thêm» always last.
+ * A field's group (board 27's rule, first hit wins): side · more (the wording the board marks as extra,
+ * EXTRA) · btn · contact (a contact block's Zalo and hours) · media · src · list · contact (an address,
+ * phone, email or map anywhere) · text · more. The src rule comes before list so a grid's hand-picked
+ * keys stay with its source. Groups follow the order their first field has in the schema, «Tùy chọn
+ * thêm» always last; a product grid's source fields are asked source first, then how many, then in what
+ * order. A «Danh sách» group holding one list is named after it.
  *
  * Summaries read the block's own props and the grid's category list, which the form's category field
  * reads anyway (CategoryPicker's memo): no query of their own.
@@ -40,6 +41,12 @@ final class FieldGroups
 
     /** The props that say where a block's content comes from. */
     private const array SOURCE = ['taxonomy_key', 'taxonomy_slug', 'limit', 'sort', 'form_key', 'source', 'product_keys', 'entry_keys'];
+
+    /** Wording the page has a default for (or does without): board 27's «more» fields. */
+    private const array EXTRA = ['address_label', 'phone_label', 'email_label', 'zalo_label', 'link_label', 'count_label', 'empty_text'];
+
+    /** The order a product grid asks its source in, as an article grid does. */
+    private const array PRODUCT_SOURCE_ORDER = ['source', 'taxonomy_key', 'product_keys', 'limit', 'sort'];
 
     /** The props of a place to reach someone. */
     private const array CONTACT = ['address', 'phone', 'email', 'map_embed'];
@@ -83,6 +90,7 @@ final class FieldGroups
         return match (true) {
             $kind === 'bool' => 'show',
             in_array($prop, ['side', 'side_items'], true) => 'side',
+            in_array($prop, self::EXTRA, true) => 'more',
             preg_match('/^(cta|button|view_all)/', $prop) === 1 => 'btn',
             $type === 'contact' && in_array($prop, ['zalo', 'hours'], true) => 'contact',
             in_array($kind, ['image', 'video'], true) || $prop === 'image_alt' || ($type === 'video' && $prop === 'url') => 'media',
@@ -115,6 +123,9 @@ final class FieldGroups
                 $by[self::of($type, $prop, $spec)][] = $prop;
             }
         }
+        if ($type === 'product_grid' && isset($by['src'])) {
+            usort($by['src'], static fn (string $a, string $b): int => array_search($a, self::PRODUCT_SOURCE_ORDER, true) <=> array_search($b, self::PRODUCT_SOURCE_ORDER, true));
+        }
         if (isset($by['more'])) {
             $more = $by['more'];
             unset($by['more']);
@@ -125,7 +136,9 @@ final class FieldGroups
         foreach ($by as $key => $members) {
             $groups[] = [
                 'key' => $key,
-                'label' => Cast::string(__('entries.grp.'.$key)),
+                'label' => $key === 'list' && count($members) === 1
+                    ? PropLabel::for($members[0], $type)
+                    : Cast::string(__('entries.grp.'.$key)),
                 'icon' => self::ICONS[$key] ?? self::ICONS['more'],
                 'props' => $members,
                 'summary' => self::summary($key, $type, $members, $props, $schema, $locale),
@@ -133,6 +146,33 @@ final class FieldGroups
         }
 
         return $groups;
+    }
+
+    /**
+     * The wording the page prints while an extra field is left empty, in the language being edited, or
+     * null where the page prints nothing of its own.
+     *
+     * @param  array{type: string, props?: array<array-key, mixed>}  $block
+     */
+    public static function placeholder(array $block, string $prop, string $locale): ?string
+    {
+        $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+        $variant = $props['variant'] ?? null;
+        $key = match ($prop) {
+            // only the card look prints a title over an address, a number or an email
+            'address_label' => $variant === 'cards' ? 'storefront.contact_address' : null,
+            'phone_label' => $variant === 'cards' ? 'storefront.contact_phone' : null,
+            'email_label' => $variant === 'cards' ? 'storefront.contact_email' : null,
+            'zalo_label' => $variant === 'cards' ? 'storefront.contact_zalo_cta' : null,
+            'link_label' => $variant === 'job' ? 'storefront.job_detail' : 'storefront.view_detail',
+            'empty_text' => $variant === 'job' ? 'storefront.no_jobs' : null,
+            default => null,
+        };
+        if ($key === null) {
+            return $prop === 'zalo_label' ? 'Zalo' : null;
+        }
+
+        return Cast::string(__($key, [], $locale));
     }
 
     /**
