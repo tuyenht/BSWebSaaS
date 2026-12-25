@@ -47,9 +47,13 @@ use Illuminate\Support\Facades\DB;
  * Size (110,000 names, table 12 MB): 7 MB. Write cost: one entry for each name saved; a product edited without its
  * name writes nothing here.
  *
+ * The new index starts with (site_id, locale), so the plain (site_id, locale) index is dropped once it stands: every
+ * lookup that one served, the longer one serves, and each index is a write cost. down() builds it again first. The
+ * same was done for the titles of posts.
+ *
  * CONCURRENTLY forbids a transaction, so a mid-run failure must be safely re-runnable: an index an
  * interrupted build left INVALID is dropped and built again (IF NOT EXISTS alone would keep it).
- * Expand-only; down() drops what up() added.
+ * No table or column changes.
  */
 return new class extends Migration
 {
@@ -58,18 +62,30 @@ return new class extends Migration
 
     private const string INDEX = 'product_translations_name_icu_idx';
 
+    /** Covered by the index above, which starts with the same two columns. */
+    private const string COVERED = 'product_translations_site_id_locale_index';
+
     public function up(): void
     {
-        $invalid = DB::selectOne('SELECT 1 FROM pg_index WHERE indexrelid = to_regclass(?) AND NOT indisvalid', [self::INDEX]);
-        if ($invalid !== null) {
-            DB::statement('DROP INDEX CONCURRENTLY IF EXISTS '.self::INDEX);
-        }
-
+        $this->dropIfInvalid(self::INDEX);
         DB::statement('CREATE INDEX CONCURRENTLY IF NOT EXISTS '.self::INDEX.' ON product_translations (site_id, locale, name COLLATE "vi-VN-x-icu", product_id)');
+
+        // only once the longer index is built and valid, so lookups by website and language always have one of the two
+        DB::statement('DROP INDEX CONCURRENTLY IF EXISTS '.self::COVERED);
     }
 
     public function down(): void
     {
+        $this->dropIfInvalid(self::COVERED);
+        DB::statement('CREATE INDEX CONCURRENTLY IF NOT EXISTS '.self::COVERED.' ON product_translations (site_id, locale)');
         DB::statement('DROP INDEX CONCURRENTLY IF EXISTS '.self::INDEX);
+    }
+
+    private function dropIfInvalid(string $index): void
+    {
+        $invalid = DB::selectOne('SELECT 1 FROM pg_index WHERE indexrelid = to_regclass(?) AND NOT indisvalid', [$index]);
+        if ($invalid !== null) {
+            DB::statement('DROP INDEX CONCURRENTLY IF EXISTS '.$index);
+        }
     }
 };
