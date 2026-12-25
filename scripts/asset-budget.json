@@ -38,7 +38,7 @@
     },
     "resources/css/sf-cards.css": {
       "js": 0,
-      "css": 2992
+      "css": 3067
     },
     "resources/css/sf-lists.css": {
       "js": 0,
@@ -102,7 +102,7 @@
     },
     "resources/css/sf-builder-bridge.css": {
       "js": 0,
-      "css": 2650
+      "css": 2953
     },
     "resources/js/app.js": {
       "js": 34410,
@@ -121,7 +121,7 @@
       "css": 0
     },
     "resources/js/sf-builder-bridge.js": {
-      "js": 6190,
+      "js": 6358,
       "css": 0
     },
     "resources/js/sf-footer-rot.js": {
@@ -255,7 +255,7 @@
       "css": 0
     },
     "resources/js/admin-editor.js": {
-      "js": 2750,
+      "js": 2874,
       "css": 0
     },
     "resources/js/media-picker-camera.js": {
@@ -283,11 +283,15 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 18457,
+      "js": 19833,
+      "css": 0
+    },
+    "resources/js/sf-builder-add.js": {
+      "js": 2637,
       "css": 0
     },
     "resources/js/sf-builder-type.js": {
-      "js": 3196,
+      "js": 3374,
       "css": 0
     },
     "resources/js/admin-media-drawer.js": {
@@ -311,7 +315,7 @@
       "css": 0
     },
     "resources/js/admin-passkey-first.js": {
-      "js": 3389,
+      "js": 3476,
       "css": 0
     },
     "_worker_assets/pbkdf2.js": {
@@ -327,7 +331,7 @@
       "css": 0
     },
     "resources/js/admin-passkey.js": {
-      "js": 1845,
+      "js": 1934,
       "css": 0
     },
     "resources/js/admin-notifications.js": {

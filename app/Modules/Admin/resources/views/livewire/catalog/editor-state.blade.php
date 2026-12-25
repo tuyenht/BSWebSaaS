@@ -57,5 +57,5 @@
         </x-bs-admin::card>
     </div>
 
-    <x-bs-admin::toast :message="$toastMsg" :seq="$toastSeq" dismiss="closeToast" :undo="$undo !== null ? 'undoLast' : null" />
+    <x-bs-admin::toast :message="$toastMsg" :seq="$toastSeq" dismiss="closeToast" :undo="$undo !== null ? 'undoLast('.$toastSeq.')' : null" />
 </div>
