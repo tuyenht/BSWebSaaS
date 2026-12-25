@@ -13316,6 +13316,7 @@
     "admin.payments.result_already_waiting": "这笔转账之前已登记，正在“需要复核”中等待处理，尚未支付任何订单。请在那里处理；如果上次登记的日期或订单有误，请先作废此款项，再重新登记。",
     "admin.payments.result_refunded": "已登记向客户退款 :amount。",
     "admin.payments.buyer_requested": "已为订单 :code 申请开票；此行将从“需要复核”中移除。",
+    "admin.payments.buyer_requested_before": "订单 :code 的发票此前已由他人申请，使用的是当时的开票信息。",
     "admin.payments.buyer_not_requested": "未能为订单 :code 申请开票，因此此行仍在“需要复核”中。请重新打开“修改信息”并保存以重试；如果仍然失败，请告知技术团队。",
     "admin.payments.buyer_not_saved": "未能保存开票信息。请重试；如果仍然失败，请告知技术团队。",
     "guide.payments.purpose": "客户已下单、正在等待转账的订单。请核对银行流水后登记到账：登记足额后，订单中的套餐和服务立即生效。",

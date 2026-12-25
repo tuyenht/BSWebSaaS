@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Admin\Livewire\Platform\Payments\Index;
 use App\Modules\Billing\Actions\CancelCheckout;
 use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\RequestOriginalAfterAccountFix;
 use App\Modules\Billing\Actions\ResolveAttentionItem;
 use App\Modules\Billing\Notifications\PaymentReceived;
 use App\Modules\Billing\Support\PaymentDesk;
@@ -15,6 +16,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\BillingGateway;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
@@ -261,6 +263,24 @@ it('moves nothing someone else settled while the box was open', function (): voi
         ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->value('resolution'))->toBe('refunded');
 });
 
+it('says that someone else settled the money when they move it elsewhere at the same moment', function (): void {
+    $staff = pyrStaff();
+    $key = pyrWaiting($staff);
+    [$mine, $theirs] = [pyrOrder('R5KT8MWD'), pyrOrder('V6NB3XQK')];
+    $page = pyrMove($staff, $key, $mine);
+    $other = pyrStaff();
+    $moved = false;
+    // the first read of the payment is made before its locks: the other person's move is done right after it
+    DB::listen(function ($query) use (&$moved, $other, $key, $theirs): void {
+        if (! $moved && str_contains($query->sql, 'left join subscriptions s on s.id = c.subscription_id')) {
+            $moved = true;
+            app(ResolveAttentionItem::class)->move($other, Str::after($key, 'item:'), $theirs, now());
+        }
+    });
+    $page->call('settle')->assertSet('settleOpen', false)->assertSee(__('billing.refusal.already_resolved'))->assertDispatched('payments-focus', id: 'pay-result');
+    expect($moved)->toBeTrue()->and([pyrStatus($mine), pyrStatus($theirs)])->toBe(['open', 'paid']);
+});
+
 it('reads the orders to choose from only while the box is open', function (): void {
     $staff = pyrStaff();
     $key = pyrWaiting($staff);
@@ -367,6 +387,15 @@ it('shows the details stored now, warns only of those that make no invoice, and 
         ->and(DB::table('einvoices')->count())->toBe(1);
 });
 
+it('keeps the tax code and address stored for a person, and clears a company\'s when it becomes a person', function (string $kind, ?string $tax, ?string $address): void {
+    $staff = pyrStaff();
+    $key = pyrNoInvoice($staff);
+    pyrAccount();
+    DB::table('billing_accounts')->update(['buyer_kind' => $kind, 'tax_code' => '0101234567', 'address' => 'Số 8 Lê Văn Lương, Hà Nội']);
+    Livewire::actingAs($staff)->test(Index::class)->call('openBuyer', $key)->set('buyer.buyer_kind', 'person')->call('saveBuyer')->assertSet('buyerOpen', false);
+    expect((array) DB::table('billing_accounts')->sole(['buyer_kind', 'tax_code', 'address']))->toBe(['buyer_kind' => 'person', 'tax_code' => $tax, 'address' => $address]);
+})->with(['a person' => ['person', '0101234567', 'Số 8 Lê Văn Lương, Hà Nội'], 'a company' => ['company', null, null]]);
+
 it('gives the form to nobody who only reads payments, nor in a support session', function (): void {
     $staff = pyrStaff();
     $key = pyrNoInvoice($staff);
@@ -421,6 +450,48 @@ it('says the invoice was requested only when it was: the details saved, the row 
     expect(DB::table('einvoices')->count())->toBe(0)
         ->and(app(PaymentDesk::class)->waitingFor($staff, $key))->not->toBeNull();
 });
+
+it('says who requested the invoice when someone else did between the two steps', function (): void {
+    $staff = pyrStaff();
+    $key = pyrNoInvoice($staff);
+    pyrAccount();
+    $other = pyrStaff();
+    $order = (string) DB::table('billing_checkouts')->where('code', 'M3XF7Q2B')->value('ulid');
+    $page = Livewire::actingAs($staff)->test(Index::class)->call('openBuyer', $key)->set('buyer.buyer_name', 'Nguyễn Văn Bình');
+    $done = false;
+    DB::listen(function ($query) use (&$done, $other, $order): void {
+        if (! $done && str_starts_with($query->sql, 'UPDATE billing_accounts SET buyer_name')) {
+            $done = true;
+            DB::connection('pgsql')->afterCommit(fn () => app(RequestOriginalAfterAccountFix::class)->handle($other, $order));
+        }
+    });
+    $page->call('saveBuyer')->assertSet('buyerOpen', false)
+        ->assertSee([__('admin.bl.saved'), __('admin.payments.buyer_requested_before', ['code' => 'M3XF7Q2B'])])
+        ->assertDontSee(__('billing.refusal.already_resolved'));
+    expect(DB::table('einvoices')->count())->toBe(1);
+});
+
+it('says the details are saved when the request fails for a reason of its own, and reports no word of them', function (Closure $fault): void {
+    $staff = pyrStaff();
+    $key = pyrNoInvoice($staff);
+    pyrAccount();
+    Exceptions::fake();
+    $page = Livewire::actingAs($staff)->test(Index::class)->call('openBuyer', $key)->set('buyer.buyer_name', 'Nguyễn Văn Bình');
+    DB::listen(function ($query) use ($fault): void {
+        if (str_starts_with($query->sql, 'insert into "einvoices"')) {
+            throw $fault();
+        }
+    });
+    $page->call('saveBuyer')->assertSet('buyerOpen', false)
+        ->assertSee([__('admin.bl.saved'), __('admin.payments.buyer_not_requested', ['code' => 'M3XF7Q2B'])]);
+    Exceptions::assertReportedCount(1);
+    Exceptions::assertReported(fn (RuntimeException $e): bool => ! str_contains((string) $e, 'Nguyễn') && $e->getPrevious() === null);
+    expect(DB::table('billing_accounts')->value('buyer_name'))->toBe('Nguyễn Văn Bình')
+        ->and(DB::table('einvoices')->count())->toBe(0);
+})->with([
+    'the connection' => [fn (): Throwable => new PDOException('Failing row contains (Nguyễn Văn Bình)')],
+    'a rule of the database' => [fn (): Throwable => new QueryException('pgsql', 'insert', [], new PDOException('new row violates; DETAIL: Failing row contains (Nguyễn Văn Bình)'))],
+]);
 
 it('keeps the form as typed when the details cannot be saved, and reports no word of them', function (): void {
     $staff = pyrStaff();

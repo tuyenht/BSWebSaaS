@@ -13316,6 +13316,7 @@
     "admin.payments.result_already_waiting": "Giao dịch này đã được ghi nhận trước đó và đang chờ ở «Cần xem lại», chưa trả cho đơn nào. Hãy xử lý ở đó; nếu lần ghi trước sai ngày hoặc sai đơn, bỏ khoản này rồi ghi nhận lại.",
     "admin.payments.result_refunded": "Đã ghi nhận hoàn :amount cho khách.",
     "admin.payments.buyer_requested": "Đã yêu cầu xuất hóa đơn cho đơn :code; dòng này rời «Cần xem lại».",
+    "admin.payments.buyer_requested_before": "Hóa đơn của đơn :code đã được người khác yêu cầu trước đó, theo thông tin lúc ấy.",
     "admin.payments.buyer_not_requested": "Chưa yêu cầu được hóa đơn cho đơn :code nên dòng này vẫn ở «Cần xem lại». Hãy mở lại «Sửa thông tin» rồi bấm lưu để thử lại; nếu vẫn lỗi, báo bộ phận kỹ thuật.",
     "admin.payments.buyer_not_saved": "Chưa lưu được thông tin xuất hóa đơn. Vui lòng thử lại; nếu vẫn lỗi, báo bộ phận kỹ thuật.",
     "guide.payments.purpose": "Đơn khách đã đặt và đang chờ chuyển khoản. Đối chiếu sao kê ngân hàng rồi ghi nhận: gói và dịch vụ trong đơn chạy ngay khi ghi đủ tiền.",

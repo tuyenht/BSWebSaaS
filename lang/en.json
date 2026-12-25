@@ -13316,6 +13316,7 @@
     "admin.payments.result_already_waiting": "This transfer was recorded before and is waiting under “Needs review”; it has not paid any order. Handle it there. If the earlier entry had the wrong date or order, dismiss it and record the transfer again.",
     "admin.payments.result_refunded": "Recorded the refund of :amount to the customer.",
     "admin.payments.buyer_requested": "The invoice for order :code has been requested; this row leaves “Needs review”.",
+    "admin.payments.buyer_requested_before": "Someone else had already requested the invoice for order :code, with the details stored at that time.",
     "admin.payments.buyer_not_requested": "The invoice for order :code could not be requested, so this row stays under “Needs review”. Open “Edit details” again and save to retry; if it still fails, tell the technical team.",
     "admin.payments.buyer_not_saved": "The invoice details could not be saved. Please try again; if it still fails, tell the technical team.",
     "guide.payments.purpose": "Orders customers placed that are waiting for a bank transfer. Check the bank statement, then record the money: the plan and services in the order start as soon as the full amount is recorded.",

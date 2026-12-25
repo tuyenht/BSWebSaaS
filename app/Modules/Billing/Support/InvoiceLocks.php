@@ -16,6 +16,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use LogicException;
+use RuntimeException;
 use stdClass;
 use Throwable;
 
@@ -44,7 +45,7 @@ final class InvoiceLocks
 
     /**
      * Runs $work in one billing transaction (BillingLocks::run). A database refusal staff can act on
-     * becomes its InvoiceRefused reason; any other failure of the write is not_written (reported).
+     * becomes its InvoiceRefused reason; any other failure of the write is not_written (reported by its kind).
      *
      * @template T
      *
@@ -60,7 +61,8 @@ final class InvoiceLocks
         } catch (BillingRolledBack|QueryException $e) {
             $reason = self::refusal($e);
             if ($reason === null) {
-                report($e);
+                // PostgreSQL's own words quote the row it refused, the buyer's details with it
+                report(new RuntimeException('An invoice could not be written: '.$e::class.' (SQLSTATE '.(BillingRefusal::sqlState($e) ?? 'none').', '.(BillingRefusal::constraint($e) ?? 'no constraint named').').'));
             }
 
             throw new InvoiceRefused($reason ?? InvoiceRefused::NOT_WRITTEN, $e);

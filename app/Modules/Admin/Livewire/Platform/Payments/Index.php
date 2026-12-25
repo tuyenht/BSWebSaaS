@@ -287,7 +287,7 @@ final class Index extends Component
         } catch (AuthorizationException) {
             abort(403);
         } catch (CheckoutRefused $e) {
-            $this->notSettled($e);
+            $this->notSettled($user, $e);
 
             return;
         }
@@ -384,8 +384,11 @@ final class Index extends Component
             abort(403);
         } catch (InvoiceRefused $e) {
             $lines = [self::done($saved), $e->reason === InvoiceRefused::NOTHING_WAITING
-                ? self::refusal(CheckoutRefused::ALREADY_RESOLVED)
-                : ['color' => 'warning', 'icon' => 'ri-error-warning', 'lead' => '', 'text' => __('admin.payments.buyer_not_requested', ['code' => $row['code']])]];
+                ? ['text' => __('admin.payments.buyer_requested_before', ['code' => $row['code']])] + self::refusal(CheckoutRefused::ALREADY_RESOLVED)
+                : self::notRequested($row['code'])];
+        } catch (Throwable $e) {
+            report(new RuntimeException('An invoice could not be requested after its details were saved: '.$e::class.' (SQLSTATE '.(BillingRefusal::sqlState($e) ?? 'none').').'));
+            $lines = [self::done($saved), self::notRequested($row['code'])];
         }
         $this->resetDialog();
         $this->say($lines);
@@ -539,6 +542,12 @@ final class Index extends Component
         return ['color' => 'info', 'icon' => 'ri-refresh', 'lead' => '', 'text' => (new CheckoutRefused($reason))->text()];
     }
 
+    /** @return array{color: string, icon: string, lead: string, text: string} */
+    private static function notRequested(string $code): array
+    {
+        return ['color' => 'warning', 'icon' => 'ri-error-warning', 'lead' => '', 'text' => __('admin.payments.buyer_not_requested', ['code' => $code])];
+    }
+
     /**
      * «Chuyển sang đơn khác của cùng khách»: the money of $row pays the order chosen, told as a recorded payment is.
      * Whether that order is the same customer's and still takes money is the Action's to say, under its locks.
@@ -566,7 +575,7 @@ final class Index extends Component
         } catch (AuthorizationException) {
             abort(403);
         } catch (CheckoutRefused $e) {
-            $this->notSettled($e);
+            $this->notSettled($user, $e);
 
             return;
         }
@@ -576,11 +585,12 @@ final class Index extends Component
     }
 
     /** The open «Xử lý» after a refusal: closed when someone else settled the thing meanwhile, else it says why. */
-    private function notSettled(CheckoutRefused $e): void
+    private function notSettled(User $user, CheckoutRefused $e): void
     {
-        if ($e->reason === CheckoutRefused::ALREADY_RESOLVED) {
+        // the refusal may name what the other person did instead (the transfer pays another order now)
+        if ($e->reason === CheckoutRefused::ALREADY_RESOLVED || app(PaymentDesk::class)->waitingFor($user, $this->settling) === null) {
             $this->resetDialog();
-            $this->say([self::refusal($e->reason)]);
+            $this->say([self::refusal(CheckoutRefused::ALREADY_RESOLVED)]);
 
             return;
         }

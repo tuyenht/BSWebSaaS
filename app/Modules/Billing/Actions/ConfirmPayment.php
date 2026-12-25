@@ -397,6 +397,11 @@ final readonly class ConfirmPayment
         if ($receivedVnd < Cast::int($checkout->amount_vnd)) {
             throw new CheckoutRefused(CheckoutRefused::UNDERPAID);
         }
+        // a transfer waiting elsewhere pays an order due exactly what came in: on a smaller one the rest would be
+        // an excess, which goes to no other order
+        if ($move !== null && $receivedVnd > Cast::int($checkout->amount_vnd)) {
+            throw new CheckoutRefused(CheckoutRefused::REFERENCE_WAITING, null, ['code' => $move['code']]);
+        }
 
         $paid = DB::update(<<<'SQL'
             update billing_checkouts

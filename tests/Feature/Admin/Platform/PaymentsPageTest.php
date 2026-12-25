@@ -550,6 +550,33 @@ it('sends money received late for a change of a running plan to «Cần xem lạ
     expect(payStatus($change['ulid']))->not->toBe('paid');
 });
 
+it('blames no late day for money it cannot apply when that is not why', function (string $which): void {
+    $this->travelBack();
+    $staff = payStaff();
+    if ($which === 'change') {
+        // paid in its time, but the plan runs in another period by now
+        $order = payChange($staff, 3);
+        DB::connection('pgsql_admin')->transaction(function ($admin): void {
+            $admin->statement('set local session_replication_role = replica');
+            $admin->statement("update subscriptions set current_period_end = current_period_end + interval '1 day'");
+        });
+        $at = payDaysAgo(4);
+    } else {
+        // past its time, and the plan now stops at the end of its period
+        $order = payRenewal();
+        payPass($order['plan'], '12 days');
+        DB::connection('pgsql_admin')->transaction(function ($admin): void {
+            $admin->statement('set local session_replication_role = replica');
+            $admin->statement('update subscriptions set cancel_at_period_end = true');
+        });
+        $at = payDaysAgo(0);
+    }
+    payTyped($staff, $order['ulid'], (string) $order['amount'], at: $at)->call('record')->assertSet('recording', false)
+        ->assertSee(__('admin.payments.result_review'))
+        ->assertDontSee(__('admin.payments.result_change_late_lead'))->assertDontSee(__('admin.payments.result_review_lead'));
+    expect(payStatus($order['ulid']))->not->toBe('paid');
+})->with(['a change paid in time' => 'change', 'a late renewal' => 'renewal']);
+
 it('lists a change of a running plan as closed after the same 7 days', function (): void {
     $this->travelBack();
     $staff = payStaff();
