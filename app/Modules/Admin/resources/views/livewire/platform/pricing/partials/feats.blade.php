@@ -78,6 +78,7 @@
                         } else {
                             [$k, $l, $s] = ['ok', __('admin.pricing_ft_above_cost'), __('admin.pricing_ft_margin', ['m' => Index::money($price - (int) $cost)])];
                         }
+                        $runs = $f['everywhere'] ? PricingBoard::runs($code) : null;
                         $off = ! $f['soon'] && ! $f['everywhere'] && ! ($featSold[$key] ?? false);
                     @endphp
                     <tr wire:key="ft-{{ $code }}" @class(['text-text-muted' => $off])>
@@ -104,8 +105,10 @@
                         <td><x-bs-admin::badge soft :color="$tone[$k]">{{ $l }}</x-bs-admin::badge>@if ($s !== '')<br><small class="{{ $sub }} tabular-nums">{{ $s }}</small>@endif</td>
                         <td class="text-right tabular-nums">{{ $f['everywhere'] ? __('admin.pricing_ft_all_plans') : __('admin.pricing_ft_n_plans', ['n' => $usedIn[$code] ?? 0]) }}</td>
                         <td>
-                            @if ($f['soon'])
+                            @if ($f['soon'] || $runs === false)
                                 <x-bs-admin::badge soft color="warning"><x-bs-admin::icon name="ri-hammer" class="size-3.5" />{{ __('admin.pricing_soon') }}</x-bs-admin::badge>
+                            @elseif ($runs === true)
+                                <x-bs-admin::badge soft :color="$tone['ok']">{{ __('admin.pricing_ft_running') }}</x-bs-admin::badge>
                             @elseif (! $f['everywhere'])
                                 <span class="inline-flex items-center gap-2">
                                     <x-bs-admin::switch :checked="$featSold[$key] ?? false"

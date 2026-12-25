@@ -12997,6 +12997,7 @@
     "admin.pricing_ft_sold_aria": "単品販売: :name",
     "admin.pricing_ft_sold_on": "単品販売中",
     "admin.pricing_ft_sold_off": "単品販売なし",
+    "admin.pricing_ft_running": "稼働中",
     "admin.pricing_ft_svc_count": ":n 件のサービス、価格は税抜き。価格の確認と照合はタブで:",
     "admin.pricing_ft_addons": "AI追加パック（コンテンツ S/M/L、画像 S/M/L）の価格はタブで:",
     "admin.pricing_ft_addons_min": "原価の × :x 以上で販売中です。",
