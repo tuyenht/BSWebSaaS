@@ -14,8 +14,9 @@
 #   this transaction», the work that waits for the commit is dropped, and the contact form answers that nothing was sent. No
 #   query is added to a page. Between the change of the files in step 5 and the reload in step 7, about half a minute, a worker
 #   of the old code may read a class of the new one for the first time: publishing a post, an AI translation, a form or a
-#   background job may then answer with an error. Nothing is half saved; done again after the reload, it works. Step 8 counts that line, the line of a query outside a transaction and the line of a request that
-#   ended in a fault, all since the reload, beside the counts of step 0.
+#   background job may then answer with an error. Nothing is half saved; done again after the reload, it works.
+#   Step 8 counts the line of a lost connection, the line of a query outside a transaction and the line of a request that ended
+#   in a fault, all since the reload, beside the counts of step 0.
 #
 # What visitors see from the reload on (the purge of every website at the end of the reload in step 7 covers kept pages):
 #   - A list of posts holds only posts published in the language of the page, with links in that language; what it skips, counts
