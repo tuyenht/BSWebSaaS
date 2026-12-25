@@ -93,7 +93,7 @@ final readonly class EntryGridComponent implements Component
             'description' => ['type' => 'textarea'],
             'link_label' => ['type' => 'text'],
             'view_all_label' => ['type' => 'text'],
-            'view_all_url' => ['type' => 'url'],
+            'view_all_url' => ['type' => 'url', 'action' => 'view_all_label'],
             'count_label' => ['type' => 'text'],
             'empty_text' => ['type' => 'text'],
         ] + SectionProps::LIST_DISPLAY;

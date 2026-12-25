@@ -374,3 +374,11 @@ it('passes blocks with other keys once they are numbered, an unknown block kept 
         ->and(validateBlocks($numbered)->passes())->toBeTrue()
         ->and(BlockLists::blocks([$unknown = ['type' => 'not_a_block', 'props' => ['items' => ['k' => 1]]], 'text']))->toBe([$unknown, 'text']);
 });
+
+it('checks the link chosen for the "view all" button of a list block', function (string $type): void {
+    $block = static fn (array $do): array => [['type' => $type, 'props' => ['view_all_label' => 'Xem', 'view_all_url_do' => $do]]];
+
+    expect(validateBlocks($block(['k' => 'tel', 'phone' => '0915668383']))->passes())->toBeTrue()
+        ->and(validateBlocks($block(['k' => 'url', 'url' => 'javascript:alert(1)']))->fails())->toBeTrue()
+        ->and(validateBlocks($block(['k' => 'form']))->fails())->toBeTrue();
+})->with(['entry_grid', 'product_grid']);
