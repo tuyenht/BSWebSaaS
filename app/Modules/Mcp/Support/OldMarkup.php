@@ -14,8 +14,9 @@ use Dom\Text;
  * The text of an old page as simple HTML, for an application to read: headings, paragraphs, lists, tables, line
  * breaks and links, no attribute but href, every other text escaped. Written anew from what was read, so that
  * nothing of the old page's own markup is passed on; hidden e-mail addresses and the name of the tag around the
- * text are taken out before (OldText::lines), of a link's address too. Given as pieces, a tag or a block each,
- * that put together are the whole text. Nothing is fetched.
+ * text are taken out before (OldText::lines), of a link's address too. A link that writes an e-mail goes, and
+ * leaves the sign of a hidden address after its text. Given as pieces, a tag or a block each, that put together
+ * are the whole text. Nothing is fetched.
  */
 final readonly class OldMarkup
 {
@@ -34,6 +35,9 @@ final readonly class OldMarkup
 
     /** The addresses a link may lead to: a web page, a place on this one or a path, a phone number. */
     private const string LINK = '~\A(?:https?://|tel:|(?![^/?#:]*+:))~i';
+
+    /** A link that writes an e-mail to someone, its address cleaned and without spaces. One that only passes a page on names nobody. */
+    private const string MAIL = '~\Amailto:(?:[^?]|.*\[…\])~iu';
 
     /** The addresses a picture may have: a file on the web, or a path. */
     private const string PICTURE = '~\A(?:https?://|(?![^/?#:]*+:))~i';
@@ -196,14 +200,33 @@ final readonly class OldMarkup
         }
 
         $html = '';
-        foreach ($joined as [$text, $href]) {
-            $text = str_replace("\n", '<br>', htmlspecialchars($text, ENT_NOQUOTES, 'UTF-8'));
+        foreach ($joined as $place => [$text, $href]) {
             $address = $href === null ? '' : (string) OldText::clean($href, OldText::ADDRESS);
+            if (trim($text) !== '' && ! str_contains($text, OldText::HIDDEN) && preg_match(self::MAIL, str_replace(' ', '', $address)) === 1 && ! self::goesOn($joined, $place)) {
+                $said = rtrim($text);
+                $text = $said.' '.OldText::HIDDEN.substr($text, strlen($said));
+            }
+            $text = str_replace("\n", '<br>', htmlspecialchars($text, ENT_NOQUOTES, 'UTF-8'));
             $html .= $address === '' || trim($text) === '' || preg_match(self::LINK, $address) !== 1 ? $text
                 : '<a href="'.htmlspecialchars($address, ENT_COMPAT, 'UTF-8').'">'.$text.'</a>';
         }
 
         return trim($html);
+    }
+
+    /**
+     * Whether the link at $place goes on after a line break in it.
+     *
+     * @param  list<array{string, string|null}>  $joined
+     */
+    private static function goesOn(array $joined, int $place): bool
+    {
+        $next = $place + 1;
+        while (isset($joined[$next]) && trim($joined[$next][0]) === '') {
+            $next++;
+        }
+
+        return isset($joined[$next]) && $joined[$next][1] === $joined[$place][1];
     }
 
     /** Without the spaces, of which two texts cleaned apart may keep one more where they meet. */

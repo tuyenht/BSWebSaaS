@@ -67,7 +67,7 @@ abstract class OldWebsiteTool extends WebsiteTool
         $websites = app(OldWebsites::class);
         $host = $websites->host($connection, Cast::string($input['source_host'] ?? null));
         $notes->oldHost = $host->name;
-        $read = $websites->read($host, $notes, fn (WpRest $old): mixed => $this->read($old, $input));
+        $read = $websites->read($connection->siteId(), $host, $notes, fn (WpRest $old): mixed => $this->read($old, $input));
 
         return $this->tell($connection, $website, $host, $input, $read, $until);
     }

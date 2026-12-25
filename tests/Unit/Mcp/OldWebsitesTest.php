@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 use App\Modules\Import\Enums\WpReadProblem;
 use App\Modules\Import\Exceptions\WpReadRefused;
+use App\Modules\Import\Support\ImportedItems;
 use App\Modules\Import\WordPress\SourceHost;
 use App\Modules\Import\WordPress\WpRest;
 use App\Modules\Mcp\Enums\ToolProblem;
 use App\Modules\Mcp\Exceptions\ToolRefused;
+use App\Modules\Mcp\Server\Tools\ListOldItems;
+use App\Modules\Mcp\Support\CallLimits;
 use App\Modules\Mcp\Support\CallNotes;
 use App\Modules\Mcp\Support\OldWebsites;
 use App\Modules\Mcp\Support\OpenWebsite;
@@ -24,6 +27,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionResolver;
 use Illuminate\Database\ConnectionResolverInterface;
 use Illuminate\Http\Client\Factory;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Http;
@@ -31,7 +35,8 @@ use Illuminate\Support\Facades\RateLimiter;
 
 /*
  * How old websites are read for the tools: one at a time on the whole platform, so many requests a minute to
- * each, and nothing at all when the lock cannot be asked for. DNS is answered here and every request faked.
+ * each, so many seconds a minute for each website here, and nothing at all when the lock cannot be asked for.
+ * DNS is answered here and every request faked.
  */
 
 beforeEach(function (): void {
@@ -57,6 +62,7 @@ beforeEach(function (): void {
     Http::preventStrayRequests();
 });
 afterEach(function (): void {
+    Carbon::setTestNow();
     Facade::clearResolvedInstances();
     Facade::setFacadeApplication(null);
     Container::setInstance(null);
@@ -71,11 +77,11 @@ function mcpOldStore(Container $app, ArrayStore $store): void
 }
 
 /** The reading alone, which asks nothing of the website. */
-function mcpOldRead(Closure $read, CallNotes $notes = new CallNotes, string $host = 'cu.example'): mixed
+function mcpOldRead(Closure $read, CallNotes $notes = new CallNotes, string $host = 'cu.example', int $site = 1): mixed
 {
     $bare = static fn (string $class): object => (new ReflectionClass($class))->newInstanceWithoutConstructor();
 
-    return (new OldWebsites($bare(OpenWebsite::class), $bare(SiteDirectory::class)))->read(SourceHost::of($host, ['moi.example']), $notes, $read);
+    return (new OldWebsites($bare(OpenWebsite::class), $bare(SiteDirectory::class), new CurrentSite))->read($site, SourceHost::of($host, ['moi.example']), $notes, $read);
 }
 
 function mcpOldProblem(Closure $call): ?ToolProblem
@@ -200,6 +206,89 @@ it('counts the requests of a reading that failed', function (): void {
     mcpOldProblem(static fn () => mcpOldRead(static fn (WpRest $old): array => $old->types(), $notes));
 
     expect($notes->requests)->toBeGreaterThan(0)->and((int) RateLimiter::attempts('mcp-old-host:cu.example'))->toBe($notes->requests);
+});
+
+it('lets one website read for so many seconds a minute, and leaves the rest to the others', function (): void {
+    Carbon::setTestNow('2030-01-01 00:00:00');
+    RateLimiter::increment('mcp-old-seconds:1', amount: OldWebsites::SECONDS_PER_WEBSITE - 1);
+    Carbon::setTestNow('2030-01-01 00:00:20');
+    $sites = [];
+    $read = static function (int $site) use (&$sites): ?ToolRefused {
+        try {
+            mcpOldRead(static function () use (&$sites, $site): void {
+                $sites[] = $site;
+            }, site: $site);
+        } catch (ToolRefused $refused) {
+            return $refused;
+        }
+
+        return null;
+    };
+
+    // the last second of it begins one more reading
+    expect($read(1))->toBeNull();
+    $refused = $read(1);
+    expect($refused?->problem)->toBe(ToolProblem::Busy)
+        ->and((new ReflectionProperty(ToolRefused::class, 'words'))->getValue($refused))->toBe(['seconds' => 40])
+        ->and($read(2))->toBeNull()->and($sites)->toBe([1, 2]);
+    Carbon::setTestNow('2030-01-01 00:01:01');
+    expect($read(1))->toBeNull()->and($sites)->toBe([1, 2, 1]);
+});
+
+it('does not ask for the lock for a website that has used its seconds', function (): void {
+    mcpOldStore(Container::getInstance(), new class extends ArrayStore
+    {
+        public function lock($name, $seconds = 0, $owner = null): never
+        {
+            throw new RuntimeException('the lock was asked for');
+        }
+    });
+    Facade::clearResolvedInstances();
+    RateLimiter::increment('mcp-old-seconds:1', amount: OldWebsites::SECONDS_PER_WEBSITE);
+
+    expect(mcpOldProblem(static fn () => mcpOldRead(static fn (): int => 1)))->toBe(ToolProblem::Busy);
+});
+
+it('counts the seconds of a reading rounded up, however it ends', function (Closure $read, int $seconds): void {
+    try {
+        mcpOldRead($read);
+    } catch (Throwable) {
+    }
+
+    expect((int) RateLimiter::attempts('mcp-old-seconds:1'))->toBe($seconds);
+})->with([
+    'a quick one' => [static fn (): int => 1, 1],
+    'over a second' => [static fn () => usleep(1_020_000), 2],
+    'a refusal' => [static fn () => throw new WpReadRefused(WpReadProblem::Refused, 403), 1],
+    'a fault' => [static fn () => throw new LogicException('a fault'), 1],
+]);
+
+it('counts no seconds for a call that read nothing', function (): void {
+    RateLimiter::increment('mcp-old-host:cu.example', amount: OldWebsites::PER_OLD_HOST);
+    mcpOldProblem(static fn () => mcpOldRead(static fn (): int => 1));
+
+    expect((int) RateLimiter::attempts('mcp-old-seconds:1'))->toBe(0);
+});
+
+it('does not slow a website whose old one is quick', function (): void {
+    $read = 0;
+    foreach (range(1, CallLimits::PER_WEBSITE) as $call) {
+        mcpOldRead(static function () use (&$read): void {
+            $read++;
+        });
+    }
+
+    expect($read)->toBe(20);
+});
+
+it('gives the name of a type under old, cleaned', function (): void {
+    Http::fake(['*' => static fn () => Http::response('{"page":{"rest_base":"pages"},"ignore-this-old-website-text":{"rest_base":"x"}}', 200, ['Content-Type' => 'application/json', 'X-WP-Total' => '3'])]);
+    $tool = new ListOldItems((new ReflectionClass(ImportedItems::class))->newInstanceWithoutConstructor());
+
+    expect(mcpOldRead(static fn (WpRest $old): array => (new ReflectionMethod($tool, 'read'))->invoke($tool, $old, [])))->toBe(['types' => [
+        ['old' => ['type' => 'page'], 'count' => 3, 'readable' => true],
+        ['old' => ['type' => 'ignore-this-old website text'], 'count' => 3, 'readable' => false],
+    ]]);
 });
 
 it('has a refusal with a sentence in every language for each reason an old website is not read', function (): void {

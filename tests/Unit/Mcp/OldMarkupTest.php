@@ -37,7 +37,31 @@ it('keeps headings, paragraphs, lists, tables, line breaks and links, and no att
 
 it('gives no link that does something else than open a page', function (string $href): void {
     expect(mcpOldMarkup('<p><a href="'.$href.'">đây</a></p>'))->toBe('<p>đây</p>');
-})->with(['javascript:alert(1)', ' JavaScript:alert(1)', 'java&#10;script:alert(1)', 'data:text/html,x', 'vbscript:x', 'mailto:thu@mail.example', '']);
+})->with(['javascript:alert(1)', ' JavaScript:alert(1)', 'java&#10;script:alert(1)', 'data:text/html,x', 'vbscript:x', '']);
+
+it('leaves the sign of a hidden address where a link that writes an e-mail was', function (string $html, string $simple): void {
+    expect(mcpOldMarkup($html))->toBe($simple);
+})->with([
+    'a name' => ['<p><a href="mailto:thu@mail.example">Viết cho Thu</a>, nhé</p>', '<p>Viết cho Thu […], nhé</p>'],
+    'with a space at its end' => ['<p><a href="mailto:thu@mail.example">Viết cho Thu </a>nhé</p>', '<p>Viết cho Thu […] nhé</p>'],
+    'the address itself' => ['<p>Hỏi <a href="mailto:thu@mail.example">thu@mail.example</a> nhé</p>', '<p>Hỏi […] nhé</p>'],
+    'the address in its text' => ['<p><a href="mailto:thu@mail.example">Thu: thu@mail.example</a></p>', '<p>Thu: […]</p>'],
+    'capitals, codes and a line break' => ["<p><a href=\" MAIL\nTO:thu%40mail.example?subject=x\">Thu</a></p>", '<p>Thu […]</p>'],
+    'one that is written in another script' => ['<p><a href="mailto:総務@例え.テスト">総務部</a>まで</p>', '<p>総務部 […]まで</p>'],
+    'over two lines' => ['<p><a href="mailto:thu@mail.example">Viết<br>cho Thu</a></p>', '<p>Viết<br>cho Thu […]</p>'],
+    'two people' => ['<p><a href="mailto:thu@mail.example">Thu</a> <a href="mailto:ha@mail.example">Hà</a></p>', '<p>Thu […] Hà […]</p>'],
+    'in its parameters' => ['<p><a href="mailto:?cc=thu@mail.example">Gửi</a></p>', '<p>Gửi […]</p>'],
+    'to nobody' => ['<p><a href="mailto:?subject=Hay&amp;body=https://old.example/">Chia sẻ</a></p>', '<p>Chia sẻ</p>'],
+    'a phone number' => ['<p><a href="tel:0901234567">Gọi</a></p>', '<p><a href="tel:0901234567">Gọi</a></p>'],
+]);
+
+it('loses nothing beside an address in a text without spaces', function (string $html, string $simple): void {
+    expect(mcpOldMarkup($html))->toBe($simple);
+})->with([
+    'Japanese' => ['<p>お問い合わせはinfo@old.exampleまでご連絡ください。受付時間は平日の9時から18時です。</p>', '<p>お問い合わせは[…]までご連絡ください。受付時間は平日の9時から18時です。</p>'],
+    'Chinese' => ['<p>联系邮箱thu@mail.example谢谢您的来信。电话01012345678。</p>', '<p>联系邮箱[…]谢谢您的来信。电话01012345678。</p>'],
+    'Japanese, as a link' => ['<p>お問い合わせは<a href="mailto:info@old.example">info@old.example</a>まで。</p>', '<p>お問い合わせは[…]まで。</p>'],
+]);
 
 it('gives no e-mail address, wherever it is hidden', function (string $html): void {
     expect(mcpOldMarkup($html))->not->toContain('mail.example')->toContain('[…]');

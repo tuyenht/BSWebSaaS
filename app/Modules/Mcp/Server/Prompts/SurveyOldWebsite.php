@@ -83,7 +83,7 @@ final class SurveyOldWebsite extends Prompt
 
         Steps
         1. get_website: the languages, categories and room of this website.
-        2. list_old_items with source_host ":host" and no type: the types and their counts. For a count that is null, ask again later or write "not checked".
+        2. list_old_items with source_host ":host" and no type: the types (old.type) and their counts. For a count that is null, ask again later or write "not checked".
         3. list_old_items for type "page", then for type "post": every page of the list. Note languages, items without a translation, pages without text (words 0 to 50), forms, leftover_codes and what is already imported.
         4. read_old_item for the home page and for up to 4 other pages that matter most (a service, a post, contact, one with a table). Together they are "the 5 pages".
         5. On your own side, not with the tools of this server, open the 5 pages as any visitor would and note:

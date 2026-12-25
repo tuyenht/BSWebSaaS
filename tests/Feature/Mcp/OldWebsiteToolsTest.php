@@ -146,7 +146,7 @@ function mcpOldCost(string $token, string $tool, array $more = []): int
         $call();
         DB::disableQueryLog();
 
-        return count(array_filter(DB::getQueryLog(), static fn (array $one): bool => ! str_contains($one['query'], 'app.current_site_id')));
+        return count(array_filter(DB::getQueryLog(), static fn (array $one): bool => ! str_contains($one['query'], 'app.current_site_id') && ! str_contains($one['query'], 'set_config(')));
     };
 
     return $count(static fn () => mcpAnswer(mcpOldCall($token, $tool, $more))) - $count(static fn () => mcpSend($token, '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')->assertOk());
@@ -163,10 +163,10 @@ it('counts the types of the old website as far as one call goes, those it can re
     $seen = mcpOldFake([], total: 12);
 
     expect(mcpAnswer(mcpTool($this->token, 'list_old_items', ['source_host' => 'cu.example'])))->toBe(['types' => [
-        ['type' => 'post', 'count' => 12, 'readable' => true],
-        ['type' => 'page', 'count' => 12, 'readable' => true],
-        ['type' => 'product', 'count' => 12, 'readable' => false],
-        ['type' => 'du_an', 'count' => null, 'readable' => false],
+        ['old' => ['type' => 'post'], 'count' => 12, 'readable' => true],
+        ['old' => ['type' => 'page'], 'count' => 12, 'readable' => true],
+        ['old' => ['type' => 'product'], 'count' => 12, 'readable' => false],
+        ['old' => ['type' => 'du_an'], 'count' => null, 'readable' => false],
     ]])->and($seen)->toHaveCount(4);
 });
 
@@ -306,19 +306,32 @@ it('tells nothing of ours when the website is paused while the old one is read',
     expect(mcpOldUnlocked())->toBeTrue();
 })->with(['list_old_items', 'compare_texts']);
 
-it('reads no website that runs here, verified or not, whoever has it', function (string $host): void {
+it('reads no website at a verified name, whoever has it', function (string $host): void {
     $seen = mcpOldFake([]);
     mcpOldDomain(1, 'minh.example');
-    mcpOldDomain(1, 'minh-cho.example', false);
     mcpOldDomain(2, 'www.khach.example');
-    mcpOldDomain(2, 'khach-cho.example', false);
+    // that somebody else waits for the name too changes nothing
+    mcpOldDomain(1, 'khach.example', false);
+    mcpOldDomain(2, 'minh.example', false);
 
     foreach (['list_old_items', 'read_old_item', 'compare_texts'] as $tool) {
         $said = mcpToolRefused(mcpOldCall($this->token, $tool, ['source_host' => $host]), 'source_is_this_website');
         expect($said)->not->toContain('khach')->toContain(__('mcp.tool.source_is_this_website', [], 'vi'));
     }
     expect($seen)->toHaveCount(0);
-})->with(['minh.example', 'www.minh.example', 'minh-cho.example', 'khach.example', 'www.khach.example', 'KHACH.example', 'khach-cho.example', 'www.khach-cho.example']);
+})->with(['minh.example', 'www.minh.example', 'khach.example', 'www.khach.example', 'KHACH.example']);
+
+it('reads the old website at a name that only waits to be verified, whoever entered it', function (string $host): void {
+    $seen = mcpOldFake([mcpOldEntry(7, with: ['link' => "https://{$host}/trang-7/"])]);
+    mcpOldDomain(1, 'minh-cho.example', false);
+    mcpOldDomain(2, 'www.khach-cho.example', false);
+
+    foreach (['list_old_items', 'read_old_item', 'compare_texts'] as $tool) {
+        mcpAnswer(mcpOldCall($this->token, $tool, ['source_host' => $host]));
+    }
+    expect($seen)->toHaveCount(4)
+        ->and(mcpOldPrompt($this->token, ['source_host' => $host])->assertOk()->json('result.messages.0.content.text'))->toContain($host);
+})->with(['minh-cho.example', 'www.minh-cho.example', 'khach-cho.example', 'www.khach-cho.example']);
 
 it('takes only a bare public name', function (mixed $host, string $code): void {
     $seen = mcpOldFake([]);
@@ -408,6 +421,26 @@ it('limits the requests to one old website over every website here', function ()
     expect($seen)->toHaveCount(1);
 });
 
+it('lets a website read for so many seconds a minute, and another one after it', function (string $tool): void {
+    $seen = mcpOldFake([mcpOldEntry(7)]);
+    RateLimiter::increment('mcp-old-seconds:1', amount: OldWebsites::SECONDS_PER_WEBSITE);
+    $other = mcpToken($this->user, mcpRegistered(), MCP_SITE_B);
+
+    expect(mcpToolRefused(mcpOldCall($this->token, $tool), 'busy'))->toMatch('/wait \d+ seconds/')->and($seen)->toHaveCount(0);
+    mcpAnswer(mcpOldCall($other, $tool, ulid: MCP_SITE_B));
+    expect((int) RateLimiter::attempts('mcp-old-seconds:2'))->toBe(1);
+})->with('tools that read an old website');
+
+it('counts the seconds of a reading that was refused or failed', function (Closure $answer, string $code): void {
+    Http::fake(['*' => $answer]);
+    mcpToolRefused(mcpOldCall($this->token, 'read_old_item'), $code);
+
+    expect((int) RateLimiter::attempts('mcp-old-seconds:1'))->toBe(1);
+})->with([
+    'refused' => [static fn () => Http::response('{}', 403, ['Content-Type' => 'application/json']), 'old_site_refused'],
+    'a fault' => [static fn () => throw new LogicException('a fault'), 'fault'],
+]);
+
 it('never tells one website what another imported from the same old address', function (): void {
     mcpOldFake([mcpOldEntry(7)]);
     $theirs = mcpOldBrought(2, 7, '<p>Của khách B</p>');
@@ -489,7 +522,7 @@ it('costs the same few statements whatever the number of items', function (strin
     RateLimiter::clear('mcp-old-host:cu.example');
 
     expect(mcpOldCost($this->token, $tool, $more(10)))->toBe($one)->toBeLessThanOrEqual($most);
-})->with([['list_old_items', 5], ['read_old_item', 5], ['compare_texts', 10]]);
+})->with([['list_old_items', 6], ['read_old_item', 4], ['compare_texts', 8]]);
 
 it('logs the old host and the number of requests, and nothing it read', function (): void {
     mcpOldFake([mcpOldEntry(7, '<p>Lời riêng</p>')]);

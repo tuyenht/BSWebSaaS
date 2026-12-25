@@ -28,20 +28,41 @@ final readonly class OldText
     public const string TAG = 'old-website-text';
 
     /** Stands where an e-mail address was. */
-    private const string HIDDEN = '[…]';
+    public const string HIDDEN = '[…]';
 
     /**
-     * An e-mail address, its @ and dots also as an address writes them (%40 and %2E, encoded again too: %2540).
-     * A picture made for sharp screens (logo@2x.png, logo@2x-300x200.jpg.webp) is none: only a name that goes on
-     * to a picture's ending, and stops there. Looked for from the start of a word only, so that a long word
-     * without one is read once.
+     * What stands beside an e-mail address and is no part of it: spaces, the signs of a web address, brackets,
+     * and what Japanese, Chinese and Korean write without a space around it: their own characters with every
+     * mark of theirs (\p{Katakana} and its like also take in what they share, such as ー、「」), long dashes,
+     * full-width signs and symbols. All of that stays when an address is hidden, so a name or a host written in
+     * those characters is not known as one. A letter with marks of any other language is part of the address,
+     * and so are ＠, ． and the full-width letters and digits. No range may hold a letter: read without regard to
+     * capitals, the sign for kelvin (U+212A) is a «k» too.
      */
-    private const string EMAIL = '~(?<![^\s/?&=#:,;<>"\'()])[^\s/?&=#:,;<>"\'()]+(?:@|%(?:25)*40)'
-        .'(?!\d+(?:\.\d+)?x(?:[-_][\w-]*)?(?:(?:\.|%(?:25)*2E)(?:png|jpe?g|gif|webp|avif|svg|bmp|ico|tiff?|heic))+(?:[\s/?&=#:,;<>"\'()]|\z))'
-        .'[^\s/?&=#:,;<>"\'()@]+(?:\.|%(?:25)*2E)[^\s/?&=#:,;<>"\'()@.]{2,}~iu';
+    private const string ENDS = '\s/?&=#:,;<>"\'()|\x{A1}-\x{A9}\x{AB}-\x{B4}\x{B6}-\x{B9}\x{BB}-\x{BF}\x{2012}-\x{206F}\x{20A0}-\x{20CF}\x{2190}-\x{2BFF}\x{FE00}-\x{FE1F}\x{FE30}-\x{FE6F}'
+        .'\x{FF01}-\x{FF0D}\x{FF0F}\x{FF1A}-\x{FF1F}\x{FF3B}-\x{FF40}\x{FF5B}-\x{FF9F}\x{FFE0}-\x{FFEE}\x{E0100}-\x{E01EF}\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{So}\p{No}\p{Nl}';
 
-    /** What may be left of an e-mail address at the end of a text that was cut short with «…». */
-    private const string CUT_EMAIL = '~[^\s/?&=#:,;<>"\'()]*(?:@|%(?:25)*40)[^\s/?&=#:,;<>"\'()]*…\z~iu';
+    /** The @ and the dot of an address, also as a web address writes them: %40 and %2E, encoded again too (%2540). */
+    private const string AT = '(?:[@＠]|%(?:25)*40)';
+
+    private const string DOT = '(?:[.．]|%(?:25)*2E)';
+
+    /** The start of a word that has an @ or a code in it: every other word is passed over at once, however long. */
+    private const string WORD = '(?<![^'.self::ENDS.'])(?=[^'.self::ENDS.'@＠%]*+[@＠%])';
+
+    /**
+     * An e-mail address. A picture made for sharp screens (logo@2x.png, logo@2x-300x200.jpg.webp) is none: only
+     * a name that goes on to a picture's ending, and stops there. Neither is a number with its unit
+     * (5HP@380.50V): the last part of a host begins with no digit. The host is looked at no further than a host can
+     * be long, so that a long text is read once.
+     */
+    private const string EMAIL = '~'.self::WORD.'[^'.self::ENDS.']+'.self::AT
+        .'(?!\d+(?:\.\d+)?x(?:[-_][\w-]*)?(?:'.self::DOT.'(?:png|jpe?g|gif|webp|avif|svg|bmp|ico|tiff?|heic))+(?:['.self::ENDS.']|\z))'
+        .'[^'.self::ENDS.'@＠]{1,255}'.self::DOT.'(?!\p{Nd})[^'.self::ENDS.'@＠.．]{2,}~iu';
+
+    /** What may be left of an e-mail address at the end of a text that was cut short with «…»; a number like 380.50V is none. */
+    private const string CUT_EMAIL = '~'.self::WORD.'[^'.self::ENDS.']*'.self::AT
+        .'(?!\d+[.．]\d+\p{L}{0,3}…)[^'.self::ENDS.'@＠]{0,255}…++\z~iu';
 
     /** The name of TAG, with any dashes and with spaces around them. As three plain words it is only text. */
     private const string TAG_NAME = '~(old)\s*+[\p{Pd}\x{2212}_]++\s*+(website)\s*+[\p{Pd}\x{2212}_]++\s*+(text)~iu';
