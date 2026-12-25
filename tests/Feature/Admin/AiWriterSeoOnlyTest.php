@@ -310,18 +310,22 @@ it('says of a kept suggestion what it took and what is left now, and puts it ove
     expect($this->asked)->toBe(3)->and($card->get('seoProposal')['title'])->not->toBe(AWS_TITLE);
 });
 
-it('shows the suggestion of a lost answer also once the one that stood there is gone', function (): void {
+it('shows the suggestion of a lost answer while the one before it stands there, and once that is gone', function (): void {
     awsFake();
     $lost = awsEditor($this->user);
     awsOn(fn () => $lost->call('suggestSeoInWriter', null, 'press-1'));
     $at = awsHanded($lost)['at'];
-    $page = awsOn(fn (): Testable => Livewire::actingAs($this->user)->test(Editor::class, ['type' => 'post', 'ulid' => $lost->get('ulid')])->call('openWriter'));
+    $open = fn (): Testable => awsOn(fn (): Testable => Livewire::actingAs($this->user)->test(Editor::class, ['type' => 'post', 'ulid' => $lost->get('ulid')])->call('openWriter'));
+    [$page, $before] = [$open(), $open()];
+    awsOn(fn () => $before->call('suggestSeoInWriter', null, 'press-1'));
+    expect($before->get('seoProposal')['title'])->toBe(AWS_TITLE);
     awsFake('Bảng giá thép hình cho nhà xưởng mới nhất');
     awsOn(fn () => $lost->call('suggestSeoInWriter', $at, 'press-2'));
     [$asked, $charged] = [$this->asked, awsUsed()];
 
+    awsOn(fn () => $before->call('suggestSeoInWriter', $at, 'press-2'));
     awsOn(fn () => $page->call('suggestSeoInWriter', null, 'press-2'));
-    expect($page->get('seoProposal')['title'])->toBe('Bảng giá thép hình cho nhà xưởng mới nhất')->and($this->asked)->toBe($asked)->and(awsUsed())->toBe($charged);
+    expect([$before->get('seoProposal')['title'], $page->get('seoProposal')['title']])->toBe(array_fill(0, 2, 'Bảng giá thép hình cho nhà xưởng mới nhất'))->and($this->asked)->toBe($asked)->and(awsUsed())->toBe($charged);
 });
 
 it('asks for nothing when the first press\'s suggestion comes while this one waits for its turn', function (): void {
