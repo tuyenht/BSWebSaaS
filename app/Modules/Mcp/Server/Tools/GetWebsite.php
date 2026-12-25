@@ -25,7 +25,7 @@ final class GetWebsite extends WebsiteTool
     protected string $title = 'This website';
 
     #[\Override]
-    protected string $description = 'This website: name, host names, languages, post categories (200 at most; more = there are others), what this person may add (may), the room the plan leaves (room; null = no limit) and the limits of these tools. Call it first.';
+    protected string $description = 'This website: name, host names, languages, post categories (200 at most; more = there are others), what this person may add now (may; nothing while the website is still being set up), the room the plan leaves (room; null = no limit) and the limits of these tools. Call it first.';
 
     public function __construct(private readonly ImportTargets $targets) {}
 

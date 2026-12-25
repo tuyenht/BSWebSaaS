@@ -285,6 +285,12 @@ it('counts the room by the rules of the website\'s plan', function (): void {
     expect(mcpAnswer(mcpTool($this->token, 'get_website'))['room']['entries_left'])->toBe(0);
 });
 
+it('says that nothing can be added while the website is being set up', function (): void {
+    mcpToolsSite('provisioning');
+
+    expect(mcpAnswer(mcpTool($this->token, 'get_website'))['may'])->toBe(['write' => false, 'pictures' => false, 'redirects' => false]);
+});
+
 it('says of staff who are no super admin what the policies say: they may read and add nothing', function (): void {
     $group = app(PlatformAccess::class)->onPlatform(fn (): Role => Role::findByName('support', PermissionRegistry::GUARD));
     $group->givePermissionTo('platform.sites.manage');
@@ -466,6 +472,15 @@ it('describes the website in at most twelve statements, however many categories 
     $make(60);
 
     expect(mcpToolCost($this->token, 'get_website'))->toBe($one)->toBeLessThanOrEqual(12);
+});
+
+it('counts the room of a plan with limits in at most three statements more', function (): void {
+    config(['tenancy.assert' => 'strict']);
+    foreach (['trial.entries_max' => 30, 'media.storage_mb' => 100] as $feature => $most) {
+        DB::connection('pgsql_admin')->table('site_features')->insert(['site_id' => 1, 'feature_key' => $feature, 'value' => json_encode($most), 'created_at' => now(), 'updated_at' => now()]);
+    }
+
+    expect(mcpToolCost($this->token, 'get_website'))->toBeLessThanOrEqual(15);
 });
 
 it('has no tool while connections are switched off', function (): void {

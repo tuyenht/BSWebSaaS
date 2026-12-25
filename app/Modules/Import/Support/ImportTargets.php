@@ -22,6 +22,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Database\Eloquent\Collection;
@@ -51,6 +52,7 @@ final readonly class ImportTargets
         private EntryCap $entries,
         private PageCap $pages,
         private MediaStorage $storage,
+        private Entitlement $entitlement,
     ) {}
 
     /**
@@ -159,7 +161,8 @@ final readonly class ImportTargets
 
     /**
      * The same questions the imports ask before they write. What this process remembers of the person's
-     * rights is dropped first, and they are read in this website's permission team only.
+     * rights is dropped first, and they are read in this website's permission team only. Nothing while the
+     * website is not active yet: the imports write into an active one only (ImportContext::asMember).
      *
      * @return array{write: bool, pictures: bool, redirects: bool}
      *
@@ -174,11 +177,12 @@ final readonly class ImportTargets
         $this->platform->forgetMemo();
         $this->scopes->forget();
         $gate = Gate::forUser($person->withoutRelations());
+        $active = $this->entitlement->siteIsActive();
 
         return [
-            'write' => $gate->allows('create', Entry::class),
-            'pictures' => $gate->allows('create', Media::class),
-            'redirects' => $gate->allows('manage', Redirect::class),
+            'write' => $active && $gate->allows('create', Entry::class),
+            'pictures' => $active && $gate->allows('create', Media::class),
+            'redirects' => $active && $gate->allows('manage', Redirect::class),
         ];
     }
 
