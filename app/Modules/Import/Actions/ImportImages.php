@@ -509,7 +509,8 @@ final readonly class ImportImages
         }
     }
 
-    private static function mayAdd(User $actor): bool
+    /** Whether the member may add pictures to the website whose context is open. */
+    public static function mayAdd(User $actor): bool
     {
         return Gate::forUser($actor)->allows('create', Media::class);
     }
